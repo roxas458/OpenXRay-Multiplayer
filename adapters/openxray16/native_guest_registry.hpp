@@ -733,8 +733,11 @@ public:
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return se::Result::unavailable;
 #endif
-        const bool psy=pulse.kind==se::Kind::original_telepatic;
-        auto& ledger=psy?se::psychic_ledger():se::ledger();if(const auto replay=ledger.replay(pulse))return *replay;
+        const bool first_wave=pulse.kind==se::Kind::original_first_wave;
+        const bool psy=pulse.kind!=se::Kind::direct_health;
+        if(first_wave&&(sheltered||pulse.guest!=pose.member))return se::Result::unavailable;
+        auto& ledger=first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger());
+        if(const auto replay=ledger.replay(pulse))return *replay;
         bool observed=false;
         if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
             const Observation& actual,const guest_motion::SolvedBody& solved){
@@ -766,7 +769,7 @@ public:
         // freezes the prior verified checkpoint; never rerun the effect.
         try{
             se::Readback hp;
-            const bool applied=psy?r->participant->apply_scripted_telepatic(pulse.loss,hp):r->participant->apply_scripted_emission(pulse.loss,hp);
+            const bool applied=psy?r->participant->apply_scripted_telepatic(pulse.loss,hp,first_wave):r->participant->apply_scripted_emission(pulse.loss,hp);
             if(!applied||!r->managed||!r->participant||!r->actor)return fail();
             const auto prior=guest_motion::living_health(hp.before);
             if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();

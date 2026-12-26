@@ -1,4 +1,5 @@
 #include "managed_scripted_emission.hpp"
+#include "managed_scripted_first_wave.hpp"
 #include "original_surge_task_adapter.hpp"
 #include "original_surge_shelter_roster.hpp"
 using namespace oxrmp::managed_scripted_emission;
@@ -75,6 +76,55 @@ int main(){
     CHECK(!psyche.faulted_history(replacement.world.load)&&psyche.begin(replacement)&&psyche.sheltered(replacement));
     CHECK(!adapter::adapt_atmosfear(std::string(adapter::atmosfear_bytes,'x'),adapter::atmosfear_sha1));
     CHECK(!adapter::exact_config(std::string(adapter::config_bytes,'x'),adapter::config_sha1));
+    // A real first-wave birth cannot be fabricated from a mid-phase
+    // load/recreated wave or an arbitrary projected plane. The independent
+    // guest stage is only armed by a fresh observed ahead position.
+    FirstWaveBook waves;WaveBirth birth{{9,16,3,11,2},1,600,119,120,10000,10.f};
+    auto late_birth=birth;late_birth.previous_phase=120;CHECK(!waves.born(late_birth));
+    late_birth=birth;late_birth.phase=123;CHECK(!waves.born(late_birth));
+    CHECK(waves.born(birth)&&waves.checkpoint_blocked()&&!waves.born(birth));
+    WaveOwner alice{{5,17},9,31,20,3,101,17},bob{{5,18},9,32,20,3,102,18};
+    WavePlane plane{birth.world,1,600,10000,10.f};
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(alice,0.f,WaveCover::outside));
+    // A sheltered crossing is not spent; original stage can still trigger
+    // when the guest leaves shelter during the actual playing wave.
+    ++plane.tick;++plane.game;plane.z=7.f;++alice.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(alice,8.f,WaveCover::unconditional));
+    ++plane.tick;++plane.game;plane.z=4.f;++alice.step;
+    CHECK(waves.observe_plane(plane)&&waves.observe_guest(alice,8.f,WaveCover::outside)&&waves.eligible(alice,plane));
+    CHECK(waves.settle(alice,plane,Result::applied)&&!waves.eligible(alice,plane)&&waves.checkpoint_blocked());
+    // Same durable guest cannot repeat the stage on a fresh endpoint/body.
+    ++plane.tick;++plane.game;plane.z=1.f;++plane.world.epoch;plane.world.generation=1;
+    alice.epoch=plane.world.epoch;alice.world=plane.world.generation;++alice.birth;++alice.client;++alice.step;
+    bob.epoch=plane.world.epoch;bob.world=plane.world.generation;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(alice,8.f,WaveCover::outside)&&!waves.observe_guest(bob,8.f,WaveCover::outside));
+    // New member behind the plane is not retroactively hit. A fresh ahead
+    // observation can arm that independently owned stage.
+    ++plane.tick;++plane.game;plane.z=-2.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-8.f,WaveCover::outside));
+    ++plane.tick;++plane.game;plane.z=-5.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-4.f,WaveCover::unknown));
+    ++plane.tick;++plane.game;plane.z=-8.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-4.f,WaveCover::outside));
+    ++plane.tick;++plane.game;plane.z=-11.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-15.f,WaveCover::outside));
+    auto forged=plane;++forged.tick;++forged.game;forged.z=-12.f;CHECK(!waves.observe_plane(forged));
+    ++plane.tick;++plane.game;plane.z=-14.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-13.f,WaveCover::outside)); // source gap broke arming
+    ++plane.tick;++plane.game;plane.z=-17.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&!waves.observe_guest(bob,-21.f,WaveCover::outside));
+    ++plane.tick;++plane.game;plane.z=-20.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&waves.observe_guest(bob,-19.f,WaveCover::outside)&&waves.settle(bob,plane,Result::unavailable));
+    ++plane.tick;++plane.game;plane.z=-23.f;++bob.step;
+    CHECK(waves.observe_plane(plane)&&waves.observe_guest(bob,-19.f,WaveCover::outside)&&waves.settle(bob,plane,Result::applied));
+    CHECK(!waves.end(1,birth.world.scene+1,birth.world.load)&&waves.checkpoint_blocked());
+    CHECK(waves.end(1,birth.world.scene,birth.world.load)&&!waves.checkpoint_blocked()&&!waves.born(birth));
+    auto next_wave=birth;next_wave.world=plane.world;++next_wave.serial;next_wave.game=20000;
+    CHECK(waves.born(next_wave)&&waves.checkpoint_blocked());waves.reset_stock_world();CHECK(!waves.checkpoint_blocked());
+    Pulse first{birth.world,1,0,"fx_blowout_day",2.5f,Kind::original_first_wave,7,10000,1,{5,17}};
+    CHECK(valid(first));auto wrong_wave=first;wrong_wave.loss=1.f;CHECK(!valid(wrong_wave));
+    wrong_wave=first;wrong_wave.guest={};CHECK(!valid(wrong_wave));
+    Ledger first_receipts;CHECK(first_receipts.begin(first)&&first_receipts.applied(first,*ordinary)&&first_receipts.replay(first)==Result::applied);
     CHECK(adapter::fingerprint("hello")==UINT64_C(0xa430d84680aabd0b));
     return 0;
 }

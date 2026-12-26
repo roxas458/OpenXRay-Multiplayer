@@ -1079,6 +1079,56 @@ int main(){
     auto false_credit=*final_paid;false_credit.counterparty->money=600; // guest minted instead of debiting actual NPC
     CHECK(!partial_handoff.finish(*combined_receipt,compound.scope,done,false_credit)&&partial_handoff.poisoned());
 
+    // Actual original delivered medkit plus the native stock terminal
+    // output list and optional one finite reward. No stock flag can be
+    // prepared from the world-drop appearance, a mere debit, or an
+    // unverified pending NPC take. The actual delivered bag becomes the
+    // exact current custody witness before the original outputs/reward.
+    auto handoff_outputs_paid=compound;
+    handoff_outputs_paid.definition.signals=multi_output_finish.signals;
+    handoff_outputs_paid.definition.outcome_source=multi_output_finish.outcome_source;
+    handoff_outputs_paid.definition.outcome_additions=multi_output_finish.outcome_additions;
+    const auto handoff_outputs_before=outcome_before;
+    const auto handoff_outputs_final=multi_output_after;
+    CHECK(tq::valid(handoff_outputs_paid)&&tq::info_receipt_required(handoff_outputs_paid.definition));
+    tq::Gate handoff_outputs_gate;auto handoff_outputs_offer=handoff_outputs_gate.publish(handoff_outputs_paid,now);CHECK(handoff_outputs_offer);
+    auto handoff_outputs_receipt=handoff_outputs_gate.take(handoff_outputs_offer->token,handoff_outputs_paid,now);CHECK(handoff_outputs_receipt);
+    CHECK(!handoff_outputs_gate.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(handoff_outputs_gate.begin_handoff(*handoff_outputs_receipt,handoff_outputs_paid,now));
+    CHECK(!handoff_outputs_gate.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(!handoff_outputs_gate.claim_handoff(*handoff_outputs_receipt,handoff_outputs_paid.scope,granted(),*delivered_only,wrong_delivery,now));
+    CHECK(!handoff_outputs_gate.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(handoff_outputs_gate.claim_handoff(*handoff_outputs_receipt,handoff_outputs_paid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(!handoff_outputs_gate.prepare_progress(*handoff_outputs_receipt,already_output));
+    CHECK(handoff_outputs_gate.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(!handoff_outputs_gate.claim_reward(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only));
+    CHECK(handoff_outputs_gate.confirm_progress(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only,handoff_outputs_final));
+    const auto output_handoff_reward=handoff_outputs_gate.claim_reward(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only);
+    CHECK(output_handoff_reward&&output_handoff_reward->from_contact&&output_handoff_reward->amount==500);
+    CHECK(!handoff_outputs_gate.claim_reward(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only));
+    CHECK(handoff_outputs_gate.finish(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*final_paid)&&!handoff_outputs_gate.take(handoff_outputs_offer->token,handoff_outputs_paid,now));
+    tq::Gate handoff_outputs_partial;handoff_outputs_offer=handoff_outputs_partial.publish(handoff_outputs_paid,now);CHECK(handoff_outputs_offer);
+    handoff_outputs_receipt=handoff_outputs_partial.take(handoff_outputs_offer->token,handoff_outputs_paid,now);CHECK(handoff_outputs_receipt&&handoff_outputs_partial.begin_handoff(*handoff_outputs_receipt,handoff_outputs_paid,now));
+    CHECK(handoff_outputs_partial.claim_handoff(*handoff_outputs_receipt,handoff_outputs_paid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(handoff_outputs_partial.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(!handoff_outputs_partial.confirm_progress(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only,partial_output)&&handoff_outputs_partial.poisoned());
+    CHECK(!handoff_outputs_partial.claim_reward(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,*delivered_only));
+    tq::Gate handoff_outputs_wrong_bag;handoff_outputs_offer=handoff_outputs_wrong_bag.publish(handoff_outputs_paid,now);CHECK(handoff_outputs_offer);
+    handoff_outputs_receipt=handoff_outputs_wrong_bag.take(handoff_outputs_offer->token,handoff_outputs_paid,now);CHECK(handoff_outputs_receipt&&handoff_outputs_wrong_bag.begin_handoff(*handoff_outputs_receipt,handoff_outputs_paid,now));
+    CHECK(handoff_outputs_wrong_bag.claim_handoff(*handoff_outputs_receipt,handoff_outputs_paid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(handoff_outputs_wrong_bag.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(!handoff_outputs_wrong_bag.confirm_progress(*handoff_outputs_receipt,handoff_outputs_paid.scope,done,handoff_outputs_paid.bags,handoff_outputs_final)&&handoff_outputs_wrong_bag.poisoned());
+    auto handoff_outputs_unpaid=handoff_outputs_paid;handoff_outputs_unpaid.definition.reward.reset();
+    CHECK(tq::valid(handoff_outputs_unpaid));tq::Gate handoff_no_credit;
+    handoff_outputs_offer=handoff_no_credit.publish(handoff_outputs_unpaid,now);CHECK(handoff_outputs_offer);
+    handoff_outputs_receipt=handoff_no_credit.take(handoff_outputs_offer->token,handoff_outputs_unpaid,now);CHECK(handoff_outputs_receipt&&handoff_no_credit.begin_handoff(*handoff_outputs_receipt,handoff_outputs_unpaid,now));
+    CHECK(handoff_no_credit.claim_handoff(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,granted(),*delivered_only,delivered,now));
+    CHECK(handoff_no_credit.prepare_progress(*handoff_outputs_receipt,handoff_outputs_before));
+    CHECK(handoff_no_credit.confirm_progress(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,done,*delivered_only,handoff_outputs_final));
+    CHECK(!handoff_no_credit.claim_reward(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,done,*delivered_only)&&handoff_no_credit.finish(*handoff_outputs_receipt,handoff_outputs_unpaid.scope,done,*delivered_only));
+    auto handoff_failed_outputs=handoff_outputs_unpaid;handoff_failed_outputs.definition=multi_output_fail;handoff_failed_outputs.definition.item_payment=handoff_outputs_unpaid.definition.item_payment;
+    CHECK(!tq::valid(handoff_failed_outputs)); // no item debit for a failure branch
+
     // The second reviewed kind has its own exact receipt; a medkit receipt
     // must not satisfy a bandage objective, even at the same native ID/birth.
     auto for_bandage=for_item;

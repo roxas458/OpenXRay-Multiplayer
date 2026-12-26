@@ -356,6 +356,28 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
     if(applied.status!=na::Status::applied||!na::valid(applied)||!na::weapon_follows(accepted.request().verb,initial,applied))return postcommit_fault();
     return applied;
 }
+// Private preflight for a future genuine armor transaction. Not an OV11
+// capability and NOT called from the action dispatcher until every current
+// protected native condition/hit lane supports a worn outfit.
+bool managed_jacket_skin_preflight(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->ruck||
+       r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active()||
+       r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||!complete_supply_scene(*r))return false;
+    bool inverse_fault=false,proved=false,ok=false;
+    try{
+        ok=r->managed->ruck->visit_passive_jacket([&](const auto& e){return exact_supply(*r,e);},
+            [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);},
+            [&](auto& jacket,const auto& child,u16 logical){return proved=r->participant->jacket_skin_preflight(jacket,child,logical,inverse_fault);})&&
+            complete_supply_scene(*r)&&r->managed->role_life.mark().same(owner);
+    }catch(...){}
+    if(inverse_fault||(proved&&!ok))pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);
+    return ok&&!inverse_fault;
+}
 bool managed_echo_active_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->ruck||

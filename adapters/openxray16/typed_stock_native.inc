@@ -599,6 +599,18 @@ bool current_outcome_sources(const Definition& d,CActor& story,bool applied){
     }
     return true;
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+// Before the first irreversible native promotion, and again before
+// claiming the actual delivered NPC receipt, prove that all original
+// terminal flags are still absent, pure and fit the canonical info store.
+// This is an inspection only, never a receipt or a write permission.
+bool handoff_outputs_preflight(const Definition& d,CActor& story){
+    if(!d.outcome_source)return true;
+    if(!callbacks_clear(story)||!stock_story_queue_idle(story)||!current_outcome_sources(d,story,false))return false;
+    const auto flags=canonical_info(story);const auto rows=canonical_info_rows(story);
+    return flags&&rows&&rows->size()+1+outcome_count(d)<=8192&&progress_before(d,*flags);
+}
+#endif
 // Re-read every actual active native root, both ordered dormant terminal
 // lists and held subsets. A pure story flag may not alter a quest, including
 // a task whose unchanged journal text could conceal a changed predicate.
@@ -1199,16 +1211,17 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     std::optional<metadata::InfoRows> before_sequence_info,expected_sequence_info;
     std::optional<metadata::InfoRows> before_outcome_info,first_outcome_info,expected_outcome_info;
     const auto& signal=selected_signal(d);
+    const auto outcome_preflight_failure=[&](){
+        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+        gate().deny_unstarted(receipt);return Status::stale;
+    };
     if(d.outcome_source){
         // The stock manager itself grants the original selected ordered
         // output list, not this adapter. No concurrent local input, queue
         // or active bound script can interleave the original InfoPortions.
-        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
-        if(!stock_story_queue_idle(*story)||!current_outcome_sources(d,*story,false)||!exclusive.clean()){
-            gate().deny_unstarted(receipt);return Status::stale;
-        }
+        if(!stock_story_queue_idle(*story)||!current_outcome_sources(d,*story,false)||!exclusive.clean())return outcome_preflight_failure();
         before_outcome_info=canonical_info_rows(*story);
-        if(!before_outcome_info||before_outcome_info->size()+1+d.story_additions.size()+outcome_count(d)>8192){gate().deny_unstarted(receipt);return Status::stale;}
+        if(!before_outcome_info||before_outcome_info->size()+1+d.story_additions.size()+outcome_count(d)>8192)return outcome_preflight_failure();
     }
     if(story_only(d.kind)){
         before_story_tasks=Level().GameTaskManager().OXRMP_TaskRows();
@@ -1253,9 +1266,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(info_receipt_required(d)){
         const auto flags=canonical_info(*story);
-        if(!flags||!gate().prepare_progress(receipt,*flags)||!exclusive.clean()){
-            gate().deny_unstarted(receipt);return Status::stale;
-        }
+        if(!flags||!gate().prepare_progress(receipt,*flags)||!exclusive.clean())return outcome_preflight_failure();
     }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
@@ -1273,9 +1284,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // check guards the event echo and repeat across reconnect/save.
     oxrmp::native::invalidate_journal_observation();
     const auto primary_time=Level().GetGameTime();
-    if(d.outcome_source&&(!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==before_outcome_info)||!exclusive.clean())){
-        gate().deny_unstarted(receipt);return Status::stale;
-    }
+    if(d.outcome_source&&(!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==before_outcome_info)||!exclusive.clean()))return outcome_preflight_failure();
     if(d.kind==Kind::story_sequence||d.conjunction_source){
         // Same stock OnReceiveInfo override as TransferInfo(true), exact
         // single accepted direct-local stock owner. No redundant queued
@@ -1677,6 +1686,9 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             if(!target||target->object!=terminal.proof.scope.contact||target->agent!=terminal.proof.scope.agent){
                 gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};
             }
+            if(!g_actor||g_actor!=terminal.story||!handoff_outputs_preflight(terminal.proof.definition,*g_actor)||!exclusive.clean()){
+                gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};
+            }
             // All retained source allocation happens before the first
             // irreversible native promotion. Only this local Gate receipt
             // and the precise original Accepted request can start it.
@@ -1836,6 +1848,20 @@ bool keep_final_handoff_receipt(Endpoint& endpoint,const observer_control::Lease
     return stock_dialogue::retry_final_receipt(p.lease,lease,p.request,p.final,
         [&](const observer_control::Lease& exact,const nd::Request& request){return endpoint.native_guest_dialogue_retained(exact,request);});
 }
+// Actual stock ownership events can still be queued when the provider
+// first proves the real delivered item and canonical NPC. Never enter the
+// original terminal info transaction until the direct-local stock queue is
+// idle. Only this already-delivered receipt may wait in its original
+// deadline; the provider's delivered phase is readback-only on later polls.
+bool waiting_handoff_output_queue(Endpoint& endpoint,const observer_control::Lease& lease,
+    const Delivery& delivered,const stock_quest::Window& exclusive){
+    if(!handoff()||handoff()->final||!handoff()->lease.same_lifetime(lease)||Clock::now()>=handoff()->deadline||!exclusive.clean())return false;
+    const auto& p=*handoff();const auto& old=p.terminal.proof;
+    if(!old.definition.outcome_source||!old.definition.item_payment||!matches_delivery(*old.definition.item_payment,old.scope,delivered)||
+       !g_actor||g_actor!=p.terminal.story||!callbacks_clear(*g_actor))return false;
+    const auto original=endpoint.native_guest_dialogue_deferred(lease);
+    return original&&nd::same_request(*original,p.request)&&!stock_story_queue_idle(*g_actor);
+}
 void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
     if(!handoff()||!retained_lease(*handoff(),lease))return;
     if(!handoff()->final){
@@ -1875,13 +1901,17 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                     // the earlier public world appearance. Recheck immutable
                     // original graph, exact current owner and both bags.
                     const auto& delivered=*checked.receipt;
+                    const Delivery arrived{delivered.item.id,delivered.npc,delivered.item.entity,delivered.npc_object,delivered.npc_entity,
+                                           delivered.item.birth,delivered.item.bag,delivered.serial,delivered.item.kind};
                     host=gs::verified_managed_dialogue_contact(ticket,current);journal=canonical();
                     actor=journal&&host?current_actor(*host,journal->context):nullptr;
                     const auto found=actor?contact(*actor,journal->context,host->scope):std::nullopt;
                     auto gb=actor?bag(*actor,&host->scope):std::nullopt;
                     auto hb=g_actor&&g_actor==handoff()->terminal.story?bag(*g_actor):std::nullopt;
-                    if(!host||!journal||!actor||!found||!gb||!hb||found->object!=old.scope.contact||found->agent!=old.scope.agent||
-                       !journal_unchanged(old.journal,*journal)||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
+                    const bool unchanged=host&&journal&&actor&&found&&gb&&hb&&found->object==old.scope.contact&&found->agent==old.scope.agent&&
+                        journal_unchanged(old.journal,*journal)&&exclusive.clean();
+                    if(unchanged&&waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
+                    if(!unchanged||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
                         // The provider may already own a genuine delivered
                         // receipt; if the issued ACK aged during readback,
                         // simply recheck that same receipt on a fresh frame.
@@ -1906,8 +1936,16 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                                 if(waiting_handoff_ack(endpoint,lease))return;
                                 fail_handoff();return; // no fresh exact original request: never claim or mutate
                             }
-                            const Delivery proof{delivered.item.id,delivered.npc,delivered.item.entity,delivered.npc_object,delivered.npc_entity,
-                                                 delivered.item.birth,delivered.item.bag,delivered.serial,delivered.item.kind};
+                            if(waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
+                            if(!g_actor||g_actor!=handoff()->terminal.story||!handoff_outputs_preflight(old.definition,*g_actor)||!exclusive.clean()){
+                                fail_handoff();return;
+                            }
+                            const auto current_request=endpoint.native_guest_dialogue_deferred(lease);
+                            if(!current_request||!nd::same_request(*current_request,handoff()->request)||Clock::now()>=handoff()->deadline){
+                                if(waiting_handoff_ack(endpoint,lease))return;
+                                fail_handoff();return;
+                            }
+                            const Delivery proof=arrived;
                             const auto receipt=handoff()->receipt;
                             std::optional<std::uint32_t> rewarded_wallet;
                             if(old.definition.reward){

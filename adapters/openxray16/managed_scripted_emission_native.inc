@@ -11,9 +11,9 @@ bool HostParticipant::scripted_telepatic_ready(){
     return psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_&&scripted_emission_ready()&&
         prepare_zone_damage(ALife::eHitTypeTelepatic);
 }
-bool HostParticipant::apply_scripted_telepatic(float power,managed_scripted_emission::Readback& out){
+bool HostParticipant::apply_scripted_telepatic(float power,managed_scripted_emission::Readback& out,bool first_wave){
     return scripted_telepatic_ready()&&actor_->conditions().OXRMP_CommitScriptedTelepatic(actor_,power,out.before,out.after,out.invulnerable,
-        wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_);
+        wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,first_wave);
 }
 }
 bool CActorCondition::OXRMP_ScriptedEmissionReady(const CActor* owner,bool durable_wounds) noexcept{
@@ -41,8 +41,8 @@ bool CActorCondition::OXRMP_CommitScriptedEmission(CActor* owner,float loss,floa
         GetPower()==old_power&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&owner->g_Alive()==(after>0.f);
 }
 bool CActorCondition::OXRMP_CommitScriptedTelepatic(CActor* owner,float power,float& before,float& after,float& invulnerable,
-        bool durable_wounds,bool durable_metabolism,bool durable_psy)noexcept{
-    if(!OXRMP_ScriptedEmissionReady(owner,durable_wounds)||!std::isfinite(power)||power<=0.f||power>1.f||
+        bool durable_wounds,bool durable_metabolism,bool durable_psy,bool first_wave)noexcept{
+    if(!OXRMP_ScriptedEmissionReady(owner,durable_wounds)||!std::isfinite(power)||power<=0.f||(first_wave?power!=2.5f:power>1.f)||
        !OXRMP_ZoneDamageReady(owner,ALife::eHitTypeTelepatic,durable_wounds,durable_metabolism,durable_psy))return false;
     before=GetHealth();
     // Pinned script_hit default empty bone is the original stock bone 0.
@@ -50,7 +50,7 @@ bool CActorCondition::OXRMP_CommitScriptedTelepatic(CActor* owner,float power,fl
     // the shared exact condition receiver, never GE_HIT, CActor::Hit or
     // host Lua/UI callback, and never label a synthetic zone event.
     if(!GodMode()&&!OXRMP_ApplyZoneDamage(owner,ALife::eHitTypeTelepatic,0,power,Fvector().set(0.f,0.f,1.f),
-        durable_wounds,durable_metabolism,durable_psy,false,1,true))return false;
+        durable_wounds,durable_metabolism,durable_psy,false,1,true,first_wave))return false;
     after=GetHealth();invulnerable=m_fInvulnerableTime;
     return std::isfinite(after)&&std::isfinite(invulnerable)&&owner->g_Alive()==(after>0.f);
 }

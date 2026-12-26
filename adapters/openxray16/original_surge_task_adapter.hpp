@@ -83,6 +83,69 @@ local function oxrmp_observe_repeat_pulse(manager, roster, factor, pulse_type)
         level.oxrmp_original_surge_telepatic(roster, oxrmp_surge_serial, power)
     end)
 end
+
+-- First wave is distinct from the host's own 1stwavehit stage. Remember
+-- only a genuine original pre-threshold phase from the SAME stage table.
+-- A mid-surge load/recreated stage or skipped uncertain phase cannot arm.
+local oxrmp_wave_phase = nil
+local oxrmp_wave_state = nil
+local oxrmp_wave_birth_serial = 0
+local oxrmp_wave_receipt_serial = 0
+local function oxrmp_observe_wave_phase(manager, phase)
+    if not manager.started or type(manager.stages) ~= 'table' or type(phase) ~= 'number' then
+        oxrmp_wave_phase = nil
+        return nil
+    end
+    local old = oxrmp_wave_phase
+    oxrmp_wave_phase = {manager=manager, stages=manager.stages, phase=phase}
+    if old and old.manager == manager and old.stages == manager.stages then return old.phase end
+end
+local function oxrmp_note_wave_birth(manager, prior, phase, tick)
+    if not level or type(level.oxrmp_original_first_wave_birth) ~= 'function' or not atmosfear or type(atmosfear.oxrmp_unprotected_surge_wave) ~= 'function' or
+       type(prior) ~= 'number' or prior >= 120 or phase < 120 or phase > 122 or phase - prior > 2 or
+       oxrmp_wave_birth_serial >= 4294967295 or not manager.started then return end
+    pcall(function()
+        local wave = manager.blowout_waves[1]
+        if not wave or not wave.effect or wave.inited_time ~= tick or not wave.inited_pos or atmosfear.oxrmp_unprotected_surge_wave(manager.atmosfear) ~= 2.5 then return end
+        oxrmp_wave_birth_serial = oxrmp_wave_birth_serial + 1
+        local accepted = level.oxrmp_original_first_wave_birth(oxrmp_wave_birth_serial, tick, wave.inited_pos.z, prior, phase)
+        if accepted then oxrmp_wave_state = {manager=manager, stages=manager.stages, wave=wave, serial=oxrmp_wave_birth_serial} end
+    end)
+end
+local function oxrmp_observe_first_wave(manager, wave, roster, tick, position_z)
+    local w = oxrmp_wave_state
+    if not w or w.manager ~= manager or w.stages ~= manager.stages or w.wave ~= wave or
+       manager.blowout_waves[1] ~= wave or not manager.started or not atmosfear or
+       type(atmosfear.oxrmp_unprotected_surge_wave) ~= 'function' then return end
+    pcall(function()
+        local power = atmosfear.oxrmp_unprotected_surge_wave(manager.atmosfear)
+        if not power or oxrmp_wave_receipt_serial >= 4294967295 then return end
+        oxrmp_wave_receipt_serial = oxrmp_wave_receipt_serial + 1
+        level.oxrmp_original_first_wave_observation(roster or '', w.serial, oxrmp_wave_receipt_serial, tick, position_z, power)
+    end)
+end
+oxrmp_note_wave_end = function(manager)
+    local w = oxrmp_wave_state
+    if not w or w.manager ~= manager or manager.started or not manager.finished or
+       not level or type(level.oxrmp_original_first_wave_end) ~= 'function' then return end
+    pcall(function()
+        local closed = level.oxrmp_original_first_wave_end(w.serial)
+        if closed then oxrmp_wave_state = nil end
+    end)
+end
+)LUA";
+inline constexpr std::string_view wave_forward=R"LUA(local oxrmp_note_wave_end
+)LUA";
+inline constexpr std::string_view wave_ended=R"LUA(
+    if oxrmp_note_wave_end then oxrmp_note_wave_end(self) end
+)LUA";
+inline constexpr std::string_view wave_phase=R"LUA(local oxrmp_prior_wave_phase = oxrmp_observe_wave_phase(self, diff_sec)
+            )LUA";
+inline constexpr std::string_view wave_born=R"LUA(
+                oxrmp_note_wave_birth(self, oxrmp_prior_wave_phase, diff_sec, diff_game_sec)
+)LUA";
+inline constexpr std::string_view wave_observed=R"LUA(
+                    if k == 1 then oxrmp_observe_first_wave(self, wave, oxrmp_pulse_roster, diff_game_sec, wave_pos.z) end
 )LUA";
 inline constexpr std::string_view capture=R"LUA(        oxrmp_observe_surge_roster(self, hides)
 )LUA";
@@ -91,7 +154,8 @@ inline constexpr std::string_view update_capture_begin="oxrmp_observe_update_cov
 inline constexpr std::string_view update_capture_end=" end)";
 // Exact generated (not original private) Lua call-site line numbers. The
 // pinned namespace preamble is one physical Lua source line with no newline.
-constexpr int repeat_native_line=350,repeat_update_line=750;
+constexpr int repeat_native_line=353,repeat_update_line=806;
+constexpr int wave_birth_native_line=381,wave_birth_update_line=638,wave_plane_native_line=394,wave_plane_update_line=820,wave_end_native_line=402,wave_end_update_line=277;
 inline constexpr std::string_view repeat_observed=R"LUA(
                     oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)
 )LUA";
@@ -137,16 +201,21 @@ do
     end
 end
 )LUA";
-struct Insertion{std::size_t offset;std::uint64_t context;std::string_view text;};
+struct Insertion{std::size_t offset;std::uint64_t context;std::string_view text;bool pulse{};};
 // Offset windows are independent hashes of the private source's exact
 // insertion boundaries. No original function body/line is embedded here.
-inline constexpr std::array<Insertion,8> inserts{{
+inline constexpr std::array<Insertion,13> inserts{{
+    {1070,UINT64_C(0xfbedbad7ba3e990d),wave_forward},
+    {9265,UINT64_C(0xd96601e529a51ef8),wave_ended,true},
     {9771,UINT64_C(0x2336ac0590f7882d),observer},
     {9924,UINT64_C(0x4ed606ccc17a5d8),capture},
-    {25970,UINT64_C(0x728f0eb5b926b37e),update_capture_name},
-    {25973,UINT64_C(0x03689849680746d3),update_capture_begin},
-    {25997,UINT64_C(0x1b61da862239e530),update_capture_end},
-    {28889,UINT64_C(0xb9d6bbe42169f4fc),repeat_observed},
+    {20209,UINT64_C(0x7166fcea2e32884c),wave_phase,true},
+    {20335,UINT64_C(0x64520342e15b5511),wave_born,true},
+    {25970,UINT64_C(0x728f0eb5b926b37e),update_capture_name,true},
+    {25973,UINT64_C(0x03689849680746d3),update_capture_begin,true},
+    {25997,UINT64_C(0x1b61da862239e530),update_capture_end,true},
+    {28889,UINT64_C(0xb9d6bbe42169f4fc),repeat_observed,true},
+    {29351,UINT64_C(0xb7f80eba242a43a6),wave_observed,true},
     {50586,UINT64_C(0x949d3c173562f7e9),host_inside},
     {50606,UINT64_C(0xf4d1a4e42680f146),host_outside}
 }};
@@ -155,7 +224,7 @@ inline std::optional<std::string> adapt(std::string_view source,const Digest& di
        fingerprint(source.substr(source.size()-16))!=UINT64_C(0x3295cfc0c07b9f26))return {};
     for(const auto& item:inserts)if(item.offset<16||item.offset+16>source.size()||
         fingerprint(source.substr(item.offset-16,32))!=item.context)return {};
-    const auto use=[&](const Insertion& item){return pulses||item.offset<25970||item.offset>28889;};
+    const auto use=[&](const Insertion& item){return pulses||!item.pulse;};
     std::size_t size=source.size()+wrappers.size();for(const auto& item:inserts)if(use(item))size+=item.text.size();
     std::string out;out.reserve(size);std::size_t last=0;
     for(const auto& item:inserts){
@@ -188,6 +257,13 @@ do
            type(base) ~= 'number' or base ~= base or base <= 0 or base > 1 or pulse_type ~= hit.telepatic or
            manager.god_mode then return nil end
         return base
+    end
+    -- Separate original first-wave zero-protection strength (not a general
+    -- power argument). Native independently proves no equipped protection.
+    function oxrmp_unprotected_surge_wave(manager)
+        if not manager or manager ~= atmosfear or type(original_power) ~= 'function' or manager.hit_power ~= original_power or
+           manager.god_mode then return nil end
+        return 2.5
     end
 end
 )LUA";

@@ -46,3 +46,50 @@ assert 'jacket_recipe::item(*at)' in pickup and 'before.outfit' in pickup
 fixture=read('tests/personal_pm_condition.cpp')
 assert all(x in fixture for x in ('v7[4]==7&&v7[7]==0','full_v7[4]==7&&full_v7[7]==7','disguised[4]=4','noncanonical[4]=7','!managed_supply::world_drop::project_jacket(jacket)','!pending_inventory::managed_state(bad_jacket)'))
 print('MANAGED_STOCK_JACKET_WEAR_SOURCE_OK V7 exact native local/CSE restoration; V1-V6 preserved, independent condition flags, no equipped or public worn item grant')
+# The private preflight uses original bone-section loader and exact getters
+# on the same real jacket. It cannot grant an equipped slot or a hit receipt.
+bone=(stock/'BoneProtections.cpp').read_text(encoding='utf-8-sig')
+ordered(bone,'void SBoneProtections::reload','m_bones_koeff.clear()','m_bones_koeff[BI_NONE] = BoneProtection{}','CInifile::Sect& protections','atof(_GetItem','kinematics->LL_BoneID(name)','m_bones_koeff.emplace')
+ordered(base,'float CCustomOutfit::GetHitTypeProtection','m_HitTypeProtection[hit_type] * GetCondition()','m_boneProtection.getBoneProtection(element)','float CCustomOutfit::GetBoneArmor','m_boneProtection.getBoneArmor(element)','float CCustomOutfit::HitThroughArmor','Hit(hit_power, hit_type)')
+ordered(h,'same_bone_table','m_bones_koeff.size()!=b.m_bones_koeff.size()','stock_bone_table','HitFractionActorCOP','native_rig::signature(rig)','section.Data.size()>128',
+        'columns<2||columns>3','std::atof(part)','values[1]<-1.f','rig.LL_BoneID(row.first)','bone==BI_NONE','actual.reload(shared_str(c.bones.c_str()),&rig)','same_bone_table(actual,expected)',
+        'armor_skin','!exact(e,logical)','std::all_of(config_.restore','audit_stock_armor','stock_bone_table(config_,rig)','m_bones_koeff.swap(table->m_bones_koeff)',
+        'auto restore=','m_bones_koeff.swap(table->m_bones_koeff)','struct Restore','GetBoneArmor(bone)','BonePassBullet(bone)','GetHitTypeProtection(type,bone)','GetCondition()==e.m_fCondition')
+assert 'HitThroughArmor(' not in h and 'Hit(' not in h # no synthetic preflight attack or wear
+resources=read('adapters/openxray16/native_host_resources.inc')
+probe=resources[resources.index('bool HostParticipant::jacket_skin_preflight('):resources.index('bool HostParticipant::close_resources()')]
+ordered(probe,'resources_intact()','active_body_intact()','body_native_exact(step)','ItemFromSlot(OUTFIT_SLOT)','jacket.object().H_Parent()!=actor_',
+        'getTeamSection(a.g_Team())','jacket.armor_skin(child,logical)','FS.exist','original_name=a.NameVisual','inverse_exact','a.GetCForm()==original_form',
+        'renderer->model_Create(name->c_str())','if(visual==original){visual=nullptr;return false;}','model_intact','LL_BoneCount()!=original_rig->LL_BoneCount()',
+        'LL_BoneName_dbg(n)','GetParentID()!=original_rig','PreparedView::rig','jacket.audit_stock_armor(child,logical,*k)','PreparedView::idle',
+        'auto restore=','a.SetCForm(original_form);a.renderable.visual=original;a.NameVisual=original_name','reset_callback()','xr_delete(staged)','struct Restore',
+        'borrowed=true;a.renderable.visual=visual;a.NameVisual=next_name','a.SetCallbacks()','xr_new<CCF_Skeleton>','a.SetCForm(staged)','staged->OXRMP_PrepareHostOwned(&a)',
+        'body_native_exact(current)&&current==step','inverse_fault=!inverse_exact();return proved&&!inverse_fault')
+assert 'ChangeVisual(' not in probe and 'ApplySkinModel(' not in probe and 'SetDefaultVisualOutfit(' not in probe
+ordered(ruck,'visit_passive_jacket','before->outfit||before->hand||before->detector','owned(*u.entity,*u.ticket,u.born.mark())','visit(*jacket,*entity,logical)',
+        'retained.ticket->same(ticket)','*after==*before')
+reg=read('adapters/openxray16/managed_medkit_registry.inc')
+pre=reg[reg.index('bool managed_jacket_skin_preflight('):reg.index('bool managed_echo_active_ready(')]
+ordered(pre,'managed_action_context()','managed_world_drop_blocked()','projectiles.pending()','melee.pending()','zones.pending()',
+        'verified_managed_motion_scope','acknowledged_motion','complete_supply_scene','visit_passive_jacket','jacket_skin_preflight(jacket,child,logical,inverse_fault)',
+        'inverse_fault||(proved&&!ok)','managed_equipment_postcondition_fault')
+assert 'managed_jacket_skin_preflight(' not in reg[reg.index('void managed_action_frame('):]
+assert 'state.outfit||(state.detector&&state.hand)' in policy
+print('MANAGED_STOCK_JACKET_RIG_SOURCE_OK actual original armor table/getters and reversible same-body native skin/CForm preflight, no activation or game hit')
+# The native body proof really is independent of the currently chosen visual
+# and CForm. It pins the same registered ODE owner and its actual geoms/index;
+# only the original full resource witness is recomputed after the inverse.
+body=read('adapters/openxray16/native_host_body_owner.inc')
+body_exact=body[body.index('bool HostParticipant::body_native_exact('):body.index('bool HostParticipant::active_body_intact(')]
+assert 'resources_intact' not in body_exact and 'GetCForm' not in body_exact and 'Visual()' not in body_exact
+ordered(body_exact,'anchor()','base_dormant()','character_physics_support()','PHCharacter()','oxrmp_host_participant_body_exact')
+world=read('adapters/openxray16/native_host_body_world.inc')
+world_exact=world[world.index('bool CPHWorld::HostBodyExact('):world.index('bool CPHWorld::PrepareHostBody(')]
+assert 'ObjectCollisionModel' not in world_exact and 'ObjectKinematics' not in world_exact
+ordered(world_exact,'HostBodyWorldExact','body->PhysicsRefObject()!=owner','OXRMP_ExactHostParticipant','dSpaceGetNumGeoms','PreparedBodyGeoms','GetSpatialData','m_steps_num')
+actor=(stock/'Actor_Network.cpp').read_text(encoding='utf-8-sig');callbacks=actor[actor.index('void CActor::SetCallbacks()'):actor.index('void CActor::ResetCallbacks()')]
+assert callbacks.count('.set_callback(')==4 and 'm_spine=' not in callbacks and 'm_head=' not in callbacks
+collidable=(a.engine/'src/xrEngine/ICollidable.h').read_text(encoding='utf-8-sig')
+assert 'void SetCForm(ICollisionForm* cform) override { CForm = cform; }' in collidable
+collide=(a.engine/'src/xrEngine/xr_collide_form.h').read_text(encoding='utf-8-sig');assert 'virtual ~ICollisionForm() = default;' in collide
+print('MANAGED_STOCK_JACKET_INVERSE_SOURCE_OK actual owner solver proof independent from staged rig/form, stock look callbacks only modify candidate bone rows, original pointer restored before native teardown')

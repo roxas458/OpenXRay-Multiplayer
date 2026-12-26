@@ -5,6 +5,8 @@
 #include "corpse_rig_native.hpp"
 #include "oxrmp/appearance.hpp"
 #include "StalkerOutfit.h"
+#include "game_type.h"
+#include "xrEngine/defines.h"
 #include "xrServerEntities/inventory_space.h"
 #include "Include/xrRender/Kinematics.h"
 #include "Include/xrRender/KinematicsAnimated.h"
@@ -15,11 +17,14 @@
 #include "object_factory.h"
 #include <memory>
 #include <exception>
+#include <cstdlib>
+#include <algorithm>
 #include <thread>
 #include <string_view>
 #include <tuple>
 #include <typeinfo>
 extern ENGINE_API bool g_bRendering;
+namespace oxrmp::native_guest {class HostParticipant;}
 namespace oxrmp::managed_supply {
 namespace jacket_native {
 using cartridge_recipe::Reader;
@@ -91,6 +96,50 @@ inline std::optional<Config> config(){
     if(r.present(s,"artefact_count")){const auto x=r.natural(s,"artefact_count",0,5);if(!x)return {};c.artefacts=*x;}
     return c;
 }
+// Strict bounded review of the exact source consumed by native
+// SBoneProtections::reload. Only CoP actor hit-fraction semantics are
+// supported here. The stock parser maps an absent optional pass-bullet
+// column to empty text/atof("") == 0; malformed or unknown bone rows are
+// refused before the original loader's unchecked s16 conversion.
+inline bool same_bone_table(const SBoneProtections& a,const SBoneProtections& b)noexcept{
+    if(a.m_hitFracType!=b.m_hitFracType||a.m_fHitFrac!=b.m_fHitFrac||a.m_bones_koeff.size()!=b.m_bones_koeff.size())return false;
+    for(const auto& row:a.m_bones_koeff){const auto it=b.m_bones_koeff.find(row.first);
+        if(it==b.m_bones_koeff.end()||row.second.koeff!=it->second.koeff||row.second.armor!=it->second.armor||row.second.BonePassBullet!=it->second.BonePassBullet)return false;}
+    return true;
+}
+inline std::optional<SBoneProtections> stock_bone_table(const Config& c,IKinematics& rig){
+    if(!pSettings||!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||!IsGameTypeSingle()||
+       c.bones.empty()||c.fraction_type!=SBoneProtections::HitFractionActorCOP||c.hit_fraction<0.f||c.hit_fraction>1.f||
+       !pSettings->section_exist(c.bones.c_str())||!corpse_pose::native_rig::signature(rig))return {};
+    const auto& section=pSettings->r_section(c.bones.c_str());if(section.Data.size()>128)return {};
+    SBoneProtections expected;expected.m_hitFracType=c.fraction_type;expected.m_fHitFrac=c.hit_fraction;
+    const s16 fallback=static_cast<s16>(BI_NONE);
+    expected.m_bones_koeff.emplace(fallback,SBoneProtections::BoneProtection{});
+    bool default_seen=false;std::array<bool,64> seen{};
+    for(const auto& row:section.Data){
+        const auto* name=row.first.c_str();const auto* raw=row.second.c_str();
+        if(!name||!*name||xr_strlen(name)>128||!raw||!*raw||xr_strlen(raw)>=128)return {};
+        if(!std::strcmp(name,SBoneProtections::HIT_FRACTION)||!std::strcmp(name,SBoneProtections::HIT_FRACTION_NPC))continue;
+        const auto columns=_GetItemCount(raw);if(columns<2||columns>3)return {};
+        string256 part;std::array<float,3> values{};
+        for(int i=0;i<columns;++i){_GetItem(raw,i,part);const auto value=guest_actor::body_config::detail::scalar(part);
+            if(!value||!std::isfinite(*value)||*value!=static_cast<float>(std::atof(part)))return {};values[i]=*value;}
+        if(values[0]<0.f||values[0]>100.f||values[1]<-1.f||values[1]>1000.f||(values[2]!=0.f&&values[2]!=1.f))return {};
+        SBoneProtections::BoneProtection protection{values[0],values[1],values[2]>.5f};
+        if(!std::strcmp(name,"default")){
+            if(default_seen)return {};default_seen=true;expected.m_bones_koeff[fallback]=protection;
+        }else{
+            const auto bone=rig.LL_BoneID(row.first);
+            if(bone==BI_NONE||bone>=rig.LL_BoneCount()||bone>=seen.size()||seen[bone])return {};
+            seen[bone]=true;expected.m_bones_koeff.emplace(static_cast<s16>(bone),protection);
+        }
+    }
+    SBoneProtections actual;actual.m_hitFracType=c.fraction_type;actual.m_fHitFrac=c.hit_fraction;
+    // Load the exact ACTUAL original table using the prospective actual
+    // rig, never CurrentViewEntity() or a peer-supplied bone name.
+    actual.reload(shared_str(c.bones.c_str()),&rig);
+    return same_bone_table(actual,expected)?std::optional<SBoneProtections>(std::move(actual)):std::nullopt;
+}
 inline bool native_entity(const CSE_ALifeItem& base,const Config& c,float wear=1.f){
     const auto* e=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(&base);
     return e&&typeid(*e)==typeid(CSE_ALifeItemCustomOutfit)&&e->m_tClassID==CLSID_EQUIPMENT_STALKER&&e->s_name.c_str()&&
@@ -144,6 +193,7 @@ inline bool world_model_ready(IRenderVisual& model){
 // stock actor-skin/bone-reload callbacks are NOT safe on a map-only actor;
 // do not create an equipped slot, armor effect, visual proxy or fake wear.
 class LocalJacket final:public CStalkerOutfit,public LocalUnit {
+    friend class oxrmp::native_guest::HostParticipant;
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
     jacket_native::Config config_;
@@ -166,6 +216,43 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
         for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
             if(m_HitTypeProtection[type]!=config_.protection[n]||GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()||GetHitImmunity(type)!=config_.immunity[n])return false;}
         return true;
+    }
+    // A real owner-frame equip preflight can stage the actual original
+    // armor table on this SAME existing object, verify the native getters,
+    // and restore its passive table without a single hit or condition edit.
+    // This is private source evidence, not an equipped state or receipt.
+    std::optional<std::string> armor_skin(const CSE_ALifeItem& e,u16 logical){
+        if(!H_Parent()||!m_pInventory||!exact(e,logical)||config_.fraction_type!=SBoneProtections::HitFractionActorCOP||
+           config_.bones.empty()||!std::all_of(config_.restore.begin(),config_.restore.end(),[](float v){return v==0.f;}))return {};
+        const auto name=normalize_model(config_.actor_visual.c_str());
+        return name.empty()?std::nullopt:std::optional<std::string>(name);
+    }
+    bool audit_stock_armor(const CSE_ALifeItem& e,u16 logical,IKinematics& rig){
+        if(!armor_skin(e,logical))return false;
+        auto table=jacket_native::stock_bone_table(config_,rig);if(!table||!m_boneProtection.m_bones_koeff.empty())return false;
+        // Preallocate/validate everything in the independent table before
+        // temporarily installing it. A native getter can only read the
+        // already populated BI_NONE fallback, never create a new protection.
+        const auto saved_fraction=m_boneProtection.m_fHitFrac;const auto saved_type=m_boneProtection.m_hitFracType;
+        m_boneProtection.m_bones_koeff.swap(table->m_bones_koeff);
+        m_boneProtection.m_fHitFrac=table->m_fHitFrac;m_boneProtection.m_hitFracType=table->m_hitFracType;
+        auto restore=[&]()noexcept{
+            m_boneProtection.m_bones_koeff.swap(table->m_bones_koeff);
+            m_boneProtection.m_fHitFrac=saved_fraction;m_boneProtection.m_hitFracType=saved_type;
+        };
+        struct Restore{decltype(restore)& fn;~Restore(){fn();}} scoped{restore};
+        const auto size=m_boneProtection.m_bones_koeff.size();
+        const auto check=[&](s16 bone){
+            auto at=m_boneProtection.m_bones_koeff.find(bone);
+            if(at==m_boneProtection.m_bones_koeff.end())at=m_boneProtection.m_bones_koeff.find(static_cast<s16>(BI_NONE));
+            if(at==m_boneProtection.m_bones_koeff.end()||GetBoneArmor(bone)!=at->second.armor||BonePassBullet(bone)!=at->second.BonePassBullet)return false;
+            for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
+                if(GetHitTypeProtection(type,bone)!=(config_.protection[n]*GetCondition())*at->second.koeff)return false;}
+            return true;
+        };
+        if(!check(static_cast<s16>(BI_NONE)))return false;
+        for(u16 bone=0;bone<rig.LL_BoneCount();++bone)if(!check(static_cast<s16>(bone)))return false;
+        return size==m_boneProtection.m_bones_koeff.size()&&GetCondition()==e.m_fCondition;
     }
     bool prepare(){
         if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady())return false;

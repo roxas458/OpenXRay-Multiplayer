@@ -1,6 +1,7 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "managed_scripted_emission.hpp"
+#include "managed_scripted_first_wave.hpp"
 #include "managed_clock_change_native.hpp"
 #include "managed_sleep_state.hpp"
 #include "personal_checkpoint_native.hpp"
@@ -309,8 +310,9 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // A native pulse already entered the actual condition commit. Its
     // uncertain postcondition survives even if managed_emission_fault could
     // not borrow/fence the old endpoint and bind() replaced Runtime.
-    if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy())return true;
+    if(managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||managed_scripted_emission::first_wave_ledger().busy())return true;
     if(menu_session::wants_campaign()&&managed_scripted_emission::checkpoint_faulted())return true;
+    if(menu_session::wants_campaign()&&managed_scripted_emission::first_wave_book().checkpoint_blocked())return true;
     if(native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().blocked())return true;
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -793,7 +795,7 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
 std::optional<managed_guest_attribution::Attempt> managed_attribution_begin(const personal::Binding& member,const observer_control::Lease& lease,const managed_guest_attribution::Source& source,const managed_guest_attribution::Target& target,float before) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(source.domain!=managed_guest_attribution::SourceDomain::gear||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+        if(source.domain!=managed_guest_attribution::SourceDomain::gear||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||!pending_inventory::managed_discharge_custody_current(source.transaction)||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||managed_scripted_emission::first_wave_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif
@@ -829,7 +831,7 @@ std::optional<managed_guest_attribution::Attempt> managed_attribution_begin_flig
     try{
         if(source.domain!=SourceDomain::flight||!managed_attribution_ready(member,lease)||!source.lease.same(lease.body_lifetime())||
            !g_pGameLevel||!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(source)||
-           pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
+           pending_inventory::managed_world_drop_blocked()||managed_scripted_emission::ledger().busy()||managed_scripted_emission::psychic_ledger().busy()||managed_scripted_emission::first_wave_ledger().busy()||member.manifest()!=native::campaign_manifest())return {};
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(typed_stock_quest::native::transaction_active())return {};
 #endif
@@ -887,6 +889,7 @@ void managed_emission_native_history_loaded() noexcept{
     // pinned load, and successful new game). Do not clear the clock fault at
     // a mere load request, reader rejection, save, scene fence or reconnect.
     managed_scripted_emission::native_load_completed();
+    managed_scripted_emission::first_wave_book().reset_stock_world();
     managed_clock_change::reset_stock_world();
     managed_sleep::reset_stock_world();
 }

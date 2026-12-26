@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cmath>
 #include "managed_scripted_emission.hpp"
+#include "managed_scripted_first_wave.hpp"
 #include "original_surge_shelter_roster.hpp"
 #include "managed_zone_geometry.hpp"
 #include "original_surge_task_adapter.hpp"
@@ -24,7 +25,7 @@ namespace {
 // label. The pinned source loader adds no Lua line break to its namespace
 // preamble. Only the exact independently inserted repeat callback line and
 // the enclosing original update call site can reach this provider.
-bool original_repeat_callsite()noexcept{
+bool exact_original_surge_callsite(int native_call_line,int update_call_line)noexcept{
     try{
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!xr_FS||!FS.path_exist("$game_scripts$"))return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
@@ -36,9 +37,9 @@ bool original_repeat_callsite()noexcept{
             if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return false;
             if(std::strcmp(frame.what,"C")==0)continue;
             if(!native_line){
-                if(source_name!=frame.source||frame.currentline!=original_surge_task::repeat_native_line)return false;
+                if(source_name!=frame.source||frame.currentline!=native_call_line)return false;
                 native_line=true;
-            }else if(source_name==frame.source&&frame.currentline==original_surge_task::repeat_update_line)return true;
+            }else if(source_name==frame.source&&frame.currentline==update_call_line)return true;
         }
         return false;
     }catch(...){return false;}
@@ -214,7 +215,7 @@ inline int observe_original_surge_roster(const char* manifest,double nearest,boo
             }
             return source_current()&&host_still();
         };
-        return roster_current()?complete(result,*observed_lease,*observed_pose,observed_step,roster_current):unavailable;
+        return roster_current()?complete(result,*observed_lease,*observed_pose,observed_step,observed_guest->P.z,roster_current):unavailable;
     }catch(...){return unavailable;}
 #else
     (void)manifest;(void)nearest;(void)require_host_cover;(void)complete;return unavailable;
@@ -232,10 +233,10 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!std::isfinite(serial)||serial<1||serial>UINT32_MAX||std::floor(serial)!=serial||
-           !std::isfinite(power)||power<=0.||power>1.||!original_repeat_callsite()||
+           !std::isfinite(power)||power<=0.||power>1.||!exact_original_surge_callsite(original_surge_task::repeat_native_line,original_surge_task::repeat_update_line)||
            !original_surge_task::installed_config_exact())return unavailable;
         return observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
-            const native_guest_actor::Observation& pose,u64 step,const auto& source_current){
+            const native_guest_actor::Observation& pose,u64 step,float,const auto& source_current){
             if(status!=static_cast<int>(sr::Guest::outside)&&status!=static_cast<int>(sr::Guest::unconditional))return unavailable;
             if(!source_current())return unavailable;
             auto& env=g_pGamePersistent->Environment();
@@ -250,6 +251,92 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
     }catch(...){return unavailable;}
 #else
     (void)manifest;(void)serial;(void)power;return unavailable;
+#endif
+}
+// Exact original first-wave birth: source call immediately follows the
+// stock start_wave/Play and stage flag, after a witnessed real pre-phase
+// transition in the same original Lua stages table.
+inline bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto whole=[](double n,double min,double max){return std::isfinite(n)&&n>=min&&n<=max&&std::floor(n)==n;};
+        if(!whole(serial,1.,UINT32_MAX)||!whole(tick,0.,100000.)||!whole(prior,0.,119.)||!whole(phase,120.,122.)||
+           !std::isfinite(origin)||std::abs(origin)>1000000.||double(static_cast<float>(origin))!=origin||
+           !exact_original_surge_callsite(original_surge_task::wave_birth_native_line,original_surge_task::wave_birth_update_line)||
+           !original_surge_task::installed_config_exact()||original_surge_party_active()!=1)return false;
+        namespace se=managed_scripted_emission;
+        const se::WaveBirth birth{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()},static_cast<u32>(serial),static_cast<u32>(tick),
+            static_cast<u32>(prior),static_cast<u32>(phase),Level().GetGameTime(),static_cast<float>(origin)};
+        return se::first_wave_book().born(birth);
+    }catch(...){return false;}
+#else
+    (void)serial;(void)tick;(void)origin;(void)prior;(void)phase;return false;
+#endif
+}
+// Exact stock wave plane after its actual playing/move branch. Guest
+// crossing is observed independently at its real solved native position,
+// never the story actor z/1stwavehit flag or a predicted camera position.
+inline int original_first_wave_observation(const char* manifest,double wave,double serial,double tick,double z,double power)noexcept{
+    namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto whole=[](double n,double min,double max){return std::isfinite(n)&&n>=min&&n<=max&&std::floor(n)==n;};
+        if(!whole(wave,1.,UINT32_MAX)||!whole(serial,1.,UINT32_MAX)||!whole(tick,0.,100000.)||
+           !std::isfinite(z)||std::abs(z)>1000000.||double(static_cast<float>(z))!=z||power!=2.5||
+           !exact_original_surge_callsite(original_surge_task::wave_plane_native_line,original_surge_task::wave_plane_update_line)||
+           !original_surge_task::installed_config_exact()||original_surge_party_active()!=1)return unavailable;
+        auto& book=se::first_wave_book();
+        const se::WavePlane plane{{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()},static_cast<u32>(wave),static_cast<u32>(tick),
+            Level().GetGameTime(),static_cast<float>(z)};
+        if(!book.observe_plane(plane))return unavailable;
+        return observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,u64 step,float actual_z,const auto& source_current){
+            if(!source_current())return unavailable;
+            const se::WaveOwner owner{pose.member,lease.session(),pose.birth,step,pose.world,pose.native_client,pose.id};
+            const auto cover=status==static_cast<int>(sr::Guest::outside)?se::WaveCover::outside:
+                status==static_cast<int>(sr::Guest::unconditional)?se::WaveCover::unconditional:se::WaveCover::unknown;
+            if(!book.observe_guest(owner,actual_z,cover))return unavailable;
+            // Keep the entire canonical roster and this exact independent
+            // stage/plane valid through the existing native mutation boundary.
+            const auto current=[&]{return book.eligible(owner,plane)&&source_current();};
+            if(!current())return unavailable;
+            const auto& env=g_pGamePersistent->Environment();
+            const auto roster=original_surge_task::fingerprint(std::string_view(manifest));
+            const se::Pulse pulse{plane.world,static_cast<u32>(serial),0,env.CurrentWeatherName.c_str(),static_cast<float>(power),
+                se::Kind::original_first_wave,roster,plane.game,plane.serial,owner.member};
+            if(!se::valid(pulse))return unavailable;
+            const auto result=native_guest_host_runtime::apply_scripted_emission(pulse,lease,pose,step,false,current);
+            if(!book.settle(owner,plane,result)&&(result==se::Result::applied||result==se::Result::recovery)){
+                // Actual effect may have crossed the irreversible native
+                // boundary; never retry the one-shot on a lost stage ACK.
+                se::first_wave_ledger().fault(pulse);
+                party_rollback::managed_emission_fault(pulse.world.epoch,pulse.world.level,pulse.world.generation);
+                return static_cast<int>(se::Result::recovery);
+            }
+            return static_cast<int>(result);
+        });
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)wave;(void)serial;(void)tick;(void)z;(void)power;return unavailable;
+#endif
+}
+inline bool original_first_wave_end(double wave)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        // A genuine original end_surge may already have stopped WFX or the
+        // socket may have dropped. Only that same native scene/load is
+        // necessary for this inverse, never a new guest role admission.
+        if(!std::isfinite(wave)||wave<1||wave>UINT32_MAX||std::floor(wave)!=wave||
+           !exact_original_surge_callsite(original_surge_task::wave_end_native_line,original_surge_task::wave_end_update_line)||
+           !g_pGameLevel||!Level().IsServer()||!Level().Server||!g_actor||g_actor->ID()!=0||Level().Objects.net_Find(0)!=g_actor)return false;
+        namespace se=managed_scripted_emission;
+        return se::first_wave_book().end(static_cast<u32>(wave),private_route_native::scene_serial(g_pGameLevel),se::native_load_serial());
+    }catch(...){return false;}
+#else
+    (void)wave;return false;
 #endif
 }
 // Opt-in local modding hook for an authored emission manager's single

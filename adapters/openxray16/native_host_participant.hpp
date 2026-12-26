@@ -19,11 +19,12 @@ namespace oxrmp::managed_consumable {struct Recipe;}
 class CActor;
 class CSE_Abstract;
 class CSE_ALifeCreatureActor;
+class CSE_ALifeItem;
 class xrClientData;
 class IGame_Persistent;
 class CInifile;
 class CLevel;
-namespace oxrmp::managed_supply {class StockRuck;}
+namespace oxrmp::managed_supply {class StockRuck;class LocalJacket;}
 namespace oxrmp::native_guest {
 class Registry;
 // Exact native host scene ownership, NOT native gameplay admission. Only the
@@ -73,6 +74,7 @@ class HostParticipant final {
     struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;std::optional<managed_avatar::Frame> rig;};
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
+    bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,bool& inverse_fault);
     bool apply_static_impact(u64 after,u64 step,bool eligible);
     bool medkit_condition(bool continuation=false)const noexcept;
     bool apply_managed_medkit_health(float amount,bool continuation=false);
@@ -89,7 +91,7 @@ class HostParticipant final {
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool scripted_telepatic_ready();
-    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&);
+    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave);
     bool apply_projectile_damage(const managed_projectile::Impact&);
     // Actual clock-owned durable wound state, never an action permission.
     bool damage_wound_owner()const noexcept;

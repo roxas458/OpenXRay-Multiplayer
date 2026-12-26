@@ -59,7 +59,7 @@ ordered(q,'native::is_host()', 'native::shared_campaign()', 'Level().IsServer()'
         'for(std::size_t i=0;i<roster->count;++i)','owned(*exact)','exact->inside(guest_point)',
         'sr::classify(inside_unconditional,inside_conditional)', 'if(!current||result<0||!observed_guest',
         'reinterpret_cast<std::uintptr_t>(exact)!=observed.body','exact->spawn_time()!=observed.spawned',
-        'exact->inside(*observed_guest)!=observed.inside','return roster_current()?complete(result,*observed_lease,*observed_pose,observed_step,roster_current):unavailable;')
+        'exact->inside(*observed_guest)!=observed.inside','return roster_current()?complete(result,*observed_lease,*observed_pose,observed_step,observed_guest->P.z,roster_current):unavailable;')
 assert not any(x in q for x in ('ChangeHealth(','SetTaskState(','managed_emission_fault(','apply_scripted_emission(','GE_HIT','->Die(','->Hit('))
 assert 'return managed_shelter_native::original_surge_roster_status(manifest,nearest)' in read('adapters/openxray16/runtime_impl.hpp')
 fixture=read('tests/managed_scripted_emission.cpp');assert 'sr::Guest::conditional_unknown' in fixture and '!adapter::adapt(unknown,adapter::source_sha1)' in fixture
@@ -69,25 +69,35 @@ if len(sys.argv)>2:
     b=Path(sys.argv[2]).read_bytes()
     assert len(b)==52108 and hashlib.sha1(b).hexdigest()=='240686a7a7056b5284f03ba89011addbe38f6bf7'
     assert hashlib.sha256(b).hexdigest()=='9b3aa18f0c7b6458cc48e70888d382c355aae92f883421c04fded4b674b220a2' and fnv(b)==0xfe1c51a020eb38c5
-    chunks=dict(re.findall(r'std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S));chunks.update(dict(re.findall(r'std::string_view (\w+)="([^"]*)";',adapter)));assert len(chunks)==10
-    inserts=[(int(off),int(ctx,16),name) for off,ctx,name in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)\}',adapter)]
-    assert len(inserts)==8
-    for off,ctx,name in inserts:assert fnv(b[off-16:off+16])==ctx and name in chunks
+    chunks=dict(re.findall(r'std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S));chunks.update(dict(re.findall(r'std::string_view (\w+)="([^"]*)";',adapter)));assert len(chunks)==15
+    inserts=[(int(off),int(ctx,16),name,bool(pulse)) for off,ctx,name,pulse in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)(,true)?\}',adapter)]
+    assert len(inserts)==13
+    for off,ctx,name,_ in inserts:assert fnv(b[off-16:off+16])==ctx and name in chunks
     for pulses in (False,True):
-        selected=[i for i in inserts if pulses or i[0]<25970 or i[0]>28889]
+        selected=[i for i in inserts if pulses or not i[3]]
         transformed=bytearray(b)
-        for off,_,name in reversed(selected):transformed[off:off]=chunks[name].encode()
+        for off,_,name,_ in reversed(selected):transformed[off:off]=chunks[name].encode()
         transformed.extend(chunks['wrappers'].encode())
         if pulses:
             assert b'local cover, oxrmp_pulse_roster = oxrmp_observe_update_cover(self, function() return self:get_nearest_cover() end)' in transformed
             call=b'level.oxrmp_original_surge_telepatic(roster, oxrmp_surge_serial, power)'
             outer=b'oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)'
-            assert transformed[:transformed.index(call)].count(b'\n')+1==350
-            assert transformed[:transformed.index(outer)].count(b'\n')+1==750
+            assert transformed[:transformed.index(call)].count(b'\n')+1==353
+            assert transformed[:transformed.index(outer)].count(b'\n')+1==806
+            actual_sites={
+                b'level.oxrmp_original_first_wave_birth(oxrmp_wave_birth_serial':381,
+                b'oxrmp_note_wave_birth(self, oxrmp_prior_wave_phase':638,
+                b'level.oxrmp_original_first_wave_observation(roster or':394,
+                b'oxrmp_observe_first_wave(self, wave, oxrmp_pulse_roster':820,
+                b'level.oxrmp_original_first_wave_end(w.serial)':402,
+                b'oxrmp_note_wave_end(self) end':277
+            }
+            for term,line in actual_sites.items():
+                assert transformed.count(term)==1 and transformed[:transformed.index(term)].count(b'\n')+1==line
         else: assert b'oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)' not in transformed
         # Both insertion-only inverses preserve EVERY private original byte.
         del transformed[-len(chunks['wrappers'].encode()):]
-        for off,_,name in selected:
+        for off,_,name,_ in selected:
             count=len(chunks[name].encode());assert transformed[off:off+count]==chunks[name].encode();del transformed[off:off+count]
         assert transformed==b
     if len(sys.argv)>4:
@@ -105,14 +115,47 @@ print('ORIGINAL_SURGE_TASK_ADAPTER_SOURCE_OK exact mounted AtmosFear pin, origin
 ordered(installed,'installed_config_exact()','FS.update_path(effective,"$game_config$"','FS.r_open(effective)','input.ptr->length()!=config_bytes',
     'fingerprint(source)!=config_fingerprint','exact_config(source,crypto::xr_sha1::calculate')
 assert 'std::strcmp(name,"atmosfear")' in installed and 'size!=atmosfear_bytes' in installed and 'adapt_atmosfear(source,crypto::xr_sha1::calculate' in installed
-assert 'pulses||item.offset<25970||item.offset>28889' in adapter and 'if(!use(item))continue' in adapter
+assert 'pulses||!item.pulse' in adapter and 'if(!use(item))continue' in adapter
 assert "type(original_power) ~= 'function'" in adapter and 'manager ~= atmosfear' in adapter and 'manager.hit_power ~= original_power' in adapter
 assert 'manager.atmosfear, factor/50, pulse_type' in adapter and 'level.oxrmp_original_surge_telepatic(roster, oxrmp_surge_serial, power)' in adapter
 assert 'oxrmp_observe_repeat_pulse(self, oxrmp_pulse_roster, self.hitFactor, h.type)' in adapter
-assert 'repeat_native_line=350,repeat_update_line=750' in adapter
-assert 'lua_getstack(vm,depth,&frame)' in native and 'lua_getinfo(vm,"Sl",&frame)' in native and 'frame.currentline!=original_surge_task::repeat_native_line' in native
-assert 'frame.currentline==original_surge_task::repeat_update_line' in native and 'original_repeat_callsite()' in native
+assert 'repeat_native_line=353,repeat_update_line=806' in adapter
+assert 'lua_getstack(vm,depth,&frame)' in native and 'lua_getinfo(vm,"Sl",&frame)' in native and 'frame.currentline!=native_call_line' in native
+assert 'frame.currentline==update_call_line' in native and 'exact_original_surge_callsite(original_surge_task::repeat_native_line,original_surge_task::repeat_update_line)' in native
 assert 'observe_original_surge_roster(manifest,0.,false' in native and 'observe_original_surge_roster(manifest,nearest,true' in native
 assert 'return roster_current()?complete(' in native and 'def("oxrmp_original_surge_telepatic"' in patch
 assert 'inherited(update("$game_config$", szFileName)' in stock('xrServerEntities/script_ini_file.cpp')
-print('ORIGINAL_REPEAT_SURGE_SOURCE_OK exact three mounted dependencies; original update cadence and independent whole-roster guest exposure; no first-wave/survival or original source publication')
+print('ORIGINAL_REPEAT_SURGE_SOURCE_OK exact three mounted dependencies; original update cadence and independent whole-roster guest exposure; no final survival or original source publication')
+
+# Genuine first-wave phase/birth/playing source and per-member stage.
+ordered(adapter,'local oxrmp_wave_phase = nil','old.manager == manager and old.stages == manager.stages','prior >= 120','phase - prior > 2',
+    'wave.inited_time ~= tick','level.oxrmp_original_first_wave_birth','w.stages ~= manager.stages','w.wave ~= wave',
+    'oxrmp_unprotected_surge_wave(manager.atmosfear)','level.oxrmp_original_first_wave_observation','manager.started or not manager.finished',
+    'level.oxrmp_original_first_wave_end')
+assert 'return 2.5' in adapter and 'manager.hit_power ~= original_power' in adapter
+assert 'wave_birth_native_line=381,wave_birth_update_line=638,wave_plane_native_line=394,wave_plane_update_line=820,wave_end_native_line=402,wave_end_update_line=277' in adapter
+assert 'wave_ended,true' in adapter and 'wave_phase,true' in adapter and 'wave_born,true' in adapter and 'wave_observed,true' in adapter
+birth=native[native.index('inline bool original_first_wave_birth('):native.index('inline int original_first_wave_observation(')]
+ordered(birth,'exact_original_surge_callsite(original_surge_task::wave_birth_native_line','installed_config_exact()','original_surge_party_active()!=1',
+    'WaveBirth birth','Level().GetGameTime()','first_wave_book().born(birth)')
+first=native[native.index('inline int original_first_wave_observation('):native.index('inline bool original_first_wave_end(')]
+ordered(first,'exact_original_surge_callsite(original_surge_task::wave_plane_native_line','installed_config_exact()','original_surge_party_active()!=1',
+    'WavePlane plane','book.observe_plane(plane)','observe_original_surge_roster(manifest,0.,false','actual_z',
+    'WaveOwner owner{pose.member','sr::Guest::outside','book.observe_guest(owner,actual_z,cover)','book.eligible(owner,plane)',
+    'Kind::original_first_wave','native_guest_host_runtime::apply_scripted_emission','book.settle(owner,plane,result)')
+assert 'first_wave_ledger().fault(pulse)' in first and 'managed_emission_fault' in first
+end=native[native.index('inline bool original_first_wave_end('):native.index('inline int scripted_emission_health_pulse(')]
+ordered(end,'exact_original_surge_callsite(original_surge_task::wave_end_native_line','Level().IsServer()','first_wave_book().end(',
+    'private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()')
+book=read('adapters/openxray16/managed_scripted_first_wave.hpp')
+ordered(book,'b.previous_phase<120','b.phase>=120&&b.phase<=122','b.phase-b.previous_phase<=2','reset_stock_world()','bool born(','if(!valid(b)||held_.load(std::memory_order_relaxed))',
+    'bool observe_plane(','p.world.same_history(birth_->world)','p.z!=expected','consecutive_=plane_&&!gap_','bool observe_guest','row->spent',
+    'row->owner.same_body(owner)&&owner.step>=row->owner.step&&consecutive_','row->observation+1==observation_','if(!current)row->armed=false',
+    'z<=plane_->z-.02f','row->armed=true','z<=plane_->z+.02f','cover==WaveCover::unknown','row->ready=row->armed&&cover==WaveCover::outside',
+    'bool settle(','row->spent=true','bool end(','scene!=birth_->world.scene||load!=birth_->world.load','held_.store(false,std::memory_order_release)')
+assert 'held_.load(std::memory_order_acquire)' in book and 'held_.store(true,std::memory_order_release)' in book
+assert 'waves.observe_guest(alice,8.f,WaveCover::unconditional)' in fixture and 'source gap broke arming' in fixture and 'waves.reset_stock_world()' in fixture
+recovery=read('adapters/openxray16/party_rollback_runtime.inc')
+assert 'first_wave_book().checkpoint_blocked()' in recovery and 'first_wave_book().reset_stock_world()' in recovery
+assert 'def("oxrmp_original_first_wave_birth"' in patch and 'def("oxrmp_original_first_wave_observation"' in patch and 'def("oxrmp_original_first_wave_end"' in patch
+print('ORIGINAL_FIRST_WAVE_SOURCE_OK actual original phase/Play/plane, independently armed per-member stage, exact 2.5 unprotected V6 effect, durable checkpoint fence; no final survival claim')

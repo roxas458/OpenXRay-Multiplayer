@@ -30,6 +30,9 @@ int party_restrictor_status(double id) noexcept;
 int original_surge_party_active() noexcept;
 int original_surge_roster_status(const char* manifest,double nearest) noexcept;
 int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept;
+bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept;
+int original_first_wave_observation(const char* manifest,double wave,double serial,double tick,double z,double power) noexcept;
+bool original_first_wave_end(double wave) noexcept;
 // Local authored emission manager only; -2 recovery, -1 unavailable, 0 sheltered, 1 applied.
 int scripted_emission_health_pulse(double restrictor,double serial,double loss) noexcept;
 // Exact original bundled host sleep UI and its one actual stock clock jump.

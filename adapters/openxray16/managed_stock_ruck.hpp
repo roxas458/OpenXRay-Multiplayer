@@ -792,6 +792,28 @@ public:
             auto restored=capture(actual);return restored&&*restored==*before?echo_active::Outcome{S::denied,std::move(restored)}:echo_active::Outcome{S::recovery,{}};
         }catch(...){return {S::recovery,{}};}
     }
+    // A native body/armor resource preflight borrows only the exact existing
+    // passive owned item. No unowned item, profile-only row, guessed model,
+    // generic stock inventory event or public slot is exposed. Verify the
+    // whole bag and the exact native child again after its synchronous inverse.
+    using JacketVisit=std::function<bool(LocalJacket&,const CSE_ALifeItem&,u16)>;
+    bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit){
+        if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
+           npc_handoff::journal().blocked()||reload::journal().blocked())return false;
+        const auto before=capture(actual);if(!before||before->outfit||before->hand||before->detector)return false;
+        const auto found=std::find_if(units_.begin(),units_.end(),[](const Unit& u){return u.kind==personal::Kind::jacket;});
+        if(found==units_.end())return false;
+        const auto at=static_cast<std::size_t>(found-units_.begin());auto& u=*found;auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!jacket||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
+        const auto logical=u.logical;const auto bag=identity_.mark(),birth=u.born.mark();const auto ticket=*u.ticket;
+        const auto* entity=u.entity.get();const auto id=entity->ID;
+        if(!visit(*jacket,*entity,logical)||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
+        const auto& retained=units_[at];
+        if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||retained.logical!=logical||!retained.born.mark().same(birth)||
+           !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalJacket*>(retained.local.get())!=jacket||
+           !actual(*retained.entity)||!owned(*retained.entity,*retained.ticket,birth))return false;
+        const auto after=capture(actual);return after&&*after==*before&&identity_.mark().same(bag);
+    }
     using EchoVisit=std::function<bool(LocalEcho&,const CSE_ALifeItem&,u16)>;
     bool visit_active_echo(const Exact& actual,const Own& owned,const EchoVisit& visit){
         if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||

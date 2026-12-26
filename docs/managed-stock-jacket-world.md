@@ -62,3 +62,41 @@ peers never receive the new opcode. Manually verify 0→9→0 on the same host w
 with an equipped PM, save/restore across each confirmed stage, and test refusal
 when the host is too far away or an unsupported model is installed. No automatic
 build or gameplay validation has been run.
+
+## Exact owned wear and native equip prerequisites (still not wearable)
+
+The native `LocalJacket` and its actual owned `CSE_ALifeItemCustomOutfit` now
+restore and compare a separate exact binary32 wear word for the single
+novice jacket. The optional V7 private group format records that exact word
+only when it really exists, without upgrading any previously pristine or
+unknown row. V1–V6 bytes remain unchanged. V7 can retain the complete V6
+physiology snapshot or an independently absent condition field. Known wear
+is never replaced by a rounded UI percent, automatically repaired or silently
+forgotten. The original passive world pickup/drop still admits only one
+pristine stock jacket; a worn exact personal row is not a new public pickup,
+drop, starter grant or inventory transfer.
+
+A separate private native preflight now borrows the exact same actual owned
+jacket/CSE and protected CActor. It validates the installed original
+`bones_koeff_protection` table, loads it using the actual stock
+`SBoneProtections::reload` against the proposed installed CoP actor rig, checks
+all native armor/pass-bullet/protection getters on that jacket, and restores
+its passive table. It also checks the actual intended `actor_visual`, exact
+bone index/name/parent correspondence, stock idle animations and look
+callbacks, then prepares a real alternate `CCF_Skeleton` in a synchronous
+reversible resource transaction on the same protected body. The original
+model, CForm, default outfit and owner/solver step stay exact, and the
+candidate is destroyed only after restoring the old native pointers. The
+preflight scope rejects pending damage, medicine, world custody or other
+transactions; uncertain resource inverses are faulted rather than silently
+accepted. Unsupported armor recipes and rigs are refused.
+
+This preflight does **not** enter `OUTFIT_SLOT` or apply a hit, is deliberately
+not dispatched through gameplay OV11, and is not a user-visible armor state.
+The current native guest condition/damage lanes still assume no outfit and
+must be updated together to settle actual stock `HitOutfitEffect` and exact
+native/CSE wear, retain every durable condition field and handle all admitted
+zone/psy/radiation/melee/static/projectile effects without false immunity. Do
+not enable the slot, change the body visual or advertise armor before those
+postconditions are established. Only source checks were run; the user's
+manual matched Windows test remains necessary.

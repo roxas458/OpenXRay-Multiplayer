@@ -351,7 +351,7 @@ inline bool valid(const Definition& d){
     if(d.symbolic_effect&&(story||d.kind==Kind::grant||!d.symbolic_effect->symbolic()||!valid(*d.symbolic_effect)))return false;
     const auto& signal=selected_signal(d);
     if(bool(d.outcome_source)!=!signal.empty()||
-       (d.outcome_source&&(!valid(*d.outcome_source)||managed_sleep_story::reserved(signal)||d.item_payment||signal==d.give_info||
+       (d.outcome_source&&(!valid(*d.outcome_source)||managed_sleep_story::reserved(signal)||(d.item_payment&&d.kind!=Kind::finish)||signal==d.give_info||
         std::find(d.have.begin(),d.have.end(),signal)!=d.have.end())))return false;
     if(selected_signal_additions(d).size()!=d.outcome_additions.size()||
        !valid_task_signals(d.signals,d.complete_info,d.completion,d.fail_info,d.failure)||task_signals_have(d.signals,d.give_info))return false;
@@ -774,7 +774,10 @@ public:
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||
            inflight_->progress_flags||inflight_->progress_confirmed)return false;
         try{
-            if(!progress_before(inflight_->before.definition,known))return false;
+            // The original item handoff must already have an actual
+            // destination NPC receipt before preparing any coupled stock
+            // terminal output. A mere private debit is not permission.
+            if((inflight_->before.definition.item_payment&&!handoff_ready(r))||!progress_before(inflight_->before.definition,known))return false;
             inflight_->progress_flags=known;return true;
         }catch(...){return false;}
     }
@@ -784,7 +787,14 @@ public:
            !inflight_->progress_flags||inflight_->progress_confirmed)return false;
         try{
             const auto& b=inflight_->before;
-            if(same_scope(b.scope,scope)&&b.bags==bags&&transition(b.definition,b.journal,after)&&
+            const auto* base=&b.bags;
+            if(b.definition.item_payment){
+                // Same owner frame as the proved physical delivery. No
+                // pre-debit bag, lost custody or fresh arbitrary wallet
+                // can seal the original stock terminal info receipt.
+                base=handoff_ready(r)&&inflight_->delivered?&*inflight_->delivered:nullptr;
+            }
+            if(base&&same_scope(b.scope,scope)&&*base==bags&&transition(b.definition,b.journal,after)&&
                progress_delta(b.definition,*inflight_->progress_flags,known)){
                 inflight_->progress_confirmed=true;return true;
             }
