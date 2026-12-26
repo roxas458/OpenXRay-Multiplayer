@@ -13,6 +13,7 @@
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
 #include "resident_medkit.hpp"
+#include "cop_world_supply_script.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
@@ -451,9 +452,28 @@ bool confirm_promoted_echo(std::uint16_t id,const void* registry,const void* exa
     (void)id;(void)registry;(void)exact_cse;(void)birth;(void)origin;return false;
 #endif
 }
+// Only a real stock-generated, pristine S_FOOD instance is transferable
+// from public custody to a private bag. Its original scripted server object
+// is destroyed by the existing stock path, never reinterpreted as a plain CSE.
+bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem& entity,const resident_inventory::SupplyRecipe& recipe){
+    using Native=resident_inventory::NativeSupply;
+    if(recipe.cls!=Native::cop_food||typeid(obj)!=typeid(CFoodItem)||obj.GetClassId()!=recipe.cls||
+       entity.m_tClassID!=recipe.cls||typeid(entity)==typeid(CSE_ALifeItem)||!pSettings||
+       pSettings->line_exist(recipe.section,"story_id")||entity.m_ini_string.size()||
+       (entity.m_ini_file&&!entity.m_ini_file->sections().empty())||
+       entity.m_story_id!=INVALID_STORY_ID||entity.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+       !entity.s_name.c_str()||std::strcmp(entity.s_name.c_str(),recipe.section)||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),recipe.section)||
+       &supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||
+       obj.object_removed()||!obj.getVisible()||!obj.getEnabled()||obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||
+       obj.spawn_ini()||supply.IsQuestItem()||supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       supply.GetCondition()!=1.f||entity.m_fCondition!=1.f||supply.Weight()!=entity.m_fMass||supply.Cost()!=entity.m_dwCost||
+       !supply.cast_eatable_item()||supply.cast_eatable_item()->GetRemainingUses()!=1||supply.cast_eatable_item()->GetMaxUses()!=1)return false;
+    return cop_supply::ordinary(entity);
+}
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
-        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto* recipe=resident_inventory::recipe(kind);
+        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
         if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa))return {};
 #if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(jacket||echo||medusa)return {};
@@ -461,7 +481,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           (!jacket&&!echo&&!medusa&&!resident_inventory::NativeSupply::config(kind)))return {};
+           (!jacket&&!echo&&!medusa&&!recipe))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -503,13 +523,17 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
                kit->GetDropManual()||!kit->cast_eatable_item()||kit->cast_eatable_item()->GetRemainingUses()!=1||kit->cast_eatable_item()->GetMaxUses()!=1)continue;
             std::uint64_t section{};if(!actual(obj->ID(),section,at)||section!=section_id(recipe->section)||state().stock_edges.pending(obj->ID()))continue;
             e=dynamic_cast<CSE_ALifeItem*>(public_server(*obj));
-            if(!e||typeid(*e)!=typeid(CSE_ALifeItem)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+            if(!e||(recipe->cls!=resident_inventory::NativeSupply::cop_food&&typeid(*e)!=typeid(CSE_ALifeItem))||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
                e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
-               e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
+               e->RespawnTime||!e->children.empty()||e->m_ini_string.size()||!e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||
+               (e->m_ini_file&&(recipe->cls!=resident_inventory::NativeSupply::cop_food||!e->m_ini_file->sections().empty()))||
                e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section)||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
                sim.graph().level().object(obj->ID(),true)!=e)continue;
-            if(kind==personal::Kind::antirad&&!exact_antirad(*obj,*kit,*e))continue;
-            if(managed_supply::world_drop::food(kind)&&!exact_food(*obj,*kit,*e,*recipe))continue;
+            if(recipe->cls==resident_inventory::NativeSupply::cop_food){if(!exact_cop_food(*obj,*kit,*e,*recipe))continue;}
+            else {
+                if(kind==personal::Kind::antirad&&!exact_antirad(*obj,*kit,*e))continue;
+                if(managed_supply::world_drop::food(kind)&&!exact_food(*obj,*kit,*e,*recipe))continue;
+            }
             const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
             }
             Fvector center;obj->Center(center);
@@ -553,6 +577,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             placement=birth->birth;
         }
         const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
+        // Reborrow the same actual public object and recheck the original
+        // script identity before opening the irreversible consume journal.
+        if(recipe&&recipe->cls==resident_inventory::NativeSupply::cop_food){
+            auto* item=smart_cast<CInventoryItem*>(selected);
+            if(!item||public_server(*selected)!=entity||!exact_cop_food(*selected,*item,*entity,*recipe))return {};
+        }
         if(!placement)return {};const auto key=pickup::journal().begin(source,*placement,pickup::Clock::now());if(!key)return {};
         // Actual stock action on the ordinary world item owned by actor0's
         // local server client, NOT a protected participant receiving GE_*.

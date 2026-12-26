@@ -17,6 +17,12 @@ ordered(native,"Rows capture(","ng::valid(own)","!own.body.health","role.op!=nr:
         "npc_scene::valid_host(host->actor)","inside(host->actor.cm)","project(own.body.position,own.body.yaw,host->actor.cm)",
         "peer.native_player_name(verified,0,host->actor.model)","peer.observer_scene_view(verified)",
         "observer_scene::valid(*others)","others->grant==own.grant","row.visual!=own.grant","inside(row.cm)")
+# All four participants need distinct remote marks, not overlapping P labels.
+# Rank the actual sorted visual serials including our own grant, before local
+# visibility filtering. Use a bounded three-row legend for the four-player view.
+assert 'companion_rank(own.grant,others->rows,row.visual)' in native
+assert 'row.marker' in native and 'std::to_string(rank)' in native
+assert 'legend_limit' in native and 'row.nickname' in native.split('legend_limit',1)[1]
 assert "font->SetAligment(align);font->SetColor(old)" in native
 assert "AddMapLocation(" not in native and "SetTaskState(" not in native and "RayPick(" not in native
 host=read("net/src/npc_scene_endpoint.inc").split("Endpoint::npc_host_view")[1]

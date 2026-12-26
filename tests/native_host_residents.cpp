@@ -258,7 +258,20 @@ bool native_dynamic_walk(const CDB::MODEL& mesh,const Fbox& bounds){
     const auto team_clear=[&](const Fvector& a,const Fvector& b){return squad.allows(a,b);};
     if(!companion||!companion->drive(mesh,bounds,{},0.f,team_clear))return false;
     for(unsigned i=0;i<5;++i)if(!companion->drive(mesh,bounds,east,.05f,team_clear))return false;
-    return world.Stats.ObjectCount==0&&companion->position().x<=.1f;
+    if(world.Stats.ObjectCount!=0||companion->position().x>.1f)return false;
+    // Three independently observed private guest footprints; a fourth
+    // pending movement must not pass through even one. Missing reservation
+    // evidence blocks movement/spawn rather than treating an unknown peer
+    // as empty space. A pre-existing overlap may retreat but not deepen.
+    dynamic_walk::Reservations three;Fvector a,b,c,from,to;
+    a.set(.6f,0.f,0.f);b.set(-.6f,0.f,0.f);c.set(3.f,0.f,3.f);
+    if(!three.add(a)||!three.add(b)||!three.add(c)||!three.complete())return false;
+    from.set(0.f,0.f,0.f);to.set(.1f,0.f,0.f);
+    if(three.allows(from,to))return false;
+    to.set(0.f,0.f,.1f);if(!three.allows(from,to))return false; // outward from both overlap centers
+    from.set(2.f,0.f,3.f);to.set(2.4f,0.f,3.f);if(three.allows(from,to))return false;
+    three.invalidate();to.set(10.f,0.f,10.f);if(three.complete()||three.allows(to,to)||three.add(to))return false;
+    return world.Stats.ObjectCount==0;
 }
 
 // Actual CSE gaze, stock CDB and registered native dynamic bounds. No retail

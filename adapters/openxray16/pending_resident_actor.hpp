@@ -112,18 +112,26 @@ class PendingResidents final{
             return pending_inventory::handle(lease,binding,kind);
         return Result::denied;
     }
-    dynamic_walk::Reservations reservations(const observer_control::Links& links,const bootstrap::Token* except=nullptr){
+    dynamic_walk::Reservations reservations(const observer_control::Scope& scope,const observer_control::Links& links,const bootstrap::Token* except=nullptr){
         dynamic_walk::Reservations out;
         for(std::size_t i=0;i<links.size;++i){
             const auto& token=links.members[i].offer.token;if(except&&token==*except)continue;
             if(const auto lease=book_.lease(token)){
+                const auto link=book_.local_link(*lease);
+                if(!link||!observer_control::same(*link,links.members[i])){out.invalidate();break;}
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
                 if(managed_.held(*lease)){
-                    if(managed_.live(active_scope_,*lease))if(const auto p=preparation_.current(active_scope_,*lease,preparation_time(Clock::now())))out.add(foot(*p));
+                    // A transport-paced seed may lag the actual native
+                    // solver. Reserve the latest exact solved owner sample,
+                    // not the old pending body or last network feedback.
+                    const auto actual=managed_.solved(scope,*lease,preparation_time(Clock::now()));
+                    if(!actual||!actual->role.alive()||!actual->solved.step||!out.add(foot(actual->solved.seed))){
+                        out.invalidate();break;
+                    }
                     continue;
                 }
 #endif
-                book_.observe(*lease,[&](Body& b){out.add(b.reserved_position());return true;});
+                if(!book_.observe(*lease,[&](Body& b){return out.add(b.reserved_position());})){out.invalidate();break;}
             }
         }
         return out;
@@ -295,8 +303,9 @@ public:
             // The very first feedback is only possible after actual native
             // collision validation near the host. No pose from a
             // guest, Save claim, NPC stream or static map renderer can seed it.
-            auto occupied=reservations(links);
+            auto occupied=reservations(scope,links);
             auto create=[&](const observer_control::Link&){
+                if(!occupied.complete())return std::unique_ptr<Body>{};
                 const auto clear=[&](const Fvector& a,const Fvector& b){return dynamic_walk::host_allows(a,b)&&occupied.allows(a,b);};
                 const auto spawn=dynamic_walk::nearby_spawn(*mesh,bounds,actor->Position(),[&](const Fvector& p){return clear(p,p);});
                 if(!spawn)return std::unique_ptr<Body>{};
@@ -306,11 +315,11 @@ public:
                 if(!b||!std::isfinite(angle)||angle<-18001.f||angle>18001.f)return std::unique_ptr<Body>{};
                 companion_input::Move initial{};initial.yaw=std::int16_t(std::clamp(std::lround(angle),-18000L,18000L));
                 if(!b->drive(*mesh,bounds,initial,0.f,clear))return std::unique_ptr<Body>{};
-                occupied.add(*spawn);return b;
+                if(!occupied.add(*spawn))return std::unique_ptr<Body>{};return b;
             };
             // Do not permanently reject a new offer merely because the host is
             // temporarily paused. Existing bodies cannot step while paused.
-            const auto n=book_.sync(scope,links,create,!frozen);report(n,note);
+            const auto n=book_.sync(scope,links,create,!frozen&&occupied.complete());report(n,note);
             if(frozen||!n){
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
                 preparation_.clear();
@@ -350,13 +359,13 @@ public:
                         return true;
                     }
 #endif
-                    const auto neighbors=reservations(links,&links.members[i].offer.token);
+                    const auto neighbors=reservations(scope,links,&links.members[i].offer.token);
                     const auto clear=[&](const Fvector& a,const Fvector& c){return dynamic_walk::host_allows(a,c)&&neighbors.allows(a,c);};
                     // Even a stationary observer has a new native collision-
                     // validated pose for action processing. A missing input is
                     // a zero-duration step at the last accepted body look.
                     companion_input::Move idle{};idle.yaw=b.walk_yaw();idle.pitch=b.walk_pitch();
-                    if(!b.drive(*mesh,bounds,cmd?*cmd:idle,cmd?dt:0.f,clear)){
+                    if(!b.drive(*mesh,bounds,cmd?*cmd:idle,cmd&&neighbors.complete()?dt:0.f,clear)){
                         b.disable_walk();native::observer_stop_control(*lease);
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
                         preparation_.forget(*lease);
@@ -366,10 +375,11 @@ public:
                     }
                     if(const auto pose=b.walk_pose();pose&&native::observer_feedback(*lease,*pose,b.walk_pitch())){
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
-                        (void)preparation_.record(scope,*lease,{*pose,b.walk_pitch()},preparation_time(now));
+                        if(neighbors.complete())(void)preparation_.record(scope,*lease,{*pose,b.walk_pitch()},preparation_time(now));
+                        else preparation_.forget(*lease); // no new native admission from an unverified party footprint
 #endif
                         native::handle_observer_action(*lease,[&](const personal::Binding& member,observer_action::Kind kind){
-                            return dispatch_action(*lease,member,kind);
+                            return neighbors.complete()?dispatch_action(*lease,member,kind):observer_action::Outcome{observer_action::Result::denied};
                         });
                     }
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)

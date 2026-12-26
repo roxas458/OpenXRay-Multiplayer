@@ -42,6 +42,18 @@ retains a socket, not an installed checkpoint or permission to act. After
 the minute mark, 2.5 seconds without a qualifying renewal closes it; native
 source, role, action and query freshness limits remain independently shorter.
 A new world/offer does not inherit the renewal.
+
+Native-managed transport admits at most three remote NPSB sockets (including
+pending preflight candidates), giving host + three guests. Independent peer
+identifiers, leases, actual native actor/client incarnations and solver roles
+must remain distinct. A conflicting local native observation cannot replace
+another peer's established row. The host can read a complete current managed
+cohort through `Endpoint::native_guest_party_members()` only when every
+physical remote socket has its own current exact acknowledgement; pending,
+legacy or ambiguous slots make that query unavailable. This is a read-only
+cohort witness, not a grant for existing single-owner stock combat, sleep or
+save providers. Verified end-to-end four-player CoP gameplay still requires
+integrated native custody and the user's Windows tests.
 The native managed role is scoped to the original socket's immutable offer
 and its paired control grant. Publishing a later verified checkpoint (even
 on the same map and host session) fences the old role. The native rejoin

@@ -81,11 +81,11 @@ def main():
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]
     ordered(old,'gate().take','execute(&*v')
     multi=native[native.index('ConversationResult choose_checked('):native.index('ConversationResult conversation_begin_normal(')]
-    ordered(multi,'inspect_graph','conversation().choose','gate().take','execute(&terminal')
+    ordered(multi,'inspect_graph','visit.choose','gate().take','execute(&terminal')
     managed=native[native.index('bool managed_exact('):]
     assert 's.role!=guest_story::Role::managed_host_participant' in managed and 'endpoint.native_guest_role_current(lease)' in managed
     assert 's.lease_life.same(lease.body_lifetime())' in managed and 'grant->scope.identity.birth==s.managed->birth' in managed
-    assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true)' in managed
+    assert 'choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent,visit)' in managed and 'begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true,visit)' in managed
     assert 'member_supplies(CActor& a,const Scope& s,const Bag& stamped)' in native and 'verified_supply_kinds(stamped);if(!kinds)return {};' in native and 'pending_inventory::sample_managed(*s)' in native
     # Passive verified PM and ammunition remain in exact native Bag custody
     # but never become scripted supply selectors or quest handoff recipes.

@@ -31,6 +31,47 @@ int main(){
     personal::Store store(dir);
     const personal::CheckpointKey checkpoint{campaign_level_id(profile.adapter),111,500},missing{checkpoint.level,222,500};
     bool witness=true;auto proof=[&]{return witness;};
+    // Three durable guests, selected primary not the first UUID. The group
+    // remains immutable until a new full common save seals all rows.
+    {
+        const auto group_root=dir/"party";CHECK(fs::create_directory(group_root));
+        personal::Store parties(group_root);
+        const auto low=personal::bind_guest(profile,campaign,{1,2}),high=personal::bind_guest(profile,campaign,{31,32});
+        CHECK(low&&high);
+        const pi::Roster roster{*high,*key,*low}; // deliberately not disk order
+        std::optional<pi::FirstEnrollment> first;
+        auto initial=pi::prepare(parties,profile,campaign,checkpoint,*key,pi::Approval::first,proof,true,&first,
+            personal::StarterKit::managed_supplies,{},roster);
+        CHECK(initial&&initial->size()==3&&first);
+        const auto* selected=pi::select_member(*initial,*key);CHECK(selected&&selected!=&initial->front());
+        CHECK(first->consume(checkpoint,*selected));
+        auto same_group=parties.load_checkpoint(profile,campaign,checkpoint);
+        CHECK(pi::exact_group(same_group,roster,true)&&!pi::exact_group(same_group,*key,true));
+        CHECK(!pi::exact_group(same_group,pi::Roster{*key,*key,*low},true));
+        CHECK(!pi::exact_group(same_group,pi::Roster{*key,*low},true));
+        CHECK(!pi::prepare(parties,profile,campaign,missing,*key,pi::Approval::first,proof,true,nullptr,
+            personal::StarterKit::managed_supplies,{},roster)); // existing namespace cannot mint again
+        managed_supply::Source source{profile,campaign,checkpoint,*selected,*initial};
+        managed_supply::Handoff custody; lifetime::Owner selected_owner;
+        auto live=custody.acquire(source,selected_owner.mark());CHECK(live);live->money=28;
+        auto changed_base=source;changed_base.group.front().state.money=11;
+        CHECK(!custody.snapshot_live(changed_base,selected_owner.mark(),*live));
+        const auto settled=custody.snapshot_live(source,selected_owner.mark(),*live);CHECK(settled&&settled->members.size()==3);
+        CHECK(pi::select_member(settled->members,*key)->state.money==28);
+        CHECK(pi::select_member(settled->members,*low)->state==pi::select_member(*initial,*low)->state);
+        CHECK(pi::select_member(settled->members,*high)->state==pi::select_member(*initial,*high)->state);
+        CHECK(custody.retire(selected_owner.mark(),*live)&&pi::same_members(custody.snapshot(source)->members,settled->members));
+        CHECK(parties.seal_checkpoint(profile,campaign,missing,settled->members).status==personal::Status::created);
+        CHECK(pi::same_members(parties.load_checkpoint(profile,campaign,missing).members,settled->members));
+        // Interrupted first roster can leave standalone private files, but no
+        // missing immutable group can be repaired from those rows.
+        const auto interrupted_root=dir/"interrupted";CHECK(fs::create_directory(interrupted_root));
+        personal::Store interrupted(interrupted_root);
+        CHECK(interrupted.join(*low,personal::Arrival::first,personal::StarterKit::managed_supplies).status==personal::Status::created);
+        CHECK(!pi::prepare(interrupted,profile,campaign,checkpoint,*key,pi::Approval::first,proof,true,nullptr,
+            personal::StarterKit::managed_supplies,{},roster));
+        CHECK(interrupted.load_checkpoint(profile,campaign,checkpoint).status==personal::Status::missing);
+    }
     CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::returning,proof));
     witness=false;CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof));witness=true;
     CHECK(store.join(*key,personal::Arrival::returning).status==personal::Status::missing);

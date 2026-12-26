@@ -83,6 +83,11 @@ int main() {
     // recorded completed/failed row, and exact stage cursor are accessible.
     namespace oj=oxrmp::observer_journal_display;
     namespace radar=oxrmp::managed_party_radar;
+    struct RadarPeer {std::uint64_t visual;};
+    const std::array<RadarPeer,2> for_first{{{32},{55}}}, for_second{{{21},{55}}}, for_third{{{21},{32}}};
+    CHECK(radar::companion_rank(21,for_first,32)==2&&radar::companion_rank(21,for_first,55)==3);
+    CHECK(radar::companion_rank(32,for_second,21)==1&&radar::companion_rank(32,for_second,55)==3);
+    CHECK(radar::companion_rank(55,for_third,21)==1&&radar::companion_rank(55,for_third,32)==2);
     const auto ahead=radar::project({0,0,0},0,{0,20,2000});
     CHECK(ahead.metres==20.&&!ahead.beyond&&std::abs(ahead.x)<.001f&&std::abs(ahead.y+.5f)<.001f);
     const auto right=radar::project({0,0,0},0,{4000,0,0});

@@ -18,9 +18,9 @@ class ColdLoad final{
     std::thread::id thread_=std::this_thread::get_id();
     std::optional<Profile> target_;
     std::optional<StockFacts> facts_;
-    std::optional<personal::CheckpointMember> saved_;
+    std::optional<pending_inventory::Members> saved_;
     std::optional<personal::StarterKit> first_kit_;
-    std::optional<personal::Binding> first_member_;
+    std::optional<personal::Binding> first_member_,loaded_member_;
     static constexpr auto deadline_ms=managed_rejoin_timing::native_load_ms;
     ColdLoad(std::filesystem::path transfer,std::string slot,personal::Guid campaign,std::uint64_t birth,std::uint64_t now)
         :transfer_(std::move(transfer)),source_slot_(std::move(slot)),campaign_(campaign),scene_birth_(birth),started_(now){}
@@ -46,13 +46,15 @@ class ColdLoad final{
             return dropin_member::binding(transfer_,p,campaign_);
         }catch(...){return {};}
     }
-    std::optional<personal::CheckpointMember> group(const Profile& p,const StockFacts& f)const noexcept{
+    std::optional<pending_inventory::Members> group(const Profile& p,const StockFacts& f)const noexcept{
         try{
             const auto member=binding(p,f);
             if(!member)return {};
             const personal::Store store(transfer_.parent_path());
             auto rows=store.load_checkpoint(p,campaign_,f.key);
-            return pending_inventory::exact_group(rows,*member,true)?std::optional<personal::CheckpointMember>(std::move(rows.members.front())):std::nullopt;
+            const auto party=dropin_member::party_bindings(transfer_,p,campaign_);
+            if(!party||!pending_inventory::exact_group(rows,*party,true)||!pending_inventory::select_member(rows.members,*member))return {};
+            return std::move(rows.members);
         }catch(...){return {};}
     }
 public:
@@ -89,6 +91,7 @@ public:
                 if(!selected||!pristine_first_checkpoint(target,campaign_,actual.key,*selected,transfer_))return fail();
                 first_member_=*selected;
             }
+            loaded_member_=binding(target,actual);if(!loaded_member_)return fail();
             target_=target;facts_=actual;phase_=Phase::loaded;return true;
         }catch(...){return fail();}
     }
@@ -106,10 +109,12 @@ public:
                !same_facts(actual)){fail();return {};}
             if(saved_){
                 const auto row=group(live.target,actual);
-                if(!row||!host_only_rollback::matching_member(*row,*saved_)){fail();return {};}
+                if(!row||!pending_inventory::same_members(*row,*saved_)){fail();return {};}
             }else if(!first_kit_||live.first_kit!=first_kit_||!first_member_||
                 !pristine_first_checkpoint(live.target,campaign_,actual.key,*first_member_,transfer_)){fail();return {};}
-            Run result(live,campaign_,saved_?saved_->key:*first_member_,source_slot_,now);
+            const auto selected=binding(live.target,actual);
+            if(!selected||!loaded_member_||!host_only_rollback::matching_binding(*loaded_member_,*selected)||(saved_?!pending_inventory::select_member(*saved_,*selected):!first_member_||!host_only_rollback::matching_binding(*first_member_,*selected))){fail();return {};}
+            Run result(live,campaign_,*selected,source_slot_,now);
             result.facts_=actual;result.saved_=saved_;result.pristine_first_kit_=first_kit_;result.restored_=live.owner;
             result.cross_generation_=live.owner.world_epoch;result.cold_nonce_=nonce;result.phase_=Run::Phase::restored;
             fail();return std::optional<Run>(std::move(result));

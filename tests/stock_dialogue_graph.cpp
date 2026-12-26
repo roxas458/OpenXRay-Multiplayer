@@ -1,6 +1,7 @@
 #include "stock_dialogue_graph.hpp"
 #include "stock_member_predicates.hpp"
 #include "stock_dialogue_final_receipt.hpp"
+#include "stock_dialogue_party.hpp"
 #include "pending_resident_book.hpp"
 #include <new>
 #include <algorithm>
@@ -133,6 +134,79 @@ int main(){
     CHECK(sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,recovery_final,retained));
     receipt_lease_book.clear();CHECK(!receipt_lease->alive());
     CHECK(!sd::retry_final_receipt(*receipt_lease,*receipt_lease,original_receipt_request,immutable_final,retained));
+    {
+        // Three independent real local control leases, with different
+        // native contact/body/owner witnesses and one canonical journal.
+        observer_control::Book<ReceiptBody> party_book;
+        observer_control::Links links{};links.world=7;links.size=3;
+        std::array<lifetime::Owner,3> sockets,actors,owners;
+        std::array<int,3> targets{},bodies{},clients{},inventories{};
+        std::array<sd::Frame,3> frames;
+        std::array<sd::Session*,3> visits{};
+        std::array<std::uint64_t,3> tokens{};
+        sd::PartySessions party;
+        for(std::size_t i=0;i<links.size;++i){
+            auto next=receipt_offer;next.token.peer=2+i;next.token.serial=7+i;
+            links.members[i]={next,sockets[i].mark(),7};
+        }
+        CHECK(party_book.sync(receipt_scope,links,make_receipt_body)==3);
+        for(std::size_t i=0;i<links.size;++i){
+            const auto admitted=party_book.lease(links.members[i].offer.token);CHECK(admitted);
+            frames[i]=f;auto& sc=frames[i].scope;
+            sc.context.epoch=71;sc.context.level=receipt_level;sc.context.generation=7;
+            frames[i].journal.context=sc.context;sc.peer=admitted->peer();sc.actor=std::uint16_t(20+i);
+            sc.client=std::uint32_t(40+i);sc.npc=std::uint16_t(60+i);sc.story=std::uint32_t(80+i);sc.agent=100+i;
+            sc.member={std::uint64_t(200+i),std::uint64_t(300+i)};
+            sc.lease=admitted->body_lifetime();sc.actor_life=actors[i].mark();sc.owner_life=owners[i].mark();
+            sc.contact=&targets[i];sc.actor_object=&bodies[i];sc.native_owner=&clients[i];
+            sc.managed=tq::ManagedVisit{400+i,500+i,600+i,&bodies[i]};
+            frames[i].bags.guest.actor=sc.actor;frames[i].bags.guest.inventory=&inventories[i];
+            CHECK(sd::valid(frames[i]));
+            visits[i]=party.acquire(*admitted,now);CHECK(visits[i]&&party.bound(*visits[i],sc));
+            if(i){CHECK(visits[i]!=visits[0]);CHECK(!party.bound(*visits[0],sc));
+                auto occupied=sc;occupied.npc=frames[0].scope.npc;
+                CHECK(party.occupied(occupied,visits[i]));}
+            CHECK(!party.occupied(sc,visits[i]));
+            auto offered=visits[i]->begin(frames[i],now);CHECK(offered);tokens[i]=offered->token;
+        }
+        CHECK(party.active(now)&&visits[0]->active()&&visits[1]->active()&&visits[2]->active());
+        const auto first_lease=party_book.lease(links.members[0].offer.token);
+        const auto second_lease=party_book.lease(links.members[1].offer.token);
+        const auto third_lease=party_book.lease(links.members[2].offer.token);
+        CHECK(first_lease&&second_lease&&third_lease);
+        auto middle=visits[0]->choose(frames[0],tokens[0],"0",now);
+        CHECK(middle&&middle->next&&visits[1]->offer()->token==tokens[1]&&visits[2]->offer()->token==tokens[2]);
+        party.cancel(*second_lease);
+        CHECK(party.find(*second_lease,now)==visits[1]&&!visits[1]->active()&&visits[0]->active()&&visits[2]->active());
+        auto* reopened=party.acquire(*second_lease,now);CHECK(reopened);
+        auto again=reopened->begin(frames[1],now);CHECK(again&&again->token>tokens[1]);
+        CHECK(!reopened->choose(frames[1],tokens[1],"0",now));
+        observer_control::Book<ReceiptBody> replacement;
+        CHECK(replacement.sync(receipt_scope,links,make_receipt_body)==3);
+        const auto wrong= replacement.lease(links.members[1].offer.token);CHECK(wrong);
+        CHECK(!party.acquire(*wrong,now));party.cancel(*wrong);
+        CHECK(reopened->active()&&visits[2]->active()); // old exact offer on another body
+        // A shared write invalidates every pre-write dialogue token, not just
+        // the winning member. A later turn must examine the new canonical data.
+        party.invalidate_after_write();
+        CHECK(!party.active(now)&&party.find(*first_lease,now)==visits[0]&&party.find(*third_lease,now)==visits[2]);
+        CHECK(!visits[2]->choose(frames[2],tokens[2],"0",now));
+        const auto current=party.acquire(*third_lease,now);CHECK(current);
+        auto fresh=current->begin(frames[2],now);CHECK(fresh&&fresh->token>tokens[2]);
+        party_book.clear();
+        CHECK(!party.active(now)&&!party.find(*third_lease,now)&&!current->active());
+    }
+    {
+        // Deferred NPC custody holds the single story mutation owner across
+        // frames, including ordinary host stock dialogue UI.
+        std::unique_ptr<stock_quest::Window::Deferred> fence;
+        {stock_quest::Window writer(true);CHECK(writer.permitted());
+         fence=std::make_unique<stock_quest::Window::Deferred>(writer);CHECK(fence->held());}
+        {stock_quest::Window unrelated(true);CHECK(!unrelated.permitted());}
+        {stock_quest::Window resumed(true,fence.get());CHECK(resumed.permitted()&&resumed.clean());
+         stock_quest::Window nested(true);CHECK(!nested.permitted()&&!resumed.clean());}
+        fence.reset();stock_quest::Window ordinary(true);CHECK(ordinary.permitted());
+    }
     // The genuine original closing line can grant a pure story flag even
     // when it has no task. Then the next original topic's exact condition
     // reads that flag from the canonical host store.

@@ -47,7 +47,7 @@ public:
         return complete_;
     }
 };
-struct StartupSource {Profile profile;personal::Guid campaign;personal::CheckpointKey key;personal::Binding binding;std::filesystem::path root;};
+struct StartupSource {Profile profile;personal::Guid campaign;personal::CheckpointKey key;personal::Binding binding;std::filesystem::path root;Roster party{};};
 // A known returning session MUST have an exact group. If an exact source was
 // found but its group is missing or wrong, never try an earlier loaded source
 // instead. Only an explicit first launch with entirely absent private storage
@@ -60,7 +60,8 @@ inline personal_checkpoint_native::Capture capture_startup(Approval mode,bool pr
         if(known&&!same(*known,source->binding))return {CaptureState::blocked,{},{},{}};
         personal::Store store(source->root);
         auto group=store.load_checkpoint(source->profile,source->campaign,source->key);
-        if(exact_group(group,source->binding,managed))return {CaptureState::captured,source->profile,source->campaign,std::move(group.members)};
+        const auto party=source->party.empty()?Roster{source->binding}:source->party;
+        if(exact_group(group,party,managed)&&select_member(group.members,source->binding))return {CaptureState::captured,source->profile,source->campaign,std::move(group.members)};
         // Missing group only safe BEFORE any private profile storage exists.
         if(group.status!=personal::Status::missing)return {CaptureState::blocked,{},{},{}};
     }

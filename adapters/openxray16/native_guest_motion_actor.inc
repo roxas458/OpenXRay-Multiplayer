@@ -15,7 +15,6 @@
 #include "native_host_foot_path.hpp"
 #endif
 #include <chrono>
-#include <atomic>
 #include <cstdlib>
 #include <thread>
 extern ENGINE_API bool g_bRendering;
@@ -25,9 +24,16 @@ using Scope=guest_story::Scope;
 using Ticket=guest_story::Book::Ticket;
 using Witness=guest_story::Book::Witness;
 using Clock=std::chrono::steady_clock;
-std::atomic<HostController*> active_owner{}; // single matched host participant role
+// Independent exact native movement custody slots. The higher-level story,
+// inventory, physical contact and role ACK gates still decide admission.
+ControllerOwners<bootstrap::max_managed_guests> active_owners;
 Key key_of(const Scope& s){return {s.session,s.peer,s.generation,s.native_actor,s.native_client,s.lease_life};}
 struct Resolved {Scope scope;CActor* actor;CPHMovementControl* movement;CPHCharacter* body;u64 step;};
+ControllerSource source_of(const Resolved& r){
+    const auto& s=r.scope;
+    return {key_of(s),s.scene,r.actor,r.movement,r.body,s.managed?s.managed->birth:0,s.managed?s.managed->role:0};
+}
+bool bound(const HostController* owner,const Resolved& r){return active_owners.owns_exact(owner,source_of(r));}
 bool context(const Scope& s,bool running){
     return guest_story::live(s)&&s.role==guest_story::Role::managed_host_participant&&s.managed&&g_pGameLevel&&s.scene==&Level()&&Level().Server&&Level().game&&
         g_pGamePersistent&&!GEnv.isDedicatedServer&&!g_bRendering&&(!running||(!Device.Paused()&&!g_pGamePersistent->IsMainMenuActive()));
@@ -134,14 +140,14 @@ struct HostController::State {
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
 HostController::HostController()=default;
-HostController::~HostController(){if(state_||active_owner.load()==this)std::abort();} // actual owner must close or prove native detach
+HostController::~HostController(){if(state_||active_owners.contains(this))std::abort();} // actual owner must close or prove native detach
 bool HostController::open(const Ticket& ticket,const Witness& witness){
-    if(thread_!=std::this_thread::get_id()||used_||state_||active_owner.load())return false;
+    if(thread_!=std::this_thread::get_id()||used_||state_||active_owners.contains(this))return false;
     const auto r=resolve(ticket,witness,true);if(!r)return false;
     const auto box=box_of(*r);if(!box||!factors(*r->actor))return false;
     const auto look=current_look(*r->actor,*box);if(!look)return false;
     auto next=std::make_unique<State>(r->scope,*look,r->step);if(!next->input.bind(key_of(r->scope)))return false;
-    HostController* empty=nullptr;if(!active_owner.compare_exchange_strong(empty,this))return false;
+    if(!active_owners.claim(this,source_of(*r)))return false;
     // The real detached CActor intentionally did not call stock reinit(),
     // which initializes the acceleration lock. Set only the exact movement-
     // owned initial fields once; otherwise CanAccelerate()/first observation
@@ -152,11 +158,11 @@ bool HostController::open(const Ticket& ticket,const Witness& witness){
     used_=true;state_=std::move(next);return true;
 }
 bool HostController::submit(const native_guest_motion::AcceptedWish& input,const Ticket& ticket,const Witness& witness){
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return false;
     auto r=resolve(ticket,witness,true);
-    if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+    if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    if(!recheck(*r,true))return false;
+    if(!recheck(*r,true)||!bound(this,*r))return false;
     const auto now=millis();
     if(!admitted||!guest_story::same_owner_scope(*admitted,r->scope)){state_->suspend(now);return false;}
     if(!input.live(now))return false;
@@ -168,10 +174,10 @@ bool HostController::submit(const native_guest_motion::AcceptedWish& input,const
     return state_->input.push_received(key_of(s),input.sample(),now);
 }
 bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
-    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return false;
+    auto r=resolve(ticket,witness,true);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    if(!recheck(*r,true)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
+    if(!recheck(*r,true)||!bound(this,*r)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
     const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope);
     const auto now=millis();
     // A missing issued-grant ACK can be transient. Stop now without
@@ -187,7 +193,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     if(had_input&&wanted!=*box&&limits->grounded&&stance_phase){
         const auto permitted=guest_story::native::verified_managed_motion_scope(ticket,stance_phase);
-        if(permitted&&guest_story::same_owner_scope(*permitted,r->scope)&&recheck(*r,true)){
+        if(permitted&&guest_story::same_owner_scope(*permitted,r->scope)&&recheck(*r,true)&&bound(this,*r)){
             // Both sizes come only from the actual local CPHMovementControl.
             // If geometry or actor0 blocks it, the old box remains authoritative.
             Fvector before,next;r->movement->Box().getsize(before);
@@ -201,7 +207,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
                 r->movement->m_dwCurBox=idx;r->movement->aabb.set(r->movement->boxes[idx]);
             }
         }
-        r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+        r=resolve(ticket,witness,true);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
         box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
     }
 #else
@@ -209,7 +215,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
 #endif
     if(had_input){
         const auto last_ack=guest_story::native::verified_managed_motion_scope(ticket,witness);
-        if(!recheck(*r,true))return false;
+        if(!recheck(*r,true)||!bound(this,*r))return false;
         // If callbacks/stance probe revoked ACK, zero the command and its
         // pulse; do not keep an old positive scope across native mutation.
         box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
@@ -254,8 +260,8 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     return true; // input was applied to real native controller; NOT a solved pose
 }
 std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Witness& witness){
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return {};
-    const auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.observe(r->step))return {};
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return {};
+    const auto r=resolve(ticket,witness,true);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope)||!state_->steps.observe(r->step))return {};
     const auto box=box_of(*r);if(!box)return {};
     Fvector dimensions;r->movement->Box().getsize(dimensions);OXRMPActiveGuestBodyFacts facts{};
     if(!finite(dimensions)||!oxrmp_active_guest_body_facts(&Level().ObjectSpace,&Level().Objects,r->body,r->actor,dimensions,facts)||
@@ -293,10 +299,10 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostController::stamina(const Ticket& ticket,const Witness& witness,std::uint64_t step){
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
-    auto r=resolve(ticket,witness,true);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return false;
+    auto r=resolve(ticket,witness,true);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
-    if(!recheck(*r,true)||r->step!=step)return false;
+    if(!recheck(*r,true)||!bound(this,*r)||r->step!=step)return false;
     const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope);
     if(!active)state_->suspend(millis());
     const auto dt=state_->stamina_clock.advance(step,Level().GetGameTime(),Level().GetGameTimeFactor(),active&&!GodMode());
@@ -311,15 +317,16 @@ bool HostController::stamina(const Ticket& ticket,const Witness& witness,std::ui
 #endif
 bool HostController::close(const Ticket& ticket,const Witness& witness)noexcept{
     try{
-        if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id())return false;
-        const auto r=resolve(ticket,witness,false);if(!r||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
+        if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return false;
+        const auto r=resolve(ticket,witness,false);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
         Fvector stop;stop.set(0,0,0);if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,r->body,r->actor))return false;
         r->actor->mstate_wishful&=~(mcAnyMove|mcJump|mcSprint);r->actor->NET_SavedAccel.set(stop);
-        state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
+        if(!active_owners.release(this))return false;
+        state_->input.retire();state_->steps.retire();state_.reset();return true;
     }catch(...){return false;}
 }
 bool HostController::retire_after_detach()noexcept{
-    if(thread_!=std::this_thread::get_id()||!state_||active_owner.load()!=this||state_->thread!=std::this_thread::get_id()||state_->scope.actor_life.alive())return false;
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id()||state_->scope.actor_life.alive())return false;
     // Registry retires actor mark only after actual body/model/protected row
     // teardown. Its independent CSE/client ownership may still be alive so
     // it can safely retire those stock rows after the movement controller.
@@ -328,7 +335,8 @@ bool HostController::retire_after_detach()noexcept{
         if(Level().Objects.OXRMP_IsHostParticipantID(s.native_actor)||Level().Objects.net_Find(s.native_actor)||
            g_actor==s.actor||Level().CurrentControlEntity()==s.managed->row||Level().CurrentViewEntity()==s.managed->row)return false;
     }else if(s.scene_life.alive())return false;
-    state_->input.retire();state_->steps.retire();state_.reset();active_owner.store(nullptr);return true;
+    if(!active_owners.release(this))return false;
+    state_->input.retire();state_->steps.retire();state_.reset();return true;
 }
 }
 

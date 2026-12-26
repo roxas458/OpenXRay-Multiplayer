@@ -11,6 +11,11 @@ struct GameIdentity {
 inline GameIdentity game_identity(const Observation& r){return {r.id,r.native_client,r.birth,r.member};}
 inline bool operator==(const GameIdentity& a,const GameIdentity& b){return a.id==b.id&&a.native_client==b.native_client&&a.birth==b.birth&&a.member==b.member;}
 inline bool valid(const GameIdentity& i){return i.id!=UINT16_MAX&&i.native_client&&i.birth&&i.member!=personal::Guid{};}
+// All of these identify one live native incarnation within one host world;
+// duplicate values are ambiguous even when the remaining fields differ.
+inline bool same_party_actor(const GameIdentity& a,const GameIdentity& b)noexcept{
+    return a.id==b.id||a.native_client==b.native_client||a.birth==b.birth||a.member==b.member;
+}
 enum class GameOp:std::uint8_t {subscribe=1,context=2,withdraw=3};
 struct GameFrame {
     GameOp op;bootstrap::Token token;std::uint64_t grant{};std::uint32_t world{},actor_sequence{},sequence{};

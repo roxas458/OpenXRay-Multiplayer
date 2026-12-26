@@ -24,6 +24,41 @@ bool HostParticipant::apply_cop_terminal(u64 step,managed_scripted_emission::Rea
     out.after=actor_->GetfHealth();return !actor_->g_Alive()&&out.after==-1.f&&actor_->killer_id()==actor_->ID()&&
         actor_->GetLevelDeathTime()==Device.dwTimeGlobal&&actor_->GetGameDeathTime()!=0;
 }
+bool HostParticipant::cop_marked_ready(u64 step){
+    namespace se=managed_scripted_emission;
+    u64 actual{};
+    if(!step||!body_native_exact(actual)||step!=actual||!scripted_emission_ready()||GodMode())return false;
+    const auto info=capture_survival_info(step);
+    if(!info||!info->has_value()||!(**info).marked||(**info).anabiotic)return false;
+    const auto& c=actor_->conditions();
+    return se::cop_marked_delta(actor_->GetfHealth()).has_value()&&
+        c.m_fDeltaCircumspection==0.f&&c.m_fDeltaEntityMorale==0.f;
+}
+bool HostParticipant::apply_cop_marked(u64 step,managed_scripted_emission::Readback& out){
+    namespace se=managed_scripted_emission;
+    if(!cop_marked_ready(step))return false;
+    const auto before_info=capture_survival_info(step);
+    if(!before_info||!before_info->has_value()||!(**before_info).marked||(**before_info).anabiotic)return false;
+    auto& c=actor_->conditions();
+    const auto hp=c.GetHealth(),power=c.GetPower();
+    const auto invulnerability=c.m_fInvulnerableTime;
+    const auto now=Device.fTimeGlobal;const bool god=GodMode()!=FALSE;
+    const auto delta=se::cop_marked_delta(hp);
+    const auto expected=se::cop_marked_expected(hp,now,invulnerability,god);
+    if(!delta||!expected||god)return false;
+    // The pinned script property itself adds the argument to the stock
+    // pending health; it does not assign that value as absolute HP.
+    // The detached actor cannot run the global CActor update/UI. Reuse its
+    // exact condition delta and clamp, not another host sleep/time advance.
+    c.ChangeHealth(*delta);
+    if(c.m_fDeltaHealth!=*delta||c.m_fDeltaPower!=0.f)return false;
+    c.OXRMP_CommitHealthPowerDeltas();c.m_fDeltaHealth=0.f;c.m_fDeltaPower=0.f;c.OXRMP_ClampHealthPower();
+    out={hp,c.GetHealth(),c.m_fInvulnerableTime,true};
+    const auto after_info=capture_survival_info(step);
+    return out.after==expected->after&&out.invulnerable==invulnerability&&actor_->g_Alive()&&
+        c.GetPower()==power&&c.m_fDeltaHealth==0.f&&c.m_fDeltaPower==0.f&&after_info==before_info&&
+        Device.fTimeGlobal==now&&(GodMode()!=FALSE)==god;
+}
 #endif
 bool HostParticipant::scripted_telepatic_ready(){
     return psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_&&scripted_emission_ready()&&

@@ -89,6 +89,20 @@ int main(){
     final_cop_event.loss=1.f;CHECK(valid(final_cop_event)&&final_cop.begin(final_cop_event));
     CHECK(!final_cop.applied(final_cop_event,{.8f,0.f,0.f})&&final_cop.applied(final_cop_event,{.8f,-1.f,0.f}));
     CHECK(!final_cop.begin(final_cop_event)&&final_cop.replay(final_cop_event)==Result::applied);
+    // Marked-only final uses the real signed stock health setter argument;
+    // not damage, absolute HP, a fake flag/counter or a death receipt.
+    auto marked_expected=cop_marked_expected(.6f,12.f,0.f,false);
+    CHECK(marked_expected&&marked_expected->cop_marked&&marked_expected->after==1.f);
+    auto marked_low=cop_marked_expected(.2f,12.f,0.f,false);
+    CHECK(marked_low&&marked_low->after==.2f+*cop_marked_delta(.2f));
+    CHECK(!cop_marked_expected(.04f,12.f,0.f,false));
+    auto marked_guard=cop_marked_expected(.6f,12.f,12.f,false);
+    CHECK(marked_guard&&marked_guard->after==.6f);
+    CHECK(cop_marked_expected(.6f,12.f,0.f,true)->after==.6f);
+    Ledger marked_cop;CHECK(marked_cop.begin(final_cop_event));
+    CHECK(!marked_cop.applied(final_cop_event,{.6f,.55f,0.f,true}));
+    CHECK(marked_cop.applied(final_cop_event,*marked_expected)&&!marked_cop.begin(final_cop_event)&&marked_cop.readback(final_cop_event)->cop_marked);
+    Ledger ordinary_no_marked;CHECK(ordinary_no_marked.begin(cop)&&!ordinary_no_marked.applied(cop,*marked_expected));
     // A real first-wave birth cannot be fabricated from a mid-phase
     // load/recreated wave or an arbitrary projected plane. The independent
     // guest stage is only armed by a fresh observed ahead position.

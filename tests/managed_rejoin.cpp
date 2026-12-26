@@ -20,6 +20,10 @@ int main(){
     CHECK(dropin_local::io::make_private_leaf(home));
     struct Cleanup{std::filesystem::path p;~Cleanup(){std::error_code e;std::filesystem::remove_all(p,e);}} cleanup{home};
     const auto dir=home/"transfer";
+    CHECK(dropin_local::io::make_private_leaf(dir));
+    CHECK(dropin_local::io::write(dir,"campaign.id",dropin_local::format::id(campaign))&&dropin_local::claim(dir,campaign));
+    const std::string identity="0000000000000001000000000000000200000000000000030000000000000004";
+    CHECK(dropin_local::io::write(home,"guest.member",dropin_local::Bytes(identity.begin(),identity.end())));
     CHECK(!origin(initial,world,*member,dir,29860,{native_guest_role::Op::request,scope,0,{}}));
     auto wrong_role=role;wrong_role.scope.identity.member={7,8};
     CHECK(!origin(initial,world,*member,dir,29860,wrong_role));

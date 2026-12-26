@@ -49,7 +49,7 @@ class Run final {
     personal::Binding member_;
     std::string source_slot_,writer_slot_;
     std::optional<StockFacts> facts_;
-    std::optional<personal::CheckpointMember> saved_;
+    std::optional<pending_inventory::Members> saved_;
     std::optional<Owner> restored_;
     std::thread::id thread_=std::this_thread::get_id();
     std::uint64_t started_{};
@@ -75,22 +75,23 @@ class Run final {
     }
     // Never take a current personal profile, the newest export, or starter
     // kit as a substitute for this actual stock save's independent group.
-    std::optional<personal::CheckpointMember> group(const StockFacts& f)const noexcept{
+    std::optional<pending_inventory::Members> group(const StockFacts& f)const noexcept{
         try{
             if(!exact_facts(f))return {};
             const auto binding=dropin_member::binding(source_.transfer,source_.target,campaign_);
             if(!binding||!host_only_rollback::matching_binding(*binding,member_))return {};
             const personal::Store store(source_.transfer.parent_path());
             auto rows=store.load_checkpoint(source_.target,campaign_,f.key);
-            if(!pending_inventory::exact_group(rows,member_,true))return {};
-            return std::move(rows.members.front());
+            const auto party=dropin_member::party_bindings(source_.transfer,source_.target,campaign_);
+            if(!party||!pending_inventory::exact_group(rows,*party,true)||!pending_inventory::select_member(rows.members,member_))return {};
+            return std::move(rows.members);
         }catch(...){return {};}
     }
     bool group_exact(const StockFacts& actual)const noexcept{
         if(pristine_first_kit_)return !saved_&&exact_facts(actual)&&
             pristine_first_checkpoint(source_.target,campaign_,actual.key,member_,source_.transfer);
         const auto row=group(actual);
-        return row&&saved_&&host_only_rollback::matching_member(*row,*saved_);
+        return row&&saved_&&pending_inventory::same_members(*row,*saved_);
     }
 public:
     Run(Run&&)=default;Run& operator=(Run&&)=default;
@@ -165,7 +166,7 @@ public:
             // enrollment and initial inventory creation still happen after
             // the new exact package, pairing and native resource witness.
             Capture capture=pristine_first_kit_?Capture{personal_checkpoint_native::CaptureState::unused,live.target,campaign_,{}}:
-                Capture{personal_checkpoint_native::CaptureState::captured,live.target,campaign_,{*saved_}};
+                Capture{personal_checkpoint_native::CaptureState::captured,live.target,campaign_,*saved_};
             phase_=Phase::captured;return capture;
         }catch(...){fail();return {};}
     }

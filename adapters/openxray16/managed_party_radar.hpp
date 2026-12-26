@@ -8,6 +8,14 @@ namespace oxrmp::managed_party_radar {
 // Relative horizontal party indicator, not a local map, path finder, collision
 // query or new gameplay authority. Coordinates are observed in centimetres.
 constexpr double range_m=40.;
+// A current visual serial rank includes our own grant even though its body
+// is not rendered as a remote dot. Rank within the complete validated scene
+// before clipping by world bounds, not packet arrival order or a nickname.
+template<class Rows> unsigned companion_rank(std::uint64_t own,const Rows& others,std::uint64_t visual) noexcept {
+    unsigned rank=1u+unsigned(own<visual);
+    for(const auto& row:others)if(row.visual<visual)++rank;
+    return rank;
+}
 struct Point {float x{},y{};double metres{};bool beyond{};};
 inline Point project(const std::array<std::int32_t,3>& from,std::int16_t yaw,
                      const std::array<std::int32_t,3>& to) noexcept {

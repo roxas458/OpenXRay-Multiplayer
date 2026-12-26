@@ -24,13 +24,13 @@ bool Endpoint::set_native_guest_treatment_host(const observer_control::Lease& le
 }
 // A fresh actual native provider stamp is local per-role, not a global
 // capability inherited by another client. No item or amount is supplied.
-bool Endpoint::set_native_guest_extended_supply_host(const observer_control::Lease& lease,std::uint8_t mask){
+bool Endpoint::set_native_guest_extended_supply_host(const observer_control::Lease& lease,std::uint8_t mask,bool allow_drop){
     if(mask>15||!lease.alive()||!p_->server)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
-        auto& a=row.second.control->native_guest.managed_action;a.extended_ready_at={};a.extended_ready_mask=0;
+        auto& a=row.second.control->native_guest.managed_action;a.extended_ready_at={};a.extended_ready_mask=0;a.extended_drop_ready=false;
         if(!mask)return true;
         if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
-        a.extended_ready_at=Clock::now();a.extended_ready_mask=mask;return true;
+        a.extended_ready_at=Clock::now();a.extended_ready_mask=mask;a.extended_drop_ready=allow_drop;return true;
     }return false;
 }
 bool Endpoint::set_native_guest_consumption_host(const observer_control::Lease& lease,std::uint8_t mask){
@@ -178,7 +178,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         if(na::combat_verb(a.pending->verb)&&(!p_->action_combat_current(row.first,row.second,now)||!a.combat_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(a.pending->verb==na::Verb::fire_pm_flight&&(!a.flight_protocol||!a.flight_ready)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::bandage_treatment(a.pending->verb)&&(!p_->action_treatment_current(row.first,row.second,now)||!a.treatment_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
-        if(na::extended_verb(a.pending->verb)&&!(p_->action_extended_mask(row.first,row.second,now)&na::extended_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
+        if(na::extended_verb(a.pending->verb)&&(!(p_->action_extended_mask(row.first,row.second,now)&na::extended_bit(a.pending->verb))||(na::extended_drop(a.pending->verb)&&!a.extended_drop_ready))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::consume_verb(a.pending->verb)&&!(p_->action_consumption_mask(row.first,row.second,now)&na::consume_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::jacket_verb(a.pending->verb)&&!p_->action_jacket_current(row.first,row.second,now)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::expanded_box_verb(a.pending->verb)&&!(p_->action_expanded_boxes_mask(row.first,row.second,now)&na::expanded_box_bit(a.pending->verb))){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}

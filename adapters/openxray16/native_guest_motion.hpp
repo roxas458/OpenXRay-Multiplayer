@@ -2,6 +2,9 @@
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include <algorithm>
+#include <array>
+#include <mutex>
+#include <thread>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -31,6 +34,73 @@ inline bool valid(const Key& k)noexcept{
 inline bool same(const Key& a,const Key& b)noexcept{
     return valid(a)&&valid(b)&&a.session==b.session&&a.peer==b.peer&&a.world==b.world&&a.actor==b.actor&&a.client==b.client&&a.lease.same(b.lease);
 }
+// Local ownership of the exact native actor/controller/body (NOT admission).
+// Multiple distinct bodies can coexist in one host world, but no second
+// controller may borrow the same actor, client, peer, lease, or solver.
+// An expired network lease does not release a registered native body.
+struct ControllerSource {
+    Key key;
+    const void* scene{};const void* actor{};const void* movement{};const void* body{};
+    std::uint64_t birth{},role{};
+};
+inline bool valid(const ControllerSource& s)noexcept{
+    return valid(s.key)&&s.scene&&s.actor&&s.movement&&s.body&&s.birth&&s.role;
+}
+inline bool same(const ControllerSource& a,const ControllerSource& b)noexcept{
+    return same(a.key,b.key)&&a.scene==b.scene&&a.actor==b.actor&&a.movement==b.movement&&a.body==b.body&&a.birth==b.birth&&a.role==b.role;
+}
+template<std::size_t Capacity>class ControllerOwners final {
+    struct Entry {const void* owner{};ControllerSource source;};
+    std::array<std::optional<Entry>,Capacity> rows_{};
+    mutable std::mutex mutex_;
+    std::thread::id thread_{};
+public:
+    bool claim(const void* owner,const ControllerSource& source)noexcept{
+        if(!owner||!valid(source))return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto caller=std::this_thread::get_id();
+        if(thread_!=std::thread::id{}&&thread_!=caller)return false;
+        std::optional<Entry>* available=nullptr;
+        for(auto& row:rows_){
+            if(!row){if(!available)available=&row;continue;}
+            const auto& a=row->source;const auto& b=source;
+            if(row->owner==owner||a.scene!=b.scene||a.key.session!=b.key.session||a.key.world!=b.key.world||
+               a.key.peer==b.key.peer||a.key.actor==b.key.actor||a.key.client==b.key.client||a.key.lease.same(b.key.lease)||
+               a.actor==b.actor||a.movement==b.movement||a.body==b.body||a.birth==b.birth||a.role==b.role)return false;
+        }
+        if(!available)return false;
+        thread_=caller;available->emplace(Entry{owner,source});return true;
+    }
+    bool contains(const void* owner)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        for(const auto& row:rows_)if(row&&row->owner==owner)return true;
+        return false;
+    }
+    bool owns(const void* owner)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(thread_!=std::this_thread::get_id())return false;
+        for(const auto& row:rows_)if(row&&row->owner==owner)return true;
+        return false;
+    }
+    bool owns_exact(const void* owner,const ControllerSource& source)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(thread_!=std::this_thread::get_id()||!valid(source))return false;
+        for(const auto& row:rows_)if(row&&row->owner==owner)return same(row->source,source);
+        return false;
+    }
+    // Called only after the actual solver was stopped, or after the exact
+    // actor/body lifetime was proved detached. No timeout or slot eviction.
+    bool release(const void* owner)noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(thread_!=std::this_thread::get_id())return false;
+        for(auto& row:rows_)if(row&&row->owner==owner){
+            row.reset();
+            for(const auto& other:rows_)if(other)return true;
+            thread_={};return true;
+        }
+        return false;
+    }
+};
 struct Intent{Wish wish;bool jump{};}; // edge consumed once, not permission to jump
 class Inbox final {
     std::optional<Key> key_;

@@ -12,7 +12,11 @@
 // per live transport session; peers must be taken from transport, not payloads.
 // There is no save stream, path, spawn, inventory or script action in this API.
 namespace oxrmp::bootstrap {
-constexpr unsigned max_guests=7;
+constexpr unsigned max_guests=7; // legacy read-only/observer transport capacity
+// CoP Shared Campaign targets host + three real managed guests. Pending
+// native sockets consume a slot until disconnect, not merely after pairing.
+constexpr unsigned max_managed_guests=3;
+static_assert(max_managed_guests<=max_guests);
 constexpr std::uint64_t pending_ms=60000;
 constexpr std::uint64_t observed_grace_ms=2500;
 // A handshake has a hard deadline; it is not the lifetime of an already

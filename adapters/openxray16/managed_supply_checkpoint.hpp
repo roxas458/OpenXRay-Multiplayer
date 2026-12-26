@@ -33,13 +33,25 @@ bool complete_server_children(const Map& entities,std::uint16_t parent,const IDs
 struct Source {
     Profile profile; personal::Guid campaign; personal::CheckpointKey checkpoint;
     personal::CheckpointMember member;
+    pending_inventory::Members group{}; // immutable full base if a multi-member group
 };
 inline bool same(const Source& a,const Source& b){
     return a.profile.game==b.profile.game&&a.profile.manifest==b.profile.manifest&&a.profile.adapter==b.profile.adapter&&
         a.profile.protocol==b.profile.protocol&&a.campaign==b.campaign&&resident_inventory::same_checkpoint(a.checkpoint,b.checkpoint)&&
-        resident_inventory::same(a.member.key,b.member.key)&&a.member.expected_revision==b.member.expected_revision&&a.member.state==b.member.state;
+        resident_inventory::same(a.member.key,b.member.key)&&a.member.expected_revision==b.member.expected_revision&&a.member.state==b.member.state&&
+        (a.group.empty()?b.group.empty():pending_inventory::same_members(a.group,b.group));
 }
 inline bool valid(const Source& a){
+    if(!a.group.empty()){
+        pending_inventory::Roster roster;
+        for(const auto& row:a.group){
+            if(row.key.campaign()!=a.campaign||row.key.manifest()!=a.profile.manifest)return false;
+            roster.push_back(row.key);
+        }
+        const auto* selected=pending_inventory::select_member(a.group,a.member.key);
+        if(!selected||selected->expected_revision!=a.member.expected_revision||!(selected->state==a.member.state)||
+           !pending_inventory::exact_group({personal::Status::restored,a.group},roster,true))return false;
+    }
     return party_profile::is_campaign(a.profile)&&a.campaign!=personal::Guid{}&&a.member.key.campaign()==a.campaign&&
         a.member.key.manifest()==a.profile.manifest&&a.member.expected_revision&&a.checkpoint.level==campaign_level_id(a.profile.adapter)&&
         a.checkpoint.receipt&&checkpoint_size::valid_image(a.checkpoint.byte_count)&&pending_inventory::managed_state(a.member.state);
@@ -95,6 +107,14 @@ class Handoff {
     // A future real producer must settle a separate exact native receipt.
     std::optional<managed_survival::Snapshot> survival_expected_;
     bool borrowed_=false;
+    std::optional<pending_inventory::Members> carried(const Source& durable,const personal::State& audited)const{
+        auto rows=durable.group.empty()?pending_inventory::Members{durable.member}:durable.group;
+        for(auto& row:rows)if(resident_inventory::same(row.key,durable.member.key)){
+            if(row.expected_revision!=durable.member.expected_revision||!(row.state==durable.member.state))return {};
+            row.state=audited;return rows; // other party rows are byte-for-byte unchanged
+        }
+        return {};
+    }
 public:
     bool engaged()const noexcept{return bool(base_);}
     bool live()const noexcept{return borrowed_;}
@@ -236,12 +256,14 @@ public:
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};
-        return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,audited}}};
+        auto rows=carried(durable,audited);
+        return rows?std::optional<Capture>(Capture{CaptureState::captured,durable.profile,durable.campaign,std::move(*rows)}):std::nullopt;
     }
     std::optional<personal_checkpoint_native::Capture> snapshot(const Source& durable)const{
         using namespace personal_checkpoint_native;
         if(!base_||borrowed_||!captured_||!valid(durable)||!same(*base_,durable))return {};
-        return Capture{CaptureState::captured,durable.profile,durable.campaign,{{durable.member.key,durable.member.expected_revision,*captured_}}};
+        auto rows=carried(durable,*captured_);
+        return rows?std::optional<Capture>(Capture{CaptureState::captured,durable.profile,durable.campaign,std::move(*rows)}):std::nullopt;
     }
 };
 // A host Endpoint may be replaced while its actual stock CLevel/ALife world
@@ -271,7 +293,8 @@ inline bool continued_transport_world(const TransportWorld& old,const TransportW
     return same_stock_world(old,live)&&live.epoch>old.epoch;
 }
 inline std::optional<personal_checkpoint_native::Capture> transport_rebind_capture(const Handoff& custody,
-        const TransportWorld& old,const TransportWorld& live,const personal::Binding& selected)noexcept{
+        const TransportWorld& old,const TransportWorld& live,const personal::Binding& selected,
+        const pending_inventory::Roster& configured={})noexcept{
     try{
         const auto* source=custody.retired_source();
         if(!source||!continued_transport_world(old,live)||!valid(*source)||!same_profile(source->profile,old.profile)||
@@ -280,8 +303,11 @@ inline std::optional<personal_checkpoint_native::Capture> transport_rebind_captu
         // profile, starter or newest export. The Retired Handoff verifies the
         // whole source before returning its audited in-memory private state.
         const personal::Store store(old.root);auto group=store.load_checkpoint(source->profile,source->campaign,source->checkpoint);
-        if(!pending_inventory::exact_group(group,selected,true))return {};
-        return custody.snapshot({source->profile,source->campaign,source->checkpoint,std::move(group.members.front())});
+        const auto roster=configured.empty()?pending_inventory::Roster{selected}:configured;
+        if(!pending_inventory::exact_group(group,roster,true))return {};
+        const auto* member=pending_inventory::select_member(group.members,selected);
+        if(!member)return {};
+        return custody.snapshot({source->profile,source->campaign,source->checkpoint,*member,roster.size()>1?group.members:pending_inventory::Members{}});
     }catch(...){return {};}
 }
 }

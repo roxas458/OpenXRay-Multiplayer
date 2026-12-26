@@ -21,7 +21,7 @@ store=read('core/src/personal_profile_store.cpp')
 assert 'retains_wound_knowledge(old->state,*next)' in store and 'retains_wound_knowledge(prior->state,member.state)' in store
 assert 'group_row+max_bytes' in store and 'row.size()>max_bytes' in store and 'n>max_bytes' in store
 handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
-ordered(handoff,'bool retire(','retains_wound_knowledge','captured_=audited','snapshot_live(','retains_wound_knowledge','durable.member.expected_revision,audited')
+ordered(handoff,'bool retire(','retains_wound_knowledge','captured_=audited','snapshot_live(','retains_wound_knowledge','carried(durable,audited)')
 legacy=read('adapters/openxray16/pending_inventory_activation.hpp')
 assert 'state.wounds' in between(legacy,'inline bool legacy_state(','inline bool exact_group(')
 assert 'next.wounds=profile->state.wounds;' in read('core/include/oxrmp/personal_apply.hpp')

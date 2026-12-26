@@ -763,17 +763,20 @@ public:
         r=find(h);if(!r||!r->participant||!r->participant->actor_||!r->actor||!r->managed||
             managed_damage_owner(*r->participant->actor_,pose,step)!=r||!endpoint_.native_guest_only_party_member(lease))return se::Result::unavailable;
         const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds)))return se::Result::unavailable;
-        auto raw=pulse.loss;
+        auto raw=pulse.loss;bool marked_final=false;
         if(repeat||final){
             // Exact private native flags, not the host's survival condlist.
             if(!before->survival)return se::Result::unavailable;
             const auto& survival=*before->survival;
             const auto hp=r->participant->actor_->GetfHealth();if(!std::isfinite(hp)||hp<=0.f||hp>1.f)return se::Result::unavailable;
             if(final){
-                // Positive anabiotic requires an actual consumed drug, *and*
-                // a persistent count increment. Marked survival has separate
-                // original UI and health semantics. Do not invent either.
-                if(survival.marked||survival.anabiotic||!r->participant->cop_terminal_ready(step))return se::Result::unavailable;
+                // The known durable mark alone satisfies the first original
+                // survival predicate. An active personal drug requires a
+                // different actual item/callback/counter transaction.
+                if(survival.anabiotic)return se::Result::unavailable;
+                marked_final=survival.marked.has_value();
+                if(marked_final?!r->participant->cop_marked_ready(step):!r->participant->cop_terminal_ready(step))
+                    return se::Result::unavailable;
             }else if((survival.marked||survival.anabiotic)&&hp<=raw){
                 raw=static_cast<float>((std::max)(0.,double(hp)-.05));
                 // No synthetic zero-hit: no separately proven outcome.
@@ -787,9 +790,9 @@ public:
         // freezes the prior verified checkpoint; never rerun the effect.
         try{
             se::Readback hp;
-            const bool applied=final?r->participant->apply_cop_terminal(step,hp):
+            const bool applied=final?(marked_final?r->participant->apply_cop_marked(step,hp):r->participant->apply_cop_terminal(step,hp)):
                 psy?r->participant->apply_scripted_telepatic(raw,hp,first_wave):r->participant->apply_scripted_emission(pulse.loss,hp);
-            if(!applied||!r->managed||!r->participant||!r->actor)return fail();
+            if(!applied||hp.cop_marked!=marked_final||!r->managed||!r->participant||!r->actor)return fail();
             const auto prior=guest_motion::living_health(hp.before);
             if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();
             if(r->participant->actor_->g_Alive()){

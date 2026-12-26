@@ -48,11 +48,11 @@ assert "cold_load.reset();" in between(rollback,"bool begin_travel()","bool awai
 cold=read("adapters/openxray16/cold_shared_rejoin.hpp")
 assert "const void*" not in cold and "Context source_" not in cold and "Owner source_" not in cold
 ordered(cold,"bool facts_valid(","f.actor==0","bool same_facts(","same_checkpoint(","std::optional<personal::Binding> binding(",
-        "dropin_member::binding(","std::optional<personal::CheckpointMember> group(","store.load_checkpoint(","exact_group(")
+        "dropin_member::binding(","std::optional<pending_inventory::Members> group(","store.load_checkpoint(","exact_group(")
 ordered(cold,"static std::optional<ColdLoad> input(","seeded(transfer)","marker(transfer)","personal::managed_kit(*first_kit)","pristine_private_namespace(transfer)",
         "bool loaded(","source_slot_!=slot","scene(birth)","group(target,actual)","first_kit_","pristine_first_checkpoint(","Phase::loaded","bool returned(","Phase::returned",
         "std::optional<Run> adopt(","scene(birth)","live.owner.valid()","same_facts(actual)","group(live.target,actual)",
-        "matching_member(","live.first_kit!=first_kit_","pristine_first_checkpoint(","Run result(live,","pristine_first_kit_","cold_nonce_=nonce","Phase::restored")
+        "same_members(","live.first_kit!=first_kit_","pristine_first_checkpoint(","Run result(live,","pristine_first_kit_","cold_nonce_=nonce","Phase::restored")
 assert "Store::join" not in cold and "personal::starter" not in cold and "candidate.bin" not in cold
 manual=read("adapters/openxray16/manual_shared_rejoin.hpp")
 pristine=between(manual,"inline bool pristine_first_checkpoint(","class Run final")

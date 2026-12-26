@@ -18,7 +18,7 @@ class CrossLoad final {
     std::uint64_t tag_{},old_epoch_{},old_level_{},old_birth_{},new_birth_{},started_{};
     std::uint16_t actor_id_=UINT16_MAX;
     personal::CheckpointKey loaded_key_{};
-    std::optional<personal::CheckpointMember> saved_;
+    std::optional<pending_inventory::Members> saved_;
     std::thread::id thread_=std::this_thread::get_id();
     static constexpr auto deadline_ms=managed_rejoin_timing::native_load_ms;
     CrossLoad(const Context& old,personal::Guid campaign,personal::Binding member,std::string slot,std::uint64_t tag,std::uint64_t birth,std::uint64_t now)
@@ -35,18 +35,19 @@ class CrossLoad final {
     bool exact_facts(const StockFacts& f)const noexcept{
         return f.world==world_&&f.campaign==campaign_&&f.actor==actor_id_&&resident_inventory::same_checkpoint(f.key,loaded_key_);
     }
-    std::optional<personal::CheckpointMember> group(const Profile& target,personal::CheckpointKey key)const noexcept{
+    std::optional<pending_inventory::Members> group(const Profile& target,personal::CheckpointKey key)const noexcept{
         try{
             auto binding=dropin_member::binding(transfer_,target,campaign_);
             if(!binding||!host_only_rollback::matching_binding(*binding,member_))return {};
             const personal::Store store(transfer_.parent_path());auto rows=store.load_checkpoint(target,campaign_,key);
-            if(!pending_inventory::exact_group(rows,member_,true))return {};
-            return std::move(rows.members.front());
+            const auto party=dropin_member::party_bindings(transfer_,target,campaign_);
+            if(!party||!pending_inventory::exact_group(rows,*party,true)||!pending_inventory::select_member(rows.members,member_))return {};
+            return std::move(rows.members);
         }catch(...){return {};}
     }
     bool group_exact()const noexcept{
         const auto row=group(target_,loaded_key_);
-        return row&&saved_&&host_only_rollback::matching_member(*row,*saved_);
+        return row&&saved_&&pending_inventory::same_members(*row,*saved_);
     }
 public:
     CrossLoad(CrossLoad&&)=default;CrossLoad& operator=(CrossLoad&&)=default;

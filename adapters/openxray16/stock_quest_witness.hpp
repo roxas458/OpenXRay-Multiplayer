@@ -75,9 +75,25 @@ class Window {
     static inline thread_local Window* owner_=nullptr;
     bool enabled_,entered_=false,clean_=true;
 public:
-    explicit Window(bool enabled):enabled_(enabled){
+    class Deferred;
+private:
+    static inline thread_local const Deferred* deferred_=nullptr;
+public:
+    // The physical handoff spans owner frames. Keep one exact host-wide
+    // write reservation until its retained local receipt is disposed.
+    class Deferred final{
+    public:
+        explicit Deferred(const Window& current)noexcept{
+            if(owner_==&current&&current.clean()&&!deferred_)deferred_=this;
+        }
+        Deferred(const Deferred&)=delete;Deferred& operator=(const Deferred&)=delete;
+        ~Deferred(){if(deferred_==this)deferred_=nullptr;}
+        bool held()const noexcept{return deferred_==this;}
+    };
+    explicit Window(bool enabled,const Deferred* continuation=nullptr):enabled_(enabled){
         if(!enabled)return;
         if(owner_){owner_->clean_=false;return;}
+        if(deferred_!=continuation)return;
         owner_=this;entered_=true;
     }
     ~Window(){if(entered_)owner_=nullptr;}

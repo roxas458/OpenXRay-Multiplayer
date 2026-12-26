@@ -64,10 +64,29 @@ inline bool host_allows(const Fvector& from,const Fvector& to){
 struct Reservations {
     std::array<Fvector,7> position{};
     std::size_t count{};
-    void add(const Fvector& p){if(count<position.size()&&bounded_point(p))position[count++]=p;}
+    bool complete_=true;
+    void invalidate()noexcept{complete_=false;}
+    bool complete()const noexcept{return complete_;}
+    bool add(const Fvector& p){
+        if(!complete_||count>=position.size()||!bounded_point(p)){invalidate();return false;}
+        position[count++]=p;return true;
+    }
+    // A real managed solver can move into an approximate pending body
+    // between owner frames. Do not trap that pending body forever: an
+    // existing overlap permits only a monotonically outward horizontal
+    // step. New starts or motion through a different body stay blocked.
+    static bool retreat_peer(const Fvector& from,const Fvector& to,const Fvector& peer){
+        if(!swept(from,from).intersect(swept(peer,peer,0.f)))return false;
+        const double x=double(from.x)-peer.x,z=double(from.z)-peer.z;
+        const double dx=double(to.x)-from.x,dz=double(to.z)-from.z;
+        const double radial=x*dx+z*dz;
+        return radial>=0.&&2.*radial+dx*dx+dz*dz>1.e-7;
+    }
     bool allows(const Fvector& from,const Fvector& to)const{
+        if(!complete_||!bounded_point(from)||!bounded_point(to))return false;
         const auto path=swept(from,to);
-        for(std::size_t i=0;i<count;++i)if(path.intersect(swept(position[i],position[i],0.f)))return false;
+        for(std::size_t i=0;i<count;++i)
+            if(path.intersect(swept(position[i],position[i],0.f))&&!retreat_peer(from,to,position[i]))return false;
         return true;
     }
 };

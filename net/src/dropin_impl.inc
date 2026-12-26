@@ -86,7 +86,7 @@ struct NativeGuestStage {
     struct ActionStage {
         bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},consumption_protocol{},gear_protocol{},expanded_boxes_protocol{},jacket_drop_protocol{},echo_protocol{},echo_drop_protocol{},echo_active_protocol{},medusa_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
         Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{},consumption_ready_at{},jacket_ready_at{},expanded_boxes_ready_at{},jacket_drop_ready_at{},echo_ready_at{},echo_drop_ready_at{},echo_active_ready_at{},medusa_ready_at{};std::uint64_t discharge_highwater{};
-        std::uint8_t extended_ready_mask{},consumption_ready_mask{},expanded_boxes_ready_mask{};
+        std::uint8_t extended_ready_mask{},consumption_ready_mask{},expanded_boxes_ready_mask{};bool extended_drop_ready{};
         Clock::time_point received{};
         std::optional<native_guest_action::Request> pending,deferred,receipt_request;
         std::optional<native_guest_action::Outcome> initial;
@@ -239,6 +239,11 @@ void revoke_probes(){
     enet_host_flush(host);
 }
 void invalidate_probe(){if(probe_host){probe_host->fence();revoke_probes();}}
+std::size_t managed_probe_count()const noexcept{
+    std::size_t count=0;
+    for(const auto& row:probes)if(row.second.native_guest_capable)++count;
+    return count;
+}
 bool service_probe(const ENetEvent& e){
     using namespace bootstrap;
     const auto now=Clock::now();
@@ -246,9 +251,11 @@ bool service_probe(const ENetEvent& e){
     if(e.type==ENET_EVENT_TYPE_CONNECT){
         if(server){
             if(const auto owner=sleep_admission_owner(now);owner&&owner!=e.peer){drop_probe(e.peer);return true;}
-            if(!probe_host||probes.size()>=max_guests||!next){drop_probe(e.peer);return true;}
+            const bool managed=e.data==native_guest_actor::capability;
+            if(!probe_host||probes.size()>=max_guests||!next||
+               (managed&&managed_probe_count()>=max_managed_guests)){drop_probe(e.peer);return true;}
             auto& peer=probes[e.peer];peer.id=next++;
-            peer.native_guest_capable=e.data==native_guest_actor::capability;
+            peer.native_guest_capable=managed;
             peer.action_capability=e.data==observer_action::capability||peer.native_guest_capable;
             peer.corpse_capable=e.data==corpse_pose::capability;
             peer.visual_capable=e.data==visual_overlay::capability||peer.corpse_capable;

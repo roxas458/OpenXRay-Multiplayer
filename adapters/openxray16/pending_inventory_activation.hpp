@@ -1,5 +1,6 @@
 #pragma once
 #include "resident_inventory.hpp"
+#include "oxrmp/dropin_bootstrap.hpp"
 #include "managed_jacket_recipe.hpp"
 #include "managed_echo_recipe.hpp"
 #include "managed_medusa_recipe.hpp"
@@ -61,10 +62,41 @@ inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
     return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
 }
+using Roster=std::vector<personal::Binding>;
+using Members=std::vector<personal::CheckpointMember>;
+inline constexpr std::size_t managed_party_limit=bootstrap::max_managed_guests; // host + three guests
+inline bool same_roster(const Roster& a,const Roster& b){
+    if(a.empty()||a.size()>managed_party_limit||a.size()!=b.size())return false;
+    for(const auto& key:a)
+        if(std::count_if(a.begin(),a.end(),[&](const auto& k){return same(k,key);})!=1||
+           std::count_if(b.begin(),b.end(),[&](const auto& k){return same(k,key);})!=1)return false;
+    return true;
+}
+inline const personal::CheckpointMember* select_member(const Members& rows,const personal::Binding& selected){
+    const personal::CheckpointMember* result=nullptr;
+    for(const auto& row:rows)if(same(row.key,selected)){if(result)return nullptr;result=&row;}
+    return result;
+}
+inline bool same_members(const Members& a,const Members& b){
+    if(a.empty()||a.size()!=b.size())return false;
+    for(const auto& row:a){
+        const auto* l=select_member(a,row.key);const auto* r=select_member(b,row.key);
+        if(l!=&row||!r||row.expected_revision!=r->expected_revision||!(row.state==r->state))return false;
+    }
+    return true;
+}
+inline bool exact_group(const personal::CheckpointResult& result,const Roster& party,bool managed=false){
+    if(result.status!=personal::Status::restored||party.empty()||party.size()>managed_party_limit||
+       (!managed&&party.size()!=1)||result.members.size()!=party.size())return false;
+    Roster durable;durable.reserve(result.members.size());
+    for(const auto& row:result.members){
+        if(!row.expected_revision||!(managed?managed_state(row.state):legacy_state(row.state)))return false;
+        durable.push_back(row.key);
+    }
+    return same_roster(party,durable);
+}
 inline bool exact_group(const personal::CheckpointResult& result,const personal::Binding& member,bool managed=false){
-    if(result.status!=personal::Status::restored||result.members.size()!=1)return false;
-    const auto& row=result.members.front();
-    return same(row.key,member)&&row.expected_revision&&(managed?managed_state(row.state):legacy_state(row.state));
+    return exact_group(result,Roster{member},managed);
 }
 using Witness=std::function<bool()>;
 // Single-use local proof of the actual first managed member creation and
@@ -85,7 +117,7 @@ class FirstEnrollment final{
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
     }
     friend std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store&,const Profile&,
-        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&);
+        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&,const Roster&);
 public:
     FirstEnrollment(const FirstEnrollment&)=delete;
     FirstEnrollment& operator=(const FirstEnrollment&)=delete;
@@ -105,12 +137,16 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     const Profile& profile,personal::Guid campaign,personal::CheckpointKey key,
     const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false,
     std::optional<FirstEnrollment>* initial=nullptr,personal::StarterKit kit=personal::StarterKit::managed_supplies,
-    const Witness& first_equipment_ready={}){
+    const Witness& first_equipment_ready={},const Roster& configured={}){
     if(initial)initial->reset();
     if(!personal::managed_kit(kit)||(!managed&&kit!=personal::StarterKit::managed_supplies)||approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
        member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
+    const Roster party=configured.empty()?Roster{member}:configured;
+    if(!same_roster(party,party)||(!managed&&party.size()!=1)||
+       std::none_of(party.begin(),party.end(),[&](const auto& p){return same(p,member);}))return {};
+    for(const auto& p:party)if(p.manifest()!=profile.manifest||p.campaign()!=campaign||p.player()==personal::Guid{})return {};
     auto group=store.load_checkpoint(profile,campaign,key);
-    if(exact_group(group,member,managed)&&witness())return std::move(group.members);
+    if(exact_group(group,party,managed)&&witness())return std::move(group.members);
     if(approval!=Approval::first||group.status!=personal::Status::missing||!witness())return {};
     // FIRST is an explicit host operator choice. A profile restored from disk
     // is never a substitute for a missing group; after a crash between these
@@ -119,17 +155,32 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     // actual native detached resource proof. The paired witness is checked
     // again after creation/destruction of those local stock objects.
     if(kit==personal::StarterKit::managed_armed&&(!first_equipment_ready||!first_equipment_ready()||!witness()))return {};
-    const auto created=store.join(member,personal::Arrival::first,managed?kit:personal::StarterKit::standard);
-    if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
-       medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness())return {};
-    std::vector<personal::CheckpointMember> proposed{{member,created.record->revision,created.record->state}};
+    if(party.size()>1){
+        // A whole locally provisioned party can receive standard managed
+        // supplies once, before ANY private namespace exists. Armed issuance
+        // still needs per-body resource evidence and remains single-guest.
+        std::error_code ec;
+        const auto status=std::filesystem::symlink_status(store.file_for(member).parent_path(),ec);
+        if(kit!=personal::StarterKit::managed_supplies||status.type()!=std::filesystem::file_type::not_found||
+           (ec&&ec!=std::errc::no_such_file_or_directory)||!witness())return {};
+    }
+    Members proposed;
+    for(const auto& key_member:party){
+        const auto created=store.join(key_member,personal::Arrival::first,managed?kit:personal::StarterKit::standard);
+        // A prefix can exist after interruption; it grants no world entry.
+        // Never reconstruct a missing group from such standalone rows.
+        if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
+           medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness())return {};
+        proposed.push_back({key_member,created.record->revision,created.record->state});
+    }
     const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
     if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
     group=store.load_checkpoint(profile,campaign,key);
-    if(!exact_group(group,member,managed)||!witness())return {};
-    if(initial&&managed&&sealed.status==personal::Status::created&&group.members.front().expected_revision==1&&
-       group.members.front().state==personal::managed_recipe(kit))
-        initial->emplace(FirstEnrollment(key,group.members.front()));
+    if(!exact_group(group,party,managed)||!same_members(group.members,proposed)||!witness())return {};
+    const auto* selected=select_member(group.members,member);
+    if(initial&&managed&&sealed.status==personal::Status::created&&selected&&selected->expected_revision==1&&
+       selected->state==personal::managed_recipe(kit))
+        initial->emplace(FirstEnrollment(key,*selected));
     return std::move(group.members);
 }
 }

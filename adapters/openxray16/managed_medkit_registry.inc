@@ -47,13 +47,30 @@ static std::uint8_t managed_extended_supply_mask(const guest_story::Scope& exact
 // the native begin provider proves its roster, distance and custody again.
 static std::uint8_t managed_expanded_box_mask(const guest_story::Scope& exact){
     if(!pending_inventory::managed_world_box_available(exact))return 0;
-    return managed_extended_supply_mask(exact);
+    auto mask=managed_extended_supply_mask(exact);
+    for(unsigned n=0;n<native_guest_action::extended_kinds.size();++n)
+        if(!resident_inventory::NativeSupply::config(native_guest_action::extended_kinds[n]))mask&=~native_guest_action::extended_bit(native_guest_action::extended_action(n,true));
+    return mask;
+}
+// OV11 uses one four-bit recipe mask for both movement directions.
+// Never advertise every drop verb when the negotiated set contains an
+// original script-derived source. Mixed installs conservatively keep all
+// extended drops closed; pickups for each independently proved recipe work.
+static bool managed_extended_drop_ready(const guest_story::Scope& exact){
+    namespace na=native_guest_action;const auto mask=managed_extended_supply_mask(exact);
+    if(!mask)return false;
+    for(unsigned n=0;n<na::extended_kinds.size();++n)
+        if((mask&na::extended_bit(na::extended_action(n,true)))&&!resident_inventory::NativeSupply::config(na::extended_kinds[n]))return false;
+    return true;
 }
 static native_guest_action::Caps managed_supply_caps(const guest_story::Scope& exact){
     namespace na=native_guest_action;na::Caps caps{};
     if(pending_inventory::managed_world_box_available(exact))caps=na::box_caps;
     else if(pending_inventory::managed_world_bandage_available(exact))caps=na::supply_caps;
     else caps=pending_inventory::managed_world_pickup_available(exact)?na::full_caps:na::all_caps;
+    if(!resident_inventory::NativeSupply::config(personal::Kind::medkit))caps&=~na::drop_medkit_cap;
+    if(!resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit))caps&=~na::pickup_medkit_cap;
+    if(!resident_inventory::NativeSupply::config(personal::Kind::bandage))caps&=~na::drop_bandage_cap;
     // These optional negotiated bits require the actual native PM custody
     // and independently bound provider, not a feature flag or wire label.
     if(pending_inventory::managed_reload_pm_provider_available(exact))caps|=na::reload_pm_cap;
@@ -439,7 +456,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     r=find(h);if(!r||!r->managed||!managed_action_context())return;
     if(r->managed->action_receipt){
         const auto mask=r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(r->managed->exact);
-        (void)endpoint_.set_native_guest_extended_supply_host(lease,mask);
+        (void)endpoint_.set_native_guest_extended_supply_host(lease,mask,managed_extended_drop_ready(r->managed->exact));
         (void)endpoint_.set_native_guest_expanded_boxes_host(lease,r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(r->managed->exact));
         (void)endpoint_.set_native_guest_consumption_host(lease,r->managed->action_receipt->status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,r->managed->exact));
         (void)endpoint_.set_native_guest_jacket_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,r->managed->exact));
@@ -496,7 +513,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         // before the historical receipt is queued; stale caps cannot strand
         // an otherwise valid next inventory press.
         if(outcome.status==na::Status::recovery)(void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
-        (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted));
+        (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted),managed_extended_drop_ready(*admitted));
         (void)endpoint_.set_native_guest_expanded_boxes_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(*admitted));
         r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->jacket_drop_pending=false;r->managed->echo_pending=false;r->managed->echo_drop_pending=false;r->managed->medusa_pending=false;r->managed->box_pending=0;
         (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));
@@ -516,7 +533,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     // K is scoped to this exact verified owner, never to the host's other
     // guest rows or a global capability mask. U remains read-only inventory.
     (void)endpoint_.set_native_guest_treatment_host(lease,(action_caps&na::use_bandage_cap)!=0);
-    (void)endpoint_.set_native_guest_extended_supply_host(lease,managed_extended_supply_mask(exact_scope));
+    (void)endpoint_.set_native_guest_extended_supply_host(lease,managed_extended_supply_mask(exact_scope),managed_extended_drop_ready(exact_scope));
     (void)endpoint_.set_native_guest_expanded_boxes_host(lease,managed_expanded_box_mask(exact_scope));
     (void)endpoint_.set_native_guest_consumption_host(lease,managed_consumption_mask(h,lease,binding,exact_scope));
     (void)endpoint_.set_native_guest_jacket_host(lease,managed_jacket_ready(h,lease,binding,exact_scope));
@@ -711,7 +728,8 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         const bool expanded_box=na::expanded_box_verb(verb);
         if(expanded_box&&!(managed_expanded_box_mask(*admitted)&na::expanded_box_bit(verb)))return denied;
         if(bandage&&!pending_inventory::managed_world_bandage_available(*admitted))return denied;
-        if(extended&&!(managed_extended_supply_mask(*admitted)&na::extended_bit(verb)))return denied;
+        if(extended&&(!(managed_extended_supply_mask(*admitted)&na::extended_bit(verb))||
+           (na::extended_drop(verb)&&!managed_extended_drop_ready(*admitted))))return denied;
         const auto kind=expanded_box?na::extended_kinds[na::expanded_box_index(verb)]:
             (extended?na::extended_kinds[na::extended_index(verb)]:(bandage?personal::Kind::bandage:personal::Kind::medkit));
         if(verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||na::box_verb(verb)||expanded_box||(extended&&!na::extended_drop(verb))){
@@ -729,7 +747,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
             }
             return outcome;
         }
-        if(!managed_supply::world_drop::count_kind(*before,kind))return denied;
+        if(!resident_inventory::NativeSupply::config(kind)||!managed_supply::world_drop::count_kind(*before,kind))return denied;
         if(verb==na::Verb::drop_medkit||verb==na::Verb::drop_bandage||(extended&&na::extended_drop(verb))){
             const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted,kind));
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};

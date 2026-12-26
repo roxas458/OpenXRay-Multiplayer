@@ -127,7 +127,7 @@ native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_
     auto caps=native_guest_action_enabled;
     if(a.combat_protocol&&action_combat_current(peer,p,now)){caps|=na::fire_pm_cap;if(a.flight_protocol&&a.flight_ready)caps|=na::flight_pm_cap;}
     if(a.treatment_protocol&&action_treatment_current(peer,p,now))caps|=na::use_bandage_cap;
-    if(action_extended_mask(peer,p,now))caps|=na::extended_direction_caps;
+    if(action_extended_mask(peer,p,now)){caps|=na::pickup_extended_cap;if(a.extended_drop_ready)caps|=na::drop_extended_cap;}
     return na::negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol);
 }
 void action_expire(NativeGuestStage::ActionStage& a,Clock::time_point now){

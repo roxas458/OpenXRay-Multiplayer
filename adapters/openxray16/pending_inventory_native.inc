@@ -61,13 +61,14 @@ namespace fs=std::filesystem;
 struct Anchor {
     dropin_local::Manifest package;
     personal::Binding binding;
+    Roster party;
     fs::path root;
     companion::Authority authority;
     Key key()const noexcept{return {package.base.level,package.base.receipt,package.base.byte_count};}
     resident_inventory::Scope scope()const{return {package.target,package.campaign,authority.session,authority.world};}
 };
 bool equal(const Anchor& a,const Anchor& b){
-    return dropin_local::same(a.package,b.package)&&same(a.binding,b.binding)&&a.root==b.root&&a.authority==b.authority;
+    return dropin_local::same(a.package,b.package)&&same(a.binding,b.binding)&&same_roster(a.party,b.party)&&a.root==b.root&&a.authority==b.authority;
 }
 Approval approval()noexcept{
     const auto* e=std::getenv("OXRMP_HOST_OBSERVER_ITEMS");
@@ -91,14 +92,15 @@ std::optional<Anchor> current_anchor(){
     const auto dir=dropin_local::configured();
     if(dir.empty()||!dropin_local::io::private_dir(dir)||!dropin_local::io::private_dir(dir.parent_path()))return {};
     auto binding=dropin_member::binding(dir,m->target,m->campaign);
-    if(!binding)return {};
-    return Anchor{std::move(*m),std::move(*binding),dir.parent_path(),authority};
+    auto party=dropin_member::party_bindings(dir,m->target,m->campaign);
+    if(!binding||!party||party->size()>managed_party_limit||(!managed_requested()&&party->size()!=1))return {};
+    return Anchor{std::move(*m),std::move(*binding),std::move(*party),dir.parent_path(),authority};
 }
 // Only actual loaded native save data may seed a returning host's first
 // group before any pending observer connects. No candidate.bin or latest
 // sidecar guess, nor ordinary individual-profile restoration.
 std::optional<StartupSource> startup_source(){
-    if(auto now=current_anchor())return StartupSource{now->package.target,now->package.campaign,now->key(),now->binding,now->root};
+    if(auto now=current_anchor())return StartupSource{now->package.target,now->package.campaign,now->key(),now->binding,now->root,now->party};
     // A current package whose proof or binding was rejected is never a reason
     // to silently choose an older loaded receipt.
     if(party_rollback::host_local_package())return {};
@@ -109,8 +111,9 @@ std::optional<StartupSource> startup_source(){
     const Profile profile{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
     if(loaded->key.level!=campaign_level_id(profile.adapter))return {};
     auto binding=dropin_member::binding(dir,profile,loaded->campaign);
-    if(!binding)return {};
-    return StartupSource{profile,loaded->campaign,loaded->key,*binding,dir.parent_path()};
+    auto party=dropin_member::party_bindings(dir,profile,loaded->campaign);
+    if(!binding||!party||party->size()>managed_party_limit||(!managed_requested()&&party->size()!=1))return {};
+    return StartupSource{profile,loaded->campaign,loaded->key,*binding,dir.parent_path(),*party};
 }
 // Fresh actual stock owner scope, independent of the current probe package.
 // The native writer's owner scope supplies exact world, level/actor, current
@@ -179,8 +182,9 @@ class Runtime final {
     std::optional<managed_supply::Source> managed_source(const Anchor& a)const {
         const personal::Store store(a.root);
         auto group=store.load_checkpoint(a.package.target,a.package.campaign,a.key());
-        if(!exact_group(group,a.binding,true))return {};
-        return managed_supply::Source{a.package.target,a.package.campaign,a.key(),std::move(group.members.front())};
+        if(!exact_group(group,a.party,true))return {};
+        const auto* member=select_member(group.members,a.binding);if(!member)return {};
+        return managed_supply::Source{a.package.target,a.package.campaign,a.key(),*member,a.party.size()>1?group.members:Members{}};
     }
     // Retain already enrolled durable member metadata even if the body/socket
     // reconnects or the newly sealed group has no live native book yet.
@@ -278,9 +282,10 @@ public:
         std::optional<FirstEnrollment> first;
         const auto kit=managed_first_kit().value_or(personal::StarterKit::managed_supplies);
         auto fresh_equipment=[&]{return !known_&&pristine_namespace()&&first_equipment_ready&&first_equipment_ready()&&witness()&&pristine_namespace();};
-        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first,kit,fresh_equipment);
-        if(!group||group->size()!=1||!witness())return {};
-        managed_supply::Source source{a->package.target,a->package.campaign,a->key(),group->front()};
+        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first,kit,fresh_equipment,a->party);
+        if(!group||!witness())return {};
+        const auto* selected=select_member(*group,key);if(!selected)return {};
+        managed_supply::Source source{a->package.target,a->package.campaign,a->key(),*selected,a->party.size()>1?*group:Members{}};
         known_=key;
         auto live=live_transport_world();
         if(!live||!managed_supply::same_stock_world(*stock,*live)||live->epoch!=stock->epoch||!witness())return {};
@@ -466,7 +471,7 @@ public:
     bool ordinary_ground_available(const guest_story::Scope& exact,personal::Kind kind)const{
         if(!wd::supported(kind))return false;
         const auto* recipe=resident_inventory::recipe(kind);
-        if(!drop_begin_||!drop_poll_||!pickup_available(exact)||!recipe||!resident_inventory::NativeSupply::config(recipe->kind)||
+        if(!pickup_available(exact)||!recipe||!resident_inventory::NativeSupply::private_recipe(recipe->kind)||
            !pSettings||!pSettings->line_exist(recipe->section,"visual")||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
         const auto* visual=pSettings->r_string(recipe->section,"visual");const auto model=normalize_model(visual?visual:"");
         string_path file;return !model.empty()&&FS.exist(file,"$game_meshes$",(model+".ogf").c_str());
@@ -514,7 +519,7 @@ public:
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         const char* section="inventory_box";
-        return pickup_available(exact)&&bandage_available(exact)&&pSettings&&pSettings->section_exist(section)&&
+        return pickup_available(exact)&&bandage_available(exact)&&resident_inventory::NativeSupply::config(personal::Kind::bandage)&&resident_inventory::NativeSupply::config(personal::Kind::medkit)&&pSettings&&pSettings->section_exist(section)&&
             !item_script_policy::protected_section(pSettings,section)&&pSettings->line_exist(section,"class")&&
             pSettings->r_clsid(section,"class")==CLSID_INVENTORY_BOX&&(!pSettings->line_exist(section,"quest_item")||!pSettings->r_bool(section,"quest_item"));
 #else
@@ -639,7 +644,7 @@ public:
     }
     void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
     wd::Outcome begin_drop(const guest_story::Scope& exact,personal::Kind kind){
-        if(!wd::promotion_supported(kind)||(kind==personal::Kind::jacket&&!jacket_drop_available(exact))||(kind==personal::Kind::echo&&!echo_drop_available(exact))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+        if((wd::supported(kind)&&!resident_inventory::NativeSupply::config(kind))||!wd::promotion_supported(kind)||(kind==personal::Kind::jacket&&!jacket_drop_available(exact))||(kind==personal::Kind::echo&&!echo_drop_available(exact))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
         if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
@@ -823,9 +828,9 @@ public:
             }else{
                 const personal::Store store(a->root);
                 auto group=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
-                if(!exact_group(group,a->binding,managed_requested())){frozen_=false;return blocked;}rows=std::move(group.members);
+                if(!exact_group(group,a->party,managed_requested())){frozen_=false;return blocked;}rows=std::move(group.members);
             }
-            if(rows.size()!=1||!same(rows.front().key,a->binding)||(managed_requested()?!managed_state(rows.front().state):!legacy_state(rows.front().state))){
+            if(!exact_group({personal::Status::restored,rows},a->party,managed_requested())||!select_member(rows,a->binding)){
                 frozen_=false;return blocked;
             }
             const auto& scope=proof->data->party;
@@ -870,7 +875,7 @@ public:
             return actual&&personal_route_carry::exact_members(*actual,src.capture.members);
         }
         const personal::Store store(a->root);auto actual=store.load_checkpoint(a->package.target,a->package.campaign,a->key());
-        return exact_group(actual,a->binding,managed_requested())&&personal_route_carry::exact_members(actual.members,src.capture.members);
+        return exact_group(actual,a->party,managed_requested())&&personal_route_carry::exact_members(actual.members,src.capture.members);
     }
     bool finish_route(const private_route_run::Source& src,bool sealed,bool unchanged){
         if(route_thread_!=std::this_thread::get_id()||!route_source_||!private_route_run::same_source(*route_source_,src))return false;
@@ -883,6 +888,15 @@ public:
         if(!ok){mark_capture_failed();frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
         if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();}
         frozen_=false;return true;
+    }
+    bool accept_capture(const Capture& captured,bool managed){
+        const auto dir=dropin_local::configured();
+        const auto primary=dropin_member::binding(dir,captured.profile,captured.campaign);
+        const auto party=dropin_member::party_bindings(dir,captured.profile,captured.campaign);
+        if(captured.state!=CaptureState::captured||!primary||!party||
+           !exact_group({personal::Status::restored,captured.members},*party,managed)||
+           !select_member(captured.members,*primary))return false;
+        known_=*primary;return true;
     }
     Capture capture(){
         if(world_busy())return {CaptureState::blocked,{},{},{}};
@@ -899,14 +913,14 @@ public:
                 manual->members.empty()&&pristine_namespace()){
                 frozen_=false;capture_pending_=false;return std::move(*manual);
             }
-            if(manual->state==CaptureState::captured&&manual->members.size()==1&&managed_requested()&&managed_state(manual->members.front().state)){
-                known_=manual->members.front().key;return std::move(*manual);
+            if(managed_requested()&&accept_capture(*manual,true)){
+                return std::move(*manual);
             }
             return {CaptureState::blocked,{},{},{}};
         }
         if(auto arrived=private_route_native::capture_for_writer()){
-            if(arrived->state==CaptureState::captured&&arrived->members.size()==1&&(managed_requested()?managed_state(arrived->members.front().state):legacy_state(arrived->members.front().state))){
-                known_=arrived->members.front().key;return std::move(*arrived);
+            if(accept_capture(*arrived,managed_requested())){
+                return std::move(*arrived);
             }
             return {CaptureState::blocked,{},{},{}};
         }
@@ -921,7 +935,8 @@ public:
                 // prior audited retired managed bag into the next stock save.
                 const auto now=live_transport_world();
                 const auto member=now?dropin_member::binding(dropin_local::configured(),now->profile,now->campaign):std::nullopt;
-                if(now&&member&&same(*known_,*member))actual=managed_supply::transport_rebind_capture(custody_,*managed_world_,*now,*member);
+                const auto party=now?dropin_member::party_bindings(dropin_local::configured(),now->profile,now->campaign):std::nullopt;
+                if(now&&member&&party&&same(*known_,*member))actual=managed_supply::transport_rebind_capture(custody_,*managed_world_,*now,*member,*party);
             }
             return actual?std::move(*actual):Capture{CaptureState::blocked,{},{},{}};
         }
@@ -929,7 +944,7 @@ public:
             // Startup or a disconnected member after an earlier seal. The
             // exact group must be restored/captured BEFORE new package export.
             auto captured=capture_startup(approval(),pristine_namespace(),startup_source(),known_,managed_requested());
-            if(captured.state==CaptureState::captured)known_=captured.members.front().key;
+            if(captured.state==CaptureState::captured&&!accept_capture(captured,managed_requested()))return {CaptureState::blocked,{},{},{}};
             if(captured.state==CaptureState::unused){frozen_=false;capture_pending_=false;}
             return captured;
         }

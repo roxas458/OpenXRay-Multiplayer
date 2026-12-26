@@ -90,7 +90,10 @@ inline GroupRead returning_status(const Origin& old,const dropin_local::Manifest
         // Another local writer can hold the durable store lock briefly.
         // Its transient unavailability is not a missing or foreign group.
         if(group.status==personal::Status::unavailable)return GroupRead::retry;
-        return returning_group(group,old.member)?GroupRead::verified:GroupRead::invalid;
+        const auto primary=dropin_member::binding(old.transfer,fresh.target,fresh.campaign);
+        const auto party=dropin_member::party_bindings(old.transfer,fresh.target,fresh.campaign);
+        return primary&&party&&resident_inventory::same(*primary,old.member)&&pending_inventory::exact_group(group,*party,true)?
+            GroupRead::verified:GroupRead::invalid;
     }catch(...){return GroupRead::retry;}
 }
 inline bool durable_returning(const Origin& old,const dropin_local::Manifest& fresh)noexcept{
@@ -123,7 +126,9 @@ inline bool explicit_returning(const Origin& old,const dropin_local::Manifest& f
         // The current native managed custody provider restores an exact
         // single independent row. No missing/foreign group or starter
         // substitution after a known prior live managed admission.
-        return pending_inventory::exact_group(rows,member,true);
+        const auto primary=dropin_member::binding(transfer,fresh.target,fresh.campaign);
+        const auto party=dropin_member::party_bindings(transfer,fresh.target,fresh.campaign);
+        return primary&&party&&resident_inventory::same(*primary,member)&&pending_inventory::exact_group(rows,*party,true);
     }catch(...){return false;}
 }
 class ExplicitHistory final{

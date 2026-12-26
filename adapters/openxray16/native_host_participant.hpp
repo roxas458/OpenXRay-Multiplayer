@@ -103,6 +103,8 @@ class HostParticipant final {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool cop_terminal_ready(u64);
     bool apply_cop_terminal(u64,managed_scripted_emission::Readback&);
+    bool cop_marked_ready(u64);
+    bool apply_cop_marked(u64,managed_scripted_emission::Readback&);
 #endif
     bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave);
     bool apply_projectile_damage(const managed_projectile::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);

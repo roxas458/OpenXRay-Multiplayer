@@ -34,7 +34,11 @@ def main():
         if signature=="void CPHWorld::AddObject(CPHObject* object)" and "oxrmp_prepared_body_native.inc" in world:
             expected="R_ASSERT(!PreparedOnly() || PreparedBodyAdding(object));"
         assert expected in world[start:start+200],signature
-    assert 'bool OXRMP_EmptyRegistration() const noexcept' in objects and 'for (const auto* row : map_NETID)' in objects
+    assert 'bool OXRMP_EmptyRegistration() const noexcept' in objects
+    if 'OXRMPNetRow map_NETID' in objects:
+        assert 'if (OXRMP_HasHostParticipantRow()) return false;' in objects and 'for (const auto& row : map_NETID)' in objects
+    else:
+        assert 'for (const auto* row : map_NETID)' in objects
     assert 'OXRMP_PREPARED_GUEST_WORLD=1' in cmake and 'prepared_guest_world_native.inc' in world
     # xrGame is configured before the upstream xrPhysics target exists.
     assert 'target_include_directories(xrPhysics' not in cmake

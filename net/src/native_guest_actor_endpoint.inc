@@ -59,6 +59,15 @@ bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
             return false;
         }
         if(s.source&&(!s.source->same(proof.source_)||!s.identity||!same_identity(*s.identity,*row)))return false;
+        // Independent source checks must hold across peers as well as across
+        // refreshes of one row. A still-live old native source is reserved
+        // even while its role is being retired; only actual native teardown
+        // releases it. Reject the conflicting claimant, not the healthy peer.
+        for(const auto& other:p_->probes)if(other.first!=x.first&&other.second.control){
+            const auto& prior=other.second.control->native_guest;
+            if(prior.source&&prior.source->alive()&&prior.identity&&
+               (same_party_actor(game_identity(*prior.identity),game_identity(*row))||prior.source->overlaps_native_owner(proof.source_)))return false;
+        }
         auto permit=c.input.current(Impl::millis(now));if(!permit)return false;
         if(!s.source)s.source=proof.source_;
         // Identity was compared above; retain the *actual latest* native body

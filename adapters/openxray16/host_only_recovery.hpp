@@ -21,12 +21,13 @@ class Resume final {
     friend class Recovery;
     Candidate source_;
     personal::CheckpointMember member_;
+    pending_inventory::Members party_;
     Owner restored_;
     std::uint32_t previous_world_;
     std::string slot_;
     bool attempted_{},entered_{};
-    Resume(Candidate source,personal::CheckpointMember member,Owner restored,std::uint32_t previous)
-        :source_(std::move(source)),member_(std::move(member)),restored_(restored),previous_world_(previous){}
+    Resume(Candidate source,personal::CheckpointMember member,pending_inventory::Members party,Owner restored,std::uint32_t previous)
+        :source_(std::move(source)),member_(std::move(member)),party_(std::move(party)),restored_(restored),previous_world_(previous){}
 public:
     Resume(Resume&&)=default;Resume& operator=(Resume&&)=default;
     Resume(const Resume&)=delete;Resume& operator=(const Resume&)=delete;
@@ -40,8 +41,8 @@ public:
                 live.target.adapter!=m.target.adapter||live.target.manifest!=m.target.manifest||
                 !(actual.world==m.world)||actual.campaign!=m.campaign||actual.actor!=restored_.actor_id||
                 !resident_inventory::same_checkpoint(actual.key,key(m)))return false;
-            const auto group=local_checkpoint(source_);
-            return group&&matching_member(member_,*group);
+            pending_inventory::Members party;const auto group=local_checkpoint(source_,&party);
+            return group&&matching_member(member_,*group)&&pending_inventory::same_members(party_,party);
         }catch(...){return false;}
     }
     std::optional<std::string> prepare(const Context& live,const StockFacts& actual,std::uint32_t next) noexcept {
@@ -83,8 +84,8 @@ class Recovery final {
         return live.managed_supplies==c.managed_supplies&&live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
     }
     bool group_exact()const{
-        const auto group=local_checkpoint(death_->candidate_);
-        return group&&matching_member(death_->member_,*group);
+        pending_inventory::Members party;const auto group=local_checkpoint(death_->candidate_,&party);
+        return group&&matching_member(death_->member_,*group)&&pending_inventory::same_members(death_->party_,party);
     }
     bool cause_matches(Life story)const noexcept{
         // A managed edge was already checked against the exact actor, role,
@@ -199,7 +200,7 @@ public:
             if(!after_scope(live,life)||!group_exact()||!disk_exact())return fail();
             std::optional<Resume> resume;
             if(death_->candidate_.managed_supplies)
-                resume=Resume(death_->candidate_,death_->member_,live.owner,death_->owner_.world_epoch);
+                resume=Resume(death_->candidate_,death_->member_,death_->party_,live.owner,death_->owner_.world_epoch);
             clear();resume_=std::move(resume);return true;
         }catch(...){return fail();}
     }

@@ -63,7 +63,7 @@ inline bool native_source(const Owner& owner,const Candidate& c){
 // Recheck the latest exact private export and compare its stock bytes with
 // the pinned writer image, not with a fingerprint alone. Read only the
 // existing local durable group, never enroll a member or fall back to starter.
-inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidate& c)noexcept{
+inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidate& c,pending_inventory::Members* complete=nullptr)noexcept{
     try{
         const auto& m=c.package;
         if(!dropin_local::seeded(c.transfer))return {};
@@ -84,8 +84,13 @@ inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidat
         // The current recovery route returns to the same single-pair observer
         // inventory runtime as ordinary startup. A generically valid group
         // that this runtime cannot rehydrate must not arm a recovery promise.
-        if(!pending_inventory::exact_group(group,*member,c.managed_supplies))return {};
-        return std::move(group.members.front());
+        const auto roster=dropin_member::party_bindings(c.transfer,m.target,m.campaign);
+        if(!roster||!pending_inventory::exact_group(group,*roster,c.managed_supplies))return {};
+        const auto* row=pending_inventory::select_member(group.members,*member);
+        if(!row)return {};
+        auto selected=*row;
+        if(complete)*complete=std::move(group.members);
+        return selected;
     }catch(...){return {};}
 }
 // A one-use in-process receipt of an actual verified life edge. Only Gate
@@ -96,9 +101,10 @@ class ConfirmedDeath final {
     Owner owner_;
     Candidate candidate_;
     personal::CheckpointMember member_;
+    pending_inventory::Members party_;
     bool managed_{},automatic_{};
-    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m,bool managed=false,bool automatic=false)
-        :owner_(o),candidate_(std::move(c)),member_(std::move(m)),managed_(managed),automatic_(managed||automatic){}
+    ConfirmedDeath(Owner o,Candidate c,personal::CheckpointMember m,pending_inventory::Members party,bool managed=false,bool automatic=false)
+        :owner_(o),candidate_(std::move(c)),member_(std::move(m)),party_(std::move(party)),managed_(managed),automatic_(managed||automatic){}
 public:
     ConfirmedDeath(ConfirmedDeath&&)=default;
     ConfirmedDeath& operator=(ConfirmedDeath&&)=default;
@@ -106,8 +112,8 @@ public:
     ConfirmedDeath& operator=(const ConfirmedDeath&)=delete;
 };
 class Gate final {
-    struct Armed {Candidate candidate;personal::CheckpointMember member;};
-    struct First {Candidate candidate;personal::Binding binding;personal::StarterKit kit;};
+    struct Armed {Candidate candidate;personal::CheckpointMember member;pending_inventory::Members party;};
+    struct First {Candidate candidate;personal::Binding binding;personal::StarterKit kit;pending_inventory::Roster party;};
     std::optional<Owner> owner_;
     std::optional<Armed> armed_;
     std::optional<First> first_;
@@ -129,8 +135,8 @@ public:
             // if its group/disk evidence was missing. A later-created group
             // may not retroactively bless an earlier checkpoint.
             greatest_generation_=c.package.base.generation;
-            auto member=local_checkpoint(c);if(!member)return false;
-            armed_=Armed{c,std::move(*member)};owner_=owner;positive_=true;
+            pending_inventory::Members party;auto member=local_checkpoint(c,&party);if(!member)return false;
+            armed_=Armed{c,std::move(*member),std::move(party)};owner_=owner;positive_=true;
             return true;
         }catch(...){fence();return false;}
     }
@@ -150,7 +156,9 @@ public:
             if(!binding||state.type()!=std::filesystem::file_type::not_found||(ec&&ec!=std::errc::no_such_file_or_directory))return false;
             const personal::Store store(c.transfer.parent_path());
             if(store.load_checkpoint(c.package.target,c.package.campaign,key(c.package)).status!=personal::Status::missing)return false;
-            first_=First{c,*binding,kit};owner_=owner;positive_=true;return true;
+            auto party=dropin_member::party_bindings(c.transfer,c.package.target,c.package.campaign);
+            if(!party||party->empty()||party->size()>pending_inventory::managed_party_limit||(party->size()>1&&kit==personal::StarterKit::managed_armed))return false;
+            first_=First{c,*binding,kit,*party};owner_=owner;positive_=true;return true;
         }catch(...){fence();return false;}
     }
     bool confirm_first(const Owner& owner,Life life,const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt)noexcept{
@@ -161,10 +169,15 @@ public:
         try{
             if(!positive_||!owner_||!owner_->same(owner)||life!=Life::alive||!(saved->candidate.package.base==base)||
                !native_source(owner,saved->candidate))return false;
-            auto group=local_checkpoint(saved->candidate);
+            pending_inventory::Members party;
+            auto group=local_checkpoint(saved->candidate,&party);
             if(!group||!matching_binding(group->key,saved->binding)||group->expected_revision!=1||
-                !(group->state==personal::managed_recipe(saved->kit))||!receipt.consume(key(saved->candidate.package),*group))return false;
-            armed_=Armed{std::move(saved->candidate),std::move(*group)};return true;
+                !(group->state==personal::managed_recipe(saved->kit))||
+                !pending_inventory::exact_group({personal::Status::restored,party},saved->party,true)||
+                std::any_of(party.begin(),party.end(),[&](const auto& member){
+                    return member.expected_revision!=1||!(member.state==personal::managed_recipe(saved->kit));})||
+                !receipt.consume(key(saved->candidate.package),*group))return false;
+            armed_=Armed{std::move(saved->candidate),std::move(*group),std::move(party)};return true;
         }catch(...){return false;}
     }
     // Read-only owner-frame eligibility for an experimental native action
@@ -197,9 +210,11 @@ public:
         // longer matches. It cannot be made valid later by restoring files.
         auto saved=std::move(*armed_);armed_.reset();positive_=false;
         try{
-            const auto group=local_checkpoint(saved.candidate);
-            if(!native_source(owner,saved.candidate)||!group||!matching_member(saved.member,*group))return false;
-            confirmed_=ConfirmedDeath(owner,std::move(saved.candidate),std::move(saved.member),true);
+            pending_inventory::Members party;
+            const auto group=local_checkpoint(saved.candidate,&party);
+            if(!native_source(owner,saved.candidate)||!group||!matching_member(saved.member,*group)||
+               !pending_inventory::same_members(saved.party,party))return false;
+            confirmed_=ConfirmedDeath(owner,std::move(saved.candidate),std::move(saved.member),std::move(saved.party),true);
             return true;
         }catch(...){return false;}
     }
@@ -216,11 +231,12 @@ public:
         const auto& c=saved->candidate;
         Notice result{false,c.package.base};
         try{
-            const auto group=local_checkpoint(c);
-            result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group);
+            pending_inventory::Members party;
+            const auto group=local_checkpoint(c,&party);
+            result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group)&&pending_inventory::same_members(saved->party,party);
             const bool automatic=present_&&present_->role.alive()&&present_->body.alive()&&present_->link.alive()&&
                 now>=present_->at&&now-present_->at<250;
-            if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member),false,automatic);
+            if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member),std::move(saved->party),false,automatic);
             present_.reset();
         }catch(...){result.eligible=false;}
         return result;

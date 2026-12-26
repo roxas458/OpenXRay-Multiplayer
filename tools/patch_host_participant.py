@@ -6,19 +6,74 @@ def insert(data, sig, code):
     return replace(data,start,start+'\n    '+code,'host participant native boundary '+sig)
 
 def object_header(data):
-    data=replace(data,'#define __XR_OBJECT_LIST_H__','#define __XR_OBJECT_LIST_H__\n#include <atomic>\n#include <cstdlib>','matched selective host list ABI')
+    data=replace(data,'#define __XR_OBJECT_LIST_H__','#define __XR_OBJECT_LIST_H__\n#include <array>\n#include <atomic>\n#include <cstdint>\n#include <cstdlib>\n#include <mutex>\n#include <thread>','matched selective host list ABI')
+    # A pointer and its protected tag are one atomic observation. An ID
+    # fence alone can disappear after a concurrent reader fetched its old
+    # private pointer. Keep ordinary lookup lock-free and never untag it.
+    data=replace(data,'    IGameObject* map_NETID[0xffff];','''    struct OXRMPNetRow
+    {
+        std::atomic<std::uintptr_t> word{0};
+        static constexpr std::uintptr_t protected_bit=1;
+        static std::uintptr_t bits(const IGameObject* p) noexcept { return p?reinterpret_cast<std::uintptr_t>(p):0; }
+        static IGameObject* pointer(std::uintptr_t n) noexcept
+        { return n?reinterpret_cast<IGameObject*>(n):nullptr; }
+        // Internal stock-map proof (including the old prepared-guest
+        // full-map census) sees the exact pointer without the private tag.
+        operator IGameObject*() const noexcept { return pointer(word.load()&~protected_bit); }
+        IGameObject* public_value() const noexcept
+        {
+            const auto v=word.load();return (v&protected_bit)?nullptr:pointer(v);
+        }
+        bool protected_value() const noexcept { return (word.load()&protected_bit)!=0; }
+        bool attach(IGameObject* object) noexcept
+        {
+            const auto n=bits(object);if(!n||(n&protected_bit))return false;
+            std::uintptr_t empty=0;return word.compare_exchange_strong(empty,n|protected_bit);
+        }
+        bool exact(const IGameObject* object) const noexcept
+        {
+            const auto n=bits(object);return n&&!(n&protected_bit)&&word.load()==(n|protected_bit);
+        }
+        bool detach(IGameObject* object) noexcept
+        {
+            const auto n=bits(object);if(!n||(n&protected_bit))return false;
+            auto expected=n|protected_bit;return word.compare_exchange_strong(expected,0);
+        }
+        // Stock registration/retirement must never overwrite a protected
+        // slot even during its staged owner-thread bookkeeping.
+        void operator=(IGameObject* object) noexcept
+        {
+            const auto n=bits(object);if(n&protected_bit)std::abort();
+            auto old=word.load();
+            do { if(old&protected_bit)std::abort(); }
+            while(!word.compare_exchange_weak(old,n));
+        }
+    };
+    static_assert(std::atomic<std::uintptr_t>::is_always_lock_free,"matched native pointer map");
+    static_assert(sizeof(OXRMPNetRow)==sizeof(IGameObject*)&&alignof(OXRMPNetRow)==alignof(IGameObject*),"matched map row layout");
+    OXRMPNetRow map_NETID[0xffff];''','atomic tagged native host map')
     data=replace(data,'    u32 statsFrame;', '''    u32 statsFrame;
-    // One exact private host CActor map-only row. Stock active/sleeping lists
-    // and ordinary IDs are unaffected. Owner-thread insertion/removal only.
-    std::atomic<u16> oxrmp_host_participant_id{u16(-1)};
-    std::atomic<IGameObject*> oxrmp_host_participant_ptr{nullptr};
-    bool OXRMP_ProtectsHostParticipant(const IGameObject*) const noexcept;''','host participant slot')
+    // At most three independent protected CActor map-only rows. Insertion
+    // and removal are serialized on a single native owner thread; queries
+    // and stock ordinary ID lookup do not acquire this writer mutex.
+    struct OXRMPHostRow {
+        std::atomic<u16> id{u16(-1)};
+        std::atomic<IGameObject*> ptr{nullptr};
+    };
+    std::array<OXRMPHostRow,3> oxrmp_host_participants;
+    std::mutex oxrmp_host_row_mutex;
+    std::thread::id oxrmp_host_row_thread{};
+    bool OXRMP_ProtectsHostParticipant(const IGameObject*) const noexcept;''','host participant bank')
     data=replace(data,'    void net_Register(IGameObject* O);','''    bool OXRMP_IsHostParticipantID(u16 id) const noexcept {
-        return id!=u16(-1) && id==oxrmp_host_participant_id.load(std::memory_order_acquire);
+        if(id==u16(-1))return false;
+        if(map_NETID[id].protected_value())return true;
+        for(const auto& row:oxrmp_host_participants)if(row.id.load()==id)return true;
+        return false;
     }
     bool OXRMP_HasHostParticipantRow() const noexcept {
-        return oxrmp_host_participant_id.load(std::memory_order_acquire)!=u16(-1) ||
-            oxrmp_host_participant_ptr.load(std::memory_order_acquire)!=nullptr;
+        for(const auto& row:oxrmp_host_participants)
+            if(row.id.load()!=u16(-1)||row.ptr.load())return true;
+        return false;
     }
     bool OXRMP_RegisterHostParticipant(IGameObject*);
     bool OXRMP_ExactHostParticipant(const IGameObject*) const noexcept;
@@ -31,13 +86,26 @@ def object_header(data):
     else:
         data=replace(data,'        if (ID == u16(-1) || (oxrmp_prepared_guest && ID==oxrmp_prepared_guest_id))',
             '        if (ID == u16(-1) || OXRMP_IsHostParticipantID(ID) || (oxrmp_prepared_guest && ID==oxrmp_prepared_guest_id))','hide both role rows')
-    return replace(data,'        return (map_NETID[ID]);','        auto* const found=map_NETID[ID];\n        return OXRMP_IsHostParticipantID(ID)?nullptr:found;','never expose concurrent retiring host row')
+    if b'for (const auto* row : map_NETID)' in data:
+        data=replace(data,'        for (const auto* row : map_NETID) if (row) return false;',
+            '        if (OXRMP_HasHostParticipantRow()) return false;\n        for (const auto& row : map_NETID) if (row) return false;','matched prepared empty-map proof includes all protected rows')
+    return replace(data,'        return (map_NETID[ID]);','        auto* const found=map_NETID[ID].public_value();\n        return OXRMP_IsHostParticipantID(ID)?nullptr:found;','atomic private pointer never escapes ordinary lookup')
 
 def object_list(data):
     guest=' || OXRMP_HasPreparedGuestRow()' if b'OXRMP_RegisterPreparedGuest' in data else ''
-    new='''bool CObjectList::OXRMP_ProtectsHostParticipant(const IGameObject* object) const noexcept
+    data=replace(data,'    ZeroMemory(map_NETID, 0xffff * sizeof(IGameObject*));',
+        '    // The matched atomic map initializes each word to zero.','do not byte-clear atomics')
+    if guest:
+        for sig in ('bool CObjectList::OXRMP_RegisterPreparedGuest(IGameObject* object)',
+                    'bool CObjectList::OXRMP_UnregisterPreparedGuest(IGameObject* object) noexcept'):
+            data=insert(data,sig,'std::lock_guard<std::mutex> lock(oxrmp_host_row_mutex);')
+    new='''static_assert(alignof(IGameObject)>=2,"native protected pointer tag requires aligned objects");
+bool CObjectList::OXRMP_ProtectsHostParticipant(const IGameObject* object) const noexcept
 {
-    return object && (object==oxrmp_host_participant_ptr.load(std::memory_order_acquire) || OXRMP_IsHostParticipantID(object->ID()));
+    if(!object)return false;
+    if(OXRMP_IsHostParticipantID(object->ID()))return true;
+    for(const auto& row:oxrmp_host_participants)if(row.ptr.load()==object)return true;
+    return false;
 }
 static bool oxrmp_host_row_dormant(const IGameObject* object)
 {
@@ -46,23 +114,39 @@ static bool oxrmp_host_row_dormant(const IGameObject* object)
 }
 bool CObjectList::OXRMP_RegisterHostParticipant(IGameObject* object)
 {
-    if (!object || OXRMP_HasHostParticipantRow()'''+guest+''' || !object->ID() || object->ID()==u16(-1) ||
-        map_NETID[object->ID()] || !oxrmp_host_row_dormant(object)) return false;
+    if (!object || !object->ID() || object->ID()==u16(-1) || !oxrmp_host_row_dormant(object)) return false;
+    std::lock_guard<std::mutex> lock(oxrmp_host_row_mutex);
+    const auto caller=std::this_thread::get_id();
+    if ((oxrmp_host_row_thread!=std::thread::id{}&&oxrmp_host_row_thread!=caller) ||
+        OXRMP_ProtectsHostParticipant(object)'''+guest+''' || map_NETID[object->ID()]) return false;
+    OXRMPHostRow* available=nullptr;
+    for(auto& row:oxrmp_host_participants) {
+        if(row.id.load()==object->ID()||row.ptr.load()==object)return false;
+        if(!available&&row.id.load()==u16(-1)&&!row.ptr.load())available=&row;
+    }
+    if(!available)return false;
     const auto id=object->ID();
-    oxrmp_host_participant_id.store(id,std::memory_order_release);
-    map_NETID[id]=object;
-    oxrmp_host_participant_ptr.store(object,std::memory_order_release);
-    if (OXRMP_ExactHostParticipant(object)) return true;
-    map_NETID[id]=nullptr;
-    oxrmp_host_participant_ptr.store(nullptr,std::memory_order_release);
-    oxrmp_host_participant_id.store(u16(-1),std::memory_order_release);
+    available->id.store(id);
+    if(!map_NETID[id].attach(object)){available->id.store(u16(-1));return false;}
+    available->ptr.store(object);
+    if (OXRMP_ExactHostParticipant(object)){oxrmp_host_row_thread=caller;return true;}
+    if(!map_NETID[id].detach(object))std::abort();
+    available->ptr.store(nullptr);
+    available->id.store(u16(-1));
     return false;
 }
 bool CObjectList::OXRMP_ExactHostParticipant(const IGameObject* object) const noexcept
 {
-    if (!object || object!=oxrmp_host_participant_ptr.load(std::memory_order_acquire)) return false;
-    const auto id=oxrmp_host_participant_id.load(std::memory_order_acquire);
-    if (!id || id==u16(-1) || object->ID()!=id || map_NETID[id]!=object || !oxrmp_host_row_dormant(object)) return false;
+    if(!object||!object->ID()||object->ID()==u16(-1)||!oxrmp_host_row_dormant(object))return false;
+    const auto id=object->ID();
+    unsigned matching=0;
+    for(const auto& row:oxrmp_host_participants){
+        const auto rid=row.id.load();const auto ptr=row.ptr.load();
+        if(rid!=id&&ptr!=object)continue;
+        if(rid!=id||ptr!=object)return false;
+        ++matching;
+    }
+    if(matching!=1||!map_NETID[id].exact(object))return false;
     auto absent=[object](const auto& queue){return std::find(queue.begin(),queue.end(),object)==queue.end();};
     if (!absent(objects_active)||!absent(objects_sleeping)||!absent(destroy_queue)||!absent(m_primary_crows)) return false;
     for (const auto& queue:m_secondary_crows) if (!absent(queue)) return false;
@@ -70,12 +154,16 @@ bool CObjectList::OXRMP_ExactHostParticipant(const IGameObject* object) const no
 }
 bool CObjectList::OXRMP_UnregisterHostParticipant(IGameObject* object) noexcept
 {
-    if (!OXRMP_ExactHostParticipant(object)) return false;
+    std::lock_guard<std::mutex> lock(oxrmp_host_row_mutex);
+    if(oxrmp_host_row_thread!=std::this_thread::get_id()||!OXRMP_ExactHostParticipant(object))return false;
     const auto id=object->ID();
-    map_NETID[id]=nullptr;
-    oxrmp_host_participant_ptr.store(nullptr,std::memory_order_release);
-    oxrmp_host_participant_id.store(u16(-1),std::memory_order_release);
-    return !OXRMP_HasHostParticipantRow() && !map_NETID[id];
+    for(auto& row:oxrmp_host_participants)if(row.ptr.load()==object&&row.id.load()==id){
+        if(!map_NETID[id].detach(object))return false;
+        row.ptr.store(nullptr);row.id.store(u16(-1));
+        if(!OXRMP_HasHostParticipantRow())oxrmp_host_row_thread={};
+        return !OXRMP_IsHostParticipantID(id)&&!OXRMP_ProtectsHostParticipant(object)&&!map_NETID[id];
+    }
+    return false;
 }
 void CObjectList::net_Register(IGameObject* O)
 {'''

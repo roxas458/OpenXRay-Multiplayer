@@ -36,8 +36,8 @@ ordered(p,'observe_original_surge_roster(manifest,0.,false','std::string_view(en
     'sr::Guest::outside','const double ramp=1.-(185.-phase)/45.','ramp*ramp*ramp*0.3','se::Kind::cop_final:se::Kind::cop_repeat',
     'native_guest_host_runtime::apply_scripted_emission','sr::Guest::unconditional','result==se::Result::unavailable?unresolved()')
 ordered(reg,'const bool final=pulse.kind==se::Kind::cop_final','final?se::cop_final_ledger()','if(sheltered)','ledger.sheltered(pulse)',
-    'const auto before=managed_medkit_inventory','if(!before->survival)','before->survival','survival.marked||survival.anabiotic||',
-    'cop_terminal_ready(step)','hp<=raw','double(hp)-.05','!source_current()||!ledger.begin(pulse)','apply_cop_terminal(step,hp)',
+    'const auto before=managed_medkit_inventory','if(!before->survival)','before->survival','if(survival.anabiotic)return',
+    'marked_final=survival.marked.has_value()','cop_marked_ready(step)','cop_terminal_ready(step)','hp<=raw','double(hp)-.05','!source_current()||!ledger.begin(pulse)','apply_cop_marked(step,hp)','apply_cop_terminal(step,hp)','hp.cop_marked!=marked_final',
     'r->participant->actor_->GetfHealth()!=hp.after','sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f',
     'party_rollback::recovery_required()','ledger.applied(pulse,hp)')
 assert 'OXRMP_StockKillerAndTime(ID());' in patch and 'OXRMP_StockTerminalHealth();' in patch
@@ -47,7 +47,22 @@ assert 'SetfHealth(' not in provider and 'SetHealth(' not in provider
 # The older optional AtmosFear lineage is still distinguishable.
 assert 'source_bytes=52108' in old and 'manager{23223,' in adapter
 assert len(re.findall(r'inline constexpr Pin \w+\{',adapter))==4
-print('VANILLA_COP_SURGE_SOURCE_OK exact vanilla stage + guest-only cover, native PSI/terminal actor edge or unresolved hold')
+# Exact stock setter semantics: this property does not assign HP.
+stock_health=(args.engine/'src/xrGame/script_game_object.cpp').read_text(encoding='utf-8-sig')
+assert 'CScriptGameObject::SetHealth, CEntityAlive, conditions().ChangeHealth' in stock_health
+stock_condition=(args.engine/'src/xrGame/EntityCondition.cpp').read_text(encoding='utf-8-sig')
+ordered(stock_condition,'void CEntityCondition::ChangeHealth','m_fDeltaHealth +=','void CEntityCondition::UpdateCondition',
+    'Device.fTimeGlobal > m_fInvulnerableTime','SetHealth(curr_health + m_fDeltaHealth)','m_fDeltaHealth = 0','clamp(l_health, MIN_HEALTH, max_health())')
+marked=provider[provider.index('bool HostParticipant::cop_marked_ready'):provider.index('bool HostParticipant::scripted_telepatic_ready')]
+ordered(marked,'body_native_exact(actual)','capture_survival_info(step)','(**info).marked','(**info).anabiotic',
+    'cop_marked_delta','cop_marked_ready(step)','before_info=capture_survival_info(step)','cop_marked_expected',
+    'c.ChangeHealth(*delta)','c.OXRMP_CommitHealthPowerDeltas()','c.OXRMP_ClampHealthPower()','out={hp,c.GetHealth()',
+    'after_info=capture_survival_info(step)','out.after==expected->after','c.GetPower()==power','after_info==before_info')
+assert all(x not in marked for x in ('change_game_time','forced_weather_change','TransferInfo','give_info','db.actor','SetHealth('))
+receipt=read(a+'managed_scripted_emission.hpp')
+ordered(receipt,'bool cop_marked{}','cop_marked_delta(float hp)','static_cast<float>(double(hp)-.05)','cop_marked_expected',
+    'hp+*delta','if(hp.cop_marked)','if(p.kind!=Kind::cop_final)return false','hp.after!=hp.before&&hp.after!=enabled')
+print('VANILLA_COP_SURGE_SOURCE_OK exact vanilla stage + guest-only cover, native PSI/marked HP/terminal actor edge or unresolved hold')
 if args.scripts or args.configs:
     assert args.scripts and args.configs
     def load(z,p):
@@ -91,7 +106,13 @@ if args.scripts or args.configs:
     load_begin=next(i for i,line in enumerate(lines) if 'function CSurgeManager:load(' in line)
     assert ordered('\n'.join(lines[load_begin:resumed+1]), 'self.started = packet:r_bool()', 'self.ui_disabled = packet:r_bool()', 'set_save_marker(packet, "load", true', 'oxrmp_episode=nil', 'if self.started and not self.finished') is None
     assert lines[resumed+1].strip()=='end'
-    assert b'actor_marked_by_zone_3_times' in private['config'] and b'anabiotic_in_process' in private['config']
+    config=private['config'].decode('cp1251')
+    survive=re.search(r'^survive\s*=([^\r\n]*)',config,re.M)
+    assert survive and re.sub(r'\s+','',survive.group(1))=='{+actor_marked_by_zone_3_times}true,{+anabiotic_in_process}true,false'
+    final_function=src.decode('cp1251').split('function CSurgeManager:kill_all_unhided()',1)[1].split('function CSurgeManager:kill_all_unhided_after_actor_death()',1)[0]
+    ordered(final_function,'has_alife_info("anabiotic_in_process")','xr_logic.pstor_store','pick_section_from_condlist',
+        'db.actor:kill(db.actor)','else','surge_callback','db.actor.health = db.actor.health-0.05')
+    ordered(private['manager'].decode('cp1251'),'function surge_callback()','surge_callback2','function surge_callback2()','xr_effects.enable_ui')
     ordered(private['binder'].decode('cp1251'),'function actor_binder:use_inventory_item','s_obj:section_name()=="drug_anabiotic"','give_info("anabiotic_in_process")',
         'function anabiotic_callback()', 'm:kill_all_unhided()','level.change_game_time','forced_weather_change()', 'function anabiotic_callback2()', 'disable_info("anabiotic_in_process")')
     ordered(private['statistic'].decode('cp1251'),'function marked_by_zone_functor()', 'local cnt_value = xr_logic.pstor_retrieve','if cnt_value > 2 then','db.actor:give_info_portion(')

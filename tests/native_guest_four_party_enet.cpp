@@ -1,0 +1,159 @@
+#include "oxrmp/endpoint.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <iostream>
+#include <string>
+#include <stdexcept>
+#include <thread>
+using namespace oxrmp;
+using namespace std::chrono;
+namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace na=native_guest_action;
+#define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("four party line ")+std::to_string(__LINE__)+": " #x);}while(false)
+namespace oxrmp::native_guest {
+// Owner-thread fixture supplies only native identity/solver observations;
+// no stock actor, AI, gameplay, inventory or Windows validation is implied.
+class Registry{
+    lifetime::Owner registry_,actor_,client_,role_,controller_;
+public:
+    ng::Evidence proof(const observer_control::Lease& lease,const personal::Binding& member,std::uint64_t birth,int cm){
+        const ng::Observation row{std::uint16_t(16+birth),std::uint32_t(100+birth),{{cm,2,3},9000,1000},-500,birth,lease.offer().token,member.player(),lease.world()};
+        return ng::Evidence(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),lease,member,row,[row]{return std::optional<ng::Observation>(row);},[]{
+            return std::optional<ng::GameClock>({86400000ULL*1300,86400000ULL*1300+456789,86400000ULL*1500+12,9.125f,.00027f,56000,-1,1,1,2,false});});
+    }
+    nr::HostEvidence role(const observer_control::Lease& lease,const personal::Binding& member,const nr::Scope& exact,nr::Solved& solved){
+        return nr::HostEvidence(nr::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),controller_.mark()),
+            lease,member,exact,[&solved]{return std::optional<nr::Solved>(solved);});
+    }
+};
+}
+struct Body{};
+struct Guest {
+    Endpoint ep;personal::Binding binding;std::uint64_t birth;int cm;
+    std::optional<bootstrap::Offer> offer;std::optional<observer_control::Lease> lease;
+    std::uint64_t grant{};native_guest::Registry source;
+    lifetime::Owner scene,actor,game;std::optional<nr::LocalSource> local;
+    nr::Solved solved;std::optional<ng::Evidence> proof;std::optional<nr::HostEvidence> role;
+    Guest(personal::Binding b,std::uint64_t born,int x):binding(std::move(b)),birth(born),cm(x),solved{1000+born,1}{}
+    std::optional<ng::View> actor_view()const{return offer?ep.native_guest_actor_view(*offer,binding,grant):std::nullopt;}
+    std::optional<nr::Frame> role_view()const{return offer&&local?ep.native_guest_role_view(*offer,binding,grant,*local):std::nullopt;}
+    std::optional<na::Outcome> action_view()const{return offer&&local?ep.native_guest_action_view(*offer,binding,grant,*local):std::nullopt;}
+};
+template<class F> void wait(const char* label,F f){
+    const auto end=steady_clock::now()+seconds(6);
+    while(steady_clock::now()<end){if(f())return;std::this_thread::sleep_for(milliseconds(2));}
+    throw std::runtime_error(std::string("wait: ")+label);
+}
+int main()try{
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest({{1,2},{3,4}},"four-party"),wire_version};
+    const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=72;
+    const personal::Guid campaign{700,414};
+    const auto fox=*personal::bind_guest(profile,campaign,{5,17}),raven=*personal::bind_guest(profile,campaign,{5,18}),
+        lynx=*personal::bind_guest(profile,campaign,{5,19});
+    std::vector<personal::Binding> expected{fox,raven,lynx};
+    Endpoint host,extra;std::uint16_t port=46940;
+    while(port<46970&&!host.listen_dropin(port,profile,825))++port;
+    CHECK(port<46970&&host.ready()&&host.enable_observer_control_host());
+    Guest a(fox,1,1),b(raven,2,5),c(lynx,3,7);
+    std::array<Guest*,3> guests{{&a,&b,&c}};
+    EnvironmentState sky;sky.level=level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=71;npc.story=19;npc.section=9;npc.level=level;npc.health=1000;npc.name="Guide";
+    JournalBook journal;journal.rows.push_back({{17,66,0},0,QuestPhase::active,true,"Meet Guide","Speak at camp"});
+    agent_roster::List members{{npc.id,npc.life}};
+    CHECK(host.observe_environment(sky)&&host.observe_journal(journal)&&host.observe_agent(npc)&&
+        host.publish_agent_scan(true,members)&&host.publish_dropin(profile,campaign,{epoch,level,821,45000,1}));
+    for(auto g:guests)CHECK(g->ep.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
+    observer_control::Book<Body> book;int server,scene,story;Pose pose;pose.look={0,0,1000};std::uint32_t seq=0;
+    auto pump=[&]{
+        host.poll();for(auto g:guests)if(g->ep.active())g->ep.poll();if(extra.active())extra.poll();
+        CHECK(host.enable_observer_party_actions_host(expected));
+        const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
+        book.sync(s,links,[](const auto&){return std::make_unique<Body>();});
+        for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
+            CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,{{1,2,3},9000,1000},-500);
+        }
+        host.observe_agent(npc);CHECK(host.publish_agent_scan(true,members));host.observe_journal(journal);
+        pose.sequence=++seq;host.publish(pose);
+        for(auto g:guests){
+            if(g->proof)host.publish_guest_actor(*g->proof);
+            if(g->role){++g->solved.step;host.publish_native_guest_role(*g->role);}
+            if(g->role_view())CHECK(g->ep.acknowledge_native_guest_role(*g->offer,g->binding,g->grant,*g->local));
+        }
+        CHECK(host.sync_members().empty());
+    };
+    CHECK(!host.native_guest_party_members());
+    auto pair=[&](Guest& g){
+        wait("snapshot",[&]{pump();return g.ep.dropin_snapshot_complete();});g.offer=*g.ep.dropin_offer();
+        CHECK(g.ep.request_observer_control(*g.offer));
+        wait("body",[&]{pump();return bool(g.ep.observer_control_view(*g.offer));});
+        CHECK(g.ep.request_observer_pairing(*g.offer,g.binding));
+        wait("exact private binding",[&]{pump();if(!g.ep.observer_pairing_ready(*g.offer))(void)g.ep.retry_observer_pairing(*g.offer,g.binding);
+            return g.ep.observer_pairing_ready(*g.offer);});
+        CHECK(host.enable_native_guest_actor_host()&&host.enable_native_guest_role_host());
+        g.lease=book.lease(g.offer->token);CHECK(g.lease);
+        g.grant=g.ep.observer_control_view(*g.offer)->grant_serial;g.local=nr::LocalSource{g.scene.mark(),g.actor.mark(),g.game.mark(),g.ep.dropin_link_lifetime()};
+        if(&g==&c){ // A distinct binding cannot reuse another actual native incarnation.
+            const auto collision=g.source.proof(*g.lease,g.binding,a.birth,g.cm);
+            CHECK(!host.publish_guest_actor(collision)); // ambiguous native actor identity rejected
+            CHECK(host.native_guest_role_current(*a.lease));
+        }
+        g.proof=g.source.proof(*g.lease,g.binding,g.birth,g.cm);
+        wait("own actor",[&]{pump();return bool(g.actor_view());});
+        CHECK(g.ep.request_native_guest_game(*g.offer,g.binding,g.grant));
+        wait("own game",[&]{pump();return bool(g.ep.native_guest_game_view(*g.offer,g.binding,g.grant));});
+        CHECK(g.ep.request_native_guest_role(*g.offer,g.binding,g.grant,*g.local));
+        wait("own role request",[&]{pump();return bool(host.native_guest_role_request(*g.lease));});
+        const auto scope=*host.native_guest_role_request(*g.lease);
+        if(&g==&c){nr::Solved collision{a.solved.role,1};const auto proof=g.source.role(*g.lease,g.binding,scope,collision);
+            CHECK(!host.publish_native_guest_role(proof)); // duplicate solver identity rejected
+            CHECK(host.native_guest_role_current(*a.lease));}
+        g.role=g.source.role(*g.lease,g.binding,scope,g.solved);
+        wait("own ACK",[&]{pump();const auto current=host.native_guest_role_current(*g.lease);return current&&g.role_view()&&current->solved.role==g.solved.role;});
+    };
+    pair(a);CHECK(!host.native_guest_party_members());pair(b);CHECK(!host.native_guest_party_members());pair(c);
+    wait("three independent acknowledged owner leases",[&]{pump();const auto cohort=host.native_guest_party_members();return cohort&&cohort->size()==3;});
+    auto cohort=host.native_guest_party_members();CHECK(cohort&&cohort->size()==3);
+    for(auto g:guests){unsigned found=0;for(const auto& row:*cohort)if(row.lease.same_lifetime(*g->lease)){
+        ++found;CHECK(row.binding.player()==g->binding.player()&&row.acknowledged.scope.identity.birth==g->birth&&
+            row.acknowledged.scope.grant==g->grant&&row.acknowledged.solved.role==g->solved.role);
+    }CHECK(found==1&&!host.native_guest_only_party_member(*g->lease));}
+    CHECK(extra.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
+    wait("fourth native guest rejected",[&]{pump();return !extra.active();});
+    CHECK(!extra.dropin_offer());
+    wait("three admitted roles survive rejected fourth",[&]{pump();const auto live=host.native_guest_party_members();return live&&live->size()==3;});
+    CHECK(host.enable_native_guest_action_host(na::all_caps));
+    wait("three exact action subscriptions",[&]{pump();bool complete=true;for(auto g:guests){
+        (void)g->ep.subscribe_native_guest_action(*g->offer,g->binding,g->grant,*g->local);
+        (void)host.handle_native_guest_action(*g->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==na::Verb::subscribe&&req.lease().same_lifetime(*g->lease));
+            return na::Outcome{na::Status::idle,std::uint8_t(3+g->birth),true};});
+        const auto v=g->action_view();complete=complete&&v&&v->status==na::Status::idle;
+    }return complete;});
+    std::array<bool,3> sent{},handled{},settled{};
+    wait("three independent reliable action ordinals",[&]{pump();for(std::size_t i=0;i<guests.size();++i){auto& g=*guests[i];
+        if(!sent[i])sent[i]=g.ep.submit_native_guest_action(*g.offer,g.binding,g.grant,*g.local,na::Verb::use_medkit);
+        if(!handled[i])handled[i]=host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
+            CHECK(req.lease().same_lifetime(*g.lease)&&req.request().ordinal==1&&req.request().ack.scope.identity.member==g.binding.player());
+            return na::Outcome{na::Status::pending};});
+    }return std::all_of(handled.begin(),handled.end(),[](bool v){return v;});});
+    // Complete in reverse order. Every result names that guest's own native
+    // lease and count, despite equal request ordinals on all three sockets.
+    for(std::size_t k=guests.size();k--;) {auto& g=*guests[k];
+        wait("own private reverse-order result",[&]{pump();return host.complete_native_guest_action(*g.lease,{na::Status::applied,std::uint8_t(2+g.birth),true});});
+        CHECK(!host.complete_native_guest_action(*g.lease,{na::Status::applied,std::uint8_t(2+g.birth),true}));
+    }
+    wait("three independent private receipts",[&]{pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
+        settled[i]=v&&v->status==na::Status::applied&&v->inventory_known&&v->medkits==2+g.birth;
+    }return std::all_of(settled.begin(),settled.end(),[](bool v){return v;});});
+    const auto old=*c.lease;c.proof.reset();c.role.reset();c.ep.close();
+    wait("one disconnected guest cannot invalidate the others",[&]{pump();const auto current=host.native_guest_party_members();return current&&current->size()==2;});
+    CHECK(!host.native_guest_role_current(old)&&!host.observer_action_binding(old)&&host.native_guest_role_current(*a.lease)&&host.native_guest_role_current(*b.lease));
+    // Third slot becomes available, but a pending unmatched socket is NOT a
+    // complete gameplay cohort and cannot renew the departed owner's role.
+    CHECK(extra.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
+    wait("vacant third slot gets its own offer",[&]{pump();return extra.dropin_snapshot_complete();});
+    CHECK(extra.dropin_offer()->token.peer>old.peer()&&!host.native_guest_party_members());
+    CHECK(host.native_guest_role_current(*a.lease)&&host.native_guest_role_current(*b.lease));
+    std::cout<<"NATIVE_MANAGED_FOUR_PARTY_OK exact three remote owner leases, same-map cohort, private action ordinals and replacement socket"<<std::endl;
+    return 0;
+}catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

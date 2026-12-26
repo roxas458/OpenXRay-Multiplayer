@@ -54,6 +54,14 @@ bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& 
             grant_scope=body.sent->scope;
         }
         if(r.sent&&!nr::follows(r.sent->scope,grant_scope))return false;
+        // An ACK on one peer can never become proof for a second native
+        // controller. A live role or controller remains reserved even if
+        // its packet stream is temporarily stale during native retirement.
+        for(const auto& other:p_->probes)if(other.first!=x.first&&other.second.control){
+            const auto& other_role=other.second.control->native_guest.role;
+            if(other_role.source&&other_role.source->alive()&&
+               ((other_role.solved&&other_role.solved->role==sample->role)||other_role.source->overlaps_native_role(proof.source_)))return false;
+        }
         if(!r.source)r.source=proof.source_;
         if(!r.solved||sample->step>r.solved->step)r.step_at=now;
         r.solved=*sample;r.verified_at=now;
@@ -95,6 +103,37 @@ bool Endpoint::native_guest_only_party_member(const observer_control::Lease& lea
         }
         return found;
     }catch(...){return false;}
+}
+std::optional<std::vector<Endpoint::NativePartyMember>> Endpoint::native_guest_party_members()const noexcept{
+    try{
+        if(!p_->server||!p_->dropin||!p_->host||!p_->members.empty()||p_->probes.empty()||
+           p_->probes.size()>bootstrap::max_managed_guests)return {};
+        std::vector<NativePartyMember> out;out.reserve(p_->probes.size());
+        // Enumerate the actual ENet sockets, including partial handshakes,
+        // rather than merely collecting already acknowledged Probe entries.
+        for(std::size_t n=0;n<p_->host->peerCount;++n){
+            auto* peer=&p_->host->peers[n];
+            if(peer->state==ENET_PEER_STATE_DISCONNECTED)continue;
+            if(peer->state!=ENET_PEER_STATE_CONNECTED)return {};
+            const auto it=p_->probes.find(peer);
+            if(it==p_->probes.end()||!it->second.native_guest_capable||!it->second.control)return {};
+            const auto& control=*it->second.control;const auto& actor=control.native_guest;
+            const auto& lease=control.lease;
+            const auto ack=native_guest_role_current(lease);
+            const auto binding=observer_action_binding(lease);
+            if(!ack||!binding||!actor.identity||!lease.alive()||!(ack->scope.token==lease.offer().token)||
+               ack->scope.world!=lease.world()||ack->scope.grant!=control.input.key().serial||
+               !(ack->scope.identity==native_guest_actor::game_identity(*actor.identity))||ack->scope.identity.member!=binding->player())return {};
+            for(const auto& already:out)if(native_guest_actor::same_party_actor(already.acknowledged.scope.identity,ack->scope.identity)||
+                already.acknowledged.scope.grant==ack->scope.grant||already.acknowledged.solved.role==ack->solved.role||
+                already.lease.peer()==lease.peer())return {};
+            out.push_back({lease,*binding,*ack});
+        }
+        if(out.size()!=p_->probes.size())return {};
+        // Stable ordering independent of ENet's internal recycled slot index.
+        std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.lease.peer()<b.lease.peer();});
+        return out;
+    }catch(...){return {};}
 }
 bool Endpoint::request_native_guest_role(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant,const native_guest_role::LocalSource& source){
     namespace nr=native_guest_role;

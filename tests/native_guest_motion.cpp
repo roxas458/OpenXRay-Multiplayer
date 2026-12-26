@@ -14,6 +14,45 @@ int main()try{
     using oxrmp::guest_motion::living_health;
     CHECK(living_health(.0001f)==1&&living_health(.31f)==310&&living_health(1.f)==1000);
     CHECK(!living_health(0.f)&&!living_health(-1.f)&&!living_health(1.01f)&&!living_health(std::numeric_limits<float>::quiet_NaN()));
+    // Three native movement controllers can own independent exact bodies.
+    // These are ownership/identity fixtures, not a native physics playtest.
+    m::ControllerOwners<3> owners;oxrmp::lifetime::Owner l1,l2,l3,l4;
+    int scene{},another_scene{},owner1{},owner2{},owner3{},owner4{};
+    int aa{},ab{},ac{},ad{},ma{},mb{},mc{},md{},ba{},bb{},bc{},bd{};
+    const m::ControllerSource a{{51,2,7,9,91,l1.mark()},&scene,&aa,&ma,&ba,11,101},
+        b{{51,3,7,10,92,l2.mark()},&scene,&ab,&mb,&bb,12,102},
+        c{{51,4,7,11,93,l3.mark()},&scene,&ac,&mc,&bc,13,103},
+        d{{51,5,7,12,94,l4.mark()},&scene,&ad,&md,&bd,14,104};
+    CHECK(owners.claim(&owner1,a)&&owners.owns_exact(&owner1,a));
+    CHECK(!owners.claim(&owner1,b));
+    auto collision=b;collision.key.peer=a.key.peer;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.key.actor=a.key.actor;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.key.client=a.key.client;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.key.lease=a.key.lease;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.actor=a.actor;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.movement=a.movement;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.body=a.body;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.birth=a.birth;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.role=a.role;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.scene=&another_scene;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.key.session++;CHECK(!owners.claim(&owner2,collision));
+    collision=b;collision.key.world+=2;CHECK(!owners.claim(&owner2,collision));
+    CHECK(owners.claim(&owner2,b)&&owners.claim(&owner3,c)&&!owners.claim(&owner4,d));
+    CHECK(!owners.owns_exact(&owner1,b)&&!owners.owns_exact(&owner2,a));
+    // Nothing on another thread can submit or release these retained slots.
+    bool wrong_thread=false;
+    std::thread intrusive([&]{wrong_thread=owners.owns(&owner1)||owners.owns_exact(&owner1,a)||owners.release(&owner1)||owners.claim(&owner4,d);});intrusive.join();
+    CHECK(!wrong_thread&&owners.owns_exact(&owner1,a));
+    // A vanished socket/lease revokes exact operations but does not permit
+    // reuse of the body slot before actual original controller/body inverse.
+    l1.retire();
+    CHECK(owners.contains(&owner1)&&!owners.owns_exact(&owner1,a)&&!owners.claim(&owner4,d));
+    CHECK(owners.release(&owner1)&&!owners.contains(&owner1)&&!owners.release(&owner1));
+    CHECK(owners.claim(&owner4,d)&&owners.owns_exact(&owner4,d)&&owners.owns_exact(&owner2,b)&&owners.owns_exact(&owner3,c));
+    CHECK(owners.release(&owner2)&&owners.release(&owner3)&&owners.release(&owner4));
+    m::ControllerSource next_world=d;next_world.scene=&another_scene;next_world.key.session++;
+    CHECK(owners.claim(&owner4,next_world)&&owners.owns_exact(&owner4,next_world)&&owners.release(&owner4));
+
     oxrmp::lifetime::Owner lease,other;
     const m::Key key{51,3,7,9,91,lease.mark()},wrong{51,3,7,9,91,other.mark()};
     m::Inbox box;CHECK(box.bind(key));CHECK(!box.bind(key));

@@ -5,7 +5,7 @@
 #include <cstdio>
 
 namespace oxrmp::managed_party_radar {
-struct Row{Point point;bool host{};std::string nickname;};
+struct Row{Point point;bool host{};std::string nickname,marker;};
 using Rows=std::vector<Row>;
 // Called only from the actual current managed Viewer owner frame, using the
 // locally installed native body/ACK. Read the endpoint's fresh same-offer
@@ -28,12 +28,14 @@ inline Rows capture(const Endpoint& peer,const bootstrap::Offer& verified,
     const auto host=peer.npc_host_view(verified);
     if(host&&npc_scene::valid_host(host->actor)&&inside(host->actor.cm))
         rows.push_back({project(own.body.position,own.body.yaw,host->actor.cm),true,
-                        peer.native_player_name(verified,0,host->actor.model)});
+                        peer.native_player_name(verified,0,host->actor.model),"H"});
     const auto others=peer.observer_scene_view(verified);
     if(others&&observer_scene::valid(*others)&&others->token==own.offer&&others->grant==own.grant)
-        for(const auto& row:others->rows)if(row.visual!=own.grant&&inside(row.cm))
+        for(const auto& row:others->rows)if(row.visual!=own.grant&&inside(row.cm)){
+            const auto rank=companion_rank(own.grant,others->rows,row.visual);
             rows.push_back({project(own.body.position,own.body.yaw,row.cm),false,
-                            peer.native_player_name(verified,row.visual,row.model)});
+                            peer.native_player_name(verified,row.visual,row.model),"P"+std::to_string(rank)});
+        }
     return rows;
 }
 // Font-only radar: no persistent renderer resources or stock PDA/MapManager.
@@ -65,17 +67,23 @@ inline void draw(CGameFont* font,const Rows& rows){
     label(cx,cy-r-height*.7f,journal_view::tr(ru,"Party | 40 m",u8"Группа | 40 м"),0xffe6d9ba);
     for(const auto& row:rows){
         const auto x=cx+r*row.point.x,y=cy+r*row.point.y;
-        label(x,y,row.host?(row.point.beyond?"H>":"H"):(row.point.beyond?"P>":"P"),
-              row.host?0xfff0d47a:0xff9ad7d0);
+        const auto marker=row.point.beyond?row.marker+">":row.marker;
+        label(x,y,marker,row.host?0xfff0d47a:0xff9ad7d0);
     }
-    const auto host=std::find_if(rows.begin(),rows.end(),[](const auto& row){return row.host;});
-    if(host!=rows.end()){
+    // Host + up to two other guests fit in the reserved lower margin of a
+    // four-player view. Legacy observer scenes may contain more; draw the
+    // actual dots, but never let their legend spill beyond the viewport.
+    const auto legend_limit=std::min<std::size_t>(3,rows.size());
+    for(std::size_t i=0;i<legend_limit;++i){
+        const auto& row=rows[i];const auto line_y=cy+r+height*float(i+1);
+        if(line_y+height*.5f>=float(Device.dwHeight))break;
         char distance[32]{};
-        std::snprintf(distance,sizeof(distance)," %.0f",host->point.metres);
-        const auto name=host->nickname.empty()?std::string(journal_view::tr(ru,"Host",u8"Хост")):dialogue_view::wire(host->nickname,28);
+        std::snprintf(distance,sizeof(distance)," %.0f",row.point.metres);
+        const auto fallback=row.host?std::string(journal_view::tr(ru,"Host",u8"Хост")):row.marker;
+        const auto name=row.nickname.empty()?fallback:row.marker+" "+dialogue_view::wire(row.nickname,28);
         const auto text=name+distance+journal_view::tr(ru," m",u8" м");
         auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
-        label(cx,cy+r+height,journal_view::fit(text,2*r+40,width),0xfff0d47a);
+        label(cx,line_y,journal_view::fit(text,2*r+40,width),row.host?0xfff0d47a:0xff9ad7d0);
     }
     font->SetAligment(align);font->SetColor(old);
 }

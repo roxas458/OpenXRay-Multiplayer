@@ -39,9 +39,13 @@ bag=(q/'managed_stock_ruck.hpp').read_text()
 ordered(bag,'create_local(', 'r.cls==resident_inventory::NativeSupply::cop_food','std::make_unique<Local<CFoodItem>>',
         'unit_ok(', 'NativeSupply::private_identity(u.kind)','e.m_tClassID!=o.GetClassId()','o.GetClassId()!=r->cls','prepare(const personal::State&',
         'NativeSupply::private_recipe(row.kind)','local=create_local(*r)','e.reset(xr_new<CSE_ALifeItem>(r->section))','unit_ok(next.back(),false)')
-for file in ['managed_world_drop_registry.inc','ground_loot_native.inc']:
-    data=(q/file).read_text()
-    assert 'NativeSupply::private_recipe' not in data and 'NativeSupply::config' in data
+promote=(q/'managed_world_drop_registry.inc').read_text()
+assert 'NativeSupply::private_recipe' not in promote and 'NativeSupply::config' in promote
+ground=(q/'ground_loot_native.inc').read_text()
+ordered(ground,'confirm_promoted(', 'obj->GetClassId()!=recipe->cls','exact_cop_food(', 'Native::cop_food',
+        'entity.m_ini_file&&!entity.m_ini_file->sections().empty()', 'cop_supply::ordinary(entity)',
+        'begin_pickup(CActor&','NativeSupply::private_recipe(kind)','!exact_cop_food(*obj,*kit,*e,*recipe)',
+        '!exact_cop_food(*selected,*item,*entity,*recipe)','pickup::journal().begin','selected->DestroyObject()')
 items=(q/'managed_consumable_native.hpp').read_text()
 ordered(items, 'NativeSupply::private_recipe(kind)','ordinary_script_domain()','SMedicineInfluenceValues values;values.Load',
         'if(timed||stock->cls!=','kind==personal::Kind::antirad&&booster.m_type==eBoostRadiationRestore',

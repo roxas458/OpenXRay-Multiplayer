@@ -3,6 +3,7 @@
 #include "typed_stock_native.hpp"
 #include "managed_sleep_story_native.hpp"
 #include "stock_dialogue_final_receipt.hpp"
+#include "stock_dialogue_party.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_supply_hooks.hpp"
 #include "ground_loot_hooks.hpp"
@@ -33,6 +34,7 @@ extern float cammera_into_collision_shift;
 #include "NET_Queue.h"
 #include "xrScriptEngine/script_callback_ex.h"
 #include <atomic>
+#include <memory>
 // The pinned ALife script exporter fills this native vector from the
 // original pGameIni story_ids section before exporting the Luabind enum.
 // Read the actual native catalogue; no executing the possibly rebound Lua
@@ -923,6 +925,7 @@ std::optional<Inspection> inspect(const guest_story::Book::Ticket& ticket,const 
 }
 namespace sd=stock_dialogue;namespace tq=typed_stock_quest;
 sd::Session& conversation(){static sd::Session session;return session;}
+sd::PartySessions& managed_conversations(){static sd::PartySessions slots;return slots;}
 // Host-local normal-wire visit binding. No stored admission callback, native
 // pointer or peer-supplied graph identifier lives beyond the owner frame.
 struct NormalLink{std::uint64_t peer{},token{};std::uint32_t generation{};};
@@ -988,6 +991,7 @@ struct DeferredHandoff{
     observer_control::Lease lease;native_guest_dialogue::Request request;
     native_guest_dialogue::Contact contact;std::string selected,npc_reply;
     Clock::time_point deadline;std::optional<native_guest_dialogue::Outcome> final{};
+    std::unique_ptr<stock_quest::Window::Deferred> fence{};
 };
 std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> pending;return pending;}
 #endif
@@ -1783,6 +1787,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // A deferred item's native provider must also complete its final actual
     // NPC recheck before publishing the new canonical edition.
     if(!d.item_payment&&!stock_quest::refresh_canonical_journal())oxrmp::native::invalidate_journal_observation();
+    managed_conversations().invalidate_after_write(); // all pre-write visitor offers are stale
     return Status::committed;
  }
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
@@ -1877,41 +1882,44 @@ bool conversation_active()noexcept{
            (oxrmp::native::talk_offer_owner()!=link.peer||oxrmp::native::talk_offer().generation!=link.generation))){
             conversation().clear();close_normal();
         }
-        return conversation().active();
-    }catch(...){conversation().clear();close_normal();return false;}
+        return conversation().active()||managed_conversations().active(Clock::now());
+    }catch(...){conversation().clear();close_normal();return true;}
 }
 void conversation_cancel()noexcept{conversation().clear();close_normal();}
-static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,bool allow_catalogue=false)noexcept{
+static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,bool allow_catalogue=false,sd::Session* managed_visit=nullptr)noexcept{
     if(poisoned())return {Status::requires_recovery,{},{},{},{}};
-    if(conversation_active())return {};
+    auto& visit=managed_visit?*managed_visit:conversation();
+    if(managed_visit?(visit.active()||conversation().active()):conversation_active())return {};
     try{
         stock_quest::Window exclusive(true);if(!exclusive.permitted())return {};
         std::vector<sd::Frame> candidates;
         auto inspected=inspect_graph(ticket,witness,read_actor,nullptr,allow_catalogue?&candidates:nullptr);
         if(!inspected||!exclusive.clean())return {};
         const auto bound=inspected->frame.scope;
+        if(managed_visit&&(!managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit)))return {};
         candidates.push_back(std::move(inspected->frame));
-        auto offer=conversation().begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
+        auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
         return offer?ConversationResult{Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}}:ConversationResult{};
-    }catch(...){conversation().clear();return {};}
+    }catch(...){visit.clear();return {};}
 }
 static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,std::uint64_t token,std::size_t row,ActorReader read_actor,
-    const native_guest_dialogue::Accepted* original_request=nullptr)noexcept{
+    const native_guest_dialogue::Accepted* original_request=nullptr,sd::Session* managed_visit=nullptr)noexcept{
     if(poisoned())return {Status::requires_recovery,{},{},{},{}};
+    auto& visit=managed_visit?*managed_visit:conversation();
     std::optional<Gate::Receipt> receipt;
     try{
-        stock_quest::Window exclusive(true);if(!exclusive.permitted()||!conversation_active())return {};
-        const auto options=conversation().offer();const auto* held=conversation().frame();
+        stock_quest::Window exclusive(true);if(!exclusive.permitted()||(managed_visit?!visit.active():!conversation_active()))return {};
+        const auto options=visit.offer();const auto* held=visit.frame();
         if(!options||!held||options->token!=token||row>=options->options.size())return {Status::stale,{},{},{},{}};
         // Copy immutable identity before calling any owner-supplied witness;
         // it must not leave a dangling pointer if native teardown intervenes.
-        const auto expected=held->scope;const auto topic=conversation().selecting_topic()?options->options[row].id:held->graph.id;
+        const auto expected=held->scope;const auto topic=visit.selecting_topic()?options->options[row].id:held->graph.id;
         const auto view=read_actor(ticket,witness);const auto* owner=view?&view->scope:nullptr;
-        const auto still=conversation().offer();
+        const auto still=visit.offer();
         if(!owner||!still||still->token!=token||owner->peer!=expected.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {Status::stale,{},{},{},{}};
         auto inspected=inspect_graph(ticket,witness,read_actor,&topic);
-        if(!inspected||!exclusive.clean()){conversation().clear();return {Status::stale,{},{},{},{}};}
-        auto step=conversation().choose(inspected->frame,token,options->options[row].id,Clock::now());
+        if(!inspected||!exclusive.clean()||(managed_visit&&!managed_conversations().bound(visit,inspected->frame.scope))){visit.clear();return {Status::stale,{},{},{},{}};}
+        auto step=visit.choose(inspected->frame,token,options->options[row].id,Clock::now());
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
@@ -1940,7 +1948,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             // and the precise original Accepted request can start it.
             handoff().emplace(DeferredHandoff{terminal,std::move(inspected->frame),*receipt,original_request->lease(),original_request->request(),
                 exact,std::move(step->selected),std::move(step->npc_reply),Clock::now()+tq::handoff_timeout});
-            if(!gate().begin_handoff(*receipt,terminal.proof,Clock::now())){handoff().reset();gate().deny_unstarted(*receipt);return {};}
+            handoff()->fence=std::make_unique<stock_quest::Window::Deferred>(exclusive);
+            if(!handoff()->fence->held()||!gate().begin_handoff(*receipt,terminal.proof,Clock::now())){handoff().reset();gate().deny_unstarted(*receipt);return {};}
             HandoffWindow call;
             const auto started=pending_inventory::managed_npc_handoff_begin(admitted->scope,*target->object,terminal.proof.definition.item_payment->plan);
             using WorldStatus=managed_supply::world_drop::Status;
@@ -1964,9 +1973,9 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
     }catch(...){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(handoff()){fail_handoff();handoff().reset();}
+        if(receipt&&handoff()){fail_handoff();handoff().reset();}
 #endif
-        conversation().clear();if(receipt){quarantine(*receipt);return {Status::requires_recovery,{},{},{},{}};}return {};
+        visit.clear();if(receipt){quarantine(*receipt);return {Status::requires_recovery,{},{},{},{}};}return {};
     }
 }
 
@@ -2048,8 +2057,8 @@ bool managed_exact(Endpoint& endpoint,const observer_control::Lease& lease,const
         grant->scope.identity.id==s.native_actor&&grant->scope.identity.native_client==s.native_client&&grant->scope.identity.birth==s.managed->birth&&
         grant->scope.identity.member==s.member.player()&&grant->solved.role==s.managed->role;
 }
-bool conversation_owned(const Scope& s){
-    const auto* f=conversation().frame();
+bool conversation_owned(const Scope& s,const sd::Session& visit){
+    const auto* f=visit.frame();
     return f&&f->scope.managed&&s.managed&&f->scope.managed==visit_identity(s)&&f->scope.peer==s.peer&&f->scope.member==s.member.player()&&
         f->scope.lease.same(s.lease_life)&&f->scope.actor_life.same(s.actor_life)&&f->scope.owner_life.same(s.owner_life)&&
         f->scope.scene_life.same(s.scene_life);
@@ -2076,7 +2085,8 @@ bool retained_lease(const DeferredHandoff& p,const observer_control::Lease& leas
     // Teardown calls may happen after a weak local lease has expired. The
     // old exact offer/world/peer identity is still enough to fence its own
     // irreversible operation, never to authorize any mutation.
-    return p.lease.session()==lease.session()&&p.lease.world()==lease.world()&&bootstrap::same(p.lease.offer(),lease.offer());
+    return (p.lease.alive()?p.lease.same_lifetime(lease):!lease.alive())&&
+        p.lease.session()==lease.session()&&p.lease.world()==lease.world()&&bootstrap::same(p.lease.offer(),lease.offer());
 }
 // Only retain the claimed original request through a transient issued-ACK
 // age gap. Never use retention itself to sample, mutate or claim delivery.
@@ -2120,7 +2130,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
             fail_handoff();
         }else if(!nd::same_request(*claimed,handoff()->request)){fail_handoff();}
         else{
-            stock_quest::Window exclusive(true);
+            stock_quest::Window exclusive(true,handoff()->fence.get());
             // The trusted owner witness can synchronously reach a native
             // retirement boundary. Prevent erasing the retained handoff
             // from under any subsequent borrowed source reference.
@@ -2239,6 +2249,11 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
 #endif
 }
 bool conversation_update_managed(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
+    // A native callback may synchronously enter another owner frame. Never
+    // borrow a different visit slot while this one is evaluating or writing.
+    static thread_local bool active=false;
+    if(active)return false;
+    struct UpdateWindow{bool& active;explicit UpdateWindow(bool& v):active(v){active=true;}~UpdateWindow(){active=false;}} update(active);
     try{
         const auto scope=gs::verified_managed_motion_scope(ticket,witness);
         if(!scope||!managed_exact(endpoint,lease,*scope)){
@@ -2251,9 +2266,14 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
         if(!endpoint.enable_native_guest_dialogue_host())return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(handoff()&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,witness);
+        // Keep one host-wide native mutation/deferred handoff. A different
+        // recipient may retain a read-only visit, but no new choice is
+        // consumed while another guest has unresolved original stock writes.
+        if(handoff())return false;
 #endif
         const auto wire=endpoint.native_guest_dialogue_current(lease);
-        if(conversation_owned(*scope)&&(!wire||!nd::has_offer(wire->status)))conversation_cancel_managed(lease);
+        if(auto* visit=managed_conversations().find(lease,Clock::now());visit&&
+           (!conversation_owned(*scope,*visit)||!wire||!nd::has_offer(wire->status)))managed_conversations().cancel(lease);
         (void)endpoint.handle_native_guest_dialogue(lease,[&](const nd::Accepted& intent)->nd::Outcome{
             if(!intent.lease().same_lifetime(lease)||!intent.live(native_guest_motion::millis()))return {};
             // This local witness follows the actual native protection/solver
@@ -2263,13 +2283,18 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
                 intent.live(native_guest_motion::millis());};
             const auto admitted=gs::verified_managed_dialogue_contact(ticket,exact);if(!admitted)return {};
             const auto& req=intent.request();
-            if(req.verb==nd::Verb::begin)return outcome(begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true));
-            if(!conversation_owned(admitted->scope))return {nd::Status::stale,{},{},{},{},{}};
+            if(req.verb==nd::Verb::begin){
+                auto* visit=managed_conversations().acquire(lease,Clock::now());
+                if(!visit)return {};
+                return outcome(begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true,visit));
+            }
+            auto* visit=managed_conversations().find(lease,Clock::now());
+            if(!visit||!conversation_owned(admitted->scope,*visit))return {nd::Status::stale,{},{},{},{},{}};
             if(req.verb==nd::Verb::cancel){
-                const auto offer=conversation().offer();if(!offer||offer->token!=req.token)return {nd::Status::stale,{},{},{},{},{}};
+                const auto offer=visit->offer();if(!offer||offer->token!=req.token)return {nd::Status::stale,{},{},{},{},{}};
                 conversation_cancel_managed(lease);return {nd::Status::cancelled,{},{},{},{},{}};
             }
-            if(req.verb==nd::Verb::choose)return outcome(choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent));
+            if(req.verb==nd::Verb::choose)return outcome(choose_checked(ticket,exact,req.token,req.row,gs::verified_managed_dialogue_contact,&intent,visit));
             return {};
         });
         // Only actual accepted typed speech is displayed; canonical quest
@@ -2298,13 +2323,10 @@ void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
             if(!handoff()->final)fail_handoff();
             handoff().reset();
         }
-        return;
+        managed_conversations().cancel(lease);return;
     }
 #endif
-    if(!conversation_active())return;
-    const auto* f=conversation().frame();
-    if(f&&f->scope.managed&&f->scope.peer==lease.peer()&&f->scope.context.epoch==lease.session()&&
-       f->scope.context.generation==lease.world()&&f->scope.lease.same(lease.body_lifetime()))conversation_cancel();
+    managed_conversations().cancel(lease);
 }
 
 }

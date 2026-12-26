@@ -1102,7 +1102,17 @@ public:
             if(!local||!e)return false;const auto readback=medusa_exact(*local,*e,row->id);
             if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
         }else{
-            if(!resident_inventory::NativeSupply::config(kind))return false;weight=pSettings->r_float(recipe->section,"inv_weight");
+            const auto installed=resident_inventory::NativeSupply::private_recipe(kind);if(!installed)return false;
+            weight=pSettings->r_float(installed->section,"inv_weight");
+            if(installed->cls==resident_inventory::NativeSupply::cop_food){
+                auto local=create_local(*installed);EntityOwner e(xr_new<CSE_ALifeItem>(installed->section));
+                if(!local||!e)return false;e->init();
+                e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;
+                e->m_bALifeControl=false;e->m_bDirectControl=false;e->m_flags.set(e->flCanSave|e->flInteractive|e->flUsefulForAI|e->flVisibleForAI,false);
+                e->s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
+                Unit trial{kind,1,std::move(local),std::move(e),{},{},flags};
+                if(!unit_ok(trial,false)||trial.local->item().Weight()!=weight)return false;
+            }
         }
         for(const auto& u:units_)weight+=u.local->item().Weight();
         return std::isfinite(weight)&&std::isfinite(inv_.GetMaxWeight())&&weight<=inv_.GetMaxWeight();
@@ -1130,7 +1140,7 @@ public:
             if(row==result->items.end())return false;local=create_medusa_local(*row);e.reset(create_medusa_entity(*row));
             if(!local||!e)return false;const auto actual=medusa_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
         }else{
-            const auto& recipe=*resident_inventory::recipe(key.kind);local=create_local(recipe);e.reset(xr_new<CSE_ALifeItem>(recipe.section));
+            const auto recipe=resident_inventory::NativeSupply::private_recipe(key.kind);if(!recipe)return false;local=create_local(*recipe);e.reset(xr_new<CSE_ALifeItem>(recipe->section));
             if(!local||!e)return false;e->init();
         }
         e->State.position=e->o_Position;const auto flags=e->m_flags.get();e->m_wVersion=SPAWN_VERSION;e->m_bALifeControl=false;e->m_bDirectControl=false;

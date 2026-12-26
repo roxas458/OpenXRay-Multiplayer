@@ -31,14 +31,14 @@ ordered(profile,"inline Bytes encode(","i.condition,2","i.rounds,1","inline std:
 first=provider[provider.index("inline std::optional<std::vector<personal::CheckpointMember>> prepare("):]
 ordered(first,"Approval::first","StarterKit::managed_armed","first_equipment_ready()","store.seal_checkpoint(","state==personal::managed_recipe(kit)","FirstEnrollment(")
 runtime=read(a+"pending_inventory_native.inc")
-assert "managed_requested()?!managed_state(rows.front().state):!legacy_state(rows.front().state)" in runtime
-assert "managed_requested()?managed_state(arrived->members.front().state):legacy_state(arrived->members.front().state)" in runtime
+assert "exact_group({personal::Status::restored,rows},a->party,managed_requested())" in runtime
+assert "accept_capture(*arrived,managed_requested())" in runtime
 assert "!legacy_state(rows->front().state)" in runtime
 handoff=read(a+"managed_supply_checkpoint.hpp")
 ordered(handoff,"bool retire(","pending_inventory::managed_state(audited)","captured_=audited","snapshot_live(","pending_inventory::managed_state(audited)",
-        "durable.member.expected_revision,audited","snapshot(","durable.member.expected_revision,*captured_")
+        "carried(durable,audited)","snapshot(","carried(durable,*captured_)")
 rollback=read(a+"host_only_rollback.hpp")
-assert "pending_inventory::exact_group(group,*member,c.managed_supplies)" in rollback
+assert "pending_inventory::exact_group(group,*roster,c.managed_supplies)" in rollback
 assert "group->state==personal::managed_recipe(saved->kit)" in rollback
 for name in ("cold_shared_rejoin.hpp","cross_shared_rejoin.hpp","manual_shared_rejoin.hpp","managed_rejoin.hpp"):
     assert "pending_inventory::exact_group(" in read(a+name)

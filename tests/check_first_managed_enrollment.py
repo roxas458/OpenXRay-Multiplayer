@@ -23,8 +23,8 @@ assert "mode==Approval::first&&pristine&&!known" in startup
 prepare=read("adapters/openxray16/pending_inventory_activation.hpp")
 ordered(prepare,"class FirstEnrollment final","bool consume(","std::exchange(spent_,true)",
         "inline std::optional<std::vector<personal::CheckpointMember>> prepare(",
-        "if(initial)initial->reset()","exact_group(group,member,managed)&&witness()","approval!=Approval::first",
-        "kit==personal::StarterKit::managed_armed","first_equipment_ready()","store.join(member,personal::Arrival::first","created.status!=personal::Status::created",
+        "if(initial)initial->reset()","exact_group(group,party,managed)&&witness()","approval!=Approval::first",
+        "kit==personal::StarterKit::managed_armed","first_equipment_ready()","store.join(key_member,personal::Arrival::first","created.status!=personal::Status::created",
         "store.seal_checkpoint(","store.load_checkpoint(profile,campaign,key)",
         "sealed.status==personal::Status::created","expected_revision==1","personal::managed_recipe(kit)",
         "initial->emplace(FirstEnrollment(")
@@ -55,7 +55,7 @@ ordered(launcher,"ValidateSet('first','first-armed','returning')","function Get-
 assert "first-armed" not in read("tools/start-local-dropin.ps1")
 gate=read("adapters/openxray16/host_only_rollback.hpp")
 regular=fn(gate,"bool arm(","bool await_first(")
-ordered(regular,"fence()","greatest_generation_","greatest_generation_=","local_checkpoint(c)")
+ordered(regular,"fence()","greatest_generation_","greatest_generation_=","local_checkpoint(c,&party)")
 reservation=fn(gate,"bool await_first(","bool confirm_first(")
 ordered(reservation,"fence()","managed_supplies","native_source(","greatest_generation_=",
         "dropin_member::binding(","file_type::not_found","Status::missing","first_=First")

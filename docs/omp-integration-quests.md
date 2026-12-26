@@ -52,3 +52,27 @@ Portable regression source covers grant/progress/finish/fail and pure narrative 
 **CoP conversational hubs.** The installed Zaton and Jupiter dialogue data use a pair of empty original phrases to return to a menu of questions (for example Nimble and the Jupiter scientists). The managed guest can enter a static, purely conversational topic of this shape and revisit its original choices until selecting a real exit. The host checks both native CPhrase objects really are dummy, the entire installed graph and each visible translation. It advances the two automatic edges without emitting fake text or spending a guest choice. Every subsequent real choice has a fresh token and is rechecked against the actual visit. Original topic-level info requirements still apply. Hidden effects, scripted choices, ambiguous automatic branches, loops outside the reviewed hub, and closed loops are refused. Conversation-only topics fill unused slots in the eight-choice managed catalogue; they do not evict quest options. This is native source integration, not evidence that a Windows retail playthrough passed. No retail data are bundled.
 
 **Terminal stock conversation close.** In the supplied CoP dialogue data numerous story branches both give an original info flag and stop the conversation. A managed guest may now select an otherwise supported original terminal phrase carrying precisely one positive XML info flag and the original two-speaker close. This includes a verified NPC reply carrying that close. The adapter verifies the full three-parameter local LuaJIT body (exactly both original stock talk stops, in speaker order); it never calls the Lua callback. After applying and verifying the real canonical flag, re-identify the same leased guest and native story NPC, check that neither has another partner and that the host's stock talk window is not shown, then stop those two actual owners in the original order. Recheck both before the existing quest receipt. A failure after the flag fences recovery, not a second payment or flag. The local host actor is never one of the two targets. Mixed callbacks, extra script effects, multiple flag/close combinations and modified close bodies are not enabled. The installed native path still needs a paired Windows test.
+
+### Managed party dialogue visits (host and up to three guests)
+
+The OV7 transport already addresses each managed role separately. The native
+stock dialogue provider now retains a bounded owner-thread session per exact
+observer-control lease, using the bootstrap participant capacity, rather than a
+single shared active graph. Guests may open separate original dialogues at
+different canonical NPCs; a second guest may not reserve the identical current
+NPC while that visit is active. Selection, cancellation, timeout, and native
+body retirement affect only the exact lease. The visit slot's token counter
+survives slot recycling; a new body's scope cannot borrow the previous visit.
+
+There remains exactly one canonical story mutation gate. The source graph,
+shared journal, flags, and personal bag are re-read before each offered choice;
+a successful native story write revokes all pre-write visits, so another guest
+must reopen against the updated world instead of delivering a second reward.
+For an asynchronous original NPC handoff, the native writer reserves the single
+stock dialogue mutation window until the exact retained receipt is disposed.
+An unrelated guest cannot consume a second choice, and ordinary host stock
+dialogue writes cannot overlap the original custody transaction.
+
+This is source-level isolation, not a four-player gameplay acceptance result.
+The portable test fixture exercises three exact local leases and the retained
+writer fence; it still needs a manually built Windows campaign playtest.

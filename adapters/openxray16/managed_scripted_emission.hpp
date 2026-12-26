@@ -49,7 +49,25 @@ inline bool valid(const Pulse& p)noexcept{
 // NOT write a predicted HP: the native method must execute ChangeHealth and
 // the shared stock commit/clamp, then compare actual condition readback.
 struct Condition {float hp{},now{},invulnerable{},kill_threshold{},last_chance{},duration{};bool harmable{},god{};};
-struct Readback {float before{},after{},invulnerable{};};
+struct Readback {float before{},after{},invulnerable{};bool cop_marked{};};
+// In the pinned engine, Lua's health property is ChangeHealth(delta), not
+// an absolute setter. The original surviving final branch reads binary32
+// health, subtracts 0.05 in Lua number arithmetic, then narrows to float.
+// Only the nonnegative setter path is admitted here: no critical/negative
+// health callback or speculative death attributed to a marked survivor.
+inline std::optional<float> cop_marked_delta(float hp)noexcept{
+    if(!std::isfinite(hp)||hp<.05f||hp>1.f)return {};
+    const auto delta=static_cast<float>(double(hp)-.05);
+    if(!std::isfinite(delta)||delta<0.f||delta>1.f)return {};
+    return delta;
+}
+inline std::optional<Readback> cop_marked_expected(float hp,float now,float invulnerable,bool god)noexcept{
+    const auto delta=cop_marked_delta(hp);
+    if(!delta||!std::isfinite(now)||!std::isfinite(invulnerable))return {};
+    const float after=god||now<=invulnerable?hp:(std::min)(1.f,hp+*delta);
+    if(!std::isfinite(after)||after<hp)return {};
+    return Readback{hp,after,invulnerable,true};
+}
 inline std::optional<Readback> expected(const Condition& c,float loss)noexcept{
     if(!std::isfinite(loss)||loss<=0.f||loss>1.f||!std::isfinite(c.hp)||c.hp<=0.f||c.hp>1.f||
        !std::isfinite(c.now)||!std::isfinite(c.invulnerable)||!std::isfinite(c.kill_threshold)||c.kill_threshold<0.f||c.kill_threshold>1.f||
@@ -108,7 +126,13 @@ public:
     }
     bool applied(const Pulse& p,const Readback& hp)noexcept{
         if(!busy()||!last_||!(*last_==p)||!std::isfinite(hp.before)||hp.before<=0.f||hp.before>1.f||
-           !std::isfinite(hp.after)||(p.kind==Kind::cop_final?hp.after!=-1.f:hp.after<-.01f)||hp.after>hp.before||!std::isfinite(hp.invulnerable))return false;
+           !std::isfinite(hp.after)||!std::isfinite(hp.invulnerable))return false;
+        if(hp.cop_marked){
+            if(p.kind!=Kind::cop_final)return false;
+            const auto delta=cop_marked_delta(hp.before);if(!delta)return false;
+            const auto enabled=(std::min)(1.f,hp.before+*delta);
+            if(hp.after!=hp.before&&hp.after!=enabled)return false;
+        }else if((p.kind==Kind::cop_final?hp.after!=-1.f:hp.after<-.01f)||hp.after>hp.before)return false;
         health_=hp;result_=Result::applied;busy_.store(false,std::memory_order_release);return true;
     }
     void fault(const Pulse& p)noexcept{

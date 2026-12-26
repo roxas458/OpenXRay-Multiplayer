@@ -182,6 +182,15 @@ public:
     // Strict local two-player observation only: the exact ACK'd native guest
     // is the only connected/pending remote socket. No membership or grants.
     bool native_guest_only_party_member(const observer_control::Lease&) const noexcept;
+    struct NativePartyMember {
+        observer_control::Lease lease;
+        personal::Binding binding;
+        native_guest_role::Frame acknowledged;
+    };
+    // Exact current host+1..3 guest cohort, read only. Nullopt during any
+    // pending, foreign, stale or ambiguous socket/body/role. Does not grant
+    // permission for checkpoint, sleep, combat or independent inventory.
+    std::optional<std::vector<NativePartyMember>> native_guest_party_members()const noexcept;
     // Native stock host UI owner only; never invoked by ENet polling.
     std::optional<std::uint64_t> request_native_party_sleep(const observer_control::Lease&,std::uint8_t hours);
     std::optional<native_party_sleep::Vote> native_party_sleep_vote(const observer_control::Lease&,std::uint64_t ticket)const;
@@ -234,7 +243,7 @@ public:
     // Experimental local native provider must renew this exact single-party role while genuinely ready.
     bool set_native_guest_combat_host(const observer_control::Lease&,bool ready,bool flight_ready=false);
     bool set_native_guest_treatment_host(const observer_control::Lease&,bool ready);
-    bool set_native_guest_extended_supply_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
+    bool set_native_guest_extended_supply_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask,bool allow_drop=true);
     bool set_native_guest_consumption_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);
     bool set_native_guest_jacket_host(const observer_control::Lease&,bool actual_provider_ready);
     bool set_native_guest_expanded_boxes_host(const observer_control::Lease&,std::uint8_t actual_recipe_mask);

@@ -21,8 +21,8 @@ hdr=engine/'src/xrEngine/xr_object_list.h'
 list_cpp=patch.object_list(src.read_bytes()).decode()
 list_h=patch.object_header(hdr.read_bytes()).decode()
 assert 'OXRMP_IsHostParticipantID(ID)' in list_h
-assert 'map_NETID[id]=object' in list_cpp
-assert 'map_NETID[id]=nullptr' in list_cpp
+assert 'map_NETID[id].attach(object)' in list_cpp
+assert 'map_NETID[id].detach(object)' in list_cpp
 for sig in ('net_Register','net_Unregister','o_activate','o_sleep','SingleUpdate','o_crow','o_remove','register_object_to_destroy','Destroy'):
     body=list_cpp.split('CObjectList::'+sig+'(',1)[1].split('}',1)[0]
     assert 'OXRMP_ProtectsHostParticipant' in body,sig
