@@ -208,6 +208,22 @@ int run(){
         CHECK(expected&&expected->size()==2&&expected->front().first=="untouched"&&expected->front().second==31&&expected->back().second==53);
         auto appended=*rows;appended.emplace_back("new_flag",62);
         CHECK(m::exact_info_append(*rows,appended,"new_flag",61,63)&&!m::exact_info_append(*rows,appended,"new_flag",63,64));
+        // Original stock terminal list has exact append order and all
+        // retained INFO_DATA times. Each received timestamp must be inside
+        // the one actual native SetTaskState -> SendInfo interval.
+        const std::vector<std::string> native_extra_outputs={"next_two","next_three","next_four"};
+        auto native_multi_rows=appended;native_multi_rows.emplace_back("next_two",63);
+        native_multi_rows.emplace_back("next_three",63);native_multi_rows.emplace_back("next_four",64);
+        CHECK(m::exact_info_appends(*rows,native_multi_rows,"new_flag",native_extra_outputs,61,64));
+        auto broken_multi_rows=native_multi_rows;std::swap(broken_multi_rows[4],broken_multi_rows[5]);
+        CHECK(!m::exact_info_appends(*rows,broken_multi_rows,"new_flag",native_extra_outputs,61,64));
+        broken_multi_rows=native_multi_rows;broken_multi_rows[5].second=61;
+        CHECK(!m::exact_info_appends(*rows,broken_multi_rows,"new_flag",native_extra_outputs,61,64));
+        broken_multi_rows=native_multi_rows;broken_multi_rows.front().second=30;
+        CHECK(!m::exact_info_appends(*rows,broken_multi_rows,"new_flag",native_extra_outputs,61,64));
+        broken_multi_rows=native_multi_rows;broken_multi_rows.pop_back();
+        CHECK(!m::exact_info_appends(*rows,broken_multi_rows,"new_flag",native_extra_outputs,61,64));
+        CHECK(!m::exact_info_appends(*rows,native_multi_rows,"new_flag",native_extra_outputs,61,63));
         auto pair_final=m::remove_info_row(appended,"removed");
         CHECK(pair_final&&pair_final->size()==3&&pair_final->back().first=="new_flag"&&pair_final->back().second==62);
         auto changed_timestamp=appended;changed_timestamp.front().second=30;CHECK(!m::exact_info_append(*rows,changed_timestamp,"new_flag",61,63));
@@ -330,7 +346,7 @@ int run(){
     CUIXml colliding_cancel;CHECK(colliding_cancel.Set("<game_tasks><game_task id='typed_cancel_conflict'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_first</infoportion_fail><infoportion_fail>last_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(colliding_cancel,"typed_cancel_conflict"));
     task_xml.ClearInternal();
     // Actual root native terminal output lists loaded from the original
-    // XML tags. Only exact one-flag rows per outcome; no stock execution.
+    // XML tags. Exact original ordered rows; no stock execution.
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail><infoportion_set_complete>next_story</infoportion_set_complete><infoportion_set_fail>failed_story</infoportion_set_fail></objective></game_task></game_tasks>",false));
     const auto outcome_xml=m::task_xml(task_xml,"typed_outcome_fixture");
     CHECK(outcome_xml&&outcome_xml->signals.complete=="next_story"&&outcome_xml->signals.fail=="failed_story");
@@ -340,9 +356,26 @@ int run(){
     CHECK(dormant_outcome&&dormant_outcome->signals==outcome_xml->signals);
     auto other_signal=*outcome_xml;other_signal.signals.complete="different";CHECK(!m::loaded_task(outcome_task,other_signal));
     outcome_task.AddOnCompleteInfo_script("unexpected_second");
-    CHECK(!m::loaded_task(outcome_task,*outcome_xml)&&!m::dormant_info(outcome_task,[](const std::string&){return false;}));
-    CUIXml two_outcomes;CHECK(two_outcomes.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_set_complete>one</infoportion_set_complete><infoportion_set_complete>two</infoportion_set_complete></objective></game_task></game_tasks>",false));
-    CHECK(!m::task_xml(two_outcomes,"typed_outcome_fixture"));
+    CHECK(!m::loaded_task(outcome_task,*outcome_xml)); // differs from exact original XML
+    const auto native_modified_outcome=m::dormant_info(outcome_task,[](const std::string&){return false;});
+    const std::vector<std::string> extra_dormant={"unexpected_second"};
+    CHECK(native_modified_outcome&&native_modified_outcome->signals.complete_additional==extra_dormant); // may remain dormant sibling only
+    outcome_task.AddOnCompleteInfo_script("unexpected_second");
+    CHECK(!m::dormant_info(outcome_task,[](const std::string&){return false;})); // duplicated native output refused
+    task_xml.ClearInternal();
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_multi_output_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail><infoportion_set_complete>one</infoportion_set_complete><infoportion_set_complete>two</infoportion_set_complete><infoportion_set_complete>three</infoportion_set_complete><infoportion_set_complete>four</infoportion_set_complete><infoportion_set_fail>fail_one</infoportion_set_fail><infoportion_set_fail>fail_two</infoportion_set_fail></objective></game_task></game_tasks>",false));
+    const auto native_multi_output=m::task_xml(task_xml,"typed_multi_output_fixture");
+    const std::vector<std::string> native_complete_additional={"two","three","four"},native_fail_additional={"fail_two"};
+    CHECK(native_multi_output&&native_multi_output->signals.complete=="one"&&native_multi_output->signals.fail=="fail_one"&&
+        native_multi_output->signals.complete_additional==native_complete_additional&&native_multi_output->signals.fail_additional==native_fail_additional);
+    CGameTask native_multi_task("typed_multi_output_fixture");CHECK(m::loaded_task(native_multi_task,*native_multi_output));
+    const auto native_multi_flags=m::dormant_info(native_multi_task,[](const std::string&){return false;});
+    CHECK(native_multi_flags&&native_multi_flags->signals==native_multi_output->signals);
+    auto reordered_output=*native_multi_output;std::swap(reordered_output.signals.complete_additional[0],reordered_output.signals.complete_additional[1]);
+    CHECK(!m::loaded_task(native_multi_task,reordered_output));
+    native_multi_task.AddOnCompleteInfo_script("five");CHECK(!m::loaded_task(native_multi_task,*native_multi_output)&&!m::dormant_info(native_multi_task,[](const std::string&){return false;}));
+    CUIXml duplicate_outputs;CHECK(duplicate_outputs.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_set_complete>one</infoportion_set_complete><infoportion_set_complete>one</infoportion_set_complete></objective></game_task></game_tasks>",false));
+    CHECK(!m::task_xml(duplicate_outputs,"typed_outcome_fixture"));
     CUIXml self_outcome;CHECK(self_outcome.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_set_complete>finish_info</infoportion_set_complete></objective></game_task></game_tasks>",false));
     CHECK(!m::task_xml(self_outcome,"typed_outcome_fixture"));
     task_xml.ClearInternal();

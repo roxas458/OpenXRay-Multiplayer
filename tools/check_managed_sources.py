@@ -156,6 +156,7 @@ CHECKS = (
     ("check_managed_sleep_story.py", "positional"),
     ("check_stock_symbolic_info.py", "positional"),
     ("check_stock_task_consequence.py", "positional"),
+    ("check_stock_task_multioutputs.py", "positional"),
     ("check_stock_failure_conjunction.py", "positional"),
     ("check_stock_repeatable_task.py", "positional"),
     ("check_stock_member_predicates.py", "positional"),

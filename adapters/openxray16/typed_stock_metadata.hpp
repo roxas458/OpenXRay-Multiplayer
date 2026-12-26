@@ -161,6 +161,26 @@ inline bool exact_info_append(const InfoRows& before,const InfoRows& after,std::
         std::equal(before.begin(),before.end(),after.begin())&&after.back().first==flag&&
         after.back().second>=earliest&&after.back().second<=latest;
 }
+// Stock SendInfo iterates its real loaded vector in original order.
+// A complete proof is the exact retained INFO_DATA prefix + every appended
+// output (no additional/held/duplicate flag). The stock owner frame's game
+// clock brackets the whole loop and each appended timestamp is monotone.
+inline bool exact_info_appends(const InfoRows& before,const InfoRows& after,std::string_view first,
+                               const std::vector<std::string>& additional,std::uint64_t earliest,std::uint64_t latest){
+    if(additional.size()>=task_signal_limit||before.size()+1+additional.size()>8192||
+       after.size()!=before.size()+1+additional.size()||!std::equal(before.begin(),before.end(),after.begin()))return false;
+    std::set<std::string_view> new_flags;
+    auto previous=earliest;
+    for(std::size_t i=0;i<1+additional.size();++i){
+        const std::string_view flag=i?std::string_view(additional[i-1]):first;
+        const auto& row=after[before.size()+i];
+        if(!id(flag)||!new_flags.insert(flag).second||
+           std::any_of(before.begin(),before.end(),[&](const auto& old){return old.first==flag;})||
+           row.first!=flag||row.second<previous||row.second>latest)return false;
+        previous=row.second;
+    }
+    return true;
+}
 inline std::optional<InfoRows> remove_info_row(const InfoRows& before,std::string_view flag){
     if(!id(flag)||before.size()>8192)return {};
     InfoRows after=before;
@@ -280,8 +300,10 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
     }
     auto complete=sequence(xml,objective,"infoportion_complete"),fail=sequence(xml,objective,"infoportion_fail");
     const auto complete_effect=sequence(xml,objective,"infoportion_set_complete"),fail_effect=sequence(xml,objective,"infoportion_set_fail");
-    if(!complete_effect||!fail_effect||complete_effect->size()>1||fail_effect->size()>1)return {};
-    const TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
+    if(!complete_effect||!fail_effect||complete_effect->size()>task_signal_limit||fail_effect->size()>task_signal_limit)return {};
+    TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
+    if(!complete_effect->empty())signals.complete_additional.assign(complete_effect->begin()+1,complete_effect->end());
+    if(!fail_effect->empty())signals.fail_additional.assign(fail_effect->begin()+1,fail_effect->end());
     const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
     // Stock UpdateState tests failure before the exact conjunction of
     // complete-info flags. Keep the native ordered literals; no ambiguous
@@ -298,12 +320,15 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
 struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{},failure{};TaskSignals signals{};};
 // Read the actual loaded objective's flags, separately from the XML proof.
 // A distinct active task may coexist only if BOTH native terminal predicates
-// are dormant, with no timer, unknown Lua or secondary effects.
+// are dormant, with no timer or unknown Lua. Bounded actual dormant
+// output lists are preserved, not executed.
 inline std::optional<TaskFlags> loaded_flags(const CGameTask& task){
     const auto complete=strings(task.OXRMP_TypedCompleteInfos()),fail=strings(task.OXRMP_TypedFailInfos());
     const auto complete_effect=strings(task.OXRMP_TypedCompleteEffects()),fail_effect=strings(task.OXRMP_TypedFailEffects());
-    if(!complete_effect||!fail_effect||complete_effect->size()>1||fail_effect->size()>1)return {};
-    const TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
+    if(!complete_effect||!fail_effect||complete_effect->size()>task_signal_limit||fail_effect->size()>task_signal_limit)return {};
+    TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
+    if(!complete_effect->empty())signals.complete_additional.assign(complete_effect->begin()+1,complete_effect->end());
+    if(!fail_effect->empty())signals.fail_additional.assign(fail_effect->begin()+1,fail_effect->end());
     if(!complete||complete->empty()||complete->size()>completion_limit||!fail||fail->size()>completion_limit)return {};
     CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}},failure;
     if(!fail->empty())failure.additional.assign(fail->begin()+1,fail->end());

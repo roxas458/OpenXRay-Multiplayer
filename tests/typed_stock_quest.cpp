@@ -192,6 +192,42 @@ int main(){
     CHECK(!tq::progress_delta(outcome_fail,outcome_before,outcome_after));
     auto future_grant=grant;future_grant.signals=outcome_finish.signals;CHECK(tq::valid(future_grant)&&!tq::info_receipt_required(future_grant));
 
+    // A real original terminal branch may append a complete ordered list
+    // (up to 4 pure output flags), not a guessed reward or another job.
+    int after_index=0,after_data=0,third_output_data=0,fourth_output_index=0,fourth_output_data=0,failure_extra_data=0;
+    auto multi_output_finish=outcome_finish;
+    multi_output_finish.signals.complete_additional={"next_one","next_two","next_three"};
+    multi_output_finish.signals.fail_additional={"failed_next"};
+    multi_output_finish.outcome_additions={{"next_one",{&after_index,&after_data,{}}},
+        {"next_two",{nullptr,&third_output_data,{},&symbolic_catalogue,5}},
+        {"next_three",{&fourth_output_index,&fourth_output_data,{}}}};
+    auto multi_output_after=outcome_after;multi_output_after.insert({"next_one","next_two","next_three"});
+    CHECK(tq::valid(multi_output_finish)&&tq::outcome_count(multi_output_finish)==4&&tq::progress_delta(multi_output_finish,outcome_before,multi_output_after));
+    CHECK(tq::terminal_info_readback(multi_output_finish,[&](const std::string& f){return bool(primary_only.count(f));},false));
+    auto premature=primary_only;premature.insert("next_two");
+    CHECK(!tq::terminal_info_readback(multi_output_finish,[&](const std::string& f){return bool(premature.count(f));},false));
+    auto partial_output=multi_output_after;partial_output.erase("next_two");
+    CHECK(!tq::progress_delta(multi_output_finish,outcome_before,partial_output));
+    auto already_output=outcome_before;already_output.insert("next_two");CHECK(!tq::progress_before(multi_output_finish,already_output));
+    auto extra_output=multi_output_after;extra_output.insert("failed_next");CHECK(!tq::progress_delta(multi_output_finish,outcome_before,extra_output));
+    auto bad_multi_output=multi_output_finish;std::swap(bad_multi_output.outcome_additions[0],bad_multi_output.outcome_additions[1]);
+    CHECK(!tq::valid(bad_multi_output)&&!tq::same_definition(multi_output_finish,bad_multi_output));
+    bad_multi_output=multi_output_finish;bad_multi_output.signals.complete_additional[0]="next_story";
+    bad_multi_output.outcome_additions[0].flag="next_story";CHECK(!tq::valid(bad_multi_output));
+    bad_multi_output=multi_output_finish;bad_multi_output.signals.complete_additional[0]="actor_is_sleeping";
+    bad_multi_output.outcome_additions[0].flag="actor_is_sleeping";CHECK(!tq::valid(bad_multi_output));
+    bad_multi_output=multi_output_finish;bad_multi_output.outcome_additions[1].source.data=&after_data;CHECK(!tq::valid(bad_multi_output));
+    bad_multi_output=multi_output_finish;bad_multi_output.siblings={{old_key,"next_two"}};CHECK(!tq::valid(bad_multi_output));
+    bad_multi_output=multi_output_finish;bad_multi_output.signals.complete_additional[1]=finish.complete_info;
+    bad_multi_output.outcome_additions[1].flag=finish.complete_info;CHECK(!tq::valid(bad_multi_output));
+    auto multi_output_fail=outcome_fail;multi_output_fail.signals=multi_output_finish.signals;
+    multi_output_fail.outcome_additions={{"failed_next",{nullptr,&failure_extra_data,{},&symbolic_catalogue,5}}};
+    auto multi_output_failed=failed_after;multi_output_failed.insert("failed_next");
+    CHECK(tq::valid(multi_output_fail)&&tq::transition(multi_output_fail,granted(),cancelled)&&tq::progress_delta(multi_output_fail,outcome_before,multi_output_failed));
+    CHECK(!tq::progress_delta(multi_output_fail,outcome_before,failed_after)&&!tq::progress_delta(multi_output_fail,outcome_before,multi_output_after));
+    auto multi_output_grant=future_grant;multi_output_grant.signals=multi_output_finish.signals;
+    CHECK(tq::valid(multi_output_grant)&&!tq::info_receipt_required(multi_output_grant)); // dormant lists never applied during grant
+
     // Several original XML gives can jointly satisfy one native AND;
     // no intermediate terminal or opposite predicate is permitted.
     int group_index=0,group_data=0,group_other_data=0;
@@ -217,6 +253,11 @@ int main(){
     auto grouped_output_after=group_after;grouped_output_after.insert("next_story");
     CHECK(tq::valid(grouped_output)&&tq::progress_delta(grouped_output,group_before,grouped_output_after));
     CHECK(!tq::progress_delta(grouped_output,group_before,group_after));
+    auto grouped_multi_output=group_finish;grouped_multi_output.signals=multi_output_finish.signals;
+    grouped_multi_output.outcome_source=multi_output_finish.outcome_source;grouped_multi_output.outcome_additions=multi_output_finish.outcome_additions;
+    auto grouped_multi_after=grouped_output_after;grouped_multi_after.insert({"next_one","next_two","next_three"});
+    CHECK(tq::valid(grouped_multi_output)&&tq::progress_delta(grouped_multi_output,group_before,grouped_multi_after));
+    CHECK(!tq::progress_delta(grouped_multi_output,group_before,grouped_output_after));
     auto wrong_group=group_finish;wrong_group.completion.held={"group_other"};CHECK(!tq::valid(wrong_group));
     wrong_group=group_finish;wrong_group.fail_info="unrelated_cancel";wrong_group.story_additions.front().flag="unrelated_cancel";CHECK(!tq::valid(wrong_group));
     wrong_group=group_finish;wrong_group.kind=tq::Kind::progress;CHECK(!tq::valid(wrong_group));
@@ -757,6 +798,35 @@ int main(){
     outcome_receipt=incomplete_outcome.take(outcome_offer->token,outcome_reward,now);CHECK(outcome_receipt&&incomplete_outcome.prepare_progress(*outcome_receipt,outcome_before));
     CHECK(!incomplete_outcome.confirm_progress(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags,primary_only)&&incomplete_outcome.poisoned());
     CHECK(!incomplete_outcome.claim_reward(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags));
+    auto multi_output_reward=rewarded;multi_output_reward.definition=multi_output_finish;multi_output_reward.definition.reward=rewarded.definition.reward;
+    CHECK(tq::valid(multi_output_reward));tq::Gate multi_output_gate;
+    auto multi_output_offer=multi_output_gate.publish(multi_output_reward,now);CHECK(multi_output_offer);
+    auto multi_output_receipt=multi_output_gate.take(multi_output_offer->token,multi_output_reward,now);CHECK(multi_output_receipt&&multi_output_gate.prepare_progress(*multi_output_receipt,outcome_before));
+    CHECK(!multi_output_gate.claim_reward(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags));
+    CHECK(multi_output_gate.confirm_progress(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags,multi_output_after));
+    CHECK(multi_output_gate.claim_reward(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags));
+    CHECK(!multi_output_gate.claim_reward(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags));
+    CHECK(multi_output_gate.finish(*multi_output_receipt,multi_output_reward.scope,done,*expected)&&!multi_output_gate.take(multi_output_offer->token,multi_output_reward,now));
+    tq::Gate partial_output_gate;multi_output_offer=partial_output_gate.publish(multi_output_reward,now);CHECK(multi_output_offer);
+    multi_output_receipt=partial_output_gate.take(multi_output_offer->token,multi_output_reward,now);CHECK(multi_output_receipt&&partial_output_gate.prepare_progress(*multi_output_receipt,outcome_before));
+    CHECK(!partial_output_gate.confirm_progress(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags,partial_output)&&partial_output_gate.poisoned());
+    CHECK(!partial_output_gate.claim_reward(*multi_output_receipt,multi_output_reward.scope,done,multi_output_reward.bags));
+    // Actual failure emits the original ordered failure list only, no
+    // reward. A multi-give success plus multi-output can still pay one
+    // native currency receipt after all original flags were observed.
+    const tq::Snapshot multi_failure_visit{scope,multi_output_fail,granted(),bags};tq::Gate multi_failure_gate;
+    auto multi_failure_offer=multi_failure_gate.publish(multi_failure_visit,now);CHECK(multi_failure_offer);
+    auto multi_failure_receipt=multi_failure_gate.take(multi_failure_offer->token,multi_failure_visit,now);CHECK(multi_failure_receipt&&multi_failure_gate.prepare_progress(*multi_failure_receipt,outcome_before));
+    CHECK(multi_failure_gate.confirm_progress(*multi_failure_receipt,scope,cancelled,bags,multi_output_failed));
+    CHECK(!multi_failure_gate.claim_reward(*multi_failure_receipt,scope,cancelled,bags)&&multi_failure_gate.finish(*multi_failure_receipt,scope,cancelled,bags));
+    auto grouped_multi_reward=rewarded;grouped_multi_reward.definition=grouped_multi_output;grouped_multi_reward.definition.reward=rewarded.definition.reward;
+    CHECK(tq::valid(grouped_multi_reward));tq::Gate grouped_multi_gate;
+    auto grouped_multi_offer=grouped_multi_gate.publish(grouped_multi_reward,now);CHECK(grouped_multi_offer);
+    auto grouped_multi_receipt=grouped_multi_gate.take(grouped_multi_offer->token,grouped_multi_reward,now);CHECK(grouped_multi_receipt&&grouped_multi_gate.prepare_progress(*grouped_multi_receipt,group_before));
+    CHECK(!grouped_multi_gate.claim_reward(*grouped_multi_receipt,grouped_multi_reward.scope,done,grouped_multi_reward.bags));
+    CHECK(grouped_multi_gate.confirm_progress(*grouped_multi_receipt,grouped_multi_reward.scope,done,grouped_multi_reward.bags,grouped_multi_after));
+    CHECK(grouped_multi_gate.claim_reward(*grouped_multi_receipt,grouped_multi_reward.scope,done,grouped_multi_reward.bags)&&!grouped_multi_gate.claim_reward(*grouped_multi_receipt,grouped_multi_reward.scope,done,grouped_multi_reward.bags));
+    CHECK(grouped_multi_gate.finish(*grouped_multi_receipt,grouped_multi_reward.scope,done,*expected));
     // Preserved old completed/failed runs cannot produce another payout.
     auto repeat_reward=rewarded;repeat_reward.journal=repeat_before;
     tq::Gate repeated;auto repeated_offer=repeated.publish(repeat_reward,now);CHECK(repeated_offer);

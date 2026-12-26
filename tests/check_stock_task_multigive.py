@@ -18,7 +18,7 @@ model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'conjunction_source' in model and 'group_result(' in model
 assert 'c.held.size()+1+additional.size()==1+c.additional.size()' in model
 assert 'return group_result(d)==std::optional<Kind>(d.kind)' in model
-assert 'd.conjunction_source&&' in model and 'after.size()!=before.size()+1+d.story_additions.size()+(d.outcome_source?1u:0u)' in model
+assert 'd.conjunction_source&&' in model and 'after.size()!=before.size()+1+d.story_additions.size()+outcome_count(d)' in model
 assert 'const auto already_added=' in model
 assert 'info_receipt_required(const Definition& d)' in model and 'bool(d.conjunction_source)' in model
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
