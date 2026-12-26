@@ -15,6 +15,9 @@ assert 'guest_level_modifiers::Owner level_modifiers_;' in viewer, 'managed View
 owner=(root/'adapters/openxray16/guest_level_modifiers.hpp').read_text()
 parser=(root/'core/include/oxrmp/level_env_modifiers.hpp').read_text()
 assert 'FS.exist(path,"$level$","level.env_mod")' in owner and 'FS.r_open(path)' in owner
+assert owner.index('FS.GetFileDesc(path)') < owner.index('FS.r_open(path)')
+assert 'entry->size_real>level_env_modifiers::max_bytes' in owner
+assert 'file->length()!=expected' in owner
 assert 'level_env_modifiers::scan(' in owner and '.load(&payload,layout->version)' in owner
 assert 'rows.swap(env.Modifiers)' in owner and 'rows.swap(env.Modifiers)' in owner[owner.index('~Scope'):]
 assert 'load_level_specific_ambients' not in owner

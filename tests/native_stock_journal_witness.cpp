@@ -9,6 +9,7 @@
 #include "xrScriptEngine/ScriptExporter.hpp"
 #include "xrGame/GameTask.h"
 #include "save_world_witness.hpp"
+#include "saved_registry_fixture.hpp"
 #include <cstdio>
 namespace sw=oxrmp::save_world_witness;
 using namespace oxrmp;
@@ -25,6 +26,8 @@ int main(){
     sw::Ledger ledger;std::uint32_t gen=0;
     auto capture=[&]() -> std::optional<sw::Proof> {
         CMemoryWriter w;IWriter& sink=w;sw::Writer pass(&sink,scope);
+        SavedRegistryFixtureRow actor{0,UINT16_MAX,12,"actor",{}};SavedRegistryFixture rows{{0,&actor}};
+        if(!pass.registry_begin(&sink,rows))return {};
         w.open_chunk(ALIFE_CHUNK_DATA);w.w_u32(ALIFE_VERSION);w.close_chunk();
         w.open_chunk(GAME_TIME_CHUNK_DATA);w.w_u64(113);w.w_float(12.f);w.w_float(12.f);w.close_chunk();
         w.open_chunk(SPAWN_CHUNK_DATA);w.open_chunk(0);w.w_stringZ("all");w.w(scope.world.spawn.data(),16);
@@ -42,6 +45,7 @@ int main(){
         const auto end=w.tell();
         w.w_u64(0xede);w.close_chunk();
         auto tag=dropin_lineage::encode(campaign);w.w_chunk(dropin_lineage::tag,tag.data(),tag.size());
+        if(!pass.registry_end(&sink,rows))return {};
         const auto facts=host_save_baseline::inspect(w.pointer(),w.size());
         if(!facts||facts->spawn!=scope.world.spawn||facts->lineage!=campaign)return {};
         auto f=pass.freeze(w.pointer(),w.size(),facts->objects,facts->game_time);

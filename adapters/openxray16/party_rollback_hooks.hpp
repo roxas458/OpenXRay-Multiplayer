@@ -75,6 +75,7 @@ std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;
 void host_save_started() noexcept;
+void host_save_failed() noexcept;
 bool enter_rejoin_writer(const char* local_slot) noexcept;
 // In-flight typed stock effects and the exact native managed life preflight
 // must allow a stock write/route BEFORE the native owner can be retired.
@@ -83,7 +84,7 @@ bool native_write_blocked() noexcept;
 // Actual public stock custody proof for a shared writer or departure.
 bool native_custody_clear() noexcept;
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;
-void local_lineage_loaded(const void* p,std::size_t n) noexcept;
+void local_lineage_loaded(const void* p,std::size_t n,bool exact_registry) noexcept;
 void local_lineage_new_game() noexcept;
 std::optional<dropin_local::Manifest> host_local_package() noexcept;
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept;

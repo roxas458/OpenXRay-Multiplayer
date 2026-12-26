@@ -10,11 +10,15 @@ class Owner final {
 public:
     bool available()const noexcept{return captured_;}
     bool capture(){
-        if(captured_||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$level$"))return false;
+        if(captured_||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||FS.m_Flags.test(CLocatorAPI::flBuildCopy)||!FS.path_exist("$level$"))return false;
         string_path path{};
         if(!FS.exist(path,"$level$","level.env_mod")){captured_=true;return true;}
+        const auto* entry=FS.GetFileDesc(path);
+        if(!entry||entry->size_real>level_env_modifiers::max_bytes||entry->size_compressed>level_env_modifiers::max_bytes)return false;
+        const auto expected=entry->size_real;
         auto* file=FS.r_open(path);if(!file)return false;
         struct Close{IReader*& r;~Close(){FS.r_close(r);}} close{file};
+        if(file->length()!=expected)return false;
         const auto layout=level_env_modifiers::scan(file->begin(),file->length());if(!layout)return false;
         xr_vector<CEnvModifier> exact;exact.reserve(layout->rows.size());
         for(const auto& row:layout->rows){

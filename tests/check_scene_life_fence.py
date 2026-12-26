@@ -20,11 +20,11 @@ for domain in ('rows->rows','combat->rows','actions->rows','corpses->rows'):
 assert 'native_combat::Domain::npc' in capture and 'if(row.id)' in capture
 ordered(capture,'observe_lifecycle(','npc_life_.observe','retire(pool_,','retire(deaths_,','retire(corpses_,')
 update=view[view.index('void update(const Endpoint& peer'):view.index('std::uint64_t main_pass_submissions')]
-ordered(update,'peer.npc_scene_view(verified)','peer.corpse_scene_view(verified)','native_combat::timed_deaths(combat)','observe_lifecycle(','update_host(','update_companions(','update_corpses(','update_deaths(','npc_life_.permits(r.id,LifePhase::living)','std::make_unique<Mesh>')
+ordered(update,'peer.npc_scene_view(verified)','peer.corpse_scene_view(verified)','native_combat::timed_deaths(combat)','observe_lifecycle(','update_host(','update_companions(','update_corpses(','update_deaths(','current_life(r.id,LifePhase::living)','std::make_unique<Mesh>')
 for name,phase in (('update_corpses','corpse'),('update_deaths','dying')):
     part=view[view.index('void '+name+'('):]
-    ordered(part,'npc_life_.permits(row.id,LifePhase::'+phase+')','std::make_unique')
-assert 'npc_life_.permits(id,LifePhase::living)' in view
+    ordered(part,'current_life(row.id,LifePhase::'+phase+')','std::make_unique')
+assert 'current_life(id,LifePhase::living)' in view
 clear=view[view.index('void clear_presentation()'):view.index('bool native_safe()')]
 assert 'npc_life_' not in clear
 scope=view[view.index('void clear(){',view.index('class Scene final')):view.index('bool apply_camera(')]

@@ -39,7 +39,10 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
     const auto* section=e.s_name.c_str();if(!section)return {};
     const auto kind=std::strcmp(section,"medkit")==0?personal::Kind::medkit:
         std::strcmp(section,"bandage")==0?personal::Kind::bandage:
-        std::strcmp(section,"antirad")==0?personal::Kind::antirad:personal::Kind{};
+        std::strcmp(section,"antirad")==0?personal::Kind::antirad:
+        std::strcmp(section,"bread")==0?personal::Kind::bread:
+        std::strcmp(section,"kolbasa")==0?personal::Kind::sausage:
+        std::strcmp(section,"conserva")==0?personal::Kind::tin:personal::Kind{};
     const auto* recipe=resident_inventory::recipe(kind);
     if(!wd::supported(kind)||!recipe||e.m_tClassID!=recipe->cls)return {};
     if(!owned_supply(r,e,ticket,birth)||!bag.alive()||!r.managed||!r.managed->ruck||

@@ -62,6 +62,7 @@ managed_supply::world_drop::Outcome begin_managed_world_pickup(const guest_story
 bool managed_world_bandage_available(const guest_story::Scope&) noexcept;
 // Native provider only. Future independent typed transport must negotiate it.
 bool managed_world_antirad_available(const guest_story::Scope&) noexcept;
+bool managed_world_food_available(const guest_story::Scope&,personal::Kind) noexcept;
 bool managed_world_box_available(const guest_story::Scope&) noexcept;
 managed_supply::world_drop::Outcome begin_managed_box_pickup(const guest_story::Scope&,personal::Kind) noexcept;
 using NpcHandoffReceipt=managed_supply::npc_handoff::Receipt;

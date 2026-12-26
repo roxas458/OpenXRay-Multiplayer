@@ -66,6 +66,24 @@ int main() {
     // Only a new native map/link owner resets the lifetime book.
     life={};CHECK(life.observe(old.id,LifePhase::living));
 
+    // OV12 complete/incomplete and expiry: exact canonical life is needed
+    // after negotiation, but legacy peers still have the shared local fence.
+    CHECK(life.visible(old.id,LifePhase::living,false,{}));
+    CHECK(!life.visible(old.id,LifePhase::living,true,{})); // absent or incomplete
+    CHECK(!life.visible(old.id,LifePhase::living,true,AgentLife::dead));
+    CHECK(life.visible(old.id,LifePhase::living,true,AgentLife::alive));
+    CHECK(life.observe(old.id,LifePhase::dying));
+    CHECK(!life.visible(old.id,LifePhase::living,true,AgentLife::alive)); // older roster
+    CHECK(!life.visible(old.id,LifePhase::dying,true,AgentLife::alive));
+    CHECK(life.visible(old.id,LifePhase::dying,true,AgentLife::dead));
+    CHECK(life.observe(old.id,LifePhase::corpse));
+    CHECK(!life.visible(old.id,LifePhase::corpse,true,{}));
+    CHECK(life.visible(old.id,LifePhase::corpse,true,AgentLife::dead));
+    CHECK(life.observe(recycled,LifePhase::living));
+    CHECK(!life.visible(old.id,LifePhase::corpse,true,AgentLife::dead)); // newer birth
+    CHECK(!life.visible(recycled,LifePhase::living,true,{})); // exact ID not yet current
+    CHECK(life.visible(recycled,LifePhase::living,true,AgentLife::alive));
+
     // Animation is relative to actual host facing, not a local input guess.
     const auto step=[&](float x,float z,float yaw,Direction direction){
         Track walk;npc_scene::Pose first{{0,0,0},yaw,0},second{{x,0,z},yaw,0};

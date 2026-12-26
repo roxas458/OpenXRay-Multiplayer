@@ -32,6 +32,14 @@ public:
         const auto& slot=slots_[campaign_agent_slot(id)];
         return slot.id==id&&slot.phase==phase;
     }
+    bool visible(std::uint64_t id,LifePhase phase,bool roster_required,std::optional<AgentLife> canonical)const noexcept{
+        if(!permits(id,phase)||phase==LifePhase::retired)return false;
+        if(!roster_required)return true;
+        // Exact full host census must corroborate each presentation. A
+        // missing/expired/incomplete roster is not proof of death or birth.
+        if(phase==LifePhase::living)return canonical==AgentLife::alive;
+        return canonical==AgentLife::dead;
+    }
 };
 // Avoid projecting a first-person observer's own camera inside the host
 // body. A separate guest standing nearby still sees the teammate.

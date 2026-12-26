@@ -259,6 +259,7 @@ class Scene final {
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
     npc_scene::LifeFence npc_life_;
+    bool roster_required_=false;native_agent_roster::View roster_;
     npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -327,8 +328,21 @@ class Scene final {
         return true;
     }
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
+    bool current_life(std::uint64_t id,LifePhase phase)const noexcept{
+        return npc_life_.visible(id,phase,roster_required_,native_agent_roster::life(roster_,id));
+    }
     void observe_lifecycle(const npc_scene::View& rows,const native_combat::View& combat,
-                           const visual_overlay::Frame* actions,const std::shared_ptr<const corpse_pose::Received>& corpses){
+                           const visual_overlay::Frame* actions,const std::shared_ptr<const corpse_pose::Received>& corpses,
+                           bool supported,const native_agent_roster::View& canonical){
+        // Once this exact native link/offer has received OV12, do not fall
+        // back to sparse visuals on temporary source/role withdrawal. An
+        // incomplete receipt hides NPCs but cannot erase their life history.
+        roster_required_=roster_required_||supported;
+        roster_=roster_required_?canonical:native_agent_roster::View{};
+        if(roster_&&roster_->complete)for(const auto& row:roster_->rows){
+            npc_life_.observe(row.first,row.second==AgentLife::retired?LifePhase::retired:
+                row.second==AgentLife::dead?LifePhase::dying:LifePhase::living);
+        }
         // Consume only the endpoint's exact fresh, complete scene views. Do
         // this for every row, even outside render distance or missing assets.
         // Old living poses, a delayed death clip and a settled body from one
@@ -341,7 +355,7 @@ class Scene final {
         if(corpses)for(const auto& row:corpses->rows)npc_life_.observe(row.id,LifePhase::corpse);
         // Unregister all superseded instances BEFORE any model allocation.
         const auto retire=[&](auto& pool,LifePhase phase){
-            for(auto it=pool.begin();it!=pool.end();)if(!npc_life_.permits(it->first,phase))it=pool.erase(it);else ++it;
+            for(auto it=pool.begin();it!=pool.end();)if(!current_life(it->first,phase))it=pool.erase(it);else ++it;
         };
         retire(pool_,LifePhase::living);retire(deaths_,LifePhase::dying);retire(corpses_,LifePhase::corpse);
     }
@@ -414,7 +428,7 @@ class Scene final {
         std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         for(const auto& row:image->rows){
-            if(!npc_life_.permits(row.id,LifePhase::corpse))continue;
+            if(!current_life(row.id,LifePhase::corpse))continue;
             Fmatrix root;if(!corpse_pose::native_rig::root_matrix(row,root)||
                 !bounds.contains(root.c)||Device.vCameraPosition.distance_to_sqr(root.c)>22500.f)continue;
             seen.insert(row.id);auto& entry=corpses_[row.id];
@@ -433,7 +447,7 @@ class Scene final {
         std::set<std::uint64_t> seen;
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         if(actions)for(const auto& row:actions->rows){
-            if(row.kind!=visual_overlay::Kind::death||!npc_life_.permits(row.id,LifePhase::dying))continue;
+            if(row.kind!=visual_overlay::Kind::death||!current_life(row.id,LifePhase::dying))continue;
             npc_scene::Pose pose{{row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f},row.yaw*npc_scene::radians_per_cdeg,0};
             const auto pos=position(pose);
             if(!bounds.contains(pos)||Device.vCameraPosition.distance_to_sqr(pos)>22500.f)continue;
@@ -480,7 +494,7 @@ class Scene final {
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
-        clear_presentation();npc_life_={};models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
+        clear_presentation();npc_life_={};roster_required_=false;roster_.reset();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
         last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;shot_seen_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
     // Main-thread frame stage only. Derive camera basis/matrices locally; no
@@ -567,10 +581,10 @@ public:
             return owned.add({kind,id,model,static_cast<const ISpatial*>(mesh)});
         };
         if(!add(sr::Kind::host,0,host_.model,host_.mesh.get()))return {};
-        for(const auto& [id,e]:pool_)if(!npc_life_.permits(id,LifePhase::living)||!add(sr::Kind::living,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:pool_)if(!current_life(id,LifePhase::living)||!add(sr::Kind::living,id,e.model,e.mesh.get()))return {};
         for(const auto& [id,e]:companions_)if(!add(sr::Kind::companion,id,e.model,e.mesh.get()))return {};
-        for(const auto& [id,e]:deaths_)if(!npc_life_.permits(id,LifePhase::dying)||!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
-        for(const auto& [id,e]:corpses_)if(!npc_life_.permits(id,LifePhase::corpse)||!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
+        for(const auto& [id,e]:deaths_)if(!current_life(id,LifePhase::dying)||!add(sr::Kind::dying,id,e.model,e.mesh.get()))return {};
+        for(const auto& [id,e]:corpses_)if(!current_life(id,LifePhase::corpse)||!add(sr::Kind::corpse,id,e.pose?e.pose->model:0,e.mesh.get()))return {};
         if(!ground_.registered([&](std::uint32_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::ground,id,model,mesh);}))return {};
         return owned.pointers();
     }
@@ -590,7 +604,9 @@ public:
         // owns death presentation instead of the independent legacy cache.
         const auto actual_deaths=native_combat::timed_deaths(combat);
         const auto* death_rows=actual_deaths?&*actual_deaths:actions.get();
-        observe_lifecycle(rows,combat,death_rows,corpses);
+        const bool roster_supported=peer.native_agent_roster_supported(verified);
+        const auto canonical=peer.native_agent_roster_view(verified);
+        observe_lifecycle(rows,combat,death_rows,corpses,roster_supported,canonical);
         if(!camera_valid_){clear_presentation();return;}
         native_combat::ShotRows shots;
         // Readback is independent of visuals. A new serial gets one chance
@@ -613,7 +629,7 @@ public:
         if(!rows){pool_.clear();return;}
         using Near=std::pair<float,const npc_scene::Row*>;
         std::vector<Near> nearby;const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
-        for(const auto& r:rows->rows){if(!npc_life_.permits(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
+        for(const auto& r:rows->rows){if(!current_life(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
             const float dist=Device.vCameraPosition.distance_to_sqr(p);
             if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
         std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});

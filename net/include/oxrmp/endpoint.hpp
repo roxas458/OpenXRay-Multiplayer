@@ -15,6 +15,7 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_ground_scene.hpp"
 #include "oxrmp/native_atmosphere.hpp"
@@ -52,6 +53,10 @@ public:
     // Optional OV3 exact own native guest subscription; observation only.
     bool request_native_npc_identity(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
+    // Optional OV12 complete living/dead/retired host membership, never native AI authority.
+    bool request_native_agent_roster(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
+    bool native_agent_roster_supported(const bootstrap::Offer&)const;
+    native_agent_roster::View native_agent_roster_view(const bootstrap::Offer&)const;
     // OV5 optional exact own subscription. Host actual observation only.
     bool request_native_visual_scene(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     std::vector<std::array<std::int32_t,3>> native_ground_interests()const;

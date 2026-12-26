@@ -37,6 +37,7 @@ CHECKS = (
     ("check_managed_protected_flight_settlement.py", ""),
     ("check_managed_flight_owner.py", ""),
     ("check_managed_antirad_custody.py", "flag"),
+    ("check_managed_food_custody.py", "flag"),
     ("check_ground_projection_admission.py", ""),
     ("check_managed_guest_attribution.py", "positional"),
     ("check_managed_discharge_transaction.py", ""),
@@ -105,6 +106,8 @@ CHECKS = (
     ("check_remote_animation_handover.py", "positional"),
     ("check_scene_motion_burst.py", ""),
     ("check_scene_life_fence.py", ""),
+    ("check_native_agent_roster_source.py", ""),
+    ("check_scene_authoritative_roster.py", ""),
     ("check_native_combat_continuity.py", ""),
     ("check_local_relay_source.py", ""),
     ("check_manual_shared_rejoin.py", "flag"),
@@ -112,6 +115,7 @@ CHECKS = (
     ("check_first_managed_enrollment.py", ""),
     ("check_passive_pm_checkpoint.py", ""),
     ("check_cold_shared_rejoin.py", ""),
+    ("check_canonical_registry_checkpoint.py", "positional"),
     ("journal_clear_fence.py", ""),
 )
 

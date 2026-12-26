@@ -11,13 +11,17 @@
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
 enum class Status{denied,pending,applied,recovery};
-struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};};
+struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventory_known{};std::uint8_t bandages{};bool bandages_known{};std::uint8_t antirads{};bool antirads_known{};std::array<std::uint8_t,3> foods{};bool foods_known{};};
 inline unsigned count_kind(const personal::State& s,personal::Kind k)noexcept{unsigned n=0;for(const auto& item:s.items)if(item.kind==k)n+=item.count;return n;}
 inline Outcome actual_receipt(Status status,const personal::State& s)noexcept{
     const auto kits=count_kind(s,personal::Kind::medkit),bandages=count_kind(s,personal::Kind::bandage);
     const auto antirads=count_kind(s,personal::Kind::antirad);
-    if(kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||kits+bandages+antirads>personal::capacity)return {Status::recovery};
-    return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true,static_cast<std::uint8_t>(antirads),true};
+    const auto bread=count_kind(s,personal::Kind::bread),sausage=count_kind(s,personal::Kind::sausage),tin=count_kind(s,personal::Kind::tin);
+    if(kits>personal::capacity||bandages>personal::capacity||antirads>personal::capacity||
+       bread>personal::capacity||sausage>personal::capacity||tin>personal::capacity||
+       kits+bandages+antirads+bread+sausage+tin>personal::capacity)return {Status::recovery};
+    return {status,static_cast<std::uint8_t>(kits),true,static_cast<std::uint8_t>(bandages),true,static_cast<std::uint8_t>(antirads),true,
+        {static_cast<std::uint8_t>(bread),static_cast<std::uint8_t>(sausage),static_cast<std::uint8_t>(tin)},true};
 }
 using Clock=std::chrono::steady_clock;
 struct Key{
@@ -25,11 +29,13 @@ struct Key{
     lifetime::Mark birth,bag;std::array<std::int32_t,3> origin{};
     personal::Kind kind=personal::Kind::medkit;
 };
-// Ground only: three fixed actual stock recipes (CMedkit/CAntirad and
-// CSE_ALifeItem). Original NPC handoff and box extraction deliberately retain
-// their smaller reviewed set; neither inherits the new ground recipe.
+// Ground only: six fixed actual pristine stock supply recipes
+// (CMedkit/CAntirad/CFoodItem and CSE_ALifeItem). Original NPC handoff and
+// box extraction deliberately retain their smaller reviewed set; neither
+// inherits the new ground recipes or arbitrary contents.
 inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
-inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad;}
+inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;}
+inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
 inline bool valid(const Key& k){return supported(k.kind)&&k.registry&&k.entity&&k.id&&k.id!=UINT16_MAX&&k.birth.alive()&&k.bag.alive()&&!k.birth.same(k.bag);}
 inline bool cookie(const Key& a,const Key& b){return a.registry==b.registry&&a.entity==b.entity&&a.id==b.id;}
 inline bool same(const Key& a,const Key& b){return valid(a)&&valid(b)&&cookie(a,b)&&
@@ -110,7 +116,7 @@ struct Key {
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
     a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
-// Only a single pristine medkit, bandage or antirad, selected by an explicit typed
+// Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
     if(!world_drop::supported(kind)||!pending_inventory::managed_state(before))return {};

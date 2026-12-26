@@ -1,4 +1,5 @@
 #include "save_world_witness.hpp"
+#include "saved_registry_fixture.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace sw=save_world_witness;
@@ -24,8 +25,12 @@ int main(){
     const sw::Scope scope{{{1,2},{3,4}},7,19,0,{1,22}};
     const party_profile::Guid campaign{8,9};
     bootstrap::BaselineId base{7,19,123,128,5};
-    int owner=0,other=0;auto sample=[&](const Example& x,sw::Scope c){
+    int owner=0,other=0;
+    SavedRegistryFixtureRow actor{0,UINT16_MAX,3,"actor",{12}},kit{12,0,3,"medkit",{}};
+    SavedRegistryFixture rows{{0,&actor},{12,&kit}};
+    auto sample=[&](const Example& x,sw::Scope c){
         sw::Writer w(&owner,c);sw::journal_range(&owner,x.j,x.j+13,1,0);
+        if(!w.registry_begin(&owner,rows)||!w.registry_end(&owner,rows))return sw::Frozen{};
         return w.freeze(x.bytes.data(),x.bytes.size(),2,99);
     };
     auto x=make();auto p=sample(x,scope);CHECK(p&&p->objects.size()==2&&p->objects[1].parent==0&&p->party.members.size()==2);
@@ -47,7 +52,29 @@ int main(){
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,4,10,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
     {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
     {sw::Writer w(&owner,scope);{sw::Writer nest(&other,scope);sw::journal_range(&other,x.j,x.j+13,1,0);CHECK(!nest.freeze(x.bytes.data(),x.bytes.size(),2,99));}CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
-    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(w.freeze(x.bytes.data(),x.bytes.size(),2,99));CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
+    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(w.registry_begin(&owner,rows)&&w.registry_end(&owner,rows));CHECK(w.freeze(x.bytes.data(),x.bytes.size(),2,99));CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));}
+    CHECK(sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));
+    // Original stock roots and descendants, including offline rows;
+    // a registered persistent orphan cannot be passed off as complete.
+    auto plan=sw::persistent_registry(rows);CHECK(plan&&plan->expected.size()==2);
+    actor.children.clear();CHECK(!sw::persistent_registry(rows));actor.children={12};
+    actor.children={12,12};CHECK(!sw::persistent_registry(rows));actor.children={12};
+    actor.children.push_back(60000);CHECK(sw::persistent_registry(rows)->expected.size()==2);actor.children.pop_back(); // native skips unregistered transient IDs
+    kit.ID_Parent=66;CHECK(!sw::persistent_registry(rows));CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.ID_Parent=0;
+    actor.ID_Parent=12;kit.children={0};CHECK(!sw::persistent_registry(rows));actor.ID_Parent=UINT16_MAX;kit.children.clear();
+    SavedRegistryFixtureRow offline{33,UINT16_MAX,71,"ordinary_boar",{}};
+    rows.emplace(33,&offline);CHECK(sw::persistent_registry(rows)->expected.size()==3);
+    CHECK(!sample(x,scope)&&!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0)); // omitted actual persistent ALife row
+    offline.redundant_root=true;CHECK(sw::persistent_registry(rows)->expected.size()==2&&sample(x,scope));
+    offline.redundant_root=false;offline.saveable=false;CHECK(sample(x,scope)); // actual stock exclusions
+    rows.erase(33);
+    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);
+     CHECK(w.registry_begin(&owner,rows));auto replacement=kit;rows[12]=&replacement;
+     CHECK(!w.registry_end(&owner,rows)&&!w.freeze(x.bytes.data(),x.bytes.size(),2,99));rows[12]=&kit;} // recycled native CSE identity
+    {sw::Writer w(&owner,scope);sw::journal_range(&owner,x.j,x.j+13,1,0);CHECK(!w.freeze(x.bytes.data(),x.bytes.size(),2,99));} // no fake serialized-only proof
+    // Loaded exact registry comparison includes parent, original spawn and section.
+    kit.m_tSpawnID++;CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.m_tSpawnID--;
+    kit.s_name="other_medkit";CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.s_name="medkit";
     // No retained pointer to writer storage or mutable live journal.
     const auto frozen=sample(x,scope);x.bytes.clear();CHECK(frozen&&frozen->objects.size()==2&&frozen->journal.digest==p->journal.digest);
     std::cout<<"immutable same-writer stock object roster and journal; no gameplay authority\n";

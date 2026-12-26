@@ -79,6 +79,10 @@ struct Manual {
 } manual;
 // Native ALife lineage follows a verified stock load/new-game, not a TCP/ENet session.
 dropin_lineage::State loaded_lineage{};
+// Actual marked native input failed exact loaded-registry readback. This
+// is a stock-world fault, not a transport flag; only a new stock reader or
+// actual new game may clear it.
+bool loaded_registry_bad=false;
 pending_inventory::LoadedWitness private_loaded; // survives transport reset during the actual stock load
 // Unlike Runtime (which dies with the old transport), this receipt carries
 // only scalar native scene/session identities, selected slot, verified loaded
@@ -301,7 +305,7 @@ bool native_write_blocked() noexcept {
     if(typed_stock_quest::native::transaction_active())return true;
 #endif
     if(!native::is_host()||!native::shared_campaign())return false;
-    if(impl::r.managed_frozen)return true;
+    if(impl::r.managed_frozen||impl::loaded_registry_bad)return true;
     // gate_exit calls this BEFORE private capture, transport freeze and
     // begin_travel; stock save calls it BEFORE Gate::before erases the body.
     // A committed private route already completed this check while its old
@@ -326,6 +330,12 @@ void host_save_started() noexcept {
         fence_local();r.baseline.clear();
     }
 }
+void host_save_failed() noexcept {
+    using namespace impl;
+    if(!native::is_host()||!native::shared_campaign())return;
+    personal_checkpoint_native::finish(false);
+    r.incoming.reset();r.baseline.clear();fence_local();
+}
 void local_lineage_new_game() noexcept {
     managed_guest_attribution::new_native_game(); // actual stock new-game entry, never a transport reset
     ground_native::reset_stock_world();
@@ -335,19 +345,22 @@ void local_lineage_new_game() noexcept {
     else{impl::observer_recovery.clear();impl::observer_actor_until=0;}
     impl::r.rejoin.reset();impl::r.manual_rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
     manual_cross_load_cancel();impl::cold_load.reset();
-    impl::private_loaded.clear();impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
+    impl::private_loaded.clear();impl::loaded_registry_bad=false;impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
 }
-void local_lineage_loaded(const void* bytes,std::size_t n) noexcept {
+void local_lineage_loaded(const void* bytes,std::size_t n,bool exact_registry) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
     // NOT evidence that a guest has loaded/applied the correct world or gear.
     impl::loaded_lineage=dropin_local::opt_in()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
+    const auto* role=menu_session::launch_value("OXRMP_MODE");
+    impl::loaded_registry_bad=role&&!std::strcmp(role,"host")&&impl::loaded_lineage.kind==dropin_lineage::Kind::marked&&!exact_registry;
+    if(impl::loaded_registry_bad)Msg("! OXRMP: actual native ALife registry does not match marked save; shared rejoin and new shared writes fenced");
     managed_guest_attribution::stage_loaded(bytes,n); // parse the very same decompressed native reader, inert until loaded graph
 }
 bool managed_attribution_load_completed() noexcept {
     using namespace impl;
     try{
         std::optional<managed_guest_attribution::Context> actual;
-        if(loaded_lineage.kind==dropin_lineage::Kind::marked){
+        if(!loaded_registry_bad&&loaded_lineage.kind==dropin_lineage::Kind::marked){
             const auto world=campaign_world::capture();const auto marked=dropin_local::marker(dropin_local::configured());
             if(world.valid()&&marked&&*marked==loaded_lineage.id)actual=managed_guest_attribution::Context{world,loaded_lineage.id};
         }
@@ -369,7 +382,7 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
     using namespace impl;
     try{
         const auto dir=dropin_local::configured();
-        if(dir.empty()||!native::shared_campaign()||!native::is_host()||!dropin_local::io::separate_candidate(dir,directory()))return {};
+        if(loaded_registry_bad||dir.empty()||!native::shared_campaign()||!native::is_host()||!dropin_local::io::separate_candidate(dir,directory()))return {};
         const bool first=may_enroll&&bind()&&host_context().valid();
         auto campaign=first?dropin_local::initialize(dir):dropin_local::marker(dir);
         if(!campaign)return {};
@@ -415,7 +428,7 @@ std::optional<save_world_witness::Proof> host_world_proof() noexcept{
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept{
     using namespace impl;
     try{
-        const auto live=host_writer_scope();if(!live.valid()||live.members.size()!=1)return {};
+        const auto live=host_writer_scope();if(loaded_registry_bad||!live.valid()||live.members.size()!=1)return {};
         return private_loaded.current(loaded_lineage,live.world,live.level,live.actor);
     }catch(...){return {};}
 }
@@ -563,7 +576,7 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
                 r.recorded_lineage=baseline->lineage;
                 r.proof=world_ledger.seal(baseline->world_sample,host_writer_scope(),r.recorded_lineage,
                     {context.epoch,context.level,r.incoming->receipt,r.incoming->bytes.size(),baseline_sequence},baseline->objects);
-                if(dropin_local::opt_in())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
+                if(r.proof&&dropin_local::opt_in())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
                     r.incoming->receipt,r.incoming->bytes.size(),baseline->objects);
             }
         }
@@ -583,6 +596,11 @@ bool publish_local()noexcept{
             if(!m)return false;
             const bool exact_native_witness=r.proof&&r.proof->data&&r.proof->base==b&&
                 r.proof->campaign==r.recorded_lineage&&r.proof->data->party==host_writer_scope();
+            if(!exact_native_witness){
+                notify("Canonical ALife world checkpoint was not verified. New join snapshot withheld.",
+                    u8"Полный мир A-Life не подтверждён. Новый снимок входа не опубликован.");
+                return false;
+            }
             // Single atomic group publication precedes the stock-world export.
             // If any participant/ground item is uncertain, the host save is not
             // advertised as a coherent drop-in baseline.
@@ -1002,7 +1020,7 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     try{
         const auto* sim=ai().get_alife();const auto* graph=ai().get_game_graph();
         const auto* actor=sim?sim->graph().actor():nullptr;
-        if(!actor||!graph||!graph->valid_vertex_id(actor->m_tGraphID))private_loaded.clear();
+        if(loaded_registry_bad||!actor||!graph||!graph->valid_vertex_id(actor->m_tGraphID))private_loaded.clear();
         else{
             const auto& levels=graph->header().levels();const auto at=levels.find(graph->vertex(actor->m_tGraphID)->level_id());
             const char* name=at==levels.end()?nullptr:at->second.name().c_str();
@@ -1068,7 +1086,7 @@ void event_ended(std::uint64_t ticket) noexcept{
 void reset() noexcept{using namespace impl;personal_checkpoint_native::finish(false);owner_epoch=0;fence_local();if(observer_recovery.fenced())private_loaded.clear();observer_recovery.clear();observer_actor_until=0;try{if(uncertain_departure())lock();r=Runtime{};}catch(...){r.ticket=0;r.authorized=false;}}
 bool recovery_required() noexcept {
     using namespace impl;
-    return menu_session::wants_campaign() && (r.managed_frozen || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
+    return menu_session::wants_campaign() && (loaded_registry_bad || r.managed_frozen || (native::is_host()&&native::shared_campaign()&&managed_guest_attribution::ledger().faulted()) || bool(manual.held) || observer_recovery.fenced() || (!session()&&uncertain_departure()));
 }
 bool blocks_travel() noexcept {
     using namespace impl;

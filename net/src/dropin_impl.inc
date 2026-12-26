@@ -31,6 +31,10 @@ struct NativeGuestStage {
         std::uint32_t sequence{};
         Clock::time_point attempt_at{},verified_at{},sent_at{};
     } game;
+    struct RosterStage {
+        std::optional<native_agent_roster::Scope> request;
+        native_agent_roster::Rows last;bool complete{};std::uint32_t sequence{};Clock::time_point sent{};
+    } roster;
     struct NameStage {
         bool requested=false;std::uint32_t sequence{};std::uint16_t offset{};
         Clock::time_point started{},sent{};
@@ -304,7 +308,7 @@ bool service_probe(const ENetEvent& e){
     if(valid_control(wire::Control::revoke)){
         if(probe_guest)probe_guest->fence();
         reset_observer_guest();corpse_mirror={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
-        entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
+        native_agent_roster_supported_token.reset();entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer.reset();last_probe_frame={};query_pending=live_confirmed=false;return true;
     }
     if(auto q=wire::queried(d,n,wire::Query::response)){
         if(!remote_offer||!(remote_offer->token==q->first))return true; // prior revoked offer
@@ -317,7 +321,7 @@ bool service_probe(const ENetEvent& e){
         if(!probe_guest)probe_guest.emplace(o->token.session,o->token.peer);
         if(!probe_guest->begin(*o,profile))return false;
         reset_observer_guest();corpse_mirror={};visual_mirror={};visual_received={};companion_scene_mirror={};companion_scene_received={};
-        entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
+        native_agent_roster_supported_token.reset();entity_requested=false;entity_mirror={};npc_mirror={};camera_mirror={};camera_received={};host_preview_mirror={};host_preview_received={};observer_journal_mirror={};observer_journal_received={};remote_offer=*o;last_probe_frame=now;query_pending=live_confirmed=false;return true;
     }
     if(auto row=std::get_if<Piece>(&*f)){
         if(!probe_guest||!remote_offer||!probe_guest->receive(*row))return false;
@@ -357,6 +361,12 @@ void flush_probes(Clock::time_point now){
         // moving preview consumes the last bulk slot. The journal cursor is
         // still paced and bounded; older observer ordering stays unchanged.
         const bool managed=m.control&&m.control->native_guest.role.source&&!m.control->native_guest.role.retired;
+        // Complete membership is a small atomic reliable image, sent only
+        // for its own negotiated reader. Reserve enough bulk capacity for
+        // that packet instead of letting smaller poses consume each opening.
+        bool reserve_roster=false;
+        if(writable()&&!flush_native_agent_roster(peer,m,now,reserve_roster)){drop_probe(peer);continue;}
+        if(reserve_roster)continue;
         if(managed&&writable()&&!flush_observer_journal(peer,m,now)){drop_probe(peer);continue;}
         // Each stream uses its original scope/expiry/cadence and immutable
         // page cursor. Under WAN pressure fixed presentation order would

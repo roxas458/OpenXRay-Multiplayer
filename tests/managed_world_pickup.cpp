@@ -35,7 +35,13 @@ int main(){
     auto stale_bandage=*second;stale_bandage.kind=personal::Kind::bandage;
     j.removing(&registry,73);CHECK(j.server_returned(*second,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*second,true,now)&&!j.claim(stale_bandage,bag.mark(),now)&&j.claim(*second,bag.mark(),now)&&j.credited(*second,now));
-    auto unsupported=source;unsupported.kind=personal::Kind::bread;CHECK(!j.begin(unsupported,placement.mark(),now));
+    for(const auto kind:{personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+        auto food=source;food.kind=kind;second=j.begin(food,placement.mark(),now);CHECK(second);
+        auto wrong=*second;wrong.kind=personal::Kind::antirad;
+        j.removing(&registry,73);CHECK(j.server_returned(*second,true,now));j.destroying(&scene,73,&object);
+        CHECK(j.complete_removal(*second,true,now)&&!j.claim(wrong,bag.mark(),now)&&j.claim(*second,bag.mark(),now)&&j.credited(*second,now));
+    }
+    auto unsupported=source;unsupported.kind=personal::Kind::pm;CHECK(!j.begin(unsupported,placement.mark(),now));
     j.reset_world();second=j.begin(source,placement.mark(),now);CHECK(second);j.registry_gone(&registry);
     CHECK(j.state(*second,now)==p::Status::recovery);j.reset_world();placement.retire();CHECK(!j.begin(source,placement.mark(),now));
     // A real box extraction has a distinct source and an indispensable
@@ -44,6 +50,7 @@ int main(){
     auto box=source;box.box=p::Box{&box_object,&box_entity,91,5};
     CHECK(!j.begin(box,new_placement.mark(),now)&&!j.begin_box(source,now));
     auto antirad_box=box;antirad_box.kind=personal::Kind::antirad;CHECK(!j.begin_box(antirad_box,now));
+    auto food_box=box;food_box.kind=personal::Kind::bread;CHECK(!j.begin_box(food_box,now));
     auto box_key=j.begin_box(box,now);CHECK(box_key&&j.box_locked(&scene,91,&box_object)&&!j.box_locked(&scene,91,&other));
     auto wrong_box=*box_key;wrong_box.box->graph=7;CHECK(!p::same(*box_key,wrong_box)&&!j.box_detach(wrong_box,true,now));
     j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
@@ -65,7 +72,14 @@ int main(){
     const auto medicine=p::project(starter,personal::Kind::antirad);CHECK(medicine&&medicine->money==starter.money&&medicine->health==starter.health&&medicine->hand==starter.hand);
     const auto medicine_receipt=managed_supply::world_drop::actual_receipt(p::Status::applied,*medicine);
     CHECK(medicine_receipt.antirads_known&&medicine_receipt.antirads==managed_supply::world_drop::count_kind(starter,personal::Kind::antirad)+1);
-    CHECK(!p::project(starter,personal::Kind::bread));
+    // Distinct exact ordinary food rows. Actual pickup preserves logical
+    // stack and every unrelated asset and produces a closed count readback.
+    const auto bread=p::project(starter,personal::Kind::bread);CHECK(bread&&bread->items.back().id==5&&bread->items.back().count==2);
+    const auto sausage=p::project(*bread,personal::Kind::sausage);CHECK(sausage);
+    const auto food=p::project(*sausage,personal::Kind::tin);CHECK(food&&food->money==starter.money&&food->health==starter.health&&food->hand==starter.hand);
+    const auto foods=managed_supply::world_drop::actual_receipt(p::Status::applied,*food);
+    CHECK(foods.foods_known&&foods.foods[0]==2&&foods.foods[1]==1&&foods.foods[2]==1);
+    CHECK(!p::project(starter,personal::Kind::pm));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.
     auto carried=starter;const personal::Item pm{1,personal::Kind::pm,1,627,5};carried.items.insert(carried.items.begin(),pm);

@@ -1,4 +1,5 @@
 #include "oxrmp/native_npc_identity.hpp"
+#include "oxrmp/native_agent_roster.hpp"
 #include <cstdio>
 using namespace oxrmp;
 namespace ni=native_npc_identity;
@@ -38,4 +39,34 @@ int main(){
     bad=p;bad.rows[0].name=std::string("\xff",1);CHECK(ni::wire::encode(bad).empty());
     bad=p;bad.scope.identity.birth++;CHECK(!ni::matches(own,bad.scope));
     ni::Page subscribe{ni::Op::subscribe,scope,0,0,0,{}};CHECK(ni::wire::decode(ni::wire::encode(subscribe).data(),ni::wire::header));
+    namespace nr=native_agent_roster;
+    using namespace std::chrono;
+    constexpr std::uint64_t level=12345;
+    const auto now=nr::Clock::time_point{}+seconds(10);
+    // Dense complete actual membership includes non-rendered alive, dead
+    // and retired rows, not just the near OV3 names or ON model list.
+    nr::Rows census;
+    for(std::uint64_t i=1;i<=max_campaign_agents;++i)census.emplace_back(i,i==2?AgentLife::dead:i==3?AgentLife::retired:AgentLife::alive);
+    nr::Frame complete{nr::Op::snapshot,scope,1,level,200,true,census};
+    const auto b=nr::wire::encode(complete);CHECK(b.size()==nr::wire::limit);
+    const auto frame=nr::wire::decode(b.data(),b.size());CHECK(frame&&frame->rows==census&&frame->complete);
+    for(std::size_t n=0;n<b.size();++n)CHECK(!nr::wire::decode(b.data(),n));
+    nr::Mirror roster;CHECK(roster.apply(own,level,*frame,now)&&roster.seen());
+    CHECK(nr::life(roster.fresh(now),2)==AgentLife::dead&&nr::life(roster.fresh(now),3)==AgentLife::retired);
+    CHECK(roster.fresh(now+milliseconds(1599))&&!roster.fresh(now+milliseconds(1600)));
+    nr::Frame unavailable{nr::Op::snapshot,scope,2,level,0,false,{}};
+    CHECK(roster.apply(own,level,unavailable,now+seconds(2))&&roster.fresh(now+seconds(2))&&!roster.fresh(now+seconds(2))->complete);
+    auto invalid=complete;invalid.sequence=3;invalid.rows.erase(invalid.rows.begin());
+    CHECK(!roster.apply(own,level,invalid,now+seconds(2))); // complete cannot forget a last slot
+    invalid=complete;invalid.sequence=3;invalid.rows[1].second=AgentLife::alive;
+    CHECK(!roster.apply(own,level,invalid,now+seconds(2))); // no same-incarnation resurrection
+    invalid=complete;invalid.sequence=3;invalid.rows[2].second=AgentLife::dead;
+    CHECK(!roster.apply(own,level,invalid,now+seconds(2))); // no same-incarnation retired->dead
+    auto replaced=complete;replaced.sequence=3;replaced.rows.erase(replaced.rows.begin()+2);
+    replaced.rows.emplace_back(3+max_campaign_agents,AgentLife::alive);
+    CHECK(roster.apply(own,level,replaced,now+seconds(2))&&!nr::life(roster.fresh(now+seconds(2)),3));
+    CHECK(nr::life(roster.fresh(now+seconds(2)),3+max_campaign_agents)==AgentLife::alive);
+    complete.sequence=4;CHECK(!roster.apply(own,level,complete,now+seconds(2)));
+    replaced.sequence=4;replaced.scope.identity.birth++;CHECK(!roster.apply(own,level,replaced,now+seconds(2)));
+    replaced.scope=scope;CHECK(!roster.apply(own,level+1,replaced,now+seconds(2)));
 }

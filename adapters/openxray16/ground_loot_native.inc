@@ -13,6 +13,7 @@
 #include "InventoryBox.h"
 #include "resident_medkit.hpp"
 #include "antirad.h"
+#include "FoodItem.h"
 #include "pending_observer_reach.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "CharacterPhysicsSupport.h"
@@ -244,6 +245,19 @@ bool exact_antirad(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem& 
     auto* eat=supply.cast_eatable_item();
     return eat&&eat->GetMaxUses()==1&&eat->GetRemainingUses()==1&&resident_inventory::NativeSupply::config(personal::Kind::antirad);
 }
+// A native CFoodItem can be one of several local recipe sections. Keep
+// its exact section/native class and one full use; never translate a partially
+// eaten or modified stack into a pristine personal supply.
+bool exact_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem& entity,const resident_inventory::SupplyRecipe& recipe){
+    if(!managed_supply::world_drop::food(recipe.kind)||recipe.cls!=CLSID_IITEM_FOOD||
+       typeid(obj)!=typeid(CFoodItem)||typeid(entity)!=typeid(CSE_ALifeItem)||
+       obj.GetClassId()!=recipe.cls||entity.m_tClassID!=recipe.cls||!entity.s_name.c_str()||
+       std::strcmp(entity.s_name.c_str(),recipe.section)||!obj.cNameSect().c_str()||
+       std::strcmp(obj.cNameSect().c_str(),recipe.section)||supply.GetCondition()!=1.f||entity.m_fCondition!=1.f||
+       supply.Weight()!=entity.m_fMass||supply.Cost()!=entity.m_dwCost)return false;
+    auto* eat=supply.cast_eatable_item();
+    return eat&&eat->GetMaxUses()==1&&eat->GetRemainingUses()==1&&resident_inventory::NativeSupply::config(recipe.kind);
+}
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* registry,const void* exact_cse,const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind) noexcept {
     try{
         const auto* recipe=resident_inventory::recipe(kind);if(!managed_supply::world_drop::supported(kind)||!recipe)return {};
@@ -258,6 +272,10 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t id,const void* regis
             auto* native=smart_cast<CInventoryItem*>(obj);
             const auto* entity=dynamic_cast<const CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
             if(!native||!entity||!exact_antirad(*obj,*native,*entity))return {};
+        }else if(managed_supply::world_drop::food(kind)){
+            auto* native=smart_cast<CInventoryItem*>(obj);
+            const auto* entity=dynamic_cast<const CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+            if(!native||!entity||!exact_food(*obj,*native,*entity,*recipe))return {};
         }
         std::uint64_t section{};std::array<std::int32_t,3> at{};
         if(!actual(id,section,at)||section!=section_id(recipe->section)||obj->GetClassId()!=recipe->cls||!ground_loot::within_cm(origin,at,300)||
@@ -313,6 +331,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
                e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section)||e->m_fMass!=kit->Weight()||e->m_dwCost!=kit->Cost()||
                sim.graph().level().object(obj->ID(),true)!=e)continue;
             if(kind==personal::Kind::antirad&&!exact_antirad(*obj,*kit,*e))continue;
+            if(managed_supply::world_drop::food(kind)&&!exact_food(*obj,*kit,*e,*recipe))continue;
             const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))continue;
             Fvector center;obj->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,

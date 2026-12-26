@@ -14,6 +14,31 @@ def save_world_edits(engine, checkpoints, extras):
         oxrmp::save_world_witness::Writer worldPass(static_cast<IWriter*>(&stream),
             verify && (!exclusive || rejoin) ? oxrmp::party_rollback::host_writer_scope() : arrivalScope);
         header().save(stream);''')
+    # Read the actual canonical ALife registry, complete across all maps,
+    # before the recursive original writer and again after all stock chunks.
+    # An inconsistent shared world cannot overwrite its last good save.
+    change(checkpoints,f,'        objects().save(stream);','''        if (!worldPass.registry_begin(static_cast<IWriter*>(&stream),objects().objects()))
+        {
+            Msg("! OXRMP: canonical ALife save roster is incomplete; shared save refused");
+            xr_strcpy(m_save_name, saveBackup);
+            xr_strcpy(g_last_saved_game, oxrmp_prior_last);
+            return false;
+        }
+        objects().save(stream);''')
+    change(checkpoints,f,'        source_count = stream.tell();','''        if (!worldPass.registry_end(static_cast<IWriter*>(&stream),objects().objects()))
+        {
+            Msg("! OXRMP: canonical ALife roster changed during shared serialization");
+            xr_strcpy(m_save_name, saveBackup);
+            xr_strcpy(g_last_saved_game, oxrmp_prior_last);
+            return false;
+        }
+        source_count = stream.tell();''')
+    # The actual original reader already reconstructed and registered all
+    # native IDs; check those exact object identities from the same raw file
+    # BEFORE ordinary on_register / Lua effects. Never deserialize twice.
+    change(checkpoints,f,'    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());','''    const bool exact_roster=!oxrmp::dropin_local::opt_in() || (graph().actor() &&
+        oxrmp::save_world_witness::verify_loaded_registry(source.begin(),source.length(),objects().objects(),graph().actor()->ID));
+    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length(),exact_roster);''')
     a='            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);'
     change(checkpoints,f,a,a+'''
         if(baselineFacts)

@@ -124,6 +124,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     {
         oxrmp::party_rollback::host_save_started();
         if (oxrmp_write(game_name.c_str(),update,true,false)) oxrmp::checkpoints::host_saved();
+        else oxrmp::party_rollback::host_save_failed();
     }
     else save(game_name.c_str(),update);''')
     change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')

@@ -1,6 +1,10 @@
 agent_roster::Frame agent_roster_host{};
 agent_roster::Mirror agent_roster_guest{};
 Clock::time_point agent_roster_sampled{};
+// Independent actual census observation time, including the retained terminal
+// slot rows which ordinary agent_roster omits. Never advanced by a poll.
+std::optional<native_agent_roster::Rows> native_agent_roster_actual;
+std::uint32_t native_agent_roster_world{};Clock::time_point native_agent_roster_sampled{};
 // A current complete-scan receipt is needed for campaign reconciliation.
 // If it is due but cannot yet enter the reliable channel, bulk journal/NPC
 // batches must leave enough room for it. Otherwise their higher byte budget

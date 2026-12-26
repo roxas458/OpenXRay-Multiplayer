@@ -144,6 +144,25 @@ native_npc_identity::View Endpoint::native_npc_identity_view(const bootstrap::Of
     return names::matches(actor,image->scope)?image:names::View{};
 }
 
+bool Endpoint::request_native_agent_roster(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){
+    namespace nr=native_agent_roster;
+    const auto own=native_guest_actor_view(verified,local,grant);
+    if(!own||!p_->remote||!probe_control_room(p_->remote))return false;
+    const nr::Scope scope{own->offer,own->grant,own->world,own->sequence,native_guest_actor::game_identity(*own)};
+    if(p_->native_agent_roster_request)return native_npc_identity::same_owner(*p_->native_agent_roster_request,scope);
+    if(!send_bytes(p_->remote,nr::wire::encode({nr::Op::subscribe,scope,0,p_->level(),0,false,{}})))return false;
+    p_->native_agent_roster_request=scope;return true;
+}
+bool Endpoint::native_agent_roster_supported(const bootstrap::Offer& verified)const{
+    const auto live=dropin_offer();
+    return p_->native_agent_roster_supported_token&&live&&bootstrap::same(*live,verified)&&dropin_snapshot_complete()&&
+        *p_->native_agent_roster_supported_token==verified.token;
+}
+native_agent_roster::View Endpoint::native_agent_roster_view(const bootstrap::Offer& verified)const{
+    if(!native_agent_roster_supported(verified)||!p_->native_agent_roster_guest_current(Clock::now()))return {};
+    return p_->native_agent_roster_mirror.fresh(Clock::now());
+}
+
 #include "native_guest_role_endpoint.inc"
 
 bool Endpoint::request_native_visual_scene(const bootstrap::Offer& verified,const personal::Binding& local,std::uint64_t grant){

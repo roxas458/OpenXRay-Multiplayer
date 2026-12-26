@@ -6,7 +6,7 @@
 #include <thread>
 using namespace oxrmp;
 using namespace std::chrono;
-namespace ng=native_guest_actor;namespace ni=native_npc_identity;namespace np=native_npc_perception;
+namespace ng=native_guest_actor;namespace ni=native_npc_identity;namespace np=native_npc_perception;namespace nr=native_agent_roster;
 #define CHECK(x) do{if(!(x))throw std::runtime_error(std::string("NPC identity ENet line ")+std::to_string(__LINE__)+": " #x);}while(false)
 // Exact recipient transport fixture. Native CSE/runtime capture is tested
 // independently; no pretend GPU, actual retail NPC or Ready is created here.
@@ -36,17 +36,19 @@ int main()try{
         a.kind=n==14?AgentKind::mutant:AgentKind::stalker;if(n!=14)a.name="Сталкер "+std::to_string(n);
         if(n==15){a.position={20000,0,100};a.name="Дальний";}
         CHECK(host.observe_agent(a));npc_states.emplace(n,a);members.emplace_back(n,AgentLife::alive);meshes.emplace(n,n==14?mutant_model:uniform);}
+    // A real canonical alive NPC may not currently have a valid visible mesh.
+    auto hidden=npc_states.at(15);hidden.id=16;hidden.name="Скрытый";CHECK(host.observe_agent(hidden));members.emplace_back(16,AgentLife::alive);
     CHECK(host.publish_agent_scan(true,members));const bootstrap::BaselineId base{epoch,level,821,45000,1};CHECK(host.publish_dropin(profile,campaign,base));
     CHECK(guest.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true)&&legacy.connect_dropin(port,profile,"127.0.0.1",true));
     observer_control::Book<Body> book;int server,scene,story;std::optional<ng::Evidence> proof;
-    std::optional<np::HostRows> perception;
+    std::optional<np::HostRows> perception;bool complete_scan=true;
     companion_input::BodyPose actual_body{{1,2,3},9000,1000};
     auto pump=[&]{host.poll();if(guest.active())guest.poll();if(legacy.active())legacy.poll();host.enable_observer_actions_host(member);
         const auto links=host.observer_control_links();const observer_control::Scope s{&server,&scene,&story,epoch,links.world,level};
         book.sync(s,links,[](const auto&){return std::make_unique<Body>();});
         for(std::size_t n=0;n<links.size;++n)if(auto l=book.lease(links.members[n].offer.token)){
             CHECK(host.arm_observer_control(*l));host.publish_observer_feedback(*l,actual_body,-500);}
-        CHECK(host.publish_agent_scan(true,members));if(host.capture_npc_models())CHECK(host.observe_npc_models(meshes));
+        CHECK(host.publish_agent_scan(complete_scan,complete_scan?members:agent_roster::List{}));if(host.capture_npc_models()){const auto ok=host.observe_npc_models(meshes);CHECK(ok==complete_scan);}
         if(proof)host.publish_guest_actor(*proof);
         if(perception&&host.capture_native_npc_perception())host.observe_native_npc_perception(host.ground_generation(),*perception);
         CHECK(host.sync_members().empty());};
@@ -58,6 +60,15 @@ int main()try{
     native_guest::Registry fixture;proof=fixture.proof(*lease,member,1,actual_body);
     wait("own OV1",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
     CHECK(!guest.native_npc_identity_view(o)&&!legacy.native_npc_identity_view(lo));
+    CHECK(!guest.native_agent_roster_supported(o)&&!legacy.native_agent_roster_supported(lo));
+    CHECK(!guest.request_native_agent_roster(o,wrong,grant)&&!legacy.request_native_agent_roster(lo,member,grant));
+    CHECK(guest.request_native_agent_roster(o,member,grant));
+    wait("complete exact live 16-slot membership",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&v->complete&&v->rows.size()==16&&nr::life(v,16)==AgentLife::alive;});
+    CHECK(guest.native_agent_roster_supported(o)&&!legacy.native_agent_roster_supported(lo));
+    complete_scan=false;
+    wait("explicit incomplete actual native census",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&!v->complete;});
+    complete_scan=true;
+    wait("complete actual scan repaired",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&v->complete&&nr::life(v,16)==AgentLife::alive;});
     CHECK(!guest.request_native_npc_identity(o,wrong,grant)&&!guest.request_native_npc_identity(o,member,grant+1));
     CHECK(!legacy.request_native_npc_identity(lo,member,grant));
     CHECK(guest.request_native_npc_identity(o,member,grant)&&guest.request_native_npc_identity(o,member,grant));
@@ -99,6 +110,12 @@ int main()try{
     wait("new incarnation and actual name",[&]{pump();auto view=guest.native_npc_identity_view(o);auto poses=guest.npc_scene_view(o);return view&&poses&&
         !ni::match(view,1,uniform)&&ni::match(view,spawned.id,uniform)&&ni::match(view,spawned.id,uniform)->name==spawned.name&&
         std::find_if(poses->rows.begin(),poses->rows.end(),[&](const auto& r){return r.id==spawned.id;})!=poses->rows.end();});
+    wait("new exact slot including unrendered identity",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&v->complete&&!nr::life(v,1)&&nr::life(v,spawned.id)==AgentLife::alive&&nr::life(v,16)==AgentLife::alive;});
+    hidden.life=AgentLife::dead;hidden.health=0;CHECK(host.observe_agent(hidden));
+    for(auto& row:members)if(row.first==16)row.second=AgentLife::dead;
+    wait("actual unrendered death",[&]{pump();auto v=guest.native_agent_roster_view(o);return nr::life(v,16)==AgentLife::dead;});
+    hidden.life=AgentLife::retired;CHECK(host.observe_agent(hidden));members.erase(std::remove_if(members.begin(),members.end(),[](const auto& row){return row.first==16;}),members.end());
+    wait("explicit terminal retired slot",[&]{pump();return nr::life(guest.native_agent_roster_view(o),16)==AgentLife::retired;});
     // Name changes on same actual host entity; no old local or guessed label.
     spawned.name="Сева Рыжий";CHECK(host.observe_agent(spawned));
     wait("same incarnation renamed by host",[&]{pump();auto v=guest.native_npc_identity_view(o);auto r=ni::match(v,spawned.id,uniform);return r&&r->name==spawned.name;});
@@ -112,8 +129,10 @@ int main()try{
     wait("late own descriptor",[&]{pump();return bool(guest.native_guest_actor_view(o,member,grant));});
     CHECK(!guest.native_npc_identity_view(original_offer)&&!guest.native_npc_identity_view(o)&&guest.request_native_npc_identity(o,member,grant));
     wait("late current names",[&]{pump();auto v=guest.native_npc_identity_view(o);const auto* row=ni::match(v,spawned.id,uniform);return row&&row->name==spawned.name&&!ni::match(v,1,uniform);});
+    CHECK(!guest.native_agent_roster_supported(original_offer)&&!guest.native_agent_roster_supported(o)&&guest.request_native_agent_roster(o,member,grant));
+    wait("late current complete canonical membership, including last retired slot",[&]{pump();auto v=guest.native_agent_roster_view(o);return v&&v->complete&&nr::life(v,16)==AgentLife::retired&&nr::life(v,spawned.id)==AgentLife::alive&&!nr::life(v,1);});
     // Exact lease withdrawal must immediately hide stale name view.
-    host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o);});
+    host.fence_dropin();proof.reset();wait("old metadata withdrawn",[&]{pump();return !guest.dropin_offer()&&!guest.native_npc_identity_view(o)&&!guest.native_agent_roster_supported(o)&&!guest.native_agent_roster_view(o);});
     CHECK(!guest.id()&&!guest.ready()&&!guest.is_ready()&&host.sync_members().empty());
     std::cout<<"NATIVE_NPC_IDENTITY_ENET_OK exact subscribed OV3 pages, new incarnation, changed host name, late join, legacy, fence refusal and actual OV10 source withdrawal\n";return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

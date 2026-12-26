@@ -6,6 +6,11 @@ native_guest_actor::GameMirror native_guest_game_mirror;
 Clock::time_point native_guest_game_received{};
 std::optional<native_npc_identity::Scope> native_npc_identity_request;
 native_npc_identity::Mirror native_npc_identity_mirror;
+std::optional<native_agent_roster::Scope> native_agent_roster_request;
+native_agent_roster::Mirror native_agent_roster_mirror;
+// Presence of the optional protocol is offer-scoped, not authority to
+// reuse a previous role. A lost native owner hides rows until a new receipt.
+std::optional<bootstrap::Token> native_agent_roster_supported_token;
 Clock::time_point native_npc_identity_received{};
 bool native_guest_role_host_enabled=false;
 std::optional<native_guest_role::Scope> native_guest_role_requested;
@@ -48,6 +53,7 @@ void clear_native_guest_actor(){
     native_guest_actor_mirror={};native_guest_actor_received={};
     native_guest_game_request.reset();native_guest_game_mirror={};native_guest_game_received={};
     native_npc_identity_request.reset();native_npc_identity_mirror={};native_npc_identity_received={};
+    native_agent_roster_request.reset();native_agent_roster_mirror={};
     if(native_visual_scene_request){visual_mirror={};visual_received={};corpse_mirror={};}
     native_visual_scene_request.reset();native_ground_mirror={};native_ground_received={};
     native_atmosphere_request.reset();native_atmosphere_contact_requested=false;native_atmosphere_latest_requested=false;native_atmosphere_latest_seen=false;native_atmosphere_mirror={};native_atmosphere_received={};

@@ -1,4 +1,5 @@
 #include "native_arrival_writer.hpp"
+#include "saved_registry_fixture.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -29,6 +30,8 @@ Fixture make(const aw::Place& p,const party_profile::Guid& campaign,const party_
 }
 std::optional<host_save_baseline::SourceFacts> sample(const Fixture& f,const sw::Scope& target){
     int writer;sw::Writer pass(&writer,target);sw::journal_range(&writer,f.journal,f.journal+8,1,1);
+    SavedRegistryFixtureRow actor{0,UINT16_MAX,0,"actor",{}};SavedRegistryFixture rows{{0,&actor}};
+    if(!pass.registry_begin(&writer,rows)||!pass.registry_end(&writer,rows))return {};
     auto facts=host_save_baseline::inspect(f.raw.data(),f.raw.size());if(facts)facts->world_sample=pass.freeze(f.raw.data(),f.raw.size(),facts->objects,facts->game_time);
     return facts;
 }

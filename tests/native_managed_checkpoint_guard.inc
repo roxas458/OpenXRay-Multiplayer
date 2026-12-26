@@ -41,6 +41,7 @@ namespace party_rollback {
 namespace impl {
     struct Runtime {hor::Gate observer_checkpoint;u64 epoch{},level{};bool managed_frozen{},managed_revoke{},managed_schedule{};} r;
     hor::Recovery observer_recovery;
+    bool loaded_registry_bad=false;
     u64 owner_epoch{};u64 now(){return 100;}
     struct Lineage {dropin_lineage::Kind kind=dropin_lineage::Kind::marked;personal::Guid id{};} loaded_lineage;
     std::optional<hor::Context> context;
@@ -177,6 +178,8 @@ int main(int argc,char** argv){
     party_rollback::managed_condition_fault(owner.epoch+1,owner.level,owner.world_epoch,*campaign,world);
     party_rollback::managed_condition_fault(owner.epoch,owner.level,owner.world_epoch,*campaign,{});
     CHECK(!r.managed_frozen&&!r.managed_schedule); // stale/foreign world cannot poison current game
+    loaded_registry_bad=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
+    loaded_registry_bad=false;
     pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);
     pending_inventory::world_drop_pending=false;
     typed_stock_quest::native::transaction=true;CHECK(party_rollback::native_write_blocked()&&registry.verifies==0);

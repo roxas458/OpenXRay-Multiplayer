@@ -20,8 +20,8 @@ assert 'native_combat::timed_deaths(combat)' in scene and 'actual_deaths?&*actua
 # The common incarnation fence must learn fresh terminal evidence before
 # either native death representation is constructed. Exact settled corpse
 # priority still holds, even if the timed view withdrew its death clip.
-assert scene.index('const auto* death_rows=actual_deaths?&*actual_deaths:actions.get()')<scene.index('observe_lifecycle(rows,combat,death_rows,corpses)')<scene.index('update_corpses(corpses,created)')<scene.index('update_deaths(death_rows,created)')
-assert 'npc_life_.permits(row.id,LifePhase::corpse)' in scene and 'npc_life_.permits(row.id,LifePhase::dying)' in scene
+assert scene.index('const auto* death_rows=actual_deaths?&*actual_deaths:actions.get()')<scene.index('observe_lifecycle(rows,combat,death_rows,corpses,roster_supported,canonical)')<scene.index('update_corpses(corpses,created)')<scene.index('update_deaths(death_rows,created)')
+assert 'current_life(row.id,LifePhase::corpse)' in scene and 'current_life(row.id,LifePhase::dying)' in scene
 fixture=(r/'tests/native_combat.cpp').read_text()
 assert 'old source expires independently' in fixture and 'timed_deaths(' in fixture
 print('NATIVE_COMBAT_FRESHNESS_SOURCE_OK known source age bounds actual clips, exact negotiated legacy compatibility, settled corpse priority')

@@ -388,6 +388,7 @@ public:
     }
     bool bandage_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::bandage);}
     bool antirad_available(const guest_story::Scope& exact)const{return ordinary_ground_available(exact,personal::Kind::antirad);}
+    bool food_available(const guest_story::Scope& exact,personal::Kind kind)const{return wd::food(kind)&&ordinary_ground_available(exact,kind);}
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         const char* section="inventory_box";
@@ -399,7 +400,7 @@ public:
 #endif
     }
     wd::Outcome begin_pickup(const guest_story::Scope& exact,personal::Kind kind,bool box=false){
-        if(!wd::supported(kind)||(box&&(!wd::reviewed_handoff(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
+        if(!wd::supported(kind)||(box&&(!wd::reviewed_handoff(kind)||!box_available(exact)))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!pickup_available(exact)||world_busy()||capture_pending_||route_source_||Device.Paused()||party_rollback::actions_blocked()||
            typed_stock_quest::native::transaction_active())return {};
         const auto before=view(exact);if(!before||!wp::project(*before,kind))return {};
         // Retain expected assets before stock callbacks. Health may change
@@ -504,7 +505,7 @@ public:
     }
     void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
     wd::Outcome begin_drop(const guest_story::Scope& exact,personal::Kind kind){
-        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+        if(!wd::supported(kind)||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
         if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
@@ -843,6 +844,11 @@ bool managed_world_bandage_available(const guest_story::Scope& exact)noexcept{
 // Internal native provider; no existing OV11 key/legacy wire grants it.
 bool managed_world_antirad_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().antirad_available(exact);}catch(...){return false;}
+}
+// As for antirad: only the internal exact native provider, no existing
+// OV11 command is reinterpreted as a food action.
+bool managed_world_food_available(const guest_story::Scope& exact,personal::Kind kind)noexcept{
+    try{return runtime().food_available(exact,kind);}catch(...){return false;}
 }
 bool managed_npc_handoff_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().npc_available(exact);}catch(...){return false;}
