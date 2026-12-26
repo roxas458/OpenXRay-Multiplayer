@@ -17,3 +17,13 @@ ordered(mirror,"p.scope.actor_sequence!=scope_->actor_sequence","view_.reset();s
 assert "native_npc_identity_mirror.fresh(Clock::now())" in endpoint
 assert "mirror.apply(own,*f,now)" in names
 print("NATIVE_NPC_SCENE_DELIVERY_SOURCE_OK actual membership before pose throttle, prompt tombstone cursor replacement, exact near-set continuation, partial repair, first fragment age")
+
+# Partial label generations are separate visual data: a locally skipped
+# page neither disconnects the whole managed guest nor exposes stale labels.
+ordered(mirror,"void discard_generation", "view_.reset()", "discarded_=true", "bool apply(", "if(p.op==Op::pulse)", "discard_generation(p,now)", "if(p.sequence>sequence_)", "discard_generation(p,now)", "work_.size()!=p.offset", "discard_generation(p,now)")
+assert 'bool needs_repair()const noexcept' in mirror
+ordered(names,"names::can_pulse(stage.sequence,stage.last_complete)","!stage.repair_requested", "if(fresh)stage.repair_requested=false", "stage.pending=candidate")
+assert 'stage.repair_requested=true' in names and '!stage.pending' in names
+assert 'native_npc_identity_repair_attempts' in endpoint
+fixture=read("tests/native_npc_identity.cpp")
+assert 'missing_first.needs_repair()' in fixture and 'missing_middle.needs_repair()' in fixture

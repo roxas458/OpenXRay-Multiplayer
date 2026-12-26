@@ -41,12 +41,18 @@ bool flush_native_npc_identity(ENetPeer* peer,Probe& p,Clock::time_point now){
         // An aborted newer prefix reset the guest view. A pulse for the
         // older completed catalogue cannot repair that partial generation.
         if(stage.last&&*stage.last==candidate&&names::can_pulse(stage.sequence,stage.last_complete)){
-            if(!fresh||now-stage.sent<std::chrono::milliseconds(700)||current.actor_sequence<=stage.scope->actor_sequence)return true;
-            const names::Page pulse{names::Op::pulse,current,stage.sequence,0,0,{}};
-            if(!send_bytes(peer,names::wire::encode(pulse)))return false;
-            stage.scope=current;stage.sent=now;return true;
+            if(!fresh)return true;
+            if(!stage.repair_requested){
+                if(now-stage.sent<std::chrono::milliseconds(700)||current.actor_sequence<=stage.scope->actor_sequence)return true;
+                const names::Page pulse{names::Op::pulse,current,stage.sequence,0,0,{}};
+                if(!send_bytes(peer,names::wire::encode(pulse)))return false;
+                stage.scope=current;stage.sent=now;return true;
+            }
         }
         if(stage.sequence==UINT32_MAX)return true;
+        // A same-owner read-only repair never restarts an in-flight cursor
+        // or remints an old label lifetime. Send the next genuine sample.
+        if(fresh)stage.repair_requested=false;
         ++stage.sequence;stage.pending=candidate;stage.offset=0;stage.started=now;stage.scope=current;
     }
     // Independent paged names stay on the bulk lane, below host movement/clock/body.
@@ -72,7 +78,14 @@ bool service_native_npc_identity(const ENetEvent& e,const std::uint8_t* d,std::s
         auto& p=it->second;auto& c=*p.control;auto& a=c.native_guest;
         if(a.retired||!a.identity||!a.sequence||!observer_paired(e.peer,p,now)||!native_guest_source_current(c,now))return true;
         const native_guest_actor::View own{*a.identity,c.input.key().serial,a.sequence};
-        if(names::matches(own,f->scope)&&!a.names.requested){a.names.requested=true;a.names.scope=f->scope;}
+        if(!names::matches(own,f->scope))return true;
+        auto& stage=a.names;
+        if(!stage.requested){stage.requested=true;stage.scope=f->scope;}
+        else if(stage.scope&&names::same_owner(*stage.scope,f->scope)&&!stage.pending&&!stage.repair_requested&&stage.last&&
+                names::can_pulse(stage.sequence,stage.last_complete)&&
+                (stage.repair_at==Clock::time_point{}||(now>=stage.repair_at&&now-stage.repair_at>=std::chrono::milliseconds(700)))){
+            stage.repair_requested=true;stage.repair_at=now;
+        }
         return true;
     }
     // Only after our explicit exact-local subscription; legacy peers never

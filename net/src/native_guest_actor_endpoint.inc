@@ -133,16 +133,23 @@ bool Endpoint::request_native_npc_identity(const bootstrap::Offer& verified,cons
     const auto now=Clock::now();
     if(p_->native_npc_identity_request){
         if(!names::same_owner(*p_->native_npc_identity_request,scope))return false;
-        // An optional read-only subscription can cross a temporary host
-        // source gap. Bounded same-owner retries stop on an accepted complete or terminal image;
-        // an older host can keep ignoring the extension with no mutation.
-        if(p_->native_npc_identity_mirror.seen()||p_->native_npc_identity_attempts>=4||
-           now-p_->native_npc_identity_requested_at<std::chrono::milliseconds(700))return true;
+        // A valid but locally skipped catalogue needs a separate bounded
+        // same-owner full repair. It cannot be repaired by pulses. Reset the
+        // repair budget only after an actually accepted fresh complete image;
+        // a succession of discarded generations never extends the budget.
+        if(p_->native_npc_identity_mirror.fresh(now))p_->native_npc_identity_repair_attempts=0;
+        const bool repair=p_->native_npc_identity_mirror.needs_repair();
+        if(p_->native_npc_identity_mirror.retired()||
+           (repair?p_->native_npc_identity_repair_attempts>=4:(p_->native_npc_identity_mirror.seen()||p_->native_npc_identity_attempts>=4))||
+           now<p_->native_npc_identity_requested_at||now-p_->native_npc_identity_requested_at<std::chrono::milliseconds(700))return true;
     }
     if(!probe_control_room(p_->remote))return false;
     const names::Page request{names::Op::subscribe,scope,0,0,0,{}};
     if(!send_bytes(p_->remote,names::wire::encode(request)))return false;
-    p_->native_npc_identity_request=scope;p_->native_npc_identity_requested_at=now;++p_->native_npc_identity_attempts;return true;
+    p_->native_npc_identity_request=scope;p_->native_npc_identity_requested_at=now;
+    if(p_->native_npc_identity_mirror.needs_repair())++p_->native_npc_identity_repair_attempts;
+    else ++p_->native_npc_identity_attempts;
+    return true;
 }
 native_npc_identity::View Endpoint::native_npc_identity_view(const bootstrap::Offer& verified)const{
     namespace names=native_npc_identity;

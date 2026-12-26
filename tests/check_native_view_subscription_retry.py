@@ -25,3 +25,6 @@ ordered(names,"if(p.op==Op::pulse)", "received_=now;seen_=true;", "if(p.op==Op::
 assert "native_world_props_mirror.sequence()||" not in read("net/src/native_world_props_endpoint.inc")
 assert "native_npc_identity_mirror.sequence()||" not in read("net/src/native_guest_actor_endpoint.inc")
 print("NATIVE_VIEW_SUBSCRIPTION_RETRY_SOURCE_OK exact role bounded read-only retry; accepted complete or unavailable projection, not queued request/prefix")
+
+assert 'native_npc_identity_repair_attempts=0' in state
+assert 'native_npc_identity_mirror.needs_repair()' in read("net/src/native_guest_actor_endpoint.inc")

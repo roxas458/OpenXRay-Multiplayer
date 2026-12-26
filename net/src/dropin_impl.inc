@@ -48,8 +48,8 @@ struct NativeGuestStage {
         native_agent_roster::Rows last;bool complete{};std::uint32_t sequence{};Clock::time_point sent{};
     } roster;
     struct NameStage {
-        bool requested=false;std::uint32_t sequence{},last_complete{};std::uint16_t offset{};
-        Clock::time_point started{},sent{};
+        bool requested=false,repair_requested=false;std::uint32_t sequence{},last_complete{};std::uint16_t offset{};
+        Clock::time_point started{},sent{},repair_at{};
         std::optional<native_npc_identity::Scope> scope;
         std::optional<native_npc_identity::Rows> pending,last;
     } names;

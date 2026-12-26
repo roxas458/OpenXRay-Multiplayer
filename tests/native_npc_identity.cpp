@@ -58,15 +58,35 @@ int main(){
     CHECK(slow.apply(own,repair,slow_now+seconds(2))&&slow.fresh(slow_now+seconds(2)));
     first_page.sequence=2;first_page.scope.actor_sequence=own.sequence;
     CHECK(slow.apply(own,first_page,slow_now+seconds(3))&&!slow.fresh(slow_now+seconds(3)));
-    repair.sequence=2;repair.scope.actor_sequence=++own.sequence;CHECK(!slow.apply(own,repair,slow_now+seconds(3)));
+    repair.sequence=2;repair.scope.actor_sequence=++own.sequence;CHECK(!slow.apply(own,repair,slow_now+seconds(3))&&slow.needs_repair());
     ni::Mirror first_gap;first_page.sequence=1;last_page.sequence=1;
     first_page.scope=scope;last_page.scope=scope;
     CHECK(first_gap.apply(own,first_page,slow_now)&&!first_gap.seen());
-    CHECK(first_gap.apply(own,last_page,slow_now+milliseconds(1800))&&!first_gap.fresh(slow_now+milliseconds(1800))&&!first_gap.seen());
+    CHECK(first_gap.apply(own,last_page,slow_now+milliseconds(1800))&&!first_gap.fresh(slow_now+milliseconds(1800))&&!first_gap.seen()&&first_gap.needs_repair());
     first_page.sequence=2;last_page.sequence=2;
     CHECK(first_gap.apply(own,first_page,slow_now+seconds(3))&&!first_gap.seen());
     CHECK(first_gap.apply(own,last_page,slow_now+seconds(3)+milliseconds(200))&&first_gap.seen());
     CHECK(!first_gap.fresh(slow_now+seconds(5))&&first_gap.seen());
+    // A valid ordered continuation can cross a locally unavailable owner
+    // observation. Losing its first/middle page is not a connection failure.
+    // Discard that generation atomically, don't revive it with a pulse;
+    // a strictly newer complete exact repair can restore the labels.
+    auto large=rows;for(unsigned i=14;i<=23;++i)large.push_back({i,8,7,AgentKind::stalker,UINT32_MAX,"Коля"+std::to_string(i)});
+    ni::Page page_a{ni::Op::snapshot,scope,1,23,0,{large.begin(),large.begin()+10}};
+    ni::Page page_b{ni::Op::snapshot,scope,1,23,10,{large.begin()+10,large.begin()+20}};
+    ni::Page page_c{ni::Op::snapshot,scope,1,23,20,{large.begin()+20,large.end()}};
+    ni::Mirror missing_first;
+    CHECK(missing_first.apply(own,page_b,slow_now)&&missing_first.needs_repair()&&!missing_first.fresh(slow_now));
+    CHECK(missing_first.apply(own,page_c,slow_now+milliseconds(100))&&!missing_first.seen());
+    auto pulse_gap=repair;pulse_gap.sequence=1; // genuine newer actor pulse for a lost catalogue
+    CHECK(!missing_first.apply(own,pulse_gap,slow_now+milliseconds(200))&&missing_first.needs_repair()&&!missing_first.fresh(slow_now+milliseconds(201)));
+    ni::Mirror missing_middle;
+    CHECK(missing_middle.apply(own,page_a,slow_now)&&missing_middle.apply(own,page_c,slow_now+milliseconds(100))&&missing_middle.needs_repair());
+    CHECK(missing_middle.apply(own,page_b,slow_now+milliseconds(200))&&!missing_middle.fresh(slow_now+milliseconds(201)));
+    page_a.sequence=page_b.sequence=page_c.sequence=2;page_a.scope.actor_sequence=page_b.scope.actor_sequence=page_c.scope.actor_sequence=own.sequence;
+    CHECK(missing_middle.apply(own,page_a,slow_now+milliseconds(300))&&missing_middle.apply(own,page_b,slow_now+milliseconds(400))&&missing_middle.apply(own,page_c,slow_now+milliseconds(500)));
+    CHECK(!missing_middle.needs_repair()&&missing_middle.fresh(slow_now+milliseconds(501))->rows==large);
+    CHECK(first_gap.needs_repair()==false); // actually recovered by a newer complete image above
     ni::Mirror absent;auto gone=revoked;gone.scope.actor_sequence=own.sequence;
     CHECK(absent.apply(own,gone,slow_now)&&absent.retired()&&absent.seen());
     namespace nr=native_agent_roster;

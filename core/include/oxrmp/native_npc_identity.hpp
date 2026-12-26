@@ -87,36 +87,57 @@ inline const Row* match(const View& view,std::uint64_t incarnation,std::uint64_t
 class Mirror final{
     using Clock=std::chrono::steady_clock;
     Clock::time_point started_{},received_{};
-    std::optional<Scope> scope_;Rows work_;std::bitset<max_campaign_agents> used_;std::array<std::uint64_t,max_campaign_agents> highest_{},pending_highest_{};std::uint16_t size_{};std::uint32_t sequence_{};bool retired_=false,seen_=false;View view_;
+    std::optional<Scope> scope_;Rows work_;std::bitset<max_campaign_agents> used_;std::array<std::uint64_t,max_campaign_agents> highest_{},pending_highest_{};std::uint16_t size_{};std::uint32_t sequence_{};bool retired_=false,seen_=false,discarded_=false;View view_;
+    void discard_generation(const Page& p,Clock::time_point now){
+        if(p.sequence>sequence_){scope_=p.scope;sequence_=p.sequence;size_=p.size;started_=now;}
+        work_.clear();view_.reset();discarded_=true;
+    }
 public:
     bool apply(const native_guest_actor::View& own,const Page& p,Clock::time_point now=Clock::now()){
         if(retired_||!shape(p)||p.op==Op::subscribe||!matches(own,p.scope)||
-           (scope_&&(!same_owner(*scope_,p.scope)||p.scope.actor_sequence<scope_->actor_sequence||now<started_||now<received_)))return false;
+           (scope_&&(!same_owner(*scope_,p.scope)||now<started_||now<received_)))return false;
+        // A discarded exact generation is permanently invisible; trailing
+        // pages for it or an already completed generation are harmless
+        // and cannot renew its age (even after a pulse advanced the scope).
+        if((discarded_||view_)&&p.op==Op::snapshot&&p.offset&&p.sequence==sequence_)return true;
+        if(scope_&&p.scope.actor_sequence<scope_->actor_sequence)return false;
         if(p.op==Op::pulse){
             // Same complete image, new verified native actor observation. An
             // old/repeated pulse or a pulse during an incomplete image cannot
             // extend label lifetime or cause a full-page HUD flicker.
-            if(!view_||!scope_||p.sequence!=sequence_||p.scope.actor_sequence<=scope_->actor_sequence)return false;
+            if(p.sequence<sequence_||(p.sequence==sequence_&&scope_&&p.scope.actor_sequence<=scope_->actor_sequence))return false;
+            // The host can only pulse a completed catalogue. Its newer
+            // exact pulse proves a locally skipped generation needs repair,
+            // not that the missing or incomplete image is current.
+            if(!view_||!scope_||discarded_||p.sequence!=sequence_){discard_generation(p,now);return false;}
             scope_=p.scope;received_=now;seen_=true;return true;
         }
-        if(p.op==Op::withdraw){if(p.sequence<=sequence_)return false;sequence_=p.sequence;scope_=p.scope;view_.reset();work_.clear();retired_=true;seen_=true;return true;}
+        if(p.op==Op::withdraw){if(p.sequence<=sequence_)return false;sequence_=p.sequence;scope_=p.scope;view_.reset();work_.clear();retired_=true;seen_=true;discarded_=false;return true;}
         // Validate full page before changing staged/live state. Only complete
         // image is ever exposed; a new generation fences the previous labels.
         const bool begin=p.offset==0;
-        if(begin?p.sequence<=sequence_:(p.sequence!=sequence_||p.size!=size_||work_.size()!=p.offset||!scope_||p.scope.actor_sequence!=scope_->actor_sequence))return false;
+        if(begin){if(p.sequence<=sequence_)return false;}
+        else{
+            if(p.sequence>sequence_){discard_generation(p,now);return true;} // locally skipped first page
+            if(p.sequence!=sequence_||p.size!=size_||!scope_||p.scope.actor_sequence!=scope_->actor_sequence)return false;
+            if(work_.size()!=p.offset||now-started_>=std::chrono::milliseconds(1800)){
+                discard_generation(p,now);return true; // locally skipped middle page / expired assembly
+            }
+        }
         auto used=begin?std::bitset<max_campaign_agents>{}:used_;auto previous=begin||work_.empty()?std::uint64_t{}:work_.back().id;
         auto highest=begin?highest_:pending_highest_;
         for(const auto& row:p.rows){if(!valid(row)||row.id<=previous)return false;const auto slot=campaign_agent_slot(row.id);
             if(used.test(slot)||row.id<highest[slot])return false;
             previous=row.id;used.set(slot);highest[slot]=row.id;
         }
-        if(begin){scope_=p.scope;sequence_=p.sequence;size_=p.size;work_.clear();view_.reset();started_=now;}
+        if(begin){scope_=p.scope;sequence_=p.sequence;size_=p.size;work_.clear();view_.reset();started_=now;discarded_=false;}
         scope_=p.scope;used_=used;pending_highest_=highest;work_.insert(work_.end(),p.rows.begin(),p.rows.end());
         if(work_.size()==size_){view_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(work_)});highest_=pending_highest_;received_=started_;seen_=seen_||now-started_<std::chrono::milliseconds(1800);}
         return true;
     }
     std::uint32_t sequence()const noexcept{return sequence_;}
     bool seen()const noexcept{return seen_;}
+    bool needs_repair()const noexcept{return discarded_&&!retired_;}
     bool retired()const noexcept{return retired_;}
     const View& view()const noexcept{return view_;}
     View fresh(Clock::time_point now)const{
