@@ -134,7 +134,7 @@ public:
         echo_expected_=*echo;return true;
     }
     bool echo_drop_source(lifetime::Mark owner,const personal::State& audited)const{
-        if(!owns(owner)||!echo_expected_||!pending_inventory::managed_state(audited)||world_drop::count_kind(audited,personal::Kind::echo)!=1)return false;
+        if(!owns(owner)||!echo_expected_||audited.detector||!pending_inventory::managed_state(audited)||world_drop::count_kind(audited,personal::Kind::echo)!=1)return false;
         const auto echo=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
         return echo!=audited.items.end()&&*echo==*echo_expected_;
     }
@@ -144,7 +144,7 @@ public:
     bool note_echo_drop(lifetime::Mark owner,const std::optional<personal::Item>& prior,const personal::State& audited,const world_drop::Outcome& receipt){
         if(!owns(owner)||!echo_expected_||!(prior==echo_expected_)||receipt.status!=world_drop::Status::applied||
            receipt.moved_kind!=personal::Kind::echo||!receipt.moved_drop||receipt.moved_box||receipt.moved_before!=1||
-           !receipt.echo_known||receipt.echo_carried||!receipt.inventory_known||!pending_inventory::managed_state(audited)||
+           !receipt.echo_known||receipt.echo_carried||!receipt.inventory_known||audited.detector||!pending_inventory::managed_state(audited)||
            world_drop::count_kind(audited,personal::Kind::echo))return false;
         echo_expected_.reset();return true;
     }

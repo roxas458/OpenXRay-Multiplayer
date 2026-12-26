@@ -15,6 +15,7 @@
 #include "managed_stock_ammo.hpp"
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
+#include "managed_echo_active.hpp"
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
 #include "managed_ruck_layout.hpp"
@@ -116,7 +117,7 @@ private:
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo;
-        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!r)||((pm||ammo)&&in_escrow)||(held&&(!pm||!linked||in_escrow)))return false;
+        const auto* r=resident_inventory::recipe(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -154,7 +155,7 @@ private:
         if(!u.ticket||!e.ID||e.ID==UINT16_MAX||o.ID()!=e.ID||e.owner!=&client_)return false;
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&
-            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==INV_SLOT_2&&inv_.GetActiveSlot()==INV_SLOT_2&&inv_.ItemFromSlot(INV_SLOT_2)==&i):i.CurrPlace()==eItemPlaceRuck);
+            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==(pm?INV_SLOT_2:DETECTOR_SLOT)&&inv_.GetActiveSlot()==(pm?INV_SLOT_2:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):i.CurrPlace()==eItemPlaceRuck);
     }
     // Derive the sole possible held unit from the REAL native inventory slot,
     // not the serialized profile or a network-reported weapon. No other slot
@@ -165,15 +166,17 @@ private:
         const auto active=inv_.GetActiveSlot();
         if(inv_.LastSlot()>personal::capacity||inv_.GetNextActiveSlot()!=active||inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||
            (active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
-        auto* held=active==INV_SLOT_2?inv_.ItemFromSlot(active):nullptr;
-        if(active!=NO_ACTIVE_SLOT&&!held)return {};
+        auto* pm=active==INV_SLOT_2?inv_.ItemFromSlot(active):nullptr;
+        auto* echo=inv_.LastSlot()>=DETECTOR_SLOT?inv_.ItemFromSlot(DETECTOR_SLOT):nullptr;
+        if((active!=NO_ACTIVE_SLOT&&!pm)||(pm&&echo))return {};
+        auto* held=pm?pm:echo;const auto slot_id=pm?INV_SLOT_2:echo?DETECTOR_SLOT:NO_ACTIVE_SLOT;
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){
             const auto* item=inv_.ItemFromSlot(slot);
-            if(item&&(slot!=active||item!=held))return {};
+            if(item&&(slot!=slot_id||item!=held))return {};
         }
         if(held){
             for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
-                if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=personal::Kind::pm)return {};layout.held=n;}}
+                if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=(pm?personal::Kind::pm:personal::Kind::echo))return {};layout.held=n;}}
             if(!layout.held)return {};
         }
         return layout.valid()?std::optional<RuckLayout>(layout):std::nullopt;
@@ -194,6 +197,19 @@ private:
         // If a later exact bag proof fails, return the actual same slot/item
         // to its previous state before allowing a refused operation.
         try{if(!pm->set_hand(inv_,*u.entity,expected,!equip,offset)||!shape(se_))std::terminate();}
+        catch(...){std::terminate();}
+        return false;
+    }
+    bool change_native_echo(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
+        if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
+        const auto layout=stock_layout();auto& u=units_[at];auto* echo=dynamic_cast<LocalEcho*>(u.local.get());
+        if(!layout||!echo||!u.ticket||u.kind!=personal::Kind::echo||u.logical!=expected.id||!actual(*u.entity)||
+           (equip?bool(layout->held):(layout->held!=std::optional<std::size_t>(at))))return false;
+        const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
+        const auto offset=layout->ruck_before(at);
+        if(!echo->set_active(inv_,*u.entity,expected,equip,offset))return false;
+        try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){}
+        try{if(!echo->set_active(inv_,*u.entity,expected,!equip,offset)||!shape(se_))std::terminate();}
         catch(...){std::terminate();}
         return false;
     }
@@ -350,7 +366,7 @@ public:
         psy_capture_=std::move(read);return true;
     }
     bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
-        if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||(source_.hand&&!actual))return false;
+        if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||((source_.hand||source_.detector)&&!actual))return false;
         std::size_t n=0;
         for(;n<units_.size();++n){
             auto& u=units_[n];
@@ -376,6 +392,13 @@ public:
                 // Only the same exact native child inverse may undo it.
                 if(!unlink(remove,actual))std::terminate();return false;
             }
+        }
+        if(source_.detector){
+            const auto unit=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::echo&&u.logical==source_.detector;});
+            const auto row=std::find_if(source_.items.begin(),source_.items.end(),[&](const auto& i){return i.kind==personal::Kind::echo&&i.id==source_.detector;});
+            bool equipped=false;
+            try{equipped=unit!=units_.end()&&row!=source_.items.end()&&change_native_echo(unit-units_.begin(),true,*row,actual);}catch(...){}
+            if(!equipped){if(!unlink(remove,actual))std::terminate();return false;}
         }
         return true;
     }
@@ -441,7 +464,8 @@ public:
         if(!alive||alive!=guest_motion::living_health(se_.get_health()))return {};
         const auto layout=stock_layout();if(!layout)return {};
         personal::State s;s.health=*alive;s.money=money_;
-        if(layout->held)s.hand=units_[*layout->held].logical;
+        if(layout->held){const auto& held=units_[*layout->held];
+            if(held.kind==personal::Kind::pm)s.hand=held.logical;else if(held.kind==personal::Kind::echo)s.detector=held.logical;else return {};}
         for(const auto& u:units_){if(!actual(*u.entity))return {};
             if(u.kind==personal::Kind::pm){
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
@@ -458,7 +482,7 @@ public:
             }else if(u.kind==personal::Kind::echo){
                 const auto row=echo_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
-                s.items.push_back(*row); // actual detached native CSimpleDetector/CSE, not a held/active detector
+                s.items.push_back(*row); // actual native CSimpleDetector/CSE; slot separately proved above
             }else if(!s.items.empty()&&s.items.back().id==u.logical){
                 if(s.items.back().kind!=u.kind)return {};++s.items.back().count;
             }else s.items.push_back({u.logical,u.kind,1,1000,0});}
@@ -738,6 +762,55 @@ public:
             auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};
         }catch(...){return {S::recovery,{}};}
     }
+    bool can_change_echo(const personal::State& expected,bool equip,const Exact& actual,const Own& owned){
+        if(!actual||!owned||pending_)return false;
+        const auto before=capture(actual);if(!before||!(*before==expected)||!echo_active::project(*before,equip))return false;
+        for(auto& u:units_)if(u.kind==personal::Kind::echo){
+            auto* echo=dynamic_cast<LocalEcho*>(u.local.get());
+            return echo&&u.ticket&&actual(*u.entity)&&owned(*u.entity,*u.ticket,u.born.mark())&&
+                (equip?echo->can_activate(*u.entity,u.logical):echo->active_exact(*u.entity,u.logical));
+        }
+        return false;
+    }
+    echo_active::Outcome set_carried_echo_active(const personal::State& expected,bool equip,const Exact& actual,const Own& owned){
+        using S=echo_active::Status;
+        if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        try{
+            auto before=capture(actual);if(!before||!(*before==expected))return {};
+            const auto projected=echo_active::project(*before,equip);if(!projected)return {S::denied,std::move(before)};
+            const u16 id=equip?projected->detector:before->detector;
+            auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::echo&&u.logical==id;});
+            if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return {};
+            const auto row=echo_exact(*it->local,*it->entity,it->logical);if(!row)return {};
+            const auto at=static_cast<std::size_t>(it-units_.begin());
+            if(!change_native_echo(at,equip,*row,actual)){
+                auto unchanged=capture(actual);return unchanged&&*unchanged==*before?echo_active::Outcome{S::denied,std::move(unchanged)}:echo_active::Outcome{S::recovery,{}};
+            }
+            auto after=capture(actual);
+            if(after&&*after==*projected&&owned(*it->entity,*it->ticket,it->born.mark()))return {S::applied,std::move(after)};
+            if(!change_native_echo(at,!equip,*row,actual))return {S::recovery,{}};
+            auto restored=capture(actual);return restored&&*restored==*before?echo_active::Outcome{S::denied,std::move(restored)}:echo_active::Outcome{S::recovery,{}};
+        }catch(...){return {S::recovery,{}};}
+    }
+    using EchoVisit=std::function<bool(LocalEcho&,const CSE_ALifeItem&,u16)>;
+    bool visit_active_echo(const Exact& actual,const Own& owned,const EchoVisit& visit){
+        if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
+           npc_handoff::journal().blocked()||reload::journal().blocked())return false;
+        const auto before=capture(actual);const auto layout=stock_layout();
+        if(!before||!before->detector||!layout||!layout->held)return false;
+        const auto at=*layout->held;auto& u=units_[at];auto* echo=dynamic_cast<LocalEcho*>(u.local.get());
+        if(!echo||u.kind!=personal::Kind::echo||u.logical!=before->detector||!u.ticket||!actual(*u.entity)||
+           !owned(*u.entity,*u.ticket,u.born.mark())||!echo->active_exact(*u.entity,u.logical))return false;
+        const auto bag=identity_.mark(),birth=u.born.mark();const auto ticket=*u.ticket;
+        const auto* entity=u.entity.get();const auto id=entity->ID;const auto logical=u.logical;
+        if(!visit(*echo,*entity,logical)||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
+        const auto next_layout=stock_layout();if(!next_layout||next_layout->held!=layout->held)return false;
+        const auto& retained=units_[at];
+        if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||!retained.born.mark().same(birth)||
+           !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalEcho*>(retained.local.get())!=echo||
+           !actual(*retained.entity)||!owned(*retained.entity,*retained.ticket,birth))return false;
+        const auto after=capture(actual);return after&&*after==*before&&identity_.mark().same(bag);
+    }
     // Genuine PRIVATE owner-frame refill. No active slot, animation,
     // generic stock reload/script/shot, peer-selected item or ammo grant.
     // The future admitted provider must retain/fence any recovery outcome.
@@ -996,8 +1069,10 @@ public:
         if(!remove||!exact||!cancel_pending(exact)||!shape(se_))return false;
         for(const auto& u:units_)if(!exact(*u.entity))return false;
         const auto layout=stock_layout();if(!layout)return false;
-        if(layout->held){const auto at=*layout->held;auto& u=units_[at];const auto row=pm_exact(*u.local,*u.entity,u.logical);
-            if(!row||!change_native_hand(at,false,*row,exact))return false;}
+        if(layout->held){const auto at=*layout->held;auto& u=units_[at];
+            if(u.kind==personal::Kind::pm){const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_hand(at,false,*row,exact))return false;}
+            else if(u.kind==personal::Kind::echo){const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_echo(at,false,*row,exact))return false;}
+            else return false;}
         inv_.m_all.clear();inv_.m_ruck.clear();se_.children.clear();
         for(auto& u:units_){auto& e=*u.entity;auto& i=u.local->item();u.local->parent(nullptr);
             i.m_pInventory=nullptr;i.m_ItemCurrPlace.type=eItemPlaceUndefined;e.owner=nullptr;e.ID_Parent=UINT16_MAX;

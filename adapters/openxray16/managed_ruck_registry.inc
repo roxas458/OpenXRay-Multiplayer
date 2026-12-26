@@ -145,6 +145,24 @@ bool install_ruck(Row& initial){
             row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!rl::journal().owns(owner)||!complete_supply_scene(*row))return {ph::Status::recovery,{}};
             return result;
         }))return false;
+    if(!pending_inventory::bind_managed_echo_active(owner,
+        [this,drop_owner,h,owner](const guest_story::Scope& exact,const personal::State& state,bool equip)->pending_inventory::HandOutcome{
+            namespace rl=managed_supply::reload;namespace ph=managed_supply::hand;
+            if(!managed_action_context()||!rl::journal().owns(owner))return {};
+            auto* row=drop_owner(exact);if(!row||!managed_action_context()||!rl::journal().owns(owner))return {};
+            const auto result=row->managed->ruck->set_carried_echo_active(state,equip,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);});
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!rl::journal().owns(owner)||!complete_supply_scene(*row))return {ph::Status::recovery,{}};
+            return result;
+        },
+        [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,bool equip){
+            if(!managed_action_context())return false;
+            auto* row=drop_owner(exact);if(!row||!managed_action_context())return false;
+            return row->managed->ruck->can_change_echo(state,equip,
+                [&](const auto& e){return exact_supply(*row,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);});
+        }))return false;
     if(!pending_inventory::bind_managed_reload(owner,
         [this,drop_owner,h,owner](const guest_story::Scope& exact,const personal::State& state)->pending_inventory::ReloadOutcome{
             namespace rl=managed_supply::reload;

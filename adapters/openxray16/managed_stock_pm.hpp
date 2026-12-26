@@ -348,11 +348,18 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         if(inv->GetActiveSlot()!=target||inv->GetNextActiveSlot()!=target)return false;
         if(equipped_&&(inv->LastSlot()<INV_SLOT_2||!inv->m_slots[INV_SLOT_2].CanBeActivated()||!inv->IsSlotsUseful()||
            inv->m_blocked_slots.size()!=inv->m_slots.size()||inv->IsSlotBlocked(INV_SLOT_2)))return false;
+        // A passive PM may coexist with the independently verified real
+        // offhand Echo slot. StockRuck proves that exact detector unit and
+        // owner; the active PM lane still admits no other slot.
+        const CInventoryItem* detector=!equipped_&&inv->LastSlot()>=DETECTOR_SLOT?inv->ItemFromSlot(DETECTOR_SLOT):nullptr;
+        if(detector&&(detector->object().GetClassId()!=CLSID_DETECTOR_SIMPLE||detector->m_pInventory!=inv||
+           detector->object().H_Parent()!=actor||detector->CurrPlace()!=eItemPlaceSlot||detector->CurrSlot()!=DETECTOR_SLOT||
+           std::count(inv->m_all.begin(),inv->m_all.end(),detector)!=1||std::count(inv->m_ruck.begin(),inv->m_ruck.end(),detector)))return false;
         for(std::size_t n=0;n<inv->m_slots.size();++n)
-            if(inv->m_slots[n].m_pIItem!=(equipped_&&n==INV_SLOT_2?self:nullptr))return false;
+            if(inv->m_slots[n].m_pIItem!=(equipped_&&n==INV_SLOT_2?self:n==DETECTOR_SLOT?detector:nullptr))return false;
         return this->CurrPlace()==(equipped_?eItemPlaceSlot:eItemPlaceRuck)&&this->CurrSlot()==target&&
             std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)==(equipped_?0:1)&&
-            inv->m_ruck.size()+(equipped_?1u:0u)==inv->m_all.size();
+            inv->m_ruck.size()+(equipped_||detector?1u:0u)==inv->m_all.size();
     }
     struct Muzzle {Fmatrix weapon;Fvector position,direction;};
     // Read only the current native protected actor's already calculated

@@ -17,10 +17,10 @@ assert 'finish_native_guest_dialogue' in impl and 'nd::follows_request(request,b
 assert 'd.current==before' in impl and 'd.seen==request.ordinal' in impl
 assert 'request.verb==nd::Verb::choose' in impl and 'd.deferred.reset()' in impl
 # Terminal native success has already been proved by the provider. The
-# exemption is only for the historical committed deferred ordinal, and
+# exemption is only for the historical completed native committed ordinal, and
 # never bypasses follows_request, lease/role checks or new-offer validation.
 completion=impl[impl.index('bool finish_native_guest_dialogue('):impl.index('void flush_native_guest_dialogue(')]
-assert 'const bool historical_commit=deferred&&result.status==nd::Status::committed;' in completion
+assert 'const bool historical_commit=result.status==nd::Status::committed;' in completion
 assert 'if(!nd::follows_request(request,before,result)||' in completion
 assert '(!historical_commit&&(nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now))' in completion
 assert completion.index('dialogue_choice_current(d,request,before,*ack)||deferred!=bool(d.deferred)')<completion.index('const bool historical_commit=')

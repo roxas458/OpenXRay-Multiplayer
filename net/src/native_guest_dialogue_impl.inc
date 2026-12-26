@@ -63,8 +63,9 @@ void dialogue_expire(Probe& p,Clock::time_point now){
 // No new request, local effect, synthetic receipt or event can arise here.
 bool dialogue_choice_current(const NativeGuestStage::DialogueStage& d,const native_guest_dialogue::Request& request,
     const native_guest_dialogue::Outcome& before,const native_guest_role::Frame& ack)const{
-    namespace nr=native_guest_role;
+    namespace nr=native_guest_role;namespace nd=native_guest_dialogue;
     return d.subscribed&&d.handling&&!d.pending&&!d.response&&d.current==before&&d.seen==request.ordinal&&
+        d.receipt_request&&nd::same_request(*d.receipt_request,request)&&
         nr::follows(request.ack.scope,ack.scope)&&request.ack.solved.role==ack.solved.role&&
         request.ack.sequence<=ack.sequence&&request.ack.solved.step<=ack.solved.step;
 }
@@ -78,16 +79,23 @@ bool deferred_dialogue_current(const NativeGuestStage::DialogueStage& d,const na
 bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control::Lease& lease,const native_guest_dialogue::Request& request,
     const native_guest_dialogue::Outcome& before,native_guest_dialogue::Outcome result,bool deferred,Clock::time_point now){
     namespace nd=native_guest_dialogue;
-    const auto ack=dialogue_host_ack(peer,p,now);if(!ack||!p.control||!p.control->lease.same_lifetime(lease))return false;
+    // A real synchronous owner callback has already returned. The original
+    // grant's issue age can cross its short deadline during that callback,
+    // while the same role/lease remains live. Preserve only this completed
+    // original receipt; fresh ACK is still required to send it. Deferred
+    // finalization retains its additional current ACK gate.
+    const auto ack=deferred?dialogue_host_ack(peer,p,now):dialogue_host_retained_ack(peer,p,now);
+    if(!ack||!p.control||!p.control->lease.same_lifetime(lease))return false;
     auto& d=p.control->native_guest.dialogue;
     if(!dialogue_choice_current(d,request,before,*ack)||deferred!=bool(d.deferred))return false;
-    // A deferred owner can report an already committed native item/quest
-    // transaction after the periodic presentation census goes incomplete.
-    // Its exact original contact and selected row remain historical facts;
-    // do not rewrite success as recovery. This is not permission to make a
-    // new offer, accept a new choice, or execute a native effect. Those and
-    // all synchronous accepted speech still require the current census.
-    const bool historical_commit=deferred&&result.status==nd::Status::committed;
+    // Either completed native owner path may have already committed the
+    // real original item/quest transaction before the periodic presentation
+    // census changes. Original contact and choice remain historical facts.
+    // This is not permission to make a new offer, accept a new choice, or
+    // execute any effect. New offers and noncommitted speech still require
+    // the actual current census. An exact native committed receipt is never
+    // rewritten to a misleading no-effect denial.
+    const bool historical_commit=result.status==nd::Status::committed;
     if(!nd::follows_request(request,before,result)||
        (!historical_commit&&(nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
         result={deferred?nd::Status::recovery:nd::Status::denied,{},{},{},{},{}};

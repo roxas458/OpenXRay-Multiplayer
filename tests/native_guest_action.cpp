@@ -502,5 +502,40 @@ int main(){
     panel.update(echo_drop_ready,true);panel.echo_drop_key(true);CHECK(!panel.take());
     panel.echo_drop_key(false);panel.echo_drop_key(true);CHECK(panel.take()==na::Verb::drop_echo);
     panel.sent(na::Verb::drop_echo);panel.update(echo_dropped,true);panel.echo_drop_key(true);CHECK(!panel.take());
+    // OP15 keeps actual working detector custody distinct from its pickup
+    // and ground promotion. No PM hand can coexist with the native slot.
+    CHECK(na::echo_active_candidate(0)==na::Verb::subscribe_echo_active&&na::echo_active_candidate(3)==na::Verb::subscribe_echo_drop&&
+          na::echo_active_candidate(na::echo_active_last_attempt)==na::Verb::subscribe);
+    auto active_ready=echo_drop_ready;active_ready.weapon.hand=false;active_ready.echo_activation_available=true;
+    CHECK(na::valid(active_ready)&&na::action_available(na::Verb::activate_echo,active_ready)&&!na::action_available(na::Verb::activate_echo,echo_drop_ready));
+    const na::Receipt active_idle{ack,0,active_ready,true,true,true,true,true,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(echo_drop_idle,active_idle)&&!na::upgrades_extended_idle(active_idle,echo_drop_idle));
+    const na::Request activate{ack,na::Verb::activate_echo,102};auto active_after=active_ready;
+    active_after.status=na::Status::applied;active_after.echo_active=true;active_after.echo_drop_available=false;active_after.native_echo_activate=true;
+    CHECK(na::extended_units(active_after)==na::extended_units(active_ready));
+    const na::Receipt active_receipt{ack,102,active_after,true,true,true,true,true,true,true,true,true,true,true,true,true};
+    const auto echo_active_bytes=na::wire::encode(active_receipt);
+    CHECK(echo_active_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true,true,true,true,true,true)&&echo_active_bytes[3]==15);
+    const auto active_decoded=na::wire::receipt(echo_active_bytes.data(),echo_active_bytes.size());
+    CHECK(active_decoded&&na::echo_active_receipt_follows(activate,*active_decoded,active_ready));
+    CHECK(!na::echo_drop_available(na::Verb::drop_echo,active_after)&&!na::weapon_available(na::Verb::equip_pm,active_after));
+    CHECK(!na::echo_active_available(na::Verb::activate_echo,active_after)&&na::echo_active_available(na::Verb::deactivate_echo,active_after));
+    auto bad_active=active_receipt;bad_active.echo_active=false;CHECK(!na::valid(bad_active));
+    bad_active=active_receipt;bad_active.value.weapon.hand=true;CHECK(!na::valid(bad_active));
+    bad_active=active_receipt;bad_active.value.echo_carried=false;CHECK(!na::valid(bad_active));
+    bad_active=active_receipt;bad_active.value.native_echo_deactivate=true;CHECK(!na::valid(bad_active));
+    bad_active=active_receipt;bad_active.value.native_echo_activate=false;CHECK(!na::echo_active_receipt_follows(activate,bad_active,active_ready));
+    bad_active=active_receipt;++bad_active.ack.scope.identity.birth;CHECK(!na::echo_active_receipt_follows(activate,bad_active,active_ready));
+    auto malformed_active=echo_active_bytes;malformed_active.back()|=16;CHECK(!na::wire::receipt(malformed_active.data(),malformed_active.size()));
+    const na::Request deactivate{ack,na::Verb::deactivate_echo,103};auto inactive=active_after;
+    inactive.echo_active=false;inactive.native_echo_activate=false;inactive.native_echo_deactivate=true;inactive.echo_drop_available=true;
+    const na::Receipt inactive_receipt{ack,103,inactive,true,true,true,true,true,true,true,true,true,true,true,true,true};
+    CHECK(na::echo_active_receipt_follows(deactivate,inactive_receipt,active_after)&&!na::echo_active_receipt_follows(deactivate,inactive_receipt,active_ready));
+    CHECK(na::wire::encode(echo_drop_reply)==echo_drop_bytes); // exact older op14 bytes unchanged
+    panel.clear();panel.focus(true);panel.update(echo_drop_ready,true);panel.echo_active_key(true);CHECK(!panel.take());
+    panel.update(active_ready,true);panel.echo_active_key(true);CHECK(!panel.take()); // earlier held backslash cannot replay
+    panel.echo_active_key(false);panel.echo_active_key(true);CHECK(panel.take()==na::Verb::activate_echo);
+    panel.sent(na::Verb::activate_echo);panel.update(active_after,true);panel.echo_active_key(true);CHECK(!panel.take());
+    panel.echo_active_key(false);panel.echo_active_key(true);CHECK(panel.take()==na::Verb::deactivate_echo);
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

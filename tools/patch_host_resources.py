@@ -89,10 +89,24 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
         '    explicit Touch(bool detached_preparation) : pure_relcase(&Touch::feel_touch_relcase, !detached_preparation) {}\n    bool OXRMP_UnregisteredTouch() const noexcept { return OXRMP_UnregisteredRelcase(); }','detached detector touch readback')
     path=game/'CustomDetector.h';data=replace(source(path),'public:\n    xr_map<K*, ITEM_INFO> m_ItemInfos;',
         'public:\n    CDetectList() = default;\n    explicit CDetectList(bool detached) : Feel::Touch(detached) {}\n    xr_map<K*, ITEM_INFO> m_ItemInfos;\n    bool OXRMP_DetachedEmpty() const noexcept { return OXRMP_UnregisteredTouch() && m_TypesMap.empty() && m_ItemInfos.empty() && feel_touch.empty() && q_nearest.empty() && feel_touch_disable.empty(); }','exact inert detector list constructor and inverse')
+    data=replace(data,'const std::function<ITEM_TYPE(const shared_str&)>& custom_defaults_handler = {})',
+        'const std::function<ITEM_TYPE(const shared_str&)>& custom_defaults_handler = {}, bool load_sounds = true)','reviewed detached detector metadata-only stock load')
+    data=replace(data,'            HUD_SOUND_ITEM::LoadSound(sect, temp, item_type.detect_snds, SOUND_TYPE_ITEM);',
+        '            if (load_sounds) HUD_SOUND_ITEM::LoadSound(sect, temp, item_type.detect_snds, SOUND_TYPE_ITEM);','no private global sound playback resources')
+    data=replace(data,'    void destroy()\n    {',"""    bool OXRMP_DetachedConfigured() const noexcept
+    {
+        if (!OXRMP_UnregisteredTouch() || m_TypesMap.empty() || !m_ItemInfos.empty() ||
+            !feel_touch.empty() || !q_nearest.empty() || !feel_touch_disable.empty()) return false;
+        for (const auto& pair : m_TypesMap) if (!pair.second.detect_snds.sounds.empty()) return false;
+        return true;
+    }
+    void OXRMP_ClearDetachedMetadata() { VERIFY(OXRMP_UnregisteredTouch() && m_ItemInfos.empty()); m_TypesMap.clear(); }
+    void destroy()
+    {""",'exact detached metadata inverse')
     data=replace(data,'public:\n    void scan(Fvector detector_position, const IGameObject* parent);',
         'public:\n    CZoneList() = default;\n    explicit CZoneList(bool detached) : CDetectList<CCustomZone>(detached) {}\n    void scan(Fvector detector_position, const IGameObject* parent);','ordinary or detached zone list')
     data=replace(data,'public:\n    // returns nearest artefact and relative detector signal power',
-        'public:\n    CAfList() = default;\n    explicit CAfList(bool detached) : CDetectList<CArtefact>(detached) {}\n    // returns nearest artefact and relative detector signal power','ordinary or detached artefact list')
+        'public:\n    CAfList() = default;\n    explicit CAfList(bool detached) : CDetectList<CArtefact>(detached) {}\n    bool OXRMP_DetachedContact(CArtefact* a) { return OXRMP_DetachedConfigured() && a && feel_touch_contact(a); }\n    std::pair<CArtefact*,float> OXRMP_ScanDetached(Fvector, const IGameObject*, float, const xr_vector<CArtefact*>&);\n    // returns nearest artefact and relative detector signal power','ordinary or detached artefact list')
     data=replace(data,'protected:\n    CUIArtefactDetectorBase* m_ui{};',
         'protected:\n    explicit CCustomDetector(bool detached) : m_artefacts(detached), m_zones(detached) {}\n    void OXRMP_LoadDetectorParameters(LPCSTR section);\n    CUIArtefactDetectorBase* m_ui{};','private detached detector original numeric loader')
     data=replace(data,'public:\n    virtual ~CCustomDetector();',
@@ -102,8 +116,44 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
         '    OXRMP_LoadDetectorParameters(section);','stock calls identical original detector numeric load')
     out[path]=replace(data,'void CCustomDetector::shedule_Update(u32 dt)',
         'void CCustomDetector::OXRMP_LoadDetectorParameters(LPCSTR section)\n{\n    m_fAfDetectRadius = pSettings->read_if_exists(section, "af_radius", 30.0f);\n    m_fRadius = pSettings->read_if_exists(section, "radius", m_fAfDetectRadius);\n    m_fAfVisRadius = pSettings->read_if_exists(section, "af_vis_radius", 3.0f);\n    m_fDecayRate = pSettings->read_if_exists(section, "decay_rate", 0.0f);\n}\n\nvoid CCustomDetector::shedule_Update(u32 dt)','same actual detector numeric values, no HUD/sound/list load')
+    # Transient checked native contact list; no registration, callbacks,
+    # map markers, sounds or persistent raw artefact pointers.
+    path=game/'CustomDetector.cpp';data=out[path]
+    out[path]=data+b"""
+std::pair<CArtefact*,float> CAfList::OXRMP_ScanDetached(Fvector position,const IGameObject* owner,float visibility,const xr_vector<CArtefact*>& actual)
+{
+    if (!OXRMP_DetachedConfigured() || !owner || actual.size()>64) return {};
+    struct Clear { CAfList& list; ~Clear(){list.m_ItemInfos.clear();} } clear{*this};
+    for (auto* a : actual)
+    {
+        if (!a || a->H_Parent() || !feel_touch_contact(a)) return {};
+        auto found=m_TypesMap.find(a->cNameSect());
+        if (found==m_TypesMap.end()) return {};
+        auto inserted=m_ItemInfos.try_emplace(a);
+        if (!inserted.second) return {};
+        inserted.first->second.curr_ref=&found->second;
+    }
+    // Same native nearest distance/radius and stock SwitchVisibility(true)
+    // code. update_sound sees no loaded sound rows and simply returns.
+    return scan(position,owner,visibility);
+}
+"""
     path=game/'SimpleDetector.h';out[path]=replace(source(path),'protected:\n    void Scan() override;',
         'protected:\n    explicit CSimpleDetector(bool detached) : CCustomDetector(detached) { m_artefacts.m_af_rank = 1; }\n    void Scan() override;','native detached Echo subtype')
+    path=game/'ParticlesPlayer.h';out[path]=replace(source(path),'    void net_SpawnParticles();',
+        '    void net_SpawnParticles();\n    bool OXRMP_ParticleOwner(const IGameObject* expected) const noexcept { return expected && m_self_object==expected; }','exact stock artifact particle owner')
+    path=game/'Artefact.h';out[path]=replace(source(path),'    bool CanBeInvisible();',
+        '    bool CanBeInvisible();\n    bool OXRMP_DetectorRevealOwner() const noexcept;\n    const shared_str& OXRMP_DetectorIdleParticles() const noexcept { return m_sParticlesName; }','exact actual stock artefact reveal resource witness')
+    path=game/'Artefact.cpp';data=replace(source(path),'#include "Artefact.h"','#include "Artefact.h"\n#include <cmath>','finite stock reveal resource check');out[path]=replace(data,'bool CArtefact::CanBeInvisible() { return (m_detectorObj != NULL); }',
+        """bool CArtefact::CanBeInvisible() { return (m_detectorObj != NULL); }
+bool CArtefact::OXRMP_DetectorRevealOwner() const noexcept
+{
+    return !H_Parent() && !m_activationObj && m_detectorObj && m_detectorObj->m_parent==this &&
+        OXRMP_ParticleOwner(static_cast<const IGameObject*>(this)) &&
+        (getVisible() || (!m_bLightsEnabled || (!m_pTrailLight && GEnv.Render &&
+            std::isfinite(m_fTrailLightRange) && m_fTrailLightRange>0.f && m_fTrailLightRange<=100.f &&
+            std::isfinite(m_TrailLightColor.r) && std::isfinite(m_TrailLightColor.g) && std::isfinite(m_TrailLightColor.b))));
+}""",'no detached/scripted artifact reveal or unsafe light recreation')
     path=game/'ShootingObject.h';out[path]=replace(source(path),'class CShootingObject : public IAnticheatDumpable\n{',
         'namespace oxrmp::managed_supply { class LocalPM; }\nclass CShootingObject : public IAnticheatDumpable\n{\n    friend class oxrmp::managed_supply::LocalPM;','private stock PM fire resource initialization only')
     path=engine/'xr_collide_form.h';data=replace(source(path),'class ENGINE_API CCF_Skeleton : public ICollisionForm',

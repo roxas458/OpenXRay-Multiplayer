@@ -372,7 +372,7 @@ int main(int argc,char** argv)try{
     // No provider on Raven, no jacket/box result mixed with ground pickup.
     bool jacket_provider=true,jacket_drop_provider=false,jacket_carried_fixture=false,echo_provider=true,echo_drop_provider=false,echo_carried_fixture=false;std::uint8_t box_provider=9;unsigned new_effects=0;
     auto gear_pump=[&]{pump();(void)host.set_native_guest_jacket_host(*a->lease,jacket_provider);
-        (void)host.set_native_guest_expanded_boxes_host(*a->lease,box_provider);(void)host.set_native_guest_jacket_drop_host(*a->lease,jacket_drop_provider);(void)host.set_native_guest_echo_host(*a->lease,echo_provider);(void)host.set_native_guest_echo_drop_host(*a->lease,echo_drop_provider);};
+        (void)host.set_native_guest_expanded_boxes_host(*a->lease,box_provider);(void)host.set_native_guest_jacket_drop_host(*a->lease,jacket_drop_provider);(void)host.set_native_guest_echo_host(*a->lease,echo_provider);(void)host.set_native_guest_echo_drop_host(*a->lease,echo_drop_provider);(void)host.set_native_guest_echo_active_host(*a->lease,echo_carried_fixture&&!actual_hand);};
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_jacket));
     CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::take_box_tin));
     ++pm_next;wait("Fox exact new custody inventory refresh",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
@@ -415,6 +415,39 @@ int main(int argc,char** argv)try{
     // Fresh intentional pickup after a complete stock promotion is distinct
     // from a duplicate ordinal and may restore that single carried row.
     custody_round(na::Verb::pickup_echo);CHECK(new_effects==6&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_echo));
+    // Actual ENet OP15 fixture: exact native source state represented by
+    // owner callback only. No detector asset, scan or gameplay run here.
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::activate_echo));
+    if(actual_hand){
+        CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::activate_echo));
+        ++pm_next;wait("holster before active Echo",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::holster_pm);});
+        wait("exact holster source",[&]{gear_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::holster_pm);actual_hand=false;
+            CHECK(host.set_native_guest_echo_active_host(*a->lease,true));
+            na::Outcome state{na::Status::applied,3,true,0,3,true,{true,true,false,8,0}};state.extended={true,extra_counts};state.jacket_known=true;state.echo_known=state.echo_carried=true;return state;});});
+        wait("exact holster receipt before detector refresh",[&]{gear_pump();auto v=action_view(*a);return v&&v->status==na::Status::applied&&v->weapon.known&&!v->weapon.hand;});
+    }
+    // A provider can become ready after the preceding passive receipt was
+    // queued. Read exact current state once before selecting an active action.
+    ++pm_next;wait("refresh exact native Echo availability",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
+    wait("actual Echo provider readback",[&]{gear_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+        CHECK(req.request().ordinal==pm_next&&req.request().verb==na::Verb::refresh_weapon);
+        na::Outcome state{na::Status::applied,3,true,0,3,true,{true,true,false,8,0}};state.extended={true,extra_counts};state.jacket_known=true;state.echo_known=state.echo_carried=true;return state;});});
+    wait("active Echo separate current readiness",[&]{gear_pump();auto v=action_view(*a);return v&&v->echo_activation_available;});
+    unsigned toggles=0;
+    for(const auto verb:{na::Verb::activate_echo,na::Verb::deactivate_echo}){
+        ++pm_next;wait("exact explicit Echo toggle",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
+        CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb)&&!host.handle_native_guest_action(*b->lease,consume));
+        wait("one actual owner Echo toggle callback",[&]{gear_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
+            CHECK(req.request().ordinal==pm_next&&req.request().verb==verb&&req.lease().same_lifetime(*a->lease));++toggles;
+            na::Outcome state{na::Status::applied,3,true,0,3,true,{true,true,false,8,0}};state.extended={true,extra_counts};state.jacket_known=true;state.echo_known=state.echo_carried=true;
+            state.echo_active=verb==na::Verb::activate_echo;state.native_echo_activate=state.echo_active;state.native_echo_deactivate=!state.echo_active;return state;});});
+        wait("exact active Echo native receipt",[&]{gear_pump();const auto v=action_view(*a);return v&&v->status==na::Status::applied&&v->echo_carried&&v->echo_active==(verb==na::Verb::activate_echo)&&
+            v->native_echo_activate==(verb==na::Verb::activate_echo)&&v->native_echo_deactivate==(verb==na::Verb::deactivate_echo);});
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
+        if(verb==na::Verb::activate_echo)CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::drop_echo)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::equip_pm));
+    }
+    CHECK(toggles==2);
     box_provider=0;CHECK(host.set_native_guest_expanded_boxes_host(*a->lease,0));
     wait("old display press after box provider withdrawal",[&]{gear_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_tin);});
     wait("withdrawn box provider denies without replay",[&]{gear_pump();const auto v=action_view(*a);return v&&v->status==na::Status::denied;});
@@ -510,6 +543,32 @@ int main(int argc,char** argv)try{
         return receipt&&receipt->status==nd::Status::denied;});
     CHECK(host.take_native_guest_dialogue_events().empty());scan_complete=true;
     wait("canonical scene recovers after complete census",[&]{pump();return complete(*a)&&complete(*b);});
+    // A synchronous real owner result has the same historical semantics as
+    // a deferred completion. The native fixture returns once, after the
+    // original issued ACK ages but exact role stays alive on WAN. The
+    // scene census may change as a consequence of the completed quest.
+    wait("visit for synchronous quest completion",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::begin,0,0);});
+    wait("synchronous quest offer",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){
+        return nd::Outcome{nd::Status::offered,contact,171,{"One-time original reward"},{},{}};});});
+    wait("exact synchronous quest choice",[&]{pump();const auto v=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);return v&&v->token==171;});
+    wait("synchronous quest selection",[&]{pump();return a->ep.submit_native_guest_dialogue(*a->offer,fox,a->grant,*a->local,nd::Verb::choose,171,0);});
+    unsigned sync_commits=0;
+    wait("synchronous quest result survives issued ACK gap",[&]{pump();return host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted& req){
+        CHECK(req.request().verb==nd::Verb::choose&&req.request().token==171&&req.lease().same_lifetime(*a->lease));
+        ++sync_commits;scan_complete=false;
+        if(argc==4){
+            a->ack_paused=true;
+            wait("same synchronous quest role with aged issued ACK",[&]{pump();CHECK(host.native_guest_role_request(*a->lease));return !host.native_guest_role_current(*a->lease);});
+        }else pump();
+        CHECK(!host.agent_scan_verified());
+        return nd::Outcome{nd::Status::committed,contact,0,{},"One-time original reward","Completed"};
+    });});
+    CHECK(sync_commits==1&&!host.native_guest_dialogue_deferred(*a->lease)&&!host.handle_native_guest_dialogue(*a->lease,[&](const nd::Accepted&){++sync_commits;return nd::Outcome{};}));
+    a->ack_paused=false;
+    wait("one retained synchronous quest receipt after fresh ACK",[&]{pump();const auto v=a->ep.native_guest_dialogue_view(*a->offer,fox,a->grant,*a->local);
+        return v&&v->status==nd::Status::committed&&v->selected=="One-time original reward";});
+    CHECK(sync_commits==1&&host.take_native_guest_dialogue_events().size()==1);
+    scan_complete=true;wait("scene recovered after original quest consequence",[&]{pump();return complete(*a)&&complete(*b);});
     // Duplicate claim for the same enrolled person must not take over.
     CHECK(duplicate.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     const auto duplicate_offer=open(duplicate);CHECK(duplicate.request_observer_pairing(duplicate_offer,fox));
@@ -552,7 +611,7 @@ int main(int argc,char** argv)try{
     CHECK(!a->ep.native_guest_action_view(old_offer,fox,old_grant,old_local)&&!action_view(*a));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm)); // old ordinals/effects cannot cross rejoin
     CHECK(!host.handle_native_guest_action(old_lease,consume));
-    CHECK(!host.set_native_guest_jacket_host(old_lease,true)&&!host.set_native_guest_expanded_boxes_host(old_lease,15)&&!host.set_native_guest_jacket_drop_host(old_lease,true)&&!host.set_native_guest_echo_host(old_lease,true)&&!host.set_native_guest_echo_drop_host(old_lease,true));
+    CHECK(!host.set_native_guest_jacket_host(old_lease,true)&&!host.set_native_guest_expanded_boxes_host(old_lease,15)&&!host.set_native_guest_jacket_drop_host(old_lease,true)&&!host.set_native_guest_echo_host(old_lease,true)&&!host.set_native_guest_echo_drop_host(old_lease,true)&&!host.set_native_guest_echo_active_host(old_lease,true));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_jacket)&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::take_box_tin));
     CHECK(!host.native_guest_dialogue_deferred(old_lease)&&!host.complete_native_guest_dialogue(old_lease,*original,final_choice)&&
           !host.complete_native_guest_dialogue(*a->lease,*original,final_choice));

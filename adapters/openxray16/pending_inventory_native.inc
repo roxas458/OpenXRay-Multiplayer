@@ -146,13 +146,13 @@ class Runtime final {
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
-    ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
+    ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;HandApply echo_apply_;EchoReady echo_ready_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;std::optional<std::uint8_t> drop_count_before_;
     std::optional<personal::Item> drop_jacket_before_,drop_echo_before_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();failed_=true;frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
@@ -353,6 +353,38 @@ public:
             return {outcome.status,std::move(current)};
         }catch(...){return reload_fault();}
     }
+    bool bind_echo_active(lifetime::Mark owner,HandApply apply,EchoReady ready){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||echo_apply_||echo_ready_||!apply||!ready)return false;
+        echo_apply_=std::move(apply);echo_ready_=std::move(ready);return true;
+    }
+    bool echo_context(const guest_story::Scope& exact)const{
+        return echo_apply_&&echo_ready_&&view_scope_&&guest_story::same_owner_scope(*view_scope_,exact)&&custody_.owns(view_life_)&&
+            !frozen_&&!failed_&&!world_busy()&&!capture_pending_&&!route_source_&&!Device.Paused()&&!party_rollback::actions_blocked()&&
+            !typed_stock_quest::native::transaction_active();
+    }
+    bool echo_available(const guest_story::Scope& exact,bool equip)const{
+        if(!echo_context(exact))return false;
+        const auto actual=view(exact);
+        return actual&&managed_supply::echo_active::project(*actual,equip)&&echo_context(exact)&&echo_ready_(exact,*actual,equip)&&echo_context(exact);
+    }
+    HandOutcome activate_echo(const guest_story::Scope& exact,bool equip){
+        if(!echo_context(exact))return {};
+        const auto before=view(exact);if(!before||!echo_context(exact))return {};
+        const auto projected=managed_supply::echo_active::project(*before,equip);
+        if(!projected||!echo_ready_(exact,*before,equip)||!echo_context(exact))return {ph::Status::denied,before};
+        const auto apply=echo_apply_;const auto owner=view_life_;
+        if(!rl::journal().begin(owner))return {};
+        try{
+            const auto outcome=apply(exact,*before,equip);
+            if(outcome.status==ph::Status::recovery||!rl::journal().owns(owner)||!custody_.owns(owner))return reload_fault();
+            auto current=view(exact);if(!current||!custody_.owns(owner))return reload_fault();
+            if(outcome.status==ph::Status::applied){
+                if(!outcome.state||!(*outcome.state==*current)||!(*current==*projected))return reload_fault();
+            }else if(outcome.status!=ph::Status::denied||!(*current==*before)||(outcome.state&&!(*outcome.state==*before)))return reload_fault();
+            if(!rl::journal().finish(owner))return reload_fault();
+            return {outcome.status,std::move(current)};
+        }catch(...){return reload_fault();}
+    }
     bool equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner){
         // A callback that lost its native row while checking the result
         // must never poison a replacement scene/participant. The original
@@ -361,7 +393,7 @@ public:
         // equality plus live marks proves that same binding without allocating
         // or consulting an external/native callback in the fault path.
         if(!guest_story::live(exact)||exact.role!=guest_story::Role::managed_host_participant||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||
-           !view_life_.same(owner)||!custody_.owns(owner)||(!reload_apply_&&!hand_apply_))return false;
+           !view_life_.same(owner)||!custody_.owns(owner)||(!reload_apply_&&!hand_apply_&&!echo_apply_))return false;
         if(!rl::journal().fault_after(owner))return false;
         const bool report=!failed_;world_fault();
         if(report)Msg("! OXRMP: private equipment final local readback failed; previous common save retained");
@@ -888,6 +920,15 @@ bool managed_pm_hand_available(const guest_story::Scope& exact,bool equip)noexce
 }
 HandOutcome managed_pm_hand(const guest_story::Scope& exact,bool equip)noexcept{
     try{return runtime().hand_pm(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+}
+bool bind_managed_echo_active(lifetime::Mark m,HandApply apply,EchoReady ready)noexcept{
+    try{return runtime().bind_echo_active(m,std::move(apply),std::move(ready));}catch(...){return false;}
+}
+bool managed_echo_active_available(const guest_story::Scope& exact,bool equip)noexcept{
+    try{return runtime().echo_available(exact,equip);}catch(...){return false;}
+}
+HandOutcome managed_echo_active(const guest_story::Scope& exact,bool equip)noexcept{
+    try{return runtime().activate_echo(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
 }
 bool managed_equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
     try{return runtime().equipment_postcondition_fault(exact,owner);}catch(...){return false;}

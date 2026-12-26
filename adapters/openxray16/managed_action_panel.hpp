@@ -10,12 +10,12 @@ class ManagedActionPanel final{
     // Three separate physical edges: C selects a recipe, Z drops it, L
     // picks it up. O uses it and Q takes it from an eligible native box.
     // Changing selection cannot replay an already held key.
-    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{};unsigned selected_{};
+    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{};unsigned selected_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         native_guest_action::action_available(verb,*view_)&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
-    void clear()noexcept{held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -79,6 +79,12 @@ public:
     void echo_drop_key(bool down)noexcept{
         if(!down){echo_drop_held_=false;return;}if(echo_drop_held_)return;echo_drop_held_=true;
         if(allowed(Verb::drop_echo)&&!queued_)queued_=Verb::drop_echo;
+    }
+    void echo_active_key(bool down)noexcept{
+        if(!down){echo_active_held_=false;return;}if(echo_active_held_)return;echo_active_held_=true;
+        if(!view_)return;
+        const auto verb=view_->echo_active?Verb::deactivate_echo:Verb::activate_echo;
+        if(allowed(verb)&&!queued_)queued_=verb;
     }
     unsigned selected_extended()const noexcept{return selected_;}
     // One physical mouse edge, not two independent verb buttons. A newer

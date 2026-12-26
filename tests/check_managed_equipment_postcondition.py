@@ -26,7 +26,10 @@ ordered(gear,'caps&na::capability(verb)','const auto recovery=','managed_equipme
 # effect. Restrict the earlier no-fault assertion to unrelated supply/refresh.
 fire=between(reg,'native_guest_action::Outcome consume_managed_discharge(','void managed_action_frame(')
 ordered(fire,'const auto result=projectile::execute_guest_discharge','const auto postcommit_fault=','managed_attribution_postcommit_fault','managed_equipment_postcondition_fault(admitted,owner)')
-prior=reg[:reg.index('if(na::weapon_verb(verb))')].replace(fire,'')
+echo=between(reg,'if(na::echo_active_verb(verb))','if(verb==na::Verb::drop_echo)')
+ordered(echo,'managed_echo_active_ready','const auto recovery=','managed_equipment_postcondition_fault','managed_echo_active(*admitted,equip)',
+        'native_result.status==gear::Status::recovery','managed_medkit_inventory(*row)','*actual==*projected','na::matches_verb(verb,applied)')
+prior=reg[:reg.index('if(na::weapon_verb(verb))')].replace(fire,'').replace(echo,'')
 assert 'managed_equipment_postcondition_fault' not in prior
 assert 'managed_equipment_postcondition_fault' not in reg[reg.index('// H/G/F'):]
 print('MANAGED_EQUIPMENT_POSTCONDITION_SOURCE_OK exact local owner uncertainty blocks later saves/actions; no lost-ACK or refresh fault')

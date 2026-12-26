@@ -152,6 +152,14 @@ extern "C" XR_EXPORT bool oxrmp_burst_particle_group_v1(IRender* expected, std::
         !duration || duration > 5000)
         return false;
     return RImplementation.PSLibrary.OXRMP_ResolveIdleGroup(fingerprint, output, capacity, duration);
+}
+// Actual native host detector resource check; no spectator permission or
+// network-selected asset. The caller independently proves the exact stock
+// artefact and its locally installed reveal parameters.
+extern "C" XR_EXPORT bool oxrmp_detector_particle_v1(IRender* expected,std::uint64_t fingerprint,char* output,std::size_t capacity)
+{
+    if (expected!=&RImplementation || expected!=GEnv.Render || ::g_bRendering) return false;
+    return RImplementation.PSLibrary.OXRMP_ResolveDetectorParticle(fingerprint,output,capacity);
 }''')
     ])
     replace('xrRender/PSLibrary.h',[
@@ -161,7 +169,8 @@ extern "C" XR_EXPORT bool oxrmp_burst_particle_group_v1(IRender* expected, std::
         (b'    PS::CPGDef* FindPGD(LPCSTR name);',b'''    PS::CPGDef* FindPGD(LPCSTR name);
     // Closed local query for detached guest idle rendering only. Resolves
     // actual dependencies before stock creation, with no stock path changes.
-    bool OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity, std::uint32_t duration = 0);''')
+    bool OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output, std::size_t capacity, std::uint32_t duration = 0);
+    bool OXRMP_ResolveDetectorParticle(std::uint64_t fingerprint,char* output,std::size_t capacity);''')
     ])
     replace('xrRender/PSLibrary.cpp',[
         (b'#include "ParticleGroup.h"',b'''#include "ParticleGroup.h"
@@ -221,6 +230,7 @@ bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output,
     // must independently match the exact stock iFloor(time_limit*1000.f)
     // lifetime observed on its original auto-removing host particles.
     if (!duration) {if (chosen->m_fTimeLimit > 0.f) return false;}
+    else if(duration==UINT32_MAX) {if(std::abs(chosen->m_fTimeLimit)>86400.f)return false;} // native non-auto-remove detector particles
     else {
         const float ms=chosen->m_fTimeLimit*1000.f;
         if(!std::isfinite(ms)||ms<1.f||ms>5000.f||std::uint32_t(ms)!=duration)return false;
@@ -289,6 +299,35 @@ bool CPSLibrary::OXRMP_ResolveIdleGroup(std::uint64_t fingerprint, char* output,
     if (!enabled) return false;
     std::memcpy(output, chosen->m_Name.c_str(), chosen->m_Name.size() + 1);
     return true;
+}
+
+bool CPSLibrary::OXRMP_ResolveDetectorParticle(std::uint64_t fingerprint,char* output,std::size_t capacity)
+{
+    if(!output||!capacity)return false;
+    output[0]=0;
+    if(!fingerprint||m_PEDs.empty()||m_PEDs.size()>32768)return false;
+    PS::CPEDef* chosen=nullptr;pcstr previous=nullptr;
+    for(auto* candidate:m_PEDs){
+        if(!candidate||!candidate->Name()||!candidate->m_Name.size())return false;
+        const auto* name=candidate->Name();
+        if(previous&&xr_strcmp(previous,name)>0)return false;previous=name;
+        if(oxrmp_idle_fingerprint(name)!=fingerprint)continue;
+        if(chosen)return false;chosen=candidate;
+    }
+    // Same exact stock lookup preference: standalone PED before group.
+    // Group dependencies take the existing fully checked native path.
+    if(!chosen)return OXRMP_ResolveIdleGroup(fingerprint,output,capacity,UINT32_MAX);
+    const auto* name=chosen->Name();
+    if(FindPED(name)!=chosen||chosen->m_Name.size()>=capacity||chosen->m_MaxParticles<=0||
+       chosen->m_MaxParticles>8192||!chosen->m_Actions.pointer()||chosen->m_Actions.size()<sizeof(u32)||
+       chosen->m_Actions.size()>1048576u)return false;
+    u32 actions=0;std::memcpy(&actions,chosen->m_Actions.pointer(),sizeof(actions));
+    if(!actions||actions>1024||chosen->m_Actions.size()<sizeof(u32)*(1u+actions))return false;
+    if(chosen->m_Flags.is(PS::CPEDef::dfTimeLimit)&&(!std::isfinite(chosen->m_fTimeLimit)||chosen->m_fTimeLimit<=0.f||chosen->m_fTimeLimit>86400.f))return false;
+    if(chosen->m_Flags.is_any(PS::CPEDef::dfFramed|PS::CPEDef::dfRandomFrame)&&
+       (chosen->m_Frame.m_iFrameCount<=0||chosen->m_Frame.m_iFrameCount>256||chosen->m_Frame.m_iFrameDimX<=0||
+        !std::isfinite(chosen->m_Frame.m_fSpeed)))return false;
+    std::memcpy(output,name,chosen->m_Name.size()+1);return true;
 }
 
 void CPSLibrary::RenamePED(PS::CPEDef* src, LPCSTR new_name)''')

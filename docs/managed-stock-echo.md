@@ -73,3 +73,34 @@ a common world, with the original same stock mesh visible after drop and no
 duplicate item, then save/rejoin at each confirmed state. The HUD still reports
 the detector as carried/off, not equipped or scanning. Source checks are not a
 Windows native build, audio/resource decoder test, or retail playtest.
+
+## Protected active slot and native artefact scan (OP15)
+
+The exact same existing private pristine Echo can now enter or leave
+`DETECTOR_SLOT` with the backslash key (`\`). Both the original private
+CSE and the logical personal row remain unchanged. The native local
+`CSimpleDetector` working/idle state and real inventory slot, not the
+input request, establish the persisted `State.detector` field. The first
+bounded lane requires the PM to be holstered; one real active protected
+slot at a time. Existing pickup `]` and drop `[` stay separate; the
+active detector must be deactivated before dropping. No additional item is
+granted. Separate OP15 receipts prove the actual slot transition, while
+older negotiated peers do not receive unsupported active-state claims.
+
+A current exact native guest owner frame runs the original stock
+ObjectSpace nearest contact query and actual CAfList section/rank/range
+scan. The stock type metadata is loaded without actor0 global HUD/sound or
+registered Feel::Touch callbacks; the temporary exact canonical A-Life
+artefact list is retained only inside that synchronous scan. Near eligible
+hidden artefacts undergo the real stock `SwitchVisibility(true)` path
+after local particle-library, sound, bone and native source preflight.
+The existing canonical OV13 world-visibility path sees actual revealed
+stock objects. Unsupported sources/effects are omitted. No client-supplied
+target, guessed hidden coordinates, or synthetic reveal is created.
+
+This is not a full stock detector presentation: no first-person detector
+HUD, detection beep UI/audio, zone beeps, or third-person held model is
+claimed for the protected guest. It supports the bounded actual artefact
+reveal mechanic, not arbitrary detector models or artefact pickup. The
+original host detector remains unchanged. Actual Windows paired testing
+still requires the user's manual matched build.

@@ -17,11 +17,11 @@ ordered(c,'take_box_tin,subscribe_jacket_drop,drop_jacket','jacket_drop_verb(Ver
         'subscribe_jacket_drop:gear_box_candidate(attempt-3)','jacket_drop_upgrade_candidate','!previous.jacket_drop&&next.jacket_drop',
         'jacket_drop_receipt_follows','reply.jacket_drop','request.ordinal==reply.ordinal','nr::follows(request.ack.scope,reply.ack.scope)',
         'jacket_drop_available(request.verb,before)','jacket_drop?60:expanded_boxes?59:gear?56:consumption?55',
-        'start(r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11','if(r.jacket_drop)c::put','if(!ack){ack=read(d,n,12)','dflags>3','out.value.native_jacket_drop=bool(dflags&2u)')
+        'start(r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11','if(r.jacket_drop)c::put','if(!ack){ack=read(d,n,12)','dflags>3','out.value.native_jacket_drop=bool(dflags&2u)')
 assert 'struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};' in c
 n=read('net/src/native_guest_action_endpoint.inc');i=read('net/src/native_guest_action_impl.inc')
 ordered(n,'set_native_guest_jacket_drop_host','lease.same_lifetime','jacket_drop_ready_at={}','native_guest_role_current(lease)','jacket_drop_ready_at=Clock::now()',
-        'prior->echo_drop','native_guest_action_upgrade_attempts>=21','na::echo_drop_upgrade_candidate','na::echo_drop_candidate(attempts)',
+        'prior->echo_active','native_guest_action_upgrade_attempts>=24','na::echo_active_upgrade_candidate','na::echo_active_candidate(attempts)',
         'value.jacket_drop_available=false','!na::action_available(verb,*view)','action_jacket_drop_current(row.first,row.second,now)',
         'const na::Accepted accepted','!value.jacket_drop_available&&!value.native_jacket_drop','a.deferred=*request','complete_native_guest_action','matches_verb(a.deferred->verb,value)')
 ordered(i,'action_jacket_drop_current','a.jacket_drop_protocol&&!a.recovery','now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)','action_host_ack(peer,p,now)',

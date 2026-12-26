@@ -5,6 +5,7 @@
 #include "SimpleDetector.h"
 #include "xrEngine/defines.h"
 namespace oxrmp::managed_supply {
+class StockRuck;
 namespace echo_native {
 using cartridge_recipe::Reader;
 struct Config {
@@ -127,24 +128,89 @@ inline bool mesh_exists(const Config& c){
     string_path file;return FS.exist(file,"$game_meshes$",(c.model+".ogf").c_str());
 }
 }
-// Actual stock CSimpleDetector in the protected CInventory, with the two
-// stock Feel::Touch lists deliberately detached and empty. Never enter
-// detector ToggleDetector/Scan, ordinary HUD, sound, Lua, or stock spawn.
+// Actual stock CSimpleDetector in the protected CInventory, with no global
+// Feel::Touch registration. Active private CAfList metadata and temporary
+// exact contacts use native scan; never enter generic detector ToggleDetector,
+// HUD Scan/animation, player HUD, sound, Lua, or stock spawn.
 class LocalEcho final:public CSimpleDetector,public LocalUnit {
+    friend class StockRuck;
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
     echo_native::Config config_;
-    IRender* renderer_{};IRenderVisual* model_{};
+    IRender* renderer_{};IRenderVisual* model_{};bool equipped_{};
     explicit LocalEcho(echo_native::Config c):CSimpleDetector(true),config_(std::move(c)){}
     bool owner_context()const noexcept{return settings_==pSettings&&persistent_==g_pGamePersistent&&thread_==std::this_thread::get_id()&&jacket_native::context();}
     bool detached_lists()const noexcept{return m_artefacts.OXRMP_DetachedEmpty()&&m_zones.OXRMP_DetachedEmpty();}
     u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|(config_.use_condition?FUsingCondition:0)|(config_.ruck?FRuckDefault:0)|(config_.sprint?FAllowSprint:0));}
+    bool slot_exact()const{
+        auto* inv=m_pInventory;const auto* self=static_cast<const CInventoryItem*>(this);
+        if(!inv)return !equipped_&&!H_Parent()&&CurrPlace()==eItemPlaceUndefined&&CurrSlot()==NO_ACTIVE_SLOT;
+        const auto* actor=dynamic_cast<const CActor*>(H_Parent());
+        if(!actor||actor==g_actor||&actor->inventory()!=inv||inv->GetOwner()!=static_cast<const CInventoryOwner*>(actor)||
+           std::count(inv->m_all.begin(),inv->m_all.end(),self)!=1||
+           std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)!=(equipped_?0:1))return false;
+        if(!equipped_)return CurrPlace()==eItemPlaceRuck&&CurrSlot()==NO_ACTIVE_SLOT;
+        if(inv->LastSlot()<DETECTOR_SLOT||inv->GetActiveSlot()!=NO_ACTIVE_SLOT||inv->GetNextActiveSlot()!=NO_ACTIVE_SLOT||
+           inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||inv->ItemFromSlot(DETECTOR_SLOT)!=self||
+           inv->m_ruck.size()+1u!=inv->m_all.size()||CurrPlace()!=eItemPlaceSlot||CurrSlot()!=DETECTOR_SLOT)return false;
+        for(u16 slot=inv->FirstSlot();slot<=inv->LastSlot();++slot)
+            if(inv->ItemFromSlot(slot)!=(slot==DETECTOR_SLOT?self:nullptr))return false;
+        return true;
+    }
+    bool activate_ready(){
+        return (!config_.use_condition||config_.decay==0.f)&&echo_native::world_loader_ready()&&
+            pSettings->line_exist(echo_recipe::section,"af_class_1")&&detached_lists();
+    }
+    bool load_scan_metadata(){
+        if(!activate_ready())return false;
+        // Exact stock class/section/rank/radius loader, without shared HUD
+        // sounds or map spots. No Feel::Touch registration occurs.
+        m_artefacts.load(echo_recipe::section,"af",[this](const shared_str&){
+            return ITEM_TYPE{.radius=m_fAfDetectRadius};
+        },false);
+        if(m_artefacts.OXRMP_DetachedConfigured())return true;
+        m_artefacts.OXRMP_ClearDetachedMetadata();return false;
+    }
+    bool set_active(CInventory& inv,CSE_ALifeItem& base,const personal::Item& row,bool equip,std::size_t offset){
+        if(!echo_recipe::item(row)||m_pInventory!=&inv||!base.owner||!H_Parent()||base.ID_Parent!=H_Parent()->ID()||
+           !exact(base,row.id)||equip==equipped_)return false;
+        auto* actor=dynamic_cast<CActor*>(H_Parent());auto* self=static_cast<CInventoryItem*>(this);
+        if(!actor||actor==g_actor||(equip&&!actor->g_Alive())||inv.LastSlot()<DETECTOR_SLOT||inv.m_slots.size()!=std::size_t(inv.LastSlot())+1u||offset>=inv.m_all.size()||
+           inv.m_all[offset]!=self||inv.m_ruck.capacity()<inv.m_all.size()||inv.GetActiveSlot()!=NO_ACTIVE_SLOT||
+           inv.GetNextActiveSlot()!=NO_ACTIVE_SLOT||inv.GetPrevActiveSlot()!=NO_ACTIVE_SLOT)return false;
+        if(equip&&(!inv.IsSlotsUseful()||inv.m_blocked_slots.size()!=inv.m_slots.size()||inv.IsSlotBlocked(DETECTOR_SLOT)||
+           offset>=inv.m_ruck.size()||inv.m_ruck[offset]!=self||inv.m_slots[DETECTOR_SLOT].m_pIItem))return false;
+        if(!equip&&offset>inv.m_ruck.size())return false;
+        if(equip){try{if(!load_scan_metadata())return false;}catch(...){m_artefacts.OXRMP_ClearDetachedMetadata();return false;}}
+        auto change=[&](bool on){
+            if(on)inv.m_ruck.erase(inv.m_ruck.begin()+offset);
+            else inv.m_ruck.insert(inv.m_ruck.begin()+offset,self);
+            inv.m_slots[DETECTOR_SLOT].m_pIItem=on?self:nullptr;
+            m_ItemCurrPlace.type=on?eItemPlaceSlot:eItemPlaceRuck;m_ItemCurrPlace.slot_id=on?DETECTOR_SLOT:NO_ACTIVE_SLOT;
+            // Real stock offhand detector state. Do NOT invoke ToggleDetector,
+            // OnStateSwitch or global player HUD/animation/sound callbacks.
+            m_bWorking=on;SetState(on?eIdle:eHidden);SetNextState(on?eIdle:eHidden);equipped_=on;
+            inv.CalcTotalWeight();inv.InvalidateState();
+        };
+        change(equip);
+        if(!equip)m_artefacts.OXRMP_ClearDetachedMetadata();
+        try{if(exact(base,row.id))return true;}catch(...){}
+        // Same native item/slot inverse; no additional CSE or logical row.
+        try{
+            if(!equip&&!load_scan_metadata())std::terminate();
+            change(!equip);
+            if(equip)m_artefacts.OXRMP_ClearDetachedMetadata();
+            if(!exact(base,row.id))std::terminate();
+        }catch(...){std::terminate();}
+        return false;
+    }
     bool resources_exact(){
         const auto now=echo_native::config();if(!now||!(*now==config_)||!ordinary_flags()||GetCondition()!=1.f||
-           m_ready_to_destroy||BaseSlot()!=DETECTOR_SLOT||CurrSlot()!=NO_ACTIVE_SLOT||Weight()!=config_.weight||Cost()!=config_.cost||ef_detector_type()!=1||
+           m_ready_to_destroy||BaseSlot()!=DETECTOR_SLOT||!slot_exact()||Weight()!=config_.weight||Cost()!=config_.cost||ef_detector_type()!=1||
            m_fControlInertionFactor!=config_.inertion||m_animation_slot!=config_.animation||hud_sect!=config_.hud.c_str()||RenderHud()||IsPending()||
-           GetState()!=eHidden||GetNextState()!=eHidden||m_current_motion_def||m_bStopAtEndAnimIsRunning||!detached_lists()||
-           !OXRMP_StockLooseDetectorOff(config_.af,config_.zone,config_.visible,config_.decay))return false;
+           GetState()!=(equipped_?eIdle:eHidden)||GetNextState()!=GetState()||m_current_motion_def||m_bStopAtEndAnimIsRunning||
+           (equipped_?(!m_bWorking||m_ui||m_bNeedActivation||m_artefacts.m_af_rank!=1||m_fAfDetectRadius!=config_.af||m_fRadius!=config_.zone||m_fAfVisRadius!=config_.visible||m_fDecayRate!=config_.decay||!m_artefacts.OXRMP_DetachedConfigured()||!m_zones.OXRMP_DetachedEmpty()):
+             (!detached_lists()||!OXRMP_StockLooseDetectorOff(config_.af,config_.zone,config_.visible,config_.decay))))return false;
         for(u32 n=0;n<ALife::eHitTypeMax;++n)if(GetHitImmunity(static_cast<ALife::EHitType>(n))!=config_.immunity[n])return false;
         return true;
     }
@@ -166,7 +232,7 @@ class LocalEcho final:public CSimpleDetector,public LocalUnit {
     }
 public:
     ~LocalEcho()override{
-        if(m_pInventory||H_Parent()||getReady()||is_spawned()||processing_enabled()||!detached_lists()||m_bWorking||m_ui)std::terminate();
+        if(m_pInventory||H_Parent()||getReady()||is_spawned()||processing_enabled()||!detached_lists()||equipped_||m_bWorking||m_ui)std::terminate();
         if(model_){if(!owner_context()||renderer_!=GEnv.Render||Visual()!=model_||cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_))std::terminate();
             renderer_->model_Delete(renderable.visual);if(renderable.visual)std::terminate();NameVisual=nullptr;model_=nullptr;}
     }
@@ -187,14 +253,25 @@ public:
         if(!logical||!owner_context()||!resources_exact()||!model_||renderer_!=GEnv.Render||Visual()!=model_||!renderable.invisible||
            cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!echo_native::native_entity(e,config_)||ID()!=e.ID||
            getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||
-           (m_pInventory?(!H_Parent()||CurrPlace()!=eItemPlaceRuck):H_Parent()||CurrPlace()!=eItemPlaceUndefined))return {};
+           !slot_exact())return {};
         return personal::Item{logical,personal::Kind::echo,1,1000,0};
+    }
+    bool can_activate(const CSE_ALifeItem& e,u16 logical){return !equipped_&&exact(e,logical)&&(!config_.use_condition||config_.decay==0.f)&&pSettings->line_exist(echo_recipe::section,"af_class_1");}
+    bool active_exact(const CSE_ALifeItem& e,u16 logical){return equipped_&&exact(e,logical).has_value();}
+    float detection_radius()const noexcept{return m_fAfDetectRadius;}
+    float reveal_radius()const noexcept{return m_fAfVisRadius;}
+    bool stock_contact(CArtefact& a){return equipped_&&m_artefacts.OXRMP_DetachedConfigured()&&m_artefacts.OXRMP_DetachedContact(&a);}
+    bool scan_stock(const CSE_ALifeItem& e,u16 logical,const Fvector& position,const xr_vector<CArtefact*>& cohort){
+        if(!active_exact(e,logical)||!H_Parent()||position.distance_to_sqr(H_Parent()->Position())>EPS_L*EPS_L||cohort.size()>64)return false;
+        Position().set(position);
+        const auto nearest=m_artefacts.OXRMP_ScanDetached(position,H_Parent(),m_fAfVisRadius,cohort);
+        return (cohort.empty()?nearest.first==nullptr:nearest.first!=nullptr)&&active_exact(e,logical);
     }
     bool public_drop_ready(const CSE_ALifeItem& e,u16 logical,bool stock_load){
         // Stock CPhysicItem::net_Spawn requires a genuine kinematic
         // collision shell. Reuse the already audited rigid-root model
         // gate, never promote a passive static or unsupported joint rig.
-        return exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_)&&(!stock_load||echo_native::world_loader_ready());
+        return !equipped_&&exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_)&&(!stock_load||echo_native::world_loader_ready());
     }
 };
 inline std::unique_ptr<LocalUnit> create_echo_local(const personal::Item& row){return LocalEcho::create(row);}

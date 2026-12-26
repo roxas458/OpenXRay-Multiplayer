@@ -38,6 +38,7 @@
 #include "managed_projectile_hooks.hpp"
 #include "host_agent_source.hpp"
 #include "campaign_native.hpp"
+#include "managed_echo_scan_native.hpp"
 #include "xrServerEntities/clsid_game.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
@@ -167,6 +168,7 @@ private:
         std::optional<native_guest_action::Outcome> action_receipt;
         bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{},echo_drop_pending{};
         std::uint8_t box_pending{};
+        u64 echo_scan_at{};
 #endif
         u64 applied_step{},damage_after{};
         bool damage_armed=false;

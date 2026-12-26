@@ -241,6 +241,7 @@ public:
     bool set_native_guest_jacket_drop_host(const observer_control::Lease&,bool actual_provider_ready);
     bool set_native_guest_echo_host(const observer_control::Lease&,bool actual_provider_ready);
     bool set_native_guest_echo_drop_host(const observer_control::Lease&,bool actual_provider_ready);
+    bool set_native_guest_echo_active_host(const observer_control::Lease&,bool actual_provider_ready);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

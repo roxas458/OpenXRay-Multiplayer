@@ -17,5 +17,5 @@ display=read('adapters/openxray16/managed_action_display.hpp');assert all(x in d
 # The separate native provider from the prior stage remains authoritative;
 # no new stock outfit slot/model operation is permitted by this UI.
 stock=read('adapters/openxray16/managed_stock_jacket.hpp');assert 'CurrPlace()!=eItemPlaceRuck' in stock and 'ApplySkinModel(' not in stock
-assert 'state.outfit||state.detector' in read('adapters/openxray16/pending_inventory_activation.hpp')
+assert 'state.outfit||(state.detector&&state.hand)' in read('adapters/openxray16/pending_inventory_activation.hpp')
 print('NATIVE_JACKET_ACTIVATION_SOURCE_OK per-exact-role native provider, real before-absent/after-carried, full post-bag receipt, separate 0 input, no armor/worn assertion')

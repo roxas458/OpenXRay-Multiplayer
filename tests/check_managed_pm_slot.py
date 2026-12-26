@@ -9,7 +9,7 @@ assert 'm_slots[slot_id].m_pIItem = pIItem;' in inv and 'pIItem->m_ItemCurrPlace
 assert 'pIItem->object().processing_activate();' in inv and 'm_pOwner->OnItemSlot(pIItem, pIItem->m_ItemCurrPlace);' in inv
 native=(root/'adapters/openxray16/managed_stock_pm.hpp').read_text()
 patch=(root/'tools/patch_host_participant.py').read_text()
-assert 'namespace oxrmp::managed_supply { class LocalPM; }' in patch and 'friend class oxrmp::managed_supply::LocalPM;' in patch, 'actual native private inventory slot access is absent'
+assert 'namespace oxrmp::managed_supply { class LocalPM; class LocalEcho; }' in patch and 'friend class oxrmp::managed_supply::LocalPM;' in patch, 'actual native private inventory slot access is absent'
 assert 'bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t ruck_index)' in native
 hand=native[native.index('bool set_hand('):native.index('public:\n    ~LocalPM')]
 for token in ('expected==row_', 'exact(base,expected.id)', 'pm_native::actor_hold_rig(*actor,config_.animation_slot)', 'inv.IsSlotsUseful()', 'CanBeActivated()', 'inv.IsSlotBlocked(INV_SLOT_2)', 'inv.m_ruck.capacity()', 'ruck_index', 'inv.m_all', 'inv.m_slots[INV_SLOT_2].m_pIItem', 'inv.SetActiveSlot(', 'eItemPlaceSlot', 'eItemPlaceRuck','eIdle','eHidden','entity->wpn_state', 'SetState(', 'SetNextState(', 'inv.CalcTotalWeight()', 'inv.InvalidateState()', 'set(!equip)', 'std::terminate()'):

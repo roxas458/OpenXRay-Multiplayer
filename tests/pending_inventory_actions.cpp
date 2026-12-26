@@ -1,3 +1,4 @@
+#include "managed_echo_active.hpp"
 #include "pending_inventory_actions.hpp"
 #include "managed_supply_checkpoint.hpp"
 #include "managed_world_drop.hpp"
@@ -107,7 +108,12 @@ int main(){
         const auto echo=managed_supply::world_pickup::project(jacket,personal::Kind::echo);
         CHECK(echo&&pi::managed_state(*echo)&&!pi::legacy_state(*echo)&&pi::managed_carry_units(*echo)==pi::managed_carry_units(jacket)+1);
         const auto echo_row=std::find_if(echo->items.begin(),echo->items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});CHECK(echo_row!=echo->items.end());
-        auto active_echo=*echo;active_echo.detector=echo_row->id;CHECK(!pi::managed_state(active_echo));
+        auto active_echo=*echo;active_echo.detector=echo_row->id;
+        CHECK(pi::managed_state(active_echo)&&!pi::legacy_state(active_echo));
+        CHECK(managed_supply::echo_active::project(*echo,true)==std::optional<personal::State>(active_echo));
+        CHECK(managed_supply::echo_active::project(active_echo,false)==echo&&
+            !managed_supply::echo_active::project(active_echo,true)&&!managed_supply::echo_active::project(*echo,false));
+        auto wrong_active=active_echo;wrong_active.detector=UINT16_MAX;CHECK(!pi::managed_state(wrong_active));
         auto damaged_echo=*echo;std::find_if(damaged_echo.items.begin(),damaged_echo.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;})->condition=999;CHECK(!pi::managed_state(damaged_echo));
         CHECK(!managed_supply::world_pickup::project(*echo,personal::Kind::echo)&&wd::promotion_supported(personal::Kind::echo)&&!wd::supported(personal::Kind::echo)&&!wd::box_supported(personal::Kind::echo)&&!managed_supply::debit::supply(personal::Kind::echo));
         const auto echo_receipt=wd::movement_receipt(*echo,personal::Kind::echo,0,false);
@@ -120,7 +126,8 @@ int main(){
         CHECK(echo_custody.echo_pickup_source(born.mark(),jacket)&&!echo_custody.echo_pickup_source(born.mark(),*echo)&&!echo_custody.snapshot_live(jacket_source,born.mark(),*echo));
         CHECK(!echo_custody.note_echo_pickup(other.mark(),*echo,echo_receipt)&&echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt));
         CHECK(!echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt)&&!echo_custody.snapshot_live(jacket_source,born.mark(),jacket));
-        CHECK(echo_custody.retire(born.mark(),*echo)&&echo_custody.acquire(jacket_source,other.mark())==echo&&!echo_custody.retire(other.mark(),jacket));
+        CHECK(echo_custody.snapshot_live(jacket_source,born.mark(),active_echo)&&!echo_custody.echo_drop_source(born.mark(),active_echo));
+        CHECK(echo_custody.retire(born.mark(),active_echo)&&echo_custody.acquire(jacket_source,other.mark())==std::optional<personal::State>(active_echo)&&!echo_custody.retire(other.mark(),jacket));
         CHECK(echo_custody.retire(other.mark(),*echo));
         CHECK(echo_custody.acquire(jacket_source,born.mark())==echo&&echo_custody.echo_drop_source(born.mark(),*echo));
         auto wrong_echo=*echo_row;wrong_echo.id=43;auto replaced_echo=*echo;std::find_if(replaced_echo.items.begin(),replaced_echo.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;})->id=43;
@@ -131,6 +138,8 @@ int main(){
         CHECK(echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt)&&echo_custody.retire(born.mark(),*echo));
         const auto echo_bytes=personal::encode(*managed,{state->front().expected_revision,*echo});
         const auto echo_decoded=personal::decode(*managed,echo_bytes);CHECK(echo_decoded&&echo_decoded->state==*echo);
+        const auto active_bytes=personal::encode(*managed,{state->front().expected_revision,active_echo});
+        const auto active_decoded=personal::decode(*managed,active_bytes);CHECK(active_decoded&&active_decoded->state==active_echo);
 
         auto extra_box=loose;extra_box.items.push_back({8,personal::Kind::ammo9x18,1,1000,0});
         CHECK(!pi::managed_state(extra_box)&&!pi::legacy_state(extra_box));

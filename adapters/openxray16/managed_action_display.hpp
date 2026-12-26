@@ -28,6 +28,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::activate_echo&&view->status==na::Status::applied&&view->native_echo_activate)
+        text=journal_view::tr(ru,"Echo activated (host native detector)",u8"Отклик активирован (нативный детектор хоста)");
+    else if(verb==na::Verb::deactivate_echo&&view->status==na::Status::applied&&view->native_echo_deactivate)
+        text=journal_view::tr(ru,"Echo put away (carried)",u8"Отклик убран в рюкзак");
     else if(verb==na::Verb::drop_echo&&view->status==na::Status::applied&&view->native_echo_drop)
         text=journal_view::tr(ru,"Echo detector dropped (actual world confirmed)",u8"Отклик выброшен (мир подтверждён)");
     else if(verb==na::Verb::pickup_echo&&view->status==na::Status::applied&&view->native_echo_pickup)
@@ -113,10 +117,13 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         line(std::move(jacket),top+10.f*spacing);
     }
     if(view->echo_known){
-        std::string echo=view->echo_carried?journal_view::tr(ru,"Echo detector: carried, not active",u8"Детектор Отклик: в рюкзаке, не активен"):
+        std::string echo=view->echo_active?journal_view::tr(ru,"Echo detector: active on host",u8"Детектор Отклик: активен на хосте"):
+            view->echo_carried?journal_view::tr(ru,"Echo detector: carried, not active",u8"Детектор Отклик: в рюкзаке, не активен"):
             journal_view::tr(ru,"Echo detector: none",u8"Детектор Отклик: нет");
         if(na::echo_available(na::Verb::pickup_echo,*view))echo+=" | "+journal_view::tr(ru,"]: pick up nearby Echo",u8"]: подобрать Отклик рядом");
         if(na::echo_drop_available(na::Verb::drop_echo,*view))echo+=" | "+journal_view::tr(ru,"[: drop carried Echo",u8"[: выбросить Отклик из рюкзака");
+        if(na::echo_active_available(view->echo_active?na::Verb::deactivate_echo:na::Verb::activate_echo,*view))
+            echo+=" | "+std::string(view->echo_active?journal_view::tr(ru,"Backslash: put away",u8"Обратная косая: убрать"):journal_view::tr(ru,"Backslash: activate",u8"Обратная косая: включить"));
         line(std::move(echo),top+11.f*spacing);
     }
     font->SetColor(old);

@@ -13,9 +13,9 @@ units=between(provider,"inline unsigned managed_unit_count(","inline bool manage
 ordered(units,"row.kind==personal::Kind::ammo9x18?1u:row.count","managed_carry_units(","units+=managed_unit_count(row)")
 shape=between(provider,"inline bool managed_state(","inline bool legacy_state(")
 ordered(shape,"personal::valid(state)","!state.health","state.outfit","state.detector","!state.money","bool matching_hand=!state.hand",
-        "personal::Kind::pm","++pm>1","item.count!=1","matching_hand=matching_hand||item.id==state.hand","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","matching_hand&&managed_carry_units(state)<=personal::capacity")
+        "personal::Kind::pm","++pm>1","item.count!=1","matching_hand=matching_hand||item.id==state.hand","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity")
 legacy=between(provider,"inline bool legacy_state(","using Witness=")
-ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.outfit||state.detector","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
+ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||state.outfit","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
         "managed?managed_state(row.state):legacy_state(row.state)")
 profile=read("core/include/oxrmp/personal_profile.hpp")
 valid=between(profile,"inline bool valid(const State&","inline State starter()")

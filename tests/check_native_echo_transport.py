@@ -12,12 +12,12 @@ ordered(core,"drop_jacket,subscribe_echo,pickup_echo","echo_verb(Verb v)","echo_
         "o.echo_pickup_available&&(o.echo_carried||extended_units(o)>=personal::capacity)","o.native_echo_pickup&&(o.status!=Status::applied||!o.echo_carried",
         "echo_available(Verb v,const Outcome& o)","echo_verb(v)?echo_available(v,o)","o.native_echo_pickup&&!echo_verb(v)","o.status==Status::applied&&echo_verb(v)",
         "if(r.echo&&!r.jacket_drop)","if(!r.echo&&","echo_candidate(unsigned attempt)","echo_upgrade_candidate","!previous.echo&&next.echo",
-        "echo_receipt_follows","reply.echo","request.ordinal==reply.ordinal","echo_available(request.verb,before)","echo?61:jacket_drop?60","start(r.echo_drop?14:r.echo?13:r.jacket_drop?12",
+        "echo_receipt_follows","reply.echo","request.ordinal==reply.ordinal","echo_available(request.verb,before)","echo?61:jacket_drop?60","start(r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12",
         "if(r.echo)c::put","if(!ack){ack=read(d,n,13)","eflags>15","native_echo_pickup=bool(eflags&8u)")
 ep=read("net/src/native_guest_action_endpoint.inc")
 impl=read("net/src/native_guest_action_impl.inc")
 ordered(ep,"set_native_guest_echo_host","lease.same_lifetime","echo_ready_at={}","native_guest_role_current(lease)","echo_ready_at=Clock::now()",
-        "prior->echo_drop","native_guest_action_upgrade_attempts>=21","na::echo_drop_candidate(attempts)","value.echo_pickup_available=false",
+        "prior->echo_active","native_guest_action_upgrade_attempts>=24","na::echo_active_candidate(attempts)","value.echo_pickup_available=false",
         "action_echo_current(row.first,row.second,now)","!value.echo_known&&!value.echo_carried&&!value.echo_pickup_available&&!value.native_echo_pickup")
 ordered(impl,"action_echo_current","a.echo_protocol&&!a.recovery","now-a.echo_ready_at<std::chrono::milliseconds(250)","action_host_ack(peer,p,now)",
         "value.echo_pickup_available=value.echo_known&&!value.echo_carried","if(!a.echo_protocol)","a.jacket_drop_protocol,a.echo_protocol","!a.seen&&req->verb==na::Verb::subscribe_echo",
