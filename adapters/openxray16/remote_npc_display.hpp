@@ -6,6 +6,7 @@
 #include "oxrmp/scene_render_schedule.hpp"
 #include "visual_overlay_native.hpp"
 #include "native_creature_cycle.hpp"
+#include "native_stalker_sight.hpp"
 #include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
 #include "ground_loot_spatial.hpp"
@@ -81,6 +82,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     visual_overlay::RenderHandover observed_;
     held::Visual held_;
     native_creature_cycle::PlaybackSet creature_cycle_;
+    native_stalker_sight::Playback sight_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
     bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
 
@@ -142,7 +144,7 @@ public:
             }
         }
     }
-    ~Mesh()override{spatial_unregister();} // RenderableBase releases this separate model instance
+    ~Mesh()override{sight_.clear();spatial_unregister();} // RenderableBase releases this separate model instance
     IRenderable* dcast_Renderable()override{return this;}
     void renderable_Render(u32 context,IRenderable* root)override{
         if(renderable.visual){
@@ -151,7 +153,7 @@ public:
             if(root==this)submitted_.fetch_add(1,std::memory_order_relaxed); // main-pass native submission, NOT visible pixels
         }
     }
-    void hide(){spatial_unregister();}
+    void hide(){sight_.clear();spatial_unregister();}
     bool skeletal()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     bool supports(const visual_overlay::Row& r){
         auto* anim=renderable.visual?renderable.visual->dcast_PKinematicsAnimated():nullptr;
@@ -160,7 +162,7 @@ public:
     }
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0,
         const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0,
-        const native_npc_perception::ExtraCycles* extra=nullptr){
+        const native_npc_perception::ExtraCycles* extra=nullptr,const native_npc_perception::SightPose* sight=nullptr){
         if(!skeletal()){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -253,7 +255,11 @@ public:
             anim->UpdateTracks();
         }
         previous_gear_=key.gear;
-        if(bones)bones->CalculateBones();
+        if(bones){
+            (void)sight_.update(*bones,!monster_model_&&(!overlay||(overlay->kind!=visual_overlay::Kind::death&&overlay->kind!=visual_overlay::Kind::fire))?sight:nullptr,
+                cycle_sequence,known_age_ms,Clock::now());
+            bones->CalculateBones();
+        }
         try {held_.position(bones,renderable.xform);}catch(...){held_.hide();}
         const auto& vis=renderable.visual->getVisData();
         ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
@@ -577,7 +583,7 @@ class Scene final {
             const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
             e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
                 observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms,
-                observed_cycle?&observed_cycle->extra:nullptr);
+                observed_cycle?&observed_cycle->extra:nullptr,observed_cycle&&observed_cycle->sight?&*observed_cycle->sight:nullptr);
         }
     }
     bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){

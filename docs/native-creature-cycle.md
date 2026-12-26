@@ -134,3 +134,58 @@ agree; it does not yet replicate additive FX, animation blending weights,
 bone IK/head turns, host movement-controller logic or arbitrary script
 effects. Source regression is checked against the pinned engine; native
 Windows compilation and real two-copy retail playback remain user-run.
+
+## Actual ordinary stock sight rotations (OV10 optional op11/12)
+
+The native humanoid's authored head/torso/leg cycle is not itself the
+actual current gaze. In the pinned engine, the original ordinary
+`CStalkerAnimationManager::assign_bone_callbacks` binds three native
+sight rotation inputs to the actual authored head, shoulder and spine
+bones. Its stock `callback_rotation` applies those rotation matrices
+additively to the generated bone transform while preserving its
+translation. The new source captures precisely those original current
+ordinary inputs, not inferred enemy direction, host/global actor aim
+or raw client head angles. Capture borrows the exact live canonical
+native CAI_Stalker (including the verified common stalker factory
+alias), exact current installed renderer rig and all three original
+callback functions, parameters and configured bone IDs. It refuses
+global/scripted or blend callbacks, inactive sight, animation movement,
+weapon-shot effector, unknown/duplicate/nonvisible bone, and an
+incompatible actual rigid rotation. It does not update the host
+animation/sight manager or invoke a bone callback.
+
+The optional scoped op11 request/op12 image extends but does not change
+previous OV10 op1--10 layouts. The prior host's decoder ignores an
+unknown op11 subscription without closing the transport (the server
+request handler explicitly returns true on unsupported decode). A
+recipient must request op11 before a host sends op12. Each sight sample
+contains one exact bind-rig fingerprint and three bounded bone indices/
+unit quaternions; the real host source selects up to sixteen nearby
+actual canonical stalkers per currently admitted native guest. The
+existing indivisible nearest-row ranking and 1,199-byte total image cap
+remain in force. Sight and actual animation share the same 500ms source
+and reception freshness, and an older format cannot downgrade it.
+
+On the detached local rig, matching local bind signature verifies the
+actual installed skeleton before admitting three independently owned
+non-overwriting callbacks. These are numeric-only local visual
+callbacks; they reapply the same stock additive matrix operation after
+the ordinary native base animation tracks, preserving all bone
+translation and never invoking host callbacks, gameplay, IK selection
+or stock AI. Only shortest-arc interpolation between two fresh actual
+sight observations is used, with a bounded 120ms visual transition;
+identical new observations keep the current segment, and no angular
+velocity/one-way network lag or target is guessed. Unexpected external
+callback, a current native fire/death action, different rig/life/model,
+expiry, hidden/removed model or missing observation withdraws those locally
+owned callbacks.
+
+This is actual visible ordinary host gaze/upper-body rotation on the
+guest's independently owned model, including stock head-only reaction
+to the managed guest. It is not proof of arbitrary global/scripted
+sight, weapon recoil/IK, exact animation blending or full NPC behavior.
+The portable codec/interpolation and scoped ENet regression sources
+cover new format, old projections, malformed rig/rotation, wrong
+species, expiry, withdrawal and monotone upgrade. Pinned source and
+overlay checks run only; native Windows compilation and paired retail
+validation remain user-run.

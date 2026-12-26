@@ -33,14 +33,14 @@ for forbidden in ("PlayCycle(","LL_CloseCycle(","->timeCurrent=","->speed="):
 codec=read("core/include/oxrmp/native_npc_perception.hpp")
 assert "subscribe_stalker=5,stalker_snapshot=6,subscribe_parts=7,parts_snapshot=8" in codec
 ordered(codec,"bool valid_cycles(","extra.size()>(primary&&primary->grouped?max_global_extra:max_extra_cycles)","primary&&!primary->part&&!extra.empty()","cycle.part<=last","cycle.part==primary->part")
-assert "max_extra_cycles=2" in codec and "std::array<Attempt,5>" in codec
+assert "max_extra_cycles=2" in codec and "std::array<Attempt,6>" in codec
 assert "wire::row_size(f.op,r)" in codec and "bytes>wire::limit" in codec
 assert "width=18,cycle_width=width+15,part_width=15,legacy_limit=header+max_rows*cycle_width,limit=1199" in codec
 assert "cycles&&stalker&&parts?source.extra:ExtraCycles{}" in codec
 ordered(codec,"Bytes encode(","c::put(b,r.id,8)","c::put(b,r.model,8)","c::put(b,std::uint8_t(r.engagement),1)",
         "c::put(b,r.visible?1:0,1)","if(cycle_snapshot(f.op))put_cycle(b,r.cycle.value_or(CreatureCycle{}))",
         "if(parts_snapshot(f.op)){c::put(b,r.extra.size(),1)","b.size()<=limit")
-ordered(codec,"std::optional<Frame> decode(","n>limit","d[3]>10","count>max_rows",
+ordered(codec,"std::optional<Frame> decode(","n>limit","d[3]>12","count>max_rows",
         "!parts_snapshot(f.op)&&r.n!=count*","r.n<width","read_cycle(r,row.cycle,stalker_snapshot(f.op),true,global_snapshot(f.op))",
         "extra>(global_snapshot(f.op)?max_global_extra:max_extra_cycles)||r.n<extra*part_width","read_cycle(r,actual,true,false,global_snapshot(f.op))","!r.n&&valid(f)")
 assert "parts_&&!parts_snapshot(f.op)" in codec and "parts_?4u" in codec

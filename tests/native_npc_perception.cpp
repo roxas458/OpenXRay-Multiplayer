@@ -178,6 +178,60 @@ int main(){
     CHECK(due(p::Op::subscribe_global,10000));retry.sent(p::Op::subscribe_global,stamp+milliseconds(10000));
     global_frame.sequence=2;CHECK(negotiated.apply(own,global_frame,stamp+milliseconds(10200))&&negotiated.projection_rank()==5);
     CHECK(!due(p::Op::subscribe_global,11000));
+    // Actual ordinary stock head/shoulder/spine callback inputs have
+    // independent exact rig and no selected-target claim.
+    const auto identity_q=corpse_pose::quantize({0.f,0.f,0.f,1.f});
+    const auto turn_q=corpse_pose::quantize({0.f,.70710678f,0.f,.70710678f});
+    CHECK(identity_q&&turn_q);
+    p::SightPose sight{777,{7,9,5},{*turn_q,*identity_q,*identity_q}};
+    CHECK(p::valid(sight));auto sight_host=stalker;sight_host.sight=sight;
+    CHECK(p::valid(sight_host));
+    CHECK(!p::for_recipient(sight_host,identity,true,true,true,true).sight);
+    const auto sight_row=p::for_recipient(sight_host,identity,true,true,true,true,true);
+    CHECK(sight_row.sight&&*sight_row.sight==sight);
+    p::Frame sight_frame{p::Op::sight_snapshot,scope,6,100,{sight_row}};
+    const auto sight_bytes=p::wire::encode(sight_frame);
+    CHECK(sight_bytes.size()==parts_bytes.size()+1+p::wire::sight_payload);
+    const auto sight_roundtrip=p::wire::decode(sight_bytes.data(),sight_bytes.size());
+    CHECK(sight_roundtrip&&sight_roundtrip->rows==sight_frame.rows);
+    for(std::size_t n=0;n<sight_bytes.size();++n)CHECK(!p::wire::decode(sight_bytes.data(),n));
+    auto forged_sight=sight_bytes;forged_sight[3]=std::uint8_t(p::Op::global_snapshot);
+    CHECK(!p::wire::decode(forged_sight.data(),forged_sight.size()));
+    forged_sight=sight_bytes;forged_sight[parts_bytes.size()]=2;
+    CHECK(!p::wire::decode(forged_sight.data(),forged_sight.size()));
+    auto bad_sight=sight_frame;bad_sight.rows[0].sight->bones[1]=bad_sight.rows[0].sight->bones[0];
+    CHECK(!p::valid(bad_sight));
+    bad_sight=sight_frame;bad_sight.rows[0].sight->rotations[0]={};
+    CHECK(!p::valid(bad_sight));
+    bad_sight=sight_frame;bad_sight.op=p::Op::global_snapshot;CHECK(!p::valid(bad_sight));
+    bad_sight=sight_frame;bad_sight.rows[0].cycle=cycle;bad_sight.rows[0].extra.clear();CHECK(!p::valid(bad_sight));
+    bad_sight=sight_frame;bad_sight.rows[0].cycle=global;bad_sight.rows[0].extra=global_host.extra;CHECK(!p::valid(bad_sight));
+    bad_sight=sight_frame;bad_sight.source_age_ms=p::cycle_ttl_ms;CHECK(!p::valid(bad_sight));
+    auto sight_only=sight_host;sight_only.cycle.reset();sight_only.extra.clear();sight_only.target=p::Target::unknown;sight_only.visible=false;
+    CHECK(p::cycle_only(sight_only)&&!p::valid(p::for_recipient(sight_only,identity,true,true,true,true))&&
+          p::valid(p::for_recipient(sight_only,identity,true,true,true,true,true)));
+    auto prior_group=global_frame;prior_group.sequence=5;prior_group.op=p::Op::sight_snapshot;
+    auto new_group=p::wire::encode(prior_group);
+    CHECK(!new_group.empty()&&new_group.back()==0);new_group.pop_back();new_group[3]=std::uint8_t(p::Op::global_snapshot);
+    CHECK(new_group==global_bytes); // exact prior op10 group bytes
+    CHECK(newer.apply(own,sight_frame,now+milliseconds(800))&&newer.projection_rank()==6);
+    auto stale_global=global_frame;stale_global.sequence=7;CHECK(!newer.apply(own,stale_global,now+milliseconds(900)));
+    CHECK(due(p::Op::subscribe_sight,11000));retry.sent(p::Op::subscribe_sight,stamp+milliseconds(11000));
+    sight_frame.sequence=3;CHECK(negotiated.apply(own,sight_frame,stamp+milliseconds(11200))&&negotiated.projection_rank()==6);
+    CHECK(!due(p::Op::subscribe_sight,12000));
+    // Shortest-arc interpolation stays within real native observations.
+    auto straight=sight;straight.rotations[0]=*identity_q;
+    p::SightTrack look_track;
+    CHECK(look_track.accept(straight,10,now)&&look_track.sample(now)&&*look_track.sample(now)==straight);
+    CHECK(look_track.accept(sight,11,now+milliseconds(100)));
+    const auto midpoint=look_track.sample(now+milliseconds(160));
+    const auto expected_mid=corpse_pose::blend_rotation(*identity_q,*turn_q,.5);
+    CHECK(midpoint&&expected_mid&&midpoint->rotations[0]==*expected_mid);
+    CHECK(look_track.accept(sight,12,now+milliseconds(160))); // identical heartbeat keeps segment
+    CHECK(look_track.sample(now+milliseconds(220))&&*look_track.sample(now+milliseconds(220))==sight);
+    CHECK(!look_track.accept(straight,11,now+milliseconds(230)));
+    CHECK(!look_track.accept(straight,12,now+milliseconds(230)));
+    CHECK(!look_track.sample(now+milliseconds(660)));
     const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
     auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
     CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));

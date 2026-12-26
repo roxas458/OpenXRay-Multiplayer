@@ -2,6 +2,7 @@
 #include "oxrmp/native_npc_perception.hpp"
 #include "campaign_native.hpp"
 #include "native_creature_cycle.hpp"
+#include "native_stalker_sight.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_animation_manager.h"
@@ -9,6 +10,7 @@
 #include "memory_manager.h"
 #include "enemy_manager.h"
 #include "visual_memory_manager.h"
+#include <typeinfo>
 
 namespace oxrmp::native_npc_perception_capture {
 // Stock CStalkerAnimationManager owns distinct actual ordinary pairs.
@@ -86,6 +88,7 @@ inline void update(CActor& actor)noexcept{
         if(!native::is_host()||!native::shared_campaign()||!native::capture_native_npc_perception())return;
         static np::Clock::time_point next{};const auto now=np::Clock::now();if(now<next)return;next=now+std::chrono::milliseconds(200);
         std::map<const CEntityAlive*,np::HostRow> known;
+        std::vector<corpse_pose::Position> sight_interests;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         // A selected private actor can only be recognized if the actual
         // current role visitor proves its solved body and admission. No local
@@ -93,10 +96,13 @@ inline void update(CActor& actor)noexcept{
         std::map<const CEntityAlive*,np::HostRow> managed;
         const bool current=native_guest_host_runtime::visit_managed_solved([&](const CActor& guest,const observer_control::Lease& lease,
             const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
-            if(admitted&&lease.alive()&&solved.step&&pose.body==solved.body&&guest.ID()==pose.id&&guest.g_Alive())
+            if(admitted&&lease.alive()&&solved.step&&pose.body==solved.body&&guest.ID()==pose.id&&guest.g_Alive()){
                 managed.emplace(static_cast<const CEntityAlive*>(&guest),np::HostRow{0,0,np::Target::managed,false,native_guest_actor::game_identity(pose)});
+                if(sight_interests.size()<bootstrap::max_guests&&corpse_pose::valid_position(pose.body.position))
+                    sight_interests.push_back(pose.body.position);
+            }
         });
-        if(current)known.insert(managed.begin(),managed.end());
+        if(current)known.insert(managed.begin(),managed.end());else sight_interests.clear();
 #endif
         // The visitor may retire its native role. Only after it returns
         // borrow the current stock game/pointers for the read-only census.
@@ -122,6 +128,19 @@ inline void update(CActor& actor)noexcept{
             if(model&&campaign_native::visible_model(*obj))subjects.push_back({obj,living,&a,model});
         }
 
+        // A complete bind-rig fingerprint is bounded to actual nearby
+        // canonical stalkers around admitted native recipients. Do not
+        // re-index every NPC rig in the whole map every perception tick.
+        std::set<std::uint64_t> sight_candidates;
+        for(const auto& center:sight_interests){
+            std::vector<std::pair<double,std::uint64_t>> ranked;
+            for(const auto& npc:subjects)if(npc.incarnation->kind==AgentKind::stalker){
+                const auto distance=corpse_pose::distance_cm2(center,npc.incarnation->position);
+                if(distance<=corpse_pose::relevance_cm*corpse_pose::relevance_cm)ranked.emplace_back(distance,npc.incarnation->id);
+            }
+            std::sort(ranked.begin(),ranked.end());
+            for(std::size_t i=0;i<ranked.size()&&i<16;++i)sight_candidates.insert(ranked[i].second);
+        }
         np::HostRows rows;rows.reserve(subjects.size());
         for(const auto& npc:subjects){
             const CEntityAlive* enemy=nullptr;const CVisualMemoryManager* visual=nullptr;
@@ -130,7 +149,7 @@ inline void update(CActor& actor)noexcept{
             }else if(auto* mutant=npc.object->cast_base_monster()){
                 enemy=mutant->EnemyMan.get_enemy();visual=&mutant->memory().visual();
             }else continue;
-            std::optional<np::CreatureCycle> cycle;np::ExtraCycles extra;
+            std::optional<np::CreatureCycle> cycle;np::ExtraCycles extra;std::optional<np::SightPose> sight;
             if(npc.incarnation->kind==AgentKind::mutant&&npc.object->cast_base_monster()){
                 const auto mesh=npc.object->cNameVisual();
                 if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,9,"monsters\\")==0){
@@ -142,17 +161,26 @@ inline void update(CActor& actor)noexcept{
                 const auto mesh=npc.object->cNameVisual();
                 if(npc_scene::model(mesh.c_str()?mesh.c_str():"").compare(0,7,"actors\\")==0){
                     auto* anim=npc.object->Visual()->dcast_PKinematicsAnimated();auto* bones=npc.object->Visual()->dcast_PKinematics();
-                    if(anim&&bones){auto actual=observe_stalker_parts(*stalker,*anim,*bones);cycle=std::move(actual.legs);extra=std::move(actual.extra);}
+                    if(anim&&bones){
+                        auto actual=observe_stalker_parts(*stalker,*anim,*bones);cycle=std::move(actual.legs);extra=std::move(actual.extra);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                        if(typeid(*stalker)==typeid(CAI_Stalker)&&sight_candidates.count(npc.incarnation->id)&&(!cycle||!cycle->grouped)){
+                            std::array<u16,3> ids{};std::array<Fmatrix,3> rotations;
+                            if(stalker->animation().OXRMP_ObserveOrdinarySight(*bones,ids,rotations))
+                                sight=native_stalker_sight::capture(*bones,ids,rotations);
+                        }
+#endif
+                    }
                 }
             }
-            if(!visual&&!np::has_cycles(cycle,extra))continue;
+            if(!visual&&!np::has_cycles(cycle,extra)&&!sight)continue;
             auto row=visual?np::observe_target(npc.incarnation->id,npc.model,npc.living,enemy,known,
                 [&](const CEntityAlive* proven){return visual->visible_right_now(proven);}):std::nullopt;
-            if(row){row->cycle=cycle;row->extra=std::move(extra);rows.push_back(std::move(*row));}
-            else if(np::has_cycles(cycle,extra)){
+            if(row){row->cycle=cycle;row->extra=std::move(extra);row->sight=std::move(sight);rows.push_back(std::move(*row));}
+            else if(np::has_cycles(cycle,extra)||sight){
                 // The selected enemy wasn't proven. Keep only the real
                 // native animation, never claim that the NPC has no target.
-                rows.push_back({npc.incarnation->id,npc.model,np::Target::unknown,false,{},cycle,std::move(extra)});
+                rows.push_back({npc.incarnation->id,npc.model,np::Target::unknown,false,{},cycle,std::move(extra),std::move(sight)});
             }
         }
         std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});

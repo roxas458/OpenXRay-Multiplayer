@@ -27,9 +27,9 @@ assert 'LL_PlayCycle(i, animation(), mix_animations ? TRUE : FALSE, 0, 0)' in pa
 codec=read('core/include/oxrmp/native_npc_perception.hpp')
 assert 'subscribe_global=9,global_snapshot=10' in codec
 assert 'bool grouped' in codec and 'valid_group' in codec
-assert 'f.op!=Op::global_snapshot' in codec and 'global_snapshot(f.op)' in codec
+assert 'r.cycle&&r.cycle->grouped&&!global_snapshot(f.op)' in codec and 'return op==Op::global_snapshot||sight_snapshot(op);' in codec
 assert 'wire::row_size(f.op,r)' in codec and 'bytes>wire::limit' in codec
-assert 'global_&&f.op!=Op::global_snapshot' in codec
+assert 'global_&&!global_snapshot(f.op)' in codec
 source=read('adapters/openxray16/native_npc_perception_capture.hpp')
 assert 'observe_stalker_global' in source
 capture=source[source.index('observe_stalker_global'):source.index('// This pass runs')]

@@ -26,6 +26,8 @@ bool Endpoint::request_native_npc_perception(const bootstrap::Offer& verified,co
     p_->native_npc_perception_parts_requested=true;
     if(!queue(np::Op::subscribe_global))return false;
     p_->native_npc_perception_global_requested=true;
+    if(!queue(np::Op::subscribe_sight))return false;
+    p_->native_npc_perception_sight_requested=true;
     return true;
 }
 bool Endpoint::capture_native_npc_perception()const{
@@ -46,7 +48,7 @@ bool Endpoint::observe_native_npc_perception(std::uint32_t world,const native_np
         last=row.id;
         const auto a=p_->campaign.agent(row.id);
         const auto pose=std::lower_bound(p_->npc_image->rows.begin(),p_->npc_image->rows.end(),row.id,[](const auto& r,std::uint64_t id){return r.id<id;});
-        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model||(row.cycle&&a->kind!=(row.cycle->part?AgentKind::stalker:AgentKind::mutant))||(!row.extra.empty()&&a->kind!=AgentKind::stalker))return clear();
+        if(!a||a->life!=AgentLife::alive||a->level!=p_->entity_base->level||pose==p_->npc_image->rows.end()||pose->id!=row.id||pose->model!=row.model||(row.cycle&&a->kind!=(row.cycle->part?AgentKind::stalker:AgentKind::mutant))||(!row.extra.empty()&&a->kind!=AgentKind::stalker)||(row.sight&&a->kind!=AgentKind::stalker))return clear();
         if(!row.managed||p_->perception_target_current(*row.managed,now))admitted.push_back(row);
         else if(auto cycle=np::cycle_only(row))admitted.push_back(std::move(*cycle));
     }

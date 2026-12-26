@@ -45,6 +45,48 @@ public:
     edit('ai/stalker/ai_stalker.cpp',[
         (b'g_mt_config.test(mtObjectHandler) && CObjectHandler::planner().initialized())',
          b'g_mt_config.test(mtObjectHandler) && CObjectHandler::planner().initialized() && !OXRMP_ManagedWeaponThreat())')])
+    # The actual original bone callback lives in this stock translation
+    # unit. Borrow its exact ordinary rotation inputs, never call it or
+    # re-run stock sight/animation on the host as a capture shortcut.
+    edit('stalker_animation_manager.h',[
+        (b'#include "xrCommon/xr_deque.h"',b'#include "xrCommon/xr_deque.h"\n#include <array>'),
+        (b'    void assign_bone_callbacks();',b'''    void assign_bone_callbacks();
+    bool OXRMP_ObserveOrdinarySight(IKinematics&,std::array<u16,3>&,std::array<Fmatrix,3>&) const;''')])
+    edit('stalker_animation_callbacks.cpp',[
+        (b'void CStalkerAnimationManager::assign_bone_callbacks()',b'''bool CStalkerAnimationManager::OXRMP_ObserveOrdinarySight(IKinematics& k,std::array<u16,3>& ids,std::array<Fmatrix,3>& rotations) const
+{
+    if(!m_object||!m_object->g_Alive()||!m_object->getReady()||m_object->getDestroy()||
+       m_object->Visual()!=m_visual||!m_visual||m_visual->dcast_PKinematics()!=&k||
+       !m_skeleton_animated||k.dcast_PKinematicsAnimated()!=m_skeleton_animated||
+       m_global.animation().valid()||m_script.animation().valid()||m_object->animation_movement_controlled()||
+       !m_object->sight().enabled()||m_object->weapon_shot_effector().IsActive()||!pSettings)return false;
+    const auto section=m_object->cNameSect().c_str();
+    if(!section||!pSettings->section_exist(section))return false;
+    const char* names[]={"bone_head","bone_shoulder","bone_spin"};
+    const callback_params* parameters[]={&m_head_params,&m_shoulder_params,&m_spine_params};
+    const Fmatrix* matrices[]={&m_object->sight().current_head_rotation(),&m_object->sight().current_shoulder_rotation(),
+        &m_object->sight().current_spine_rotation()};
+    std::array<u16,3> actual_ids{};std::array<Fmatrix,3> actual_rotations;
+    const auto count=k.LL_BoneCount();if(!count||count>64)return false;
+    for(unsigned n=0;n<3;++n)
+    {
+        if(!pSettings->line_exist(section,names[n]))return false;
+        const auto name=pSettings->r_string(section,names[n]);
+        if(!name||!*name)return false;
+        const auto id=k.LL_BoneID(name);
+        if(id>=count||id==k.LL_GetBoneRoot()||!k.LL_GetBoneVisible(id))return false;
+        for(unsigned j=0;j<n;++j)if(actual_ids[j]==id)return false;
+        auto& bi=k.LL_GetBoneInstance(id);
+        const auto* parameter=parameters[n];const auto* expected=matrices[n];
+        if(bi.callback()!=&callback_rotation||bi.callback_param()!=parameter||bi.callback_overwrite()||
+           bi.callback_type()!=bctCustom||parameter->m_object!=m_object||parameter->m_blend||
+           !parameter->m_forward||parameter->m_rotation!=expected||!_valid(*expected))return false;
+        actual_ids[n]=id;actual_rotations[n]=*expected;
+    }
+    ids=actual_ids;rotations=actual_rotations;return true;
+}
+
+void CStalkerAnimationManager::assign_bone_callbacks()''')])
     edit('stalker_alife_actions.cpp',[
         (b'#include "stalker_alife_actions.h"',b'#include "stalker_alife_actions.h"\n#include "managed_ai_attention_hooks.hpp"\n#include "xrEngine/xr_level_controller.h"'),
         (b'void CStalkerActionNoALife::initialize()\n{',b'void CStalkerActionNoALife::initialize()\n{\n    object().OXRMP_ManagedWeaponThreat(false);'),

@@ -189,6 +189,7 @@ CHECKS = (
     ("check_native_stalker_cycle.py", "positional"),
     ("check_native_stalker_parts.py", "positional"),
     ("check_native_stalker_global.py", "positional"),
+    ("check_native_stalker_sight_replication.py", "positional"),
     ("check_corpse_recipient_scene.py", ""),
     ("check_native_world_props_source.py", "positional"),
     ("check_world_prop_model_catalog.py", "positional"),
