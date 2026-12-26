@@ -333,7 +333,6 @@ inline std::optional<Plan> review(lua_State* vm,std::string_view callback,Role r
             return std::search(actual->exact.begin(),actual->exact.end(),word.begin(),word.end())!=actual->exact.end();
         };
         if(mentions("transfer_item")&&(mentions("transfer_money")||mentions("give_money")))for(const auto k:supplies){
-            if(k!=Supply::medkit&&k!=Supply::bandage)continue;
             if(!mentions(section(k)))continue;
             const auto item_then_reward=detail::transfer(k,"a","b")+"; ";
             for(const auto n:actual->money_literals){

@@ -2,6 +2,7 @@
 #include "stock_quest_witness.hpp"
 #include "managed_sleep_story.hpp"
 #include "managed_supply_debit.hpp"
+#include "managed_world_drop.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include <algorithm>
@@ -49,10 +50,10 @@ struct MintReward {
     std::string action;std::uint32_t amount{};bool from_contact{},to_contact{};
     bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact)==std::tie(b.action,b.amount,b.from_contact,b.to_contact);}
 };
-// Only the original direct member->NPC medkit or bandage handoff. The exact native
+// Only the original direct member->NPC handoff of six ordinary supplies. The exact native
 // private unit is selected by the owner, never by a packet or guessed section.
 // Retain its real birth through the stock adoption and ordinary NPC receipt.
-inline bool handoff_supply(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+inline bool handoff_supply(personal::Kind kind)noexcept{return managed_supply::world_drop::reviewed_handoff(kind);}
 inline bool unique_handoff_supply(const personal::State& state,personal::Kind kind)noexcept{
     // The existing stock NPC receipt provider has been reviewed for the
     // passive hand only. Active PM custody can witness info/money, but no

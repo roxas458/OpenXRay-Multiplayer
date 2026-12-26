@@ -100,6 +100,28 @@ void publish_completed_dialogue_speech(const observer_control::Lease& lease,cons
         }catch(...){}
     }catch(...){}
 }
+// Only an accepted local host stock UI choice may call this presentation
+// observer. The existing original quest path has already executed; no guest
+// request, replayed callback, native UI or quest mutation is introduced.
+void publish_native_host_dialogue_speech(const native_guest_dialogue::Contact& contact,const std::string& line,Clock::time_point now)noexcept{
+    namespace nd=native_guest_dialogue;
+    if(!native_guest_dialogue_enabled||native_guest_dialogue_host_seq==UINT32_MAX||!nd::valid(contact)||!valid_dialogue_label(line))return;
+    try{
+        if(!dialogue_contact(contact,now))return;
+        const auto seq=native_guest_dialogue_host_seq+1;
+        bool queued=false;
+        for(auto& row:probes)try{
+            auto ack=dialogue_host_ack(row.first,row.second,now);if(!ack||ack->scope.world!=ground_generation||!row.second.control)continue;
+            auto& stage=row.second.control->native_guest.dialogue;
+            if(!stage.subscribed||!stage.host_speech||row.second.control->lease.offer().base.level!=level())continue;
+            nd::Event event{*ack,seq,1,contact,line,{},false};
+            if(!nd::valid(event))continue;
+            auto& queue=stage.events;queue.emplace_back(now,std::move(event));queued=true;
+            if(queue.size()>8)queue.pop_front();
+        }catch(...){}
+        if(queued)native_guest_dialogue_host_seq=seq;
+    }catch(...){}
+}
 bool stage_native_dialogue_completion(Probe& p,Clock::time_point now){
     namespace nd=native_guest_dialogue;
     if(!p.control)return false;
@@ -215,6 +237,10 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
         if(!exact_ack&&!dialogue_issued_request_known(e.peer,p,req->ack,now))return true;
         const auto ack=dialogue_host_ack(e.peer,p,now);
         auto& stage=p.control->native_guest.dialogue;
+        if(req->verb==nd::Verb::subscribe_host_speech){
+            if(ack&&exact_ack&&stage.subscribed)stage.host_speech=true;
+            return true;
+        }
         if(req->verb==nd::Verb::subscribe){
             if(!ack||!exact_ack)return true;
             if(!stage.subscribed)stage.subscribed=true;
@@ -274,6 +300,8 @@ bool service_native_guest_dialogue(const ENetEvent& e,const std::uint8_t* d,std:
     }
     if(auto event=nd::wire::event(d,n)){
         if(!action_guest_owns(event->ack,now)||event->sequence<=native_guest_dialogue_event_seq)return true;
+        if(event->speaker==1&&!native_guest_host_speech_requested)return true;
+        if(event->speaker==1)native_guest_host_speech_seen=true;
         native_guest_dialogue_event_seq=event->sequence;
         if(native_guest_dialogue_guest_events.size()>=8)native_guest_dialogue_guest_events.pop_front();
         native_guest_dialogue_guest_events.push_back(std::move(*event));return true;

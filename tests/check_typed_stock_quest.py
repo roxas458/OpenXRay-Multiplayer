@@ -95,7 +95,7 @@ def main():
     assert 'if(managed_supply::debit::supply(item.kind))out.insert(item.kind)' in portable
     member=native[native.index('std::optional<Supplies> member_supplies('):native.index('    auto* owner=smart_cast<CInventoryOwner*>(&a);auto& inv=a.inventory();')]
     assert 'for(const auto kind:*kinds)' in member and 'K::pm' not in member and 'K::ammo9x18' not in member
-    assert 'kind==personal::Kind::medkit||kind==personal::Kind::bandage' in portable
+    assert 'return managed_supply::world_drop::reviewed_handoff(kind);' in portable
     assert 'if(state.hand||!handoff_supply(kind))return false;' in portable
     assert '!unique_handoff_supply(p.plan.before,p.plan.kind)' in portable
     ordered(native,'if(shape->debit)','if(gb->custody->hand||!supply','pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1)')

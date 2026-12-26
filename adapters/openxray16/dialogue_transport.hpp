@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/dialogue.hpp"
 #include "oxrmp/dialogue_observation.hpp"
+#include "oxrmp/native_guest_dialogue.hpp"
 #include "dialogue_feed.hpp"
 #include <cstddef>
 #include <optional>
@@ -24,7 +25,7 @@ bool talk_claim(const TalkRequest&);
 bool talk_claim_current(const TalkRequest&);
 bool talk_finish_checked(const TalkRequest&,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
 void talk_finish(const TalkRequest&,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
-void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t,const TaskCard& card={});
+void talk_announce(const DialogueChoice&,const std::string&,const std::string&,std::uint64_t,const TaskCard& card={},const std::optional<native_guest_dialogue::Contact>& host_contact={});
 std::vector<std::pair<std::string,TaskCard>> talk_task_cards();
 std::vector<std::string> talk_notices();
 bool talk_observe(const std::string& npc,const std::string& phrase);

@@ -17,6 +17,7 @@
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_echo.hpp"
 #endif
+#include "medkit.h"
 #include "antirad.h"
 #include "FoodItem.h"
 #include "pending_observer_reach.hpp"
@@ -721,6 +722,21 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
 namespace handoff_npc=managed_supply::npc_handoff;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 namespace {
+// The promoted CSE and actual local item must still match the exact
+// pristine recipe immediately before stock Take and after actual NPC custody.
+// In particular kolbasa/conserva are distinct sections of CFoodItem, not
+// interchangeable with bread or each other after the event.
+bool exact_handoff_supply(CGameObject& obj,CInventoryItem& item,const CSE_ALifeItem& entity,const resident_inventory::SupplyRecipe& recipe){
+    if(!managed_supply::world_drop::reviewed_handoff(recipe.kind)||!resident_inventory::NativeSupply::config(recipe.kind)||
+       typeid(entity)!=typeid(CSE_ALifeItem)||obj.GetClassId()!=recipe.cls||entity.m_tClassID!=recipe.cls||
+       !entity.s_name.c_str()||std::strcmp(entity.s_name.c_str(),recipe.section)||
+       ordinary_metadata(obj,item)!=section_id(recipe.section)||item.GetCondition()!=1.f||entity.m_fCondition!=1.f||
+       item.Weight()!=entity.m_fMass||item.Cost()!=entity.m_dwCost||
+       !item.cast_eatable_item()||item.cast_eatable_item()->GetRemainingUses()!=1||item.cast_eatable_item()->GetMaxUses()!=1)return false;
+    if(recipe.kind==personal::Kind::antirad)return exact_antirad(obj,item,entity);
+    if(managed_supply::world_drop::food(recipe.kind))return exact_food(obj,item,entity,recipe);
+    return (recipe.kind==personal::Kind::medkit||recipe.kind==personal::Kind::bandage)&&typeid(obj)==typeid(CMedkit);
+}
 struct HandoffEventRows {CAI_Stalker* npc{};CInventoryItem* item{};CSE_ALifeHumanStalker* server_npc{};CSE_ALifeItem* server_item{};};
 std::optional<HandoffEventRows> actual_handoff_event(const handoff_npc::Ticket& t,CGameObject& npc,CGameObject* obj,bool attached){
     const auto* recipe=resident_inventory::recipe(t.kind);
@@ -729,15 +745,14 @@ std::optional<HandoffEventRows> actual_handoff_event(const handoff_npc::Ticket& 
        &npc!=t.receiver.object||static_cast<IGameObject*>(&npc)!=t.receiver.parent||npc.ID()!=t.receiver.id||Level().Objects.net_Find(npc.ID())!=&npc||
        !obj||obj->ID()!=t.id||Level().Objects.net_Find(t.id)!=obj||obj->H_Parent()||obj->getDestroy()||obj->object_removed()||!obj->Local())return {};
     auto* stalker=smart_cast<CAI_Stalker*>(&npc);auto* item=smart_cast<CInventoryItem*>(obj);
-    if(!stalker||!item||item->m_pInventory||!obj->getReady()||obj->GetClassId()!=recipe->cls||ordinary_metadata(*obj,*item)!=section_id(recipe->section)||
-       item->GetCondition()!=1.f||!item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1)return {};
+    if(!stalker||!item||item->m_pInventory||!obj->getReady())return {};
     const auto& sim=ai().alife();auto& host=*Level().Server;auto* local=host.GetServerClient();
     auto* e=dynamic_cast<CSE_ALifeItem*>(host.ID_to_entity(t.id));auto* r=dynamic_cast<CSE_ALifeHumanStalker*>(host.ID_to_entity(t.receiver.id));
     if(!e||!r||!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||local->ID.value()!=1||
        static_cast<const CSE_Abstract*>(e)!=t.entity||static_cast<const CSE_Abstract*>(r)!=t.receiver.entity||r->owner!=local||e->owner!=local||
        static_cast<std::uint32_t>(r->m_story_id)!=t.receiver.story||r->m_story_id!=npc.story_id()||sim.objects().object(t.receiver.id,true)!=r||
        sim.objects().object(t.id,true)!=e||sim.graph().level().object(t.receiver.id,true)!=r||!e->m_bALifeControl||!e->m_bOnline||!r->m_bALifeControl||!r->m_bOnline||
-       e->m_tClassID!=recipe->cls||!e->s_name.c_str()||std::strcmp(e->s_name.c_str(),recipe->section))return {};
+       !exact_handoff_supply(*obj,*item,*e,*recipe))return {};
     const auto* loose=sim.graph().level().object(t.id,true);const auto n=std::count(r->children.begin(),r->children.end(),t.id);
     if(attached?(e->ID_Parent!=r->ID||loose||n!=1):(e->ID_Parent!=UINT16_MAX||loose!=e||n!=0))return {};
     auto& inv=stalker->inventory();if(inv.GetOwner()!=static_cast<CInventoryOwner*>(stalker))return {};
@@ -818,8 +833,7 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
             if(wd::journal().pending(key,wd::Clock::now())!=S::pending||e->ID_Parent!=UINT16_MAX)return S::recovery;
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
             if(!confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind))return S::pending;
-            if(!obj||!item||!obj->Local()||obj->object_removed()||obj->H_Parent()||item->m_pInventory||item->GetCondition()!=1.f||
-               !item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1||
+            if(!obj||!item||!obj->Local()||obj->object_removed()||obj->H_Parent()||item->m_pInventory||!exact_handoff_supply(*obj,*item,*e,*recipe)||
                obj->Position().distance_to_sqr(npc.Position())>4.f||std::count(r->children.begin(),r->children.end(),key.id))return S::recovery;
             auto& inv=target->inventory();
             for(const auto* held:inv.m_all)if(!held||held->object().ID()==key.id)return S::recovery;
@@ -834,8 +848,7 @@ managed_supply::world_drop::Status poll_npc_handoff(const handoff_npc::Ticket& t
         }
         if(!obj||!item||!journal.exact_object(ticket,obj)||host.ID_to_entity(key.id)!=key.entity||e->owner!=r->owner||e->ID_Parent!=receiver->id||
            !e->m_bOnline||!e->m_bALifeControl||sim.graph().level().object(key.id,true)||std::count(r->children.begin(),r->children.end(),key.id)!=1||
-           obj->getDestroy()||obj->object_removed()||obj->GetClassId()!=recipe->cls||ordinary_metadata(*obj,*item)!=section_id(recipe->section)||item->GetCondition()!=1.f||
-           !item->cast_eatable_item()||item->cast_eatable_item()->GetRemainingUses()!=1||item->cast_eatable_item()->GetMaxUses()!=1)return S::recovery;
+           obj->getDestroy()||obj->object_removed()||!exact_handoff_supply(*obj,*item,*e,*recipe))return S::recovery;
         const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(key.id))return S::recovery;
         auto& inv=target->inventory();if(!obj->H_Parent()&&!item->m_pInventory&&phase==P::taking)return S::pending;
         auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return S::recovery;

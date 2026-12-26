@@ -68,7 +68,7 @@ struct NativeGuestStage {
         bool retired{},withdrawn{};
     } role;
     struct DialogueStage{
-        bool subscribed{},handling{};std::uint32_t seen{},sent{};
+        bool subscribed{},handling{},host_speech{};std::uint32_t seen{},sent{};
         Clock::time_point accepted_at{},expires{},request_at{};
         std::optional<native_guest_dialogue::Request> pending,receipt_request;
         struct DeferredChoice{native_guest_dialogue::Request request;native_guest_dialogue::Outcome before;};

@@ -31,12 +31,11 @@ struct Key{
     personal::Kind kind=personal::Kind::medkit;
 };
 // Six fixed actual pristine stock supply recipes keep their legacy world
-// projection. A separate exact passive jacket promotion uses OV13. The NPC handoff stays limited
-// to the original independently reviewed medkit/bandage quest semantics;
-// neither path admits arbitrary contents or equipment.
-inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
+// projection. The original direct NPC handoff uses exactly these ordinary
+// consumables, not arbitrary quest items, weapons or passive equipment.
 inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;}
-inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
+inline bool supported(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}
+inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}
 inline bool promotion_supported(personal::Kind kind)noexcept{return supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo;}
 // Deliberately separate from the consuming debit allowlist. Only one actual
 // passive pristine jacket may be handed into normal public stock custody.
@@ -58,7 +57,7 @@ inline std::optional<personal::State> project_echo(const personal::State& before
 }
 // Deliberately separate from world pickup (which may later admit passive
 // equipment) and the typed story NPC handoff. No new input capability here.
-inline bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
+inline bool box_supported(personal::Kind kind)noexcept{return supported(kind);}
 // Exact actual before/after count alongside the transaction's native
 // full-bag postcondition. Old H/G/F/B/N/V/M retain their prior receipts.
 inline Outcome movement_receipt(const personal::State& after,personal::Kind kind,unsigned before,bool drop,bool box=false)noexcept{

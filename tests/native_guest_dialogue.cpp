@@ -52,5 +52,14 @@ int main(){
     nd::Event event{ack,7,3,npc,"Yes","Thank you",true};data=nd::wire::encode(event);
     const auto seen=nd::wire::event(data.data(),data.size());CHECK(seen&&seen->speaker==3&&seen->selected=="Yes"&&seen->committed);
     for(std::size_t n=0;n<data.size();++n)CHECK(!nd::wire::event(data.data(),n));
+    nd::Request speech_sub{ack,nd::Verb::subscribe_host_speech,0,0,0};
+    const auto sub_bytes=nd::wire::encode(speech_sub);
+    CHECK(!sub_bytes.empty()&&nd::wire::request(sub_bytes.data(),sub_bytes.size())->verb==nd::Verb::subscribe_host_speech);
+    ++speech_sub.ordinal;CHECK(!nd::valid(speech_sub)); // cannot become gameplay
+    nd::Event host_speech{ack,8,1,npc,"Host answer",{},false};
+    const auto host_bytes=nd::wire::encode(host_speech);
+    CHECK(!host_bytes.empty()&&nd::wire::event(host_bytes.data(),host_bytes.size())->speaker==1);
+    host_speech.committed=true;CHECK(!nd::valid(host_speech));
+    host_speech.committed=false;host_speech.npc_reply="Invented";CHECK(!nd::valid(host_speech));
     std::cout<<"OV7_CODEC_OK exact role ACK, bounded choices, host-only outcome/feed types\n";
 }

@@ -838,14 +838,17 @@ bool Endpoint::resolve_dialogue(std::uint64_t peer,std::uint32_t seq,DialogueRes
     }
     p_->cancel_choice(status);return true;
 }
-bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label,const TaskCard& card) {
+bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::string& label,std::uint64_t task,const std::string& npc_label,const TaskCard& card,const std::optional<native_guest_dialogue::Contact>& host_contact) {
     if(!p_->server || p_->offer_owner || p_->dialogue_blocked || !is_ready() || (p_->pending && p_->pending->claimed) || p_->host_event_sequence==UINT32_MAX)return false;
     auto c=observed;c.sequence=p_->host_event_sequence+1;
     const auto* option=dialogue_option(p_->offer,c);
     if((card.change!=TaskChange::none && !party_profile::is_campaign(p_->profile)) || card.change>TaskChange::failed || (card.change==TaskChange::none ? !card.title.empty() : !task || !valid_dialogue_label(card.title)))return false;
     if(!option || option->label!=label || (!npc_label.empty()&&npc_label!=p_->offer.npc_label))return false;
     if(p_->pending)p_->cancel_choice(DialogueResult::stale);
-    p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label,card);p_->close_offer();return true;
+    p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label,card);
+    if(host_contact&&host_contact->agent==c.npc&&host_contact->npc==p_->offer.npc_label)
+        p_->publish_native_host_dialogue_speech(*host_contact,option->label,Clock::now());
+    p_->close_offer();return true;
 }
 std::vector<Message> Endpoint::poll() {
     std::vector<Message> out;

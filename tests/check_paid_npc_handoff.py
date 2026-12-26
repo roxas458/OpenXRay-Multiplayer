@@ -12,7 +12,7 @@ assert 'item_then_reward' in recipe, 'original combined handoff and money action
 assert 'detail::transfer(k,"a","b")+"; "' in recipe
 assert 'detail::matches(scratch.vm,*actual,item_then_reward+"b:transfer_money("+v+",a)")' in recipe
 assert 'detail::matches(scratch.vm,*actual,item_then_reward+"a:give_money("+v+")")' in recipe
-assert 'k!=Supply::medkit&&k!=Supply::bandage' in recipe
+assert 'for(const auto k:supplies){\n            if(!mentions(section(k)))continue;' in recipe
 model=text('adapters/openxray16/typed_stock_quest.hpp')
 assert 'd.reward&&(d.kind!=Kind::finish||d.reward->to_contact||d.reward->action!=p.action)' in model
 assert 'before.counterparty->entity!=p.npc_entity' in model

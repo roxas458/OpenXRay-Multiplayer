@@ -252,8 +252,32 @@ stock_fixture.handoff_extra_effect=function(player,npc,dialog,phrase)
     npc:transfer_money(500,player)
     player:give_info_portion("another_task")
 end
-stock_fixture.handoff_unknown_item=function(player,npc,dialog,phrase)
+stock_fixture.handoff_antirad=function(player,npc,dialog,phrase)
     player:transfer_item(player:object("antirad"),npc)
+    npc:transfer_money(500,player)
+end
+stock_fixture.handoff_bread=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bread"),npc)
+    player:give_money(173)
+end
+stock_fixture.handoff_sausage=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("kolbasa"),npc)
+    npc:transfer_money(97,player)
+end
+stock_fixture.handoff_tin=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("conserva"),npc)
+end
+stock_fixture.handoff_tin_reward=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("conserva"),npc)
+    npc:transfer_money(11,player)
+end
+stock_fixture.handoff_multiple_food=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("bread"),npc)
+    player:transfer_item(player:object("kolbasa"),npc)
+    npc:transfer_money(500,player)
+end
+stock_fixture.handoff_unknown_item=function(player,npc,dialog,phrase)
+    player:transfer_item(player:object("unsupported_quest_section"),npc)
     npc:transfer_money(500,player)
 end
 stock_fixture.handoff_wrong_payment=function(player,npc,dialog,phrase)
@@ -439,6 +463,18 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(combined_mint&&combined_mint->debit==Supply::bandage&&!combined_mint->credit&&combined_mint->money==700&&!combined_mint->money_transfer&&!combined_mint->to_contact);
     const auto combined_literal=review(vm,"stock_fixture.handoff_literal",Role::root_action);
     CHECK(combined_literal&&combined_literal->debit==Supply::bandage&&combined_literal->money==173&&combined_literal->money_transfer&&!combined_literal->to_contact);
+    const auto delivery_antirad=review(vm,"stock_fixture.handoff_antirad",Role::root_action);
+    const auto food_bread=review(vm,"stock_fixture.handoff_bread",Role::root_action);
+    const auto food_sausage=review(vm,"stock_fixture.handoff_sausage",Role::root_action);
+    const auto food_tin=review(vm,"stock_fixture.handoff_tin",Role::root_action);
+    const auto food_tin_reward=review(vm,"stock_fixture.handoff_tin_reward",Role::root_action);
+    CHECK(delivery_antirad&&delivery_antirad->debit==Supply::antirad&&delivery_antirad->money==500&&delivery_antirad->money_transfer&&!delivery_antirad->credit);
+    CHECK(food_bread&&food_bread->debit==Supply::bread&&food_bread->money==173&&!food_bread->money_transfer&&!food_bread->credit);
+    CHECK(food_sausage&&food_sausage->debit==Supply::sausage&&food_sausage->money==97&&food_sausage->money_transfer&&!food_sausage->credit);
+    CHECK(food_tin&&food_tin->debit==Supply::tin&&!food_tin->money&&!food_tin->credit);
+    CHECK(food_tin_reward&&food_tin_reward->debit==Supply::tin&&food_tin_reward->money==11&&food_tin_reward->money_transfer&&!food_tin_reward->credit);
+    CHECK(!review(vm,"stock_fixture.handoff_multiple_food",Role::root_action));
+    CHECK(!review(vm,"stock_fixture.handoff_bread",Role::direct_info_action));
     CHECK(!review(vm,"stock_fixture.handoff_reward",Role::dialogue_condition)&&!review(vm,"stock_fixture.handoff_mint",Role::direct_info_action));
     for(const auto* name:{"stock_fixture.reward_before_handoff","stock_fixture.handoff_extra_effect","stock_fixture.handoff_unknown_item","stock_fixture.handoff_too_large","stock_fixture.handoff_wrong_payment","stock_fixture.handoff_wrong_owner"})
         CHECK(!review(vm,name,Role::root_action));

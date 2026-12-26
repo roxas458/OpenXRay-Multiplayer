@@ -6,6 +6,14 @@ bool Endpoint::subscribe_native_guest_dialogue(const bootstrap::Offer& verified,
     namespace nd=native_guest_dialogue;
     const auto role=native_guest_role_view(verified,local,grant,owner);const auto now=Clock::now();const auto ack=p_->dialogue_guest_ack(now);
     if(!role||!ack||!nd::same_ack(*role,*ack)||!p_->remote)return false;
+    // Optional presentation-only verb. Old hosts explicitly ignore an
+    // unrecognized OV7 request, and new hosts send speaker 1 only if this
+    // exact current role opted in. It cannot consume a gameplay ordinal.
+    if(p_->native_guest_dialogue_subscribed&&!p_->native_guest_host_speech_seen&&p_->native_guest_host_speech_attempts<4&&
+       (!p_->native_guest_host_speech_requested||(now>=p_->native_guest_host_speech_sent&&now-p_->native_guest_host_speech_sent>=std::chrono::milliseconds(700)))&&
+       probe_control_room(p_->remote)&&send_bytes(p_->remote,nd::wire::encode({*ack,nd::Verb::subscribe_host_speech,0,0,0}))){
+        p_->native_guest_host_speech_requested=true;p_->native_guest_host_speech_sent=now;++p_->native_guest_host_speech_attempts;
+    }
     // Initial provider enablement may trail the native role admission.
     // Retry only ordinal-zero read-only subscription, bounded and once per
     // cadence, until an actual exact receipt (not merely a queued request).
@@ -31,7 +39,7 @@ bool Endpoint::submit_native_guest_dialogue(const bootstrap::Offer& verified,con
     // A choice might already be undergoing a real native item handoff. A
     // timeout does not clear the original ordinal, offer or prior outcome.
     // Only its exact final receipt or a genuinely new role can unblock input.
-    if(!current||current->status==nd::Status::recovery||p_->dialogue_inventory_blocks_guest()||p_->sleep_blocks_guest()||!ack||!p_->remote||verb==nd::Verb::subscribe||p_->native_guest_dialogue_outstanding||
+    if(!current||current->status==nd::Status::recovery||p_->dialogue_inventory_blocks_guest()||p_->sleep_blocks_guest()||!ack||!p_->remote||(verb==nd::Verb::subscribe||verb==nd::Verb::subscribe_host_speech)||p_->native_guest_dialogue_outstanding||
        p_->native_guest_dialogue_ordinal==UINT32_MAX||(p_->native_guest_dialogue_ordinal&&now-p_->native_guest_dialogue_sent<std::chrono::milliseconds(100)))return false;
     if(verb==nd::Verb::begin&&nd::has_offer(current->status))return false;
     if((verb==nd::Verb::choose||verb==nd::Verb::cancel)&&(!nd::has_offer(current->status)||token!=current->token||

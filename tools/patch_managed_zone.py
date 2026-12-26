@@ -228,7 +228,7 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
     Fvector dir = {0, 0, 0};
     float power = Power(O->object->Position().distance_to(pos), nearest_shape_radius(O));''',b'''    Fvector dir = {0, 0, 0};
     float power = OXRMP_FieldPower(*O->object,nearest_shape_radius(O));''')]),
-        zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\n#include <algorithm>\n#include <cmath>'),
+        zone:patch(zone,[(b'#include "CustomZone.h"',b'#include "CustomZone.h"\n#include "managed_zone_hooks.hpp"\n#include "CharacterPhysicsSupport.h"\n#include "PHMovementControl.h"\n#include "xrPhysics/IPHWorld.h"\n#include <algorithm>\n#include <cmath>'),
             (b'bool CCustomZone::feel_touch_contact(IGameObject* O)',b'''bool CCustomZone::OXRMP_ManagedActivationReady(bool allow_secondary)
 {
     // Do not awaken moving, scripted, one-shot or artefact-spawning
@@ -265,8 +265,28 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
 
 bool CCustomZone::OXRMP_ManagedTouch(CActor& target)
 {
-    if (!IsEnabled() || !target.g_Alive() || target.getDestroy() ||
-        !target.getReady() || target.H_Parent())
+    // The managed native companion is intentionally NOT stock Ready,
+    // spawned, Local, enabled or spatially registered as an ordinary actor.
+    // Requiring ordinary getReady() here made every authentic companion
+    // fail the contact probe. Do not flip any stock flag: independently
+    // prove the exact protected map-only row and live native solver body.
+    if (!IsEnabled() || !g_pGameLevel || !Level().bReady || !g_actor || &target == g_actor ||
+        !target.g_Alive() || target.getDestroy() || target.getReady() || target.is_spawned() ||
+        target.Local() || target.getEnabled() || target.getVisible() || target.H_Parent() ||
+        target.spatial.node_ptr || !target.Visual() || !target.GetCForm() ||
+        !target.ID() || target.ID()==u16(-1) || Level().Objects.net_Find(target.ID()) ||
+        !Level().Objects.OXRMP_ExactHostParticipant(&target) ||
+        Level().CurrentEntity()==&target || Level().CurrentControlEntity()==&target ||
+        !physics_world() || physics_world()->Processing())
+        return false;
+    auto* const scene=g_pGameLevel;
+    auto* const world=physics_world();
+    auto* support=target.character_physics_support();
+    auto* movement=support?support->movement():nullptr;
+    auto* character=movement?movement->PHCharacter():nullptr;
+    u64 step{};
+    if (!character || !oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,character,&target,step) ||
+        !step || step!=physics_world()->StepsNum())
         return false;
     const float radius = target.Radius();
     if (!std::isfinite(radius) || radius <= 0.f ||
@@ -288,7 +308,12 @@ bool CCustomZone::OXRMP_ManagedTouch(CActor& target)
     // Same exact nearest sphere and both original CCF_Shape/Actor contact
     // predicates, using the current solved native transform rather than an
     // absent private spatial index. No enter_Zone/exit_Zone or raw events.
-    return _valid(body.P) && sphere.intersect(body) && feel_touch_contact(&target);
+    if (!_valid(body.P) || !sphere.intersect(body) || !feel_touch_contact(&target))
+        return false;
+    u64 still{};
+    return g_pGameLevel==scene && physics_world()==world && Level().Objects.OXRMP_ExactHostParticipant(&target) &&
+        oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,character,&target,still) &&
+        still==step && physics_world() && !physics_world()->Processing() && physics_world()->StepsNum()==step;
 }
 
 bool CCustomZone::OXRMP_ManagedPrimaryPulse(u32 frame, oxrmp::managed_zone_native::StockPulse& pulse) const

@@ -14,7 +14,7 @@ assert '{personal::Kind::antirad,"antirad",CLSID_IITEM_ANTIRAD}' in source('resi
 ruck=source('managed_stock_ruck.hpp')
 assert 'case personal::Kind::antirad:return std::make_unique<Local<CAntirad>>(r);' in ruck
 journal=source('managed_world_drop.hpp')
-ordered(journal,'antirads=count_kind(s,personal::Kind::antirad)','static_cast<std::uint8_t>(antirads),true','reviewed_handoff(personal::Kind kind)','kind==personal::Kind::medkit||kind==personal::Kind::bandage','supported(personal::Kind kind)','reviewed_handoff(kind)||kind==personal::Kind::antirad','begin_box(Key k','!world_drop::box_supported(k.kind)','!world_drop::reviewed_handoff(t.kind)')
+ordered(journal,'antirads=count_kind(s,personal::Kind::antirad)','static_cast<std::uint8_t>(antirads),true','supported(personal::Kind kind)','kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind)','reviewed_handoff(personal::Kind kind)','kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind)','begin_box(Key k','!world_drop::box_supported(k.kind)','!world_drop::reviewed_handoff(t.kind)')
 drop=source('managed_world_drop_registry.inc')
 ordered(drop,'std::strcmp(section,"antirad")==0?personal::Kind::antirad','resident_inventory::recipe(kind)','!wd::promotion_supported(kind)','!owned_supply(r,e,ticket,birth)','typeid(e)!=typeid(CSE_ALifeItem)','const wd::Key key','sim.register_object(&e,true)','registry.object(id,true)!=&e','gate_->untrack_child','journal().adopted')
 ground=source('ground_loot_native.inc')

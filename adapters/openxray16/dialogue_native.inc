@@ -122,6 +122,11 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
  const auto before=campaign?OXTasks{}:ox_tasks();
  stock_quest::Pass pass(campaign?stock_quest::current(caller):std::nullopt,caller);
  const auto speakerText=approved->label;const auto npcText=offer.npc_label;
+ // Capture only the actual canonical, living original contact before the
+ // native action can replace the UI or NPC. After execution the same
+ // host offer and roster must still be individually admissible.
+ const auto host_speech_contact=!req&&campaign&&npc&&npc->story_id()!=UINT32_MAX&&runtime::talk_agent(npc->ID())==choice.npc?
+    std::optional<native_guest_dialogue::Contact>{{npc->ID(),npc->story_id(),choice.npc,npcText}}:std::nullopt;
  // This is the local, validated, currently offered ID (never an incoming string).
  UITalkDialogWnd->m_ClickedQuestionID=id;m_oxrmpBusy=true;
   if(!OXRMP_OriginalAskQuestion()){
@@ -132,7 +137,7 @@ bool CUITalkWnd::OXRMP_Commit(bool remote){
   const auto task=campaign?(witness?witness->key.task:0):ox_new_task(before,ox_tasks());
   const TaskCard card=witness?witness->card:TaskCard{};
   if(req)native::talk_finish(*req,DialogueResult::accepted,task,card);
-  else native::talk_announce(choice,speakerText,npcText,task,card);
+  else native::talk_announce(choice,speakerText,npcText,task,card,action.clean()?host_speech_contact:std::nullopt);
  }catch(...){if(req)native::talk_finish(*req,DialogueResult::denied);m_oxrmpBusy=false;OXRMP_Close();throw;}
  m_oxrmpBusy=false;OXRMP_Close();return true;
 }

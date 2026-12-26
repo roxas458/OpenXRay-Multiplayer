@@ -340,7 +340,7 @@ public:
     // Revalidate an already claimed Shared Campaign action after a native precondition.
     bool confirm_dialogue_claim(std::uint64_t peer,const DialogueChoice&);
     bool resolve_dialogue(std::uint64_t peer,std::uint32_t sequence,DialogueResult,std::uint64_t task=0,const TaskCard& card={});
-    bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={},const TaskCard& card={});
+    bool announce_dialogue(const DialogueChoice&,const std::string& label,std::uint64_t task=0,const std::string& npc_label={},const TaskCard& card={},const std::optional<native_guest_dialogue::Contact>& host_contact={});
     // Owner-thread fence. Refuse travel while a peer is handshaking and defer new
     // connects until the source level is cancelled/closed. No protocol rejection.
     bool freeze_travel(const std::vector<std::uint64_t>& expected);

@@ -59,7 +59,23 @@ int main(){
     CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::reject&&journal.expected_reject(&scene,73,&receiver_go));
     CHECK(journal.detached_reject(*next,&item_go,true)&&journal.blocked());
     journal.reset_world();
-    auto other_source=source;other_source.kind=personal::Kind::bread;CHECK(!journal.begin(other_source,now));
+    for(const auto kind:{personal::Kind::antirad,personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+        auto selected=source;selected.kind=kind;
+        auto native_key=promoted;native_key.kind=kind;
+        auto entry=journal.begin(selected,now);
+        CHECK(entry&&!journal.taking(*entry,promoted,&item_go,now));
+        CHECK(journal.taking(*entry,native_key,&item_go,now));
+        CHECK(!journal.delivered(*entry,&item_go,now));
+        CHECK(journal.client_take(*entry,&item_go,true,true,now)==h::TakeDecision::allow);
+        journal.changing(&scene,73,&item_go,&receiver_parent);
+        CHECK(journal.delivered(*entry,&item_go,now));
+        CHECK(!journal.committed(*entry,h::receipt(*entry,promoted),now));
+        CHECK(journal.committed(*entry,h::receipt(*entry,native_key),now));
+        CHECK(!journal.committed(*entry,h::receipt(*entry,native_key),now));
+    }
+    for(const auto kind:{personal::Kind::pm,personal::Kind::ammo9x18,personal::Kind::jacket,personal::Kind::echo}){
+        auto unsupported=source;unsupported.kind=kind;CHECK(!journal.begin(unsupported,now));
+    }
     journal.reset_world();item.retire();CHECK(!journal.begin(source,now));
     std::cout<<"MANAGED_NPC_HANDOFF_OK exact receipt/parent edge/commit fence and refusal/replay\n";
 }

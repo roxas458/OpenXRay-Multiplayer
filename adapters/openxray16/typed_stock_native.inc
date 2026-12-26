@@ -940,6 +940,10 @@ std::optional<HandoffSupply> handoff_supply(const stock_script_shape::Plan& p){
     switch(*p.debit){
     case stock_script_shape::Supply::medkit:return HandoffSupply{personal::Kind::medkit,"medkit"};
     case stock_script_shape::Supply::bandage:return HandoffSupply{personal::Kind::bandage,"bandage"};
+    case stock_script_shape::Supply::antirad:return HandoffSupply{personal::Kind::antirad,"antirad"};
+    case stock_script_shape::Supply::bread:return HandoffSupply{personal::Kind::bread,"bread"};
+    case stock_script_shape::Supply::sausage:return HandoffSupply{personal::Kind::sausage,"kolbasa"};
+    case stock_script_shape::Supply::tin:return HandoffSupply{personal::Kind::tin,"conserva"};
     default:return {};
     }
 }
@@ -1072,7 +1076,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const bool sequence=!n.more_info.empty();
             // The pinned two-speaker helper applies the original XML give
             // list and its exact terminal action. The closed direct member
-            // credit or genuine medkit/bandage NPC transfer is the only
+            // credit or genuine closed ordinary-supply NPC transfer is the only
             // reviewed group action, never a fee or arbitrary local Lua.
             const bool sequence_credit=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
                 shape&&stock_script_shape::pure_terminal_credit(*shape);
@@ -1099,8 +1103,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
                     if(shape->debit){
-                        // Exactly original direct transfer_item for medkit
-                        // or bandage. No other inventory section, exchange,
+                        // Exactly original direct transfer_item for the six
+                        // ordinary supplies. No other section, exchange,
                         // scripted effect or generic drop. Prove the original
                         // selected native unit and actual eligible NPC now.
                         const auto supply=handoff_supply(*shape);

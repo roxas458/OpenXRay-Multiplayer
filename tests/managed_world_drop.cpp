@@ -41,14 +41,14 @@ int main(){
     CHECK(w::valid(bandage)&&!w::same(key,bandage)&&!j.visible(bandage,now));
     j.reset_world();CHECK(j.begin(bandage,now)&&j.adopted(bandage)&&!j.visible(key,now)&&j.visible(bandage,now));
     auto antirad=key;antirad.kind=personal::Kind::antirad;
-    CHECK(w::valid(antirad)&&!w::reviewed_handoff(antirad.kind)&&!w::same(antirad,key)&&!w::same(antirad,bandage));
+    CHECK(w::valid(antirad)&&w::reviewed_handoff(antirad.kind)&&!w::same(antirad,key)&&!w::same(antirad,bandage));
     CHECK(j.begin(antirad,now)&&j.adopted(antirad)&&!j.visible(bandage,now)&&j.visible(antirad,now));
     for(const auto kind:{personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
         auto food=key;food.kind=kind;
-        CHECK(w::food(kind)&&w::valid(food)&&!w::reviewed_handoff(kind)&&!w::same(food,key)&&!w::same(food,antirad));
+        CHECK(w::food(kind)&&w::valid(food)&&w::reviewed_handoff(kind)&&!w::same(food,key)&&!w::same(food,antirad));
         CHECK(j.begin(food,now)&&j.adopted(food)&&!j.visible(antirad,now)&&j.visible(food,now));
     }
-    auto unsafe=key;unsafe.kind=personal::Kind::pm;CHECK(!w::valid(unsafe)&&!j.begin(unsafe,now));
+    auto unsafe=key;unsafe.kind=personal::Kind::pm;CHECK(!w::valid(unsafe)&&!w::reviewed_handoff(unsafe.kind)&&!j.begin(unsafe,now));
     CHECK(j.begin(key,now)&&j.adopted(key));
     bag.retire();CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());
     j.reset_world();CHECK(!j.blocked());

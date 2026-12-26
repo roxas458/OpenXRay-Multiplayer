@@ -1264,7 +1264,54 @@ int main(){
     CHECK(bandage.claim_handoff(*bandage_receipt,for_bandage.scope,before(),*bandage_settled,bandage_delivery,now));
     CHECK(bandage.finish(*bandage_receipt,for_bandage.scope,granted(),*bandage_settled));
     auto ambiguous_bandage=bandage_plan.before;ambiguous_bandage.items.front().count=2;
-    CHECK(!tq::unique_handoff_supply(ambiguous_bandage,personal::Kind::bandage)&&!tq::handoff_supply(personal::Kind::antirad));
+    CHECK(!tq::unique_handoff_supply(ambiguous_bandage,personal::Kind::bandage));
+    for(const auto kind:{personal::Kind::antirad,personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+        auto food_state=for_item;
+        food_state.bags.guest.custody->items.front().kind=kind;
+        auto food_plan=plan;food_plan.kind=kind;food_plan.before=*food_state.bags.guest.custody;
+        const auto after_food=debit::project(food_plan.before,kind,1);CHECK(after_food);
+        food_plan.after=*after_food;
+        food_state.definition.item_payment=tq::ItemPayment{"original_supply_payment",food_plan,&npc_entity};
+        CHECK(tq::valid(food_state)&&tq::unique_handoff_supply(food_plan.before,kind));
+        auto food_settled=tq::projected_bags(food_state.definition,food_state.scope,food_state.bags);CHECK(food_settled);
+        tq::Gate food_gate;auto food_offer=food_gate.publish(food_state,now);CHECK(food_offer);
+        auto food_receipt=food_gate.take(food_offer->token,food_state,now);
+        CHECK(food_receipt&&food_gate.begin_handoff(*food_receipt,food_state,now));
+        CHECK(!food_gate.claim_handoff(*food_receipt,food_state.scope,before(),*food_settled,delivered,now));
+        auto food_delivery=delivered;food_delivery.kind=kind;
+        CHECK(food_gate.claim_handoff(*food_receipt,food_state.scope,before(),*food_settled,food_delivery,now));
+        CHECK(food_gate.finish(*food_receipt,food_state.scope,granted(),*food_settled));
+        CHECK(!food_gate.finish(*food_receipt,food_state.scope,granted(),*food_settled));
+        auto ambiguous_food=food_plan.before;ambiguous_food.items.front().count=2;
+        CHECK(!tq::unique_handoff_supply(ambiguous_food,kind));
+
+        // The same exact ordinary native item handoff can finish a real
+        // existing task and produce one finite conserved reward, not a
+        // credit for a mere debit or public item appearance.
+        auto paid_food=compound;
+        paid_food.bags.guest.custody->items.front().kind=kind;
+        auto& paid_food_plan=paid_food.definition.item_payment->plan;
+        paid_food_plan.kind=kind;paid_food_plan.before=*paid_food.bags.guest.custody;
+        const auto paid_food_after=debit::project(paid_food_plan.before,kind,1);CHECK(paid_food_after);
+        paid_food_plan.after=*paid_food_after;CHECK(tq::valid(paid_food));
+        const auto delivered_food=tq::projected_item_delivery(paid_food.definition,paid_food.scope,paid_food.bags);
+        const auto final_food=tq::projected_bags(paid_food.definition,paid_food.scope,paid_food.bags);
+        CHECK(delivered_food&&final_food);
+        tq::Gate paid_food_gate;const auto offer_food=paid_food_gate.publish(paid_food,now);CHECK(offer_food);
+        const auto receipt_food=paid_food_gate.take(offer_food->token,paid_food,now);
+        CHECK(receipt_food&&paid_food_gate.begin_handoff(*receipt_food,paid_food,now));
+        CHECK(!paid_food_gate.claim_reward(*receipt_food,paid_food.scope,done,*delivered_food));
+        CHECK(!paid_food_gate.claim_handoff(*receipt_food,paid_food.scope,granted(),*delivered_food,delivered,now));
+        CHECK(paid_food_gate.claim_handoff(*receipt_food,paid_food.scope,granted(),*delivered_food,food_delivery,now));
+        CHECK(!paid_food_gate.claim_reward(*receipt_food,paid_food.scope,granted(),*delivered_food));
+        const auto food_reward=paid_food_gate.claim_reward(*receipt_food,paid_food.scope,done,*delivered_food);
+        CHECK(food_reward&&food_reward->amount==500&&food_reward->from_contact);
+        CHECK(!paid_food_gate.claim_reward(*receipt_food,paid_food.scope,done,*delivered_food));
+        CHECK(paid_food_gate.finish(*receipt_food,paid_food.scope,done,*final_food));
+        CHECK(!paid_food_gate.finish(*receipt_food,paid_food.scope,done,*final_food));
+    }
+    CHECK(!tq::handoff_supply(personal::Kind::pm)&&!tq::handoff_supply(personal::Kind::ammo9x18)&&
+          !tq::handoff_supply(personal::Kind::jacket)&&!tq::handoff_supply(personal::Kind::echo));
     CHECK(items.untrack_child(book_life.mark(),*child)&&items.untrack_row(book_life.mark(),*native_row)&&items.untrack_candidate(book_life.mark(),*candidate)&&items.close(book_life.mark()));
     tq::Gate stale;offer=stale.publish(s,now);CHECK(offer);CHECK(!stale.take(offer->token,s,now+std::chrono::seconds(9)));
     offer=stale.publish(s,now);CHECK(offer);lease.retire();CHECK(!stale.take(offer->token,s,now));

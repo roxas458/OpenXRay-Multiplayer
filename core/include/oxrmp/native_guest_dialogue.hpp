@@ -10,7 +10,7 @@ namespace oxrmp::native_guest_dialogue {
 // numbered response from the host's current offer. No target/script/task,
 // money, native position, choice string or speaker claims travel inbound.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,begin,choose,cancel};
+enum class Verb:std::uint8_t {subscribe=1,begin,choose,cancel,subscribe_host_speech};
 enum class Status:std::uint8_t {idle=1,offered,spoken,closed,committed,cancelled,denied,stale,recovery,pending}; // pending is LOCAL ONLY; never a wire outcome
 constexpr std::size_t max_options=8;
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}
@@ -26,6 +26,7 @@ inline bool valid(const Request& r){
     if(r.ack.op!=nr::Op::acknowledge||!nr::valid(r.ack))return false;
     switch(r.verb){
     case Verb::subscribe:return !r.ordinal&&!r.token&&!r.row;
+    case Verb::subscribe_host_speech:return !r.ordinal&&!r.token&&!r.row;
     case Verb::begin:return r.ordinal&&!r.token&&!r.row;
     case Verb::choose:return r.ordinal&&r.token&&r.row<max_options;
     case Verb::cancel:return r.ordinal&&r.token&&!r.row;
@@ -95,8 +96,8 @@ inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::vali
 struct Event{
     nr::Frame ack;std::uint32_t sequence{};std::uint64_t speaker{};Contact contact;std::string selected,npc_reply;bool committed{};
 };
-inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker>1&&valid(e.contact)&&
-    valid_dialogue_label(e.selected)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
+inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&
+    (e.speaker==1?(!e.committed&&e.npc_reply.empty()):true)&&valid_dialogue_label(e.selected)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
 class Accepted final {
     friend class ::oxrmp::Endpoint;
     observer_control::Lease lease_;Request request_;std::uint64_t received_{};

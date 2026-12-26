@@ -41,8 +41,8 @@ bool talk_finish_checked(const TalkRequest& r,DialogueResult result,std::uint64_
  return talk_enabled()&&is_host()&&endpoint->resolve_dialogue(r.peer,r.choice.sequence,result,task,card);
 }
 void talk_finish(const TalkRequest& r,DialogueResult result,std::uint64_t task,const TaskCard& card){(void)talk_finish_checked(r,result,task,card);}
-void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task,const TaskCard& card){
- if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc,card);
+void talk_announce(const DialogueChoice& c,const std::string& line,const std::string& npc,std::uint64_t task,const TaskCard& card,const std::optional<native_guest_dialogue::Contact>& host_contact){
+ if(talk_enabled()&&is_host())endpoint->announce_dialogue(c,line,task,npc,card,host_contact);
 }
 bool talk_observe(const std::string& npc,const std::string& phrase){
  return talk_enabled()&&endpoint->report_dialogue(npc,phrase);

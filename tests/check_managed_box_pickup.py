@@ -29,10 +29,10 @@ provider=source('managed_ruck_registry.inc');ordered(provider,'bag.can_pickup(st
 handler=source('managed_medkit_registry.inc');ordered(handler,'managed_world_box_available(exact)','na::box_caps','managed_world_bandage_available(exact)','na::supply_caps','na::box_verb(verb)','managed_world_box_available(*admitted)','begin_managed_box_pickup(*admitted,kind)','begin_managed_world_pickup(*admitted,kind)','drop_pending=outcome.status==na::Status::pending')
 print('MANAGED_BOX_PICKUP_SOURCE_OK exact stock parent roster/reject+destroy/one verified private credit; ordinary ground route unchanged')
 
-# Exact independent box recipe widening, without extending quest NPC
-# handoff or silently reinterpreting a legacy player input/wire operation.
-assert 'bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}' in ledger
-assert 'bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}' in ledger
+# Exact independent box recipe, and the separately verified six ordinary
+# NPC handoff recipes. Neither admits gear or reinterprets player wire operations.
+assert 'bool box_supported(personal::Kind kind)noexcept{return supported(kind);}' in ledger
+assert 'bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}' in ledger
 assert '!world_drop::box_supported(k.kind)' in ledger and '!world_drop::reviewed_handoff(t.kind)' in ledger
 assert '(box&&(!wd::box_supported(kind)||!box_available(exact)))' in runtime
 item=proof[proof.index('CSE_ALifeItem* box_item('):proof.index('bool box_roster_after(const pickup::Key& k,')]

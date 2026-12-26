@@ -25,7 +25,7 @@ inline void draw(managed_dialogue_panel::Panel& panel){
     // Verified accepted speech only, never local optimistic button text.
     for(auto it=panel.lines().rbegin();it!=panel.lines().rend();++it){
         const auto& e=it->event;
-        const auto speaker=e.speaker==e.ack.scope.token.peer?
+        const auto speaker=e.speaker==1?std::string(journal_view::tr(ru,"Host",u8"Хост")):e.speaker==e.ack.scope.token.peer?
             std::string(journal_view::tr(ru,"You",u8"Вы")):"P"+std::to_string(e.speaker);
         line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);

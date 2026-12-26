@@ -25,6 +25,29 @@ assert 'm_iPreviousStateTime' in mosq and 'm_dwAffectFrameNum != frame' in mosq 
 assert mosq.count('power = Power(dist > 0.f ? dist : 0.f, Radius());')==1
 assert 'visit_managed_attention' in source and 'managed_zone_ready' in source and 'record_managed_zone' in source
 assert 'current_zone->OXRMP_ManagedTouch' in source and 'feel_touch_contact(&target)' in zone
+# Genuine protected actors cannot satisfy ordinary getReady() by design.
+# Check the actual generated private zone gate against the actor provider
+# and physics owner, not merely the presence of the contact hook.
+participant=(root/'adapters/openxray16/native_host_participant.inc').read_text()
+assert '!a.getReady()&&!a.is_spawned()&&!a.Local()' in participant
+touch=zone.split('bool CCustomZone::OXRMP_ManagedTouch(CActor& target)',1)[1].split('bool CCustomZone::OXRMP_ManagedPrimaryPulse',1)[0]
+assert '!target.getReady()' not in touch and 'target.getReady() || target.is_spawned()' in touch
+for guard in ('&target == g_actor','target.Local()','target.getEnabled()','target.getVisible()',
+              'target.spatial.node_ptr','!target.Visual()','!target.GetCForm()',
+              'Level().Objects.net_Find(target.ID())','!Level().Objects.OXRMP_ExactHostParticipant(&target)',
+              'Level().CurrentEntity()==&target','Level().CurrentControlEntity()==&target',
+              '!physics_world() || physics_world()->Processing()'):
+    assert guard in touch
+assert touch.index('OXRMP_ExactHostParticipant(&target)') < touch.index('oxrmp_host_participant_body_exact') < touch.index('target.Radius()')
+assert touch.index('feel_touch_disable') < touch.index('feel_touch.begin()') < touch.index('m_ObjectInfoMap') < touch.index('dynamic_cast<CCF_Shape*>')
+assert touch.index('sphere.intersect(body)') < touch.index('feel_touch_contact(&target)') < touch.index('g_pGameLevel==scene && physics_world()==world')
+assert touch.count('oxrmp_host_participant_body_exact')==2 and 'still==step' in touch
+assert all(x not in touch for x in ('setReady(', 'setVisible(', 'setEnabled(', 'feel_touch_new(', 'enter_Zone(', 'push_back('))
+ordinary=zone.split('bool CCustomZone::feel_touch_contact(IGameObject* O)',1)[1].split('float CCustomZone::RelativePower',1)[0]
+assert 'IsVisibleForZones()' in ordinary and 'GetCForm())->Contact(O)' in ordinary and 'object->feel_touch_on_contact(this)' in ordinary
+assert 'getReady()' not in ordinary  # genuine Actor/CForm contact accepts the nonpublished protected body
+assert '!p.lease.same_lifetime(lease)' in source and 'p.step==solved.step' in source
+
 assert 'managed_zone_stock::power(*zone' in source and 'common.OXRMP_PrimaryHit' in closed and 'common.OXRMP_SecondaryHit' in closed
 assert 'typeid(zone)==typeid(CMosquitoBald)' in closed and 'typeid(entity)==typeid(CSE_ALifeAnomalousZone)' in closed and 'host_world_row' in source
 assert 'physics_world()->StepsNum()' in source and 'p.step==solved.step' in source and 'p.frame!=Device.dwFrame' in source

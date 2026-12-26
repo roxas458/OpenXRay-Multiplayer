@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Source contract: real host UI choices may be observed, never executed by client."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+def read(p):return (root/p).read_text(encoding="utf-8-sig")
+def ordered(s,*tokens):
+    i=0
+    for t in tokens:i=s.index(t,i)+len(t)
+wire=read('core/include/oxrmp/native_guest_dialogue.hpp')
+endpoint=read('net/src/native_guest_dialogue_endpoint.inc')
+impl=read('net/src/native_guest_dialogue_impl.inc')
+host=read('net/src/endpoint.cpp')
+ui=read('adapters/openxray16/dialogue_native.inc')
+assert 'subscribe_host_speech' in wire
+assert 'case Verb::subscribe_host_speech:return !r.ordinal&&!r.token&&!r.row' in wire
+assert 'e.speaker==1' in wire and '!e.committed&&e.npc_reply.empty()' in wire
+ordered(endpoint,'native_guest_dialogue_subscribed&&','nd::Verb::subscribe_host_speech','native_guest_host_speech_attempts')
+ordered(impl,'if(req->verb==nd::Verb::subscribe_host_speech)','stage.subscribed','stage.host_speech=true','return true;','if(req->verb==nd::Verb::subscribe)')
+ordered(impl,'void publish_native_host_dialogue_speech','dialogue_contact(contact,now)','stage.host_speech','nd::Event event','queue.emplace_back')
+ordered(host,'bool Endpoint::announce_dialogue','dialogue_option(p_->offer,c)','p_->committed(1,c','publish_native_host_dialogue_speech','p_->close_offer()')
+ordered(ui,'host_speech_contact','OXRMP_OriginalAskQuestion()','else native::talk_announce','action.clean()?host_speech_contact')
+print('MANAGED_HOST_DIALOGUE_SPEECH_SOURCE_OK exact accepted native host choice, optional read-only capability, no guest execution')
