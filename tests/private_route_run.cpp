@@ -1,5 +1,6 @@
 #include "private_route_run.hpp"
 #include "managed_supply_checkpoint.hpp"
+#include "managed_world_drop.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -184,13 +185,52 @@ int main(){
     CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),lost_jacket));
     CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),duplicate_jacket));
     CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),equipped_jacket));
+    // Actual typed Echo acquisition in this owner window: only the
+    // committed native result may extend the immutable source's custody.
+    const auto before_echo=current;
+    const auto carried_echo=managed_supply::world_pickup::project(current,p::Kind::echo);
+    CHECK(carried_echo&&pending_inventory::managed_state(*carried_echo)&&custody.echo_pickup_source(actual_owner.mark(),current));
+    const auto echo_receipt=managed_supply::world_drop::movement_receipt(*carried_echo,p::Kind::echo,0,false);
+    CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),*carried_echo));
+    CHECK(custody.note_echo_pickup(actual_owner.mark(),*carried_echo,echo_receipt));
+    CHECK(!custody.note_echo_pickup(actual_owner.mark(),*carried_echo,echo_receipt));
+    current=*carried_echo;
+    CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),before_echo));
+    auto replaced_echo=current;
+    auto echo=std::find_if(replaced_echo.items.begin(),replaced_echo.items.end(),[](auto& row){return row.kind==p::Kind::echo;});CHECK(echo!=replaced_echo.items.end());
+    echo->id=42;CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),replaced_echo));
     const auto exact_current=custody.snapshot_live(previous_custody,actual_owner.mark(),current);
     CHECK(exact_current&&exact_current->members.size()==1&&exact_current->members.front().state==current);
     const rr::Source frozen_managed{*exact_current,source,old_managed,profiles};
     auto managed_witness=[&](const rr::Source& got){return rr::same_source(frozen_managed,got);};
+    // The actual travel boundary retires the protected body AFTER the
+    // freeze. A merely valid but differing final native HP/physiology must
+    // never publish the older snapshot to the destination. A still-live
+    // body is also not a valid final retired capture.
+    auto final_witness=[&](const rr::Source& got){
+        const auto retired=custody.snapshot(previous_custody);
+        return rr::same_source(frozen_managed,got)&&retired&&rr::same_capture(got.capture,*retired);
+    };
+    CHECK(!final_witness(frozen_managed));
+    managed_supply::Handoff drifted; lifetime::Owner drifted_owner;
+    CHECK(drifted.acquire(previous_custody,drifted_owner.mark())==previous_managed);
+    CHECK(drifted.echo_pickup_source(drifted_owner.mark(),before_echo));
+    CHECK(drifted.note_echo_pickup(drifted_owner.mark(),current,echo_receipt));
+    auto last_actual=current; --last_actual.health;
+    last_actual.metabolism=managed_metabolism::capture(.41f,.035f,.63f,.83f);
+    CHECK(last_actual.metabolism&&drifted.retire(drifted_owner.mark(),last_actual));
+    const auto final_drift=drifted.snapshot(previous_custody);
+    CHECK(final_drift&&final_drift->members.front().state==last_actual&&!rr::same_capture(frozen_managed.capture,*final_drift));
+    rr::Run stale_route;CHECK(stale_route.prepare(frozen_managed,target,61,51,15,saves,managed_witness));
+    const auto stale_arrival=proof(15);
+    CHECK(publish(stale_arrival));
+    CHECK(!stale_route.seal(stale_arrival,[&](const auto& got){return rr::same_source(frozen_managed,got)&&rr::same_capture(got.capture,*final_drift);}));
+    CHECK(store.load_checkpoint(to,campaign,key(stale_arrival)).status==p::Status::missing);
+    CHECK(store.load_checkpoint(from,campaign,old_managed).members.front().state==previous_managed);
+    CHECK(custody.retire(actual_owner.mark(),current)&&final_witness(frozen_managed));
     rr::Run managed_route;CHECK(managed_route.prepare(frozen_managed,target,61,51,13,saves,managed_witness));
     const auto managed_arrival=proof(13);const auto managed_key=key(managed_arrival);
-    CHECK(publish(managed_arrival)&&managed_route.seal(managed_arrival,managed_witness)&&managed_route.departed(true));
+    CHECK(publish(managed_arrival)&&managed_route.seal(managed_arrival,final_witness)&&managed_route.departed(true));
     CHECK(managed_route.pin_input(managed_arrival.slot.c_str())==managed_arrival.image);
     CHECK(managed_route.load_input(managed_arrival.slot.c_str(),managed_arrival.image->bytes.data(),managed_arrival.image->bytes.size()));
     CHECK(managed_route.loaded({to,world,campaign,managed_key,0,42,99},[](const auto&,const auto&){return true;}));
@@ -213,7 +253,7 @@ int main(){
     CHECK(pending_inventory::exact_group(prior_managed,*c,true)&&prior_managed.members.front().state==previous_managed);
     CHECK(rollback.acquire(previous_custody,rollback_owner.mark())==previous_managed); // actual separate loaded-world owner
     CHECK(store.join(*c,p::Arrival::returning).record->state==initial.record->state); // no starter/profile rewriting
-    std::cout<<"PRIVATE_ROUTE_MANAGED_V5_OK whole exact private jacket, active PM and physiology through arrival and historical rollback\n";
+    std::cout<<"PRIVATE_ROUTE_MANAGED_V5_OK whole exact retired private Echo, jacket, active PM and physiology through arrival and historical rollback\n";
     std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
     std::cout<<"PRIVATE_ROUTE_FOLLOW_EXPORT_OK exact arrival bytes, fresh owner, one capture/one exclusive writer and unchanged personal groups\n";
 }

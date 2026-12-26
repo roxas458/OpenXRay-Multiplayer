@@ -2,7 +2,7 @@
 // transition; stock actor0 or explicitly observed nearby host-native creatures.
 #include "PHActorCharacter.h"
 #include "PHAICharacter.h"
-#include "xrServerEntities/clsid_game.h"
+#include "native_host_contact_classes.hpp"
 #include "IPhysicsShellHolder.h"
 #include "xrEngine/xr_object_list.h"
 #include "xrEngine/xr_object.h"
@@ -74,6 +74,7 @@ bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
     if(!row.body||!row.owner||!row.object||row.id==0||row.id==u16(-1)||!m_level_objects||
        m_level_objects->net_Find(row.id)!=row.object||m_level_objects->OXRMP_IsHostParticipant(row.object)||
        row.object->getDestroy()||!row.object->getReady()||!row.object->Visual()||row.owner->IObject()!=row.object||
+       row.object->GetClassId()!=row.cls||!oxrmp::host_contact_class(row.kind).matches(row.cls)||
        row.owner->IsActor()||row.owner->has_parent_object()||row.owner->ObjectPPhysicsShell()||
        row.owner->ObjectCollisionModel()!=row.form||row.owner->ObjectKinematics()!=row.skin)return false;
     auto* body=row.body->CastAICharacter();
@@ -92,13 +93,10 @@ bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
     case OXRMPHostContactKind::zombie:
     case OXRMPHostContactKind::snork:
     case OXRMPHostContactKind::pseudodog:
-    case OXRMPHostContactKind::fracture:{
-        const auto cls=row.kind==OXRMPHostContactKind::boar?CLSID_AI_BOAR:row.kind==OXRMPHostContactKind::flesh?CLSID_AI_FLESH:
-            row.kind==OXRMPHostContactKind::blind_dog?CLSID_AI_DOG_RED:row.kind==OXRMPHostContactKind::zombie?CLSID_AI_ZOMBIE:
-            row.kind==OXRMPHostContactKind::snork?CLSID_AI_SNORK:row.kind==OXRMPHostContactKind::pseudodog?CLSID_AI_DOG_BLACK:CLSID_AI_FRACTURE;
-        if(row.owner->IsStalker()||!row.object->cast_base_monster()||row.object->GetClassId()!=cls||
-            body->RestrictionType()!=rtMonsterMedium)return false;
-        break;}
+    case OXRMPHostContactKind::fracture:
+    case OXRMPHostContactKind::tushkano:
+        if(row.owner->IsStalker()||!row.object->cast_base_monster()||body->RestrictionType()!=rtMonsterMedium)return false;
+        break;
     default:return false;
     }
     const auto& d=body->GetSpatialData();
@@ -120,7 +118,7 @@ bool CPHWorld::SetHostStalkerContacts(const OXRMPHostStalkerContact* rows,u32 co
         auto* concrete=body->CastAICharacter();if(!concrete||concrete!=body)continue;
         auto* object=owner->IObject();if(!object||!object->Visual()||!owner->ObjectCollisionModel()||!owner->ObjectKinematics())continue;
         HostStalkerPair candidate{object->ID(),object,owner,body,body->get_body(),concrete->dSpacedGeom(),body->m_creation_step,
-            owner->ObjectCollisionModel(),owner->ObjectKinematics(),rows[i].kind};
+            owner->ObjectCollisionModel(),owner->ObjectKinematics(),rows[i].kind,rows[i].cls};
         if(!HostStalkerCurrent(candidate))continue;
         bool duplicate=false;for(u32 n=0;n<out;++n)if(oxrmp_host_stalkers[n].id==candidate.id||oxrmp_host_stalkers[n].body==body)duplicate=true;
         if(!duplicate)oxrmp_host_stalkers[out++]=candidate;

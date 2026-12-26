@@ -8,6 +8,7 @@
 #include "guest_level_modifiers.hpp"
 #include "managed_dialogue_display.hpp"
 #include "managed_action_display.hpp"
+#include "managed_party_radar_display.hpp"
 #include "managed_view_input.hpp"
 #include "peer_identity_native.hpp"
 #endif
@@ -222,6 +223,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     ManagedViewInput managed_input_;
     ManagedActionPanel managed_actions_;
     std::optional<std::uint16_t> managed_health_;
+    managed_party_radar::Rows party_radar_;
     std::optional<managed_rejoin::Origin> rejoin_origin_;
     bool automatic_pair_attempted_=false;
 #endif
@@ -543,6 +545,7 @@ public:
     void OnFrame()override{
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         managed_health_.reset(); // no previous frame's stale HP
+        party_radar_.clear(); // no previous frame's stale party position
 #endif
         if(closing_)return;
         if(!renderer_.live()||!level_matches(level_,source_)||!pInput||pInput->CurrentIR()!=this||
@@ -606,7 +609,14 @@ public:
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         const auto managed_receipt=persistent_mode_?persistent_.motion_receipt():std::nullopt;
-        if(managed_receipt)managed_health_=persistent_.verified_health(now);
+        if(managed_receipt){
+            managed_health_=persistent_.verified_health(now);
+            if(!dialogue_.active()&&!journal_.visible())try{
+                if(!source_.link->visit([&](const Endpoint& peer,const bootstrap::Offer& offer){
+                    party_radar_=managed_party_radar::capture(peer,offer,managed_receipt->host,managed_receipt->role,level_.ObjectSpace.GetBoundingVolume());
+                }))party_radar_.clear();
+            }catch(...){party_radar_.clear();}
+        }
         if(managed_receipt&&!rejoin_origin_&&native_managed_requested()){
             try{
                 rejoin_origin_=source_.link->rejoin_origin(managed_receipt->role);
@@ -694,6 +704,7 @@ public:
             if(persistent_mode_){
                 if(persistent_.managed()){
                     managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);
+                    if(!dialogue_.active())managed_party_radar::draw(font,party_radar_);
                     // Pure presentation from this owner frame's exact solved
                     // health, not the story actor, cached meter or local prediction.
                     if(managed_health_&&Device.dwWidth>=320&&Device.dwHeight>=240){

@@ -22,6 +22,18 @@ ordered(native,'std::optional<std::string> expected_departure','void departed(bo
 assert 'expected_departure.reset()' not in native[native.index('void invalidate()'):native.index('void abandon_arrival_input()')]
 ordered(native,'bool load_input(', 'if(!run)', '*expected_departure==slot)return false','expected_departure.reset();return true','if(!run->owner_thread())','if(!expected_departure&&run->completed_reader()){abandon_arrival_input();return true;}','if(!expected){abandon_arrival_input();return true;}','!scenes.destination(actual_scene())','run->load_input(')
 assert 'private_route_native::abandon_arrival_input()' in text('party_rollback_runtime.inc')
+# The pre-freeze bag can differ from the actual final native inverse
+# snapshot. Compare the exact final retired custody before the arrival
+# group seal AND again before destroying that custody on success.
+provider=text('pending_inventory_native.inc')
+seal=provider[provider.index('bool route_seal_current('):provider.index('bool route_current(')]
+ordered(seal,'route_frozen(src)', 'world_busy()', 'custody_.engaged()', 'managed_source(*route_anchor_)',
+        'custody_.snapshot(*durable)', 'private_route_run::same_capture(src.capture,*retired)')
+assert 'current_anchor()' not in seal # normal travel has already fenced it
+assert 'sealed?route_seal_current(src)' in provider
+assert 'return runtime().route_seal_current(source)' in provider
+ordered(native,'const bool sealed=proof&&run->seal(*proof,&pending_inventory::route_source_frozen)',
+        'pending_inventory::finish_route_source(source,sealed,false)', 'if(sealed&&retired)return true')
 patched=checkpoint_edits(engine)
 stock=patched[engine/'src/xrGame/alife_storage_manager.cpp'].decode()
 load=stock[stock.index('bool CALifeStorageManager::load(LPCSTR'):stock.index('void CALifeStorageManager::save(NET_Packet&')]

@@ -1,5 +1,6 @@
 #include "../adapters/openxray16/journal_view.hpp"
 #include "../adapters/openxray16/observer_journal_view.hpp"
+#include "../adapters/openxray16/managed_party_radar.hpp"
 #include <iostream>
 #include <algorithm>
 #include <memory>
@@ -81,6 +82,18 @@ int main() {
     // Managed guest/late join: original root-only objective text, every
     // recorded completed/failed row, and exact stage cursor are accessible.
     namespace oj=oxrmp::observer_journal_display;
+    namespace radar=oxrmp::managed_party_radar;
+    const auto ahead=radar::project({0,0,0},0,{0,20,2000});
+    CHECK(ahead.metres==20.&&!ahead.beyond&&std::abs(ahead.x)<.001f&&std::abs(ahead.y+.5f)<.001f);
+    const auto right=radar::project({0,0,0},0,{4000,0,0});
+    CHECK(right.metres==40.&&!right.beyond&&std::abs(right.x-1.f)<.001f&&std::abs(right.y)<.001f);
+    const auto turn=radar::project({0,0,0},9000,{10000,0,0});
+    CHECK(turn.metres==100.&&turn.beyond&&std::abs(turn.x)<.001f&&std::abs(turn.y+1.f)<.001f);
+    const auto opposite=radar::project({100,0,100},18000,{100,0,1100});
+    CHECK(!opposite.beyond&&std::abs(opposite.y-.25f)<.001f);
+    const auto edge=radar::project({-100000000,0,-100000000},0,{100000000,0,100000000});
+    CHECK(edge.beyond&&std::abs(edge.x*edge.x+edge.y*edge.y-1.f)<.001f);
+
     CHECK(oj::map_guidance(0,0,0,0,1000).sector==0);
     CHECK(oj::map_guidance(0,0,0,1000,0).sector==2);
     CHECK(oj::map_guidance(0,0,9000,1000,0).sector==0);

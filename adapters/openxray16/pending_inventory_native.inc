@@ -711,6 +711,24 @@ public:
     bool route_frozen(const private_route_run::Source& src)const{
         return route_thread_==std::this_thread::get_id()&&route_enabled()&&frozen_&&!failed_&&!capture_pending_&&route_source_&&route_anchor_&&private_route_run::same_source(*route_source_,src);
     }
+    bool route_seal_current(const private_route_run::Source& src)const{
+        if(!route_frozen(src)||world_busy())return false;
+        if(custody_.engaged()){
+            // prepare_route sampled the live bag BEFORE transport freeze and
+            // the actual native Boundary::travel inverse. That inverse can
+            // now retain a different genuine last condition/item snapshot.
+            // Never seal the older captured bag merely because the copied
+            // source/route IDs still agree. The prior immutable source
+            // anchor is retained exactly for this check: the ordinary
+            // begin_travel fence already revoked the public join package.
+            const auto durable=managed_source(*route_anchor_);
+            const auto retired=durable?custody_.snapshot(*durable):std::nullopt;
+            return retired&&private_route_run::same_capture(src.capture,*retired);
+        }
+        // Offline/legacy source: the Gate independently rechecks the
+        // previous immutable group and existing frozen Book contract.
+        return true;
+    }
     bool route_current(const private_route_run::Source& src)const{
         if(!route_frozen(src))return false;
         const auto a=current_anchor();if(!a||!equal(*route_anchor_,*a))return false;
@@ -733,7 +751,7 @@ public:
         // revoked. A successful exact arrival-group seal is the sole reason
         // to retire those native objects; cancellation must independently
         // prove the original owner still current before any writer attempt.
-        const bool ok=sealed?route_frozen(src):(unchanged&&route_current(src));
+        const bool ok=sealed?route_seal_current(src):(unchanged&&route_current(src));
         route_source_.reset();route_anchor_.reset();route_thread_={};
         if(!ok){failed_=true;frozen_=true;Msg("! OXRMP: private travel failed; previous checkpoint retained, load a verified common save");return false;}
         if(sealed){action_lease_.reset();book_.reset();anchor_.reset();custody_={};managed_world_.reset();clear_view();}
@@ -963,7 +981,7 @@ private_route_run::Source prepare_route_source()noexcept{
     try{return runtime().prepare_route();}catch(...){return {{CaptureState::blocked,{},{},{}},{},{},{}};}
 }
 bool route_source_current(const private_route_run::Source& source)noexcept{try{return runtime().route_current(source);}catch(...){return false;}}
-bool route_source_frozen(const private_route_run::Source& source)noexcept{try{return runtime().route_frozen(source);}catch(...){return false;}}
+bool route_source_frozen(const private_route_run::Source& source)noexcept{try{return runtime().route_seal_current(source);}catch(...){return false;}}
 bool finish_route_source(const private_route_run::Source& source,bool sealed,bool unchanged)noexcept{
     try{return runtime().finish_route(source,sealed,unchanged);}catch(...){return false;}
 }

@@ -61,3 +61,30 @@ actual cold solver/primary-contact tests, and requires the stock recovery
 and typed metadata fixture receipts. The latter use controlled observations,
 not a live retail campaign. An exit code alone is insufficient. The command
 does not install, package, launch retail CoP, or verify Windows.
+
+## Canonical native creature contact roster
+
+The bounded contact-only roster still contains at most eight actual
+ordinary living NPC character bodies. The engine's pinned stock spawner
+also recognizes script-factory aliases for ordinary stalkers, boars,
+flesh, blind dogs, zombies, snorks, pseudodogs, fractures and tushkanos.
+On this specific geometry lane the actual exact local C++ creature type
+must match its closed native/alias ID pair, and the live local CSE must
+match the previously complete bidirectional canonical host census birth,
+current level, kind, section, story and life. Direct native CSEs retain
+their exact factory-type proof; an actual alias may have the corresponding
+native-derived server class. This does not widen AI, inventory, weapon,
+story or damage authority.
+
+Tushkano uses the original stock `CBaseMonster` etBitting/CPHAICharacter
+controller, independently checked for its actual `rtMonsterMedium`
+restriction. Controlled, scripted, jumping, triple-animation, captured
+and overridden Tushkano states are excluded. The owner ignores already
+known unusable/duplicate candidates before nearest-body ranking;
+xrPhysics rechecks the retained exact class identity, actual ordinary
+native map row, native body/ODE generation, spatial membership, model,
+collision geometry and existing contact-only fences. Stock callbacks and
+contact damage remain suppressed only for these exact scoped pairs. No
+phantom, model-only replica, generic dynamic object or actor0-substitution
+is admitted. Retail Windows contact behavior remains to be verified in
+the two-copy manual playtest.

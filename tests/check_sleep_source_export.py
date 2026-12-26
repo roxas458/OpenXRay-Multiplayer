@@ -18,9 +18,10 @@ assert composed.count(b'CMD1(CCC_OXRMPExportSurgeSource, "oxrmp_export_surge_sou
 assert composed.count(b'manual_cross_load_requested(saved_game)') == 1
 
 native = (ROOT / "adapters/openxray16/sleep_source_export_native.hpp").read_text()
-assert "std::array<Resource,7> candidates" in native
-assert native.count('{"$game_scripts$"') == 5
-assert native.count('{"$game_config$"') == 2
+assert "std::array<Resource,12> candidates" in native
+assert native.count('{"$game_scripts$"') == 6
+assert native.count('{"$game_config$"') == 6
+assert '"xr_effects.script"' in native and '"game_tutorials.xml"' in native
 assert "read_resource(candidate)" in native
 assert "max_total-total" in native
 assert "if(contents.empty())" in native

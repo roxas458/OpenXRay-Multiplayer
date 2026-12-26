@@ -7,14 +7,21 @@ namespace oxrmp::sleep_source_export {
 using namespace oxrmp::surge_source_export;
 // Different CoP installations/mods may expose different names. Do not fetch
 // assets or execute any of these scripts. Never accept a path from the console.
-constexpr std::array<Resource,7> candidates{{
+constexpr std::array<Resource,12> candidates{{
     {"$game_scripts$","sleep_manager.script","sleep_manager.script"},
     {"$game_scripts$","ui_sleep_dialog.script","ui_sleep_dialog.script"},
     {"$game_scripts$","ui_sleep.script","ui_sleep.script"},
     {"$game_scripts$","sleep.script","sleep.script"},
     {"$game_scripts$","xr_sleeper.script","xr_sleeper.script"},
+    // Candidate found by name in a supplied configuration only; not a
+    // claim of a clean original script or authority to execute it.
+    {"$game_scripts$","xr_effects.script","xr_effects.script"},
     {"$game_config$","misc\\sleep_manager.ltx","sleep_manager.ltx"},
-    {"$game_config$","misc\\sleep.ltx","sleep.ltx"}
+    {"$game_config$","misc\\sleep.ltx","sleep.ltx"},
+    {"$game_config$","ui\\game_tutorials.xml","game_tutorials.xml"},
+    {"$game_config$","scripts\\sr_sleep.ltx","sr_sleep.ltx"},
+    {"$game_config$","scripts\\pripyat\\pri_a16_sr_sleep.ltx","pri_a16_sr_sleep.ltx"},
+    {"$game_config$","ui\\ui_sleep_dialog.xml","ui_sleep_dialog.xml"}
 }};
 constexpr std::size_t max_total=8u*1024u*1024u;
 
