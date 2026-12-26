@@ -123,8 +123,12 @@ class Dialog final: public CUIDialogWnd {
             menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
             cfg.port==probe_.observed_port();
     }
+    bool renderer_ready() const noexcept {
+        return !static_surface::spectator_requested()||static_surface::RendererLease::available();
+    }
     void tick_probe(){
-        if(!check_.busy()&&!guid_job_&&!(surface_&&probe_.has_surface()))return;
+        const bool verified=check_.result()==dropin_menu::Result::verified_locked;
+        if(!check_.busy()&&!guid_job_&&!verified)return;
         try{
             if(g_pGameLevel){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::front_only,ru_));return;}
             // Editing either endpoint while a probe, archive check or checked
@@ -134,18 +138,23 @@ class Dialog final: public CUIDialogWnd {
                 status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
             }
             check_.tick(dropin_menu::time_ms());paint_probe();
-            if(surface_&&probe_.has_surface()&&(std::chrono::steady_clock::now()>=surface_until_||!probe_.surface_current())){
-                revoke_surface();guid_job_=0;status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
+            if(check_.result()==dropin_menu::Result::verified_locked&&
+                (std::chrono::steady_clock::now()>=surface_until_||(surface_&&probe_.has_surface()&&!probe_.surface_current()))){
+                // Expired or revoked authorization also invalidates the displayed
+                // archive badges; an old green label is not a new Join proof.
+                stop_probe();error_=true;status_->SetTextColor(0xffffa281);
+                status_->SetText(dropin_menu::message(dropin_menu::Result::changed,ru_));return;
             }
             if(guid_job_){
                 const auto local=world_asset::archive_job().result(guid_job_,surface_?&asset_:nullptr);
                 if(local){
-                    if(surface_)surface_->Enable(bool(asset_)&&map_present_&&probe_.surface_current()&&
-                        (!static_surface::spectator_requested()||static_surface::RendererLease::available()));
                     guid_job_=0;world_assets_->SetText(world_asset::text(*local,ru_));
                     status_->SetTextColor(map_present_&&world_asset::matched(*local)?0xffb5dcc1:0xffe9cf95);
                 }
             }
+            // Renderer lease availability can change after the disk result.
+            // Keep the checked ticket while its original window is valid.
+            if(surface_)surface_->Enable(!guid_job_&&bool(asset_)&&map_present_&&probe_.has_surface()&&renderer_ready());
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void submit(Role role) {
@@ -255,11 +264,17 @@ public:
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
             if(surface_&&from==surface_){
+                // Do not spend a still-live ticket or persist the nickname just
+                // because the original eligible renderer disappeared.
+                if(!renderer_ready()){
+                    surface_->Enable(false);status_->SetTextColor(0xffffa281);
+                    status_->SetText(dropin_menu::renderer_unavailable(ru_));return;
+                }
                 menu_session::Settings cfg;
                 const bool valid=campaign_&&asset_&&probe_.has_surface()&&std::chrono::steady_clock::now()<surface_until_&&
                     ip_->GetText()&&std::string_view(ip_->GetText())=="127.0.0.1"&&
                     menu_session::parse(Role::client,"127.0.0.1",port_->GetText(),cfg)==menu_session::Input::ok&&
-                    cfg.port==probe_.observed_port();
+                    cfg.port==probe_.observed_port()&&probe_.surface_current();
                 bool queued=false,denied=false;
                 if(valid){
                     // The explicit managed Join is the same name-commit
@@ -285,7 +300,10 @@ public:
                         cfg.shared_campaign=true;menu_session::select(cfg);
                     }
                 }
-                revoke_surface();if(!queued)status_->SetText(denied?dropin_menu::managed_join_refused(ru_):dropin_menu::message(dropin_menu::Result::changed,ru_));
+                if(!queued){
+                    stop_probe();error_=true;status_->SetTextColor(0xffffa281);
+                    status_->SetText(denied?dropin_menu::managed_join_refused(ru_):dropin_menu::message(dropin_menu::Result::changed,ru_));
+                }else revoke_surface();
                 return;
             }
             if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }

@@ -17,6 +17,10 @@ inline const char* managed_restart_hint(bool ru){
     static constexpr auto r=menu_text::russian(u"Хост перезапущен? F2: проверить, затем Подключиться.");
     return ru?r.data():"Host restarted? F2: check, then Join managed co-op.";
 }
+inline const char* renderer_unavailable(bool ru){
+    static constexpr auto r=menu_text::russian(u"Совместимый рендерер управления недоступен.");
+    return ru?r.data():"Matching control renderer unavailable.";
+}
 inline const char* managed_join_refused(bool ru){
     static constexpr auto r=menu_text::russian(u"Профиль или общая точка не подтверждены. Проверь хост.");
     return ru?r.data():"Profile or common checkpoint not verified. Check host again.";
