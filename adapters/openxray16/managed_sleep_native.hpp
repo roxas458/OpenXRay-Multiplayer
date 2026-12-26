@@ -173,7 +173,7 @@ public:
         if(!input_phase(false)||!managed_sleep_story::echo_idle()){note(HostView::unavailable,*requested);return 0;}
         if(gate.phase()==Phase::idle){
             notice_.reset(); // deliberate new request, not an automatic retry
-            if(party_rollback::native_write_blocked()){note(HostView::unavailable,*requested);return 0;}
+            if(party_rollback::native_sleep_preflight_blocked()){note(HostView::unavailable,*requested);return 0;}
             const auto zone=live_zone();if(!zone){note(HostView::unavailable,*requested);return 0;}
             std::optional<Scope> exact;std::optional<std::uint64_t> ticket;
             const bool sent=borrow(*zone,[&](Registry& r,const observer_control::Lease& lease){

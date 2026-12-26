@@ -20,7 +20,7 @@ ordered(ledger,'class Ledger','std::optional<Attempt> begin(','source.valid()','
 ordered(ledger,'Bytes encode(','context.campaign','context.world.spawn','context.world.graph','r.member','r.target','r.before','r.after','r.alive')
 ordered(ledger,'Read inspect_root(','raw&0x7fffffffu','raw!=chunk_tag','decode(')
 rollback=read(paths/'party_rollback_runtime.inc')
-ordered(rollback,'bool native_write_blocked()','managed_guest_attribution::ledger().blocked()','pending_inventory::managed_world_drop_blocked()')
+ordered(rollback,'static bool native_checkpoint_inputs_blocked(','managed_guest_attribution::ledger().blocked()','pending_inventory::managed_world_drop_blocked()')
 ordered(rollback,'void local_lineage_loaded(','managed_guest_attribution::stage_loaded(','bool managed_attribution_load_completed(')
 ordered(rollback,'managed_attribution_begin(','managed_attribution_context(','ledger().begin(','managed_attribution_commit(','managed_attribution_context(','ledger().commit(')
 ordered(rollback,'bool recovery_image(','managed_guest_attribution::begin_native_load()','pending_inventory::native_shutdown()')

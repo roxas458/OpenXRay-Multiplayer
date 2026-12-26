@@ -210,6 +210,46 @@ int main(){
     reward.effects={{"2",rewarded}};CHECK(sd::valid(reward));offer=pay.begin(reward,now);CHECK(offer);
     first=pay.choose(reward,offer->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
     done=pay.choose(reward,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->reward==rewarded.reward);
+    // Two actual owner frames have the same living guest, exact assets,
+    // wallet and original graph, but stock wound/metabolic/psyche clocks
+    // advance while the real player is reading the dialogue. Keep the
+    // offered choice, and accept its fresh owner-frame definition only.
+    auto conditioned=reward;auto& initial_condition=*conditioned.bags.guest.custody;
+    initial_condition.wounds=managed_wound::Snapshot{};
+    initial_condition.metabolism=managed_metabolism::capture(.9f,.01f,.75f,.9f);
+    initial_condition.psy_health_bits=managed_metabolism::capture_psy(.8f);
+    auto ticked=conditioned;auto& later_condition=*ticked.bags.guest.custody;
+    later_condition.health=934;
+    managed_wound::Row visit_wound{};visit_wound.bone=2;visit_wound.size_bits[7]=managed_wound::bits(.001f);
+    later_condition.wounds=managed_wound::Snapshot{{visit_wound},true};
+    later_condition.metabolism=managed_metabolism::capture(.89f,.02f,.7f,.9f);
+    later_condition.psy_health_bits=managed_metabolism::capture_psy(.72f);
+    CHECK(sd::valid(conditioned)&&sd::valid(ticked)&&sd::same(conditioned,ticked));
+    CHECK(!(conditioned.bags==ticked.bags)); // deliberately NOT the same-frame custody identity
+    offer=pay.begin(conditioned,now);CHECK(offer);first=pay.choose(ticked,offer->token,"0",now+std::chrono::seconds(1));
+    CHECK(first&&first->next&&pay.frame()&&pay.frame()->bags==ticked.bags);
+    auto after_clock=ticked;after_clock.bags.guest.custody->metabolism=managed_metabolism::capture(.88f,.03f,.7f,.9f);
+    done=pay.choose(after_clock,first->next->token,"2",now+std::chrono::seconds(2));
+    CHECK(done&&done->quest&&done->quest->reward==rewarded.reward&&!pay.active());
+    const tq::Snapshot old_owner_frame{conditioned.scope,rewarded,conditioned.journal,conditioned.bags};
+    const tq::Snapshot new_owner_frame{ticked.scope,rewarded,ticked.journal,ticked.bags};
+    CHECK(tq::valid(old_owner_frame)&&tq::valid(new_owner_frame)&&!tq::same_snapshot(old_owner_frame,new_owner_frame));
+    auto changed_visit=ticked;changed_visit.bags.guest.custody->psy_health_bits.reset();
+    CHECK(sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit)); // known psyche cannot disappear
+    changed_visit=ticked;changed_visit.bags.guest.custody->health=0;
+    CHECK(!sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit));
+    changed_visit=ticked;++changed_visit.bags.guest.money;++*changed_visit.bags.guest.custody->money;
+    CHECK(sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit)); // no wallet drift
+    int new_visit_item=0;changed_visit=ticked;
+    changed_visit.bags.guest.custody->items={{3,personal::Kind::medkit,1,1000,0}};
+    changed_visit.bags.guest.items={{21,&new_visit_item,1.f}};
+    CHECK(sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit)); // no asset drift
+    offer=pay.begin(conditioned,now);CHECK(offer);
+    CHECK(!pay.choose(changed_visit,offer->token,"0",now)&&!pay.active());
+    changed_visit=ticked;++changed_visit.bags.guest.modify_frame;
+    CHECK(sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit)); // no inventory revision drift
+    changed_visit=ticked;changed_visit.effects.at("2").reward->amount=137;
+    CHECK(sd::valid(changed_visit)&&!sd::same(conditioned,changed_visit)); // no source/direction/amount drift
     // Original member terminal phrase has two ordered XML flags then
     // one exact reviewed native credit. An unmatched action or extra
     // continuation cannot inherit the group proof.

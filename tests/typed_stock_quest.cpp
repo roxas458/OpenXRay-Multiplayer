@@ -935,12 +935,48 @@ int main(){
     compound.definition.item_payment=for_item.definition.item_payment;
     compound.definition.reward=tq::MintReward{compound.definition.item_payment->action,500,true};
     compound.bags.counterparty=tq::NpcBalance{compound.scope.npc,compound.scope.story,compound.scope.agent,compound.scope.contact,&npc_entity,600};
-    CHECK(tq::valid(compound));
+    // The real member condition owner advances while actual stock A-Life
+    // promotes and the destination NPC takes this exact inventory item.
+    auto& observed_before=*compound.bags.guest.custody;
+    observed_before.wounds=managed_wound::Snapshot{};
+    observed_before.metabolism=managed_metabolism::capture(.9f,.01f,.75f,.9f);
+    observed_before.psy_health_bits=managed_metabolism::capture_psy(.8f);
+    auto& compound_plan=compound.definition.item_payment->plan;
+    compound_plan.before=observed_before;
+    const auto compound_debit=debit::project(compound_plan.before,compound_plan.kind,1);CHECK(compound_debit);
+    compound_plan.after=*compound_debit;CHECK(tq::valid(compound));
+    // A displayed original handoff definition may be re-read after native
+    // health/condition evolution; the actual one-shot plan remains fresh
+    // and exact. No unit identity, source or amount is allowed to change.
+    auto later_visit=compound;auto& later_visit_state=*later_visit.bags.guest.custody;
+    later_visit_state.health=985;later_visit_state.metabolism=managed_metabolism::capture(.89f,.02f,.7f,.9f);
+    later_visit_state.psy_health_bits=managed_metabolism::capture_psy(.79f);
+    auto& later_visit_plan=later_visit.definition.item_payment->plan;
+    later_visit_plan.before=later_visit_state;
+    const auto later_visit_debit=debit::project(later_visit_plan.before,later_visit_plan.kind,1);CHECK(later_visit_debit);
+    later_visit_plan.after=*later_visit_debit;
+    CHECK(tq::valid(later_visit)&&tq::same_visit_definition(compound.definition,later_visit.definition));
+    CHECK(tq::same_visit_bags(compound.bags,later_visit.bags,compound.scope)&&!tq::same_snapshot(compound,later_visit));
+    auto different_visit=later_visit;different_visit.definition.item_payment->plan.units.front().birth=wrong_birth.mark();
+    CHECK(tq::valid(different_visit)&&!tq::same_visit_definition(compound.definition,different_visit.definition));
+    different_visit=later_visit;++different_visit.definition.reward->amount;
+    CHECK(tq::valid(different_visit)&&!tq::same_visit_definition(compound.definition,different_visit.definition));
     const auto compound_project=tq::projected_bags(compound.definition,compound.scope,compound.bags);
     auto delivered_only=tq::projected_item_delivery(compound.definition,compound.scope,compound.bags);
     CHECK(compound_project&&delivered_only&&delivered_only->guest.items.empty()&&delivered_only->guest.money==200&&delivered_only->counterparty->money==600);
     CHECK(compound_project->guest.items.empty()&&compound_project->guest.money==700&&compound_project->guest.custody->money==700&&compound_project->counterparty->money==100);
     delivered_only->guest.modify_frame++;delivered_only->guest.custody->health=997;
+    managed_wound::Row during_delivery{};during_delivery.bone=2;during_delivery.size_bits[7]=managed_wound::bits(.001f);
+    delivered_only->guest.custody->wounds=managed_wound::Snapshot{{during_delivery},true};
+    delivered_only->guest.custody->metabolism=managed_metabolism::capture(.88f,.03f,.65f,.9f);
+    delivered_only->guest.custody->psy_health_bits=managed_metabolism::capture_psy(.7f);
+    CHECK(tq::delivered_bags(compound.definition,compound.scope,compound.bags,*delivered_only));
+    auto lost_condition=*delivered_only;lost_condition.guest.custody->psy_health_bits.reset();
+    CHECK(tq::valid(lost_condition,compound.scope)&&!tq::delivered_bags(compound.definition,compound.scope,compound.bags,lost_condition));
+    auto changed_asset=*delivered_only;
+    changed_asset.guest.custody->items={{4,personal::Kind::bread,1,1000,0}};
+    changed_asset.guest.items={{22,&item_object,1.f}};
+    CHECK(tq::valid(changed_asset,compound.scope)&&!tq::delivered_bags(compound.definition,compound.scope,compound.bags,changed_asset));
     const auto final_paid=tq::projected_reward(*compound.definition.reward,compound.scope,*delivered_only);
     CHECK(final_paid&&final_paid->guest.custody->health==997&&final_paid->guest.modify_frame==delivered_only->guest.modify_frame&&final_paid->host==compound.bags.host);
     auto wrong_payee=compound;wrong_payee.bags.counterparty->entity=&story_cookie;CHECK(!tq::valid(wrong_payee));
@@ -960,6 +996,8 @@ int main(){
     CHECK(paid_handoff.handoff_snapshot(*combined_receipt)==delivered_only);
     CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,granted(),*delivered_only)); // no canonical completion yet
     CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,compound.bags)); // old bag cannot claim reward
+    auto later_credit_bag=*delivered_only;later_credit_bag.guest.custody->health=996;
+    CHECK(!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,later_credit_bag)); // exact SAME-frame receipt still necessary
     const auto combined_pay=paid_handoff.claim_reward(*combined_receipt,compound.scope,done,*delivered_only);
     CHECK(combined_pay&&combined_pay->amount==500&&combined_pay->from_contact&&!paid_handoff.claim_reward(*combined_receipt,compound.scope,done,*delivered_only));
     CHECK(paid_handoff.finish(*combined_receipt,compound.scope,done,*final_paid)&&!paid_handoff.poisoned());

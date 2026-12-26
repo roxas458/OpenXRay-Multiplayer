@@ -30,7 +30,7 @@ ordered(registry,'stock_object_enter(','object->Spawn_Write','child->can_save()'
 ordered(registry,'(*I).second->can_save()','stock_root_save(','(*I).second->redundant()','stock_root_redundant(','save(memory_stream, (*I).second')
 rollback=(a/'party_rollback_runtime.inc').read_text(encoding='utf-8-sig')
 ordered(rollback,'void local_lineage_loaded(','loaded_registry_bad=', 'stage_loaded(')
-ordered(rollback,'bool native_write_blocked()','loaded_registry_bad')
+ordered(rollback,'static bool native_checkpoint_inputs_blocked(','loaded_registry_bad')
 ordered(rollback,'bool publish_local()','const bool exact_native_witness','if(!exact_native_witness)','personal_checkpoint_native::seal(','dropin_local::publish(','native::stage_dropin_base(')
 assert 'loaded_registry_bad' in rollback.split('bool recovery_required()',1)[1].split('bool blocks_travel()',1)[0]
 print('CANONICAL_REGISTRY_CHECKPOINT_SOURCE_OK all persistent native object identities checked with stock tree and actual loaded map; first export requires proof')

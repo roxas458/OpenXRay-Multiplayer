@@ -184,8 +184,8 @@ inline bool valid(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !(a.bags==b.bags)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
-    for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_definition(d,it->second))return false;}
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+    for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
@@ -311,6 +311,9 @@ public:
             // Only unique, previously verified NPC reply; only original next
             // actor nodes may be selected in the following generation.
             result.next=choices(f,terminal->next);if(!result.next){clear();return {};}
+            // Keep the latest accepted native owner-frame snapshot. The
+            // terminal definition always comes from the actual fresh f.
+            frame_=f;
             until_=now+std::chrono::seconds(20);return result;
         }catch(...){clear();return {};}
     }

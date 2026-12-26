@@ -20,8 +20,12 @@ sleep-only transaction fence; the sleep coordinator separately verifies
 all other recovery, custody, role, physiology, and consent conditions.
 The actual stock host dialog remains open while the native vote or
 preconditions are pending. A fresh explicit second button press is
-required for the same hours after the managed guest agrees. Only a
-confirmed actual native transaction starts the stock UI/camera sequence.
+required for the same hours after the managed guest agrees. The original
+button reads the exact local OV16 vote and displays request, waiting,
+explicit second click, refusal, cancellation or expiry in its actual
+stock text control. It never advances the script by polling. Solo uses
+and restores the original label. Only a confirmed actual native
+transaction starts the stock UI/camera sequence.
 Before the next original camera/clock callback, the host revalidates the
 captured hours and native authorization. A cancellation or failed
 pre-clock check runs the same original UI/audio/flag cleanup once without
@@ -30,6 +34,18 @@ surge or power effects and allows the already scheduled original cleanup
 callback to run once. A successful authorization leaves the existing
 stock time, weather, surge and power operations and cleanup in their
 original order; no synthetic guest sleep effects are performed by Lua.
+The guest's actual full psychic health is required by the currently
+reviewed sleep-condition provider. An exact V6 psyche word stays known;
+a V5 unknown remains unknown (its actual native full condition is still
+checked). Non-full psyche and unsupported effects refuse admission.
+Once the original callback2 has enabled input, completion requires a
+fresh actual post-clock solved body in the same world, exact lease/role,
+native private condition and stock info-echo drain; it no longer assumes
+the host still stands in the old sleep shape. The shared writer/route
+refuses actual non-idle or unprovable transient stock sleep flags even
+before the first vote or after cancellation while the dialog is open.
+The narrow read-only sleep admission preflight independently checks all
+other native fences without blocking itself on its own active UI flag.
 The native one-shot gate is consulted on each explicit button press,
 allowing a genuine stock world load to retire an old camera phase without
 its callback. Solo sleeps pass through the original stock callbacks and

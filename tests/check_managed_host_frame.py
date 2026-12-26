@@ -49,7 +49,7 @@ ordered(write,'sample_managed_life(r,lease,binding,step)','checkpoint_clock_clea
 close_clock=frame[frame.index('bool close_managed_participant('):]
 ordered(close_clock,'sample_managed_life(&r,r.lease,r.member,step)','else if(!checkpoint_clock_clear(r,step))','m.wound_capture_fault=true','party_rollback::managed_condition_fault(','m.closing=true','retire_ruck(r)')
 rollback=(root/'adapters/openxray16/party_rollback_runtime.inc').read_text()
-writer_guard=rollback[rollback.index('bool native_write_blocked()'):rollback.index('bool native_custody_clear()')]
+writer_guard=rollback[rollback.index('static bool native_checkpoint_inputs_blocked('):rollback.index('bool native_custody_clear()')]
 ordered(writer_guard,'managed_world_drop_blocked()','transaction_active()','r.managed_frozen','checkpoints::travel_active()','native_guest_host_runtime::checkpoint_clear()')
 # Original native clock changes can be observed while the guest's exact
 # condition state cannot be settled. The durable checkpoint must remain

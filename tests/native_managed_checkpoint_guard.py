@@ -35,7 +35,7 @@ functions = {
     '/*NATIVE_LIFE*/': function(read('native_guest_managed_frame.inc'), 'bool sample_managed_life('),
     '/*NATIVE_CHECKPOINT*/': function(read('native_guest_registry.hpp'), 'bool checkpoint_clock_clear(')+'\n'+function(read('native_guest_registry.hpp'), 'bool managed_checkpoint_clear()'),
     '/*NATIVE_DEATH*/': '\n'.join(function(rollback, name) for name in ('void managed_presence(', 'void managed_death(', 'void managed_condition_fault(')),
-    '/*NATIVE_WRITE_BLOCKED*/': function(rollback, 'bool native_write_blocked()'),
+    '/*NATIVE_WRITE_BLOCKED*/': '\n'.join(function(rollback,name) for name in ('static bool native_checkpoint_inputs_blocked(', 'bool native_write_blocked()', 'bool native_sleep_preflight_blocked()')),
 }
 source = (ROOT/'tests/native_managed_checkpoint_guard.inc').read_text()
 for marker, body in functions.items():

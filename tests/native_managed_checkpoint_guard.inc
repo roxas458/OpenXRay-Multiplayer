@@ -2,6 +2,8 @@
 #include "native_guest_motion.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_clock_change_native.hpp"
+#include "managed_sleep_state.hpp"
+#include "managed_sleep_story.hpp"
 #include "managed_guest_attribution.hpp"
 #include <chrono>
 #include <string>
@@ -37,7 +39,8 @@ namespace campaign_world {
 namespace checkpoints {bool travelling=false;bool travel_active(){return travelling;}}
 namespace typed_stock_quest::native {bool transaction=false;bool transaction_active(){return transaction;}}
 namespace oxrmp::menu_session {bool wanted=true;bool wants_campaign()noexcept{return wanted;}}
-namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}}
+namespace oxrmp::pending_inventory {bool world_drop_pending=false;bool managed_world_drop_blocked()noexcept{return world_drop_pending;}bool managed_requested()noexcept{return true;}}
+namespace oxrmp::managed_sleep_story{std::optional<Flags> observed=Flags{};auto flags()noexcept{return observed;}}
 namespace native_guest_host_runtime {bool checkpoint_clear()noexcept;}
 namespace party_rollback {
 namespace impl {
@@ -204,6 +207,20 @@ int main(int argc,char** argv){
     typed_stock_quest::native::transaction=false;
     registry.verified=false;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     registry.verified=true;CHECK(!party_rollback::native_write_blocked()); // establishes actual positive sample
+    // Opening the original dialog before any vote, declining/expiry while
+    // still open, and non-idle/orphaned stock flags are not durable saves.
+    // The exact native read-only sleep preflight does not self-block on its
+    // own transient flag; all other custody/condition gates remain intact.
+    CHECK(!managed_sleep::busy());const auto sleep_checks=registry.verifies;
+    managed_sleep_story::observed=managed_sleep_story::Flags{true,false,false};
+    CHECK(party_rollback::native_write_blocked()&&registry.verifies==sleep_checks);
+    CHECK(!party_rollback::native_sleep_preflight_blocked());
+    pending_inventory::world_drop_pending=true;CHECK(party_rollback::native_sleep_preflight_blocked());pending_inventory::world_drop_pending=false;
+    managed_sleep_story::observed=managed_sleep_story::Flags{false,true,true};
+    CHECK(party_rollback::native_write_blocked());managed_sleep_story::observed.reset();CHECK(party_rollback::native_write_blocked());
+    managed_sleep_story::observed=managed_sleep_story::Flags{false,false,true};
+    CHECK(!party_rollback::native_write_blocked()); // persistent tutorial alone is not a lock
+
     if(row.managed->wound_known){
         // Controlled stock clock double: the same body step can see a
         // large original game-time change before its next condition tick.

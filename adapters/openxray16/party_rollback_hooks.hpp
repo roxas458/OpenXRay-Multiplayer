@@ -81,6 +81,10 @@ bool enter_rejoin_writer(const char* local_slot) noexcept;
 // must allow a stock write/route BEFORE the native owner can be retired.
 // This is separate from the general gameplay action gate.
 bool native_write_blocked() noexcept;
+// Read-only preflight for the actual original sleep dialog while its own
+// transient sleep_active flag is necessarily present. All other native
+// write/condition fences still apply. Never a stock writer authorization.
+bool native_sleep_preflight_blocked() noexcept;
 // Actual public stock custody proof for a shared writer or departure.
 bool native_custody_clear() noexcept;
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;

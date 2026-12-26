@@ -22,7 +22,7 @@ assert 'case Phase::started:case Phase::authorized:stage(Phase::cancelled_ui)' i
 assert 'void reset_loaded_world()noexcept{clear();thread_={};}' in gate
 assert 'real_loader.join();CHECK(!gate.busy());' in r('tests/managed_sleep_state.cpp')
 native=a('managed_sleep_native.hpp'); req=native[native.index('int request(double value)'):native.index('bool time_begin(double value)')]
-ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_write_blocked()', 'sleep_prepare(', 'sleep_request(', 'gate.propose(', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'sleep_prepare(', 'sleep_begin(', 'accepted=true;return true;', 'gate.begin(', 'return 2;')
+ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_sleep_preflight_blocked()', 'sleep_prepare(', 'sleep_request(', 'gate.propose(', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'sleep_prepare(', 'sleep_begin(', 'accepted=true;return true;', 'gate.begin(', 'return 2;')
 # No original button has run if the outer native reborrow fails after network
 # consent was consumed. The UI-start phase belongs only AFTER that check.
 second=req[req.index('// Explicit SECOND click after consent.'):]
@@ -60,6 +60,12 @@ assert 'zone_->same_scope(*actual)' in native and 'package->base==zone->lease.of
 reg=a('managed_sleep_registry.inc')
 ordered(reg,'visit_single_managed_party(', 'solved.grounded', 'guest_motion::Box::standing', 'sleep_reborrow(', 'sleep_effect_clear(', 'sleep_prepare(', 'body_native_exact(step)', 'sleep_reborrow(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'prepare_sleep(', 'sleep_reborrow(', 'cancel_sleep()', 'sleep_commit(', 'body_native_exact(step)', 'sleep_reborrow(', 'commit_sleep(', 'sleep_reborrow(', 'living_health(', 'set_health(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'expected.health=*hp;expected.metabolism=actual->metabolism', '*actual==expected')
 rollback=a('party_rollback_runtime.inc');assert 'if(menu_session::wants_campaign()&&managed_sleep::busy())return true;' in rollback and 'managed_sleep::faulted()' in rollback
+writer=rollback[rollback.index('static bool native_checkpoint_inputs_blocked('):rollback.index('bool native_custody_clear()')]
+ordered(writer,'if(menu_session::wants_campaign()&&managed_sleep::busy())return true;', 'typed_stock_quest::native::transaction_active()',
+        '!sleep_preflight&&native::is_host()&&native::shared_campaign()&&pending_inventory::managed_requested()', 'managed_sleep_story::flags()',
+        '!flags||!flags->idle()', 'native_guest_host_runtime::checkpoint_clear()', 'bool native_write_blocked()', 'native_checkpoint_inputs_blocked(false)',
+        'bool native_sleep_preflight_blocked()', 'native_checkpoint_inputs_blocked(true)')
+assert 'native_sleep_preflight_blocked()' in req
 assert rollback.count('managed_sleep::reset_stock_world()')==1
 ordered(rollback[rollback.index('void managed_emission_native_history_loaded()'):],'managed_scripted_emission::native_load_completed();','managed_clock_change::reset_stock_world();','managed_sleep::reset_stock_world();')
 # Pending sleep must NOT tear down the actual managed owner through the

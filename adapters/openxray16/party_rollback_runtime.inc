@@ -33,6 +33,7 @@
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.hpp"
 #include "personal_currency_native.hpp"
+#include "managed_sleep_story_native.hpp"
 #endif
 // Implemented later in this same Level.cpp owner translation unit.
 namespace oxrmp::native_guest_host_runtime {
@@ -300,7 +301,7 @@ void command(const RescueFrame& f){
     }
 }
 }
-bool native_write_blocked() noexcept {
+static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // An actual script clock discontinuity with unsettled private native
     // condition state remains fenced even across transient transport loss.
     if(menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked())return true;
@@ -310,6 +311,18 @@ bool native_write_blocked() noexcept {
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
+    // Original xr_effects.sleep sets sleep_active BEFORE the initial vote,
+    // and a declined/expired vote can leave that stock dialog open. Never
+    // serialize/route a shared native campaign with either transient story
+    // flag (including an actual orphan after a failed original UI callback).
+    // A missing canonical owner/registry is not proof of idle. The dedicated
+    // read-only sleep admission preflight alone may inspect this active UI.
+    if(!sleep_preflight&&native::is_host()&&native::shared_campaign()&&pending_inventory::managed_requested()){
+        const auto flags=managed_sleep_story::flags();
+        if(!flags||!flags->idle())return true;
+    }
+#else
+    (void)sleep_preflight;
 #endif
     if(!native::is_host()||!native::shared_campaign())return false;
     if(impl::r.managed_frozen||impl::loaded_registry_bad)return true;
@@ -320,6 +333,8 @@ bool native_write_blocked() noexcept {
     if(checkpoints::travel_active()||native::ordinary_host_pending())return false;
     return !native_guest_host_runtime::checkpoint_clear();
 }
+bool native_write_blocked() noexcept{return native_checkpoint_inputs_blocked(false);}
+bool native_sleep_preflight_blocked() noexcept{return native_checkpoint_inputs_blocked(true);}
 bool native_custody_clear() noexcept {
     return !native::is_host()||!native::shared_campaign()||ground_native::checkpoint_clear();
 }

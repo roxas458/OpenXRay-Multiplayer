@@ -609,16 +609,54 @@ inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery&
     const auto& item=p.plan.units.front();return x.item==item.native&&x.item_entity==item.entity&&x.birth.same(item.birth)&&
         x.bag.same(p.plan.owner)&&x.npc==s.npc&&x.npc_object==s.contact&&x.npc_entity==p.npc_entity;
 }
+// Two actual native host-owner frames can see different condition words
+// while a guest reads an original dialogue or waits for stock NPC take.
+// These clocks are not part of any supported typed dialogue predicate.
+// Never let this cross-frame comparison authorize an unknown/new provider,
+// different asset, equipped slot, item wear, currency or dead actor.
+inline bool same_visit_assets(const personal::State& a,const personal::State& b){
+    return pending_inventory::managed_state(a)&&pending_inventory::managed_state(b)&&
+        a.items==b.items&&a.money==b.money&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&
+        a.wounds.has_value()==b.wounds.has_value()&&a.metabolism.has_value()==b.metabolism.has_value()&&
+        a.psy_health_bits.has_value()==b.psy_health_bits.has_value();
+}
+inline bool copy_visit_conditions(personal::State& expected,const personal::State& actual){
+    if(!same_visit_assets(expected,actual))return false;
+    expected.health=actual.health;expected.wounds=actual.wounds;
+    expected.metabolism=actual.metabolism;expected.psy_health_bits=actual.psy_health_bits;
+    return true;
+}
+inline bool same_visit_definition(const Definition& a,const Definition& b){
+    if(same_definition(a,b))return true;
+    // The full two-time debit plans must be independently genuine. Copy
+    // ONLY the later condition words into an ephemeral comparison of the
+    // older definition. Never use the rebased copy to execute a debit.
+    if(!a.item_payment||!b.item_payment)return false;
+    const auto& old=a.item_payment->plan;const auto& fresh=b.item_payment->plan;
+    if(!managed_supply::debit::valid(old)||!managed_supply::debit::valid(fresh)||
+       !same_visit_assets(old.before,fresh.before)||!same_visit_assets(old.after,fresh.after))return false;
+    auto rebased=a;auto& plan=rebased.item_payment->plan;
+    return copy_visit_conditions(plan.before,fresh.before)&&copy_visit_conditions(plan.after,fresh.after)&&
+        same_definition(rebased,b); // exact original metadata, unit births, tickets, direction and amount
+}
+inline bool same_visit_bags(const BagStamp& a,const BagStamp& b,const Scope& s){
+    if(!valid(a,s)||!valid(b,s))return false;
+    if(a==b)return true;
+    return s.managed&&a.host==b.host&&a.counterparty==b.counterparty&&
+        a.guest.inventory==b.guest.inventory&&a.guest.actor==b.guest.actor&&a.guest.money==b.guest.money&&
+        a.guest.modify_frame==b.guest.modify_frame&&a.guest.items==b.guest.items&&
+        a.guest.custody&&b.guest.custody&&same_visit_assets(*a.guest.custody,*b.guest.custody);
+}
 inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& before,const BagStamp& current){
     auto expected=projected_item_delivery(d,s,before);
     if(!d.item_payment||!expected||!valid(current,s)||!current.guest.custody||!current.guest.custody->health)return false;
-    // Actual native CInventory::ModifyFrame and independently sampled living
-    // health may advance during the wait. Every retained carried asset and
-    // both wallets remain exact; once claimed even these fields must match
-    // the same owner-frame canonical completion readback.
+    // Actual native CInventory::ModifyFrame and independently sampled
+    // living condition may advance during the physical NPC delivery.
+    // Require identical non-condition assets and known provider layout.
+    // Gate then stores the FULL latest native custody and uses exact bit
+    // equality, not this cross-frame predicate, for reward and finish.
     expected->guest.modify_frame=current.guest.modify_frame;
-    expected->guest.custody->health=current.guest.custody->health;
-    return *expected==current;
+    return same_visit_bags(*expected,current,s);
 }
 struct Snapshot{Scope scope;Definition definition;stock_quest::View journal;BagStamp bags;};
 inline bool valid(const Snapshot& s){return valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
