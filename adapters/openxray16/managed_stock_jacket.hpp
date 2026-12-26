@@ -227,7 +227,8 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
         const auto name=normalize_model(config_.actor_visual.c_str());
         return name.empty()?std::nullopt:std::optional<std::string>(name);
     }
-    bool audit_stock_armor(const CSE_ALifeItem& e,u16 logical,IKinematics& rig){
+    template<class Inspect>
+    bool with_stock_armor_table(const CSE_ALifeItem& e,u16 logical,IKinematics& rig,Inspect inspect){
         if(!armor_skin(e,logical))return false;
         auto table=jacket_native::stock_bone_table(config_,rig);if(!table||!m_boneProtection.m_bones_koeff.empty())return false;
         // Preallocate/validate everything in the independent table before
@@ -252,7 +253,33 @@ class LocalJacket final:public CStalkerOutfit,public LocalUnit {
         };
         if(!check(static_cast<s16>(BI_NONE)))return false;
         for(u16 bone=0;bone<rig.LL_BoneCount();++bone)if(!check(static_cast<s16>(bone)))return false;
-        return size==m_boneProtection.m_bones_koeff.size()&&GetCondition()==e.m_fCondition;
+        return inspect()&&size==m_boneProtection.m_bones_koeff.size()&&GetCondition()==e.m_fCondition;
+    }
+    bool audit_stock_armor(const CSE_ALifeItem& e,u16 logical,IKinematics& rig){
+        return with_stock_armor_table(e,logical,rig,[]{return true;});
+    }
+    // Future exact native ConditionHit settlement needs its ORIGINAL
+    // effective power, wound flag and resulting exact wear before mutation.
+    // This is a private read-only prediction through the same actual native
+    // implementation as stock HitThroughArmor. No Hit/SetCondition call is
+    // made by the preview, no actual injury/source/authority is represented.
+    struct ArmorPreview {float effective{};bool add_wound{};u32 before{},after{};};
+    std::optional<ArmorPreview> preview_stock_armor(const CSE_ALifeItem& e,u16 logical,IKinematics& rig,
+            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
+        if(!std::isfinite(power)||power<0.f||power>1000.f||!std::isfinite(ap)||ap<0.f||ap>1000.f||
+           (bone!=static_cast<s16>(BI_NONE)&&(bone<0||static_cast<u16>(bone)>=rig.LL_BoneCount()))||
+           static_cast<u32>(type)>=ALife::eHitTypeMax)return {};
+        const auto old=personal::condition_word(GetCondition());if(!old)return {};
+        std::optional<ArmorPreview> result;
+        const bool observed=with_stock_armor_table(e,logical,rig,[&]{
+            float projected=GetCondition();bool wound=add_wound;
+            const float effective=OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected);
+            const auto next=personal::condition_word(projected);
+            if(!next||*next>*old||!std::isfinite(effective)||effective<0.f||effective>power||(!add_wound&&wound)||
+               personal::condition_word(GetCondition())!=old||personal::condition_word(e.m_fCondition)!=old)return false;
+            result=ArmorPreview{effective,wound,*old,*next};return true;
+        });
+        return observed&&exact(e,logical)&&result?result:std::nullopt;
     }
     bool prepare(){
         if(!owner_context()||model_||Visual()||H_Parent()||m_pInventory||getReady())return false;

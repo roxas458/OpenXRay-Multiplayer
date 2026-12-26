@@ -53,9 +53,9 @@ ordered(bone,'void SBoneProtections::reload','m_bones_koeff.clear()','m_bones_ko
 ordered(base,'float CCustomOutfit::GetHitTypeProtection','m_HitTypeProtection[hit_type] * GetCondition()','m_boneProtection.getBoneProtection(element)','float CCustomOutfit::GetBoneArmor','m_boneProtection.getBoneArmor(element)','float CCustomOutfit::HitThroughArmor','Hit(hit_power, hit_type)')
 ordered(h,'same_bone_table','m_bones_koeff.size()!=b.m_bones_koeff.size()','stock_bone_table','HitFractionActorCOP','native_rig::signature(rig)','section.Data.size()>128',
         'columns<2||columns>3','std::atof(part)','values[1]<-1.f','rig.LL_BoneID(row.first)','bone==BI_NONE','actual.reload(shared_str(c.bones.c_str()),&rig)','same_bone_table(actual,expected)',
-        'armor_skin','!exact(e,logical)','std::all_of(config_.restore','audit_stock_armor','stock_bone_table(config_,rig)','m_bones_koeff.swap(table->m_bones_koeff)',
+        'armor_skin','!exact(e,logical)','std::all_of(config_.restore','with_stock_armor_table','stock_bone_table(config_,rig)','m_bones_koeff.swap(table->m_bones_koeff)',
         'auto restore=','m_bones_koeff.swap(table->m_bones_koeff)','struct Restore','GetBoneArmor(bone)','BonePassBullet(bone)','GetHitTypeProtection(type,bone)','GetCondition()==e.m_fCondition')
-assert 'HitThroughArmor(' not in h and 'Hit(' not in h # no synthetic preflight attack or wear
+assert 'CCustomOutfit::HitThroughArmor(' not in h and 'Hit(' not in h # no synthetic preflight attack or wear
 resources=read('adapters/openxray16/native_host_resources.inc')
 probe=resources[resources.index('bool HostParticipant::jacket_skin_preflight('):resources.index('bool HostParticipant::close_resources()')]
 ordered(probe,'resources_intact()','active_body_intact()','body_native_exact(step)','ItemFromSlot(OUTFIT_SLOT)','jacket.object().H_Parent()!=actor_',
@@ -93,3 +93,31 @@ collidable=(a.engine/'src/xrEngine/ICollidable.h').read_text(encoding='utf-8-sig
 assert 'void SetCForm(ICollisionForm* cform) override { CForm = cform; }' in collidable
 collide=(a.engine/'src/xrEngine/xr_collide_form.h').read_text(encoding='utf-8-sig');assert 'virtual ~ICollisionForm() = default;' in collide
 print('MANAGED_STOCK_JACKET_INVERSE_SOURCE_OK actual owner solver proof independent from staged rig/form, stock look callbacks only modify candidate bone rows, original pointer restored before native teardown')
+
+# Actually transform the pinned source in memory. The entire native armor
+# switch is byte-identical after reversing only three exact wear call names.
+# This is stronger than a separate recreated armor formula.
+import sys
+sys.path.insert(0,str(r/'tools'))
+from patch_host_resources import armor_preview_edits
+original=(stock/'CustomOutfit.cpp').read_bytes()
+generated=armor_preview_edits(original)
+start=b'float CCustomOutfit::HitThroughArmor(';end=b'bool CCustomOutfit::BonePassBullet';switch=b'    float NewHitPower = hit_power;'
+assert generated[:generated.index(start)]==original[:original.index(start)]
+assert generated[generated.index(end):]==original[original.index(end):]
+old_switch=original[original.index(switch,original.index(start)):original.index(end)]
+new_switch=generated[generated.index(switch,generated.index(start)):generated.index(end)]
+assert new_switch.count(b'        apply_wear(hit_power);')==2 and new_switch.count(b'        apply_wear(NewHitPower);')==1
+assert new_switch.replace(b'        apply_wear(hit_power);',b'        Hit(hit_power, hit_type);').replace(b'        apply_wear(NewHitPower);',b'        Hit(NewHitPower, hit_type);')==old_switch
+wrapper=generated[generated.index(start):generated.index(switch,generated.index(start))].decode('utf-8-sig')
+ordered(wrapper,'return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr)',
+        'if (preview_condition) *preview_condition=GetCondition()','if (!preview_condition) { Hit(power, hit_type); return; }',
+        'power *= GetHitImmunity(hit_type)','*preview_condition += -power','clamp(*preview_condition, 0.f, 1.f)')
+item=(stock/'inventory_item.cpp').read_text(encoding='utf-8-sig')
+ordered(item,'void CInventoryItem::ChangeCondition(float fDeltaCondition)','m_fCondition += fDeltaCondition','clamp(m_fCondition, 0.f, 1.f)')
+ordered(h,'struct ArmorPreview','preview_stock_armor','personal::condition_word(GetCondition())','with_stock_armor_table',
+        'OXRMP_HitThroughArmor(power,bone,ap,wound,type,&projected)','personal::condition_word(projected)','*next>*old',
+        'personal::condition_word(GetCondition())!=old','personal::condition_word(e.m_fCondition)!=old','ArmorPreview{effective,wound,*old,*next}',
+        'observed&&exact(e,logical)&&result')
+assert 'preview_stock_armor(' not in reg and 'preview_stock_armor(' not in probe
+print('MANAGED_STOCK_JACKET_ARMOR_PREVIEW_SOURCE_OK in-memory pinned stock switch parity, same original virtual Hit path, nonmutating exact preview wear; no actual guest hit admission')

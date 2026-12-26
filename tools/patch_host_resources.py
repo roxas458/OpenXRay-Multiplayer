@@ -1,6 +1,37 @@
 """Explicit host-only native resources; no body/solver/AI publication."""
 from patch_prepared_guest_actor import replace
 
+def armor_preview_edits(data):
+    # One original stock armor implementation for both actual hits and a
+    # private preview. Preserve the existing public virtual Hit call, branch
+    # order, early returns, formulas and original stock callers. Only the
+    # nonmutating preview supplies a local condition accumulator.
+    armor_signature='float CCustomOutfit::HitThroughArmor(float hit_power, s16 element, float ap, bool& add_wound, ALife::EHitType hit_type)\n{'
+    start=data.index(armor_signature.encode());end=data.index(b'bool CCustomOutfit::BonePassBullet',start)
+    body=data[start:end]
+    if body.count(b'        Hit(hit_power, hit_type);')!=2 or body.count(b'        Hit(NewHitPower, hit_type);')!=1:
+        raise SystemExit('Unexpected stock outfit armor wear call sites')
+    body=body.replace(b'        Hit(hit_power, hit_type);',b'        apply_wear(hit_power);').replace(b'        Hit(NewHitPower, hit_type);',b'        apply_wear(NewHitPower);')
+    body=replace(body,armor_signature,armor_signature+'''
+    return OXRMP_HitThroughArmor(hit_power, element, ap, add_wound, hit_type, nullptr);
+}
+
+float CCustomOutfit::OXRMP_HitThroughArmor(float hit_power, s16 element, float ap, bool& add_wound, ALife::EHitType hit_type, float* preview_condition)
+{
+    if (preview_condition) *preview_condition=GetCondition();
+    const auto apply_wear=[&](float power)
+    {
+        if (!preview_condition) { Hit(power, hit_type); return; }
+        // Stock CCustomOutfit::Hit followed by CInventoryItem::ChangeCondition,
+        // same float multiply, negate, addition and clamp. Do not call Hit,
+        // SetCondition or any event while computing the private preview.
+        power *= GetHitImmunity(hit_type);
+        *preview_condition += -power;
+        clamp(*preview_condition, 0.f, 1.f);
+    };''','same original effective hit and single stock wear operation')
+    return data[:start]+body+data[end:]
+
+
 def edits(root,prior):
     out={};game=root/'src/xrGame';physics=root/'src/xrPhysics';engine=root/'src/xrEngine'
     def source(path):return prior[path] if path in prior else path.read_bytes()
@@ -77,9 +108,10 @@ bool CPHMovementControl::prepared_dormant_single(const CPhysicsShellHolder* owne
     # body. Generic object/scripting, actor visual swap, HUD and bone reload
     # remain outside the protected local item resource constructor.
     path=game/'CustomOutfit.h';out[path]=replace(source(path),'    using inherited = CInventoryItemObject;',
-        '    using inherited = CInventoryItemObject;\nprotected:\n    void OXRMP_LoadOutfitParameters(LPCSTR section);','share original local outfit parameter load')
+        '    using inherited = CInventoryItemObject;\nprotected:\n    void OXRMP_LoadOutfitParameters(LPCSTR section);\n    float OXRMP_HitThroughArmor(float power, s16 element, float ap, bool& add_wound, ALife::EHitType type, float* preview_condition);','share original local outfit parameters and stock armor effect preview')
     path=game/'CustomOutfit.cpp';out[path]=replace(source(path),'    inherited::Load(section);\n\n    m_HitTypeProtection[ALife::eHitTypeBurn]',
         '    inherited::Load(section);\n    OXRMP_LoadOutfitParameters(section);\n}\n\nvoid CCustomOutfit::OXRMP_LoadOutfitParameters(LPCSTR section)\n{\n    m_HitTypeProtection[ALife::eHitTypeBurn]','ordinary and private load use the exact same original values')
+    out[path]=armor_preview_edits(out[path])
     # Passive protected Echo detector owns no global Feel::Touch relcase,
     # detector HUD, sound or reveal operation. Ordinary stock constructors
     # and Load retain their original registration and active behavior.

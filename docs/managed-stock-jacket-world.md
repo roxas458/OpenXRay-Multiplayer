@@ -100,3 +100,14 @@ zone/psy/radiation/melee/static/projectile effects without false immunity. Do
 not enable the slot, change the body visual or advertise armor before those
 postconditions are established. Only source checks were run; the user's
 manual matched Windows test remains necessary.
+
+The stock outfit hit calculation now has a shared private effect preview: the
+ordinary `CCustomOutfit::HitThroughArmor` uses the exact same original switch
+and virtual `Hit` call at the same three sites, while a protected preview
+returns the original effective power, wound flag and exact next condition word
+without executing that hit. The source regression transforms the actual pinned
+file in memory and checks byte-for-byte switch parity except those three
+wear-call wrappers. The `LocalJacket` preview verifies the same existing local
+and server condition did not change; it is not invoked by a gameplay action
+and cannot be an applied-hit or armor-equip receipt. This is a prerequisite
+for repairing the current unarmoured-only wound/radiation/psy preconditions.
