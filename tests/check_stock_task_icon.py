@@ -23,11 +23,12 @@ assert 'CUITextureMaster::FindItem(shared_str(source),entry)' in md
 assert 'entry.rect.x2-entry.rect.x1' in md and 'entry.rect.y2-entry.rect.y1' in md
 assert 'std::strtod' in md and 'std::isfinite' in md and 'xml.ReadAttribFlt' in md
 assert 'xml.GetNodesNum(objective,"icon")>1' in md
-assert '"article","map_location_type","object_story_id"}' in md
+assert '"infoportion_set_fail","article"}' in md  # encyclopedia and scripts still excluded
+assert 'location_count!=story_count||location_count>1' in md  # map pairs use separate verified owner proof
 assert 'loaded_icon(task,x.icon)' in md
 native=text('adapters/openxray16/typed_stock_native.inc')
 assert 'd.icon=tx->icon' in native
 assert 'before_xml->icon==d.icon' in native and 'current_xml->icon==d.icon' in native and 'tx->icon==d.icon' in native
 ordered(native[native.index('Status execute('):],'before_xml->icon==d.icon','EffectWindow effect','story->TransferInfo')
-ordered(native[native.index('Status execute('):],'current_xml->icon==d.icon','metadata::loaded_task(*v->root,*current_xml)','SetTaskState','tx->icon==d.icon','metadata::loaded_task(*task,*tx)','gate().finish')
+ordered(native[native.index('Status execute('):],'current_xml->icon==d.icon','metadata::loaded_task(*v->root,*current_xml,d.map)','SetTaskState','tx->icon==d.icon','metadata::loaded_task(*task,*tx,d.map,true)','gate().finish')
 print('STOCK_TASK_ICON_SOURCE_OK actual stock atlas/loaded registry and exact task icon rectangle/source in owner snapshot; no map/article/script widening')

@@ -79,7 +79,9 @@ inline std::optional<float> pick_render_mesh(SpatialBase& spatial,IRenderable& r
 }
 #endif
 class Mesh final:public SpatialBase,public RenderableBase {
-    bool animated_=false,moving_=false;Direction moving_direction_=Direction::forward;std::atomic<std::uint64_t>& submitted_;
+    bool animated_=false,gait_attempted_=false,moving_=false;Direction moving_direction_=Direction::forward;
+    const bool monster_model_;
+    std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
     held::Visual held_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
@@ -132,7 +134,8 @@ class Mesh final:public SpatialBase,public RenderableBase {
     }
 
 public:
-    explicit Mesh(const std::string& local,std::atomic<std::uint64_t>& submitted):SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(submitted){
+    explicit Mesh(const std::string& local,std::atomic<std::uint64_t>& submitted):SpatialBase(g_pGamePersistent->SpatialSpace),
+        monster_model_(local.compare(0,9,"monsters\\")==0),submitted_(submitted){
         spatial.type|=STYPE_RENDERABLE;
         renderable.visual=GEnv.Render->model_Create(local.c_str());
         if(renderable.visual){
@@ -193,19 +196,36 @@ public:
                 last_actual_shot_=actual_shot;
             }
             const bool death=kind==visual_overlay::Kind::death&&local_action_.valid();
-            if(!death&&(!animated_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
-                const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
-                const std::string walk=std::string("norm_walk_")+suffix+"_0";
-                const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
-                for(auto* cycle:cycles){auto motion=anim->ID_Cycle_Safe(cycle);
-                    if(play_gait(*anim,*bones,motion,animated_?TRUE:FALSE))break;}
-                // Only a locally available stock aim/idle fallback. This
-                // stops a previously observed action at withdrawal/expiry.
-                if((overlay||changed||held_changed)&&(!animated_||changed||held_changed)&&(!local_action_.valid()||(!death&&!held_slot))){
-                    const auto name=held_slot?std::string("norm_torso_")+std::to_string(held_slot)+"_aim_1":"norm_torso_0_aim_0";
-                    const auto idle=anim->ID_Cycle_Safe(name.c_str());(void)play_gait(*anim,*bones,idle,TRUE);
+            if(!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
+                bool started=false;
+                const auto try_cycles=[&](const auto& cycles){
+                    for(auto* cycle:cycles){
+                        const auto motion=anim->ID_Cycle_Safe(cycle);
+                        if(play_gait(*anim,*bones,motion,animated_?TRUE:FALSE))return true;
+                    }
+                    return false;
+                };
+                if(monster_model_){
+                    // Actual pinned stock mutant eAnimWalkFwd/eAnimStandIdle
+                    // cycle names (chimera uses stand_walk_). Only local
+                    // installed cycles, driven by observed translation; this
+                    // is not a host attack, run or animation-phase receipt.
+                    if(moving){const char* cycles[]={"stand_walk_fwd_0","stand_walk_0"};started=try_cycles(cycles);}
+                    else{const char* cycles[]={"stand_idle_0"};started=try_cycles(cycles);}
+                }else{
+                    const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
+                    const std::string walk=std::string("norm_walk_")+suffix+"_0";
+                    const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
+                    started=try_cycles(cycles);
                 }
-                animated_=true;moving_=moving;moving_direction_=direction;
+                // Only a locally available stock humanoid aim/idle fallback.
+                // Never impose actor torso partitions on a mutant skeleton.
+                if(!monster_model_&&(overlay||changed||held_changed)&&(!animated_||changed||held_changed)&&(!local_action_.valid()||(!death&&!held_slot))){
+                    const auto name=held_slot?std::string("norm_torso_")+std::to_string(held_slot)+"_aim_1":"norm_torso_0_aim_0";
+                    const auto idle=anim->ID_Cycle_Safe(name.c_str());started=play_gait(*anim,*bones,idle,TRUE)||started;
+                }
+                if(started)animated_=true;
+                gait_attempted_=true;moving_=moving;moving_direction_=direction;
             }
             // Play only on observed state/clip change; repeated reliable
             // snapshots must not retrigger a one-shot reload/death animation.
@@ -259,7 +279,7 @@ class Scene final {
     std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
     npc_scene::LifeFence npc_life_;
-    bool roster_required_=false;native_agent_roster::View roster_;
+    bool roster_required_=false;native_agent_roster::View roster_;u32 roster_frame_=u32(-1);
     npc_scene::Track camera_track_;bool camera_valid_=false;
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -295,7 +315,7 @@ class Scene final {
     }
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
-    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};
+    void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_frame_=u32(-1);ground_.clear();
 #endif
@@ -338,7 +358,7 @@ class Scene final {
         // back to sparse visuals on temporary source/role withdrawal. An
         // incomplete receipt hides NPCs but cannot erase their life history.
         roster_required_=roster_required_||supported;
-        roster_=roster_required_?canonical:native_agent_roster::View{};
+        roster_=roster_required_?canonical:native_agent_roster::View{};roster_frame_=Device.dwFrame;
         if(roster_&&roster_->complete)for(const auto& row:roster_->rows){
             npc_life_.observe(row.first,row.second==AgentLife::retired?LifePhase::retired:
                 row.second==AgentLife::dead?LifePhase::dying:LifePhase::living);
@@ -566,6 +586,21 @@ public:
             if(!selected.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*(text.empty()?.54f:.56f),"%s",selected.c_str());
         }
         font->SetAligment(alignment);font->SetColor(color);
+    }
+    // Current owner-frame census counts, not visible mesh totals or an
+    // assertion that native gameplay/AI/campaign is fully synchronized.
+    void draw_census_status(CGameFont* font)const{
+        if(!font||Device.dwWidth<320||Device.dwHeight<240)return;
+        if(roster_frame_!=Device.dwFrame){font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");return;}
+        if(!roster_required_){font->Out(20,115,"%s","HOST NPC CENSUS: NOT NEGOTIATED");return;}
+        if(!roster_||!roster_->complete){font->Out(20,115,"%s","HOST NPC CENSUS: INCOMPLETE / UNAVAILABLE");return;}
+        unsigned living=0,dead=0,retired=0;
+        for(const auto& row:roster_->rows){
+            if(row.second==AgentLife::alive)++living;
+            else if(row.second==AgentLife::dead)++dead;
+            else if(row.second==AgentLife::retired)++retired;
+        }
+        font->Out(20,115,"HOST NPC CENSUS: ALIVE %u | DEAD %u | RETIRED %u",living,dead,retired);
     }
     std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
         namespace sr=guest_actor::scene_rows;

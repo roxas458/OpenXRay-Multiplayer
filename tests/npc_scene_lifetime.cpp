@@ -9,6 +9,15 @@ int main() {
     using namespace npc_scene;
     const bootstrap::Token token{44,71,2,7};
     const Row old{1,2,{0,0,0},0}, born{1+max_campaign_agents,2,{100,0,0},0};
+    // Hide/show is actual render membership, not death. Movement only
+    // keeps the frozen cursor, while absence, a new lifetime or a model
+    // replacement cancels an older incomplete page before it can finish.
+    Rows source{old}, movement{old};movement[0].cm[0]=10;
+    CHECK(same_membership(source,movement)&&!removed_or_replaced(source,movement));
+    CHECK(!same_membership(source,Rows{})&&removed_or_replaced(source,Rows{}));
+    CHECK(removed_or_replaced(source,Rows{born}));
+    auto different=old;different.model=3;CHECK(removed_or_replaced(source,Rows{different}));
+    CHECK(!removed_or_replaced(source,Rows{old,Row{2,3,{0,0,0},0}}));
     Mirror mirror;
     CHECK(mirror.apply(token,{token,1,1,0,{old}}));
     CHECK(mirror.apply(token,{token,2,1,0,{born}}));

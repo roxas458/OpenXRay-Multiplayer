@@ -49,7 +49,7 @@ def main():
     assert native.count('personal_currency::native::managed_wallet(')==3
 
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
-    ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
+    ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml,d.map)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
     # Preserve the stock objective's fail-before-complete semantics and prove
     # both native flags, even on unrelated active tasks. No cancellation may
     # carry a personal effect, invent another task or be reported as success.
@@ -75,7 +75,7 @@ def main():
     assert 'd.kind==Kind::fail?QuestPhase::failed:QuestPhase::completed' in portable
     assert 'sibling.fail_info==d.give_info' in portable
     assert 'completion_last_missing(d.complete_info,d.completion,d.give_info)' in portable
-    assert 'a.fail_info,a.completion,a.icon)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon)' in portable
+    assert 'a.fail_info,a.completion,a.icon,a.map)==std::tie(' in portable and 'b.fail_info,b.completion,b.icon,b.map)' in portable
     assert 'c.held.size()==c.additional.size()' in portable
     assert 'completion_overlaps(sibling.complete_info,sibling.completion,d.complete_info,d.completion)' in portable
     old=native[native.index('Status commit('):native.index('bool conversation_active()')]

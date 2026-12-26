@@ -36,7 +36,7 @@ struct NativeGuestStage {
         native_agent_roster::Rows last;bool complete{};std::uint32_t sequence{};Clock::time_point sent{};
     } roster;
     struct NameStage {
-        bool requested=false;std::uint32_t sequence{};std::uint16_t offset{};
+        bool requested=false;std::uint32_t sequence{},last_complete{};std::uint16_t offset{};
         Clock::time_point started{},sent{};
         std::optional<native_npc_identity::Scope> scope;
         std::optional<native_npc_identity::Rows> pending,last;
@@ -123,7 +123,7 @@ struct Probe {
     std::optional<BoundObserverInput> control;
     std::optional<observer_control::Lease> prior_control;
     std::uint64_t id{};bool entity_subscribed=false;std::uint32_t entity_sent=0;
-    bool scene=false,camera=false,host_preview=false;std::uint32_t camera_sent=0,host_preview_sent=0;std::uint16_t scene_offset=0;std::uint32_t scene_sent=0;npc_scene::View scene_page;
+    bool scene=false,camera=false,host_preview=false;std::uint32_t camera_sent=0,host_preview_sent=0;std::uint16_t scene_offset=0;std::uint32_t scene_sent=0;npc_scene::View scene_page,scene_last;
     Clock::time_point scene_started{};
     probe_scene_schedule::Rotation<probe_scene_schedule::count> presentation;
     bool journal_capable=false;JournalStream observer_journal;
@@ -185,7 +185,7 @@ void revoke_probes(){
         revoke_observer(curr->first,x);
         if(!send_bytes(curr->first,bootstrap::wire::control(bootstrap::wire::Control::revoke,*x.offered))){drop_probe(curr->first);continue;}
         x.visual_sent=0;x.visual_grant=0;x.corpse_pending.reset();x.corpse_sent=0;x.corpse_grant=0;x.corpse_index=0;x.companion_scene_last.clear();x.companion_scene_seq=0;x.companion_scene_sent_at={};x.companion_scene_grant=0;
-        x.scene_page.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;x.presentation={};
+        x.scene_page.reset();x.scene_last.reset();x.scene_sent=0;x.camera_sent=0;x.host_preview_sent=0;x.scene_offset=0;x.presentation={};
         x.observer_journal={};x.journal_sequence=x.journal_epoch=0;x.journal_pulse={};
         x.entity_subscribed=false;x.entity_sent=0;x.offered.reset();x.query_mark=0;x.last_response={};
     }

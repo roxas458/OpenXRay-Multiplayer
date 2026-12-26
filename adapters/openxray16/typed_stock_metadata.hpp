@@ -176,7 +176,7 @@ inline bool loaded_icon(const CGameTask& task,const std::optional<TaskIcon>& exp
     return valid(*expected)&&same_text(task.m_icon_texture_name.c_str(),expected->texture)&&
         std::array<float,4>{task.m_icon_rect.x1,task.m_icon_rect.y1,task.m_icon_rect.x2,task.m_icon_rect.y2}==expected->rect;
 }
-struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};std::optional<TaskIcon> icon{};};
+struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};std::optional<TaskIcon> icon{};std::optional<TaskMapSource> map{};};
 // Scan bounded actual stock game_tasks.xml by local registry ID; no root
 // override, task construction, functor lookup or arbitrary task selection.
 inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
@@ -186,9 +186,21 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
     for(std::size_t i=0;i<count;++i){const auto e=xml.NavigateToNode(xml.GetRoot(),"game_task",i);if(e&&same_text(xml.ReadAttrib(e,"id",nullptr),task)){if(node)return {};node=e;}}
     if(!node||xml.GetNodesNum(node,"objective")!=1||xml.GetNodesNum(node,"title")!=1)return {};
     const auto objective=xml.NavigateToNode(node,"objective",0);if(!objective||xml.GetNodesNum(objective,"text")!=1||xml.GetNodesNum(objective,"icon")>1||
-       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article","map_location_type","object_story_id"}))return {};
+       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article"}))return {};
     std::optional<TaskIcon> icon;
     if(xml.GetNodesNum(objective,"icon")){icon=task_icon(xml,objective);if(!icon)return {};}
+    std::optional<TaskMapSource> map;
+    const auto location_count=xml.GetNodesNum(objective,"map_location_type"),story_count=xml.GetNodesNum(objective,"object_story_id"),hidden_count=xml.GetNodesNum(objective,"map_location_hidden");
+    if(location_count!=story_count||location_count>1||hidden_count>1)return {};
+    if(location_count){
+        const auto* type=xml.Read(objective,"map_location_type",0,nullptr);
+        const auto* story=xml.Read(objective,"object_story_id",0,nullptr);
+        const auto* hint=xml.ReadAttrib(objective,"map_location_type",0,"hint",nullptr);
+        const auto* hidden=xml.Read(objective,"map_location_hidden",0,nullptr);
+        if(!type||!story||(hidden_count&&(!hidden||!(std::string_view(hidden)=="0"||std::string_view(hidden)=="1"))))return {};
+        map=TaskMapSource{type,story,hint?hint:"",!xml.ReadInt(objective,"map_location_hidden",0,0)};
+        if(!valid(*map))return {};
+    }
     auto complete=sequence(xml,objective,"infoportion_complete"),fail=sequence(xml,objective,"infoportion_fail");
     const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
     // Stock UpdateState tests failure before the exact conjunction of
@@ -198,7 +210,7 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
        !title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
     CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}};
     if(!completion_valid(complete->front(),conditions)||(!fail->empty()&&completion_has(complete->front(),conditions,fail->front())))return {};
-    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front(),std::move(conditions.additional),std::move(icon)};
+    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),fail->empty()?"":fail->front(),std::move(conditions.additional),std::move(icon),std::move(map)};
 }
 struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{};};
 // Read the actual loaded objective's flags, separately from the XML proof.
@@ -230,9 +242,18 @@ template<class Known>std::optional<TaskFlags> dormant_info(const CGameTask& task
 }
 // Metadata of the actual existing/just granted native task, not just its XML.
 // A Lua-created or modified task must never inherit an XML proof by matching id.
-inline bool loaded_task(const CGameTask& task,const TaskXml& x){
+inline bool loaded_map_fields(const CGameTask& task,const TaskXml& x,const std::optional<TaskMap>& map,bool settled){
+    if(!map_source_matches(x.map,map))return false;
+    if(!map)return !task.m_map_location.size()&&!task.m_linked_map_location;
+    if(task.m_def_location_enabled!=map->source.default_enabled||
+       std::string_view(task.m_map_hint.c_str()?task.m_map_hint.c_str():"")!=std::string_view(map->source.hint))return false;
+    if(settled)return !task.m_map_location.size()&&!task.m_linked_map_location&&task.m_map_object_id==UINT16_MAX;
+    return same_text(task.m_map_location.c_str(),map->source.type)&&task.m_map_object_id==map->object&&
+        static_cast<const void*>(task.m_linked_map_location)==map->marker;
+}
+inline bool loaded_task(const CGameTask& task,const TaskXml& x,const std::optional<TaskMap>& map={},bool settled=false){
     if(task.m_ID!=x.task.c_str()||task.GetObjectivesCount(false)!=1||task.m_priority!=x.priority||!same_text(task.m_Title.c_str(),x.title)||
-       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||task.m_map_location.size()||!loaded_icon(task,x.icon)||task.m_linked_map_location||
+       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||!loaded_icon(task,x.icon)||!loaded_map_fields(task,x,map,settled)||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_timer_finish!=task.m_ReceiveTime)return false;
     const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional;
 }

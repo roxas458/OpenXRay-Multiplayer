@@ -4,6 +4,7 @@
 #include "oxrmp/equipment.hpp"
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <map>
 #include <set>
 #include <string>
@@ -12,22 +13,37 @@
 
 namespace oxrmp::campaign_view {
 using Lines=std::vector<std::string>;
+// Owner-local numeric identity only. Never dereference these values or put
+// them on a wire. The ordinary net_Destroy hook independently retires a
+// reused same-frame address; the actual native spawn frame distinguishes a
+// new scene object from an unchanged live CSE.
+struct NativeBirth {
+    std::uintptr_t object{},entity{};std::uint64_t factory{};std::uint32_t spawned{};
+    bool valid()const noexcept{return object&&entity&&factory;}
+    bool operator==(const NativeBirth& b)const noexcept{return object==b.object&&entity==b.entity&&factory==b.factory&&spawned==b.spawned;}
+};
 struct AgentSlots {
     std::map<std::uint16_t,AgentState> slots;
+    std::map<std::uint16_t,NativeBirth> births;
     std::uint64_t issued=0;
     std::array<bool,max_campaign_agents> occupied{};
     template<class Retire> void remove(std::uint16_t local,Retire retire) {
         auto it=slots.find(local); if(it==slots.end()) return;
         auto final=it->second; final.life=AgentLife::retired; final.health=0;
-        retire(final); occupied[campaign_agent_slot(final.id)]=false; slots.erase(it);
+        retire(final); occupied[campaign_agent_slot(final.id)]=false; births.erase(local);slots.erase(it);
     }
     static bool same_lifetime(const AgentState& old,const AgentState& current) {
         return old.life!=AgentLife::retired&&old.section==current.section&&old.kind==current.kind&&
             old.story==current.story&&old.level==current.level&&!(old.life==AgentLife::dead&&current.life==AgentLife::alive);
     }
-    template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire) {
+    bool same_birth(std::uint16_t local,const std::optional<NativeBirth>& witness)const {
+        const auto i=births.find(local);
+        return witness?i!=births.end()&&i->second==*witness:i==births.end();
+    }
+    template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire,std::optional<NativeBirth> birth={}) {
+        if(birth&&!birth->valid())return false;
         auto it=slots.find(local);
-        if(it!=slots.end() && !same_lifetime(it->second,sample)) {
+        if(it!=slots.end() && (!same_lifetime(it->second,sample)||!same_birth(local,birth))) {
             remove(local,retire); it=slots.end();
         }
         if(it!=slots.end()) sample.id=it->second.id;
@@ -41,21 +57,21 @@ struct AgentSlots {
             } while(occupied[campaign_agent_slot(issued)]);
             sample.id=issued; occupied[campaign_agent_slot(issued)]=true;
         }
-        slots[local]=sample; return true;
+        slots[local]=sample;if(birth)births[local]=*birth; return true;
     }
 };
 // A single owner-thread traversal. Native objects in Source are borrowed only
 // until commit returns, never retained in AgentSlots or a network payload.
 // A partially streamed/spawning object cannot manufacture a complete roster.
 template<class Source> class HostCensus {
-    struct Entry {AgentState sample;Source source;};
+    struct Entry {AgentState sample;Source source;std::optional<NativeBirth> birth;};
     std::map<std::uint16_t,Entry> rows_;
     std::set<std::uint32_t> story_ids_; // native story registry permits exactly one CSE per valid story ID
     bool valid_=true;
 public:
-    bool add(std::uint16_t local,AgentState sample,Source source) {
+    bool add(std::uint16_t local,AgentState sample,Source source,std::optional<NativeBirth> birth={}) {
         if(!valid_||local==UINT16_MAX||rows_.size()>=max_campaign_agents||
-           sample.id||sample.revision||sample.life==AgentLife::retired)return valid_=false;
+           sample.id||sample.revision||sample.life==AgentLife::retired||(birth&&!birth->valid()))return valid_=false;
         // The lifetime allocator owns both numbers; validate the captured
         // fields before either one is issued or any observer is notified.
         sample.id=sample.revision=1;
@@ -65,7 +81,7 @@ public:
         // life states before committing any prefix. Anonymous NPCs retain
         // independent incarnation identities; the invalid story ID is not a key.
         if(sample.story!=UINT32_MAX&&!story_ids_.insert(sample.story).second)return valid_=false;
-        if(!rows_.emplace(local,Entry{std::move(sample),source}).second)return valid_=false;
+        if(!rows_.emplace(local,Entry{std::move(sample),source,birth}).second)return valid_=false;
         return true;
     }
     template<class Retire,class Sample> bool commit(bool full,AgentSlots& owner,Retire retire,Sample publish) {
@@ -73,7 +89,7 @@ public:
         bool same=rows_.size()==owner.slots.size();
         if(same)for(const auto& [id,r]:rows_){
             const auto prior=owner.slots.find(id);
-            if(prior==owner.slots.end()||!AgentSlots::same_lifetime(prior->second,r.sample)){same=false;break;}
+            if(prior==owner.slots.end()||(!AgentSlots::same_lifetime(prior->second,r.sample)||!owner.same_birth(id,r.birth))){same=false;break;}
         }
         if(!same){
             // Only a birth, retirement or lifetime change needs a copy.
@@ -84,7 +100,7 @@ public:
                 const auto local=it++->first;
                 if(!rows_.count(local))next.remove(local,stage);
             }
-            for(auto& [id,r]:rows_)if(!next.assign(id,r.sample,stage))return false;
+            for(auto& [id,r]:rows_)if(!next.assign(id,r.sample,stage,r.birth))return false;
             owner=std::move(next);for(const auto& a:retired)retire(a);
         } else {
             for(auto& [id,r]:rows_){auto& old=owner.slots.at(id);r.sample.id=old.id;old=r.sample;}

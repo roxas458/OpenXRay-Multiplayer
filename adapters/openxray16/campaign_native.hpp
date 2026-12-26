@@ -1,6 +1,7 @@
 #pragma once
 #include "campaign_capture.hpp"
 #include "host_agent_source.hpp"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "visual_overlay_native.hpp"
 #include "corpse_capture_native.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -33,7 +34,7 @@ using Occurrence=std::pair<std::string,std::uint64_t>;
 struct State {
     std::uint64_t epoch=0,level=0;
     bool initialized=false,enabled=false,panel_enabled=false,local_scan_complete=false;
-    Clock::time_point next{},next_tasks{},next_view{},start{};
+    Clock::time_point next{},next_tasks{},next_view{},start{},last_error{};
     std::vector<host_identity::Local> local_stories;
     std::size_t baseline_matches=0;
     bool marker_enabled=true,russian=false;
@@ -58,7 +59,18 @@ inline void destroyed(std::uint16_t local) noexcept {
     host_field::forget(local);
     auto& locals=state().local_stories;locals.erase(std::remove_if(locals.begin(),locals.end(),[local](const auto& l){return l.local==local;}),locals.end());
     auto& slots=state().agents.slots;
-    const auto it=slots.find(local); if(it!=slots.end()) { it->second.life=AgentLife::retired; it->second.health=0; }
+    const auto it=slots.find(local); if(it!=slots.end()) {
+        it->second.life=AgentLife::retired; it->second.health=0;state().local_scan_complete=false;
+    }
+}
+// The actual renderer may suppress a live canonical NPC. Its identity stays
+// alive; only the separate render model, animation and corpse projection is
+// absent. Bloodsucker uses an additional stock render predicate, not a
+// guessed visibility radius or its desired (possibly not yet applied) state.
+inline bool visible_model(CGameObject& obj){
+    if(!obj.getVisible()||!obj.Visual())return false;
+    if(auto* blood=dynamic_cast<CAI_Bloodsucker*>(&obj))return blood->OXRMP_StockModelVisible();
+    return true;
 }
 inline void collect_agents(State& s,CActor& actor,bool host) {
     auto submit=[](const AgentState& a){native::observe_agent(a);};
@@ -113,10 +125,11 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const auto source=host&&shared?HostAgentSource::bind(actor):std::nullopt;
     if(host&&shared&&!source)complete=false;
     campaign_view::HostCensus<CGameObject*> census;
+    std::map<std::uint16_t,campaign_view::NativeBirth> admitted;
     auto publish=[&](CGameObject* obj,const AgentState& a){
         submit(a);
         if(shared)roster.emplace_back(a.id,a.life);
-        if((render_scan||animation_scan||corpse_scan)&&obj->Visual()){
+        if((render_scan||animation_scan||corpse_scan)&&visible_model(*obj)){
             auto name=obj->cNameVisual();
             if(name.c_str()){
                 const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
@@ -160,11 +173,19 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
            !campaign_view::pose(p.x,p.y,p.z,k.x,k.z,living->GetfHealth(),a)){complete=false;continue;}
         a.hostile_to_host=a.life==AgentLife::alive && actor.g_Alive() && actor.monster_community && living->monster_community && living->is_relation_enemy(&actor);
         if(host&&shared) {
-            if(!source||!source->owns(*obj,a.kind==AgentKind::stalker)||!census.add(local,std::move(a),obj))complete=false;
+            const auto birth=source?source->birth(*obj,a.kind==AgentKind::stalker):std::nullopt;
+            if(!birth||!admitted.emplace(local,*birth).second||!census.add(local,std::move(a),obj,birth))complete=false;
         }else if(s.agents.assign(local,a,submit))publish(obj,a);
         else complete=false;
     }
-    if(host&&shared)complete=census.commit(complete,s.agents,submit,publish);
+    if(host&&shared){
+        // Complete means both the actual native scene and the source's
+        // canonical online server/ALife membership, including exact births,
+        // agree. Never retire unseen rows or allocate a prefix when the
+        // original game is still processing creation/death/online switching.
+        complete=complete&&source&&source->reverse_matches(admitted);
+        complete=census.commit(complete,s.agents,submit,publish);
+    }
     if(host&&!shared) for(auto it=s.agents.slots.begin();it!=s.agents.slots.end();) {
         const auto local=it++->first; if(!present.count(local)) s.agents.remove(local,submit);
     }
@@ -215,11 +236,11 @@ inline void update(CActor& actor) {
     if(!level || !native::session_ready() || !g_pGameLevel) {clear();return;}
     if(!s.initialized || s.level!=level || s.epoch!=epoch) {
         clear(); s.initialized=true; s.level=level; s.epoch=epoch; s.start=Clock::now();
-        const char* flag=std::getenv("OXRMP_CAMPAIGN_SYNC"); s.panel_enabled=flag && std::strcmp(flag,"1")==0; s.enabled=s.panel_enabled||native::talk_enabled();
+        const char* flag=std::getenv("OXRMP_CAMPAIGN_SYNC"); s.panel_enabled=flag && std::strcmp(flag,"1")==0; s.enabled=native::shared_campaign()||s.panel_enabled||native::talk_enabled();
         s.russian=dialogue_hud::russian();const char* markers=std::getenv("OXRMP_HOST_MARKERS");
         s.marker_enabled=!markers || std::strcmp(markers,"0")!=0;
     }
-    const auto now=Clock::now(); if(!s.enabled) return;
+    const auto now=Clock::now(); if(!s.enabled&&!native::shared_campaign()) return;
     const bool host=native::is_host();
     if(now>=s.next) { collect_agents(s,actor,host); s.next=now+std::chrono::milliseconds(host?100:250); }
     if(!host && now>=s.next_view) {

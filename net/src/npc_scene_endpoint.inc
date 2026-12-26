@@ -23,7 +23,6 @@ bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& m
     if(!capture_npc_models()||!p_->entity_base||models.size()>max_campaign_agents||!agent_scan_verified()||
        p_->travel_frozen||p_->ground_blocked||p_->npc_sequence==UINT32_MAX)return withdraw();
     const auto now=Clock::now();
-    if(p_->npc_image&&now-p_->npc_sampled<std::chrono::milliseconds(120))return true;
     npc_scene::Rows rows;rows.reserve(models.size());
     native_npc_identity::Rows identities;identities.reserve(models.size());
     for(auto [id,model]:models){
@@ -37,9 +36,16 @@ bool Endpoint::observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& m
     // Unchanged dense scenes need a bounded repair heartbeat, not hundreds of
     // identical reliable rows every scan. This time advances only after the
     // actual complete host census above, never because a transport timer fired.
-    p_->npc_observed=now;p_->npc_identity_rows=std::move(identities);
-    if(p_->npc_image&&p_->npc_image->rows==rows&&now-p_->npc_sampled<std::chrono::milliseconds(500))return true;
-    p_->npc_sampled=now;
+    p_->npc_identity_rows=std::move(identities);
+    if(p_->npc_image&&p_->npc_image->rows==rows){
+        p_->npc_observed=now;
+        if(now-p_->npc_sampled<std::chrono::milliseconds(500))return true;
+    }
+    // Never use the pose cadence to postpone a real spawn/despawn, model
+    // change or native invisibility transition. All actual rows were already
+    // validated above, including the no-longer-alive case.
+    if(p_->npc_image&&npc_scene::same_membership(p_->npc_image->rows,rows)&&now-p_->npc_sampled<std::chrono::milliseconds(120))return true;
+    p_->npc_observed=now;p_->npc_sampled=now;
     p_->npc_image=std::make_shared<const npc_scene::Image>(npc_scene::Image{++p_->npc_sequence,std::move(rows)});
     return true;
 }

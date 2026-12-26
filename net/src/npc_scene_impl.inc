@@ -29,21 +29,27 @@ bool flush_host_preview(ENetPeer* peer,Probe& p,Clock::time_point now){
 }
 bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.scene||!p.offered||!p.query_mark||!npc_image||now-npc_observed>std::chrono::milliseconds(600))return true;
-    if(p.scene_page&&now-p.scene_started>=std::chrono::milliseconds(600)){p.scene_page.reset();p.scene_offset=0;}
+    const bool removed_pending=p.scene_page&&npc_scene::removed_or_replaced(p.scene_page->rows,npc_image->rows);
+    if(p.scene_page&&(removed_pending||now-p.scene_started>=std::chrono::milliseconds(600))){p.scene_page.reset();p.scene_offset=0;}
     if(!p.scene_page){
-        if(p.scene_sent==npc_image->sequence||now-p.scene_started<std::chrono::milliseconds(180))return true;
+        const bool withdrawal=npc_image->rows.empty()||removed_pending||
+            (p.scene_last&&npc_scene::removed_or_replaced(p.scene_last->rows,npc_image->rows));
+        if(p.scene_sent==npc_image->sequence||(!withdrawal&&now-p.scene_started<std::chrono::milliseconds(180)))return true;
         p.scene_page=npc_image;p.scene_offset=0;p.scene_started=now;
     }
     const auto& img=*p.scene_page;
     // Up to three small pages per frame let a dense zone finish inside the freshness
     // window even at 10 FPS. Keep the existing transport-wide reliable backlog limit.
-    for(unsigned i=0;i<3&&probe_scene_room(peer);++i){
+    for(unsigned i=0;i<3;++i){
         const auto last=std::min<std::size_t>(img.rows.size(),p.scene_offset+npc_scene::page_size);
         npc_scene::Page f{*p.offered,img.sequence,std::uint16_t(img.rows.size()),p.scene_offset,
             {img.rows.begin()+p.scene_offset,img.rows.begin()+last}};
-        if(!send_bytes(peer,npc_scene::wire::encode(f)))return false;
+        const auto bytes=npc_scene::wire::encode(f);
+        if(bytes.empty())return false;
+        if(!probe_scene_room(peer,bytes.size()))break;
+        if(!send_bytes(peer,bytes))return false;
         p.scene_offset=std::uint16_t(last);
-        if(last==img.rows.size()){p.scene_sent=img.sequence;p.scene_page.reset();break;}
+        if(last==img.rows.size()){p.scene_sent=img.sequence;p.scene_last=p.scene_page;p.scene_page.reset();break;}
     }
     return true;
 }

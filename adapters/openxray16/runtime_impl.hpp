@@ -323,10 +323,24 @@ void frame(CActor* actor,const char* level) {
         try { peer_label::capture(*actor); }catch(...){ peer_label::clear(); }
         try { campaign_native::update(*actor); }
         catch(...) {
-            // Failure in the optional observer must not stop co-op or reseed incarnation IDs mid-session.
-            campaign_native::state().enabled=false;host_field::clear();
-            campaign_native::display().store({});
-            diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
+            // A Shared Campaign must never permanently stop its authoritative
+            // census because the original scene was between native lifetimes.
+            // Retain already-issued incarnation IDs, withdraw completeness
+            // and presentation, and retry read-only on a bounded cadence.
+            auto& census=campaign_native::state();census.local_scan_complete=false;
+            host_field::clear();campaign_native::display().store({});
+            if(native::is_host()&&native::shared_campaign()){
+                const auto failed=campaign_native::Clock::now();census.next=failed+std::chrono::milliseconds(250);
+                census.corpse_settled.clear();
+                try{native::publish_agent_scan(false,{});native::publish_npc_models({});
+                    native::publish_visual_overlay({});native::publish_corpse_scene({});}catch(...){}
+                if(failed-census.last_error>=std::chrono::seconds(2)){
+                    census.last_error=failed;diagnostic("OXRMP: canonical campaign census deferred; exact previous incarnations retained");
+                }
+            }else{
+                census.enabled=false;
+                diagnostic("OXRMP: campaign observer disabled for this session; player transport retained");
+            }
         }
         native_npc_perception_capture::update(*actor); // actual host AI observation after the campaign census
         // A broken optional campaign observer must not prevent speech rendering.

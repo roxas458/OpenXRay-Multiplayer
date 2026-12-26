@@ -78,6 +78,19 @@ inline bool valid(const TaskIcon& icon){
     for(float v:icon.rect)if(!std::isfinite(v)||v<0.f||v>32768.f)return false;
     return icon.rect[2]>0.f&&icon.rect[3]>0.f;
 }
+// Source of an original already-created root map location. This is native
+// task metadata, not a guest-selected marker, target or independent map.
+struct TaskMapSource{
+    std::string type,story_name,hint;
+    bool default_enabled{};
+    bool operator==(const TaskMapSource& b)const{return std::tie(type,story_name,hint,default_enabled)==std::tie(b.type,b.story_name,b.hint,b.default_enabled);}
+};
+struct TaskMap{
+    TaskMapSource source;
+    std::uint32_t story{};std::uint16_t object{};
+    const void* entity{};const void* marker{};const void* manager{};const void* rows{};
+    bool operator==(const TaskMap& b)const{return std::tie(source,story,object,entity,marker,manager,rows)==std::tie(b.source,b.story,b.object,b.entity,b.marker,b.manager,b.rows);}
+};
 struct Definition{
     Kind kind{};std::string dialogue,phrase,give_info,task,complete_info,label;
     std::vector<std::string> have,lacks;
@@ -93,8 +106,21 @@ struct Definition{
     std::string fail_info{}; // actual optional single stock failure predicate
     CompletionWitness completion{};
     std::optional<TaskIcon> icon{};
+    std::optional<TaskMap> map{};
 };
 inline bool id(std::string_view s){if(s.empty()||s.size()>128)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'||c==':'))return false;return true;}
+inline bool valid(const TaskMapSource& source){
+    if(!id(source.type)||!id(source.story_name)||source.hint.size()>journal_description_max)return false;
+    for(const unsigned char c:source.hint)if(c<32u||c==127u)return false;
+    return true;
+}
+inline bool valid(const TaskMap& map){
+    return valid(map.source)&&map.story!=UINT32_MAX&&map.object&&map.object!=UINT16_MAX&&map.entity&&map.marker&&map.manager&&map.rows&&
+        map.entity!=map.marker&&map.entity!=map.manager&&map.marker!=map.manager&&map.rows!=map.marker&&map.rows!=map.entity;
+}
+inline bool map_source_matches(const std::optional<TaskMapSource>& source,const std::optional<TaskMap>& map){
+    return bool(source)==bool(map)&&(!source||(valid(*map)&&map->source==*source));
+}
 inline bool completion_has(const std::string& primary,const CompletionWitness& c,const std::string& flag){
     return primary==flag||std::find(c.additional.begin(),c.additional.end(),flag)!=c.additional.end();
 }
@@ -121,6 +147,9 @@ inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||!id(d.task)||!id(d.complete_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     if(!completion_valid(d.complete_info,d.completion)||(!d.fail_info.empty()&&(!id(d.fail_info)||completion_has(d.complete_info,d.completion,d.fail_info))))return false;
     if(d.icon&&!valid(*d.icon))return false;
+    // New map construction goes through stock Lua enum/UI callbacks; this
+    // exact already-created owner proof only permits finishing/failing it.
+    if(d.map&&(d.kind==Kind::grant||!valid(*d.map)))return false;
     if(d.kind==Kind::fail&&(d.reward||d.item_payment))return false; // no reward/fee on a rejected failure recipe
     for(const auto& field:d.source_identity)if(field.size()>journal_description_max)return false;
     std::set<std::string> seen;
@@ -153,7 +182,7 @@ inline bool valid(const Definition& d){
     if(d.kind==Kind::finish)return completion_last_missing(d.complete_info,d.completion,d.give_info);
     return d.kind==Kind::fail&&!d.fail_info.empty()&&d.fail_info==d.give_info;
 }
-inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon);}
+inline bool same_definition(const Definition& a,const Definition& b){return std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.

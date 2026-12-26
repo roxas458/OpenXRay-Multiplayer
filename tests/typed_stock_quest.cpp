@@ -1,4 +1,5 @@
 #include "typed_stock_quest.hpp"
+#include "stock_task_marker.hpp"
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
 #include <array>
@@ -150,6 +151,29 @@ int main(){
 
     tq::Snapshot turn{scope,finish,granted(),bags};offer=gate.publish(turn,now);CHECK(offer);receipt=gate.take(offer->token,turn,now);CHECK(receipt);auto changed=bags;++changed.guest.money;
     CHECK(!gate.finish(*receipt,scope,done,changed)&&gate.poisoned()&&!gate.publish(turn,now));
+    // A real owner-frame proof must identify the already-created stock
+    // task's one marker, not a local replacement chosen by the guest.
+    int map_entity=0,map_marker=0,map_manager=0,map_rows=0,other_marker=0,pending_marker=0;
+    tq::TaskMap map{{"original_task_spot","original_story_target","fixture_hint",true},81,12,&map_entity,&map_marker,&map_manager,&map_rows};
+    auto mapped_turn=turn;mapped_turn.definition.map=map;CHECK(tq::valid(mapped_turn));
+    auto not_a_grant=s;not_a_grant.definition.map=map;CHECK(!tq::valid(not_a_grant));
+    namespace marker=tq::marker;
+    marker::Roster before_map{&map_manager,&map_rows,{{&map_marker,12,map.source.type,mapped_turn.definition.task,true,true,false},
+                                                   {&other_marker,12,map.source.type,"another_task",true,true,false}}, {&pending_marker}};
+    CHECK(marker::selected_marker(map,mapped_turn.definition.task,before_map)); // same type/id elsewhere is legal; owner pointer matters
+    auto after_map=before_map;after_map.rows.erase(after_map.rows.begin());after_map.deferred.push_back(&map_marker);
+    CHECK(marker::exact_marker_removed(map,mapped_turn.definition.task,before_map,after_map));
+    auto wrong_after=after_map;wrong_after.deferred.pop_back();CHECK(!marker::exact_marker_removed(map,mapped_turn.definition.task,before_map,wrong_after));
+    wrong_after=after_map;wrong_after.rows.clear();CHECK(!marker::exact_marker_removed(map,mapped_turn.definition.task,before_map,wrong_after));
+    wrong_after=after_map;wrong_after.deferred.back()=&other_marker;CHECK(!marker::exact_marker_removed(map,mapped_turn.definition.task,before_map,wrong_after));
+    auto ambiguous_map=before_map;ambiguous_map.rows[1].owner=mapped_turn.definition.task;CHECK(!marker::selected_marker(map,mapped_turn.definition.task,ambiguous_map));
+    ambiguous_map=before_map;ambiguous_map.rows[0].serializable=false;CHECK(!marker::selected_marker(map,mapped_turn.definition.task,ambiguous_map));
+    ambiguous_map=before_map;ambiguous_map.rows[0].user_defined=true;CHECK(!marker::selected_marker(map,mapped_turn.definition.task,ambiguous_map));
+    tq::Gate map_gate;auto map_offer=map_gate.publish(mapped_turn,now);CHECK(map_offer);
+    auto switched_map=mapped_turn;switched_map.definition.map->marker=&other_marker;CHECK(!map_gate.take(map_offer->token,switched_map,now));
+    map_offer=map_gate.publish(mapped_turn,now);CHECK(map_offer);
+    auto map_receipt=map_gate.take(map_offer->token,mapped_turn,now);CHECK(map_receipt&&map_gate.finish(*map_receipt,scope,done,bags));
+    CHECK(!map_gate.take(map_offer->token,mapped_turn,now));
     tq::Gate parallel;auto multis=s;multis.definition=g2;multis.journal=concurrent_before;
     offer=parallel.publish(multis,now);CHECK(offer);receipt=parallel.take(offer->token,multis,now);
     CHECK(receipt&&parallel.finish(*receipt,scope,concurrent_grant,bags)&&!parallel.take(offer->token,multis,now));

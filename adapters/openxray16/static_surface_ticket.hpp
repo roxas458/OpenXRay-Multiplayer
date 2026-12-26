@@ -30,7 +30,7 @@ class Ticket final {
     bool control_capability_=false, control_sent_=false, action_capability_=false,native_actor_capability_=false;
     std::optional<personal::Binding> action_binding_;
     std::uint64_t action_grant_{};
-    bool actions_revoked_=false,paired_once_=false,game_sent_=false,identity_sent_=false,roster_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false,perception_sent_=false;
+    bool actions_revoked_=false,paired_once_=false,game_sent_=false,visual_scene_sent_=false,atmosphere_sent_=false,solved_body_sent_=false,combat_sent_=false,perception_sent_=false;
     std::chrono::steady_clock::time_point next_binding_check_{},pairing_deadline_{},next_pairing_retry_{};
     bool grant_current(std::uint64_t expected)const{
         if(!control_sent_||!control_requested()||!expected||!socket_||!link_.alive()||
@@ -156,8 +156,9 @@ public:
             if(!game_sent_)game_sent_=socket_->request_native_guest_game(offer_,local,grant);
             // Optional OV3 metadata; absence on older host never blocks the
             // actual OV2/Game resource. Only exact same native owner requests.
-            if(!identity_sent_)identity_sent_=socket_->request_native_npc_identity(offer_,local,grant);
-            if(!roster_sent_)roster_sent_=socket_->request_native_agent_roster(offer_,local,grant);
+            // Each optional subscription owns its bounded, exact-owner retry.
+            socket_->request_native_npc_identity(offer_,local,grant);
+            socket_->request_native_agent_roster(offer_,local,grant);
             if(!visual_scene_sent_)visual_scene_sent_=socket_->request_native_visual_scene(offer_,local,grant);
             if(!atmosphere_sent_)atmosphere_sent_=socket_->request_native_atmosphere(offer_,local,grant);
             if(!combat_sent_)combat_sent_=socket_->request_native_combat(offer_,local,grant);

@@ -30,6 +30,10 @@ assert 'probe_control_room' in d and 'probe_pose_room' in d and 'probe_control_r
 action_codec=(r/'core/include/oxrmp/native_guest_action.hpp').read_text()
 assert 'request_ttl_ms(a.pending->verb)' in q and 'combat_verb(v)?250u:1800u' in action_codec and 'native_guest_view_ttl' in q
 # A bounded room miss is a defer, not an emitted/consumed row or a disconnect.
-for name in ('observer_journal_impl.inc','npc_scene_impl.inc','corpse_scene_impl.inc','native_npc_identity_impl.inc'):
+for name in ('observer_journal_impl.inc','corpse_scene_impl.inc'):
     assert 'probe_scene_room(peer)' in (r/'net/src'/name).read_text(), name
+for name in ('npc_scene_impl.inc','native_npc_identity_impl.inc'):
+    text=(r/'net/src'/name).read_text()
+    budget=text.index('if(!probe_scene_room(peer,bytes.size()))break;')
+    assert budget<text.index('if(!send_bytes(peer,bytes))',budget),name
 print('PROBE_RELIABLE_PRIORITY_SOURCE_OK actual ENet queues, bounded scene/pose/control, priority receipts, fair per-native-peer scene rotation')

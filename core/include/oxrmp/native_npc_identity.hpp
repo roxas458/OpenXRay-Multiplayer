@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/native_guest_game.hpp"
 #include <bitset>
+#include <chrono>
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -14,6 +15,20 @@ struct Row {
     bool operator==(const Row& x)const{return std::tie(id,model,section,kind,story,name)==std::tie(x.id,x.model,x.section,x.kind,x.story,x.name);}
 };
 using Rows=std::vector<Row>;
+// Compare a frozen near-set against actual full host metadata, not against
+// another camera-relative selection. Losing relevance cannot cancel a page;
+// losing exact native identity (including its changed name/model) can.
+inline bool still_exact(const Rows& pending,const Rows& actual){
+    for(const auto& row:pending){
+        const auto it=std::lower_bound(actual.begin(),actual.end(),row.id,[](const auto& a,std::uint64_t id){return a.id<id;});
+        if(it==actual.end()||!(*it==row))return false;
+    }
+    return true;
+}
+inline bool can_pulse(std::uint32_t sequence,std::uint32_t last_complete)noexcept{
+    return sequence&&sequence==last_complete;
+}
+
 inline bool valid(const Row& r){
     return r.id&&r.model&&r.section&&(r.kind==AgentKind::stalker||r.kind==AgentKind::mutant)&&
         (r.name.empty()||(valid_dialogue_label(r.name,name_limit)&&r.name.find("%c[")==std::string::npos));
@@ -70,36 +85,41 @@ inline const Row* match(const View& view,std::uint64_t incarnation,std::uint64_t
     return i!=view->rows.end()&&i->id==incarnation&&i->model==model?&*i:nullptr;
 }
 class Mirror final{
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point started_{},received_{};
     std::optional<Scope> scope_;Rows work_;std::bitset<max_campaign_agents> used_;std::array<std::uint64_t,max_campaign_agents> highest_{},pending_highest_{};std::uint16_t size_{};std::uint32_t sequence_{};bool retired_=false;View view_;
 public:
-    bool apply(const native_guest_actor::View& own,const Page& p){
+    bool apply(const native_guest_actor::View& own,const Page& p,Clock::time_point now=Clock::now()){
         if(retired_||!shape(p)||p.op==Op::subscribe||!matches(own,p.scope)||
-           (scope_&&(!same_owner(*scope_,p.scope)||p.scope.actor_sequence<scope_->actor_sequence)))return false;
+           (scope_&&(!same_owner(*scope_,p.scope)||p.scope.actor_sequence<scope_->actor_sequence||now<started_||now<received_)))return false;
         if(p.op==Op::pulse){
             // Same complete image, new verified native actor observation. An
             // old/repeated pulse or a pulse during an incomplete image cannot
             // extend label lifetime or cause a full-page HUD flicker.
             if(!view_||!scope_||p.sequence!=sequence_||p.scope.actor_sequence<=scope_->actor_sequence)return false;
-            scope_=p.scope;return true;
+            scope_=p.scope;received_=now;return true;
         }
         if(p.op==Op::withdraw){if(p.sequence<=sequence_)return false;sequence_=p.sequence;scope_=p.scope;view_.reset();work_.clear();retired_=true;return true;}
         // Validate full page before changing staged/live state. Only complete
         // image is ever exposed; a new generation fences the previous labels.
         const bool begin=p.offset==0;
-        if(begin?p.sequence<=sequence_:(p.sequence!=sequence_||p.size!=size_||work_.size()!=p.offset||!scope_))return false;
+        if(begin?p.sequence<=sequence_:(p.sequence!=sequence_||p.size!=size_||work_.size()!=p.offset||!scope_||p.scope.actor_sequence!=scope_->actor_sequence))return false;
         auto used=begin?std::bitset<max_campaign_agents>{}:used_;auto previous=begin||work_.empty()?std::uint64_t{}:work_.back().id;
         auto highest=begin?highest_:pending_highest_;
         for(const auto& row:p.rows){if(!valid(row)||row.id<=previous)return false;const auto slot=campaign_agent_slot(row.id);
             if(used.test(slot)||row.id<highest[slot])return false;
             previous=row.id;used.set(slot);highest[slot]=row.id;
         }
-        if(begin){scope_=p.scope;sequence_=p.sequence;size_=p.size;work_.clear();view_.reset();}
+        if(begin){scope_=p.scope;sequence_=p.sequence;size_=p.size;work_.clear();view_.reset();started_=now;}
         scope_=p.scope;used_=used;pending_highest_=highest;work_.insert(work_.end(),p.rows.begin(),p.rows.end());
-        if(work_.size()==size_){view_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(work_)});highest_=pending_highest_;}
+        if(work_.size()==size_){view_=std::make_shared<const Image>(Image{*scope_,sequence_,std::move(work_)});highest_=pending_highest_;received_=started_;}
         return true;
     }
     std::uint32_t sequence()const noexcept{return sequence_;}
     bool retired()const noexcept{return retired_;}
     const View& view()const noexcept{return view_;}
+    View fresh(Clock::time_point now)const{
+        return view_&&now>=received_&&now-received_<std::chrono::milliseconds(1800)?view_:View{};
+    }
 };
 }

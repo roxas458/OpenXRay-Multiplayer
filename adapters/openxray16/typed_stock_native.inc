@@ -13,12 +13,21 @@
 extern float cammera_into_collision_shift;
 #include "oxrmp/endpoint.hpp"
 #include "typed_stock_metadata.hpp"
+#include "stock_task_marker.hpp"
+#include "map_manager.h"
+#include "map_location.h"
+#include "alife_story_registry.h"
 #include "alife_registry_wrappers.h"
 #include "stock_script_shape_lua.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "xrScriptEngine/script_callback_ex.h"
 #include <atomic>
+// The pinned ALife script exporter fills this native vector from the
+// original pGameIni story_ids section before exporting the Luabind enum.
+// Read the actual native catalogue; no executing the possibly rebound Lua
+// story_ids object to identify an already materialized task's map target.
+extern xr_vector<std::pair<shared_str,int>> story_ids;
 bool CGameObject::OXRMP_NoBoundCallback(GameObject::ECallbackType type)const noexcept{
     // Stock callback(type) uses operator[] and would create a slot merely to
     // inspect it. Refuse missing registry, otherwise read an existing record.
@@ -266,6 +275,85 @@ std::optional<std::vector<shared_str>> available_topics(CActor& story,CInventory
         return metadata::loaded_unlocks(source,*names)?names:std::nullopt;
     });
 }
+namespace task_marker=oxrmp::typed_stock_quest::marker;
+struct StoryMapTarget{std::uint32_t story{};std::uint16_t object{};const CSE_ALifeDynamicObject* entity{};};
+std::optional<StoryMapTarget> map_story_target(const TaskMapSource& source){
+    if(!valid(source)||!g_pGameLevel||!Level().Server||!g_ai_space||!ai().get_alife()||story_ids.empty()||story_ids.size()>8193)return {};
+    std::optional<ALife::_STORY_ID> key;
+    for(const auto& row:story_ids)if(row.first.c_str()&&source.story_name==row.first.c_str()){
+        if(key||row.second<0)return {};
+        key=static_cast<ALife::_STORY_ID>(row.second);
+    }
+    if(!key||*key==INVALID_STORY_ID||std::count_if(story_ids.begin(),story_ids.end(),[&](const auto& row){return row.second>=0&&static_cast<ALife::_STORY_ID>(row.second)==*key;})!=1)return {};
+    auto& sim=ai().alife();
+    const auto* entity=sim.story_objects().object(*key,true);
+    if(!entity||entity->m_story_id!=*key||!entity->ID||entity->ID==UINT16_MAX||sim.objects().object(entity->ID,true)!=entity)return {};
+    const auto* server=Level().Server->ID_to_entity(entity->ID);
+    // Offline stock targets belong to the same canonical ALife registry;
+    // an online/wrong native CSE must never alias a private or stale target.
+    if((entity->m_bOnline&&!server)||(server&&server!=static_cast<const CSE_Abstract*>(entity)))return {};
+    return StoryMapTarget{*key,entity->ID,entity};
+}
+std::optional<task_marker::Roster> map_roster(){
+    if(GEnv.isDedicatedServer||!g_pGameLevel||!g_pGameLevel->bReady||!g_ai_space||!ai().get_alife()||!Level().Server||!IsGameTypeSingle())return {};
+    const auto& manager=Level().MapManager();const auto* rows=manager.OXRMP_MapLocationRows();const auto& pending=manager.OXRMP_MapDeferredDestroy();
+    // Do not call Locations(): that lazily binds a native registry. We
+    // only support the actual already-initialized stock marker roster.
+    if(!rows||rows->size()>8192||pending.size()>8192)return {};
+    task_marker::Roster out{&manager,rows,{},{}};out.rows.reserve(rows->size());out.deferred.reserve(pending.size());
+    for(const auto& row:*rows){
+        auto* location=row.location;
+        if(!location||!row.spot_type.c_str()||location->ObjectID()!=row.object_id)return {};
+        out.rows.push_back({location,row.object_id,row.spot_type.c_str(),location->m_owner_task_id.c_str()?location->m_owner_task_id.c_str():"",
+                            row.actual,location->Serializable(),location->IsUserDefined()});
+    }
+    for(const auto* location:pending)out.deferred.push_back(location); // compare queued identities only
+    return task_marker::valid(out)?std::optional<task_marker::Roster>(std::move(out)):std::nullopt;
+}
+const vGameTasks* exact_map_task_rows(){
+    if(GEnv.isDedicatedServer||!g_pGameLevel||!g_pGameLevel->bReady||!g_ai_space||!ai().get_alife())return nullptr;
+    const auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
+    const auto* rows=stock_quest::owner_rows(registry);
+    return rows&&rows==Level().GameTaskManager().OXRMP_TaskRows()&&rows->size()<=journal_rows_max?rows:nullptr;
+}
+std::optional<unsigned> marker_task_refs(const void* marker){
+    const auto* rows=exact_map_task_rows();if(!marker||!rows)return {};
+    unsigned refs=0;std::size_t total=0;
+    for(const auto& row:*rows){
+        auto* task=row.game_task;
+        if(!task||row.task_id!=task->m_ID)return {};
+        const auto count=task->GetObjectivesCount(false);if(!count||count>journal_rows_max-total)return {};
+        total+=count;
+        for(unsigned n=0;n<count;++n)if(static_cast<const void*>(task->Objective(static_cast<TASK_OBJECTIVE_ID>(n)).m_linked_map_location)==marker)++refs;
+    }
+    return refs;
+}
+struct ActiveTaskMarker{TaskMap proof;task_marker::Roster roster;};
+std::optional<ActiveTaskMarker> active_task_marker(CGameTask* root,const metadata::TaskXml& source){
+    const auto* tasks=exact_map_task_rows();
+    if(!root||!source.map||!tasks||std::count_if(tasks->begin(),tasks->end(),[&](const auto& row){return row.game_task==root&&row.task_id==source.task.c_str();})!=1)return {};
+    if(root->GetTaskState()!=eTaskStateInProgress||root->GetObjectivesCount(false)!=1||root->ActiveObjectiveIdx()!=ROOT_TASK_OBJECTIVE)return {};
+    const auto target=map_story_target(*source.map);auto roster=map_roster();
+    auto* marker=root->m_linked_map_location;
+    if(!target||!roster||!marker||root->LinkedMapLocation()!=marker)return {};
+    TaskMap proof{*source.map,target->story,target->object,target->entity,marker,roster->manager,roster->registry};
+    const auto refs=marker_task_refs(marker);
+    // Only the exact stock root's ordinary serializable location in its
+    // actual roster may be removed by stock SetTaskState. Reject any other
+    // task/object backlink, unrelated owner or deferred/duplicate marker.
+    if(!refs||*refs!=1||!task_marker::selected_marker(proof,source.task,*roster)||
+       !(typeid(*marker)==typeid(CMapLocation))||marker->OXRMP_MapOwnerEntity()!=target->entity||
+       !metadata::loaded_task(*root,source,proof))return {};
+    return ActiveTaskMarker{std::move(proof),std::move(*roster)};
+}
+bool exact_task_marker_removed(const TaskMap& map,const std::string& task,const task_marker::Roster& before){
+    const auto target=map_story_target(map.source);const auto after=map_roster();const auto refs=marker_task_refs(map.marker);
+    // Do not dereference the removed location: stock owns its deferred
+    // destruction. Prove exactly its removal/queue insertion, unchanged
+    // sibling roster and no remaining task backlink before publishing or pay.
+    return target&&target->story==map.story&&target->object==map.object&&target->entity==map.entity&&after&&refs&&!*refs&&
+        task_marker::exact_marker_removed(map,task,before,*after);
+}
 std::optional<Definition> derive_info(const std::string& dialogue,const std::string& phrase,const std::string& info_id,const std::string& label,
     const std::string& raw,const std::string& caption,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     CActor& story,const stock_quest::View& view,CGameTask*& root){
@@ -307,17 +395,25 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,task);
     if(!tx||!unique<CInfoPortion>(tx->complete_info.c_str())||(!tx->fail_info.empty()&&!unique<CInfoPortion>(tx->fail_info.c_str())))return {};
     for(const auto& flag:tx->complete_additional)if(!unique<CInfoPortion>(flag.c_str()))return {};
+    std::optional<TaskMap> marker;
+    if(tx->map){
+        // New stock map construction performs Lua enum resolution and a UI
+        // callback; do not activate that path from an existing-marker proof.
+        if(grant||!root)return {};
+        const auto actual=active_task_marker(root,*tx);if(!actual)return {};
+        marker=actual->proof;
+    }
     if(grant){
         if(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())return {};
         selected_flags=metadata::dormant_flags(metadata::TaskFlags{tx->complete_info,tx->fail_info,{tx->complete_additional,{}}},known);
-    }else if(!metadata::loaded_task(*root,*tx))return {};
+    }else if(!marker&&!metadata::loaded_task(*root,*tx))return {};
     if(!selected_flags||selected_flags->complete_info!=tx->complete_info||selected_flags->fail_info!=tx->fail_info||
        selected_flags->completion.additional!=tx->complete_additional)return {};
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
-    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;
+    d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.icon=tx->icon;d.map=std::move(marker);
     return compatible(d,view)?std::optional<Definition>(std::move(d)):std::nullopt;
 }
 std::optional<Definition> derive(const shared_str& dialog,CActor& story,const stock_quest::View& view,CGameTask*& root,const std::optional<Supplies>& member,Status& denial){
@@ -665,9 +761,18 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // immediately before any original mutation. An already delivered item
     // cannot be silently denied on a now unavailable presentation witness.
     const auto before_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
-    if(!before_xml||!(before_xml->icon==d.icon)){
+    if(!before_xml||!(before_xml->icon==d.icon)||!map_source_matches(before_xml->map,d.map)){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
+    }
+    std::optional<task_marker::Roster> before_markers;
+    if(d.map){
+        const auto exact=active_task_marker(v->root,*before_xml);
+        if(!exact||!(exact->proof==*d.map)){
+            if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+            gate().deny_unstarted(receipt);return Status::stale;
+        }
+        before_markers=exact->roster;
     }
     // Same native game-owner frame: no common save/travel or participant
     // destruction while a stock task and its private reward are being sealed.
@@ -688,8 +793,12 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto current_xml=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
         const auto terminal=d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted;
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
-           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml)||
+           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
+        if(d.map){
+            const auto exact=active_task_marker(v->root,*current_xml);
+            if(!before_markers||!exact||!(exact->proof==*d.map)||!(exact->roster==*before_markers)){quarantine(receipt);return Status::requires_recovery;}
+        }
         Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
     }
     auto after=canonical();const auto host=read_actor(ticket,witness);const auto* scope=host?&host->scope:nullptr;
@@ -700,8 +809,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the exact actual native root from loaded stock metadata.
     const auto tx=metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);const auto* rows=Level().GameTaskManager().OXRMP_TaskRows();
     CGameTask* task=nullptr;if(rows)for(const auto& row:*rows)if(row.game_task&&row.game_task->m_ID==d.task.c_str()){if(task){quarantine(receipt);return Status::requires_recovery;}task=row.game_task;}
-    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||!metadata::loaded_task(*task,*tx)||
-       !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})){
+    if(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||!(tx->icon==d.icon)||!metadata::loaded_task(*task,*tx,d.map,true)||
+       !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
+       (d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))){
         quarantine(receipt);return Status::requires_recovery;}
     const auto contact_match=contact(*guest,after->context,*scope);
     if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
@@ -732,7 +842,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         quarantine(receipt);return Status::requires_recovery;
 #endif
     }
-    if(!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
+    if((d.map&&(!before_markers||!exact_task_marker_removed(*d.map,d.task,*before_markers)))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.

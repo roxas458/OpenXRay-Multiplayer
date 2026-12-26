@@ -195,3 +195,47 @@ local pose callbacks, wrong rig refusal and callback teardown on a two-bone
 in-memory rig. It is not a retail CoP asset, GPU scene or actual sleeping
 ragdoll test. Exact corpse behavior in Windows/GOG remains unverified, and
 this projection is not corpse simulation, collision, death rollback or loot.
+
+## Canonical native source completeness and lifetime
+
+Shared Campaign now collects its authoritative NPC roster regardless of the
+optional campaign/talk HUD switches. A complete observation is **bidirectional**:
+the ordinary stock Level active/sleeping object census must match the actual
+direct-single host xrServer entity map, canonical ALife object registry and
+exact local scene/CSE birth. The original factory class pairs include the
+stalker and all pinned CBaseMonster ordinary species (including the actual
+owned psy-dog illusion class); a server respawn template or ALife group
+container is not another scene agent. Group members may be removed from
+the graph's level registry while online, so the global object registry is
+used for reverse completeness rather than a graph-cell or group count.
+Unresolved local spawn/despawn, contradictory canonical CSE/scene life,
+source birth or duplicate story identity makes a scan incomplete, never a
+false empty roster or a partially published replacement.
+
+The stock local game objects supply actual positions, health, names and
+visibility; the server's canonical alive/dead state must also agree before
+the complete roster commits a life transition. Exact numeric local object
+and CSE addresses plus the native spawn frame are owner-only lifetime
+evidence, not a received identity or a retained pointer to dereference.
+A real replacement gets a new monotonic incarnation even when it happens
+to have the same section/name/story ID and reused object number. Ordinary
+net_Destroy independently retires the prior lifetime. No foreign ALife
+simulation, NPC spawn, position write, script or actor substitution is added.
+
+Living canonical membership is separate from mesh/animation presentation.
+Hidden poltergeists and actual psy-dog illusions before appearance do not
+publish a fake visible model, and bloodsucker uses the same additional
+actual visibility predicate as its original Render call (the applied stock
+state, not its desired transition). Revealing an unchanged living NPC does
+not issue a new ID or resurrect a dead row. The remote presentation of the
+original invisible special particles/effects is still a separate task.
+A transient failure withdraws completeness and retries on a bounded cadence
+without resetting the lifetime allocator.
+
+This scope covers the original pinned CAI_Stalker / CBaseMonster scene
+factory classes: non-agent creatures/traders, offline worlds and arbitrary
+new game classes are not synthesized; the current wire/slot capacity remains
+bounded. The source regression is
+`python tests/check_native_host_story_identity.py [pinned-openxray]`.
+It verifies stock factory, online/offline group, life/spawn/visibility and
+source composition, not a compiled or retail Windows campaign run.

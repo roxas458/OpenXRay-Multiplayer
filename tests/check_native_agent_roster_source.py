@@ -21,7 +21,9 @@ ordered(scheduler,"flush_native_guest_action(peer,m,now)","flush_native_guest_di
 ordered(core,"enum class Op","'O','V',12","f.level=r.get(8)","const auto id=r.get(8);const auto life=AgentLife(r.get(1))","row.first<old.first","row.second<old.second","slots_[k].first&&!seen.test(k)","slots_=next","frame_->source_age_ms")
 assert "native_agent_roster_request.reset();native_agent_roster_mirror={};" in scope
 assert "if(native_agent_roster::wire::prefix(d,n))return service_native_agent_roster" in path
-assert "if(!roster_sent_)roster_sent_=socket_->request_native_agent_roster(offer_,local,grant);" in ticket
+assert "socket_->request_native_agent_roster(offer_,local,grant);" in ticket
+request=read("net/src/native_guest_actor_endpoint.inc")
+ordered(request,"bool Endpoint::request_native_agent_roster","native_npc_identity::same_owner(*p_->native_agent_roster_request,scope)","native_agent_roster_mirror.seen()||p_->native_agent_roster_attempts>=4","std::chrono::milliseconds(700)","send_bytes","++p_->native_agent_roster_attempts")
 for phrase in ("complete exact live 16-slot membership","explicit incomplete actual native census","actual unrendered death","explicit terminal retired slot","late current complete canonical membership"):
     assert phrase in fixture,phrase
 print("NATIVE_AGENT_ROSTER_SOURCE_OK complete actual census including last retired slots, optional exact owner, atomic bulk reservation and source age, no native mutation")

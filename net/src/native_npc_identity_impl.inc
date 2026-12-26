@@ -1,7 +1,6 @@
 // Optional OV3 name catalogue for the exact current own native NPSB actor.
 // Host derives identity from same complete actual ON image; the client may
 // subscribe, but cannot supply a name, entity, source path or gameplay verb.
-static constexpr auto native_npc_identity_ttl=std::chrono::milliseconds(1800);
 std::optional<native_npc_identity::Rows> native_npc_identity_near(const native_guest_actor::Observation& own,Clock::time_point now)const{
     namespace names=native_npc_identity;
     if(!npc_image||npc_identity_rows.size()!=npc_image->rows.size()||now<npc_observed||now-npc_observed>=std::chrono::milliseconds(600)||ground_blocked||travel_frozen)return {};
@@ -31,11 +30,17 @@ bool flush_native_npc_identity(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!stage.scope||!names::same_owner(*stage.scope,current))return true;
     const auto fresh=native_npc_identity_near(*actor.identity,now);
     const names::Rows empty;const auto& candidate=fresh?*fresh:empty;
-    if(stage.pending&&(!fresh||*stage.pending!=candidate||now-stage.started>=std::chrono::milliseconds(650))){stage.pending.reset();stage.offset=0;}
+    // A moving recipient can change near-set ordering before any dense
+    // catalogue completes. Preserve an immutable cursor while its actual
+    // host identity rows still exist unchanged; mere relevance changes do
+    // not invalidate names. Actual rename/despawn/model withdrawal does.
+    if(stage.pending&&(!fresh||!names::still_exact(*stage.pending,npc_identity_rows)||now-stage.started>=std::chrono::milliseconds(1100))){stage.pending.reset();stage.offset=0;}
     if(!stage.pending){
         // Unchanged names use a tiny pulse bound to a strictly newer actual
         // native actor receipt; do not rebuild or flicker a full 64-row image.
-        if(stage.last&&*stage.last==candidate){
+        // An aborted newer prefix reset the guest view. A pulse for the
+        // older completed catalogue cannot repair that partial generation.
+        if(stage.last&&*stage.last==candidate&&names::can_pulse(stage.sequence,stage.last_complete)){
             if(!fresh||now-stage.sent<std::chrono::milliseconds(700)||current.actor_sequence<=stage.scope->actor_sequence)return true;
             const names::Page pulse{names::Op::pulse,current,stage.sequence,0,0,{}};
             if(!send_bytes(peer,names::wire::encode(pulse)))return false;
@@ -45,12 +50,15 @@ bool flush_native_npc_identity(ENetPeer* peer,Probe& p,Clock::time_point now){
         ++stage.sequence;stage.pending=candidate;stage.offset=0;stage.started=now;stage.scope=current;
     }
     // Independent paged names stay on the bulk lane, below host movement/clock/body.
-    for(unsigned n=0;n<2&&probe_scene_room(peer);++n){
+    for(unsigned n=0;n<2;++n){
         const auto& rows=*stage.pending;const auto end=std::min<std::size_t>(rows.size(),stage.offset+names::page_size);
         const names::Page packet{names::Op::snapshot,*stage.scope,stage.sequence,std::uint16_t(rows.size()),stage.offset,{rows.begin()+stage.offset,rows.begin()+end}};
-        if(!send_bytes(peer,names::wire::encode(packet)))return false;
+        const auto bytes=names::wire::encode(packet);
+        if(bytes.empty())return false;
+        if(!probe_scene_room(peer,bytes.size()))break;
+        if(!send_bytes(peer,bytes))return false;
         stage.offset=std::uint16_t(end);
-        if(end==rows.size()){stage.last=std::move(stage.pending);stage.pending.reset();stage.sent=now;break;}
+        if(end==rows.size()){stage.last=std::move(stage.pending);stage.pending.reset();stage.last_complete=stage.sequence;stage.sent=now;break;}
     }
     return true;
 }
@@ -78,7 +86,6 @@ bool service_native_npc_identity(const ENetEvent& e,const std::uint8_t* d,std::s
     if(!own_frame||!own_frame->row||now-native_guest_actor_received>=native_guest_view_ttl)return true;
     const native_guest_actor::View own{*own_frame->row,own_frame->grant,own_frame->sequence};
     if(f->sequence<native_npc_identity_mirror.sequence()||(f->sequence==native_npc_identity_mirror.sequence()&&!f->offset&&f->op!=names::Op::pulse)||native_npc_identity_mirror.retired())return true;
-    if(!native_npc_identity_mirror.apply(own,*f))return f->op==names::Op::pulse; // stale pulse is ignorable, never freshens the image
-    if(native_npc_identity_mirror.view())native_npc_identity_received=now;
+    if(!native_npc_identity_mirror.apply(own,*f,now))return f->op==names::Op::pulse; // stale pulse is ignorable, never freshens the image
     return true;
 }

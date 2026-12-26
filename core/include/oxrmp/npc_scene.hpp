@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
+#include <algorithm>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -88,6 +89,21 @@ struct Row {std::uint64_t id{},model{};std::array<std::int32_t,3> cm{};std::int1
     bool operator==(const Row& x)const noexcept{return id==x.id&&model==x.model&&cm==x.cm&&yaw==x.yaw;}
 };
 using Rows=std::vector<Row>;
+// Only structural identity/model changes invalidate a frozen page image.
+// Pose changes and newly visible additions may finish the existing cursor;
+// a real omission/replacement must never send an older removed body later.
+inline bool same_membership(const Rows& a,const Rows& b){
+    return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](const auto& x,const auto& y){return x.id==y.id&&x.model==y.model;});
+}
+inline bool removed_or_replaced(const Rows& before,const Rows& after){
+    auto i=after.begin();
+    for(const auto& row:before){
+        while(i!=after.end()&&i->id<row.id)++i;
+        if(i==after.end()||i->id!=row.id||i->model!=row.model)return true;
+    }
+    return false;
+}
+
 struct Image {std::uint32_t sequence{};Rows rows;};
 using View=std::shared_ptr<const Image>;
 inline bool valid(const Row& r){

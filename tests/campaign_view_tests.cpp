@@ -69,6 +69,30 @@ int main() {
         auto invalid=sample;invalid.health=0;
         if(bad.add(17,invalid,17)||bad.commit(true,live_slots,retire,update)||live_slots.issued!=cap+1u)return 28;
     }
+    // Native slot identity is not section/story/life alone. An exact
+    // complete new scene/CSE birth at the same local ID must issue a new
+    // incarnation even if all public fields are identical. Incomplete
+    // reverse proof may not consume the old row or the next token.
+    {
+        AgentSlots owner;AgentState sample=a;sample.id=sample.revision=0;
+        const NativeBirth one{100,200,300,17},two{100,200,300,18},three{100,202,300,18};
+        unsigned removals=0,updates=0;
+        auto retire=[&](const AgentState& r){if(r.life==AgentLife::retired)++removals;};
+        auto publish=[&](unsigned,const AgentState&){++updates;};
+        HostCensus<unsigned> first; if(!first.add(7,sample,1,one)||!first.commit(true,owner,retire,publish)||
+           owner.slots.at(7).id!=1||!owner.same_birth(7,one)||removals||updates!=1)return 32;
+        HostCensus<unsigned> same;sample.name="Actual changed host name";
+        if(!same.add(7,sample,1,one)||!same.commit(true,owner,retire,publish)||owner.slots.at(7).id!=1||removals)return 33;
+        HostCensus<unsigned> pending;
+        if(!pending.add(7,sample,1,two)||pending.commit(false,owner,retire,publish)||!owner.same_birth(7,one)||owner.issued!=1||removals)return 34;
+        if(!pending.commit(true,owner,retire,publish)||!owner.same_birth(7,two)||owner.slots.at(7).id!=2||removals!=1)return 35;
+        HostCensus<unsigned> cse_replaced;
+        if(!cse_replaced.add(7,sample,1,three)||!cse_replaced.commit(true,owner,retire,publish)||owner.slots.at(7).id!=3||removals!=2)return 36;
+        HostCensus<unsigned> dead_same;sample.life=AgentLife::dead;sample.health=0;
+        if(!dead_same.add(7,sample,1,three)||!dead_same.commit(true,owner,retire,publish)||owner.slots.at(7).id!=3||removals!=2)return 37;
+        HostCensus<unsigned> bad;
+        if(bad.add(8,sample,2,NativeBirth{})||bad.commit(true,owner,retire,publish)||owner.issued!=3)return 38;
+    }
     AgentState wrong=live; wrong.level=8; wrong.id=4; AgentState absent=live; absent.life=AgentLife::retired;
     QuestState q; q.id=3; q.task=qname; q.phase=QuestPhase::active; q.objectives={QuestPhase::completed,QuestPhase::active,QuestPhase::failed};
     auto rows=panel(false,{wrong,absent,live},{q},7,sections,tasks,{1,0,3},0);

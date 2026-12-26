@@ -45,11 +45,13 @@ inline void update(CActor& actor)noexcept{
             if(a.life!=AgentLife::alive||a.level!=scan.level)continue;
             auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
             if(!obj||!obj->getReady()||obj->getDestroy()||!obj->Visual()||!obj->cNameSect().c_str()||
-               section_id(obj->cNameSect().c_str())!=a.section||obj->story_id()!=a.story||!source->owns(*obj,a.kind==AgentKind::stalker))continue;
+               section_id(obj->cNameSect().c_str())!=a.section||obj->story_id()!=a.story)continue;
+            const auto birth=source->birth(*obj,a.kind==AgentKind::stalker);
+            if(!birth||!scan.agents.same_birth(id,birth))continue;
             auto* living=obj->cast_entity_alive();if(!living||!living->g_Alive())continue;
             known.emplace(living,np::HostRow{0,0,np::Target::other,false,{}});
             const auto visual=obj->cNameVisual();const auto model=model_id(npc_scene::model(visual.c_str()?visual.c_str():""));
-            if(model)subjects.push_back({obj,living,&a,model});
+            if(model&&campaign_native::visible_model(*obj))subjects.push_back({obj,living,&a,model});
         }
 
         np::HostRows rows;rows.reserve(subjects.size());

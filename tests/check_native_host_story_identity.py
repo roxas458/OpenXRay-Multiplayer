@@ -16,5 +16,56 @@ inline=(stock/'alife_story_registry_inline.h').read_text();assert 'CALifeStoryRe
 census=(r/'adapters/openxray16/campaign_view.hpp').read_text()
 assert 'sample.story!=UINT32_MAX&&!story_ids_.insert(sample.story).second' in census
 assert census.index('!story_ids_.insert(sample.story).second')<census.index('if(!full||!valid_)return false;')<census.index('owner=std::move(next);')
-scan=(r/'adapters/openxray16/campaign_native.hpp').read_text();assert 'source->owns(*obj,a.kind==AgentKind::stalker)||!census.add' in scan and 'complete=census.commit(complete,s.agents,submit,publish)' in scan
-print('canonical host CSE/ALife story registry identity and atomic contradictory census refusal')
+scan=(r/'adapters/openxray16/campaign_native.hpp').read_text()
+assert 'source->birth(*obj,a.kind==AgentKind::stalker)' in scan and '!admitted.emplace(local,*birth).second' in scan
+assert 'complete=complete&&source&&source->reverse_matches(admitted)' in scan and 'complete=census.commit(complete,s.agents,submit,publish)' in scan
+assert scan.index('source->reverse_matches(admitted)')<scan.index('complete=census.commit(')<scan.index('s.local_scan_complete=complete')
+assert 's.enabled=native::shared_campaign()||s.panel_enabled||native::talk_enabled()' in scan and 'if(!s.enabled&&!native::shared_campaign()) return;' in scan
+assert 'it->second.life=AgentLife::retired; it->second.health=0;state().local_scan_complete=false;' in scan
+# Bidirectional source: real admitted scene birth, actual original factory
+# server entity, global ALife object registry (not only graph-level objects).
+factory=(e/'src/xrServerEntities/object_factory_register.cpp').read_text()
+for client,cls in (
+        ('CAI_Flesh','CLSID_AI_FLESH'),('CChimera','CLSID_AI_CHIMERA'),('CAI_Dog','CLSID_AI_DOG_RED'),
+        ('CAI_Bloodsucker','CLSID_AI_BLOODSUCKER'),('CAI_Boar','CLSID_AI_BOAR'),('CAI_PseudoDog','CLSID_AI_DOG_BLACK'),
+        ('CPsyDog','CLSID_AI_DOG_PSY'),('CBurer','CLSID_AI_BURER'),('CPseudoGigant','CLSID_AI_GIANT'),
+        ('CController','CLSID_AI_CONTROLLER'),('CPoltergeist','CLSID_AI_POLTERGEIST'),('CZombie','CLSID_AI_ZOMBIE'),
+        ('CFracture','CLSID_AI_FRACTURE'),('CSnork','CLSID_AI_SNORK'),('CCat','CLSID_AI_CAT'),('CTushkano','CLSID_AI_TUSHKANO')):
+    assert 'ADD('+client+', CSE_ALifeMonsterBase, '+cls in factory and 'case '+cls+':' in source
+assert 'ADD(CAI_Stalker, CSE_ALifeHumanStalker, CLSID_AI_STALKER' in factory and 'case CLSID_AI_STALKER:' in source
+assert 'ADD(CPsyDogPhantom, CSE_ALifePsyDogPhantom, CLSID_AI_DOG_PSY_PHANTOM' in factory and 'case CLSID_AI_DOG_PSY_PHANTOM:' in source
+for bad in ('CLSID_AI_TRADER','CLSID_AI_CROW','CLSID_AI_RAT','CLSID_AI_FLESH_GROUP','CLSID_AI_PHANTOM'):
+    assert 'case '+bad+':' not in source
+assert 'typeid(row)==typeid(CSE_ALifeHumanStalker)' in source and 'typeid(row)==typeid(CSE_ALifePsyDogPhantom)' in source
+assert 'typeid(row)==typeid(CSE_ALifeMonsterBase)' in source and 'npc->m_tClassID!=obj.GetClassId()' in source
+assert 'obj.Local()' in source and 'obj.is_spawned()' in source and 'obj.spawn_time()' in source
+assert 'bool(living->g_Alive())!=npc->g_Alive()' in source and 'npc->get_killer_id()!=UINT16_MAX' in source
+assert 'Level().IsServer()||!psNET_direct_connect||!IsGameTypeSingle()' in source
+assert 'for(const auto& [id,entity]:host.entities)' in source and 'actual.emplace(id,*witness)' in source
+assert 'for(const auto& [id,row]:sim.objects().objects())' in source and 'dynamic_cast<const CSE_ALifeDynamicObject*>(it->second)!=row' in source
+assert 'return actual==admitted' in source
+group=(stock/'alife_online_offline_group.cpp').read_text()
+assert 'alife().graph().level().remove(object)' in group and 'alife().add_online((*I).second, false)' in group
+assert 'object->m_bOnline = true;' in (stock/'alife_switch_manager.cpp').read_text()
+assert 'm_spawn_time = Device.dwFrame;' in (stock/'GameObject.cpp').read_text()
+assert 'VERIFY(m_spawned);' in (stock/'GameObject.h').read_text()
+assert 'm_game_death_time =' in (e/'src/xrServerEntities/xrServer_Objects_ALife_Monsters.cpp').read_text()
+assert 'struct NativeBirth' in census and 'owner.same_birth(id,r.birth)' in census and 'next.assign(id,r.sample,stage,r.birth)' in census
+assert 'births.erase(local)' in census
+# True stock visibility is a separate render projection, not life or receipt.
+blood=(stock/'ai/monsters/bloodsucker/bloodsucker.cpp').read_text()
+assert 'void CAI_Bloodsucker::renderable_Render' in blood and 'if (m_visibility_state != no_visibility)' in blood
+assert 'setVisible(FALSE);' in (stock/'ai/monsters/pseudodog/psy_dog.cpp').read_text()
+assert 'setVisible(false);' in (stock/'ai/monsters/poltergeist/poltergeist.cpp').read_text()
+patcher=(r/'tools/patch_openxray.py').read_text()
+assert 'friend struct oxrmp::campaign_native::HostAgentSource;' in patcher
+assert 'OXRMP_StockModelVisible() const noexcept { return m_visibility_state != no_visibility; }' in patcher
+assert 'if (OXRMP_StockModelVisible())' in patcher
+assert '!obj.getVisible()||!obj.Visual()' in scan and 'blood->OXRMP_StockModelVisible()' in scan
+assert 'if(shared)roster.emplace_back(a.id,a.life)' in scan and '&&visible_model(*obj)' in scan
+perception=(r/'adapters/openxray16/native_npc_perception_capture.hpp').read_text()
+assert 'scan.agents.same_birth(id,birth)' in perception and 'model&&campaign_native::visible_model(*obj)' in perception
+runtime=(r/'adapters/openxray16/runtime_impl.hpp').read_text()
+assert 'census.local_scan_complete=false' in runtime and 'census.next=failed+std::chrono::milliseconds(250)' in runtime
+assert 'native::publish_agent_scan(false,{});native::publish_npc_models({});' in runtime
+print('canonical bidirectional stock scene/server/ALife census, actual birth/life and visibility, no partial false completion')

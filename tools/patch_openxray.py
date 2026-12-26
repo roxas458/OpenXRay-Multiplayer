@@ -468,6 +468,24 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
         b'        def("oxrmp_emission_health_pulse", +[](double shelter,double serial,double loss) -> int { return oxrmp::runtime::scripted_emission_health_pulse(shelter,serial,loss); }),'+nl+registration,1)
     coop_files[level_script]=lua_source
+    # Native owner-only reverse census of the real stock server's entity map.
+    # No public enumeration/RPC API; preserve all fixture lifecycle overlays.
+    census_server=ENGINE/"src/xrGame/xrServer.h"
+    blood_header=ENGINE/"src/xrGame/ai/monsters/bloodsucker/bloodsucker.h"
+    blood_source=ENGINE/"src/xrGame/ai/monsters/bloodsucker/bloodsucker.cpp"
+    for file,old,new in (
+        (census_server,b"class xrServer : public IPureServer\n{",
+         b"namespace oxrmp::campaign_native { struct HostAgentSource; }\nclass xrServer : public IPureServer\n{\n    friend struct oxrmp::campaign_native::HostAgentSource;"),
+        (blood_header,b"    void renderable_Render(u32 context_id, IRenderable* root) override;",
+         b"    void renderable_Render(u32 context_id, IRenderable* root) override;\n    bool OXRMP_StockModelVisible() const noexcept { return m_visibility_state != no_visibility; }"),
+        (blood_source,b"    if (m_visibility_state != no_visibility)\n    {\n        inherited::renderable_Render(context_id, root);",
+         b"    if (OXRMP_StockModelVisible())\n    {\n        inherited::renderable_Render(context_id, root);")):
+        owners=[m for m in (checkpoint_files,marker_files,talk_files,coop_files) if file in m]
+        if len(owners)>1:raise SystemExit("Ambiguous native census source owner: "+str(file))
+        data0=owners[0][file] if owners else file.read_bytes()
+        line=b"\r\n" if b"\r\n" in data0 else b"\n";before=old.replace(b"\n",line);after=new.replace(b"\n",line)
+        if data0.count(before)!=1:raise SystemExit("Unexpected native census source context: "+str(file))
+        (owners[0] if owners else coop_files)[file]=data0.replace(before,after,1)
     cm=cmake.read_bytes()
     append=b"""
 # OXRMP experimental integration (local overlay)
@@ -525,7 +543,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp','managed_avatar.hpp','stock_weapon_animation.hpp','stock_weapon_animation_native.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')
-    required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_member_predicates.hpp','stock_dialogue_graph.hpp')
+    required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_member_predicates.hpp','stock_dialogue_graph.hpp','stock_task_marker.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp')
     required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','managed_world_drop.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')

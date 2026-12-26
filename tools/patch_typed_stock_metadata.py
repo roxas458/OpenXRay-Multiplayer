@@ -24,6 +24,11 @@ def edits(engine,prior):
     }
 
     SGameTaskObjective();''')
+    change('map_manager.h','    void ResetStorage() { m_locations = nullptr; }','''    const vLocations* OXRMP_MapLocationRows() const noexcept { return m_locations; }
+    const auto& OXRMP_MapDeferredDestroy() const noexcept { return m_deffered_destroy_queue; }
+    void ResetStorage() { m_locations = nullptr; }''')
+    change('map_location.h','    u16 ObjectID() { return m_objectID; }','''    const CSE_ALifeDynamicObject* OXRMP_MapOwnerEntity() const noexcept { return m_owner_se_object; }
+    u16 ObjectID() { return m_objectID; }''')
     change('GameObject.h','    void clear_callbacks() const;',
            '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    void clear_callbacks() const;')
     change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }

@@ -39,6 +39,26 @@ int main(){
     bad=p;bad.rows[0].name=std::string("\xff",1);CHECK(ni::wire::encode(bad).empty());
     bad=p;bad.scope.identity.birth++;CHECK(!ni::matches(own,bad.scope));
     ni::Page subscribe{ni::Op::subscribe,scope,0,0,0,{}};CHECK(ni::wire::decode(ni::wire::encode(subscribe).data(),ni::wire::header));
+    // Actual near selection can churn while pages are queued. Exact host
+    // metadata unchanged permits completion; a real deletion or rename
+    // cancels. An abandoned prefix cannot pulse the previous generation.
+    ni::Rows pending{rows.begin(),rows.begin()+ni::page_size};
+    CHECK(ni::still_exact(pending,rows)&&!ni::can_pulse(2,1)&&ni::can_pulse(1,1));
+    auto changed=rows;changed[0].name="Changed";CHECK(!ni::still_exact(pending,changed));
+    changed=rows;changed.erase(changed.begin());CHECK(!ni::still_exact(pending,changed));
+    using namespace std::chrono;
+    ni::Mirror slow;auto first_page=p;auto last_page=second;last_page.sequence=first_page.sequence;
+    const auto slow_now=steady_clock::time_point{}+seconds(10);
+    CHECK(slow.apply(own,first_page,slow_now)&&!slow.fresh(slow_now));
+    auto mismatched=last_page;mismatched.scope.actor_sequence=own.sequence;
+    CHECK(!slow.apply(own,mismatched,slow_now+milliseconds(100)));
+    CHECK(slow.apply(own,last_page,slow_now+milliseconds(1799)));
+    CHECK(slow.fresh(slow_now+milliseconds(1799))&&!slow.fresh(slow_now+milliseconds(1800)));
+    ni::Page repair{ni::Op::pulse,scope,first_page.sequence,0,0,{}};repair.scope.actor_sequence=own.sequence;
+    CHECK(slow.apply(own,repair,slow_now+seconds(2))&&slow.fresh(slow_now+seconds(2)));
+    first_page.sequence=2;first_page.scope.actor_sequence=own.sequence;
+    CHECK(slow.apply(own,first_page,slow_now+seconds(3))&&!slow.fresh(slow_now+seconds(3)));
+    repair.sequence=2;repair.scope.actor_sequence=++own.sequence;CHECK(!slow.apply(own,repair,slow_now+seconds(3)));
     namespace nr=native_agent_roster;
     using namespace std::chrono;
     constexpr std::uint64_t level=12345;

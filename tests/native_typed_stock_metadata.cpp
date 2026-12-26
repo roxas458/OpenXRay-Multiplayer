@@ -206,11 +206,33 @@ int run(){
         "<icon x='0' y='1' width='0' height='4'>ui\\ui_icons_task</icon>",
         "<icon x='0' y='1' width='3'>ui\\ui_icons_task</icon>",
         "<icon x='0' y='1' width='3' height='4'>ui\\ui_icons_task</icon><icon>duplicate</icon>",
-        "<map_location_type>fixture_spot</map_location_type><object_story_id>fixture_story</object_story_id>",
+        "<map_location_type>fixture_spot</map_location_type>",
+        "<object_story_id>fixture_story</object_story_id>",
+        "<map_location_type>fixture_spot</map_location_type><object_story_id>fixture_story</object_story_id><map_location_hidden>bad</map_location_hidden>",
         "<article>unknown_story_article</article>"}){
         CUIXml bad;const std::string source="<game_tasks><game_task id='bad_icon'><title>Bad</title><objective><text>Bad</text><infoportion_complete>finish_info</infoportion_complete>"+std::string(invalid)+"</objective></game_task></game_tasks>";
         CHECK(bad.Set(source.c_str(),false)&&!m::task_xml(bad,"bad_icon"));
     }
+    // Pure stock XML map-source metadata. The cold fixture cannot construct
+    // real CMapLocations or execute the stock Luabind story_ids lookup;
+    // only test the loaded-object FIELD witness and the separate terminal
+    // stock field shape here. Real roster/CSE proof is runtime-only.
+    CUIXml mapped;
+    CHECK(mapped.Set("<game_tasks><game_task id='typed_icon_fixture'><title>Icon title</title><objective><text>Icon objective</text><icon x='8' y='16' width='32' height='48'>ui\\ui_icons_task</icon><map_location_type hint='fixture_hint'>fixture_spot</map_location_type><object_story_id>fixture_story</object_story_id><map_location_hidden>1</map_location_hidden><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));
+    const auto mapped_xml=m::task_xml(mapped,"typed_icon_fixture");
+    CHECK(mapped_xml&&mapped_xml->map&&mapped_xml->map->type=="fixture_spot"&&mapped_xml->map->story_name=="fixture_story"&&mapped_xml->map->hint=="fixture_hint"&&!mapped_xml->map->default_enabled);
+    CHECK(!m::loaded_task(legacy_task,*mapped_xml));  // XML does not create owner proof
+    int entity_cookie=0,marker_cookie=0,manager_cookie=0,rows_cookie=0;
+    oxrmp::typed_stock_quest::TaskMap map_proof{*mapped_xml->map,7,9,&entity_cookie,&marker_cookie,&manager_cookie,&rows_cookie};
+    // Opaque address only, never dereferenced or sent to stock in this fixture.
+    legacy_task.m_map_location="fixture_spot";legacy_task.m_map_object_id=9;
+    legacy_task.m_map_hint="fixture_hint";legacy_task.m_def_location_enabled=false;
+    legacy_task.m_linked_map_location=reinterpret_cast<CMapLocation*>(&marker_cookie);
+    CHECK(m::loaded_task(legacy_task,*mapped_xml,map_proof)&&!m::loaded_task(legacy_task,*mapped_xml,map_proof,true));
+    auto wrong_map=map_proof;wrong_map.object++;CHECK(!m::loaded_task(legacy_task,*mapped_xml,wrong_map));
+    wrong_map=map_proof;wrong_map.source.hint="other_hint";CHECK(!m::loaded_task(legacy_task,*mapped_xml,wrong_map));
+    legacy_task.m_map_location=nullptr;legacy_task.m_map_object_id=UINT16_MAX;legacy_task.m_linked_map_location=nullptr;
+    CHECK(m::loaded_task(legacy_task,*mapped_xml,map_proof,true)&&!m::loaded_task(legacy_task,*mapped_xml,map_proof));
     return 0;
 }
 }

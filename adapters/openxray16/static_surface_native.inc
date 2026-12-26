@@ -653,6 +653,7 @@ public:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(persistent_mode_&&persistent_.active()){
                 scene_.draw_npc_name(font);
+                scene_.draw_census_status(font);
                 font->Out(20,75,"%s%s",atmosphere_.status().data(),level_modifiers_.available()?"":" | LEVEL MODIFIERS UNAVAILABLE");
                 if(!atmosphere_.shelter().empty())font->Out(20,95,"%s",atmosphere_.shelter().c_str());
             }
