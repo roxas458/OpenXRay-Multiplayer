@@ -16,7 +16,7 @@ for folder,cls,clsid,species in (('tushkano','CTushkano','CLSID_AI_TUSHKANO','tu
     state=(stock/folder/(folder+'_state_manager.cpp')).read_text(encoding='utf-8-sig')
     h=(stock/folder/(folder+'.h')).read_text(encoding='utf-8-sig')
     assert 'ADD('+cls+', CSE_ALifeMonsterBase, '+clsid in factory
-    assert 'typeid(monster)==typeid('+cls+')&&monster.GetClassId()=='+clsid in closed and 'Species::'+species in closed
+    assert 'typeid(monster)==typeid('+cls+')&&host_contact_class(OXRMPHostContactKind::'+species+').matches(cls)' in closed and 'Species::'+species in closed
     assert 'case MeleeSpecies::'+species in policy
     assert 'LinkAction(ACT_ATTACK, eAnimAttack)' in cpp and 'AddAnim(eAnimAttack, "stand_attack_"' in cpp
     assert 'CStateMonsterAttack<'+cls+'>' in state and 'HitEntity(' not in h and '::HitEntity(' not in cpp
@@ -31,7 +31,7 @@ assert 'monster.m_controlled&&monster.m_controlled->is_under_control()' in close
 assert 'kind==MeleeSpecies::flesh&&!attack' in native and 'if(!attack&&!retreat)return;' in native
 # Both novel exact species flow through the common native source/role/marker
 # proof, never a fake enemy pointer or a guessed danger score.
-for fact in ('source->owns(monster,false)','current_incarnation(monster,false,*source)','managed_relation::monster_matches(guest,*seed)',
+for fact in ('monster_incarnation(monster,*species,*source)','monster_incarnation(monster,*species,*source)!=incarnation','managed_relation::monster_matches(guest,*seed)',
              'monster.EnemyMan.is_enemy(&guest)','managed_melee_species_native::engage(monster,kind,guest.Position())',
              'graph.inside(vertex,guest.Position())','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
              'current.melee.same(intent.key)','delta.magnitude()>params.dist','!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)'):

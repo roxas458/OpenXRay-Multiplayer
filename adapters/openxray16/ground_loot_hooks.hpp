@@ -25,6 +25,8 @@ std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* re
 // never a token forged in the six-supply OV5 ground catalogue.
 bool confirm_promoted_jacket(std::uint16_t local,const void* registry,const void* exact_cse,
     const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
+bool confirm_promoted_echo(std::uint16_t local,const void* registry,const void* exact_cse,
+    const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin) noexcept;
 // Read-only existing ordinary loose jacket source proof for OV13. The caller
 // supplies the currently reborrowed host CSE, not a received identity. The
 // result does not reserve a pickup or publish into the legacy supply catalogue.

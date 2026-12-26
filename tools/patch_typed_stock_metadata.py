@@ -27,15 +27,20 @@ public:
 protected:''')
     change('GameTask.h','    SGameTaskObjective();','''    const auto& OXRMP_TypedCompleteInfos() const noexcept { return m_completeInfos; }
     const auto& OXRMP_TypedFailInfos() const noexcept { return m_failInfos; }
-    // Pure stock fail-info is observed separately and matched exactly;
-    // all actual scripted/secondary state effects remain excluded.
-    bool OXRMP_TypedSideEffects() const noexcept
+    const auto& OXRMP_TypedCompleteEffects() const noexcept { return m_infos_on_complete; }
+    const auto& OXRMP_TypedFailEffects() const noexcept { return m_infos_on_fail; }
+    // Exact original terminal-info lists have their own bounded proof. All
+    // actual Lua effects and predicates remain excluded.
+    bool OXRMP_TypedOpaqueSideEffects() const noexcept
     {
-        return !m_infos_on_complete.empty() || !m_infos_on_fail.empty() ||
-            !m_fail_lua_functions.empty() || !m_complete_lua_functions.empty() ||
-            !m_lua_functions_on_complete.empty() || !m_lua_functions_on_fail.empty() ||
+        return !m_fail_lua_functions.empty() || !m_complete_lua_functions.empty() ||
+            !m_lua_functions_on_fail.empty() || !m_lua_functions_on_complete.empty() ||
             !m_pScriptHelper.m_s_complete_lua_functions.empty() || !m_pScriptHelper.m_s_fail_lua_functions.empty() ||
             !m_pScriptHelper.m_s_lua_functions_on_complete.empty() || !m_pScriptHelper.m_s_lua_functions_on_fail.empty();
+    }
+    bool OXRMP_TypedSideEffects() const noexcept
+    {
+        return !m_infos_on_complete.empty() || !m_infos_on_fail.empty() || OXRMP_TypedOpaqueSideEffects();
     }
 
     SGameTaskObjective();''')

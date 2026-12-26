@@ -39,10 +39,14 @@ inline Rows capture(const Endpoint& peer,const bootstrap::Offer& verified,
 // Font-only radar: no persistent renderer resources or stock PDA/MapManager.
 // Forward is up, right is right, distant points clamp to the circle edge.
 // Only current observed party points, not nearby NPCs or safe route claims.
+inline float radius(){return std::clamp(float(Device.dwHeight)*.1f,38.f,64.f);}
+inline float reserve_right(const Rows& rows) {
+    return !rows.empty()&&Device.dwWidth>=900&&Device.dwHeight>=600?2*radius()+80.f:0.f;
+}
 inline void draw(CGameFont* font,const Rows& rows){
-    if(!font||rows.empty()||Device.dwWidth<640||Device.dwHeight<400)return;
+    if(!font||reserve_right(rows)==0.f)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
-    const float r=std::clamp(float(Device.dwHeight)*.1f,38.f,64.f);
+    const float r=radius();
     const float cx=float(Device.dwWidth)-r-35.f,cy=float(Device.dwHeight)-r-85.f;
     const auto old=font->GetColor();const auto align=OXRMP_Alignment(*font);
     const auto height=font->CurrentHeight_();font->SetAligment(CGameFont::alLeft);

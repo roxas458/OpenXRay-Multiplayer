@@ -295,6 +295,23 @@ int run(){
     CHECK(!m::loaded_task(cancel_compound,*cancel_xml)&&!m::dormant_info(cancel_compound,[](const std::string&){return false;}));
     CUIXml colliding_cancel;CHECK(colliding_cancel.Set("<game_tasks><game_task id='typed_cancel_conflict'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>first_flag</infoportion_complete><infoportion_complete>last_flag</infoportion_complete><infoportion_fail>cancel_first</infoportion_fail><infoportion_fail>last_flag</infoportion_fail></objective></game_task></game_tasks>",false)&&!m::task_xml(colliding_cancel,"typed_cancel_conflict"));
     task_xml.ClearInternal();
+    // Actual root native terminal output lists loaded from the original
+    // XML tags. Only exact one-flag rows per outcome; no stock execution.
+    CHECK(task_xml.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_fail>cancel_info</infoportion_fail><infoportion_set_complete>next_story</infoportion_set_complete><infoportion_set_fail>failed_story</infoportion_set_fail></objective></game_task></game_tasks>",false));
+    const auto outcome_xml=m::task_xml(task_xml,"typed_outcome_fixture");
+    CHECK(outcome_xml&&outcome_xml->signals.complete=="next_story"&&outcome_xml->signals.fail=="failed_story");
+    CGameTask outcome_task("typed_outcome_fixture");
+    CHECK(m::loaded_task(outcome_task,*outcome_xml));
+    const auto dormant_outcome=m::dormant_info(outcome_task,[](const std::string&){return false;});
+    CHECK(dormant_outcome&&dormant_outcome->signals==outcome_xml->signals);
+    auto other_signal=*outcome_xml;other_signal.signals.complete="different";CHECK(!m::loaded_task(outcome_task,other_signal));
+    outcome_task.AddOnCompleteInfo_script("unexpected_second");
+    CHECK(!m::loaded_task(outcome_task,*outcome_xml)&&!m::dormant_info(outcome_task,[](const std::string&){return false;}));
+    CUIXml two_outcomes;CHECK(two_outcomes.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_set_complete>one</infoportion_set_complete><infoportion_set_complete>two</infoportion_set_complete></objective></game_task></game_tasks>",false));
+    CHECK(!m::task_xml(two_outcomes,"typed_outcome_fixture"));
+    CUIXml self_outcome;CHECK(self_outcome.Set("<game_tasks><game_task id='typed_outcome_fixture'><title>Fixture title</title><objective><text>Fixture objective</text><infoportion_complete>finish_info</infoportion_complete><infoportion_set_complete>finish_info</infoportion_set_complete></objective></game_task></game_tasks>",false));
+    CHECK(!m::task_xml(self_outcome,"typed_outcome_fixture"));
+    task_xml.ClearInternal();
     // Real stock CGameTask::Load presentation fields. Legacy explicit atlas
     // is read directly from stock XML, not an arbitrary renderer resource.
     CHECK(task_xml.Set("<game_tasks><game_task id='typed_icon_fixture'><title>Icon title</title><objective><text>Icon objective</text><icon x='8' y='16' width='32' height='48'>ui\\ui_icons_task</icon><infoportion_complete>finish_info</infoportion_complete></objective></game_task></game_tasks>",false));

@@ -78,8 +78,8 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},consumption_protocol{},gear_protocol{},expanded_boxes_protocol{},jacket_drop_protocol{},echo_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
-        Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{},consumption_ready_at{},jacket_ready_at{},expanded_boxes_ready_at{},jacket_drop_ready_at{},echo_ready_at{};std::uint64_t discharge_highwater{};
+        bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},consumption_protocol{},gear_protocol{},expanded_boxes_protocol{},jacket_drop_protocol{},echo_protocol{},echo_drop_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
+        Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{},consumption_ready_at{},jacket_ready_at{},expanded_boxes_ready_at{},jacket_drop_ready_at{},echo_ready_at{},echo_drop_ready_at{};std::uint64_t discharge_highwater{};
         std::uint8_t extended_ready_mask{},consumption_ready_mask{},expanded_boxes_ready_mask{};
         Clock::time_point received{};
         std::optional<native_guest_action::Request> pending,deferred,receipt_request;

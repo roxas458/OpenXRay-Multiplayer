@@ -250,7 +250,7 @@ inline bool loaded_icon(const CGameTask& task,const std::optional<TaskIcon>& exp
     return valid(*expected)&&same_text(task.m_icon_texture_name.c_str(),expected->texture)&&
         std::array<float,4>{task.m_icon_rect.x1,task.m_icon_rect.y1,task.m_icon_rect.x2,task.m_icon_rect.y2}==expected->rect;
 }
-struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};std::optional<TaskIcon> icon{};std::optional<TaskMapSource> map{};std::vector<std::string> fail_additional{};};
+struct TaskXml{std::string task,title,text,complete_info;std::uint32_t priority{};std::string fail_info{};std::vector<std::string> complete_additional{};std::optional<TaskIcon> icon{};std::optional<TaskMapSource> map{};std::vector<std::string> fail_additional{};TaskSignals signals{};};
 // Scan bounded actual stock game_tasks.xml by local registry ID; no root
 // override, task construction, functor lookup or arbitrary task selection.
 inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
@@ -260,7 +260,7 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
     for(std::size_t i=0;i<count;++i){const auto e=xml.NavigateToNode(xml.GetRoot(),"game_task",i);if(e&&same_text(xml.ReadAttrib(e,"id",nullptr),task)){if(node)return {};node=e;}}
     if(!node||xml.GetNodesNum(node,"objective")!=1||xml.GetNodesNum(node,"title")!=1)return {};
     const auto objective=xml.NavigateToNode(node,"objective",0);if(!objective||xml.GetNodesNum(objective,"text")!=1||xml.GetNodesNum(objective,"icon")>1||
-       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","infoportion_set_complete","infoportion_set_fail","article"}))return {};
+       !absent(xml,objective,{"function_complete","function_fail","function_call_complete","function_call_fail","article"}))return {};
     std::optional<TaskIcon> icon;
     if(xml.GetNodesNum(objective,"icon")){icon=task_icon(xml,objective);if(!icon)return {};}
     std::optional<TaskMapSource> map;
@@ -276,32 +276,38 @@ inline std::optional<TaskXml> task_xml(const CUIXml& xml,std::string task){
         if(!valid(*map))return {};
     }
     auto complete=sequence(xml,objective,"infoportion_complete"),fail=sequence(xml,objective,"infoportion_fail");
+    const auto complete_effect=sequence(xml,objective,"infoportion_set_complete"),fail_effect=sequence(xml,objective,"infoportion_set_fail");
+    if(!complete_effect||!fail_effect||complete_effect->size()>1||fail_effect->size()>1)return {};
+    const TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
     const auto title=xml.Read(node,"title",0,nullptr),text=xml.Read(objective,"text",0,nullptr);
     // Stock UpdateState tests failure before the exact conjunction of
     // complete-info flags. Keep the native ordered literals; no ambiguous
-    // duplicate or secondary information effect is supported.
+    // duplicate or unreviewed secondary information effect is supported.
     if(!complete||complete->empty()||complete->size()>completion_limit||!fail||fail->size()>completion_limit||
        !title||!*title||!text||!*text||std::string_view(title).size()>journal_title_max||std::string_view(text).size()>journal_description_max)return {};
     CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}},failure;
     if(!fail->empty())failure.additional.assign(fail->begin()+1,fail->end());
     const std::string first_fail=fail->empty()?"":fail->front();
     if(!completion_valid(complete->front(),conditions)||!failure_valid(first_fail,failure)||
-       failure_overlaps(first_fail,failure,complete->front(),conditions))return {};
-    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),first_fail,std::move(conditions.additional),std::move(icon),std::move(map),std::move(failure.additional)};
+       failure_overlaps(first_fail,failure,complete->front(),conditions)||!valid_task_signals(signals,complete->front(),conditions,first_fail,failure))return {};
+    return TaskXml{std::move(task),title,text,complete->front(),static_cast<std::uint32_t>(xml.ReadAttribInt(node,"prio",-1)),first_fail,std::move(conditions.additional),std::move(icon),std::move(map),std::move(failure.additional),signals};
 }
-struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{},failure{};};
+struct TaskFlags{std::string complete_info,fail_info;CompletionWitness completion{},failure{};TaskSignals signals{};};
 // Read the actual loaded objective's flags, separately from the XML proof.
 // A distinct active task may coexist only if BOTH native terminal predicates
 // are dormant, with no timer, unknown Lua or secondary effects.
 inline std::optional<TaskFlags> loaded_flags(const CGameTask& task){
     const auto complete=strings(task.OXRMP_TypedCompleteInfos()),fail=strings(task.OXRMP_TypedFailInfos());
+    const auto complete_effect=strings(task.OXRMP_TypedCompleteEffects()),fail_effect=strings(task.OXRMP_TypedFailEffects());
+    if(!complete_effect||!fail_effect||complete_effect->size()>1||fail_effect->size()>1)return {};
+    const TaskSignals signals{complete_effect->empty()?"":complete_effect->front(),fail_effect->empty()?"":fail_effect->front()};
     if(!complete||complete->empty()||complete->size()>completion_limit||!fail||fail->size()>completion_limit)return {};
     CompletionWitness conditions{std::vector<std::string>(complete->begin()+1,complete->end()),{}},failure;
     if(!fail->empty())failure.additional.assign(fail->begin()+1,fail->end());
     const std::string first_fail=fail->empty()?"":fail->front();
     if(!completion_valid(complete->front(),conditions)||!failure_valid(first_fail,failure)||
-       failure_overlaps(first_fail,failure,complete->front(),conditions))return {};
-    return TaskFlags{complete->front(),first_fail,std::move(conditions),std::move(failure)};
+       failure_overlaps(first_fail,failure,complete->front(),conditions)||!valid_task_signals(signals,complete->front(),conditions,first_fail,failure))return {};
+    return TaskFlags{complete->front(),first_fail,std::move(conditions),std::move(failure),signals};
 }
 // All held prerequisite values are part of the one-shot witness. A pure
 // root is dormant only when its completion conjunction is not yet true
@@ -309,7 +315,7 @@ inline std::optional<TaskFlags> loaded_flags(const CGameTask& task){
 template<class Known>std::optional<TaskFlags> dormant_flags(TaskFlags flags,Known&& known){
     if(!flags.completion.held.empty()||!flags.failure.held.empty()||
        !completion_valid(flags.complete_info,flags.completion)||!failure_valid(flags.fail_info,flags.failure)||
-       failure_overlaps(flags.fail_info,flags.failure,flags.complete_info,flags.completion))return {};
+       failure_overlaps(flags.fail_info,flags.failure,flags.complete_info,flags.completion)||!valid_task_signals(flags.signals,flags.complete_info,flags.completion,flags.fail_info,flags.failure))return {};
     if(known(flags.complete_info))flags.completion.held.push_back(flags.complete_info);
     for(const auto& flag:flags.completion.additional)if(known(flag))flags.completion.held.push_back(flag);
     if(!flags.fail_info.empty()&&known(flags.fail_info))flags.failure.held.push_back(flags.fail_info);
@@ -320,7 +326,7 @@ template<class Known>std::optional<TaskFlags> dormant_flags(TaskFlags flags,Know
     return flags;
 }
 template<class Known>std::optional<TaskFlags> dormant_info(const CGameTask& task,Known&& known){
-    if(task.GetObjectivesCount(false)!=1||task.OXRMP_TypedSideEffects()||
+    if(task.GetObjectivesCount(false)!=1||task.OXRMP_TypedOpaqueSideEffects()||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_ReceiveTime!=task.m_timer_finish)return {};
     const auto flags=loaded_flags(task);
     if(!flags)return {};
@@ -339,8 +345,8 @@ inline bool loaded_map_fields(const CGameTask& task,const TaskXml& x,const std::
 }
 inline bool loaded_task(const CGameTask& task,const TaskXml& x,const std::optional<TaskMap>& map={},bool settled=false){
     if(task.m_ID!=x.task.c_str()||task.GetObjectivesCount(false)!=1||task.m_priority!=x.priority||!same_text(task.m_Title.c_str(),x.title)||
-       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedSideEffects()||task.m_article_id.size()||!loaded_icon(task,x.icon)||!loaded_map_fields(task,x,map,settled)||
+       !same_text(task.m_Description.c_str(),x.text)||task.OXRMP_TypedOpaqueSideEffects()||task.m_article_id.size()||!loaded_icon(task,x.icon)||!loaded_map_fields(task,x,map,settled)||
        task.m_ReceiveTime!=task.m_TimeToComplete||task.m_timer_finish!=task.m_ReceiveTime)return false;
-    const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional&&flags->failure.additional==x.fail_additional;
+    const auto flags=loaded_flags(task);return flags&&flags->complete_info==x.complete_info&&flags->fail_info==x.fail_info&&flags->completion.additional==x.complete_additional&&flags->failure.additional==x.fail_additional&&flags->signals==x.signals;
 }
 }

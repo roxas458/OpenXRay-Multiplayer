@@ -38,7 +38,7 @@ assert 'kind==Kind::progress||story_only(kind)' in model
 assert '!d.task.empty()||d.root||!d.complete_info.empty()||!d.fail_info.empty()' in model
 assert 'd.icon||d.map||d.map_grant||d.reward||d.item_payment' in model
 assert 'flag_only(d.kind))return before.roots==after.roots&&before.book.rows==after.book.rows' in model
-assert '!flag_only(b.definition.kind)||inflight_->progress_confirmed' in model
+assert '!info_receipt_required(b.definition)||inflight_->progress_confirmed' in model
 fixture=read('tests/stock_dialogue_graph.cpp');portable=read('tests/typed_stock_quest.cpp')
 assert 'later.graph.id="later_topic"' in fixture and 'narrative_gate.confirm_progress' in fixture and 'direct_narrative.effects={{"2",direct_flag}}' in fixture
 assert 'narrative_gate.prepare_progress(*story_receipt,narrative_after)' in portable

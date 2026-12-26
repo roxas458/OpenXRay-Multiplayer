@@ -1,6 +1,8 @@
 #pragma once
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_zone_hooks.hpp"
+#include "managed_zone_geometry.hpp"
+#include "xrEngine/xr_collide_form.h"
 #include "Actor.h"
 #include "MosquitoBald.h"
 #include "HairsZone.h"
@@ -47,12 +49,44 @@ inline bool power(CCustomZone& zone,CActor& actor,bool secondary,Fvector& dir,fl
     auto& common=static_cast<CMosquitoBald&>(zone);
     return secondary?common.OXRMP_SecondaryHit(actor,dir,value,impulse):common.OXRMP_PrimaryHit(actor,dir,value,impulse);
 }
-inline std::optional<float> radiation_power(CCustomZone& zone,const CActor& target){
+inline managed_zone_geometry::Matrix matrix_value(const Fmatrix& m)noexcept{
+    return {m._11,m._12,m._13,m._14,m._21,m._22,m._23,m._24,m._31,m._32,m._33,m._34,m._41,m._42,m._43,m._44};
+}
+inline managed_zone_geometry::Sphere sphere_value(const Fsphere& s)noexcept{return {s.P.x,s.P.y,s.P.z,s.R};}
+// CSpaceRestrictor::net_Spawn copies the ordered native CSE shape list via
+// add_sphere/add_box and computes the actual stock compound bounds. Match
+// every live part against that actual current canonical server entity.
+// No raw union bytes/padding, inferred radius or arbitrary client shape.
+inline std::optional<managed_zone_geometry::Geometry> geometry(CCustomZone& zone,const CSE_ALifeAnomalousZone& entity){
+    namespace geo=managed_zone_geometry;
+    auto* form=dynamic_cast<CCF_Shape*>(zone.GetCForm());
+    if(!form||form->Owner()!=&zone||form->Shapes().empty()||form->Shapes().size()>geo::max_parts||
+       form->Shapes().size()!=entity.shapes.size())return {};
+    geo::Geometry out;out.world=matrix_value(zone.XFORM());out.bounds=sphere_value(form->getSphere());
+    out.radius=zone.Radius();out.count=static_cast<std::uint8_t>(form->Shapes().size());
+    for(std::size_t n=0;n<out.count;++n){
+        const auto& local=form->Shapes()[n];const auto& canonical=entity.shapes[n];
+        if(local.type!=canonical.type)return {};
+        std::optional<geo::Part> native,source;
+        switch(local.type){
+        case CShapeData::cfSphere:
+            native=geo::sphere(sphere_value(local.data.sphere));source=geo::sphere(sphere_value(canonical.data.sphere));break;
+        case CShapeData::cfBox:
+            native=geo::box(matrix_value(local.data.box));source=geo::box(matrix_value(canonical.data.box));break;
+        default:return {};
+        }
+        if(!native||!source||!(*native==*source))return {};
+        out.parts[n]=*native;
+    }
     const auto kind=family(zone);
-    if(!kind||*kind!=Family::radiation)return {};
-    // Source already proved the exact single-sphere shape, where the
-    // original CRadioactiveZone::nearest_shape_radius returns Radius().
-    return static_cast<CRadioactiveZone&>(zone).OXRMP_FieldPower(target,zone.Radius());
+    return kind&&geo::valid(out)&&(*kind!=Family::radiation||geo::radio_radius(out))?std::optional<geo::Geometry>(out):std::nullopt;
+}
+inline std::optional<float> radiation_power(CCustomZone& zone,const CActor& target,const managed_zone_geometry::Geometry& exact){
+    const auto kind=family(zone);const auto nearest=managed_zone_geometry::radio_radius(exact);
+    if(!kind||*kind!=Family::radiation||!nearest)return {};
+    // Same exact stock Power helper and native per-contact radius branch;
+    // the bridge independently proved the full actual ordered CCF geometry.
+    return static_cast<CRadioactiveZone&>(zone).OXRMP_FieldPower(target,*nearest);
 }
 }
 #endif

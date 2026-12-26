@@ -6,8 +6,9 @@
 #include "native_guest_host_owner.hpp"
 #include "native_guest_runtime_bridge.hpp"
 #include "native_guest_registry.hpp"
-#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "managed_zone_geometry.hpp"
 #include "managed_zone_hooks.hpp"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "Level_Bullet_Manager.h"
 #endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
@@ -354,7 +355,7 @@ public:
 #endif
     }
     bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-            const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
+            const managed_zone_native::StockSource& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
         return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary,count);});
@@ -423,7 +424,7 @@ inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Obs
     try{return runtime().managed_zone_ready(actor,pose,step,type);}catch(...){return false;}
 }
 inline bool record_managed_zone(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-        const IGameObject& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count=1)noexcept{
+        const managed_zone_native::StockSource& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count)noexcept{
     try{return runtime().record_managed_zone(actor,pose,step,serial,zone,type,bone,power,dir,secondary,count);}catch(...){return false;}
 }
 inline bool probe_managed_stock_projectile(bool* target_ready=nullptr)noexcept{

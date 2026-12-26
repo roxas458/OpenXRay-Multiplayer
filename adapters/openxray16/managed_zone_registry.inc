@@ -7,40 +7,50 @@ Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHi
     if(type==ALife::eHitTypeRadiation&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
     return r;
 }
-bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const IGameObject& zone_object,
+bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const managed_zone_native::StockSource& expected,
         ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
     const auto kind=managed_zone_damage::from_stock(type);if(!kind)return false;
     auto* r=zone_owner(target,pose,step,type);if(!r||!g_actor||!g_pGameLevel)return false;
     const bool field=bone==BI_NONE;
     if(!count||count>(field?3u:1u)||r->managed->damage_order==UINT64_MAX)return false;
     managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,*kind,bone,power,{dir.x,dir.y,dir.z},secondary,field,count};
-    if(!managed_zone_damage::valid(hit)||Level().Objects.net_Find(zone_object.ID())!=&zone_object)return false;
-    auto* zone=smart_cast<CCustomZone*>(const_cast<IGameObject*>(&zone_object));
+    if(!managed_zone_damage::valid(hit)||expected.id==UINT16_MAX||!expected.object||!expected.entity||
+       !managed_zone_native::stock_revision_current(expected.revision))return false;
+    // Native owner preparation above may run stock callbacks. Resolve exact
+    // live rows anew; never dereference a formerly borrowed zone object.
+    auto* zone=smart_cast<CCustomZone*>(Level().Objects.net_Find(expected.id));
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!zone||!managed_zone_stock::family(*zone)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
+    if(!zone||reinterpret_cast<std::uintptr_t>(zone)!=expected.object||zone->ID()!=expected.id||zone->spawn_time()!=expected.spawned||
+       !zone->Local()||!zone->is_spawned()||!managed_zone_stock::family(*zone)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
        !zone->GetCForm()||!zone->IsEnabled()||(!secondary&&zone->ZoneState()!=CCustomZone::eZoneStateBlowout)||zone->GetHitType()!=type)return false;
     const auto family=managed_zone_stock::family(*zone);
     if(!family||field!=(*family==managed_zone_stock::Family::radiation))return false;
     managed_zone_native::StockPulse pulse;
     const bool witnessed=managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse);
-    if(!witnessed||pulse.secondary!=secondary||pulse.state!=u8(zone->ZoneState())||pulse.type!=static_cast<u16>(type))return false;
+    if(!witnessed||pulse.secondary!=secondary||pulse.state!=u8(zone->ZoneState())||pulse.type!=static_cast<u16>(type)||!(pulse==expected.phase))return false;
     const auto* cse=dynamic_cast<const CSE_ALifeAnomalousZone*>(server_.ID_to_entity(zone->ID()));
-    if(!cse||!managed_zone_stock::entity_matches(*zone,*cse)||!cse->m_bALifeControl||cse->m_owner_id!=u32(-1)||cse->m_tHitType!=type||
+    if(!cse||reinterpret_cast<std::uintptr_t>(cse)!=expected.entity||cse->ID_Phantom!=UINT16_MAX||
+       !managed_zone_stock::entity_matches(*zone,*cse)||!cse->m_bALifeControl||cse->m_owner_id!=u32(-1)||cse->m_tHitType!=type||
        cse->m_tClassID!=zone->GetClassId()||
        (cse->m_story_id!=INVALID_STORY_ID&&source->sim.story_objects().object(cse->m_story_id,true)!=cse)||
        !campaign_native::host_world_row(cse,&source->local,source->sim.objects().object(cse->ID,true),source->graph,
             zone->ID(),zone->cNameSect().c_str(),zone->story_id(),Level().name().c_str()))return false;
+    // Reborrow the entire native/CSE shape after exact owner preparation.
+    // A changed compound part, transform or stock bound/phase must never
+    // inherit an earlier accepted contact from the same native slot.
+    const auto geometry=managed_zone_stock::geometry(*zone,*cse);
+    if(!geometry||!(*geometry==expected.shape))return false;
     if(field){
         // Current exact original radio power, not a received amount. Its
         // private contact clock supplies the bounded count for this genuine
         // stock phase callback. Admit the entire batch or absolutely none.
-        const auto raw=managed_zone_stock::radiation_power(*zone,target);
+        const auto raw=managed_zone_stock::radiation_power(*zone,target,*geometry);
         if(!raw||!std::isfinite(*raw)||*raw<EPS||power!=*raw*.1f)return false;
         // A genuine callback group is one atomic receipt. Its actual
         // equal stock condition hits are accumulated together by the native
         // receiver before committing the radiation delta once.
     }
-    if(!r->managed->zones.push(hit,step))return false;
+    if(!managed_zone_native::stock_revision_current(expected.revision)||!r->managed->zones.push(hit,step))return false;
     r->managed->damage_order=hit.order;
     return true; // actual local pulse order, no retained native pointers
 }

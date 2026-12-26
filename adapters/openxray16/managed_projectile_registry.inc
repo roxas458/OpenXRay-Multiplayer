@@ -70,14 +70,10 @@ bool queue_managed_melee(const CActor& target,const Observation& pose,u64 step,u
        Level().Objects.net_Find(key.npc)!=&source_object)return false;
     auto* mutant=dynamic_cast<CBaseMonster*>(const_cast<IGameObject*>(&source_object));
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!mutant||!source||!source->owns(*mutant,false)||!managed_melee_species_native::engage(*mutant,key.species,target.Position())||
+    if(!mutant||!source||&source->host!=&server_||
+       managed_melee_species_native::source_incarnation(*mutant,key.species,*source,key.epoch,native::campaign_level())!=key.incarnation||
+       !managed_melee_species_native::engage(*mutant,key.species,target.Position())||
        mutant->EnemyMan.get_enemy()||!mutant->EnemyMan.is_enemy(&target)||!mutant->OXRMP_MeleeIntent().same(intent))return false;
-    const auto* cse=dynamic_cast<const CSE_ALifeMonsterBase*>(server_.ID_to_entity(mutant->ID()));
-    if(!cse||typeid(*cse)!=typeid(CSE_ALifeMonsterBase)||cse->m_tClassID!=mutant->GetClassId()||!cse->m_bALifeControl||!cse->m_bOnline||!cse->g_Alive())return false;
-    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(mutant->ID());
-    if(!scan.local_scan_complete||scan.epoch!=key.epoch||row==scan.agents.slots.end()||row->second.id!=key.incarnation||
-       row->second.kind!=AgentKind::mutant||row->second.life!=AgentLife::alive||row->second.level!=scan.level||
-       row->second.story!=mutant->story_id()||!mutant->cNameSect().c_str()||row->second.section!=section_id(mutant->cNameSect().c_str()))return false;
     auto* rig=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
     if(!rig||bone!=rig->LL_GetBoneRoot()||bone>=rig->LL_BoneCount()||rig->LL_GetData(bone).game_mtl_idx!=material)return false;
     managed_projectile::Impact hit{serial,step,bone,material,power,0.f,{dir.x,dir.y,dir.z},r->managed->damage_order+1,true,true};

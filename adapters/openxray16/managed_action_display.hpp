@@ -11,13 +11,13 @@ inline std::string extended_label(bool ru,unsigned index){
     default:return {};
     }
 }
-inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font){
+inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font,float journal_bottom=139.f){
     namespace na=native_guest_action;
     const auto& view=panel.view();if(!font||!view||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
     const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
     // Native census owns y=115; inventory begins on a distinct HUD row.
-    const float top=145.f;
+    const float top=std::max(145.f,journal_bottom+6.f);
     auto line=[&](std::string value,float y){if(y+font->CurrentHeight_()>float(Device.dwHeight))return;const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(20,y,"%s",bytes.c_str());};
     std::string text;
     const auto verb=panel.last();const bool combat_last=verb&&na::combat_verb(*verb);
@@ -28,6 +28,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::drop_echo&&view->status==na::Status::applied&&view->native_echo_drop)
+        text=journal_view::tr(ru,"Echo detector dropped (actual world confirmed)",u8"Отклик выброшен (мир подтверждён)");
     else if(verb==na::Verb::pickup_echo&&view->status==na::Status::applied&&view->native_echo_pickup)
         text=journal_view::tr(ru,"Echo picked up (carried, not active)",u8"Отклик подобран (в рюкзаке, не активен)");
     else if(verb==na::Verb::drop_jacket&&view->status==na::Status::applied&&view->native_jacket_drop)
@@ -114,6 +116,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         std::string echo=view->echo_carried?journal_view::tr(ru,"Echo detector: carried, not active",u8"Детектор Отклик: в рюкзаке, не активен"):
             journal_view::tr(ru,"Echo detector: none",u8"Детектор Отклик: нет");
         if(na::echo_available(na::Verb::pickup_echo,*view))echo+=" | "+journal_view::tr(ru,"]: pick up nearby Echo",u8"]: подобрать Отклик рядом");
+        if(na::echo_drop_available(na::Verb::drop_echo,*view))echo+=" | "+journal_view::tr(ru,"[: drop carried Echo",u8"[: выбросить Отклик из рюкзака");
         line(std::move(echo),top+11.f*spacing);
     }
     font->SetColor(old);

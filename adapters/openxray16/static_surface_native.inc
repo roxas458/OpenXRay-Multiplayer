@@ -301,6 +301,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             managed_actions_.echo_key(down);return;
         }
+        if(persistent_mode_&&key==SDL_SCANCODE_LEFTBRACKET){
+            if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
+            managed_actions_.echo_drop_key(down);return;
+        }
         if(persistent_mode_&&(key==SDL_SCANCODE_C||key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L||key==SDL_SCANCODE_O||key==SDL_SCANCODE_Q)){
             if(down&&(!persistent_.motion_receipt()||dialogue_.active()))managed_actions_.update({},false);
             if(key==SDL_SCANCODE_C)managed_actions_.cycle_extended(down);
@@ -700,10 +704,10 @@ public:
             if(native_preparation_)font->Out(20,50,"%s",prepared_.text());
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-            journal_.draw(persistent_mode_?140.f:54.f);
+            const auto journal_bottom=journal_.draw(persistent_mode_?140.f:54.f,persistent_mode_&&persistent_.managed()?1u:UINT32_MAX);
             if(persistent_mode_){
                 if(persistent_.managed()){
-                    managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font);
+                    managed_dialogue_display::draw(dialogue_);managed_action_display::draw(managed_actions_,font,journal_bottom);
                     if(!dialogue_.active())managed_party_radar::draw(font,party_radar_);
                     // Pure presentation from this owner frame's exact solved
                     // health, not the story actor, cached meter or local prediction.
@@ -714,7 +718,7 @@ public:
                         font->SetColor(old);
                     }
                 }
-                observer_action_display::draw(actions_,true);
+                observer_action_display::draw(actions_,true,dialogue_.active()?0.f:managed_party_radar::reserve_right(party_radar_));
             }
             else
 #else

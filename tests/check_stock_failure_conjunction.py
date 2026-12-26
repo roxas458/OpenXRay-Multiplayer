@@ -23,13 +23,13 @@ native=read('adapters/openxray16/typed_stock_native.inc')
 derive=native[native.index('std::optional<Definition> derive_info('):native.index('std::optional<Definition> derive(')]
 ordered(derive,'metadata::dormant_info(*t,known)','failure_has(info->fail_info,info->failure,info_id)',
     'kind=failing?Kind::fail:Kind::finish','failure_last_missing(info->fail_info,info->failure,info_id)',
-    'failure_partial_missing(info->fail_info,info->failure,info_id)','siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure})',
+    'failure_partial_missing(info->fail_info,info->failure,info_id)','siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure,info->signals})',
     'for(const auto& flag:tx->fail_additional)if(!task_info_reference(flag))return {}','d.failure=selected_flags->failure')
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 assert 'current_xml->fail_additional!=d.failure.additional' in execute and 'tx->fail_additional!=d.failure.additional' in execute
 ordered(execute,'story->TransferInfo','terminal_info_readback','d.kind==Kind::progress?eTaskStateInProgress',
         'd.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted','UpdateState()!=terminal',
-        'if(d.kind!=Kind::progress)Level().GameTaskManager().SetTaskState','gate().confirm_progress','gate().finish')
+        'Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)','gate().confirm_progress','gate().finish')
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'primary.empty()?(c.additional.empty()&&c.held.empty()):completion_valid(primary,c)' in model
 assert 'failure_overlaps(d.fail_info,d.failure,d.complete_info,d.completion)' in model

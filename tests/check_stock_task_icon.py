@@ -23,7 +23,7 @@ assert 'CUITextureMaster::FindItem(shared_str(source),entry)' in md
 assert 'entry.rect.x2-entry.rect.x1' in md and 'entry.rect.y2-entry.rect.y1' in md
 assert 'std::strtod' in md and 'std::isfinite' in md and 'xml.ReadAttribFlt' in md
 assert 'xml.GetNodesNum(objective,"icon")>1' in md
-assert '"infoportion_set_fail","article"}' in md  # encyclopedia and scripts still excluded
+assert '"function_call_fail","article"}' in md  # encyclopedia and scripts still excluded
 assert 'location_count!=story_count||location_count>1' in md  # map pairs use separate verified owner proof
 assert 'loaded_icon(task,x.icon)' in md
 native=text('adapters/openxray16/typed_stock_native.inc')

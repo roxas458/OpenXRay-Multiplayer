@@ -42,3 +42,31 @@ semantics and the existing actual stock marker path. No compiler, game or CI
 was run. The installed CoP data, actual zero-threshold eligibility, small
 mutant path behavior, and runtime Windows multiplayer still need manual
 verification; this is not support for every original mutant ability.
+
+## Exact original script-factory aliases
+
+The source proof for the existing point-only reaction and stationary
+managed-started native attack is now shared by the AI decision, stock
+animation marker and Registry's private wound queue. It admits the same
+eight exact original native C++ species if their actual class is either
+the native factory ID or its closed stock spawner-recognized alias
+(`SM_BOARW`, `SM_DOG_S`, `SM_ZOMBI`, `SM_SNORK`, `SM_P_DOG`,
+`SM_IZLOM`, `SM_FLESH`, `SM_TUSHK`). A live source must reborrow its
+exact canonical host CSE/ALife birth and current complete scene census
+incarnation, section, story, level and life. Direct native CSEs retain
+the original stronger factory-type gate. An alias must additionally have
+its real ordinary CPHAICharacter physics controller, current physical
+spatial membership, stock restriction type and no captured, jumping,
+triple animation, controlled, hidden or override state.
+
+This is not generic permission to modify a script-derived CSE. No alias
+server mutation or new Lua result is inferred. The original host FSM,
+stock danger/home decision guards, relation, actual guest solved-body and
+visibility, exact role/ACK, native animation marker timing/range/FOH and
+durable wound ownership remain mandatory. A source must reborrow the same
+canonical incarnation after the decision and again when the genuine native
+marker is queued. A stale/recycled/withdrawn source cannot create a hit.
+Ordinary stock firearm, general CSE authority, enemy memory, unsupported
+special attacks and generic GE_HIT/Die remain outside this extension.
+Windows/GOG paired acceptance of these original alias configurations is
+still required.

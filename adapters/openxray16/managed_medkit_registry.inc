@@ -145,6 +145,24 @@ bool managed_echo_ready(const Handle& h,const Lease& lease,const personal::Bindi
     if(!state||state->detector||managed_supply::world_drop::count_kind(*state,personal::Kind::echo)||pending_inventory::managed_carry_units(*state)>=personal::capacity)return false;
     r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_drop_site(*r).has_value();
 }
+// Advertise [ only for this actual admitted owner, exact carried off
+// detector, a usable ordinary drop site and native stock-compatible model.
+// The accepted action additionally preflights stock loader asset lists;
+// do not scan sound files or allocate models every readiness frame.
+bool managed_echo_drop_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
+    if(!managed_action_context()||pending_inventory::managed_world_drop_blocked()||!pending_inventory::managed_world_echo_drop_available(exact))return false;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->participant)return false;
+    const auto owner=r->managed->role_life.mark();
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||
+       r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active())return false;
+    const auto state=managed_medkit_inventory(*r);
+    if(!state||state->detector||managed_supply::world_drop::count_kind(*state,personal::Kind::echo)!=1)return false;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->managed->ruck||!managed_drop_site(*r))return false;
+    return r->managed->ruck->can_drop_echo(*state,[&](const auto& e){return exact_supply(*r,e);},
+        [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);});
+}
 native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     auto caps=managed_supply_caps(exact);
     if(managed_bandage_treatment_ready(h,lease,binding,exact))caps|=native_guest_action::use_bandage_cap|native_guest_action::refresh_weapon_cap;
@@ -207,10 +225,16 @@ static native_guest_action::Outcome world_drop_outcome(const managed_supply::wor
         value.jacket_known=result.jacket_known;value.jacket_carried=result.jacket_carried;
         value.echo_known=result.echo_known;value.echo_carried=result.echo_carried;
         if(result.moved_kind==personal::Kind::echo){
-            // Exactly one actual detached native detector credit; no active
-            // equipped detector or world promotion from this recipe.
-            if(result.status!=Status::applied||result.moved_before!=0||result.moved_drop||result.moved_box||!result.echo_known||!result.echo_carried)return {na::Status::recovery};
-            value.native_echo_pickup=true;
+            // Separate actual 0->1 private pickup and 1->0 stock public
+            // promotion. Neither is an active detector or box extraction.
+            if(result.status!=Status::applied||result.moved_box||!result.echo_known)return {na::Status::recovery};
+            if(result.moved_drop){
+                if(result.moved_before!=1||result.echo_carried)return {na::Status::recovery};
+                value.native_echo_drop=true;
+            }else{
+                if(result.moved_before!=0||!result.echo_carried)return {na::Status::recovery};
+                value.native_echo_pickup=true;
+            }
         }else if(result.moved_kind==personal::Kind::jacket){
             // Distinct exact native 0->1 pickup and 1->0 promotion. Neither
             // is box extraction, consumption, armor slot or synthetic equip.
@@ -342,6 +366,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         (void)endpoint_.set_native_guest_jacket_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,r->managed->exact));
         (void)endpoint_.set_native_guest_jacket_drop_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_jacket_drop_ready(h,lease,binding,r->managed->exact));
         (void)endpoint_.set_native_guest_echo_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_echo_ready(h,lease,binding,r->managed->exact));
+        (void)endpoint_.set_native_guest_echo_drop_host(lease,r->managed->action_receipt->status!=na::Status::recovery&&managed_echo_drop_ready(h,lease,binding,r->managed->exact));
         if(endpoint_.complete_native_guest_action(lease,*r->managed->action_receipt))r->managed->action_receipt.reset();
     }
     if(r->managed->drop_pending){
@@ -369,17 +394,18 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
                    (!outcome.jacket_known||(complete.jacket_known&&complete.jacket_carried==outcome.jacket_carried))&&
                    (!outcome.echo_known||(complete.echo_known&&complete.echo_carried==outcome.echo_carried))){
                     complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;
-                    complete.native_jacket_pickup=outcome.native_jacket_pickup;complete.native_jacket_drop=outcome.native_jacket_drop;complete.native_echo_pickup=outcome.native_echo_pickup;
+                    complete.native_jacket_pickup=outcome.native_jacket_pickup;complete.native_jacket_drop=outcome.native_jacket_drop;complete.native_echo_pickup=outcome.native_echo_pickup;complete.native_echo_drop=outcome.native_echo_drop;
                     complete.native_box_code=outcome.native_box_code;complete.native_box_before=outcome.native_box_before;
                     const bool box_matches=!complete.native_box_code||
                         na::matches_verb(na::expanded_box_action(complete.native_box_code-1u),complete);
                     const bool jacket_matches=(!complete.native_jacket_pickup||na::matches_verb(na::Verb::pickup_jacket,complete))&&
                         (!complete.native_jacket_drop||na::matches_verb(na::Verb::drop_jacket,complete));
-                    const bool echo_matches=!complete.native_echo_pickup||na::matches_verb(na::Verb::pickup_echo,complete);
+                    const bool echo_matches=(!complete.native_echo_pickup||na::matches_verb(na::Verb::pickup_echo,complete))&&
+                        (!complete.native_echo_drop||na::matches_verb(na::Verb::drop_echo,complete));
                     outcome=na::valid(complete)&&jacket_matches&&box_matches&&echo_matches?complete:incomplete();
                 }else outcome=incomplete();
             }else outcome=incomplete();
-            if(outcome.status==na::Status::applied&&(r->managed->jacket_pending!=outcome.native_jacket_pickup||r->managed->jacket_drop_pending!=outcome.native_jacket_drop||r->managed->echo_pending!=outcome.native_echo_pickup||
+            if(outcome.status==na::Status::applied&&(r->managed->jacket_pending!=outcome.native_jacket_pickup||r->managed->jacket_drop_pending!=outcome.native_jacket_drop||r->managed->echo_pending!=outcome.native_echo_pickup||r->managed->echo_drop_pending!=outcome.native_echo_drop||
                r->managed->box_pending!=outcome.native_box_code))outcome={na::Status::recovery};
         }
         // The native provider is no longer pending. Re-stamp this exact role
@@ -388,11 +414,12 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         if(outcome.status==na::Status::recovery)(void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
         (void)endpoint_.set_native_guest_extended_supply_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_extended_supply_mask(*admitted));
         (void)endpoint_.set_native_guest_expanded_boxes_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_expanded_box_mask(*admitted));
-        r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->jacket_drop_pending=false;r->managed->echo_pending=false;r->managed->box_pending=0;
+        r->managed->drop_pending=false;r->managed->jacket_pending=false;r->managed->jacket_drop_pending=false;r->managed->echo_pending=false;r->managed->echo_drop_pending=false;r->managed->box_pending=0;
         (void)endpoint_.set_native_guest_consumption_host(lease,outcome.status==na::Status::recovery?std::uint8_t{}:managed_consumption_mask(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_jacket_host(lease,outcome.status!=na::Status::recovery&&managed_jacket_ready(h,lease,binding,*admitted));
         (void)endpoint_.set_native_guest_jacket_drop_host(lease,outcome.status!=na::Status::recovery&&managed_jacket_drop_ready(h,lease,binding,*admitted));
-        (void)endpoint_.set_native_guest_echo_host(lease,outcome.status!=na::Status::recovery&&managed_echo_ready(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
+        (void)endpoint_.set_native_guest_echo_host(lease,outcome.status!=na::Status::recovery&&managed_echo_ready(h,lease,binding,*admitted));
+        (void)endpoint_.set_native_guest_echo_drop_host(lease,outcome.status!=na::Status::recovery&&managed_echo_drop_ready(h,lease,binding,*admitted));r->managed->action_receipt=outcome;
         if(endpoint_.complete_native_guest_action(lease,outcome))r->managed->action_receipt.reset();
         return;
     }
@@ -409,6 +436,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
     (void)endpoint_.set_native_guest_jacket_host(lease,managed_jacket_ready(h,lease,binding,exact_scope));
     (void)endpoint_.set_native_guest_jacket_drop_host(lease,managed_jacket_drop_ready(h,lease,binding,exact_scope));
     (void)endpoint_.set_native_guest_echo_host(lease,managed_echo_ready(h,lease,binding,exact_scope));
+    (void)endpoint_.set_native_guest_echo_drop_host(lease,managed_echo_drop_ready(h,lease,binding,exact_scope));
     update_managed_combat_caps(h,lease,binding);
     const bool handled=endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -468,6 +496,21 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
             // Actual server and Level removal first, native passive credit
             // second. No success while the original world child exists.
             row->managed->drop_pending=outcome.status==na::Status::pending;row->managed->echo_pending=row->managed->drop_pending;
+            if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
+            }
+            if(outcome.status==na::Status::applied){
+                (void)pending_inventory::managed_world_postcondition_fault(*admitted,owner);return {na::Status::recovery};
+            }
+            return outcome;
+        }
+        if(verb==na::Verb::drop_echo){
+            if(!denied.echo_known||!denied.echo_carried||!managed_echo_drop_ready(h,lease,binding,*admitted))return denied;
+            const auto outcome=world_drop_outcome(pending_inventory::begin_managed_world_drop(*admitted,personal::Kind::echo));
+            row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {na::Status::recovery};
+            // Actual same CSE enters stock ALife custody; pending until
+            // ordinary online source + verified native palette and bag.
+            row->managed->drop_pending=outcome.status==na::Status::pending;row->managed->echo_drop_pending=row->managed->drop_pending;
             if(outcome.status==na::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
                 const auto actual=managed_medkit_inventory(*row);return actual?known_supply_outcome(na::Status::denied,*actual):na::Outcome{na::Status::denied};
             }

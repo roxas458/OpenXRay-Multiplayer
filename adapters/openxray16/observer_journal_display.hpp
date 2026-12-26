@@ -53,9 +53,9 @@ public:
            !(role->scope.identity==native_guest_actor::game_identity(*position))||role->scope.actor_sequence>position->sequence)return;
         position_=position;
     }
-    void draw(float compact_top=54.f){
+    float draw(float compact_top=54.f,unsigned compact_limit=UINT32_MAX){
         auto* font=UI().Font().pFontLetterica18Russian;
-        if(!font||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||Device.dwWidth<160||Device.dwHeight<120)return compact_top;
         const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
         const float h=std::max(14.f,font->CurrentHeight_()+3.f);float y=paged_.visible()?54.f:compact_top;
         const bool multi=font->IsMultibyte();
@@ -93,18 +93,19 @@ public:
                 const auto fitted=journal_view::fit(target,float(Device.dwWidth)*.85f,width);
                 const auto bytes=journal_view::font_bytes(fitted,multi,ru_);font->Out(20,y,"%s",bytes.c_str());
             }
-            font->SetColor(old);return;
+            font->SetColor(old);return y;
         }
+        unsigned drawn=0;
         for(const auto& row:lines_){
-            if(y+h>Device.dwHeight*.6f)break;
+            if(drawn>=compact_limit||y+h>Device.dwHeight*.6f)break;
             const auto part=dialogue_view::wrap(row,float(Device.dwWidth)*.85f,1,width);if(part.empty())continue;
-            const auto bytes=journal_view::font_bytes(part[0],multi,ru_);font->Out(20,y,"%s",bytes.c_str());y+=h;
+            const auto bytes=journal_view::font_bytes(part[0],multi,ru_);font->Out(20,y,"%s",bytes.c_str());y+=h;++drawn;
         }
         if(y+h<=Device.dwHeight*.65f){
             const auto hint=journal_view::fit(journal_view::tr(ru_,"J: complete host quest journal",u8"J: полный журнал заданий хоста"),float(Device.dwWidth)*.85f,width);
-            const auto bytes=journal_view::font_bytes(hint,multi,ru_);font->Out(20,y,"%s",bytes.c_str());
+            const auto bytes=journal_view::font_bytes(hint,multi,ru_);font->Out(20,y,"%s",bytes.c_str());y+=h;
         }
-        font->SetColor(old);
+        font->SetColor(old);return y;
     }
 };
 }

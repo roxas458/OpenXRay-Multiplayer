@@ -37,7 +37,7 @@ struct Key{
 inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage;}
 inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;}
 inline bool supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
-inline bool promotion_supported(personal::Kind kind)noexcept{return supported(kind)||kind==personal::Kind::jacket;}
+inline bool promotion_supported(personal::Kind kind)noexcept{return supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo;}
 // Deliberately separate from the consuming debit allowlist. Only one actual
 // passive pristine jacket may be handed into normal public stock custody.
 inline std::optional<personal::State> project_jacket(const personal::State& before){
@@ -47,6 +47,15 @@ inline std::optional<personal::State> project_jacket(const personal::State& befo
     if(at==after.items.end()||!jacket_recipe::item(*at))return {};
     after.items.erase(at);return pending_inventory::managed_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
 }
+// Echo also has an independent pristine passive world promotion. It is
+// never a consuming debit, detector activation, NPC handoff or box item.
+inline std::optional<personal::State> project_echo(const personal::State& before){
+    if(!pending_inventory::managed_state(before)||before.detector||count_kind(before,personal::Kind::echo)!=1)return {};
+    auto after=before;
+    const auto at=std::find_if(after.items.begin(),after.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
+    if(at==after.items.end()||!echo_recipe::item(*at))return {};
+    after.items.erase(at);return pending_inventory::managed_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
+}
 // Deliberately separate from world pickup (which may later admit passive
 // equipment) and the typed story NPC handoff. No new input capability here.
 inline bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(kind)||kind==personal::Kind::antirad||food(kind);}
@@ -54,7 +63,7 @@ inline bool box_supported(personal::Kind kind)noexcept{return reviewed_handoff(k
 // full-bag postcondition. Old H/G/F/B/N/V/M retain their prior receipts.
 inline Outcome movement_receipt(const personal::State& after,personal::Kind kind,unsigned before,bool drop,bool box=false)noexcept{
     auto result=actual_receipt(Status::applied,after);
-    if(result.status!=Status::applied||(!promotion_supported(kind)&&!(kind==personal::Kind::echo&&!drop))||before>personal::capacity||(box&&(drop||!box_supported(kind))))return {Status::recovery};
+    if(result.status!=Status::applied||!promotion_supported(kind)||before>personal::capacity||(box&&(drop||!box_supported(kind))))return {Status::recovery};
     const auto now=count_kind(after,kind);
     if(drop?before!=now+1u:now!=before+1u)return {Status::recovery};
     if(kind==personal::Kind::antirad||food(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo){result.moved_kind=kind;result.moved_before=std::uint8_t(before);result.moved_drop=drop;result.moved_box=box;}

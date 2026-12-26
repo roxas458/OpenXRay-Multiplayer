@@ -19,7 +19,7 @@ ordered(h,'Config','protected_section','CLSID_EQUIPMENT_STALKER','"visual"','"ac
 assert not any(x in h for x in ('ApplySkinModel(', 'ReloadBonesProtection(', 'OnMoveToSlot(', 'net_Spawn(', 'ChangeVisual('))
 patch=read('tools/patch_host_resources.py');assert 'LocalJacket' in patch and 'OXRMP_LoadOutfitParameters' in patch and 'CustomOutfit.cpp' in patch
 policy=read('adapters/openxray16/pending_inventory_activation.hpp');ordered(policy,'state.outfit||state.detector','passive_jacket=0','personal::Kind::jacket','++passive_jacket>1','jacket_recipe::item(item)','legacy_state','row.kind==personal::Kind::jacket')
-ruck=read('adapters/openxray16/managed_stock_ruck.hpp');ordered(ruck,'jacket=u.kind==personal::Kind::jacket','(pm||ammo||echo)&&in_escrow','else if(jacket)','jacket_exact(*u.local','jacket=row.kind==personal::Kind::jacket','create_jacket_local(row)','create_jacket_entity(row)','jacket_exact(*next.back().local','u.kind==personal::Kind::jacket','jacket_exact(*u.local')
+ruck=read('adapters/openxray16/managed_stock_ruck.hpp');ordered(ruck,'jacket=u.kind==personal::Kind::jacket','(pm||ammo)&&in_escrow','else if(jacket)','jacket_exact(*u.local','jacket=row.kind==personal::Kind::jacket','create_jacket_local(row)','create_jacket_entity(row)','jacket_exact(*next.back().local','u.kind==personal::Kind::jacket','jacket_exact(*u.local')
 assert 'old_jacket!=prior.items.end()&&(jacket==audited.items.end()||!(*old_jacket==*jacket))' in read('adapters/openxray16/managed_supply_checkpoint.hpp')
 profile=read('core/include/oxrmp/personal_profile.hpp');starter=profile[profile.index('inline State managed_starter()'):profile.index('struct Record')];assert 'Kind::jacket' not in starter
 pickup=read('adapters/openxray16/managed_world_drop.hpp')

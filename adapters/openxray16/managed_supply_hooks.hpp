@@ -61,6 +61,7 @@ bool bind_managed_world_pickup(lifetime::Mark,PickupBegin,PickupPoll) noexcept;
 bool managed_world_pickup_available(const guest_story::Scope&) noexcept;
 bool managed_world_jacket_available(const guest_story::Scope&) noexcept;
 bool managed_world_echo_available(const guest_story::Scope&) noexcept;
+bool managed_world_echo_drop_available(const guest_story::Scope&) noexcept;
 bool managed_world_jacket_drop_available(const guest_story::Scope&) noexcept;
 managed_supply::world_drop::Outcome begin_managed_world_pickup(const guest_story::Scope&,personal::Kind kind=personal::Kind::medkit) noexcept;
 bool managed_world_bandage_available(const guest_story::Scope&) noexcept;

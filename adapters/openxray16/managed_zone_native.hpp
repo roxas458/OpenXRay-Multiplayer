@@ -23,12 +23,7 @@ namespace {
 using Clock=std::chrono::steady_clock;
 constexpr std::size_t capacity=64;
 struct Hint {native_guest_actor::Observation actor;observer_control::Lease lease;std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};Clock::time_point at;};
-struct Source {
-    std::uint16_t id{};std::uintptr_t object{},entity{};std::uint64_t revision{};std::uint32_t spawned{};StockPulse phase;
-    std::array<float,21> shape{};
-    bool same_lifetime(const Source& b)const noexcept{return id==b.id&&object==b.object&&entity==b.entity&&spawned==b.spawned&&shape==b.shape;}
-    bool same(const Source& b)const noexcept{return same_lifetime(b)&&revision==b.revision&&phase==b.phase;}
-};
+using Source=StockSource;
 struct Pulse {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
     std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};};
 // CRadioactiveZone stores its original f_time_affected per actual touched
@@ -56,8 +51,8 @@ bool allowed(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel
 bool hint_current(){const auto now=Clock::now();return hint&&hint->lease.alive()&&now>=hint->at&&now-hint->at<std::chrono::milliseconds(150)&&allowed()&&
     hint->epoch==native::connection_epoch()&&hint->scene==addr(g_pGameLevel)&&hint->physics==addr(physics_world());}
 std::optional<Source> owned_shape(CCustomZone& zone){
-    // Only the independently verified exact common or hairs stock class.
-    // No moving subclass/campfire/scripted or generic zone implementation.
+    // Only the independently verified exact common, hairs or radiation
+    // stock class. No moving subclass/campfire/generic zone implementation.
     if(!managed_zone_stock::family(zone)||!zone.IsEnabled()||zone.ID()==UINT16_MAX||
        zone.getDestroy()||!zone.getReady()||!zone.Local()||!zone.is_spawned()||zone.H_Parent()||Level().Objects.net_Find(zone.ID())!=&zone)return {};
     const auto host=campaign_native::HostAgentSource::bind(*g_actor);if(!host)return {};
@@ -66,14 +61,9 @@ std::optional<Source> owned_shape(CCustomZone& zone){
        entity->m_owner_id!=u32(-1)||entity->m_tClassID!=zone.GetClassId()||entity->m_tHitType!=zone.GetHitType()||
        (entity->m_story_id!=INVALID_STORY_ID&&host->sim.story_objects().object(entity->m_story_id,true)!=entity)||
        !campaign_native::host_world_row(entity,&host->local,host->sim.objects().object(zone.ID(),true),host->graph,zone.ID(),zone.cNameSect().c_str(),zone.story_id(),Level().name().c_str()))return {};
-    auto* shape=dynamic_cast<CCF_Shape*>(zone.GetCForm());
-    if(!shape||shape->Owner()!=&zone||shape->Shapes().size()!=1||shape->Shapes()[0].type!=0)return {};
-    const auto& s=shape->Shapes()[0].data.sphere;const auto& bound=shape->getSphere();const auto& x=zone.XFORM();const auto radius=zone.Radius();
-    if(!_valid(s.P)||!_valid(bound.P)||!_valid(x.i)||!_valid(x.j)||!_valid(x.k)||!_valid(x.c)||
-       !std::isfinite(s.R)||s.R<=0.f||!std::isfinite(bound.R)||bound.R<=0.f||!std::isfinite(radius)||radius<=0.f||radius>1000.f)return {};
+    const auto shape=managed_zone_stock::geometry(zone,*entity);if(!shape)return {};
     const auto rev=destroy_revision.load(std::memory_order_relaxed);if(!rev||rev==UINT64_MAX)return {};
-    return Source{zone.ID(),addr(&zone),addr(entity),rev,zone.spawn_time(),{}, {x.i.x,x.i.y,x.i.z,x.j.x,x.j.y,x.j.z,x.k.x,x.k.y,x.k.z,x.c.x,x.c.y,x.c.z,
-        s.P.x,s.P.y,s.P.z,s.R,bound.P.x,bound.P.y,bound.P.z,bound.R,radius}};
+    return Source{zone.ID(),addr(&zone),addr(entity),rev,zone.spawn_time(),{},*shape};
 }
 std::optional<Source> proof(CCustomZone& zone,bool secondary){
     if(!secondary&&zone.ZoneState()!=CCustomZone::eZoneStateBlowout)return {};
@@ -151,7 +141,7 @@ bool deliver(const Pulse& p){
                 forget_radio(p.source.id);return;
             }
             auto* contact=remember_radio(*ready_source,pose,lease,solved.step);if(!contact)return;
-            const auto raw=managed_zone_stock::radiation_power(*zone,guest);
+            const auto raw=managed_zone_stock::radiation_power(*zone,guest,ready_source->shape);
             const auto plan=raw?managed_zone_damage::field_plan(contact->affected,Device.fTimeGlobal,*raw,EPS):std::nullopt;
             if(!plan){forget_radio(p.source.id);return;}
             if(!plan->count){contact->affected=plan->affected;return;}
@@ -161,7 +151,7 @@ bool deliver(const Pulse& p){
             // each original equal dose in order, all or none, preserving
             // the actual binary32 accumulations rather than scaling HP.
             const float previous=contact->affected;
-            if(!native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*zone,ALife::eHitTypeRadiation,
+            if(!native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*still,ALife::eHitTypeRadiation,
                 BI_NONE,plan->dose,Fvector().set(0.f,0.f,0.f),false,plan->count)){
                 forget_radio(p.source.id);return;
             }
@@ -186,7 +176,7 @@ bool deliver(const Pulse& p){
         const auto still=proof(*zone,p.source.phase.secondary);if(!still||!p.source.same(*still)||!same_frame(p))return;
         // No physics impulse, ordinary event, sound or particle. The native
         // condition owner applies the original supported HP/power portion.
-        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*zone,zone->GetHitType(),u16(0),power,direction,secondary);
+        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*still,zone->GetHitType(),u16(0),power,direction,secondary,1);
     });
     return inspected||current;
 }
@@ -195,6 +185,13 @@ bool deliver(const Pulse& p){
 void clear() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     hint.reset();for(auto& p:pending)p.reset();for(auto& c:radio_contacts)c.reset();seen_count=0;
+#endif
+}
+bool stock_revision_current(std::uint64_t revision)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return revision&&revision!=UINT64_MAX&&destroy_revision.load(std::memory_order_relaxed)==revision;
+#else
+    (void)revision;return false;
 #endif
 }
 void stock_destroyed() noexcept{

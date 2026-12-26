@@ -179,6 +179,7 @@ bool install_ruck(Row& initial){
                !e->can_save())return S::recovery;
             if(!e->m_bOnline)return e->owner?S::recovery:S::pending;
             if(key.kind==personal::Kind::jacket)return ground_native::confirm_promoted_jacket(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
+            if(key.kind==personal::Kind::echo)return ground_native::confirm_promoted_echo(key.id,key.registry,key.entity,key.birth,key.origin)?S::applied:S::pending;
             return ground_native::confirm_promoted(key.id,key.registry,key.entity,key.birth,key.origin,key.kind)?S::applied:S::pending;
         }))return false;
     if(!pending_inventory::bind_managed_world_pickup(owner,

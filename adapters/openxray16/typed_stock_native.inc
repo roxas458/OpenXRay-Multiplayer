@@ -576,7 +576,7 @@ bool story_roots_unchanged(const Definition& d,const stock_quest::View& view,CAc
         const JournalKey key{journal_capture::content(task->m_ID.c_str()),task->m_ReceiveTime,0};
         const auto root=view.roots.find(key);const auto flags=metadata::dormant_info(*task,known);
         if(root==view.roots.end()||root->second!=task||!flags)return false;
-        actual.push_back({key,flags->complete_info,flags->fail_info,flags->completion,flags->failure});
+        actual.push_back({key,flags->complete_info,flags->fail_info,flags->completion,flags->failure,flags->signals});
     }
     std::sort(actual.begin(),actual.end(),[](const Sibling& a,const Sibling& b){return a.key<b.key;});
     return actual==d.siblings;
@@ -643,7 +643,7 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
             root=t;root_key=key;task=t->m_ID.c_str();selected_flags=info;
         }else{
             if(siblings.size()>=sibling_limit)return {};
-            siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure});
+            siblings.push_back({key,info->complete_info,info->fail_info,info->completion,info->failure,info->signals});
         }
     }
     std::sort(siblings.begin(),siblings.end(),[](const Sibling& x,const Sibling& y){return x.key<y.key;});
@@ -676,16 +676,27 @@ std::optional<Definition> derive_info(const std::string& dialogue,const std::str
     }
     if(grant){
         if(CGameTaskManager::m_gameTaskXml.GetLocalRoot()&&CGameTaskManager::m_gameTaskXml.GetLocalRoot()!=CGameTaskManager::m_gameTaskXml.GetRoot())return {};
-        selected_flags=metadata::dormant_flags(metadata::TaskFlags{tx->complete_info,tx->fail_info,{tx->complete_additional,{}},{tx->fail_additional,{}}},known);
+        selected_flags=metadata::dormant_flags(metadata::TaskFlags{tx->complete_info,tx->fail_info,{tx->complete_additional,{}},{tx->fail_additional,{}},tx->signals},known);
     }else if(!marker&&!metadata::loaded_task(*root,*tx))return {};
     if(!selected_flags||selected_flags->complete_info!=tx->complete_info||selected_flags->fail_info!=tx->fail_info||
-       selected_flags->completion.additional!=tx->complete_additional||selected_flags->failure.additional!=tx->fail_additional)return {};
+       selected_flags->completion.additional!=tx->complete_additional||selected_flags->failure.additional!=tx->fail_additional||!(selected_flags->signals==tx->signals))return {};
     auto unlocks=metadata::strings(portion.DialogNames());if(!unlocks)return {};
     std::vector<std::string> identity{raw,caption,tx->title,tx->text,std::to_string(tx->priority)};
     identity.insert(identity.end(),unlocks->begin(),unlocks->end());
     Definition d{kind,dialogue,phrase,info_id,task,tx->complete_info,label,have,lacks,root_key,std::move(identity),std::move(siblings)};
     d.fail_info=tx->fail_info;d.completion=selected_flags->completion;d.failure=selected_flags->failure;d.icon=tx->icon;d.map=std::move(marker);d.map_grant=std::move(map_grant);
     d.symbolic_effect=symbolic; // selected non-grant symbolic operation, actual empty native source
+    d.signals=tx->signals;
+    const auto& signal=selected_signal(d);
+    if(!signal.empty()){
+        // This is the original stock root's actual SetTaskState output,
+        // never a peer-provided extra give or invented reward. One new pure
+        // flag only; an already-held, task-bearing or scripted source is
+        // outside this transaction.
+        if(story.HasInfo(signal.c_str())||!stock_story_queue_idle(story))return {};
+        const auto source=current_story_source(signal);if(!source)return {};
+        d.outcome_source=*source;
+    }
     // Historical rows of an already-active repeatable native task may
     // share its ID but not its receive key. Prove real registry pointers
     // and exact source IDs, not merely a display-hash equality. No static
@@ -1064,7 +1075,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // immediately before any original mutation. An already delivered item
     // cannot be silently denied on a now unavailable presentation witness.
     const auto before_xml=story_only(d.kind)?std::optional<metadata::TaskXml>{}:metadata::task_xml(CGameTaskManager::m_gameTaskXml,d.task);
-    if(!story_only(d.kind)&&(!before_xml||!(before_xml->icon==d.icon)||!map_source_matches(before_xml->map,d.map,d.map_grant))){
+    if(!story_only(d.kind)&&(!before_xml||!(before_xml->signals==d.signals)||!(before_xml->icon==d.icon)||!map_source_matches(before_xml->map,d.map,d.map_grant))){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
     }
@@ -1089,6 +1100,20 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // with an unchanged map registry proof before/after the stock write.
     std::optional<StoryMarkers> before_story_markers;const vGameTasks* before_story_tasks=nullptr;
     std::optional<metadata::InfoRows> expected_removed_info,before_pair_info;
+    std::optional<metadata::InfoRows> before_outcome_info,first_outcome_info,expected_outcome_info;
+    const auto& signal=selected_signal(d);
+    if(d.outcome_source){
+        // No other local stock participant, pending event or active script
+        // callback can interleave the two original additions. The stock
+        // manager itself will grant the second flag, not this adapter.
+        if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
+        if(!stock_story_queue_idle(*story)||!(current_story_source(signal)==d.outcome_source)||
+           story->HasInfo(signal.c_str())||!exclusive.clean()){
+            gate().deny_unstarted(receipt);return Status::stale;
+        }
+        before_outcome_info=canonical_info_rows(*story);
+        if(!before_outcome_info||before_outcome_info->size()>8190){gate().deny_unstarted(receipt);return Status::stale;}
+    }
     if(story_only(d.kind)){
         before_story_tasks=Level().GameTaskManager().OXRMP_TaskRows();
         before_story_markers=story_markers();
@@ -1113,7 +1138,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             gate().deny_unstarted(receipt);return Status::stale;
         }
     }
-    if(flag_only(d.kind)){
+    if(info_receipt_required(d)){
         const auto flags=canonical_info(*story);
         if(!flags||!gate().prepare_progress(receipt,*flags)||!exclusive.clean()){
             gate().deny_unstarted(receipt);return Status::stale;
@@ -1134,6 +1159,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // no task ID from wire. Stock duplicate info
     // check guards the event echo and repeat across reconnect/save.
     oxrmp::native::invalidate_journal_observation();
+    const auto primary_time=Level().GetGameTime();
+    if(d.outcome_source&&(!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==before_outcome_info)||!exclusive.clean())){
+        gate().deny_unstarted(receipt);return Status::stale;
+    }
     if(d.kind==Kind::story_replace){
         // Exact direct-local stock owner, no queued echo from either side.
         // OnReceiveInfo is the same public override invoked synchronously
@@ -1165,10 +1194,16 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){gate().deny_unstarted(receipt);return Status::stale;}
         story->OnDisableInfo(d.give_info.c_str());
     }else story->TransferInfo(d.give_info.c_str(),true);
+    const auto primary_end=Level().GetGameTime();
+    if(d.outcome_source){
+        first_outcome_info=canonical_info_rows(*story);
+        if(!before_outcome_info||!first_outcome_info||!metadata::exact_info_append(*before_outcome_info,*first_outcome_info,d.give_info,primary_time,primary_end)||
+           story->HasInfo(signal.c_str())){quarantine(receipt);return Status::requires_recovery;}
+    }
     const bool resolved=!lookup||lookup->accepted();lookup.reset(); // no grant lookup during subsequent native effects
     if(!resolved){quarantine(receipt);return Status::requires_recovery;}
     const auto immediate=canonical();
-    if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
+    if(!exclusive.clean()||!immediate||!(immediate->context==v->proof.scope.context)||g_actor!=story||!terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());},false)||!callbacks_clear(*story)){quarantine(receipt);return Status::requires_recovery;}
     if(d.symbolic_effect&&!(current_story_source(d.give_info)==d.symbolic_effect)){
         quarantine(receipt);return Status::requires_recovery;
     }
@@ -1182,7 +1217,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto terminal=d.kind==Kind::progress?eTaskStateInProgress:
             (d.kind==Kind::fail?eTaskStateFail:eTaskStateCompleted);
         if(!d.root||!v->root||!checked->roots.count(*d.root)||checked->roots.at(*d.root)!=v->root||!current_xml||
-           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||current_xml->fail_additional!=d.failure.additional||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
+           current_xml->complete_info!=d.complete_info||current_xml->fail_info!=d.fail_info||current_xml->complete_additional!=d.completion.additional||current_xml->fail_additional!=d.failure.additional||!(current_xml->signals==d.signals)||!(current_xml->icon==d.icon)||!metadata::loaded_task(*v->root,*current_xml,d.map)||
            v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()!=terminal){quarantine(receipt);return Status::requires_recovery;}
         if(d.map){
             const auto exact=active_task_marker(v->root,*current_xml);
@@ -1190,7 +1225,23 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         }
         // A genuine earlier AND condition leaves the actual task active.
         // SetTaskState(inprogress) is not harmless: do not call it at all.
-        if(d.kind!=Kind::progress)Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
+        if(d.kind!=Kind::progress){
+            if(d.outcome_source&&(!first_outcome_info||!(canonical_info_rows(*story)==first_outcome_info)||
+               !(current_story_source(signal)==d.outcome_source)||story->HasInfo(signal.c_str())||
+               !callbacks_clear(*story)||!exclusive.clean())){quarantine(receipt);return Status::requires_recovery;}
+            const auto outcome_time=Level().GetGameTime();
+            Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE);
+            const auto outcome_end=Level().GetGameTime();
+            if(d.outcome_source){
+                expected_outcome_info=canonical_info_rows(*story);
+                // Stock SGameTaskObjective::SetTaskState -> SendInfo has
+                // applied the original XML flag. Never grant it a second time.
+                if(!first_outcome_info||!expected_outcome_info||!metadata::exact_info_append(*first_outcome_info,*expected_outcome_info,signal,outcome_time,outcome_end)||
+                   !(current_story_source(signal)==d.outcome_source)||!callbacks_clear(*story)||!exclusive.clean()){
+                    quarantine(receipt);return Status::requires_recovery;
+                }
+            }
+        }
     }
     auto after=canonical();const auto host=read_actor(ticket,witness);const auto* scope=host?&host->scope:nullptr;
     auto* guest=after&&host?current_actor(*host,after->context):nullptr;
@@ -1227,7 +1278,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         return current&&current->proof==*d.map&&current->roster==*before_markers;
     };
     const bool settled=d.kind==Kind::finish||d.kind==Kind::fail;
-    if(!story_only(d.kind)&&(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||tx->fail_additional!=d.failure.additional||!(tx->icon==d.icon)||
+    if(!story_only(d.kind)&&(!tx||!task||g_actor!=story||tx->complete_info!=d.complete_info||tx->fail_info!=d.fail_info||tx->complete_additional!=d.completion.additional||tx->fail_additional!=d.failure.additional||!(tx->signals==d.signals)||!(tx->icon==d.icon)||
        !map_source_matches(tx->map,d.map,d.map_grant)||!metadata::loaded_task(*task,*tx,actual_map,settled)||
        !terminal_info_readback(d,[&](const std::string& flag){return story->HasInfo(flag.c_str());})||
        (d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||
@@ -1246,6 +1297,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(!npc_cash){quarantine(receipt);return Status::requires_recovery;}
     }
 #endif
+    if(d.outcome_source){
+        const auto flags=canonical_info(*story);
+        if(!flags||!expected_outcome_info||!(canonical_info_rows(*story)==expected_outcome_info)||
+           !exclusive.clean()||!gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+    }
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         // No money until the actual canonical stock transition is complete,
@@ -1290,6 +1348,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             quarantine(receipt);return Status::requires_recovery;
         }
     }
+    if(d.outcome_source&&(!expected_outcome_info||!(canonical_info_rows(*story)==expected_outcome_info)||
+       !(current_story_source(signal)==d.outcome_source))){quarantine(receipt);return Status::requires_recovery;}
     if((d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
     // Existing canonical owner-frame journal updater publishes the actual

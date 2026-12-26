@@ -43,9 +43,10 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
         std::strcmp(section,"bread")==0?personal::Kind::bread:
         std::strcmp(section,"kolbasa")==0?personal::Kind::sausage:
         std::strcmp(section,"conserva")==0?personal::Kind::tin:
-        std::strcmp(section,managed_supply::jacket_recipe::section)==0?personal::Kind::jacket:personal::Kind{};
-    const auto* recipe=resident_inventory::recipe(kind);const bool jacket=kind==personal::Kind::jacket;
-    if(!wd::promotion_supported(kind)||(jacket?e.m_tClassID!=CLSID_EQUIPMENT_STALKER:(!recipe||e.m_tClassID!=recipe->cls)))return {};
+        std::strcmp(section,managed_supply::jacket_recipe::section)==0?personal::Kind::jacket:
+        std::strcmp(section,managed_supply::echo_recipe::section)==0?personal::Kind::echo:personal::Kind{};
+    const auto* recipe=resident_inventory::recipe(kind);const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo;
+    if(!wd::promotion_supported(kind)||(jacket?e.m_tClassID!=CLSID_EQUIPMENT_STALKER:echo?e.m_tClassID!=CLSID_DETECTOR_SIMPLE:(!recipe||e.m_tClassID!=recipe->cls)))return {};
     if(!owned_supply(r,e,ticket,birth)||!bag.alive()||!r.managed||!r.managed->ruck||
        e.ID_Parent!=UINT16_MAX||e.owner!=r.client||e.m_bALifeControl||e.m_bOnline||e.m_bDirectControl||e.m_alife_simulator||
        e.m_physics_disabled||e.m_u8NumItems||e.ID_Phantom!=UINT16_MAX||e.RespawnTime||e.m_story_id!=INVALID_STORY_ID||e.m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
@@ -58,6 +59,11 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
         // ALife registration/on_register lifecycle, no custom script hooks.
         const auto config=managed_supply::jacket_native::config();
         if(!config||!managed_supply::jacket_native::native_entity(e,*config)||!managed_supply::jacket_native::mesh_exists(*config))return {};
+    }else if(echo){
+        // Direct CSE_ALifeItemDetector also inherits the ordinary native
+        // registration lifecycle, with no custom on_register or story hook.
+        const auto config=managed_supply::echo_native::config();
+        if(!config||!managed_supply::echo_native::native_entity(e,*config)||!managed_supply::echo_native::mesh_exists(*config)||!managed_supply::echo_native::world_loader_ready())return {};
     }else if(std::strcmp(section,recipe->section)||typeid(e)!=typeid(CSE_ALifeItem)||!resident_inventory::NativeSupply::config(kind))return {};
     if(e.can_save()||!e.match_configuration())return {};
     if(!g_ai_space||!g_ai_space->get_alife()||!g_pGameLevel||Level().Server!=&server_||!pSettings||
@@ -69,7 +75,7 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
     const auto id=e.ID;auto& level=graph.level();const auto& points=graph.objects();
     if(!sim.initialized()||&sim.server()!=static_cast<IPureServer*>(&server_)||!graph.actor()||
        site.game>=points.size()||registry.object(id,true)||level.object(id,true)||Level().Objects.net_Find(id)||
-       !(jacket?ground_native::ready_promoted(id,kind):ground_native::ready_promoted(id)))return {};
+       !((jacket||echo)?ground_native::ready_promoted(id,kind):ground_native::ready_promoted(id)))return {};
     const auto& offline=points[site.game].objects().objects();
     if(offline.find(id)!=offline.end())return {};
     // The existing stock ID generator reservation remains intact. A node
@@ -112,7 +118,8 @@ std::optional<managed_supply::world_drop::Key> promote_drop(Row& r,const WorldDr
     e.m_tNodeID=site.node;e.m_tGraphID=site.game;e.m_fDistance=site.distance;e.s_RP=0xFE;
     if(!e.can_save()||!e.can_switch_online()||!e.used_ai_locations())return rollback();
     // Calls actual native registry insertion for this exact unparented
-    // exact direct CSE_ALifeItem or CSE_ALifeItemCustomOutfit. These types have no scheduled/group/story registration
+    // exact direct CSE_ALifeItem, CSE_ALifeItemCustomOutfit or CSE_ALifeItemDetector.
+    // These types have no scheduled/group/story registration
     // or custom spawn callback. A-Life owns the item only after this check.
     try{sim.register_object(&e,true);}catch(...){return rollback();}
     const auto row=offline.find(id);

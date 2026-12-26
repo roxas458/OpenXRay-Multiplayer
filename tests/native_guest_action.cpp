@@ -463,5 +463,44 @@ int main(){
     panel.update(echo_ready,true);panel.echo_key(true);CHECK(!panel.take()); // ending dialogue cannot submit held key
     panel.echo_key(false);panel.echo_key(true);CHECK(panel.take()==na::Verb::pickup_echo);
     panel.sent(na::Verb::pickup_echo);panel.update(echo_applied,true);panel.echo_key(true);CHECK(!panel.take());
+    // OP14 distinct passive detector promotion; no previous pickup
+    // affordance can grant a drop. The historical pre-state is carried.
+    CHECK(na::echo_drop_candidate(0)==na::Verb::subscribe_echo_drop&&na::echo_drop_candidate(2)==na::Verb::subscribe_echo_drop&&
+          na::echo_drop_candidate(3)==na::Verb::subscribe_echo&&na::echo_drop_candidate(na::echo_drop_last_attempt)==na::Verb::subscribe);
+    CHECK(na::echo_drop_upgrade_candidate(echo_idle,3)==na::Verb::subscribe_echo_drop);
+    auto echo_drop_ready=echo_applied;echo_drop_ready.status=na::Status::idle;
+    echo_drop_ready.native_echo_pickup=false;echo_drop_ready.echo_drop_available=true;
+    CHECK(na::valid(echo_drop_ready)&&na::action_available(na::Verb::drop_echo,echo_drop_ready)&&!na::action_available(na::Verb::drop_echo,echo_applied));
+    CHECK(!na::capability(na::Verb::drop_echo)&&na::world_verb(na::Verb::drop_echo)&&!na::echo_verb(na::Verb::drop_echo));
+    const na::Receipt echo_drop_idle{ack,0,echo_drop_ready,true,true,true,true,true,true,true,true,true,true,true,true};
+    CHECK(na::upgrades_extended_idle(echo_idle,echo_drop_idle)&&!na::upgrades_extended_idle(echo_drop_idle,echo_idle));
+    const na::Request echo_drop_intent{ack,na::Verb::drop_echo,101};const auto echo_drop_intent_bytes=na::wire::encode(echo_drop_intent);
+    CHECK(echo_drop_intent_bytes.size()==na::wire::header+5&&na::wire::request(echo_drop_intent_bytes.data(),echo_drop_intent_bytes.size())->verb==echo_drop_intent.verb);
+    auto echo_dropped=echo_drop_ready;echo_dropped.status=na::Status::applied;echo_dropped.echo_carried=false;
+    echo_dropped.echo_drop_available=false;echo_dropped.native_echo_drop=true;
+    const na::Receipt echo_drop_reply{ack,101,echo_dropped,true,true,true,true,true,true,true,true,true,true,true,true};
+    const auto echo_drop_bytes=na::wire::encode(echo_drop_reply);
+    CHECK(echo_drop_bytes.size()==na::wire::receipt_size(true,true,true,true,true,true,true,true,true,true,true,true)&&echo_drop_bytes[3]==14);
+    const auto echo_drop_decoded=na::wire::receipt(echo_drop_bytes.data(),echo_drop_bytes.size());
+    CHECK(echo_drop_decoded&&na::echo_drop_receipt_follows(echo_drop_intent,*echo_drop_decoded,echo_drop_ready)&&!na::action_available(na::Verb::drop_echo,echo_dropped));
+    auto bad_echo_drop=echo_drop_reply;bad_echo_drop.echo_drop=false;CHECK(na::wire::encode(bad_echo_drop).empty());
+    bad_echo_drop=echo_drop_reply;bad_echo_drop.value.echo_carried=true;CHECK(!na::valid(bad_echo_drop));
+    bad_echo_drop=echo_drop_reply;bad_echo_drop.value.native_echo_drop=false;CHECK(!na::echo_drop_receipt_follows(echo_drop_intent,bad_echo_drop,echo_drop_ready));
+    bad_echo_drop=echo_drop_reply;bad_echo_drop.value.native_echo_pickup=true;CHECK(!na::valid(bad_echo_drop));
+    bad_echo_drop=echo_drop_reply;++bad_echo_drop.ack.scope.identity.birth;CHECK(!na::echo_drop_receipt_follows(echo_drop_intent,bad_echo_drop,echo_drop_ready));
+    bad_echo_drop=echo_drop_reply;++bad_echo_drop.ordinal;CHECK(!na::echo_drop_receipt_follows(echo_drop_intent,bad_echo_drop,echo_drop_ready));
+    CHECK(!na::echo_drop_receipt_follows(echo_drop_intent,echo_drop_reply,echo_ready)); // pre-state absent
+    auto full_echo_after=full_echo;full_echo_after.status=na::Status::applied;full_echo_after.echo_carried=false;full_echo_after.native_echo_drop=true;
+    ++full_echo_after.extended.counts[0];CHECK(!na::valid(full_echo_after)); // impossible pre-promotion total 65
+    auto malformed_echo_drop=echo_drop_bytes;malformed_echo_drop.back()|=4;CHECK(!na::wire::receipt(malformed_echo_drop.data(),malformed_echo_drop.size()));
+    CHECK(na::wire::encode(echo_reply)==echo_bytes); // exact older op13 bytes
+    panel.clear();panel.focus(true);panel.update(echo_applied,true);panel.echo_drop_key(true);CHECK(!panel.take());
+    panel.update(echo_drop_ready,true);panel.echo_drop_key(true);CHECK(!panel.take()); // older held [ cannot replay
+    panel.echo_drop_key(false);panel.echo_drop_key(true);CHECK(panel.take()==na::Verb::drop_echo);
+    panel.echo_key(true);CHECK(!panel.take()); // ] is independent, already carrying
+    panel.echo_drop_key(false);panel.update({},false);panel.echo_drop_key(true);CHECK(!panel.take());
+    panel.update(echo_drop_ready,true);panel.echo_drop_key(true);CHECK(!panel.take());
+    panel.echo_drop_key(false);panel.echo_drop_key(true);CHECK(panel.take()==na::Verb::drop_echo);
+    panel.sent(na::Verb::drop_echo);panel.update(echo_dropped,true);panel.echo_drop_key(true);CHECK(!panel.take());
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

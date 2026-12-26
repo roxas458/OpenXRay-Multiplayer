@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include "managed_zone_geometry.hpp"
 class CCustomZone;
 namespace oxrmp::managed_zone_native {
 // Actual phase recipe from one stock primary AffectObjects or completed
@@ -16,6 +17,15 @@ struct StockPulse {
     bool operator==(const StockPulse& b)const noexcept{return previous==b.previous&&current==b.current&&explosion==b.explosion&&
         type==b.type&&ignore_small==b.ignore_small&&config==b.config&&secondary==b.secondary&&state==b.state;}
 };
+// Numeric owner-local receipt, never a borrowed zone or CSE pointer. It is
+// constructed only from the actual native stock callback's current source.
+struct StockSource {
+    std::uint16_t id{};std::uintptr_t object{},entity{};std::uint64_t revision{};std::uint32_t spawned{};StockPulse phase;
+    managed_zone_geometry::Geometry shape{};
+    bool same_lifetime(const StockSource& b)const noexcept{return id==b.id&&object==b.object&&entity==b.entity&&spawned==b.spawned&&shape==b.shape;}
+    bool same(const StockSource& b)const noexcept{return same_lifetime(b)&&revision==b.revision&&phase==b.phase;}
+};
+bool stock_revision_current(std::uint64_t revision)noexcept;
 // Called only from the actual stock zone touch census before its usual
 // CheckForAwaking/AccumulateState. A true result contributes one genuine
 // living eligible contact, not a zone state transition or synthesized hit.

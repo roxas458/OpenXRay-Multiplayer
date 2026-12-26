@@ -22,7 +22,7 @@ assert '!p.DisableInfos().empty()' in info and 'OXRMP_ContextFlags()' in info an
 execute=native[native.index('Status execute('):native.index('bool journal_unchanged(')]
 ordered(execute,'gate().prepare_progress(receipt,*flags)','EffectWindow effect','story->TransferInfo(d.give_info.c_str(),true)',
        'terminal_info_readback','d.kind==Kind::progress?eTaskStateInProgress','UpdateState()!=terminal',
-       'if(d.kind!=Kind::progress)Level().GameTaskManager().SetTaskState','retained_progress_marker',
+       'Level().GameTaskManager().SetTaskState(v->root,terminal,ROOT_TASK_OBJECTIVE)','retained_progress_marker',
        'gate().confirm_progress(receipt,fresh,*after','gate().finish','stock_quest::refresh_canonical_journal')
 assert 'current->proof==*d.map&&current->roster==*before_markers' in execute
 assert 'const bool settled=d.kind==Kind::finish||d.kind==Kind::fail' in execute
@@ -32,7 +32,7 @@ assert 'd.kind==Kind::progress&&(d.reward||d.item_payment)' in portable
 assert 'c.held.size()<c.additional.size()&&completion_has(primary,c,flag)' in portable
 assert 'flag_only(d.kind))return before.roots==after.roots&&before.book.rows==after.book.rows' in portable
 assert 'after.size()!=before.size()+1' in portable and 'std::includes(after.begin(),after.end(),before.begin(),before.end())' in portable
-assert '!flag_only(b.definition.kind)||inflight_->progress_confirmed' in portable
+assert '!info_receipt_required(b.definition)||inflight_->progress_confirmed' in portable
 assert 'fail(r);return false; // actual native flag was attempted' in portable
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'no_info.finish(*no_info_receipt' in fixture and 'altered_flag.poisoned()' in fixture

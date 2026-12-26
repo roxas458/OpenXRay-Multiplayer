@@ -23,8 +23,7 @@ debit, box extraction or new legacy OV5 token is used. The existing journal
 fences all writes until the real removal/credit is complete. Same-role capture
 and durable recovery require the exact last confirmed detector identity, not an
 unexplained new item or disappearance. Active detector slot, detection sounds,
-artifact reveal, arbitrary other detectors and dropping the carried Echo are
-not activated by this work.
+artifact reveal and arbitrary other detectors are not activated by this work.
 
 Before runtime acceptance, manually test a supported pristine originally loose
 Echo while both players share the same installed CoP assets; verify its real
@@ -41,3 +40,36 @@ or a successful artifact search. Older OP2–12 peers retain their existing wire
 format. The availability hint is scoped to the current native owner and installed
 provider; actual accepted pickup still independently proves the unique visible
 world source and complete native capacity/weight.
+
+## Exact stock public promotion of the carried Echo
+
+The sole actual passive carried Echo may be transferred back into stock world
+custody through the same reserved CSE ID and direct `CSE_ALifeItemDetector`
+instance. The private stock local detector model must prove a genuine bounded
+rigid-root collision shape, exact installed model and inactive detached state.
+The original public detector loader's local class-reference sequences, sound
+file names/assets, attachment offsets and numeric frequencies are bounded and
+checked before adoption (a missing class section would otherwise loop in the
+pinned loader). This preflight reads installed local data only, plays no sound,
+populates no private detection list and invokes no active scan. Unsupported
+models/configurations refuse the drop before removing the carried child.
+
+Only actual ALife adoption followed by the normal stock online spawn of that
+same ordinary pristine off `CSimpleDetector`, with exact registered native
+CSE/Level identity and genuine OV13 palette, can confirm the 1→0 receipt. Before
+adoption a refusal restores the same carried object; uncertain irreversible
+transitions retain the old common checkpoint rather than duplicate the detector.
+A same-role Handoff verifies the exact last carried logical row even before
+checkout, clears it only after the actual public/personal completion receipt,
+and permits another actual 0→1 pickup. The ordinary stock detector can be picked
+up again, but the managed player's detector stays passive: no active scan,
+artifact reveal, equipped slot, HUD activation, generic item debit or box/NPC
+handoff is added.
+
+The separately negotiated OV11 operation 14 exposes **[**
+(`SDL_SCANCODE_LEFTBRACKET`) to drop the carried Echo. **]** remains its distinct
+actual pickup; old OP2–13 formats are unchanged. Test actual 0→1→0→1 custody in
+a common world, with the original same stock mesh visible after drop and no
+duplicate item, then save/rejoin at each confirmed state. The HUD still reports
+the detector as carried/off, not equipped or scanning. Source checks are not a
+Windows native build, audio/resource decoder test, or retail playtest.

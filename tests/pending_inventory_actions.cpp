@@ -109,16 +109,26 @@ int main(){
         const auto echo_row=std::find_if(echo->items.begin(),echo->items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});CHECK(echo_row!=echo->items.end());
         auto active_echo=*echo;active_echo.detector=echo_row->id;CHECK(!pi::managed_state(active_echo));
         auto damaged_echo=*echo;std::find_if(damaged_echo.items.begin(),damaged_echo.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;})->condition=999;CHECK(!pi::managed_state(damaged_echo));
-        CHECK(!managed_supply::world_pickup::project(*echo,personal::Kind::echo)&&!wd::promotion_supported(personal::Kind::echo)&&!wd::box_supported(personal::Kind::echo)&&!managed_supply::debit::supply(personal::Kind::echo));
+        CHECK(!managed_supply::world_pickup::project(*echo,personal::Kind::echo)&&wd::promotion_supported(personal::Kind::echo)&&!wd::supported(personal::Kind::echo)&&!wd::box_supported(personal::Kind::echo)&&!managed_supply::debit::supply(personal::Kind::echo));
         const auto echo_receipt=wd::movement_receipt(*echo,personal::Kind::echo,0,false);
         CHECK(echo_receipt.status==wd::Status::applied&&echo_receipt.echo_known&&echo_receipt.echo_carried&&echo_receipt.moved_kind==personal::Kind::echo);
-        CHECK(wd::movement_receipt(jacket,personal::Kind::echo,1,true).status==wd::Status::recovery&&wd::movement_receipt(*echo,personal::Kind::echo,0,false,true).status==wd::Status::recovery);
+        const auto echo_drop_receipt=wd::movement_receipt(jacket,personal::Kind::echo,1,true);
+        CHECK(echo_drop_receipt.status==wd::Status::applied&&echo_drop_receipt.echo_known&&!echo_drop_receipt.echo_carried&&echo_drop_receipt.moved_drop&&echo_drop_receipt.moved_before==1);
+        CHECK(wd::movement_receipt(jacket,personal::Kind::echo,0,true).status==wd::Status::recovery&&wd::movement_receipt(*echo,personal::Kind::echo,1,true).status==wd::Status::recovery&&wd::movement_receipt(*echo,personal::Kind::echo,0,false,true).status==wd::Status::recovery);
+        CHECK(wd::project_echo(*echo)==std::optional<personal::State>(jacket)&&!wd::project_echo(jacket)&&!wd::project_echo(active_echo)&&!wd::project_echo(damaged_echo));
         managed_supply::Handoff echo_custody;CHECK(echo_custody.acquire(jacket_source,born.mark()));
         CHECK(echo_custody.echo_pickup_source(born.mark(),jacket)&&!echo_custody.echo_pickup_source(born.mark(),*echo)&&!echo_custody.snapshot_live(jacket_source,born.mark(),*echo));
         CHECK(!echo_custody.note_echo_pickup(other.mark(),*echo,echo_receipt)&&echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt));
         CHECK(!echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt)&&!echo_custody.snapshot_live(jacket_source,born.mark(),jacket));
         CHECK(echo_custody.retire(born.mark(),*echo)&&echo_custody.acquire(jacket_source,other.mark())==echo&&!echo_custody.retire(other.mark(),jacket));
         CHECK(echo_custody.retire(other.mark(),*echo));
+        CHECK(echo_custody.acquire(jacket_source,born.mark())==echo&&echo_custody.echo_drop_source(born.mark(),*echo));
+        auto wrong_echo=*echo_row;wrong_echo.id=43;auto replaced_echo=*echo;std::find_if(replaced_echo.items.begin(),replaced_echo.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;})->id=43;
+        CHECK(!echo_custody.echo_drop_source(born.mark(),replaced_echo)&&!echo_custody.note_echo_drop(born.mark(),wrong_echo,jacket,echo_drop_receipt));
+        CHECK(!echo_custody.note_echo_drop(other.mark(),*echo_row,jacket,echo_drop_receipt)&&!echo_custody.snapshot_live(jacket_source,born.mark(),jacket));
+        CHECK(echo_custody.note_echo_drop(born.mark(),*echo_row,jacket,echo_drop_receipt)&&!echo_custody.note_echo_drop(born.mark(),*echo_row,jacket,echo_drop_receipt));
+        CHECK(echo_custody.snapshot_live(jacket_source,born.mark(),jacket)&&echo_custody.echo_pickup_source(born.mark(),jacket));
+        CHECK(echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt)&&echo_custody.retire(born.mark(),*echo));
         const auto echo_bytes=personal::encode(*managed,{state->front().expected_revision,*echo});
         const auto echo_decoded=personal::decode(*managed,echo_bytes);CHECK(echo_decoded&&echo_decoded->state==*echo);
 

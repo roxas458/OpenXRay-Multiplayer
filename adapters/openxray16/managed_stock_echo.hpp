@@ -3,6 +3,7 @@
 #include "managed_echo_recipe.hpp"
 #include "managed_stock_jacket.hpp" // shared genuine passive renderer resource/inverse
 #include "SimpleDetector.h"
+#include "xrEngine/defines.h"
 namespace oxrmp::managed_supply {
 namespace echo_native {
 using cartridge_recipe::Reader;
@@ -20,7 +21,7 @@ inline std::optional<Config> config(){
     const Reader r;const auto* s=echo_recipe::section;
     if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s)||!r.cls(s,CLSID_DETECTOR_SIMPLE)||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
-       !r.expected(s,"belt",false,false)||!r.natural(s,"ef_detector_type",1,1))return {};
+       !r.expected(s,"belt",false,false)||!r.expected(s,"auto_attach",false,false)||!r.natural(s,"ef_detector_type",1,1))return {};
     Config c;const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*immune=r.text(s,"immunities_sect");
     if(!mesh||!hud||!*hud||xr_strlen(hud)>128||!r.ini->section_exist(hud)||!immune||!*immune||xr_strlen(immune)>128||!r.ini->section_exist(immune))return {};
     c.model=normalize_model(mesh);c.hud=hud;c.immunities=immune;if(c.model.empty())return {};
@@ -46,6 +47,74 @@ inline std::optional<Config> config(){
     for(const auto& key:keys){const auto v=r.number(immune,key.second,0.f,100.f);if(!v)return {};c.immunity[key.first]=*v;}
     if(r.present(immune,"physic_strike_wound_immunity")){const auto x=r.number(immune,"physic_strike_wound_immunity",0.f,100.f);if(!x)return {};c.immunity[ALife::eHitTypePhysicStrike]=*x;}
     c.immunity[ALife::eHitTypeLightBurn]=c.immunity[ALife::eHitTypeBurn];return c;
+}
+// Public stock net_Spawn enters the full original detector Load path. In
+// particular CDetectList::load continues without incrementing its index on
+// a missing item section. Prove those local references are bounded/present
+// BEFORE an irreversible CSE promotion. Do not actually load or play sound,
+// populate a private touch list, run scripts or scan an artefact.
+inline bool stock_sound_value(const char* raw){
+    if(!raw||!*raw||xr_strlen(raw)>=192)return false;
+    const int count=_GetItemCount(raw);if(count<1||count>3)return false;
+    string256 part;_GetItem(raw,0,part);std::string path(part);
+    if(path.empty()||path.size()>128||path.front()=='/'||path.front()=='\\')return false;
+    for(auto& c:path){if(c=='/')c='\\';else if(c>='A'&&c<='Z')c=char(c-'A'+'a');
+        if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='\\'||c=='.'))return false;}
+    if(path.size()>4&&path.substr(path.size()-4)==".ogg")path.resize(path.size()-4);
+    if(path.empty()||path.find('.')!=std::string::npos||path.back()=='\\'||path.find("\\\\")!=std::string::npos)return false;
+    string_path file;if(!FS.exist(file,"$game_sounds$",(path+".ogg").c_str()))return false;
+    for(int n=1;n<count;++n){_GetItem(raw,n,part);if(!*part)continue;
+        const auto v=guest_actor::body_config::detail::scalar(part);if(!v||*v<0.f||*v>(n==1?10.f:100.f))return false;}
+    return true;
+}
+inline bool world_loader_ready(){
+    const Reader r;const auto* s=echo_recipe::section;
+    if(!r.ini||!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_sounds$"))return false;
+    const auto sound=[&](const std::string& base){
+        // Match original HUD_SOUND_ITEM::LoadSound base, base1, base2...
+        // stop at first missing row. Refuse unbounded or malformed series.
+        for(unsigned n=0;n<32;++n){const auto key=n?base+std::to_string(n):base;
+            if(!r.present(s,key.c_str()))return true;if(!stock_sound_value(r.text(s,key.c_str())))return false;}
+        return !r.present(s,(base+"32").c_str());
+    };
+    if(!sound("snd_bore")||!sound("snd_draw")||!sound("snd_holster"))return false;
+    for(const auto* key:{"inv_name","inv_name_short"}){const auto* raw=r.text(s,key);if(!raw||!*raw||xr_strlen(raw)>128)return false;}
+    if(r.present(s,"attach_angle_offset")){
+        // Actual CAttachableItem::reload reads both vectors and a bone name
+        // together even on an ordinary unparented newly spawned object.
+        for(const auto* key:{"attach_angle_offset","attach_position_offset"}){
+            const auto* raw=r.text(s,key);if(!raw||xr_strlen(raw)>128)return false;
+            const auto xyz=guest_actor::body_config::detail::vector(raw);if(!xyz)return false;
+            const auto v=r.ini->r_fvector3(s,key);if(v.x!=(*xyz)[0]||v.y!=(*xyz)[1]||v.z!=(*xyz)[2])return false;
+            for(float axis:*xyz)if(std::abs(axis)>1000.f)return false;
+        }
+        const auto* bone=r.text(s,"attach_bone_name");if(!bone||!*bone||xr_strlen(bone)>128)return false;
+    }
+    const auto finite_positive=[&](const std::string& key){return !r.present(s,key.c_str())||bool(r.number(s,key.c_str(),.00001f,10000.f));};
+    const auto bounded_text=[&](const std::string& key){const auto* raw=r.text(s,key.c_str());return !r.present(s,key.c_str())||(raw&&xr_strlen(raw)<=128);};
+    if(!bounded_text("night_vision_particle"))return false;
+    for(const std::string prefix:{"af","zone"}){
+        unsigned n=1;
+        for(;n<=128;++n){
+            const auto num=std::to_string(n),cls=prefix+"_class_"+num;
+            if(!r.present(s,cls.c_str()))break;
+            const auto* sect=r.text(s,cls.c_str());
+            if(!sect||!*sect||xr_strlen(sect)>128||!r.ini->section_exist(sect))return false; // stock invalid section would continue forever
+            if(!finite_positive(prefix+"_min_freq_"+num)||!finite_positive(prefix+"_max_freq_"+num)||
+               !finite_positive(prefix+"_radius_"+num)||!bounded_text(prefix+"_map_location_"+num)||!bounded_text(prefix+"_night_vision_particle_"+num)||
+               !sound(prefix+"_sound_"+num+"_"))return false;
+            const auto freq=prefix+"_freq_"+num;
+            if(r.present(s,freq.c_str())){
+                const auto* raw=r.text(s,freq.c_str());if(!raw||xr_strlen(raw)>128)return false;
+                const std::string_view text(raw);const auto comma=text.find(',');if(comma==std::string_view::npos||text.find(',',comma+1)!=std::string_view::npos)return false;
+                const auto x=guest_actor::body_config::detail::scalar(text.substr(0,comma)),y=guest_actor::body_config::detail::scalar(text.substr(comma+1));
+                if(!x||!y||*x<.00001f||*y<.00001f||*x>10000.f||*y>10000.f)return false;
+                const auto v=r.ini->r_fvector2(s,freq.c_str());if(v.x!=*x||v.y!=*y)return false;
+            }
+        }
+        if(n==129&&r.present(s,(prefix+"_class_129").c_str()))return false;
+    }
+    return true;
 }
 inline bool native_entity(const CSE_ALifeItem& base,const Config& c){
     const auto* e=dynamic_cast<const CSE_ALifeItemDetector*>(&base);
@@ -120,6 +189,12 @@ public:
            getReady()||is_spawned()||processing_enabled()||GetCForm()||physics_shell()||spatial.node_ptr||
            (m_pInventory?(!H_Parent()||CurrPlace()!=eItemPlaceRuck):H_Parent()||CurrPlace()!=eItemPlaceUndefined))return {};
         return personal::Item{logical,personal::Kind::echo,1,1000,0};
+    }
+    bool public_drop_ready(const CSE_ALifeItem& e,u16 logical,bool stock_load){
+        // Stock CPhysicItem::net_Spawn requires a genuine kinematic
+        // collision shell. Reuse the already audited rigid-root model
+        // gate, never promote a passive static or unsupported joint rig.
+        return exact(e,logical)&&model_&&jacket_native::world_model_ready(*model_)&&(!stock_load||echo_native::world_loader_ready());
     }
 };
 inline std::unique_ptr<LocalUnit> create_echo_local(const personal::Item& row){return LocalEcho::create(row);}

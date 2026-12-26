@@ -338,10 +338,20 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
-std::uint64_t monster_incarnation(CBaseMonster& monster){
+std::uint64_t monster_incarnation(CBaseMonster& monster,MeleeSpecies kind,const campaign_native::HostAgentSource& source){
+    return hint?managed_melee_species_native::source_incarnation(monster,kind,source,hint->epoch,native::campaign_level()):0;
+}
+std::uint64_t monster_incarnation(CBaseMonster& monster,MeleeSpecies kind){
     if(!hint||!g_actor)return 0;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    return source?current_incarnation(monster,false,*source):0;
+    return source?monster_incarnation(monster,kind,*source):0;
+}
+std::uint64_t notice_incarnation(CBaseMonster& monster,const campaign_native::HostAgentSource& source){
+    // Preserve other ordinary direct stock look-only classes. An alias
+    // notice must be one of the specifically admitted native species.
+    if(const auto direct=current_incarnation(monster,false,source))return direct;
+    const auto kind=managed_melee_species_native::ready(monster);
+    return kind?monster_incarnation(monster,*kind,source):0;
 }
 thread_local std::uint64_t melee_serial{};
 }
@@ -358,9 +368,7 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
         if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
         const auto species=managed_melee_species_native::ready(monster);if(!species)return false;
         const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-        if(!source||!source->owns(monster,false)||!current_incarnation(monster,false,*source))return false;
-        const auto* row=dynamic_cast<const CSE_ALifeMonsterBase*>(source->host.ID_to_entity(monster.ID()));
-        if(!row||row->m_tClassID!=monster.GetClassId()||!row->m_bALifeControl||!row->m_bOnline||!row->g_Alive())return false;
+        const auto incarnation=source?monster_incarnation(monster,*species,*source):0;if(!incarnation)return false;
         const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
         if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return false;
         const auto frame=*hint;std::optional<MonsterThreat> target;
@@ -394,8 +402,8 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
             // actual native range/FOH/wound-owner proof.
             const auto& previous=monster.OXRMP_MeleeIntent();
             if(!retreat&&distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))){
-                const auto incarnation=monster_incarnation(monster);u64 role{};
-                if(incarnation&&native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)){
+                u64 role{};
+                if(native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)){
                     const MeleeKey key{frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),kind};
                     const bool continuing=focus&&previous.active()&&previous.key.same(key);
                     if(key.active()&&strike_reach(distance,range,maximum,continuing)){
@@ -404,7 +412,8 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
                 }
             }
         });
-        if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return false;
+        if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
+           monster_incarnation(monster,*species,*source)!=incarnation)return false;
         out=*target;return true;
     }catch(...){return false;}
 #else
@@ -432,7 +441,7 @@ bool monster_notice(CBaseMonster& monster,Fvector& out) noexcept {
         };
         if(!idle_look())return false;
         const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-        if(!source||!source->owns(monster,false)||!current_incarnation(monster,false,*source))return false;
+        const auto incarnation=source?notice_incarnation(monster,*source):0;if(!incarnation)return false;
         const auto* row=dynamic_cast<const CSE_ALifeMonsterBase*>(source->host.ID_to_entity(monster.ID()));
         if(!row||row->m_tClassID!=monster.GetClassId()||!row->m_bALifeControl||!row->m_bOnline||!row->g_Alive())return false;
         const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
@@ -451,7 +460,7 @@ bool monster_notice(CBaseMonster& monster,Fvector& out) noexcept {
             if(!_valid(delta)||fis_zero(delta.x*delta.x+delta.z*delta.z))return;
             point=foot;
         });
-        if(!current||!point||!allowed_world()||!idle_look()||!current_incarnation(monster,false,*source))return false;
+        if(!current||!point||!allowed_world()||!idle_look()||notice_incarnation(monster,*source)!=incarnation)return false;
         out=*point;return true;
     }catch(...){return false;}
 #else
@@ -482,7 +491,7 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
             const auto& key=intent.key;u64 role{};
             if(!exact_frame_body(guest,entity,pose,solved,frame)||pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
                !native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
-               !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster)!=key.incarnation||!allowed_world()||
+               !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster,key.species)!=key.incarnation||!allowed_world()||
                !managed_melee_species_native::engage(monster,key.species,guest.Position()))return;
             const auto relation=managed_relation::monster_source(entity);
             if(!relation||!managed_relation::monster_matches(guest,*relation)||!monster.EnemyMan.is_enemy(&guest))return;

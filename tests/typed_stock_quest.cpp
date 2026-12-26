@@ -126,6 +126,30 @@ int main(){
     auto full_finish=finish;full_finish.fail_info=cancel.fail_info;CHECK(tq::valid(full_finish)&&tq::transition(full_finish,granted(),done));
     auto duplicate_fail=cancel;duplicate_fail.fail_info=duplicate_fail.complete_info;CHECK(!tq::valid(duplicate_fail));
     auto wrong_cancel=cancel;wrong_cancel.reward=tq::MintReward{"unreviewed_cancel_money",100,false,true};CHECK(!tq::valid(wrong_cancel));
+    // One actual selected stock terminal consequence follows the primary
+    // original condition; failure has its own output, never a success flag.
+    int outcome_index=0,outcome_data=0,fail_outcome_data=0;
+    auto outcome_finish=finish;outcome_finish.signals={"next_story","failed_story"};
+    outcome_finish.outcome_source=tq::StoryInfo{&outcome_index,&outcome_data,{"next_topic"}};
+    const std::set<std::string> outcome_before{"world_ready","canonical_info","unrelated"};
+    auto primary_only=outcome_before;primary_only.insert(outcome_finish.give_info);
+    auto outcome_after=primary_only;outcome_after.insert("next_story");
+    CHECK(tq::valid(outcome_finish)&&tq::transition(outcome_finish,granted(),done)&&tq::progress_before(outcome_finish,outcome_before));
+    CHECK(tq::terminal_info_readback(outcome_finish,[&](const std::string& f){return bool(primary_only.count(f));},false));
+    CHECK(!tq::terminal_info_readback(outcome_finish,[&](const std::string& f){return bool(primary_only.count(f));}));
+    CHECK(tq::progress_delta(outcome_finish,outcome_before,outcome_after)&&!tq::progress_delta(outcome_finish,outcome_before,primary_only));
+    auto wrong_outcome=outcome_finish;wrong_outcome.outcome_source.reset();CHECK(!tq::valid(wrong_outcome));
+    wrong_outcome=outcome_finish;wrong_outcome.signals.complete=finish.give_info;CHECK(!tq::valid(wrong_outcome));
+    wrong_outcome=outcome_finish;wrong_outcome.siblings={{old_key,"next_story"}};CHECK(!tq::valid(wrong_outcome));
+    auto previous_outcome=outcome_before;previous_outcome.insert("next_story");CHECK(!tq::progress_before(outcome_finish,previous_outcome));
+    auto spurious=outcome_after;spurious.insert("failed_story");CHECK(!tq::progress_delta(outcome_finish,outcome_before,spurious));
+    auto outcome_fail=cancel;outcome_fail.signals=outcome_finish.signals;
+    outcome_fail.outcome_source=tq::StoryInfo{nullptr,&fail_outcome_data,{},&symbolic_catalogue,5};
+    auto failed_after=outcome_before;failed_after.insert(cancel.give_info);failed_after.insert("failed_story");
+    CHECK(tq::valid(outcome_fail)&&tq::transition(outcome_fail,granted(),cancelled)&&tq::progress_delta(outcome_fail,outcome_before,failed_after));
+    CHECK(!tq::progress_delta(outcome_fail,outcome_before,outcome_after));
+    auto future_grant=grant;future_grant.signals=outcome_finish.signals;CHECK(tq::valid(future_grant)&&!tq::info_receipt_required(future_grant));
+
     // Original stock failure is itself an AND, with priority over success.
     // A prior held cancellation flag is not an already-failed task.
     auto cancel_all=cancel;cancel_all.failure.additional={"cancel_last"};
@@ -575,6 +599,22 @@ int main(){
     CHECK(reward_gate.finish(*reward_receipt,rewarded.scope,done,*expected)&&!reward_gate.poisoned());
     CHECK(!reward_gate.claim_reward(*reward_receipt,rewarded.scope,done,rewarded.bags)&&!reward_gate.take(reward_offer->token,rewarded,now));
     // A newly active repeat instance gets only its own original reward.
+    // A real terminal info consequence seals before its already-supported
+    // original personal money credit, and neither can be repeated.
+    auto outcome_reward=rewarded;outcome_reward.definition=outcome_finish;outcome_reward.definition.reward=rewarded.definition.reward;
+    CHECK(tq::valid(outcome_reward));
+    tq::Gate outcome_gate;auto outcome_offer=outcome_gate.publish(outcome_reward,now);CHECK(outcome_offer);
+    auto outcome_receipt=outcome_gate.take(outcome_offer->token,outcome_reward,now);CHECK(outcome_receipt);
+    CHECK(outcome_gate.prepare_progress(*outcome_receipt,outcome_before));
+    CHECK(!outcome_gate.claim_reward(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags));
+    CHECK(outcome_gate.confirm_progress(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags,outcome_after));
+    CHECK(outcome_gate.claim_reward(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags));
+    CHECK(!outcome_gate.claim_reward(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags));
+    CHECK(outcome_gate.finish(*outcome_receipt,outcome_reward.scope,done,*expected)&&!outcome_gate.take(outcome_offer->token,outcome_reward,now));
+    tq::Gate incomplete_outcome;outcome_offer=incomplete_outcome.publish(outcome_reward,now);CHECK(outcome_offer);
+    outcome_receipt=incomplete_outcome.take(outcome_offer->token,outcome_reward,now);CHECK(outcome_receipt&&incomplete_outcome.prepare_progress(*outcome_receipt,outcome_before));
+    CHECK(!incomplete_outcome.confirm_progress(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags,primary_only)&&incomplete_outcome.poisoned());
+    CHECK(!incomplete_outcome.claim_reward(*outcome_receipt,outcome_reward.scope,done,outcome_reward.bags));
     // Preserved old completed/failed runs cannot produce another payout.
     auto repeat_reward=rewarded;repeat_reward.journal=repeat_before;
     tq::Gate repeated;auto repeated_offer=repeated.publish(repeat_reward,now);CHECK(repeated_offer);

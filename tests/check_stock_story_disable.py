@@ -6,8 +6,8 @@ r=Path(__file__).resolve().parents[1]
 e=Path(sys.argv[1])
 def read(p):return (r/p).read_text()
 def ordered(text,*need):
-    offsets=[text.index(x) for x in need]
-    assert offsets==sorted(offsets),need
+    offset=0
+    for item in need:offset=text.index(item,offset)+len(item)
 
 inventory=(e/'src/xrGame/inventory_owner_info.cpp').read_text()
 remove=inventory[inventory.index('void CInventoryOwner::OnDisableInfo('):inventory.index('bool CInventoryOwner::HasInfo(')]

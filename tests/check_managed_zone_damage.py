@@ -112,7 +112,7 @@ factory=(stock.parent/'xrServerEntities/object_factory_register.cpp').read_text(
 assert 'ADD(CRadioactiveZone, CSE_ALifeAnomalousZone, CLSID_Z_RADIO' in factory and 'ADD(CRadioactiveZone, CSE_ALifeAnomalousZone, make_clsid("ZS_RADIO")' in factory
 closed=(root/'adapters/openxray16/managed_zone_stock_native.hpp').read_text()
 for fact in ('typeid(zone)==typeid(CRadioactiveZone)','Family::radiation','zone.GetHitType()==ALife::eHitTypeRadiation',
-             'typeid(entity)==typeid(CSE_ALifeAnomalousZone)','OXRMP_FieldPower(target,zone.Radius())'):
+             'typeid(entity)==typeid(CSE_ALifeAnomalousZone)','OXRMP_FieldPower(target,*nearest)'):
     assert fact in closed, fact
 assert 'if(*kind==Family::radiation)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out);' in closed
 assert 'source.spawned!=Device.dwFrame||row->source.revision==source.revision' in bridge

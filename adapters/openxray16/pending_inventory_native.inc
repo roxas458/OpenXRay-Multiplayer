@@ -148,7 +148,7 @@ class Runtime final {
     lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
     ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;std::optional<std::uint8_t> drop_count_before_;
-    std::optional<personal::Item> drop_jacket_before_;
+    std::optional<personal::Item> drop_jacket_before_,drop_echo_before_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
@@ -415,6 +415,9 @@ public:
     bool jacket_drop_available(const guest_story::Scope& exact)const{
         return drop_begin_&&drop_poll_&&jacket_available(exact);
     }
+    bool echo_drop_available(const guest_story::Scope& exact)const{
+        return drop_begin_&&drop_poll_&&echo_available(exact);
+    }
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         const char* section="inventory_box";
@@ -541,7 +544,7 @@ public:
     }
     void abort_npc()noexcept{if(typed_stock_quest::native::npc_handoff_active()&&(npc_handoff_||nh::journal().blocked()))npc_fault();}
     wd::Outcome begin_drop(const guest_story::Scope& exact,personal::Kind kind){
-        if(!wd::promotion_supported(kind)||(kind==personal::Kind::jacket&&!jacket_drop_available(exact))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
+        if(!wd::promotion_supported(kind)||(kind==personal::Kind::jacket&&!jacket_drop_available(exact))||(kind==personal::Kind::echo&&!echo_drop_available(exact))||(kind==personal::Kind::bandage&&!bandage_available(exact))||(kind==personal::Kind::antirad&&!antirad_available(exact))||(wd::food(kind)&&!food_available(exact,kind))||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!custody_.owns(view_life_))return {};
         if(wp::journal().blocked()||nh::journal().blocked())return {};
         if(world_busy()){
             if(!drop_||failed_||frozen_)return {wd::Status::recovery};
@@ -552,11 +555,18 @@ public:
            Device.Paused()||party_rollback::actions_blocked()||typed_stock_quest::native::transaction_active())return {};
         const auto before=view(exact);const auto count=before?wd::count_kind(*before,kind):0u;
         if(!before||!count||count>personal::capacity)return {};
-        std::optional<personal::Item> jacket_before;
+        std::optional<personal::Item> jacket_before,echo_before;
         if(kind==personal::Kind::jacket){
             const auto row=std::find_if(before->items.begin(),before->items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
             if(count!=1||row==before->items.end()||!managed_supply::jacket_recipe::item(*row))return {};
             jacket_before=*row; // exact previous logical identity before any stock callback
+        }else if(kind==personal::Kind::echo){
+            // Refuse an unrecorded replacement/disappearance before any
+            // private checkout or actual native world adoption.
+            if(!custody_.echo_drop_source(view_life_,*before))return {};
+            const auto row=std::find_if(before->items.begin(),before->items.end(),[](const auto& item){return item.kind==personal::Kind::echo;});
+            if(count!=1||row==before->items.end()||!managed_supply::echo_recipe::item(*row))return {};
+            echo_before=*row;
         }
         const auto begin=drop_begin_;const auto owner=view_life_;
         try{
@@ -565,7 +575,7 @@ public:
             // Move ownership of the exact native birth into the awaiting
             // operation. A-Life already owns the actual CSE; this receipt
             // must not delete or respawn it.
-            drop_.emplace(std::move(*adopted));drop_count_before_=std::uint8_t(count);drop_jacket_before_=jacket_before;
+            drop_.emplace(std::move(*adopted));drop_count_before_=std::uint8_t(count);drop_jacket_before_=jacket_before;drop_echo_before_=echo_before;
             if(drop_->key.kind!=kind||!wd::journal().owns_awaiting(drop_->key)||!custody_.owns(owner))return world_fault();
             const auto after=view(exact);if(!after||!(*after==drop_->after))return world_fault();
             return {wd::Status::pending};
@@ -592,7 +602,8 @@ public:
             const auto receipt=wd::movement_receipt(*after,drop_->key.kind,*drop_count_before_,true);
             if(receipt.status!=wd::Status::applied||!wd::journal().visible(drop_->key,wd::Clock::now()))return world_fault();
             if(drop_->key.kind==personal::Kind::jacket&&!custody_.note_jacket_world(view_life_,drop_jacket_before_,*after,receipt))return world_fault();
-            drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();return receipt;
+            if(drop_->key.kind==personal::Kind::echo&&!custody_.note_echo_drop(view_life_,drop_echo_before_,*after,receipt))return world_fault();
+            drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();return receipt;
         }catch(...){return world_fault();}
     }
     std::optional<DebitPlan> plan_debit(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count) const{
@@ -630,7 +641,7 @@ public:
     bool retire(lifetime::Mark owner,const personal::State& audited){
         // An unconfirmed jacket debit/credit is not a valid new carried
         // identity on disconnect. Fence before any capture or retirement.
-        if((drop_&&drop_->key.kind==personal::Kind::jacket)||(pickup_&&(pickup_->kind==personal::Kind::jacket||pickup_->kind==personal::Kind::echo))){world_fault();return false;}
+        if((drop_&&(drop_->key.kind==personal::Kind::jacket||drop_->key.kind==personal::Kind::echo))||(pickup_&&(pickup_->kind==personal::Kind::jacket||pickup_->kind==personal::Kind::echo))){world_fault();return false;}
         if(!custody_.retire(owner,audited))return false;
         if(drop_||world_busy())world_fault();
         clear_view();return true;
@@ -835,7 +846,7 @@ public:
         anchor_.reset();route_anchor_.reset();route_source_.reset();route_thread_={};frozen_=false;capture_pending_=false;failed_=false;
         // The next actual native world must prove its loaded exact group;
         // no authorization or unsaved snapshot crosses a native teardown.
-        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
+        known_.reset();custody_={};managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
 Runtime& runtime(){static Runtime instance;return instance;}
@@ -904,6 +915,9 @@ bool managed_world_echo_available(const guest_story::Scope& exact)noexcept{
 }
 bool managed_world_jacket_drop_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().jacket_drop_available(exact);}catch(...){return false;}
+}
+bool managed_world_echo_drop_available(const guest_story::Scope& exact)noexcept{
+    try{return runtime().echo_drop_available(exact);}catch(...){return false;}
 }
 bool managed_world_pickup_available(const guest_story::Scope& exact)noexcept{
     try{return runtime().pickup_available(exact);}catch(...){return false;}

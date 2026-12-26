@@ -23,7 +23,7 @@ managed = held[held.index("if(managed_.held(*lease)){\n                        /
 assert "observer_action::Kind::inspect" in managed and "pending_inventory::handle(*lease,member,kind)" in managed
 assert "Result::denied" in managed
 assert "*key!=ActionPanel::inventory||!persistent_.managed()||!persistent_.motion_receipt()" in viewer
-assert "observer_action_display::draw(actions_,true)" in viewer
+assert "observer_action_display::draw(actions_,true," in viewer
 ordered(registry, "verified_managed_dialogue_contact(", "acknowledged_motion(", "complete_supply_scene(*row)",
         "bind_managed_debit(owner", "debit_plan(state", "transaction_active()", "commit_debit(plan",
         "remove_supply(*row,e,t)")

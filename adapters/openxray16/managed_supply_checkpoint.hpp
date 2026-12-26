@@ -120,7 +120,8 @@ public:
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
     }
     // Actual public source removal plus one exact detached native detector
-    // credit. No drop, arbitrary transfer, duplicate or active slot yet.
+    // credit. Drop requires a distinct public promotion receipt, never
+    // an arbitrary transfer, duplicate or active slot.
     bool echo_pickup_source(lifetime::Mark owner,const personal::State& audited)const{
         return owns(owner)&&!echo_expected_&&pending_inventory::managed_state(audited)&&!world_drop::count_kind(audited,personal::Kind::echo);
     }
@@ -131,6 +132,21 @@ public:
         const auto echo=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
         if(echo==audited.items.end()||!echo_recipe::item(*echo))return false;
         echo_expected_=*echo;return true;
+    }
+    bool echo_drop_source(lifetime::Mark owner,const personal::State& audited)const{
+        if(!owns(owner)||!echo_expected_||!pending_inventory::managed_state(audited)||world_drop::count_kind(audited,personal::Kind::echo)!=1)return false;
+        const auto echo=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
+        return echo!=audited.items.end()&&*echo==*echo_expected_;
+    }
+    // Only the actual exclusive native public promotion and whole-bag
+    // readback may clear this exact carried detector identity. A subsequent
+    // real ordinary pickup may install one newly audited logical row again.
+    bool note_echo_drop(lifetime::Mark owner,const std::optional<personal::Item>& prior,const personal::State& audited,const world_drop::Outcome& receipt){
+        if(!owns(owner)||!echo_expected_||!(prior==echo_expected_)||receipt.status!=world_drop::Status::applied||
+           receipt.moved_kind!=personal::Kind::echo||!receipt.moved_drop||receipt.moved_box||receipt.moved_before!=1||
+           !receipt.echo_known||receipt.echo_carried||!receipt.inventory_known||!pending_inventory::managed_state(audited)||
+           world_drop::count_kind(audited,personal::Kind::echo))return false;
+        echo_expected_.reset();return true;
     }
     bool retire(lifetime::Mark owner,const personal::State& audited){
         if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||

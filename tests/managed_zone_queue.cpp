@@ -1,4 +1,5 @@
 #include "managed_zone_damage.hpp"
+#include "managed_zone_hooks.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -42,4 +43,32 @@ int main(){
     field.count=4;assert(!valid(field));field.count=2;field.bone=0;assert(!valid(field));field.bone=UINT16_MAX;
     field.type=Kind::burn;assert(!valid(field));field.type=Kind::radiation;field.direction={0,1,0};assert(!valid(field));
     const auto group=q.take(43,44);assert(group&&group->count==1&&group->hits[0].field&&group->hits[0].count==2);
+
+    // Value-only ordered shape witness; the actual native stock geometry
+    // decides contact. No portable guessed collision or damage calculation.
+    namespace geo=oxrmp::managed_zone_geometry;
+    const geo::Matrix identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    const geo::Matrix oblong{2,0,0,0,0,3,0,0,0,0,4,0,1,2,3,1};
+    const auto sphere=geo::sphere({1.f,2.f,3.f,2.f});const auto box=geo::box(oblong);
+    assert(sphere&&box&&!geo::sphere({0,0,0,0}));
+    auto reflection=identity;reflection[0]=-1.f;assert(!geo::box(reflection));
+    auto singular=identity;singular[10]=0.f;assert(!geo::box(singular));
+    auto bad=identity;bad[3]=.1f;assert(!geo::box(bad));
+    bad=identity;bad[12]=std::numeric_limits<float>::quiet_NaN();assert(!geo::box(bad));
+    geo::Geometry compound;compound.world=identity;compound.bounds={2,2,3,6};compound.radius=6;
+    compound.count=2;compound.parts[0]=*sphere;compound.parts[1]=*box;
+    assert(geo::valid(compound)&&geo::radio_radius(compound)==2.f); // original FIRST sphere
+    auto single=compound;single.count=1;single.parts[1]={};single.parts[0]=*box;
+    assert(geo::valid(single)&&geo::radio_radius(single)==single.radius); // stock one-shape bound
+    auto reversed=compound;reversed.parts[0]=*box;reversed.parts[1]=*sphere;
+    assert(geo::valid(reversed)&&!geo::radio_radius(reversed)); // multi first box unsupported
+    auto moved=compound;moved.parts[1].values[12]+=1;assert(geo::valid(moved)&&!(moved==compound));
+    auto invalid=compound;invalid.count=17;assert(!geo::valid(invalid));
+    invalid=compound;invalid.radius=5;assert(!geo::valid(invalid));
+    invalid=compound;invalid.count=1;assert(!geo::valid(invalid)); // stale unused part
+    oxrmp::managed_zone_native::StockSource original{7,11,12,3,4,{},compound};
+    auto changed=original;changed.shape=moved;assert(!changed.same_lifetime(original));
+    changed=original;changed.entity=13;assert(!changed.same_lifetime(original));
+    changed=original;changed.revision=4;assert(changed.same_lifetime(original)&&!changed.same(original));
+    changed=original;changed.phase.current=1;assert(changed.same_lifetime(original)&&!changed.same(original));
 }

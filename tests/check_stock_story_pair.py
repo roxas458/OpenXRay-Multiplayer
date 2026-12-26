@@ -6,8 +6,8 @@ r=Path(__file__).resolve().parents[1]
 e=Path(sys.argv[1])
 def read(p):return (r/p).read_text()
 def ordered(text,*need):
-    offsets=[text.index(x) for x in need]
-    assert offsets==sorted(offsets),need
+    offset=0
+    for item in need:offset=text.index(item,offset)+len(item)
 
 phrase=(e/'src/xrGame/PhraseScript.cpp').read_text()
 transfer=phrase[phrase.index('void CDialogScriptHelper::TransferInfo('):phrase.index('pcstr CDialogScriptHelper::GetScriptText(')]

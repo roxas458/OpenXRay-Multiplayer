@@ -72,7 +72,7 @@ assert b'set_target_point(ai().level_graph().vertex_position(oxrmp_threat.vertex
 assert b'dir().face_target(oxrmp_threat.foot)' in mutant and b'MonsterSound::eMonsterSoundPanic' in mutant
 startup=out[game/'ai/monsters/basemonster/base_monster_startup.cpp']
 assert startup.count(b'm_oxrmp_managed_threat_path=false;')==2
-for fact in ('kind==MeleeSpecies::flesh&&!attack','source->owns(monster,false)',
+for fact in ('kind==MeleeSpecies::flesh&&!attack','monster_incarnation(monster,*species,*source)',
              'managed_relation::monster_matches(guest,*seed)','monster.EnemyMan.is_enemy(&guest)',
              'monster.control().path_builder().accessible(vertex)','graph.inside(vertex,guest.Position())'):
     assert fact in new, fact
@@ -91,7 +91,7 @@ assert base.index(b'm_oxrmp_selected_melee=m_object->OXRMP_MeleeIntent()')<base.
 assert b'params.motion==motion&&params.time==time_perc' in base and b'count!=1||!playback.consume(match)' in base
 assert b'playback.intent.same(m_object->OXRMP_MeleeIntent())' in base and b'playback.started!=started' in base
 for fact in ('distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
-             'current.melee.same(intent.key)','monster_incarnation(monster)!=key.incarnation','delta.magnitude()>params.dist',
+             'current.melee.same(intent.key)','monster_incarnation(monster,key.species)!=key.incarnation','delta.magnitude()>params.dist',
              '!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)','rig->LL_GetBoneRoot()',
              'monster.XFORM().transform_dir(direction,params.impulse_dir)','native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial'):
     assert fact in new, fact
@@ -99,12 +99,12 @@ assert '->Hit(' not in new and '->Die(' not in new and 'Actor()->' not in new
 native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
 assert 'r->managed->wound_known||!r->managed->melee.ready()' in native and 'r->participant->prepare_melee_damage()' in native
 assert 'key.role!=r->managed->exact.managed->role' in native and 'mutant->OXRMP_MeleeIntent().same(intent)' in native
-assert 'row->second.id!=key.incarnation' in native and 'bone!=rig->LL_GetBoneRoot()' in native and 'r->managed->melee.push(hit,step)' in native
+assert 'managed_melee_species_native::source_incarnation(*mutant,key.species,*source,key.epoch,native::campaign_level())!=key.incarnation' in native and 'bone!=rig->LL_GetBoneRoot()' in native and 'r->managed->melee.push(hit,step)' in native
 # Additional exact stock stationary attack classes and source-owned behavior.
 closed=(root/'adapters/openxray16/managed_melee_species_native.hpp').read_text()
-assert 'typeid(monster)==typeid(CAI_Boar)&&monster.GetClassId()==CLSID_AI_BOAR' in closed
-assert 'typeid(monster)==typeid(CAI_Dog)&&monster.GetClassId()==CLSID_AI_DOG_RED' in closed
-assert 'typeid(monster)==typeid(CZombie)&&monster.GetClassId()==CLSID_AI_ZOMBIE' in closed
+assert 'typeid(monster)==typeid(CAI_Boar)&&host_contact_class(OXRMPHostContactKind::boar).matches(cls)' in closed
+assert 'typeid(monster)==typeid(CAI_Dog)&&host_contact_class(OXRMPHostContactKind::blind_dog).matches(cls)' in closed
+assert 'typeid(monster)==typeid(CZombie)&&host_contact_class(OXRMPHostContactKind::zombie).matches(cls)' in closed
 assert 'dog.is_under_control()||dog.get_custom_anim_state()||!dog.Home' in closed
 assert 'zombie.is_under_control()||zombie.time_dead_start!=0' in closed and 'monster.com_man().ta_is_active()' in closed
 assert 'dog.Home->at_mid_home(actual_target)' in closed and 'fis_zero(threshold)||squad->squad_alife_count()>2' in closed
@@ -136,7 +136,7 @@ for directory,cls,factory_id,kind in (
         ('snork','CSnork','CLSID_AI_SNORK','snork'),
         ('pseudodog','CAI_PseudoDog','CLSID_AI_DOG_BLACK','pseudodog'),
         ('fracture','CFracture','CLSID_AI_FRACTURE','fracture')):
-    assert 'typeid(monster)==typeid('+cls+')&&monster.GetClassId()=='+factory_id in closed
+    assert 'typeid(monster)==typeid('+cls+')&&host_contact_class(OXRMPHostContactKind::'+kind+').matches(cls)' in closed
     assert 'Species::'+kind in closed
     assert 'ADD('+cls+', CSE_ALifeMonsterBase, '+factory_id in factory
     stock=(game/'ai/monsters'/directory/(directory+'.cpp')).read_text(encoding='utf-8-sig')
@@ -186,10 +186,14 @@ notice=new.split('bool monster_notice(')[1].split('bool stock_melee_marker(')[0]
 for fact in ('monster.anim().m_tAction!=ACT_STAND_IDLE','monster.anim().has_override_animation()',
              'monster.control().is_captured_pure()','monster.com_man().ta_is_active()','monster.com_man().is_jumping()',
              'monster.m_controlled&&monster.m_controlled->is_under_control()','eStateRest_Idle||state==eStateRest_LookOpenPlace',
-             'current_incarnation(monster,false,*source)','source->owns(monster,false)','row->m_bALifeControl','row->m_bOnline',
+             'notice_incarnation(monster,*source)','row->m_bALifeControl','row->m_bOnline',
              'monster.EnemyMan.is_enemy(&guest)','managed_relation::monster_matches(guest,*seed)','exact_frame_body(guest,entity,pose,solved,frame)',
              'direct_guest_view(monster,guest,facts,24.)','idle_look()'):
     assert fact in notice, fact
+notice_source=new.split('std::uint64_t notice_incarnation(')[1].split('thread_local std::uint64_t melee_serial')[0]
+assert 'current_incarnation(monster,false,source)' in notice_source and 'managed_melee_species_native::ready(monster)' in notice_source
+assert 'monster_incarnation(monster,*kind,source)' in notice_source
+assert 'source.owns(monster,false)' in closed and 'scan.agents.same_birth(monster.ID(),birth)' in closed
 for forbidden in ('ACT_ATTACK','set_target_point','record_managed_melee','set_action(','EnemyMan.add_enemy','EnemyMemory.add_enemy','script_enemy('):
     assert forbidden not in notice, forbidden
 turn=b'if(oxrmp::managed_ai_attention_native::monster_notice(*this,oxrmp_guest_point))dir().face_target(oxrmp_guest_point);'
