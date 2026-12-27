@@ -1,6 +1,7 @@
 #include "managed_zone_damage.hpp"
 #include "managed_zone_hooks.hpp"
 #include "managed_material_radiation.hpp"
+#include "remote_zone_condition.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -115,4 +116,26 @@ int main(){
     changed=original;changed.entity=13;assert(!changed.same_lifetime(original));
     changed=original;changed.revision=4;assert(changed.same_lifetime(original)&&!changed.same(original));
     changed=original;changed.phase.current=1;assert(changed.same_lifetime(original)&&!changed.same(original));
+    // The independently proved native remote owner compares the complete
+    // private Handoff. Only approved native condition words may differ.
+    namespace rz=oxrmp::remote_zone_condition;namespace personal=oxrmp::personal;namespace mw=oxrmp::managed_wound;
+    personal::State initial;initial.health=900;initial.wounds=mw::Snapshot{};
+    initial.metabolism=oxrmp::managed_metabolism::capture(.8f,0.f,.7f,1.f);
+    initial.psy_health_bits=oxrmp::managed_metabolism::capture_psy(.9f);
+    initial.survival=oxrmp::managed_survival::Snapshot{};initial.money=100;
+    initial.items.push_back({1,personal::Kind::medkit,1,1000,0});
+    assert(rz::durable(initial)&&rz::settled(initial,initial,Kind::burn));
+    auto dose=initial;dose.metabolism->radiation_bits=mw::bits(.1f);
+    assert(rz::settled(initial,dose,Kind::radiation)&&!rz::settled(dose,initial,Kind::radiation));
+    assert(!rz::settled(initial,dose,Kind::telepatic));
+    auto psi=initial;psi.health=800;psi.metabolism->power_bits=mw::bits(.5f);psi.psy_health_bits=mw::bits(.6f);
+    assert(rz::settled(initial,psi,Kind::telepatic)&&!rz::settled(initial,psi,Kind::shock));
+    assert(!rz::settled(psi,initial,Kind::telepatic));
+    auto heal=initial;heal.health=950;assert(!rz::settled(initial,heal,Kind::burn));
+    auto bad_bag=dose;bad_bag.items.clear();assert(!rz::settled(initial,bad_bag,Kind::radiation));
+    bad_bag=dose;bad_bag.money=101;assert(!rz::settled(initial,bad_bag,Kind::radiation));
+    bad_bag=dose;bad_bag.survival->marked=900;assert(!rz::settled(initial,bad_bag,Kind::radiation));
+    bad_bag=dose;bad_bag.metabolism->satiety_bits=mw::bits(.6f);assert(!rz::settled(initial,bad_bag,Kind::radiation));
+    auto unknown=initial;unknown.psy_health_bits.reset();assert(!rz::durable(unknown)&&!rz::settled(initial,unknown,Kind::telepatic));
+    auto unsupported=initial;unsupported.survival->anabiotic=100;assert(!rz::durable(unsupported));
 }

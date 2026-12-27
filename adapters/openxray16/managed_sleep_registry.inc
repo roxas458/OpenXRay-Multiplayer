@@ -2,24 +2,7 @@
 // owner-thread sleep coordinator, never directly from a peer request.
 private:
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
-// Exact attached active condition owner, not the partial read-only visual
-// cohort. The outer Registry frame protects private row/Handoff lifetimes.
-std::optional<std::vector<Endpoint::NativePartyMember>> remote_sleep_members(){
-    if(thread_!=std::this_thread::get_id()||!frame_active_||!remote_pending_mode_||!gate_ready()||!open()||staging_||
-       !prepared_clients_exact()||Device.Paused()||g_bRendering||party_rollback::actions_blocked()||!party_rollback::native_custody_clear())return {};
-    const auto party=endpoint_.checkpoint_native_condition_party();
-    if(!party||party->empty()||party->size()>bootstrap::max_managed_guests||
-       std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return {};
-    for(const auto& member:*party){
-        Row* r=nullptr;for(auto& row:rows_)if(row&&row->lease.same_lifetime(member.lease)){
-            if(r)return {};r=&*row;
-        }
-        if(!r||!r->actor||!observer_action::same(r->member,member.binding)||!r->managed||!r->managed->solved||
-           !r->managed->story||!r->participant||!remote_inventory_world(*r)||!remote_inventory_receipt(*r)||
-           !acknowledged_motion(handle(*r),member.lease,member.binding,r->managed->exact))return {};
-    }
-    return party;
-}
+std::optional<std::vector<Endpoint::NativePartyMember>> remote_sleep_members(){return remote_condition_members();}
 bool remote_sleep_party_current(const std::vector<Lease>& expected){
     const auto party=remote_sleep_members();if(!party||party->size()!=expected.size())return false;
     for(const auto& row:*party)
@@ -27,24 +10,10 @@ bool remote_sleep_party_current(const std::vector<Lease>& expected){
     return true;
 }
 Row* remote_sleep_row(const Lease& lease,bool stationary){
-    const auto party=remote_sleep_members();if(!party)return nullptr;
-    for(const auto& member:*party)if(member.lease.same_lifetime(lease))for(auto& slot:rows_)
-        if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->managed->remote_active){
-            const auto h=handle(*slot);const auto exact=slot->managed->exact;const auto role=slot->managed->role_life.mark();
-            const auto sample=solved_body_observation(h,lease,member.binding,exact);
-            const auto motion=guest_story::native::verified_managed_motion_scope(*slot->managed->story,controller_witness(h,lease,member.binding));
-            auto* r=find(h);if(!sample||!motion||!guest_story::same_owner_scope(*motion,exact)||!r||!r->managed||!r->participant||
-               !r->participant->actor_||!r->participant->actor_->g_Alive()||!r->managed->solved||!r->managed->role_life.mark().same(role))return nullptr;
-            const auto pose=native_observation(*r);const auto& solved=*r->managed->solved;
-            if(!pose||!pose->body.health||guest_motion::living_health(r->participant->actor_->GetfHealth())!=std::optional<u16>{pose->body.health}||
-               !(pose->body==sample->sample.body)||pose->pitch!=sample->sample.pitch||
-               !(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
-               sample->solved.role!=member.acknowledged.solved.role||sample->solved.step<member.acknowledged.solved.step||
-               sample->solved.step!=solved.step||solved.step!=r->managed->applied_step)return nullptr;
-            if(stationary&&(!solved.grounded||solved.stance!=guest_motion::Box::standing||solved.moving||solved.jumping))return nullptr;
-            return r;
-        }
-    return nullptr;
+    auto* r=remote_condition_row(lease);if(!r||!r->managed||!r->managed->solved)return nullptr;
+    const auto& solved=*r->managed->solved;
+    if(stationary&&(!solved.grounded||solved.stance!=guest_motion::Box::standing||solved.moving||solved.jumping))return nullptr;
+    return r;
 }
 #endif
 Row* sleep_row(const Lease& lease){

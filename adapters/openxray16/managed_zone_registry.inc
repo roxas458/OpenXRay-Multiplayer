@@ -1,7 +1,11 @@
+#include "remote_zone_registry.inc"
 // Exact approved stock native zone phase/contact bridge only. The native
 // hook supplies its own genuine pulse, shape contact and stock Power result.
 // This second verification binds the exact live managed actor and stock zone.
 Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    if(remote_pending_mode_)return remote_zone_owner(target,pose,step,type);
+#endif
     auto* r=managed_damage_owner(target,pose,step);
     if(!r||!r->managed->zones.ready())return nullptr;
     if(target.GetOutfit()){
@@ -61,7 +65,17 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
         if(!zone->OXRMP_ManagedTouch(actor)||!managed_zone_stock::gravity_plan(*zone,actor,actual,raw,impulse,pull)||
            pull!=gravity_pull||power!=raw||actual.x!=dir.x||actual.y!=dir.y||actual.z!=dir.z||
            !managed_zone_native::stock_revision_current(expected.revision))return false;
-        if(pull)return r->managed->controller.queue_zone_pull(actor,step,serial,{actual.x,actual.y,actual.z});
+        if(pull){
+            const bool queued=r->managed->controller.queue_zone_pull(actor,step,serial,{actual.x,actual.y,actual.z});
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            if(!queued&&r->managed->remote_active&&r->managed->controller.zone_pull_pending()){
+                const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;
+                r->managed->wound_capture_fault=true;
+                party_rollback::managed_condition_fault(scope_.session,scope_.level,scope_.world,r->member.campaign(),r->managed->exact.world);
+            }
+#endif
+            return queued;
+        }
     }
     if(field){
         // Current exact original CRadioactiveZone field power, not a received amount. Its
@@ -125,12 +139,24 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             const bool custody=!(rad||psyche||strike||hit.field)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
                 (wound_custody_checked||complete_supply_scene(r)));
             if((rad||psyche||strike||hit.field)&&custody)wound_custody_checked=true;
-            if(hit.order<=last||!custody||(hit.field&&p.actor_->GetOutfit())||(p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit))){
+            bool applied=false;
+            if(hit.order<=last||!custody||(hit.field&&p.actor_->GetOutfit())){
+                if(m.wound_known)m.wound_capture_fault=true;return false;
+            }
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            if(r.managed->remote_active)applied=remote_zone_settle(r,hit,step);
+            else
+#endif
+            applied=p.actor_->GetOutfit()?apply_worn_zone(r,hit,step):p.apply_zone_damage(hit);
+            if(!applied){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }
             // The same actually accepted owner/body hit also receives the
             // original living actor movement response on this owner solve,
             // before the next genuine movement observation. No new hit.
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            if(r.managed->remote_active){last=hit.order;continue;} // complete remote Handoff and stock motion already settled
+#endif
             if(p.actor_->g_Alive()&&!p.apply_zone_motion(hit,step)){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }

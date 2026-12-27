@@ -29,6 +29,45 @@ bool remote_inventory_world(Row& r,bool require_frame=true)const{
         private_route_native::scene_serial(&Level())==active.world.scene_birth&&load==active.world.stock_load&&
         (!remote_fault_load_||load>remote_fault_load_);
 }
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+// Exact attached active condition owner, not the partial read-only visual
+// cohort. The outer Registry frame protects private row/Handoff lifetimes.
+std::optional<std::vector<Endpoint::NativePartyMember>> remote_condition_members(){
+    if(thread_!=std::this_thread::get_id()||!frame_active_||!remote_pending_mode_||!gate_ready()||!open()||staging_||
+       !prepared_clients_exact()||Device.Paused()||g_bRendering||party_rollback::actions_blocked()||!party_rollback::native_custody_clear())return {};
+    const auto party=endpoint_.checkpoint_native_condition_party();
+    if(!party||party->empty()||party->size()>bootstrap::max_managed_guests||
+       std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return {};
+    for(const auto& member:*party){
+        Row* r=nullptr;for(auto& row:rows_)if(row&&row->lease.same_lifetime(member.lease)){
+            if(r)return {};r=&*row;
+        }
+        if(!r||!r->actor||!observer_action::same(r->member,member.binding)||!r->managed||!r->managed->solved||
+           !r->managed->story||!r->participant||!remote_inventory_world(*r)||!remote_inventory_receipt(*r)||
+           !acknowledged_motion(handle(*r),member.lease,member.binding,r->managed->exact))return {};
+    }
+    return party;
+}
+Row* remote_condition_row(const Lease& lease){
+    const auto party=remote_condition_members();if(!party)return nullptr;
+    for(const auto& member:*party)if(member.lease.same_lifetime(lease))for(auto& slot:rows_)
+        if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->managed->remote_active){
+            const auto h=handle(*slot);const auto exact=slot->managed->exact;const auto role=slot->managed->role_life.mark();
+            const auto sample=solved_body_observation(h,lease,member.binding,exact);
+            const auto motion=guest_story::native::verified_managed_motion_scope(*slot->managed->story,controller_witness(h,lease,member.binding));
+            auto* r=find(h);if(!sample||!motion||!guest_story::same_owner_scope(*motion,exact)||!r||!r->managed||!r->participant||
+               !r->participant->actor_||!r->participant->actor_->g_Alive()||!r->managed->solved||!r->managed->role_life.mark().same(role))return nullptr;
+            const auto pose=native_observation(*r);const auto& solved=*r->managed->solved;
+            if(!pose||!pose->body.health||guest_motion::living_health(r->participant->actor_->GetfHealth())!=std::optional<u16>{pose->body.health}||
+               !(pose->body==sample->sample.body)||pose->pitch!=sample->sample.pitch||
+               !(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
+               sample->solved.role!=member.acknowledged.solved.role||sample->solved.step<member.acknowledged.solved.step||
+               sample->solved.step!=solved.step||solved.step!=r->managed->applied_step)return nullptr;
+            return r;
+        }
+    return nullptr;
+}
+#endif
 bool remote_inventory_context()const{
     return !Device.Paused()&&!g_bRendering&&!Device.dwPrecacheFrame&&!staging_&&prepared_clients_exact()&&
         !managed_sleep::busy()&&!managed_clock_change::checkpoint_blocked()&&!party_rollback::actions_blocked()&&

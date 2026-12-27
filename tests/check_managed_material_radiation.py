@@ -56,7 +56,7 @@ ordered(owner,'step<=after','const auto birth=active_body_witness()','material_r
 assert 'feel_touch' not in owner and 'get_psy_influence' not in owner and 'GE_HIT' not in owner
 frame=read('adapters/openxray16/native_guest_managed_frame.inc')
 ordered(frame,'if(!exact_ack){','consume_managed_damage(*r,current_step,exact_ack)','p.apply_static_impact(',
-        'if(advanced&&p.actor_->g_Alive()&&m.wound_known&&m.metabolism_known&&','p.apply_material_radiation(m.applied_step,current_step',
+        'if(advanced&&p.actor_->g_Alive()&&m.wound_known&&m.metabolism_known)','remote_material_radiation(*r,m.applied_step,current_step)','p.apply_material_radiation(m.applied_step,current_step',
         'complete_supply_scene(*r)','return fault()','m.damage_after=current_step','m.native_life.observe(')
 registry=read('adapters/openxray16/native_guest_registry.hpp')
 checkpoint=registry.split('bool managed_checkpoint_clear()',1)[1].split('bool close_managed(bool boundary)',1)[0]

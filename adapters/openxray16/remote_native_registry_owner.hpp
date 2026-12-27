@@ -203,6 +203,20 @@ public:
         return borrow->endpoint->cancel_checkpoint_native_sleep(ticket);
     }
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    template<class Call>bool zone_condition_frame(Call&& cb)noexcept{
+        if(!owner_.owner_thread()||owner_.idle()||condition_borrow_)return false;
+        struct End{bool& flag;~End(){flag=false;}} end{condition_borrow_};condition_borrow_=true;
+        if(!condition_cohort_current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return cb(registry);})&&condition_cohort_current();
+    }
+    template<class Visitor>bool visit_zone_party(Visitor&& inspect)noexcept{
+        return zone_condition_frame([&](Registry& r){return r.visit_remote_zone_party(inspect);});
+    }
+    template<class Visitor>bool with_zone_member(const Lease& lease,Visitor&& inspect)noexcept{
+        return zone_condition_frame([&](Registry& r){return r.with_remote_zone_member(lease,inspect);});
+    }
+#endif
     template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;

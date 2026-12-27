@@ -371,13 +371,22 @@ void refresh_owner_frame() noexcept{
         // or physics step can turn an old phase pulse into damage.
         for(auto& p:pending)if(p){const auto captured=*p;(void)deliver(captured);p.reset();}
         hints.clear();std::vector<Hint> observed;bool malformed=false;
-        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+        const auto inspect=[&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             if(observed.size()<owner_capacity&&solved.step&&solved.step==physics_world()->StepsNum()&&pose.body==solved.body&&pose.pitch==solved.pitch&&actor.g_Alive()&&pose.body.health&&
                actor.ID()==pose.id&&entity.ID==pose.id&&&actor!=g_actor&&!actor.spatial.node_ptr&&lease.alive())
                 observed.push_back(Hint{pose,lease,native::connection_epoch(),solved.step,Device.dwFrame,addr(g_pGameLevel),addr(physics_world()),Clock::now()});
             else malformed=true;
-        });
+        };
+        bool current=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(native_guest_host_runtime::remote_manual_load_required()){
+            if(native_guest_host_runtime::runtime().idle())current=native_guest_host_runtime::remote_pending::native_owner().visit_zone_party(
+                [&](native_guest::Registry&,const CActor& actor,const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,
+                    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){inspect(actor,entity,lease,pose,solved,true);});
+        }else
+#endif
+        current=native_guest_host_runtime::visit_managed_sensory_party(inspect);
         if(current&&!malformed&&!observed.empty())hints=std::move(observed);
         else for(auto& c:radio_contacts)c.reset(); // no future dose from an unverified contact gap
     }catch(...){clear();}

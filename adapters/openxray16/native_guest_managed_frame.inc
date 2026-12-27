@@ -476,6 +476,9 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
         }
         if(ack&&!exact_ack)m.native_life.gap(); // hard mismatch, not transient absence
         auto fault=[&](){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+            if(m.remote_active){const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;}
+#endif
             m.wound_capture_fault=true;m.native_life.gap();m.damage_armed=false;
             party_rollback::managed_condition_fault(lease.offer().base.epoch,lease.offer().base.level,scope_.world,binding.campaign(),m.exact.world);
             return false;
@@ -542,8 +545,13 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             // Exact solved-body material component follows earlier queued
             // hits and this solve's stock contact. It can change only the
             // actual durable private radiation word, not incoming peer HP.
-            if(advanced&&p.actor_->g_Alive()&&m.wound_known&&m.metabolism_known&&
-               !p.apply_material_radiation(m.applied_step,current_step,[&]{return complete_supply_scene(*r);}))return fault();
+            if(advanced&&p.actor_->g_Alive()&&m.wound_known&&m.metabolism_known){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+                if(m.remote_active){if(!remote_material_radiation(*r,m.applied_step,current_step))return fault();}
+                else
+#endif
+                if(!p.apply_material_radiation(m.applied_step,current_step,[&]{return complete_supply_scene(*r);}))return fault();
+            }
 #else
             if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return fault();
 #endif

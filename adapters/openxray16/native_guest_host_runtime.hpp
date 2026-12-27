@@ -621,7 +621,15 @@ inline bool record_managed_melee(const CActor& actor,const native_guest_actor::O
     try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,impulse,dir);}catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_zone_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
-    try{return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
+    try{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(remote_pending::native_owner().has_native_roles()){
+            if(!runtime().idle())return false;
+            return remote_pending::native_owner().with_zone_member(lease,std::forward<Visitor>(inspect));
+        }
+#endif
+        return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));
+    }catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_projectile_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
     try{return runtime().with_managed_projectile_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}

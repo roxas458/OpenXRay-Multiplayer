@@ -190,7 +190,7 @@ for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitType
 assert 'eHitTypeRadiation' not in domain and 'eHitTypeTelepatic' not in domain
 ordered(provider,'target.GetOutfit()','!managed_zone_damage::worn_condition_type(type)','worn_condition_readback','managed_jacket_damage_source',
     'prepare_zone_damage(type,worn->jacket)','else if(!r->participant->prepare_zone_damage(type))',
-    'p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit)')
+    'applied=remote_zone_settle(r,hit,step)','applied=p.actor_->GetOutfit()?apply_worn_zone(r,hit,step):p.apply_zone_damage(hit)')
 print('PINNED_MANAGED_WORN_ORDINARY_ZONE_SOURCE_OK exact original HP/power, no wound, original raw hit and one wear scope, no radiation/psy or live outfit activation')
 
 # Exact original weak gravity anomaly: the installed CoP class is

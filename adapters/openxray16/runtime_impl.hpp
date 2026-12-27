@@ -361,7 +361,10 @@ void frame(CActor* actor,const char* level) {
         native_guest_host_runtime::update();
         managed_sleep_native::tick();
         managed_shelter_native::refresh_owner_frame();
-        managed_zone_native::refresh_owner_frame();
+        // A stock zone callback can precede this Level owner tick. Do
+        // not discard its same-frame source before the actual attached
+        // remote body's new solve is published below.
+        if(!native_guest_host_runtime::remote_manual_load_required())managed_zone_native::refresh_owner_frame();
         managed_ai_attention_native::refresh_owner_frame();
         managed_stalker_contact_native::refresh_owner_frame();
         managed_projectile_native::refresh_owner_frame();
@@ -398,6 +401,9 @@ void frame(CActor* actor,const char* level) {
                         campaign_actions_blocked(),true);
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
                     const bool owned=local&&native_guest_host_runtime::remote_pending::native_owner().update(endpoint,listener,writer,bank,content);
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+                    if(owned)managed_zone_native::refresh_owner_frame(); // exact actual remote solve, before any presentation
+#endif
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
                     // The actual Registry owner frame has unwound; only its
                     // verified same-frame, current private owner rows may
@@ -412,6 +418,7 @@ void frame(CActor* actor,const char* level) {
         if(prepared)party_rollback::try_remote_late_enrollment(); // actual owner/bridge visitor has fully unwound
         if(!prepared){
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+            if(native_guest_host_runtime::remote_manual_load_required())managed_zone_native::clear();
             if(!native_guest_host_runtime::remote_pending::native_owner().close())std::abort();
 #endif
             resident::pending_residents().clear_authenticated_pending();

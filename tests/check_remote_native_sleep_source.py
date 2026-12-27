@@ -44,9 +44,11 @@ zone=read(a+"managed_sleep_zone.hpp")
 ordered(zone,"const auto inspect=","same_solved_position","detail::prove","detail::inside","detail::watch",
         "remote_manual_load_required()","runtime().idle()","visit_sleep_party(inspect)","visit_managed_sensory_party(inspect)")
 reg=read(a+"managed_sleep_registry.inc")
-ordered(reg,"remote_sleep_members","checkpoint_native_condition_party","rows_.begin()","remote_inventory_world","remote_inventory_receipt","acknowledged_motion",
-        "remote_sleep_row","solved_body_observation","verified_managed_motion_scope","living_health","sample->solved.step",
-        "remote_pending_mode_)return remote_sleep_row(lease,true)","sleep_inventory","remote_inventory_capture","managed_medkit_inventory")
+conditions=read(a+"remote_inventory_registry.inc")
+ordered(conditions,"remote_condition_members","checkpoint_native_condition_party","rows_.begin()","remote_inventory_world","remote_inventory_receipt","acknowledged_motion",
+        "remote_condition_row","solved_body_observation","verified_managed_motion_scope","living_health","sample->solved.step")
+ordered(reg,"remote_sleep_members(){return remote_condition_members();}","remote_sleep_row","remote_condition_row(lease)",
+        "stationary&&","remote_pending_mode_)return remote_sleep_row(lease,true)","sleep_inventory","remote_inventory_capture","managed_medkit_inventory")
 ordered(reg,"with_remote_sleep_party","frame_active_=true","remote_sleep_party_current(expected)&&cb(*this,expected)&&remote_sleep_party_current(expected)",
         "visit_remote_sleep_party","remote_sleep_members","remote_sleep_row(member.lease,true)")
 ordered(reg,"sleep_prepare(","sleep_inventory(*row,step)","bag->wounds->rows.empty()","bag->metabolism->radiation_bits","prepare_sleep",

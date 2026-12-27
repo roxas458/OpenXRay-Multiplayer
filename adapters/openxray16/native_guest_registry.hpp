@@ -43,6 +43,7 @@
 #include "managed_medkit.hpp"
 #include "managed_projectile.hpp"
 #include "managed_zone_damage.hpp"
+#include "remote_zone_condition.hpp"
 #include "managed_zone_geometry.hpp"
 #include "managed_zone_hooks.hpp"
 #include "managed_scripted_emission.hpp"
@@ -1589,6 +1590,10 @@ public:
         (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)impulse;(void)dir;return false;
 #endif
     }
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    template<class Visitor>bool visit_remote_zone_party(Visitor&& inspect){return visit_remote_zone(nullptr,std::forward<Visitor>(inspect));}
+    template<class Visitor>bool with_remote_zone_member(const Lease& lease,Visitor&& inspect){return visit_remote_zone(&lease,std::forward<Visitor>(inspect));}
+#endif
     bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         return zone_owner(target,pose,step,type,field)!=nullptr;

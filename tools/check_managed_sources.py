@@ -219,6 +219,7 @@ CHECKS = (
     ("check_managed_melee_alias_source.py", "positional"),
     ("check_native_host_story_identity.py", "positional"),
     ("check_managed_zone_damage.py", "positional"),
+    ("check_remote_native_zone_source.py", ""),
     ("check_managed_material_radiation.py", "positional"),
     ("check_managed_zone_geometry.py", "positional"),
     ("check_managed_zone_source.py", "positional"),
