@@ -8,7 +8,7 @@ namespace oxrmp::stock_alife_condition {
 // All source ranges are from the exact privately supplied original CoP
 // scripts. They identify whole leaf bodies, including their closing end.
 // Only identifiers/Boolean semantics are authored here, not retail scripts.
-enum class Logic { toolkit, different, not_all, either, neither, medic, scan, no_pending, helicopters_pending, scientists_ready, scientists_unavailable };
+enum class Logic { toolkit, different, not_all, either, neither, medic, scan, no_pending, helicopters_pending, scientists_ready, scientists_unavailable, employment_open, both, owl_information };
 struct Rule {
     std::string_view callback;
     unsigned file,begin,end,count;
@@ -16,7 +16,7 @@ struct Rule {
     std::array<std::string_view,6> flags;
     std::string_view delegate{};
 };
-inline constexpr std::array<Rule,15> rules{{
+inline constexpr std::array<Rule,18> rules{{
     {"dialogs.quest_dialog_heli_precond",0,21067,21424,6,Logic::helicopters_pending,
         {"jup_b9_heli_1_searched","zat_b100_heli_2_searched","zat_b28_heli_3_searched","jup_b8_heli_4_searched","zat_b101_heli_5_searched","pri_b305_actor_wondered_done"}},
     {"dialogs.quest_dialog_toolkits_precond",0,22050,22315,4,Logic::toolkit,
@@ -47,7 +47,14 @@ inline constexpr std::array<Rule,15> rules{{
     {"dialogs_jupiter.jup_b47_actor_can_take_task",1,44088,44293,2,Logic::different,
         {"jup_b6_task_done","jup_b6_task_fail"}},
     {"dialogs_zaton.zat_b106_soroka_gone",2,55438,55562,2,Logic::either,
-        {"jup_b25_flint_blame_done_to_duty","jup_b25_flint_blame_done_to_freedom"}}
+        {"jup_b25_flint_blame_done_to_duty","jup_b25_flint_blame_done_to_freedom"}},
+    // Original scientist employment is global campaign progress. It must not depend on host inventory.
+    {"dialogs_jupiter.jup_b47_employ_squad",1,44357,44740,4,Logic::employment_open,
+        {"jup_b47_bunker_guards_started","jup_b47_bunker_guards_done","jup_b6_employ_stalker","jup_b6_employed_stalker"}},
+    {"dialogs_pripyat.pri_a17_sokolov_is_not_at_base",3,8773,9056,2,Logic::both,
+        {"pri_a15_sokolov_out","pas_b400_sokolov_dead"}},
+    {"dialogs_zaton.zat_b30_owl_can_say_about_heli",2,1712,2151,6,Logic::owl_information,
+        {"zat_b28_heli_3_searched","zat_b100_heli_2_searched","zat_b101_heli_5_searched","zat_b30_owl_scat_1","zat_b30_owl_scat_2","zat_b30_owl_scat_3"}}
 }};
 inline const Rule* find(std::string_view name) noexcept {
     const auto found=std::find_if(rules.begin(),rules.end(),[&](const Rule& rule){return rule.callback==name;});
@@ -77,6 +84,9 @@ template<class Read> std::optional<bool> evaluate(const Rule& rule,Read&& read){
     case Logic::helicopters_pending: return rule.count==6?std::optional<bool>(!f[5]&&!(f[0]&&f[1]&&f[2]&&f[3]&&f[4])):std::nullopt;
     case Logic::scientists_ready: return rule.count==5?std::optional<bool>(!f[0]||f[1]||f[2]||f[3]||f[4]):std::nullopt;
     case Logic::scientists_unavailable: return rule.count==5?std::optional<bool>(f[0]&&!f[1]&&!f[2]&&!f[3]&&!f[4]):std::nullopt;
+    case Logic::employment_open: return rule.count==4?std::optional<bool>((f[0]&&!f[1])||(f[2]&&!f[3])):std::nullopt;
+    case Logic::both: return rule.count==2?std::optional<bool>(f[0]&&f[1]):std::nullopt;
+    case Logic::owl_information: return rule.count==6?std::optional<bool>((!f[0]&&!f[3])||(!f[1]&&!f[4])||(!f[2]&&!f[5])):std::nullopt;
 
     }
     return {};

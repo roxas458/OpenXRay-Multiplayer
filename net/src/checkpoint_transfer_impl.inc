@@ -74,6 +74,7 @@ struct CheckpointMotionHostLane{
     struct Issued{native_guest_role::Frame frame;Clock::time_point at;};
     std::array<std::optional<Issued>,remote_native_motion::active_feedback_receipts> issued{};
     std::optional<Issued> acknowledged;
+    remote_native_motion::ConfirmedAcks confirmed_acks{}; // actual fresh ACKs, same role and original issue/arrival stamps
     std::uint32_t feedback_sequence{},first_issued_sequence{};std::uint64_t continuity_step{};
     std::optional<native_guest_role::Scope> continuity_scope;
     native_guest_motion::Buffer motion;
@@ -644,7 +645,10 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
         if(native_party_sleep_active()||checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
         const auto received=nm::millis(now);
         if(lane.acknowledged&&rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at)&&
-           nm::exact_ack(input,lane.acknowledged->frame)){
+           rm::confirmed_wish(lane.confirmed_acks,input,now)){
+            // Channel 0 may already have confirmed a newer same-role body.
+            // Preserve a still-current exact preceding ACK across channels,
+            // without renewing its original issue or host receipt time.
             (void)lane.motion.push(input,received);return true;
         }
         const auto floor=lane.acknowledged?lane.acknowledged->frame.sequence:0;
@@ -670,6 +674,7 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
         if(decision.kind==rm::AckDisposition::invalid)return false;
         if(decision.kind==rm::AckDisposition::fresh){
             const auto& issued=lane.issued[decision.slot];lane.acknowledged=*issued;lane.ack_at=now;
+            lane.confirmed_acks[ack.sequence%lane.confirmed_acks.size()]=rm::ConfirmedAck{ack,issued->at,now};
             (void)lane.motion.confirm_ack(ack,nm::millis(now));
         }
         // Stale genuine same-role ACK: consume this ordered reliable serial

@@ -68,6 +68,7 @@ CHECKS = (
     ("check_checkpoint_native_motion_source.py", ""),
     ("check_remote_typed_packet_prefixes.py", ""),
     ("check_checkpoint_native_motion_ack_endurance.py", ""),
+    ("check_checkpoint_confirmed_wish_crossing.py", ""),
     ("check_checkpoint_active_or_steady.py", ""),
     ("check_checkpoint_native_dialogue_source.py", ""),
     ("check_checkpoint_native_dialogue_deferred_source.py", ""),

@@ -87,6 +87,33 @@ int main(){
     CHECK(got&&got->frame.ordinal==stale.ordinal&&got->received_at==200&&got->jump_at==200);
     CHECK(!wake.take(252)&&!wake.push(next,260));
     namespace rm=remote_native_motion;namespace ns=native_solved_body;
+    // A held movement datagram and its release can cross a later ordered
+    // role ACK. Only the exact previously confirmed grant is valid; a
+    // merely issued, expired, wrong-role or suspended old grant is not.
+    const auto crossed_at=rm::Clock::time_point{}+std::chrono::seconds(5);
+    rm::ConfirmedAcks retained_ack{};
+    auto old_wish=f;old_wish.ordinal=10;old_wish.wish=move;
+    old_wish.wish.axes.forward=old_wish.wish.axes.side=0;
+    CHECK(!rm::confirmed_wish(retained_ack,old_wish,crossed_at+std::chrono::milliseconds(100)));
+    retained_ack[ack.sequence%retained_ack.size()]=rm::ConfirmedAck{ack,crossed_at,crossed_at+std::chrono::milliseconds(120)};
+    retained_ack[ack_next.sequence%retained_ack.size()]=rm::ConfirmedAck{ack_next,crossed_at+std::chrono::milliseconds(100),
+        crossed_at+std::chrono::milliseconds(220)};
+    CHECK(rm::confirmed_wish(retained_ack,old_wish,crossed_at+std::chrono::milliseconds(230)));
+    auto unconfirmed=old_wish;unconfirmed.ack_sequence=ack_newer.sequence;unconfirmed.solved=ack_newer.solved;
+    CHECK(!rm::confirmed_wish(retained_ack,unconfirmed,crossed_at+std::chrono::milliseconds(230)));
+    auto mismatched_wish=old_wish;++mismatched_wish.scope.identity.birth;
+    CHECK(!rm::confirmed_wish(retained_ack,mismatched_wish,crossed_at+std::chrono::milliseconds(230)));
+    CHECK(!rm::confirmed_wish(retained_ack,old_wish,crossed_at+rm::source_ttl));
+    CHECK(!rm::confirmed_wish(retained_ack,old_wish,crossed_at+std::chrono::milliseconds(119)));
+    nm::Buffer crossing_release;
+    auto prior_walk=old_wish;prior_walk.ordinal=9;prior_walk.wish.axes.forward=100;
+    CHECK(crossing_release.push(prior_walk,5000));
+    CHECK(crossing_release.push(old_wish,5050));
+    const auto released=crossing_release.take(5051);
+    CHECK(released&&released->frame.ordinal==10&&released->frame.wish.axes.forward==0&&released->received_at==5050);
+    CHECK(!crossing_release.push(prior_walk,5070));
+    crossing_release.suspend_through(ack_next.sequence);
+    ++old_wish.ordinal;CHECK(!crossing_release.push(old_wish,5100));
     // Deterministic receipt retention budget at the active send cadence:
     // a 200ms RTT overlaps later grants; every issued sample still inside
     // the unchanged 750ms source TTL must survive modulo ring wrap.

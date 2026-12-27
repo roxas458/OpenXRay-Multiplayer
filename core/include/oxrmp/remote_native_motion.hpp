@@ -2,6 +2,7 @@
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_solved_body.hpp"
+#include <array>
 
 namespace oxrmp::remote_native_motion {
 namespace nr=native_guest_role;namespace ns=native_solved_body;namespace nm=native_guest_motion;
@@ -25,6 +26,17 @@ constexpr auto descriptor_period(bool active_ack,bool requested)noexcept{
 }
 inline bool ack_fresh(Clock::time_point now,Clock::time_point issued,Clock::time_point arrived)noexcept{
     return now>=issued&&now>=arrived&&now-issued<source_ttl&&now-arrived<source_ttl;
+}
+// Exact previously CONFIRMED body-grant receipts, not merely issued
+// samples. Reliable ACK and disposable wishes have independent arrival
+// order. A newer ACK of this same role cannot retroactively invalidate a
+// still-fresh old exact wish, or turn an issued-only ordinal into proof.
+struct ConfirmedAck{nr::Frame ack;Clock::time_point issued,received;};
+using ConfirmedAcks=std::array<std::optional<ConfirmedAck>,active_feedback_receipts>;
+inline bool confirmed_wish(const ConfirmedAcks& confirmed,const nm::Frame& wish,Clock::time_point now)noexcept{
+    const auto& receipt=confirmed[wish.ack_sequence%confirmed.size()];
+    return receipt&&receipt->ack.op==nr::Op::acknowledge&&nm::exact_ack(wish,receipt->ack)&&
+        ack_fresh(now,receipt->issued,receipt->received);
 }
 enum class AckDisposition{invalid,stale,fresh};
 struct AckDecision{AckDisposition kind=AckDisposition::invalid;std::size_t slot{};};

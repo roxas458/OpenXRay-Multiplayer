@@ -112,8 +112,9 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
 // Only an actual pure member give (no arbitrary action/removal) followed
 // by unconditional side-effect-free original NPC text and real successors.
 // This is an intermediate original story choice, not a terminal/reward hack.
+inline bool stageable_topic(const Graph& g){return std::all_of(g.conditions.begin(),g.conditions.end(),shared_world_condition_name);}
 inline bool pure_staged_replies(const Graph& g,const Node& n){
-    if(g.conditions.size()||n.info.empty()||!n.disable.empty()||!n.action.empty()||n.next.empty())return false;
+    if(!stageable_topic(g)||n.info.empty()||!n.disable.empty()||!n.action.empty()||n.next.empty())return false;
     const Node* first=nullptr;
     for(const auto& id:n.next){
         const auto* reply=g.get(id);
@@ -127,7 +128,7 @@ inline bool pure_staged_replies(const Graph& g,const Node& n){
 // answering. Its parent's selected member utterance must be side-effect
 // free, and npc_after() must find that exact unique actual eligible reply.
 inline bool pure_staged_npc(const Graph& g,const Node& n){
-    return g.conditions.empty()&&!n.info.empty()&&n.disable.empty()&&n.action.empty()&&
+    return stageable_topic(g)&&!n.info.empty()&&n.disable.empty()&&n.action.empty()&&
         n.conditions.empty()&&!n.text.empty()&&!n.next.empty();
 }
 inline bool stageable(const tq::Definition& d){
@@ -272,7 +273,7 @@ inline bool valid(const Frame& f){
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
-        if(!f.scope.managed||!f.graph.conditions.empty()||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
+        if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
             for(const auto& n:f.graph.nodes)if((parity->at(n.id)?pure_staged_replies(f.graph,n):pure_staged_npc(f.graph,n))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;

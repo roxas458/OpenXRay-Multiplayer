@@ -167,6 +167,17 @@ int main(){
         CHECK(!s.choose(original_products_recheck,op->token,"0",now)&&!s.active()); // same result, different world flags
         CHECK(original_products_condition(products,{"jup_b6_task_done","jup_b6_task_fail"})==false);
         CHECK(original_products_condition(products,{})==false);
+        // Original scientist hiring is exactly the disjunction of its two
+        // actual pending tasks, and every canonical input is always read.
+        const auto* employment=sa::find("dialogs_jupiter.jup_b47_employ_squad");
+        const auto* sokolov=sa::find("dialogs_pripyat.pri_a17_sokolov_is_not_at_base");
+        const auto* owl=sa::find("dialogs_zaton.zat_b30_owl_can_say_about_heli");
+        CHECK(employment&&sokolov&&owl);
+        const auto mask=[&](const sa::Rule& r,unsigned bits){return sa::evaluate(r,[&](std::string_view flag)->std::optional<bool>{
+            for(unsigned n=0;n<r.count;++n)if(flag==r.flags[n])return (bits&(1u<<n))!=0;return {};});};
+        for(unsigned bits=0;bits<16;++bits)CHECK(mask(*employment,bits)==bool(((bits&1)&&!(bits&2))||((bits&4)&&!(bits&8))));
+        for(unsigned bits=0;bits<4;++bits)CHECK(mask(*sokolov,bits)==(bits==3));
+        for(unsigned bits=0;bits<64;++bits)CHECK(mask(*owl,bits)==bool((!(bits&1)&&!(bits&8))||(!(bits&2)&&!(bits&16))||(!(bits&4)&&!(bits&32))));
         // Every supported rule reads its complete fixed flag set. An
         // unavailable later flag refuses even an otherwise permitted branch.
         for(const auto& item:sa::rules){
@@ -467,6 +478,17 @@ int main(){
         auto bad=staged;bad.graph.nodes[1].have={"conditional_reply"};CHECK(!sd::valid(bad));
         bad=staged;bad.graph.nodes[0].action="unknown_effect";CHECK(!sd::valid(bad));
         bad=staged;bad.scope.managed.reset();CHECK(!sd::valid(bad));
+        // A proven shared-world callback still has to be positive after
+        // the canonical effect. Unknown/private callbacks cannot be
+        // converted into an exception to initial topic admission.
+        auto reviewed=staged;reviewed.graph.conditions={"dialogs.is_surge_not_running"};reviewed.reviewed={{"",{{"stock_surge_finished:01",true}}}};
+        auto world_ok=s.begin(reviewed,now);CHECK(world_ok);
+        auto world_step=s.choose(reviewed,world_ok->token,"0",now);CHECK(world_step&&world_step->resume);
+        auto world_after=after;world_after.graph=reviewed.graph;world_after.reviewed=reviewed.reviewed;
+        auto world_changed=world_after;world_changed.reviewed.at("").front()={"stock_surge_finished:10",false};
+        CHECK(!sd::valid(world_changed)&&!s.resume(reviewed,world_changed,*world_step->resume,now));
+        auto reopened=s.resume(reviewed,world_after,*world_step->resume,now);CHECK(reopened);s.clear();
+        bad=staged;bad.graph.conditions={"dialogs_zaton.zat_b30_actor_has_1000"};bad.reviewed={{"",{{"money_at_least=1000",true}}}};CHECK(!sd::valid(bad));
     }
     {
         // Actual original Zaton B7 Sultan topic: the first actual NPC

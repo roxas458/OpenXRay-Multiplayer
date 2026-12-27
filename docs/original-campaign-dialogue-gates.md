@@ -1,0 +1,7 @@
+# Original additional canonical campaign dialogue gates
+
+Six actual original CoP scientist-recruitment conversations in Zaton and Jupiter use `dialogs_jupiter.jup_b47_employ_squad`. This now reads the original two pending employment tasks from the actual canonical actor-zero information registry. The original task conditions, dialogue branches and recruited-member flags remain stock; the native guest can reach a supported original recruitment topic without substituting a flag or using the host's private inventory.
+
+The same exact loaded-function/source proof covers two further original predicates: the original Sokolov presence question in Pripyat and the original availability of not-yet-discovered helicopter information from Owl. Their full source graphs are large/cyclic or involve additional personal intermediate effects, so those entire conversations are **not** claimed as playable by this predicate increment. This preserves the exact Boolean prerequisites for later graph support.
+
+For all three, the source range and full private script digest are verified, loaded closure bytecode and original A-Life helper are matched, and all actual canonical flags are observed even if a particular branch would short-circuit. No predicate is executed as arbitrary Lua. The portable fixtures cover all Boolean flag combinations and the source-only checks verify real original XML use; no retail script or config is shipped and no build/game has been run.

@@ -1187,7 +1187,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const sd::Graph* resume_graph=nullptr,const std::set<std::string>* resumed_gives=nullptr){
     // Only the already-owned, exact active original topic may be resumed.
     // Initial catalogue selection still requires every stock predicate.
-    if(bool(resume_graph)!=bool(resumed_gives)||(resume_graph&&(!topic||*topic!=resume_graph->id||resumed_gives->empty()||!resume_graph->conditions.empty())))return {};
+    if(bool(resume_graph)!=bool(resumed_gives)||(resume_graph&&(!topic||*topic!=resume_graph->id||resumed_gives->empty()||!sd::stageable_topic(*resume_graph))))return {};
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!story_callbacks_readable(*g_actor))return {};
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
     const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
@@ -1219,7 +1219,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape);
         if(!allowed)continue;
         if(resume_graph){
-            if(!s->managed||!frame.graph.conditions.empty())continue;
+            if(!s->managed||!sd::stageable_topic(frame.graph)||std::any_of(topic_shape.begin(),topic_shape.end(),[](const auto& read){return !read.passed;}))continue;
             // An original conversation may lose its initial topic option
             // when our accepted intermediate flag is given. That is not
             // a new topic admission. Every unrelated initial prerequisite

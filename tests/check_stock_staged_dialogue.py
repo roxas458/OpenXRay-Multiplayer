@@ -13,7 +13,7 @@ for want in ['pure_staged_replies(const Graph& g,const Node& n)', 'reply->next.e
              'grants!=next.gives', 'choices(fresh,next.successors)', 'f.resumed_gives!=frame_->resumed_gives', 'current[n].id!=offer_->options[n].id', 'candidate',
              'result.quest=intermediate->second;result.resume=Continuation{token', 'pure_closing_replies(f.graph,*n)']:
  assert want in g,want
-for want in ['bool(resume_graph)!=bool(resumed_gives)', '!resume_graph->conditions.empty()', '!metadata::loaded_graph(actual,*graph)', 'known->count(id)&&!resumed_gives->count(id)',
+for want in ['bool(resume_graph)!=bool(resumed_gives)', '!sd::stageable_topic(*resume_graph)', 'std::any_of(topic_shape.begin(),topic_shape.end()', '!metadata::loaded_graph(actual,*graph)', 'known->count(id)&&!resumed_gives->count(id)',
              'sd::info_predicate(*known,frame.info_reads,id,true)', 'frame.resumed_gives=*resumed_gives', '!(frame.graph==*resume_graph)', 'remote_bag_read||!sd::stageable(*step->quest)',
              'managed_conversations().bound(visit,next->frame.scope)', '!managed_conversations().occupied(next->frame.scope,&visit)', 'visit.resume(inspected->frame,next->frame,*step->resume,Clock::now())',
              'managed_conversations().invalidate_after_write()']:

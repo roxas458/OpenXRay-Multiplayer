@@ -211,7 +211,8 @@ std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_mot
         if(p_->native_party_sleep_active()||(p_->checkpoint_load_vote_blocks(row)||p_->checkpoint_sleep_blocks(row))){lane.motion.suspend_through(lane.feedback_sequence);return {};}
         if(!lane.acknowledged||!remote_native_motion::ack_fresh(now,lane.acknowledged->at,lane.ack_at))return {};
         auto sample=lane.motion.take(nm::millis(now));
-        if(!sample||sample->frame.solved.role!=lane.solved.role||!native_guest_role::follows(sample->frame.scope,lane.scope))return {};
+        if(!sample||sample->frame.solved.role!=lane.solved.role||!native_guest_role::follows(sample->frame.scope,lane.scope)||
+           !remote_native_motion::confirmed_wish(lane.confirmed_acks,sample->frame,now))return {};
         return nm::AcceptedWish(lease,*sample);
     }
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
