@@ -31,7 +31,7 @@ commit = runtime[runtime.index("bool commit_debit("):runtime.index("std::optiona
 ordered(commit, "transaction_active()", "plan_debit(exact,plan.before", "debit::same(*fresh,plan)", "apply(exact,plan)",
         "after=view(exact)", "*after==plan.after", "mark_capture_failed();frozen_=true")
 debit = ruck[ruck.index("bool commit_debit("):ruck.index("bool unlink(")]
-ordered(debit, "debit_plan(plan.before", "debit::same(plan,*fresh)", "owned(*u.entity,*u.ticket", "n!=plan.units.size()",
+ordered(debit, "debit_plan(plan.before", "debit::same(plan,*fresh,mode)", "owned(*u.entity,*u.ticket", "n!=plan.units.size()",
         "m_all.erase(", "entity.owner=nullptr", "remove(entity,*u.ticket)", "u.born.retire()", "capture(actual)")
 assert "H_SetParent(" not in debit and "net_Spawn(" not in debit
 print("MANAGED_INVENTORY_SOURCE_OK exact I/ACK path, native debit fence, no legacy mutation or public drop")

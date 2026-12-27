@@ -24,9 +24,9 @@ code=read('managed_medkit_native.inc')
 assert 'bool medicine_slot_ready(const CActor& owner,bool durable)' in code,'durable medicine still requires holstering'
 slot=code.split('bool medicine_slot_ready(const CActor& owner,bool durable)',1)[1].split('bool CActorCondition::OXRMP_MedkitCondition',1)[0]
 ordered(slot,'inv.GetActiveSlot()','active==NO_ACTIVE_SLOT','!durable||(active!=INV_SLOT_2&&active!=INV_SLOT_3)','inv.GetNextActiveSlot()!=active','inv.GetPrevActiveSlot()!=NO_ACTIVE_SLOT','dynamic_cast<const oxrmp::managed_supply::LocalPM*>','inv.ActiveItem()','pm->native_weapon_slot()!=active','pm->stock_weapon()','weapon.m_pInventory==&inv','weapon.H_Parent()==&owner','weapon.CurrPlace()==eItemPlaceSlot','weapon.CurrSlot()==active','weapon.GetState()==CHUDState::eIdle','weapon.GetNextState()==CHUDState::eIdle','!weapon.IsPending()','!weapon.IsWorking()','!weapon.IsZoomed()')
-ordered(code,'HostParticipant::medkit_condition','active_body_intact()','damage_wound_owner()','OXRMP_MedkitCondition(actor_,continuation&&wound_clock_bound_)')
+ordered(code,'HostParticipant::medkit_condition','active_body_intact()','damage_wound_owner(armor)','OXRMP_MedkitCondition(actor_,continuation&&wound_clock_bound_,armor)')
 condition=code.split('bool CActorCondition::OXRMP_MedkitCondition',1)[1].split('bool CActorCondition::OXRMP_CommitMedkitHealth',1)[0]
-ordered(condition,'owner!=g_actor','OXRMP_MotionConditionLoaded','GetOwner()','medicine_slot_ready(*owner,durable_wounds)','!owner->inventory().ItemFromSlot(OUTFIT_SLOT)','!owner->inventory().ItemFromSlot(HELMET_SLOT)','durable_wounds?OXRMP_CaptureWounds(owner)','m_booster_influences.empty()')
+ordered(condition,'owner!=g_actor','OXRMP_MotionConditionLoaded','GetOwner()','medicine_slot_ready(*owner,durable_wounds)','owner->GetOutfit()==armor','!owner->inventory().ItemFromSlot(OUTFIT_SLOT)','!owner->inventory().ItemFromSlot(HELMET_SLOT)','durable_wounds?OXRMP_CaptureWounds(owner,armor)','m_booster_influences.empty()')
 # Production body witnesses prove the actual complete private local + CSE
 # bag shape, not just the type checked by the condition primitive.
 body=read('native_host_body_owner.inc')

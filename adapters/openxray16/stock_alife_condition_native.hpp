@@ -37,7 +37,7 @@ inline std::optional<Expected> installed(const Rule& rule)noexcept{
         // Compile only the original local leaf ranges, never run either
         // original callback or the original _g module initialization.
         const auto helper=mounted_slice(lua_source::inputs[3],getter_begin,getter_end);
-        const auto predicate=mounted_slice(inputs[rule.file],rule.begin,rule.end);
+        const auto predicate=mounted_slice(inputs[rule.file],rule.begin,rule.end,768);
         if(!helper||!predicate)return {};
         struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
         if(!scratch.vm)return {};
@@ -106,18 +106,25 @@ inline int inspect(lua_State* vm){
     out->ok=true;return 0;
 }
 }
+// Exact original closure and native canonical info helper proof. Separate
+// typed story-object predicates reuse this, then independently prove each
+// additional original helper and actual native life observation.
+inline bool loaded(lua_State* vm,const Rule& rule)noexcept{
+    try{
+        if(!vm||!GEnv.ScriptEngine||vm!=GEnv.ScriptEngine->lua()||GEnv.ScriptEngine->current_thread()||lua_gethook(vm)||!g_ai_space||!ai().get_alife())return false;
+        const auto* current=ai().get_alife();const auto expected=detail::installed(rule);if(!expected)return false;
+        const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+        lua_gc(vm,LUA_GCSTOP,0);detail::Read proof{&rule,&*expected,current};const auto rc=lua_cpcall(vm,detail::inspect,&proof);
+        lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+        return !rc&&proof.ok&&ai().get_alife()==current;
+    }catch(...){return false;}
+}
 // Caller must supply the already verified canonical actor-zero InfoFlags.
 // The binding proof only authorizes this exact finite pure Boolean read.
 template<class Read> std::optional<bool> review(lua_State* vm,std::string_view callback,Read&& read)noexcept{
     try{
         const auto* rule=find(callback);
-        if(!rule||!vm||!GEnv.ScriptEngine||vm!=GEnv.ScriptEngine->lua()||GEnv.ScriptEngine->current_thread()||
-           lua_gethook(vm)||!g_ai_space||!ai().get_alife())return {};
-        const auto* current=ai().get_alife();const auto expected=detail::installed(*rule);if(!expected)return {};
-        const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
-        lua_gc(vm,LUA_GCSTOP,0);detail::Read proof{rule,&*expected,current};const auto rc=lua_cpcall(vm,detail::inspect,&proof);
-        lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
-        if(rc||!proof.ok||ai().get_alife()!=current)return {};
+        if(!rule||!loaded(vm,*rule))return {};
         return evaluate(*rule,std::forward<Read>(read));
     }catch(...){return {};}
 }

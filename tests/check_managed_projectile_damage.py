@@ -82,5 +82,5 @@ policy=(root/'adapters/openxray16/pending_inventory_activation.hpp').read_text()
 assert 'state.outfit||(state.detector&&state.hand)' in policy
 wound=(root/'adapters/openxray16/managed_wound_native.inc').read_text()
 assert 'owner->GetOutfit()!=armor||(!armor&&owner->inventory().ItemFromSlot(OUTFIT_SLOT))' in wound
-assert 'OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f)' in wound
+assert 'OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid)' in wound
 print('managed projectile stock HP, exact owner/ACK/native bone+sender, one-shot wear+full private bag receipt for worn FireWound and exact native melee Wound, no live wearable admission')

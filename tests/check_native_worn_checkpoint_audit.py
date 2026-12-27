@@ -13,8 +13,8 @@ policy=read('adapters/openxray16/pending_inventory_activation.hpp')
 ordered(policy,'bool managed_state','state.outfit||','state.native_worn','bool managed_worn_checkpoint_state','!state.native_worn||!personal::valid(state)','passive.outfit=0','passive.native_worn.reset()','return managed_state(passive)','bool legacy_state')
 h=read('adapters/openxray16/managed_supply_checkpoint.hpp')
 ordered(h,'audit_worn_checkpoint','owns(owner)','jacket_expected_','managed_state(passive)','managed_worn_checkpoint_state(worn)','closed_pm_continuity','retains_metabolism_knowledge','row->id!=worn.outfit','personal::condition_float(*row)','personal::condition_word(*prior)!=worn.native_worn->condition_bits','personal::exact_jacket_condition','expected.outfit=row->id','expected.native_worn=worn.native_worn','expected==worn','personal::encode(member.key','bytes[4]!=9','personal::decode(member.key,bytes)','decoded->state==worn','managed_worn_checkpoint_state(decoded->state)','personal::encode(member.key,*decoded)==bytes')
-for method in ('retire','snapshot_live'):
-    body=h.split(' '+method+'(',1)[1].split('\n    }',1)[0]
+for method in ('bool retire','std::optional<personal_checkpoint_native::Capture> snapshot_live'):
+    body=h.split(method+'(',1)[1].split('\n    }',1)[0]
     assert 'pending_inventory::managed_checkpoint_state(audited)' in body and 'audited.native_worn==worn_expected_' in body
 armor=read('adapters/openxray16/managed_stock_jacket.hpp')
 ordered(armor,'armor_signature','table.m_bones_koeff','table.m_hitFracType','table.m_fHitFrac','managed_wound::bits','c.class_id','c.actor_visual','c.protection','c.immunity','c.restore','c.power_loss','c.cost','table.m_bones_koeff.size()','row.second.koeff','row.second.armor','row.second.BonePassBullet')
@@ -39,6 +39,6 @@ ordered(res,'committed_jacket()const noexcept','old.committed','old.identity','a
 ordered(h,'worn_expected_=next.native_worn','jacket_damage_source','audited.native_worn==worn_expected_','note_jacket_wear','expected.native_worn->condition_bits=*receipt.after_.condition_bits','expected==audited','worn_expected_=audited.native_worn','retire','managed_checkpoint_state(audited)','audited.native_worn==worn_expected_','snapshot_live','managed_checkpoint_state(audited)','audited.native_worn==worn_expected_')
 ordered(fixture,'worn_resume.acquire(worn_source,worn_owner.mark())','!worn_resume.snapshot_live(worn_source,other_owner.mark(),worn)','!worn_resume.snapshot_live(worn_source,worn_owner.mark(),jacket_v6)','wrong_skin.native_worn->skin_rig','!worn_resume.snapshot_live(worn_source,worn_owner.mark(),wrong_skin)','worn_resume.retire(worn_owner.mark(),worn)')
 wound=read('adapters/openxray16/managed_wound_native.inc')
-ordered(wound,'OXRMP_TickWounds','if(armor&&(bleeding_restore!=0.f','OXRMP_CaptureWounds(owner,armor)','HostParticipant::advance_wound_clock','const auto* armor=committed_jacket()','actor_->GetOutfit()&&!armor','capture_wounds(step,armor)','capture_metabolism(step,armor)','capture_psy(step,armor)','if(armor&&wound_medicine_.active())return false;','restore->radiation,armor')
+ordered(wound,'OXRMP_TickWounds','if(armor&&(bleeding_restore!=0.f','OXRMP_CaptureWounds(owner,armor)','HostParticipant::advance_wound_clock','const auto* armor=committed_jacket()','actor_->GetOutfit()&&!armor','capture_wounds(step,armor)','capture_metabolism(step,armor)','capture_psy(step,armor)','worn_medicine_armor_!=armor','worn_medicine_role_.same(active_role_)','restore->radiation,armor')
 assert 'return state&&pending_inventory::managed_state(*state)?state:std::nullopt;' in reg
 print('NATIVE_WORN_CHECKPOINT_AUDIT_SOURCE_OK V9 exact temporary actual native worn slot/body/rig/armor and condition roundtrip, mandatory temporary inverse, exact V9 durable restore only')

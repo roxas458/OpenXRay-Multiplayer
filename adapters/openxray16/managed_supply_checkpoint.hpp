@@ -296,6 +296,10 @@ public:
             closed_pm_continuity(captured_?*captured_:base_->member.state,before,&jacket_expected_,&echo_expected_)&&
             personal::retains_condition_knowledge(base_->member.state,before)&&personal::retains_metabolism_knowledge(base_->member.state,before);
     }
+    bool worn_medicine_source(lifetime::Mark owner,const personal::State& before)const{
+        return owns(owner)&&base_&&pending_inventory::managed_worn_checkpoint_state(before)&&!before.belt&&!before.detector&&
+            snapshot_live(*base_,owner,before).has_value()&&jacket_damage_source(owner,before);
+    }
     bool note_jacket_activation(lifetime::Mark owner,const personal::State& before,const personal::State& after,bool equip){
         if(!owns(owner)||!(before.native_worn==worn_expected_)||!jacket_expected_)return false;
         if(equip){

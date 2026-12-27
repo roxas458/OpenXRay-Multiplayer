@@ -961,11 +961,11 @@ public:
     // reported kind is not a destruction authority. Exact native owner/child
     // witnesses are required for every one of the selected existing objects.
     std::optional<debit::Plan> debit_plan(const personal::State& expected,personal::Kind kind,u16 count,
-                                         const Exact& actual,const Own& owned) const{
-        if(!owned)return {};
+                                         const Exact& actual,const Own& owned,debit::Mode mode=debit::Mode::ordinary) const{
+        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine))return {};
         const auto before=capture(actual);if(!before||!(*before==expected))return {};
-        const auto after=debit::project(*before,kind,count);if(!after)return {};
-        debit::Plan plan{kind,count,*before,*after,{},identity_.mark()};plan.units.reserve(count);
+        const auto after=mode==debit::Mode::worn_medicine?debit::project_worn_medicine(*before,kind,count):debit::project(*before,kind,count);if(!after)return {};
+        debit::Plan plan{kind,count,*before,*after,{},identity_.mark(),mode};plan.units.reserve(count);
         for(const auto& u:units_){
             if(u.kind!=kind)continue;
             if(!u.ticket||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
@@ -973,12 +973,12 @@ public:
             plan.units.push_back({u.logical,u.entity->ID,&u.local->item().object(),static_cast<const CSE_Abstract*>(u.entity.get()),u.born.mark(),*u.ticket});
             if(plan.units.size()==count)break;
         }
-        return debit::valid(plan)?std::optional<debit::Plan>{std::move(plan)}:std::nullopt;
+        return debit::valid(plan,mode)?std::optional<debit::Plan>{std::move(plan)}:std::nullopt;
     }
-    bool commit_debit(const debit::Plan& plan,const Exact& actual,const Own& owned,const Remove& remove){
-        if(!remove||!debit::valid(plan)||!identity_.mark().same(plan.owner))return false;
-        const auto fresh=debit_plan(plan.before,plan.kind,plan.count,actual,owned);
-        if(!fresh||!debit::same(plan,*fresh))return false;
+    bool commit_debit(const debit::Plan& plan,const Exact& actual,const Own& owned,const Remove& remove,debit::Mode mode=debit::Mode::ordinary){
+        if(!remove||plan.mode!=mode||!debit::valid(plan,mode)||!identity_.mark().same(plan.owner))return false;
+        const auto fresh=debit_plan(plan.before,plan.kind,plan.count,actual,owned,mode);
+        if(!fresh||!debit::same(plan,*fresh,mode))return false;
         // Preflight all exact child tickets and every index before touching
         // any owner list. No stock Take, Drop, script, spawn, reward or world
         // projection. The only commit point is actual local+CSE destruction.

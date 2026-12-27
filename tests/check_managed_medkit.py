@@ -42,9 +42,9 @@ assert 'values.fWoundsHeal' in recipe and 'eBoostBleedingRestore' in recipe and 
 ordered(stock_actor_condition,'bool CActorCondition::ApplyInfluence(','if (V.fTimeTotal < 0.0f)','m_curr_medicine_influence = V;','m_curr_medicine_influence.fTimeCurrent = m_curr_medicine_influence.fTimeTotal;')
 assert 'values.fTimeTotal>=0&&(durable_wounds||values.fHealth!=0||values.fWoundsHeal!=0)' in recipe
 ordered(provider,'recipe(*item,known,kind)','bag.commit_debit')
-ordered(wound,'OXRMP_CommitMedkitWounds(','auto expected=OXRMP_CaptureWounds(owner)','mw::value(word)-heal','CEntityCondition::ChangeBleeding(heal)','CEntityCondition::UpdateWounds()','OXRMP_CommitHealthPowerDeltas()','*actual==*expected')
+ordered(wound,'OXRMP_CommitMedkitWounds(','auto expected=OXRMP_CaptureWounds(owner,armor)','mw::value(word)-heal','CEntityCondition::ChangeBleeding(heal)','CEntityCondition::UpdateWounds()','OXRMP_CommitHealthPowerDeltas()','*actual==*expected')
 ordered(wound,'OXRMP_TickWounds(','BoostHpRestore(health_restore)','BoostBleedingRestore(bleeding_restore)','CEntityCondition::UpdateHealth();','m_change_v.m_fV_WoundIncarnation=base','CEntityCondition::UpdateWounds();')
-ordered(wound,'wound_medicine_.advance(seconds,level->GetGameTimeFactor()','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f)')
+ordered(wound,'wound_medicine_.advance(seconds,level->GetGameTimeFactor()','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid)')
 assert 'hp_left_-=elapsed' in clock and 'bleeding_left_-=elapsed' in clock and 'const auto elapsed=game_seconds/factor;' in clock
 ordered(provider,'const bool known=r.managed->wound_known','known!=before->wounds.has_value()','medkit_treatment_ready(*medicine)','bag.commit_debit','apply_medkit_treatment(*medicine)','expected.wounds=**actual','*after==expected')
 assert 'if(known)r.managed->wound_capture_fault=true' in provider and '(!known&&!restore.begin(*medicine,clock))' in provider

@@ -101,11 +101,13 @@ class HostParticipant final {
     bool apply_static_impact(u64 after,u64 step,bool eligible,const WornStaticApply& worn={});
     bool prepare_worn_static_damage(const CCustomOutfit* armor);
     bool apply_worn_static_damage(float,const std::array<float,3>&,const managed_projectile::ArmorImpact&,bool& attempted);
-    bool medkit_condition(bool continuation=false)const noexcept;
+    bool medkit_condition(bool continuation=false,const CCustomOutfit* armor=nullptr)const noexcept;
     bool apply_managed_medkit_health(float amount,bool continuation=false);
-    bool medkit_treatment_ready(const managed_medkit::Recipe&)const noexcept;
-    bool apply_medkit_treatment(const managed_medkit::Recipe&);
+    bool medkit_treatment_ready(const managed_medkit::Recipe&,const CCustomOutfit* armor=nullptr)const noexcept;
+    bool apply_medkit_treatment(const managed_medkit::Recipe&,const CCustomOutfit* armor=nullptr);
     managed_medkit::WoundRestore wound_medicine_;
+    const CCustomOutfit* worn_medicine_armor_{}; // pointer identity only, always reborrow committed_jacket()
+    lifetime::Mark worn_medicine_role_;
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
     bool prepare_damage_bones(const CCustomOutfit* armor=nullptr);

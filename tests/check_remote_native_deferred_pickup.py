@@ -4,7 +4,7 @@ import re
 R=Path(__file__).resolve().parents[1]
 proto=(R/"core/include/oxrmp/remote_native_inventory.hpp").read_text()
 allow=proto[proto.index("constexpr bool deferred("):proto.index("// Closed inventory vocabulary")]
-assert set(re.findall(r"na::Verb::(\w+)",allow))=={"pickup_medkit","use_medkit","pickup_weapon","pickup_ammo"}
+assert set(re.findall(r"na::Verb::(\w+)",allow))=={"pickup_medkit","use_medkit","use_bandage","pickup_weapon","pickup_ammo"}
 assert "na::echo_verb(op)" in allow and "na::medusa_verb(op)" in allow and "na::jacket_verb(op)" in allow and "box_action(op)" in allow
 box=proto[proto.index("constexpr bool box_action("):proto.index("constexpr personal::Kind box_kind(")]
 assert set(re.findall(r"na::Verb::(\w+)",box))=={"take_box_medkit","take_box_bandage"} and "na::expanded_box_verb(op)" in box

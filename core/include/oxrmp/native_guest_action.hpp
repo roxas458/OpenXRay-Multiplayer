@@ -260,7 +260,7 @@ inline bool valid(Outcome o){
          o.native_echo_activate||o.native_echo_deactivate||o.native_jacket_pickup||o.native_jacket_drop||(o.native_box_code&&o.native_box_code!=corpse_medusa_code)||
          o.native_extended_code||o.native_consumed_code||o.native_discharge||o.native_bandage_before)))return false;
     if((o.jacket_active&&(!o.jacket_known||!o.jacket_carried||o.echo_active||o.jacket_drop_available||o.native_jacket_pickup||
-           (o.capabilities&~(refresh_weapon_cap|equip_pm_cap|holster_pm_cap))||o.consume_mask||o.extended_mask||o.box_mask||o.echo_activation_available||o.echo_drop_available||
+           (o.capabilities&~(refresh_weapon_cap|equip_pm_cap|holster_pm_cap|use_medkit_cap|use_bandage_cap))||o.consume_mask||o.extended_mask||o.box_mask||o.echo_activation_available||o.echo_drop_available||
            o.echo_pickup_available||o.medusa_pickup_available))||
        (o.jacket_activation_available&&(!o.jacket_known||!o.jacket_carried||o.weapon.hand||o.echo_active))||
        (o.native_jacket_activate&&o.native_jacket_deactivate)||
@@ -268,6 +268,7 @@ inline bool valid(Outcome o){
            o.native_jacket_activate!=o.jacket_active||o.native_jacket_pickup||o.native_jacket_drop||o.native_echo_pickup||o.native_echo_drop||
            o.native_echo_activate||o.native_echo_deactivate||o.native_medusa_pickup||o.native_box_code||o.native_extended_code||
            o.native_consumed_code||o.native_discharge||o.native_bandage_before)))return false;
+    if(o.medusa_belt_active&&(o.capabilities&(use_medkit_cap|use_bandage_cap)||o.native_bandage_before))return false;
     if(o.box_mask>127||(o.box_mask&&(!o.jacket_known||!o.extended.known||!o.weapon.known))||
        ((o.box_mask&corpse_medusa_bit)&&(!o.medusa_known||o.medusa_carried||o.jacket_active||extended_units(o)>=personal::capacity))||
        ((o.box_mask&corpse_sunrise_bit)&&(!o.jacket_known||o.jacket_carried||o.jacket_active||o.echo_active||extended_units(o)>=personal::capacity))||

@@ -30,5 +30,27 @@ int main(){
     input.key(ManagedViewInput::forward,true);role.solved.role++;CHECK(!input.activate({actor,role})&&!input.sample());
     input.clear();CHECK(input.activate({actor,role})&&input.sample()->axes.forward==0);
     auto stale=role;--stale.scope.actor_sequence;--stale.sequence;CHECK(!input.activate({actor,stale})&&!input.sample());
+    // Real focused down/up entirely between 50ms OR samples: capture one
+    // tap for the next attempted movement send, never retry it or queue it
+    // across a lost authority/focus interval.
+    using namespace std::chrono;
+    const auto at=nm::Clock::time_point{}+seconds(10);
+    ManagedViewInput tap;tap.focus(true);CHECK(tap.activate({actor,role}));
+    tap.key(ManagedViewInput::jump,true,at);tap.key(ManagedViewInput::jump,false,at+milliseconds(15));
+    CHECK(tap.sample(at+milliseconds(30))->jump);
+    CHECK(!tap.sample(at+milliseconds(40))->jump); // one attempt, even if send failed
+    tap.key(ManagedViewInput::jump,true,at+milliseconds(100));
+    tap.key(ManagedViewInput::jump,true,at+milliseconds(160)); // key repeat must not renew old press
+    tap.key(ManagedViewInput::jump,false,at+milliseconds(165));
+    CHECK(!tap.sample(at+milliseconds(200))->jump);
+    tap.key(ManagedViewInput::jump,true,at+milliseconds(250));tap.key(ManagedViewInput::jump,false,at+milliseconds(255));
+    tap.suspend();CHECK(tap.activate({actor,role})&&!tap.sample(at+milliseconds(260))->jump);
+    tap.key(ManagedViewInput::jump,true,at+milliseconds(300));tap.key(ManagedViewInput::jump,false,at+milliseconds(305));
+    tap.focus(false);tap.focus(true);CHECK(tap.activate({actor,role})&&!tap.sample(at+milliseconds(310))->jump);
+    // Existing held-button semantics remain intact: no fabricated edge on
+    // repeated samples, real release reaches the same server role.
+    tap.key(ManagedViewInput::jump,true,at+milliseconds(400));CHECK(tap.sample(at+milliseconds(420))->jump);
+    CHECK(tap.sample(at+milliseconds(425))->jump);
+    tap.key(ManagedViewInput::jump,false,at+milliseconds(430));CHECK(!tap.sample(at+milliseconds(440))->jump);
     std::cout<<"managed input starts only on exact current ACK; live held axes, no pregrant/late jump or role replay\n";
 }

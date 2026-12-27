@@ -2,6 +2,7 @@
 #include "managed_supply_checkpoint.hpp"
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
+#include "managed_supply_debit.hpp"
 #include "oxrmp/campaign.hpp"
 #include <chrono>
 #include <filesystem>
@@ -245,6 +246,16 @@ int main(){
     CHECK(pending_inventory::managed_worn_checkpoint_state(*worn_held)&&!pending_inventory::managed_state(*worn_held)&&!ph::project(*worn_held,false));
     const auto worn_held_v9=p::encode(*fox,{2,*worn_held});CHECK(worn_held_v9[4]==9&&p::decode(*fox,worn_held_v9)->state==*worn_held);
     CHECK(ph::project_worn(*worn_held,false)==worn&&!ph::project_worn(*worn_held,true));
+    namespace debit=managed_supply::debit;
+    const auto worn_treated=debit::project_worn_medicine(*worn_held,p::Kind::medkit,1);
+    CHECK(worn_treated&&worn_treated->native_worn==worn.native_worn&&worn_treated->hand==worn_held->hand&&
+          worn_treated->outfit==worn.outfit&&worn_treated->money==worn.money&&worn_treated->health==worn.health);
+    CHECK(!debit::project(*worn_held,p::Kind::medkit,1)&&!debit::project_worn_medicine(*worn_held,p::Kind::bread,1)&&
+          !debit::project_worn_medicine(*worn_held,p::Kind::medkit,2)&&!debit::project_worn_medicine(active_belt,p::Kind::medkit,1));
+    const auto wound_bandage=debit::project_worn_medicine(*worn_held,p::Kind::bandage,1);CHECK(wound_bandage&&wound_bandage->wounds==worn_held->wounds);
+    auto unwounded=*worn_held;unwounded.wounds=managed_wound::Snapshot{};
+    CHECK(!debit::project_worn_medicine(unwounded,p::Kind::bandage,1)); // no actual wounds
+
     auto unknown=worn;unknown.psy_health_bits.reset();CHECK(!p::valid(unknown));
     const p::CheckpointKey worn_key{campaign_level_id(profile.adapter),166,500};
     managed_supply::Handoff worn_audit;const managed_supply::Source passive_source{profile,campaign,worn_key,{*fox,2,jacket_v6}};
@@ -264,6 +275,9 @@ int main(){
     CHECK(worn_resume.worn_pm_source(worn_owner.mark(),*worn_held)&&!worn_resume.worn_pm_source(other_owner.mark(),*worn_held));
     CHECK(!worn_resume.jacket_activation_source(worn_owner.mark(),*worn_held,false));
     CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),*worn_held));
+    CHECK(worn_resume.worn_medicine_source(worn_owner.mark(),*worn_held)&&
+          !worn_resume.worn_medicine_source(other_owner.mark(),*worn_held)&&!worn_resume.worn_medicine_source(worn_owner.mark(),wrong_skin));
+    CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),*worn_treated));
     CHECK(worn_resume.retire(worn_owner.mark(),worn)&&worn_resume.snapshot(worn_source));
     managed_supply::Handoff jacket_slot; lifetime::Owner jacket_owner;
     CHECK(jacket_slot.acquire(passive_source,jacket_owner.mark())==jacket_v6);

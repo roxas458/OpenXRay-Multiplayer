@@ -808,6 +808,21 @@ int main(){
     // serial and exactly one magazine decrement; no invented ammo or hit.
     auto remote_pm_before=ri::project(flight_before),remote_pm_after=ri::project(actual_flight);
     CHECK(remote_pm_before&&remote_pm_after&&ri::available(na::Verb::fire_pm_flight,*remote_pm_before));
+    auto worn_medicine_before=worn_pm_ready;worn_medicine_before.capabilities=na::use_medkit_cap|na::use_bandage_cap;
+    worn_medicine_before.medkits=2;worn_medicine_before.bandages_known=true;worn_medicine_before.bandages=2;
+    CHECK(ri::available(na::Verb::use_medkit,worn_medicine_before)&&ri::available(na::Verb::use_bandage,worn_medicine_before));
+    const na::Request worn_medkit_request{ack,na::Verb::use_medkit,114},worn_bandage_request{ack,na::Verb::use_bandage,115};
+    auto worn_medkit_after=worn_medicine_before;worn_medkit_after.status=na::Status::applied;--worn_medkit_after.medkits;
+    auto worn_medkit_receipt=ri::receipt(ack,114,worn_medkit_after);
+    CHECK(ri::follows(worn_medkit_request,worn_medkit_receipt,worn_medicine_before));
+    worn_medkit_receipt.value.jacket_active=false;CHECK(!ri::follows(worn_medkit_request,worn_medkit_receipt,worn_medicine_before));
+    auto worn_bandage_after=worn_medicine_before;worn_bandage_after.status=na::Status::applied;
+    worn_bandage_after.native_bandage_before=worn_medicine_before.bandages;--worn_bandage_after.bandages;
+    auto worn_bandage_receipt=ri::receipt(ack,115,worn_bandage_after);
+    CHECK(ri::follows(worn_bandage_request,worn_bandage_receipt,worn_medicine_before));
+    worn_bandage_receipt.value.native_bandage_before=0;CHECK(!ri::follows(worn_bandage_request,worn_bandage_receipt,worn_medicine_before));
+    auto belted_medicine=worn_medicine_before;belted_medicine.medusa_known=true;belted_medicine.medusa_carried=true;belted_medicine.medusa_belt_active=true;
+    CHECK(!ri::available(na::Verb::use_medkit,belted_medicine)&&!ri::available(na::Verb::use_bandage,belted_medicine));
     const auto remote_pm_result=ri::receipt(ack,flight_req.ordinal,*remote_pm_after);
     CHECK(ri::follows(flight_req,remote_pm_result,*remote_pm_before));
     auto no_source=remote_pm_result;no_source.value.native_discharge=0;no_source.value.native_discharge_flight=false;

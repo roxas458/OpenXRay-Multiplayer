@@ -23,6 +23,19 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     }
     return !left&&pending_inventory::managed_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
 }
+// Distinct narrow paid treatment of a fully captured worn stock owner.
+// No quest debit, food, transfer, belt or generic worn inventory grant.
+enum class Mode{ordinary,worn_medicine};
+inline std::optional<personal::State> project_worn_medicine(const personal::State& before,personal::Kind kind,std::uint16_t count){
+    if(!pending_inventory::managed_worn_checkpoint_state(before)||before.belt||before.detector||
+       (kind!=personal::Kind::medkit&&kind!=personal::Kind::bandage)||count!=1||
+       (kind==personal::Kind::bandage&&before.wounds->rows.empty()))return {};
+    auto after=before;
+    const auto at=std::find_if(after.items.begin(),after.items.end(),[&](const auto& item){return item.kind==kind;});
+    if(at==after.items.end()||!at->count)return {};
+    if(!--at->count)after.items.erase(at);
+    return pending_inventory::managed_worn_checkpoint_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
+}
 using Ticket=native_guest_lifecycle::Gate::ChildTicket;
 struct Unit{
     std::uint16_t logical,native;
@@ -39,9 +52,11 @@ struct Plan{
     personal::State before,after;
     std::vector<Unit> units;
     lifetime::Mark owner;
+    Mode mode=Mode::ordinary;
 };
-inline bool valid(const Plan& p){
-    const auto after=project(p.before,p.kind,p.count);
+inline bool valid(const Plan& p,Mode expected=Mode::ordinary){
+    if(p.mode!=expected||(p.mode!=Mode::ordinary&&p.mode!=Mode::worn_medicine))return false;
+    const auto after=p.mode==Mode::worn_medicine?project_worn_medicine(p.before,p.kind,p.count):project(p.before,p.kind,p.count);
     if(!p.owner.alive()||!after||!(*after==p.after)||p.units.size()!=p.count)return false;
     std::size_t n=0;
     for(const auto& row:p.before.items){
@@ -58,8 +73,8 @@ inline bool valid(const Plan& p){
     }
     return n==p.units.size();
 }
-inline bool same(const Plan& a,const Plan& b){
-    return valid(a)&&valid(b)&&a.owner.same(b.owner)&&a.kind==b.kind&&a.count==b.count&&a.before==b.before&&a.after==b.after&&
+inline bool same(const Plan& a,const Plan& b,Mode expected=Mode::ordinary){
+    return valid(a,expected)&&valid(b,expected)&&a.owner.same(b.owner)&&a.mode==b.mode&&a.kind==b.kind&&a.count==b.count&&a.before==b.before&&a.after==b.after&&
         a.units.size()==b.units.size()&&std::equal(a.units.begin(),a.units.end(),b.units.begin(),
             [](const Unit& x,const Unit& y){return x.same(y);});
 }

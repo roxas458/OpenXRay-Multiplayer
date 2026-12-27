@@ -29,13 +29,19 @@ inline bool plain_class(lua_State* vm,int at){
 // numeric luabind tag, method upvalues. Root all these in the actual VM.
 inline int inspect_registration(lua_State* vm){
     auto* out=static_cast<bool*>(lua_touserdata(vm,1));if(!out||!lua_checkstack(vm,48))return 0;
-    lua_pushvalue(vm,LUA_GLOBALSINDEX);
-    if(!raw(vm,lua_gettop(vm),"alife_simulator")||!plain_class(vm,lua_gettop(vm)))return 0;
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    if(!raw(vm,globals,"alife_simulator")||!plain_class(vm,lua_gettop(vm)))return 0;
     const int cls=lua_gettop(vm);const auto* rep=static_cast<class_rep*>(lua_touserdata(vm,cls));
     if(!rep||rep->get_class_type()!=class_rep::cpp_class||!rep->name()||std::strcmp(rep->name(),"alife_simulator")||!rep->bases().empty())return 0;
     rep->get_table(vm);const int members=lua_gettop(vm);
     if(!raw(vm,members,"has_info")||!lua_iscfunction(vm,-1)||!is_luabind_function(vm,-1))return 0;
     const int method=lua_gettop(vm);
+    // Optional distinct native story lookup functions are rooted alongside
+    // the already reviewed info query; missing lookup never disables the
+    // existing pure-info path.
+    int lookup=0,global_alife=0;
+    if(raw(vm,members,"object")&&lua_iscfunction(vm,-1)&&is_luabind_function(vm,-1))lookup=lua_gettop(vm);
+    if(raw(vm,globals,"alife")&&lua_iscfunction(vm,-1)&&is_luabind_function(vm,-1))global_alife=lua_gettop(vm);
     lua_rawgeti(vm,LUA_REGISTRYINDEX,rep->metatable_ref());const int meta=lua_gettop(vm);
     if(!raw(vm,meta,"__index")||!lua_iscfunction(vm,-1)||lua_getupvalue(vm,-1,1))return 0;
     const int index=lua_gettop(vm);
@@ -52,6 +58,7 @@ inline int inspect_registration(lua_State* vm){
         lua_rawseti(vm,root,int(6+n));
     }
     lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,15);
+    if(lookup&&global_alife){lua_pushvalue(vm,lookup);lua_rawseti(vm,root,16);lua_pushvalue(vm,global_alife);lua_rawseti(vm,root,17);}
     lua_rawset(vm,LUA_REGISTRYINDEX);*out=true;return 0;
 }
 inline void capture_registered_alife_info(lua_State* vm)noexcept{
@@ -98,6 +105,20 @@ inline bool exact_binding(lua_State* vm,int userdata,const CALifeSimulator* curr
     if(!lua_rawequal(vm,fields,members)){
         if(!lua_getmetatable(vm,fields)||!lua_rawequal(vm,-1,members)||!raw(vm,fields,"has_info"))return false;
         if(!lua_isnil(vm,-1)&&!lua_rawequal(vm,-1,method))return false;
+    }
+    return true;
+}
+inline bool lookup_bound(lua_State* vm,int userdata,const CALifeSimulator* current){
+    if(!exact_binding(vm,userdata,current))return false;
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    if(!raw(vm,globals,"alife")||!rooted(vm,lua_gettop(vm),17)||!raw(vm,globals,"alife_simulator")||!rooted(vm,lua_gettop(vm),1))return false;
+    const auto* cls=static_cast<class_rep*>(lua_touserdata(vm,-1));if(!cls)return false;
+    cls->get_table(vm);const int methods=lua_gettop(vm);
+    if(!rooted(vm,methods,2)||!raw(vm,methods,"object")||!rooted(vm,lua_gettop(vm),16))return false;
+    const int original=lua_gettop(vm);lua_getfenv(vm,userdata);const int fields=lua_gettop(vm);
+    if(!lua_rawequal(vm,fields,methods)){
+        if(!lua_getmetatable(vm,fields)||!lua_rawequal(vm,-1,methods)||!raw(vm,fields,"object"))return false;
+        if(!lua_isnil(vm,-1)&&!lua_rawequal(vm,-1,original))return false;
     }
     return true;
 }

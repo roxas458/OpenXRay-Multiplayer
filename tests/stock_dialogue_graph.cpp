@@ -12,6 +12,20 @@ int main(){
     const stock_quest::Context ctx{{{1,2},{3,4}},12,13,1,reinterpret_cast<void*>(1),reinterpret_cast<void*>(2)};
     lifetime::Owner lease,actor,scene,owner;int npc=1,body=2,client=3,bag=4,story=5;
     tq::Scope scope{ctx,3,7,9,10,11,12,{4,5},lease.mark(),actor.mark(),scene.mark(),owner.mark(),&npc,&body,&client};
+    {
+        namespace ml=stock_story_life_condition;
+        // Exact original Monolith leader faction precedence and direct
+        // hired/faction outcomes. All other cases require actual native
+        // story-object life; missing evidence is never a dead NPC.
+        for(const auto& rule:ml::rules)for(unsigned mask=0;mask<8;++mask){
+            const auto outcome=ml::decide(rule,[&](std::string_view flag)->std::optional<bool>{
+                if(flag==ml::freedom)return (mask&1)!=0;if(flag==ml::duty)return (mask&2)!=0;if(flag==ml::hired)return (mask&4)!=0;return {};});
+            CHECK(outcome);const unsigned selected=(mask&1)?1u:((mask&2)?2u:0u);
+            const bool direct=rule.mode!=ml::Mode::alive&&((mask&4)||(rule.mode==ml::Mode::dead_or_dolg&&selected==1)||(rule.mode==ml::Mode::dead_or_freedom&&selected==2));
+            CHECK(bool(outcome->direct)==direct);if(direct)CHECK(*outcome->direct);else CHECK(outcome->leader==selected&&outcome->invert==(rule.mode!=ml::Mode::alive));
+        }
+        CHECK(!ml::decide(ml::rules.front(),[](std::string_view)->std::optional<bool>{return {};}));
+    }
     const tq::BagStamp bags{{&bag,7,100,1,{}},{&story,0,500,2,{}}};
     const stock_quest::View journal{ctx,{},{}};
     sd::Graph graph{"guide_topic","Talk",0,{}, {}, {},{

@@ -1,6 +1,7 @@
 #pragma once
 #include "typed_stock_quest.hpp"
 #include "stock_alife_condition_rules.hpp"
+#include "stock_story_life_rules.hpp"
 #include "stock_actor_wallet_condition_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
@@ -28,8 +29,9 @@ inline bool surge_condition_name(std::string_view callback)noexcept{
 inline bool alife_condition_name(std::string_view callback)noexcept{
     return stock_alife_condition::find(callback)!=nullptr;
 }
+inline bool story_life_condition_name(std::string_view callback)noexcept{return stock_story_life_condition::find(callback)!=nullptr;}
 inline bool shared_world_condition_name(std::string_view callback)noexcept{
-    return world_condition_name(callback)||surge_condition_name(callback)||alife_condition_name(callback);
+    return world_condition_name(callback)||surge_condition_name(callback)||alife_condition_name(callback)||story_life_condition_name(callback);
 }
 // Exact original db.actor predicates do not inspect either speaker;
 // their actor alias is reviewed and substituted by the requesting member's

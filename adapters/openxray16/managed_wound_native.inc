@@ -69,16 +69,16 @@ bool CActorCondition::OXRMP_RestoreWounds(CActor* owner,const oxrmp::managed_wou
         return true;
     }catch(...){return false;}
 }
-bool CActorCondition::OXRMP_MedkitWoundReady(const CActor* owner,float heal,float boost,float health_restore)noexcept{
+bool CActorCondition::OXRMP_MedkitWoundReady(const CActor* owner,float heal,float boost,float health_restore,const CCustomOutfit* armor)noexcept{
     const auto rate=m_change_v.m_fV_WoundIncarnation;
-    return OXRMP_MedkitCondition(owner,true)&&OXRMP_CaptureWounds(owner)&&std::isfinite(heal)&&heal>=0.f&&heal<=1.f&&
+    return OXRMP_MedkitCondition(owner,true,armor)&&OXRMP_CaptureWounds(owner,armor)&&std::isfinite(heal)&&heal>=0.f&&heal<=1.f&&
         std::isfinite(boost)&&boost>=0.f&&boost<=100.f&&std::isfinite(rate+boost)&&rate+boost<=100.f&&
         std::isfinite(health_restore)&&health_restore>=0.f&&health_restore<=1.f&&std::abs(m_change_v.m_fV_HealthRestore+health_restore)<=100.f;
 }
-bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal,float boost,float health_restore)noexcept{
+bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal,float boost,float health_restore,const CCustomOutfit* armor)noexcept{
     namespace mw=oxrmp::managed_wound;
-    if(!OXRMP_MedkitWoundReady(owner,heal,boost,health_restore)||!std::isfinite(hp)||hp<0.f||hp>1.f)return false;
-    auto expected=OXRMP_CaptureWounds(owner);if(!expected)return false;
+    if(!OXRMP_MedkitWoundReady(owner,heal,boost,health_restore,armor)||!std::isfinite(hp)||hp<0.f||hp>1.f)return false;
+    auto expected=OXRMP_CaptureWounds(owner,armor);if(!expected)return false;
     // Exact pinned CWound::Incarnation prediction of the real stock
     // operation below. Keep surviving native insertion order and the
     // existing stock bleeding flag until the next real condition tick.
@@ -97,7 +97,7 @@ bool CActorCondition::OXRMP_CommitMedkitWounds(CActor* owner,float hp,float heal
     CEntityCondition::ChangeBleeding(heal);
     CEntityCondition::UpdateWounds();
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
-    const auto actual=OXRMP_CaptureWounds(owner);
+    const auto actual=OXRMP_CaptureWounds(owner,armor);
     return actual&&*actual==*expected&&std::abs(GetHealth()-(std::min)(1.f,before_hp+hp))<.00001f;
 }
 // Same actual native owner and loaded condition resource as the wound
@@ -156,12 +156,13 @@ bool CActorCondition::OXRMP_RestorePsyHealth(CActor* owner,u32 word)noexcept{
     if(!current||*current!=word){m_fPsyHealth=mw::value(*old);return false;}
     return true;
 }
-bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche,float radiation_restore,const CCustomOutfit* armor,float medusa_due)noexcept{
+bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche,float radiation_restore,const CCustomOutfit* armor,float medusa_due,bool worn_medicine_paid)noexcept{
     const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore,rad_base=m_change_v.m_fV_Radiation;
-    // This is the original zero-restore novice jacket clock only. The
-    // retained native skin proof validates all five restore coefficients
-    // as zero; never mix a worn owner with medication continuation.
-    if(armor&&(bleeding_restore!=0.f||health_restore!=0.f||radiation_restore!=0.f))return false;
+    // The exact committed stock skin has all five native outfit restore
+    // coefficients zero. Only its separately paid H/K native owner timer
+    // may add positive HP/bleeding; reject radiation and any active belt.
+    if(worn_medicine_paid&&(!armor||!owner||!owner->inventory().m_belt.empty()||radiation_restore!=0.f||medusa_due!=0.f))return false;
+    if(armor&&(bleeding_restore!=0.f||health_restore!=0.f||radiation_restore!=0.f)&&!worn_medicine_paid)return false;
     if(!std::isfinite(medusa_due)||medusa_due>0.f||
        medusa_due<oxrmp::managed_medusa_belt::stock_rate*oxrmp::managed_medusa_belt::max_elapsed||
        (medusa_due!=0.f&&(!metabolism||!psyche||GodMode())))return false;
@@ -300,7 +301,10 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
         // Stock UpdateBoosters precedes the condition update: a boost that
         // expires during the interval does not contribute to that tick.
         // GodMode freezes normal boosters, except stock AF_GODMODE_RT.
-        if(armor&&wound_medicine_.active())return false;
+        const bool worn_paid=armor&&wound_medicine_.active();
+        if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||
+           (worn_paid&&(!worn_medicine_role_.same(active_role_)||!ruck_||ruck_->medusa_delta_pending()||
+                       !actor_->inventory().m_belt.empty()||GodMode()))))return false;
         const auto restore=wound_medicine_.advance(seconds,level->GetGameTimeFactor(),!GodMode()||psActorFlags.test(AF_GODMODE_RT));
         std::optional<managed_supply::StockRuck::MedusaTick> medusa;
         if(ruck_&&ruck_->medusa_clock_known()){
@@ -308,7 +312,8 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
             medusa=ruck_->plan_medusa_tick(seconds);if(!medusa||
                ((medusa->belt||medusa->due!=0.f)&&(GodMode()||wound_medicine_.active())))return false;
         }else if(!actor_->inventory().m_belt.empty())return false;
-        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f))return false;
+        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid))return false;
+        if(!wound_medicine_.active()){worn_medicine_armor_=nullptr;worn_medicine_role_={};}
         if(medusa&&!ruck_->commit_medusa_tick(*medusa))return false; // no retry of uncertain native condition effect
     }
     // A real clear state can rebase across a clock gap because no latent
