@@ -32,6 +32,7 @@ struct ConversationResult {
     std::optional<stock_dialogue::Offer> offer;
     std::string npc,selected,npc_reply;
     native_guest_dialogue::Contact contact{};
+    std::optional<native_guest_dialogue::WalletDelta> wallet{};
 };
 ConversationResult conversation_begin(const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
 ConversationResult conversation_choose(const guest_story::Book::Ticket&,const guest_story::Book::Witness&,std::uint64_t token,std::size_t row)noexcept;

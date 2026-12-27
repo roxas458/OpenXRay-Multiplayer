@@ -187,7 +187,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
         if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),speaker_independent_condition_name))return false; // other NPC-side predicates cannot use member custody
-        if(!guest&&!n.more_info.empty()&&!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
+        if(!guest&&!n.more_info.empty()&&!n.action.empty()&&((n.action!="dialogs.break_dialog"&&!stock_dialogue_money::find(n.action))||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
         stack.erase(n.id);return true;
@@ -288,7 +288,7 @@ inline bool valid(const Frame& f){
         }
         if(d.kind==tq::Kind::story_sequence||d.conjunction_source||d.kind==tq::Kind::story_replace){
             if(n->info.empty()||d.give_info!=n->info||(!n->disable.empty()&&d.kind!=tq::Kind::story_replace)||
-               (!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))||
+               ((!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))&&!tq::story_money_helper(d))||
                d.story_additions.size()!=n->more_info.size())return false;
             for(std::size_t i=0;i<n->more_info.size();++i)if(d.story_additions[i].flag!=n->more_info[i])return false;
         }else if(!n->more_info.empty())return false;
@@ -302,7 +302,11 @@ inline bool valid(const Frame& f){
             // Exact terminal member speech only. Never skip an intermediate
             // original action or substitute a debit for a real NPC handoff.
             const auto& action=d.reward?d.reward->action:d.item_payment->action;
-            if(n->action!=action||!n->next.empty()||!parity->at(id))return false;
+            const bool helper_closing=d.reward&&tq::original_money_helper(*d.reward)&&*d.reward->stock_member_first&&pure_closing_replies(f.graph,*n);
+            if(n->action!=action||(!n->next.empty()&&!helper_closing))return false;
+            if(d.reward&&d.reward->stock_member_first){
+                if(!tq::original_money_helper(*d.reward)||*d.reward->stock_member_first!=parity->at(id))return false;
+            }else if(!parity->at(id))return false;
         }else if(!n->action.empty())return false;
     }
     return true;
@@ -354,7 +358,11 @@ class Session final{
                 const bool proven_close=closing!=f.effects.end()&&closing->second.close_member_first&&
                     !*closing->second.close_member_first&&npc->next.empty()&&npc->action=="dialogs.break_dialog";
                 const bool pure_close=f.passive_closes.count(npc->id)!=0;
-                if(!npc->action.empty()&&!proven_close&&!pure_close)ok=false; // never skip an original eligible NPC alternative
+                const bool native_money=closing!=f.effects.end()&&closing->second.reward&&
+                    tq::original_money_helper(*closing->second.reward)&&!(*closing->second.reward->stock_member_first)&&npc->next.empty()&&
+                    closing->second.reward->action==npc->action;
+                if(native_money)ok=!info_effect(n)&&n.action.empty(); // exact actual NPC's original payout, no other member mutation
+                else if(!npc->action.empty()&&!proven_close&&!pure_close)ok=false; // never skip an original eligible NPC alternative
                 else if(pure_close)ok=!info_effect(n)&&n.action.empty(); // no silently dropped member effect
                 else if(npc->next.empty())ok=(info_effect(n)||reviewed_action)?f.effects.count(n.id)!=0:(!info_effect(*npc)||f.effects.count(npc->id));
                 else for(const auto& id:npc->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}

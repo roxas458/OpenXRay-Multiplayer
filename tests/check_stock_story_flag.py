@@ -36,7 +36,8 @@ assert 'metadata::narrative_xml(xml,node,indexed->id.c_str())' in native and 'me
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'kind==Kind::progress||story_only(kind)' in model
 assert '!d.task.empty()||d.root||!d.complete_info.empty()||!d.fail_info.empty()' in model
-assert 'd.icon||d.map||d.map_grant||d.reward||d.item_payment' in model
+assert 'd.icon||d.map||d.map_grant||(d.reward&&!story_money_helper(d))||d.item_payment' in model
+assert '(d.kind==Kind::story||d.kind==Kind::story_sequence)&&d.reward&&original_money_helper(*d.reward)' in model
 assert 'flag_only(d.kind))return before.roots==after.roots&&before.book.rows==after.book.rows' in model
 assert '!info_receipt_required(b.definition)||inflight_->progress_confirmed' in model
 fixture=read('tests/stock_dialogue_graph.cpp');portable=read('tests/typed_stock_quest.cpp')

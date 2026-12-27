@@ -21,14 +21,15 @@ assert 'story.OXRMP_StockInfoCallback()' in native and 'story_callbacks_readable
 assert 'const auto tasks=metadata::info(portion)' in native and 'bool passive=!story.OXRMP_NoBoundCallback(GameObject::eTaskStateChange)' in native
 assert 'if(grant||!story_callbacks_readable(story)||!stock_story_queue_idle(story))return {};' in native
 assert 'd.story_info=*info;d.passive_roots=*roots' in native and 'passive_task_roots(view)==d.passive_roots' in native
-assert 'if(!story||!d.siblings.empty()||d.reward||d.item_payment' in model
+assert 'if(!story||!d.siblings.empty()||(d.reward&&!story_money_helper(d))||d.item_payment' in model
+assert 'original_money_helper(*d.reward)' in model and '!d.info_action&&!d.item_payment&&!d.close_member_first&&!d.replacement' in model
 assert 'a.passive_roots==b.passive_roots' in model and 'native->second!=found->task' in model
 assert 'OXRMP_PassiveFunctorStorage' in metadata and 'OXRMP_PassiveScriptNames' in metadata
 assert 'UpdateState()' not in metadata[metadata.index('inline std::optional<PassiveRoot> passive_task('):metadata.index('// Metadata of the actual existing')]
 assert 'obj.m_icon_rect' not in metadata[metadata.index('inline std::optional<PassiveRoot> passive_task('):metadata.index('// Metadata of the actual existing')]
 commit=native[native.index('Status execute(Inspection*'):native.index('bool journal_unchanged(')]
 assert 'story_only(d.kind)?story_callbacks_readable(*story):callbacks_clear(*story)' in commit
-assert 'if(d.passive_roots&&d.kind==Kind::story)' in commit and 'story->OnReceiveInfo(d.give_info.c_str());' in commit
+assert 'if((d.passive_roots||story_money_helper(d))&&d.kind==Kind::story)' in commit and 'story->OnReceiveInfo(d.give_info.c_str());' in commit
 assert 'metadata::exact_info_append(*before_passive_info,*now_info' in commit
 assert 'if(d.kind!=Kind::grant&&!story_only(d.kind))' in commit and 'Level().GameTaskManager().SetTaskState' in commit
 assert 'gate().confirm_progress(receipt,fresh,*after' in commit and 'stock_quest::refresh_canonical_journal()' in commit

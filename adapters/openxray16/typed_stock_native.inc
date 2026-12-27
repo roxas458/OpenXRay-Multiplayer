@@ -33,6 +33,7 @@ extern float cammera_into_collision_shift;
 #include "stock_surge_condition_native.hpp"
 #include "stock_alife_condition_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
+#include "stock_dialogue_money_native.hpp"
 #include "stock_actor_info_callback_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -1233,10 +1234,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // from the exact locally loaded prototype rather than inventing
             // an XML give_info or executing the guest Lua callback.
             std::optional<stock_script_shape::Plan> shape;
-            if(!n.action.empty()&&n.action!="dialogs.break_dialog"&&roles->at(n.id)&&GEnv.ScriptEngine&&
+            const auto* relocation=remote_bag_read&&remote_wallet_read&&GEnv.ScriptEngine&&g_actor&&!n.action.empty()&&(n.next.empty()||(roles->at(n.id)&&n.more_info.empty()&&sd::pure_closing_replies(frame.graph,n)))?
+                stock_dialogue_money::review(GEnv.ScriptEngine->lua(),n.action,g_actor->OXRMP_ExistingLuaGameObject()):nullptr;
+            if(!relocation&&!n.action.empty()&&n.action!="dialogs.break_dialog"&&roles->at(n.id)&&GEnv.ScriptEngine&&
                (n.next.empty()||(n.info.empty()&&sd::pure_closing_replies(frame.graph,n))))
                 shape=stock_script_shape::review(GEnv.ScriptEngine->lua(),n.action,n.info.empty()?
                     stock_script_shape::Role::direct_info_action:stock_script_shape::Role::root_action);
+            if(relocation){shape=stock_script_shape::Plan{};shape->money=relocation->amount;shape->money_transfer=relocation->payment;shape->to_contact=relocation->payment;}
             const bool direct_info=shape&&shape->info_give&&!shape->required&&!shape->debit&&!shape->credit&&
                 (!shape->money_transfer||shape->money)&&(!shape->to_contact||shape->money_transfer)&&!shape->minimum_money&&!shape->info_test&&!shape->absent&&!shape->community_test&&n.info.empty()&&n.disable.empty()&&
                 (!shape->info_give->disable||!shape->money)&&(!shape->money||(!shape->info_give->returned&&n.next.empty()));
@@ -1246,8 +1250,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // list and its exact terminal action. The closed direct member
             // credit or genuine closed ordinary-supply NPC transfer is the only
             // reviewed group action, never a fee or arbitrary local Lua.
-            const bool sequence_credit=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
-                shape&&stock_script_shape::pure_terminal_credit(*shape);
+            const bool sequence_credit=sequence&&!n.action.empty()&&n.next.empty()&&(roles->at(n.id)||relocation)&&
+                shape&&(stock_script_shape::pure_terminal_credit(*shape)||(relocation&&relocation->payment));
             const bool sequence_handoff=sequence&&!n.action.empty()&&n.next.empty()&&roles->at(n.id)&&
                 shape&&handoff_supply(*shape);
             const bool sequence_action=sequence_credit||sequence_handoff;
@@ -1266,7 +1270,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                 auto d=sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
                     pair?((n.action.empty()||close_pair)?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
-                if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
+                if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)&&
+                    !(relocation&&d->kind==Kind::story_sequence)))continue;
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
                 }
@@ -1283,7 +1288,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // A remote pure wallet effect is admitted only by a
                     // second exact quiescent wallet owner proof. Its
                     // read-only native bag cannot authorize item delivery.
-                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
+                    if(!s->managed||!GEnv.ScriptEngine)continue;
+                    if(!relocation&&(!roles->at(n.id)||!n.next.empty()||!gb->custody))continue; // original direct/handoff lane unchanged
+                    if(relocation&&(!gb->custody||(!n.next.empty()&&(!roles->at(n.id)||!sd::pure_closing_replies(frame.graph,n)))))continue;
                     if(remote_bag_read&&(!remote_wallet_read||!gb->wallet_settlement||!shape||
                        (shape->debit?(!remote_handoff||!gb->handoff_settlement):!shape->money)))continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
@@ -1305,15 +1312,17 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                         d->item_payment=ItemPayment{n.action,*plan,receiver->entity};
                     }
                     if(shape->money){
-                        if((shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
-                        const MintReward original{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
+                        if((shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact&&
+                           !(relocation&&(d->kind==Kind::story||d->kind==Kind::story_sequence))))continue;
+                        const MintReward original{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact,
+                            relocation?std::optional<bool>(roles->at(n.id)):std::nullopt};
                         if(remote_bag_read){
                             if(!remote_wallet_read||!gb->wallet_settlement||
                                !personal_currency::native::managed_observed_wallet_available(ticket,witness,*s,proof,*gb->custody,npc_cash,original,*remote_wallet_read))continue;
                         }else if(shape->money_transfer){
                             if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
                         }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
-                        d->reward=MintReward{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
+                        d->reward=MintReward{original};
                     }
                     if((!d->item_payment&&!d->reward)||!projected_bags(*d,frame.scope,frame.bags))continue;
 #else
@@ -1453,7 +1462,14 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 
     const auto& d=v->proof.definition;auto* story=v->story;
     const auto safe_callbacks=[&]{return story_only(d.kind)?story_callbacks_readable(*story):callbacks_clear(*story);};
-    if(!safe_callbacks()){
+    const auto relocation_current=[&]{
+        if(!d.reward||!d.reward->stock_member_first)return true;
+        if(!remote_bag_read||!remote_wallet_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||!g_actor||g_actor!=story||!GEnv.ScriptEngine)return false;
+        const auto* stock=stock_dialogue_money::review(GEnv.ScriptEngine->lua(),d.reward->action,story->OXRMP_ExistingLuaGameObject());
+        return stock&&stock->amount==d.reward->amount&&stock->payment==d.reward->to_contact&&!d.reward->from_contact;
+    };
+
+    if(!safe_callbacks()||!relocation_current()){
         if(d.item_payment){quarantine(receipt);return Status::requires_recovery;}
         gate().deny_unstarted(receipt);return Status::stale;
     }
@@ -1499,7 +1515,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(d.close_member_first&&!expected_close){gate().deny_unstarted(receipt);return Status::stale;}
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(d.conjunction_source){
+        if(d.conjunction_source&&!d.reward->stock_member_first){
             const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
                 stock_script_shape::Role::root_action):std::nullopt;
             if(!checked||(d.item_payment?!exact_handoff_action(d,d.reward->action,*checked):
@@ -1600,7 +1616,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     // A nonterminal progress/story flag needs more than an unchanged
     // journal: capture the complete actual info vector before the write.
-    if(d.passive_roots&&d.kind==Kind::story){
+    if((d.passive_roots||story_money_helper(d))&&d.kind==Kind::story){
         before_passive_info=canonical_info_rows(*story);
         if(!before_passive_info||before_passive_info->size()>=8192||!stock_story_queue_idle(*story)||!safe_callbacks()){
             gate().deny_unstarted(receipt);return Status::stale;
@@ -1798,7 +1814,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         // later legitimate re-grant. No previously queued echo is permitted.
         if(!removal_callbacks_clear(*story)||!stock_story_queue_idle(*story)){gate().deny_unstarted(receipt);return Status::stale;}
         story->OnDisableInfo(d.give_info.c_str());
-    }else if(d.passive_roots&&d.kind==Kind::story){
+    }else if((d.passive_roots||story_money_helper(d))&&d.kind==Kind::story){
         // Same actual original actor override, no duplicate local GE_INFO
         // echo and no early native task-state or opaque script invocation.
         if(!safe_callbacks()||!stock_story_queue_idle(*story)||canonical_info_rows(*story)!=before_passive_info||!exclusive.clean()){
@@ -1945,9 +1961,26 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             quarantine(receipt);return Status::requires_recovery;
         }
     }
+    std::optional<stock_dialogue::InfoFlags> sealed_helper_flags;
+    if(story_money_helper(d)){
+        // Unlike a direct typed completed task, these original stock
+        // dialogue payouts are anchored by the exact authored new shared
+        // flag(s). No currency claim until the actual full before/after
+        // flag delta, unchanged native task roster/map and both bags seal.
+        const auto flags=canonical_info(*story);
+        if(!flags||!relocation_current()||!safe_callbacks()||!exclusive.clean()||
+           !(current_story_info(d)==d.story_info)||!story_roots_unchanged(d,*after,*story)||
+           Level().GameTaskManager().OXRMP_TaskRows()!=before_story_tasks||!before_story_markers||!(story_markers()==before_story_markers)||
+           (d.kind==Kind::story_sequence&&(!expected_sequence_info||canonical_info_rows(*story)!=expected_sequence_info||!current_story_additions(d)))||
+           !gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags)){
+            quarantine(receipt);return Status::requires_recovery;
+        }
+        sealed_helper_flags=*flags;
+    }
     if(d.reward){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(d.conjunction_source){
+        if(!relocation_current()){quarantine(receipt);return Status::requires_recovery;}
+        if(d.conjunction_source&&!d.reward->stock_member_first){
             const auto checked=GEnv.ScriptEngine?stock_script_shape::review(GEnv.ScriptEngine->lua(),d.reward->action,
                 stock_script_shape::Role::root_action):std::nullopt;
             if(!checked||(d.item_payment?!exact_handoff_action(d,d.reward->action,*checked):
@@ -2019,7 +2052,8 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         // Gate confirms exactly one new real info flag, all previously held
         // flags and actual task identities unchanged, and no wallet/item
         // effect. Only then can this owner frame acknowledge the choice.
-        if(!flags||!exclusive.clean()||!gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags)){
+        if(!flags||!exclusive.clean()||(sealed_helper_flags?*sealed_helper_flags!=*flags:
+           !gate().confirm_progress(receipt,fresh,*after,{*gb,*hb,npc_cash},*flags))){
             quarantine(receipt);return Status::requires_recovery;
         }
     }
@@ -2235,7 +2269,9 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         }
         const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);
         if(outcome!=Status::committed)return {outcome,{},{},{},{}};
-        return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        const auto& reward=terminal.proof.definition.reward;
+        const auto wallet=reward&&reward->stock_member_first?std::optional<native_guest_dialogue::WalletDelta>{{reward->amount,reward->to_contact}}:std::nullopt;
+        return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact,wallet};
     }catch(...){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(receipt&&handoff()){fail_handoff();handoff().reset();}
@@ -2341,7 +2377,7 @@ nd::Outcome outcome(ConversationResult&& result){
     default:return out;
     }
     out.contact=std::move(result.contact);
-    out.selected=std::move(result.selected);out.npc_reply=std::move(result.npc_reply);
+    out.selected=std::move(result.selected);out.npc_reply=std::move(result.npc_reply);out.wallet=std::move(result.wallet);
     if(result.offer){out.token=result.offer->token;for(auto& row:result.offer->options)out.options.push_back(std::move(row.label));}
     return nd::valid(out)?out:nd::Outcome{}; // never sends host-local source IDs
 }

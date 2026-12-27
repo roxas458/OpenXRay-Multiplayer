@@ -67,6 +67,7 @@ CHECKS = (
     ("check_remote_native_markers_source.py", ""),
     ("check_remote_dialogue_watch_source.py", ""),
     ("check_native_stock_actor_info_callback.py", ""),
+    ("check_stock_dialogue_money_source.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),
     ("check_checkpoint_native_weather_source.py", ""),

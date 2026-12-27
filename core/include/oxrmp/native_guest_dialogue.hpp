@@ -39,15 +39,19 @@ struct Contact{std::uint16_t native_id{};std::uint32_t story{};std::uint64_t age
     bool operator==(const Contact& c)const{return std::tie(native_id,story,agent,npc)==std::tie(c.native_id,c.story,c.agent,c.npc);}};
 inline bool valid(const Contact& c){return c.native_id&&c.native_id!=UINT16_MAX&&c.story!=UINT32_MAX&&c.agent&&valid_dialogue_label(c.npc,dialogue_name_max);}
 inline bool empty(const Contact& c){return !c.native_id&&!c.story&&!c.agent&&c.npc.empty();}
+struct WalletDelta{std::uint32_t amount{};bool paid{};bool operator==(const WalletDelta& other)const{return amount==other.amount&&paid==other.paid;}};
+inline bool valid(const WalletDelta& delta){return delta.amount&&delta.amount<=20000u;}
 struct Outcome{
     Status status=Status::denied;Contact contact;std::uint64_t token{};std::vector<std::string> options;
     std::string selected,npc_reply;
-    bool operator==(const Outcome& o)const{return std::tie(status,contact,token,options,selected,npc_reply)==std::tie(o.status,o.contact,o.token,o.options,o.selected,o.npc_reply);}
+    std::optional<WalletDelta> wallet{}; // actual own committed receipt only, not public speech
+    bool operator==(const Outcome& o)const{return std::tie(status,contact,token,options,selected,npc_reply,wallet)==std::tie(o.status,o.contact,o.token,o.options,o.selected,o.npc_reply,o.wallet);}
 };
 inline bool accepted(Status s){return s==Status::spoken||s==Status::closed||s==Status::committed;}
 inline bool has_offer(Status s){return s==Status::offered||s==Status::spoken;}
 inline bool valid(const Outcome& o){
     if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
+    if(o.wallet&&(o.status!=Status::committed||!valid(*o.wallet)))return false;
     if(has_offer(o.status)){if(!o.token||o.options.empty())return false;for(const auto& l:o.options)if(!valid_dialogue_label(l))return false;}
     else if(o.token||!o.options.empty())return false;
     if(accepted(o.status))return valid(o.contact)&&valid_dialogue_label(o.selected)&&
@@ -69,7 +73,7 @@ inline bool follows_request(const Request& r,const Outcome& current,const Outcom
 // native transaction. The empty pending marker is never a host reply.
 inline bool defer_choice(const Request& r,const Outcome& before,const Outcome& local){
     return valid(r)&&r.verb==Verb::choose&&valid(before)&&has_offer(before.status)&&r.token==before.token&&r.row<before.options.size()&&
-        local.status==Status::pending&&empty(local.contact)&&!local.token&&local.options.empty()&&local.selected.empty()&&local.npc_reply.empty();
+        local.status==Status::pending&&empty(local.contact)&&!local.token&&local.options.empty()&&local.selected.empty()&&local.npc_reply.empty()&&!local.wallet;
 }
 // Both copies of an already accepted exact native completion are prepared
 // before retiring the old handling/offer. The caller retains the original
@@ -145,20 +149,26 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
 }
 inline Bytes encode(const Reply& r){
     if(!valid(r))return {};
-    auto b=start(2,r.ack);if(b.empty())return {};
+    auto b=start(r.value.wallet?4:2,r.ack);if(b.empty())return {};
     c::put(b,r.sequence,4);c::put(b,r.request,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.token,8);
     put_contact(b,r.value.contact);c::put(b,r.value.options.size(),1);
     for(const auto& l:r.value.options)put_text(b,l);
-    put_text(b,r.value.selected);put_text(b,r.value.npc_reply);return b.size()<=limit?b:Bytes{};
+    put_text(b,r.value.selected);put_text(b,r.value.npc_reply);
+    if(r.value.wallet){c::put(b,r.value.wallet->amount,4);b.push_back(r.value.wallet->paid?1:0);}
+    return b.size()<=limit?b:Bytes{};
 }
 inline std::optional<Reply> reply(const std::uint8_t* d,std::size_t n){
-    const auto ack=read(d,n,2);if(!ack||n-header<17)return {};
+    if(!d||n<4||(d[3]!=2&&d[3]!=4))return {};
+    const bool wallet=d[3]==4;const auto ack=read(d,n,wallet?4:2);if(!ack||n-header<17)return {};
     c::Reader r{d+header,n-header};Reply f{*ack,std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}};
     f.value.status=Status(r.get(1));f.value.token=r.get(8);
     if(!get_contact(r,f.value.contact)||!r.n)return {};
     const auto count=r.get(1);if(count>max_options)return {};
     for(std::size_t i=0;i<count;++i){std::string l;if(!get_text(r,l,dialogue_label_max))return {};f.value.options.push_back(std::move(l));}
-    if(!get_text(r,f.value.selected,dialogue_label_max)||!get_text(r,f.value.npc_reply,dialogue_label_max)||r.n||!valid(f))return {};
+    if(!get_text(r,f.value.selected,dialogue_label_max)||!get_text(r,f.value.npc_reply,dialogue_label_max))return {};
+    if(wallet){if(r.n!=5)return {};const auto amount=std::uint32_t(r.get(4));const auto paid=r.get(1);
+        if(paid>1)return {};f.value.wallet=WalletDelta{amount,paid==1};}
+    if(r.n||!valid(f))return {};
     return f;
 }
 inline Bytes encode(const Event& e){

@@ -30,6 +30,13 @@ inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
         line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
     }
+    // Actual own terminal wallet delta, signed only to the requesting
+    // role. Preserve public accepted speech exactly as in original dialogue.
+    if(panel.ready()&&panel.view()->wallet){const auto& money=*panel.view()->wallet;
+        font->SetColor(0xfff0b765);
+        line(std::string(money.paid?journal_view::tr(ru,"Paid: ",u8"Отдано: "):journal_view::tr(ru,"Received: ",u8"Получено: "))+
+            std::to_string(money.amount)+journal_view::tr(ru," RUB",u8" руб."),y,top,1);
+    }
     if(speech_only){font->SetColor(old);return;} // a voluntary watcher has no reply input
     if(!panel.ready()){font->SetColor(old);return;} // speech-only frame never admits reply keys
     y=std::max(top,float(Device.dwHeight)*.45f);const auto bottom=float(Device.dwHeight)-12.f;

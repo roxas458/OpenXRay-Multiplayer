@@ -81,6 +81,17 @@ int main(){
     const auto final_bytes=rd::wire::encode(final);const auto final_read=rd::wire::decode(final_bytes.data(),final_bytes.size());
     CHECK(final_read&&rd::follows(req,before,*final_read->receipt)&&rd::host_to_guest(final_read->op));
     auto pending_wire=final;pending_wire.receipt->value=local_pending;CHECK(rd::wire::encode(pending_wire).empty());
+    // Personal money receipt is a distinct typed reply; ordinary accepted
+    // public speech is unchanged and cannot carry another player's wallet.
+    auto wallet_final=final;wallet_final.receipt->value.wallet=nd::WalletDelta{1000,false};
+    const auto wallet_bytes=rd::wire::encode(wallet_final);const auto wallet_read=rd::wire::decode(wallet_bytes.data(),wallet_bytes.size());
+    CHECK(wallet_read&&wallet_read->receipt&&wallet_read->receipt->value.wallet==wallet_final.receipt->value.wallet&&rd::follows(req,before,*wallet_read->receipt));
+    auto local_money=nd::wire::encode(*wallet_final.receipt);CHECK(local_money[3]==4);
+    for(std::size_t n=0;n<local_money.size();++n)CHECK(!nd::wire::reply(local_money.data(),n));
+    local_money[3]=2;CHECK(!nd::wire::reply(local_money.data(),local_money.size()));
+    auto wrong_money=wallet_final;wrong_money.receipt->value.wallet->amount=0;CHECK(rd::wire::encode(wrong_money).empty());
+    wrong_money=wallet_final;wrong_money.receipt->value.status=nd::Status::closed;CHECK(rd::wire::encode(wrong_money).empty());
+
     auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
     mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));
     rd::Frame speech{rd::Op::event,checkpoint,ack.scope.token,44,6,0};speech.event=event;speech.tag.fill(0x5a);

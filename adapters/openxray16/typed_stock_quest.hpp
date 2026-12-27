@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_quest_witness.hpp"
+#include "stock_dialogue_money_rules.hpp"
 #include "managed_sleep_story.hpp"
 #include "managed_supply_debit.hpp"
 #include "managed_world_drop.hpp"
@@ -66,7 +67,8 @@ struct PassiveRoot {
 // part of the one-shot original definition; never take a peer amount.
 struct MintReward {
     std::string action;std::uint32_t amount{};bool from_contact{},to_contact{};
-    bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact)==std::tie(b.action,b.amount,b.from_contact,b.to_contact);}
+    std::optional<bool> stock_member_first{}; // actual stock relocation helper permits either original speaker
+    bool operator==(const MintReward& b)const{return std::tie(action,amount,from_contact,to_contact,stock_member_first)==std::tie(b.action,b.amount,b.from_contact,b.to_contact,b.stock_member_first);}
 };
 // Only the original direct member->NPC handoff of six ordinary supplies. The exact native
 // private unit is selected by the owner, never by a packet or guessed section.
@@ -351,6 +353,14 @@ inline std::optional<Kind> group_result(const Definition& d){
     if(complete)return *complete?Kind::finish:Kind::progress;
     return *failure?Kind::fail:Kind::progress;
 }
+inline bool original_money_helper(const MintReward& r){
+    const auto* rule=r.stock_member_first?stock_dialogue_money::find(r.action):nullptr;
+    return rule&&rule->amount==r.amount&&rule->payment==r.to_contact&&!r.from_contact;
+}
+inline bool story_money_helper(const Definition& d){
+    return (d.kind==Kind::story||d.kind==Kind::story_sequence)&&d.reward&&original_money_helper(*d.reward)&&
+        !d.info_action&&!d.item_payment&&!d.close_member_first&&!d.replacement;
+}
 inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||managed_sleep_story::reserved(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
@@ -418,7 +428,7 @@ inline bool valid(const Definition& d){
         // No made-up task ID, root, completion predicate, or payout for
         // a real pure original narrative flag.
         if(!d.story_info||!valid(*d.story_info)||!d.task.empty()||d.root||!d.complete_info.empty()||!d.fail_info.empty()||!d.signals.complete.empty()||!d.signals.fail.empty()||
-           !failure_valid("",d.completion)||!failure_valid("",d.failure)||d.icon||d.map||d.map_grant||d.reward||d.item_payment||
+           !failure_valid("",d.completion)||!failure_valid("",d.failure)||d.icon||d.map||d.map_grant||(d.reward&&!story_money_helper(d))||d.item_payment||
            d.source_identity.size()<5+d.story_info->unlocks.size()||d.source_identity[2]!=(disable?"pure_original_info_disable":replace?"pure_original_info_replace":sequence?"pure_original_info_sequence":"pure_original_info")||
            d.source_identity[3]!=d.give_info||d.source_identity[4]!="0"||
            !std::equal(d.story_info->unlocks.begin(),d.story_info->unlocks.end(),d.source_identity.begin()+5))return false;
@@ -437,7 +447,7 @@ inline bool valid(const Definition& d){
     for(const auto& row:d.lacks)if(!id(row)||(disable&&row==d.give_info)||(replace&&row==d.replacement->flag)||!seen.insert(row).second)return false;
     if(d.siblings.size()>sibling_limit)return false;
     if(d.passive_roots){
-        if(!story||!d.siblings.empty()||d.reward||d.item_payment||d.passive_roots->size()>sibling_limit)return false;
+        if(!story||!d.siblings.empty()||(d.reward&&!story_money_helper(d))||d.item_payment||d.passive_roots->size()>sibling_limit)return false;
         const JournalKey* prior=nullptr;std::size_t total=0;
         for(const auto& row:*d.passive_roots){
             if(!row.task||!id(row.id)||row.key.task!=journal_capture::content(row.id.c_str())||row.key.occurrence||
@@ -451,7 +461,8 @@ inline bool valid(const Definition& d){
             }
         }
     }
-    if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
+    if(d.reward&&((d.reward->stock_member_first&&!original_money_helper(*d.reward))||
+                  (d.kind!=Kind::finish&&!d.reward->to_contact&&!story_money_helper(d))||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     if(d.info_action&&(d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info||d.info_action->disable!=disable||
        (d.reward&&(d.info_action->returned||(!d.reward->to_contact&&d.kind!=Kind::finish)||d.reward->action!=d.info_action->action))))return false;
@@ -859,7 +870,7 @@ public:
                 if(!handoff_ready(r)||!inflight_->delivered)return {};
                 base=&*inflight_->delivered;
             }
-            if(!b.definition.reward||((b.definition.outcome_source||b.definition.conjunction_source)&&!inflight_->progress_confirmed)||!same_scope(b.scope,scope)||!(*base==bags)||!projected_reward(*b.definition.reward,scope,bags)||!transition(b.definition,b.journal,after))return {};
+            if(!b.definition.reward||((b.definition.outcome_source||b.definition.conjunction_source)&&!inflight_->progress_confirmed)||(story_money_helper(b.definition)&&!inflight_->progress_confirmed)||!same_scope(b.scope,scope)||!(*base==bags)||!projected_reward(*b.definition.reward,scope,bags)||!transition(b.definition,b.journal,after))return {};
             auto result=*b.definition.reward;inflight_->reward_claimed=true;return result;
         }catch(...){return {};}
     }

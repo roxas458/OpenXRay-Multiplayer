@@ -37,9 +37,10 @@ assert 'd.reward&&(d.kind!=Kind::finish||d.reward->to_contact)' in model
 assert '((b.definition.outcome_source||b.definition.conjunction_source)&&!inflight_->progress_confirmed)' in model
 assert '(!info_receipt_required(b.definition)||inflight_->progress_confirmed)' in model
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
-assert '(!guest&&!n.more_info.empty()&&!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))' in graph
+assert '(!guest&&!n.more_info.empty()&&!n.action.empty()&&((n.action!="dialogs.break_dialog"&&!stock_dialogue_money::find(n.action))||!n.next.empty()))' in graph
 assert '(!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))' in graph
-assert 'n->action!=action||!n->next.empty()||!parity->at(id)' in graph
+assert 'n->action!=action||(!n->next.empty()&&!helper_closing)' in graph and 'else if(!parity->at(id))return false' in graph
+assert 'tq::original_money_helper(*d.reward)||*d.reward->stock_member_first!=parity->at(id)' in graph
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'group_credit_receipt' in fixture and 'group_transfer_receipt' in fixture
 assert 'credit_group_frame' in read('tests/stock_dialogue_graph.cpp')

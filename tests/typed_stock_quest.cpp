@@ -859,6 +859,27 @@ int main(){
     rewarded.definition.reward=tq::MintReward{"original_turn_in.reward",500};
     const auto expected=tq::projected_bags(rewarded.definition,rewarded.scope,rewarded.bags);
     CHECK(expected&&expected->guest.money==700&&expected->guest.custody->money==700&&expected->host==bags.host);
+    // Actual original relocation helper bound to a pure authored shared
+    // flag, not a fictional terminal task. No payment before full flag
+    // receipt; exactly one real private wallet change, actor zero unchanged.
+    auto helper_reward=rewarded;helper_reward.definition=narrative;helper_reward.journal=before();
+    helper_reward.definition.reward=tq::MintReward{"dialogs_zaton.zat_b14_bar_transfer_money",1000,false,false,true};
+    CHECK(tq::valid(helper_reward)&&tq::story_money_helper(helper_reward.definition));
+    const auto helper_paid=tq::projected_bags(helper_reward.definition,helper_reward.scope,helper_reward.bags);
+    CHECK(helper_paid&&helper_paid->guest.money==1200&&helper_paid->host==helper_reward.bags.host);
+    auto invalid_helper=helper_reward;invalid_helper.definition.reward->amount=1001;CHECK(!tq::valid(invalid_helper));
+    invalid_helper=helper_reward;invalid_helper.definition.reward->stock_member_first.reset();CHECK(!tq::valid(invalid_helper));
+    invalid_helper=helper_reward;invalid_helper.definition.reward->to_contact=true;CHECK(!tq::valid(invalid_helper));
+    tq::Gate helper_gate;const auto helper_offer=helper_gate.publish(helper_reward,now);CHECK(helper_offer);
+    const auto helper_receipt=helper_gate.take(helper_offer->token,helper_reward,now);CHECK(helper_receipt);
+    CHECK(!helper_gate.claim_reward(*helper_receipt,helper_reward.scope,helper_reward.journal,helper_reward.bags));
+    CHECK(helper_gate.prepare_progress(*helper_receipt,narrative_before));
+    CHECK(!helper_gate.claim_reward(*helper_receipt,helper_reward.scope,helper_reward.journal,helper_reward.bags));
+    CHECK(helper_gate.confirm_progress(*helper_receipt,helper_reward.scope,helper_reward.journal,helper_reward.bags,narrative_after));
+    CHECK(helper_gate.claim_reward(*helper_receipt,helper_reward.scope,helper_reward.journal,helper_reward.bags));
+    CHECK(!helper_gate.claim_reward(*helper_receipt,helper_reward.scope,helper_reward.journal,helper_reward.bags));
+    CHECK(helper_gate.finish(*helper_receipt,helper_reward.scope,helper_reward.journal,*helper_paid));
+
     auto armed_reward=rewarded;armed_reward.bags.guest=armed;
     const auto armed_after=tq::projected_bags(armed_reward.definition,armed_reward.scope,armed_reward.bags);
     CHECK(armed_after&&armed_after->guest.money==700&&armed_after->guest.items==armed.items&&armed_after->guest.custody->items==armed.custody->items);
