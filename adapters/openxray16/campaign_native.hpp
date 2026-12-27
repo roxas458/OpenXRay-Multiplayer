@@ -4,6 +4,7 @@
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "visual_overlay_native.hpp"
 #include "stock_host_animation_native.hpp"
+#include "stock_gadget_native.hpp"
 #include "corpse_capture_native.hpp"
 #include "native_death_capture.hpp"
 #include "native_world_props_capture.hpp"
@@ -107,7 +108,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const bool legacy_render_scan=host&&shared&&native::capture_npc_models();
     const bool render_scan=legacy_render_scan||remote_scene;
     std::optional<npc_scene::HostActor> remote_host;
-    party_gait::HostAnimation remote_host_animation{};
+    party_gait::HostAnimation remote_host_animation{};party_gadget::Host remote_host_gadgets{};
     std::map<std::uint64_t,std::uint64_t> models;
     const bool legacy_animation_scan=host&&shared&&native::capture_visual_overlay();
     const bool animation_scan=legacy_animation_scan||(remote_scene&&native::capture_checkpoint_native_scene_details());
@@ -146,7 +147,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         }
         if(animation_scan&&shot)if(const auto row=visual_overlay::observe(actor,{0,shot->model,0,0,shot->cm,shot->yaw},true))
             observed_actions.push_back(*row);
-        if(remote_scene){remote_host=shot;if(shot)remote_host_animation=stock_host_animation::observe(actor,*shot);}
+        if(remote_scene){remote_host=shot;if(shot){remote_host_animation=stock_host_animation::observe(actor,*shot);remote_host_gadgets=stock_gadget_native::observe(actor,*shot);}}
         if(legacy_host_scan)native::publish_npc_host(std::move(shot));
     }
     const auto source=host&&shared?HostAgentSource::bind(actor):std::nullopt;
@@ -255,7 +256,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     // Same exact census/pose generation for OY and finite OF death rows;
     // no stale corpse prefix is sampled after the canonical roster changes.
-    if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses,remote_host_animation);
+    if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses,remote_host_animation,remote_host_gadgets);
     if(legacy_animation_scan){
         // The old native OV9 path keeps its existing bounded projection.
         native::publish_visual_overlay(std::move(observed_actions));

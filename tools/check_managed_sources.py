@@ -86,6 +86,7 @@ CHECKS = (
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),
     ("check_checkpoint_host_stock_animation.py", "flag"),
+    ("check_checkpoint_native_gadgets.py", "flag"),
     ("check_checkpoint_native_weather_source.py", ""),
     ("check_cop_surge_av_source.py", "positional"),
     ("check_remote_native_emission_source.py", "positional"),

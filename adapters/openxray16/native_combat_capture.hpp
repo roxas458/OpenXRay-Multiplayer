@@ -65,7 +65,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
             [&](const CActor& actor,const observer_control::Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
                 const native_guest_role::Frame& acknowledged,const native_guest_actor::Observation& pose,
                 const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted,
-                const std::optional<native_pm_presentation::Sample>& paid){
+                const std::optional<native_pm_presentation::Sample>& paid,const party_gadget::Mount& detector){
                 // Real installed stock visual only. No fallback to the
                 // original host's outfit or a peer's model declaration.
                 if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
@@ -106,6 +106,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                                     held?std::optional<stock_weapon_animation::State>(actual->held->state):std::nullopt);
                     }
                 rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue,gait,torso};
+                if(source.gear&&!source.gear->held&&party_gadget::detector(detector))source.detector=detector;
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();

@@ -10,7 +10,7 @@ bool Endpoint::capture_checkpoint_native_scene()const noexcept{
 }
 void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
         const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
-        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation){
+        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation,const party_gadget::Host& host_gadgets){
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
     try{
         if(!capture_checkpoint_native_scene())return;
@@ -86,6 +86,7 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                 if(nearest.size()>rs::max_living)nearest.resize(rs::max_living);
                 std::sort(nearest.begin(),nearest.end(),[](const auto& a,const auto& b){return a.id<b.id;});
                 frame.living=std::move(nearest);frame.host=host;frame.host_animation=animation;
+                if(host&&party_gadget::valid(host_gadgets))frame.host_gadgets=host_gadgets;
             }
             if(p_->checkpoint_scene_send(item.first,*grant,frame)){
                 ++state.scene_sequence;state.scene_sent=now;state.scene_complete=complete;

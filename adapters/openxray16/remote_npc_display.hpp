@@ -16,6 +16,7 @@
 #include "native_stalker_sight.hpp"
 #include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
+#include "gadget_visual.hpp"
 #include "ground_loot_spatial.hpp"
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "prepared_guest_scene_rows.hpp"
@@ -91,6 +92,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
     held::Visual held_;
+    loadout::GadgetVisual detector_{loadout::Gadget::detector},torch_{loadout::Gadget::torch};
     native_creature_cycle::PlaybackSet creature_cycle_;
     native_stalker_sight::Playback sight_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
@@ -288,11 +290,11 @@ public:
     void renderable_Render(u32 context,IRenderable* root)override{
         if(renderable.visual){
             GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
-            held_.submit(context,root);
+            held_.submit(context,root);detector_.submit(context,root);torch_.submit(context,root);
             if(root==this)submitted_.fetch_add(1,std::memory_order_relaxed); // main-pass native submission, NOT visible pixels
         }
     }
-    void hide(){sight_.clear();spatial_unregister();}
+    void hide(){sight_.clear();detector_.suspend();torch_.suspend();spatial_unregister();}
     bool skeletal()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     bool supports(const visual_overlay::Row& r){
         auto* anim=renderable.visual?renderable.visual->dcast_PKinematicsAnimated():nullptr;
@@ -318,7 +320,8 @@ public:
         const native_npc_perception::ExtraCycles* extra=nullptr,const native_npc_perception::SightPose* sight=nullptr,
         const remote_live_scene::DeathPresentation* remote_death=nullptr,
         party_gait::Gait gait=party_gait::Gait::unknown,Direction gait_direction=Direction::forward,
-        party_gait::Torso torso={},bool trusted_empty_host=false){
+        party_gait::Torso torso={},bool trusted_empty_host=false,
+        const party_gadget::Mount& detector={},const party_gadget::Torch& torch={}){
         if(!skeletal()||(remote_death&&(!overlay||!supports_remote_death(*overlay,*remote_death)))){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -433,6 +436,15 @@ public:
             bones->CalculateBones();
         }
         try {held_.position(bones,renderable.xform);}catch(...){held_.hide();}
+        // Exact same-source gadget bytes select only local presentation
+        // assets; a missing/withdrawn/stale mount extinguishes the light.
+        try{detector_.update_exact(party_gadget::detector(detector)?detector:party_gadget::Mount{},bones,renderable.xform,{},false,false);}
+        catch(...){detector_.clear();}
+        try{
+            std::array<float,3> beam{};for(unsigned i=0;i<3;++i)beam[i]=torch.beam[i]*.0001f;
+            const auto actual=party_gadget::valid(torch)?torch:party_gadget::Torch{};
+            torch_.update_exact(actual.item,bones,renderable.xform,beam,actual.on,actual.has_beam());
+        }catch(...){torch_.clear();}
         const auto& vis=renderable.visual->getVisData();
         ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
     }
@@ -696,7 +708,7 @@ class Scene final {
         if(torso.slot&&(!actual||actual->held!=animation.held||actual->stock.held_model!=animation.held_model||
            actual->addons!=animation.addons||actual->stock.kind!=native_combat::Kind::idle||actual->stock.clip||actual->stock.zoom))torso={};
         if(host_.mesh)host_.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,overlay,native_combat::matching_shot(actual,shots),
-            nullptr,0,0,nullptr,nullptr,nullptr,animation.gait,animation.direction,torso,trusted_empty_host);
+            nullptr,0,0,nullptr,nullptr,nullptr,animation.gait,animation.direction,torso,trusted_empty_host,shot->gadgets.detector,shot->gadgets.torch);
     }
     void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,
                      const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
@@ -736,19 +748,20 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;party_gait::Torso torso{};
+            std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;party_gait::Torso torso{};party_gadget::Mount detector{};
             if(paid_party){
                 const auto stamp=paid_party->stamps.find(row.visual);
                 if(stamp!=paid_party->stamps.end()){
                     if(party_gait::matches(stamp->second.gait,row.moving,row.direction))gait=stamp->second.gait;
                     if(exact&&party_gait::valid(stamp->second.torso))torso=stamp->second.torso;
+                    if(exact&&!exact->held&&party_gadget::detector(stamp->second.detector))detector=stamp->second.detector;
                     if(exact&&exact->clip&&stamp->second.action.serial&&
                        exact->actual&&exact->actual->held_model==stamp->second.action.held_model&&exact->held==native_pm_presentation::held_section(stamp->second.action)&&
                        exact->addons_known&&native_pm_presentation::matches_visual_addons(stamp->second.action,exact->addons))paid=stamp->second.action.serial;
                 }
             }
             if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid,
-                nullptr,0,0,nullptr,nullptr,nullptr,gait,row.direction,torso);
+                nullptr,0,0,nullptr,nullptr,nullptr,gait,row.direction,torso,false,detector);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
@@ -1083,7 +1096,7 @@ private:
            now<image.received||now-image.received+std::chrono::milliseconds(image.roster->source_age_ms)>=
                std::chrono::milliseconds(native_agent_roster::ttl_ms)||image.living->rows.size()>remote_live_scene::max_living||
            (image.host&&(image.host->sequence!=image.roster->sequence||image.host->received!=image.received||
-             image.host->nominal!=remote_live_scene::period||!npc_scene::valid_host(image.host->actor)||!party_gait::valid(image.host->animation))))return false;
+             image.host->nominal!=remote_live_scene::period||!npc_scene::valid_host(image.host->actor)||!party_gait::valid(image.host->animation)||!party_gadget::valid(image.host->gadgets))))return false;
         // A sparse living pose is allowed only for a member of this complete
         // actual canonical lifetime census. Nonrenderable alive rows are
         // not missing NPCs; a dead/retired row can never be made to stand up.
@@ -1234,7 +1247,7 @@ private:
                slot->second<2||slot->second>bootstrap::max_managed_guests+1||!slots.insert(slot->second).second||
                !s->second.birth||!s->second.role||!s->second.step||s->second.birth==installed.scope.identity.birth||
                s->second.role==installed.solved.role||!native_pm_presentation::valid(s->second.action)||
-               !party_gait::matches(s->second.gait,row.moving,row.direction)||!party_gait::valid(s->second.torso))return {};
+               !party_gait::matches(s->second.gait,row.moving,row.direction)||!party_gait::valid(s->second.torso)||!party_gadget::detector(s->second.detector))return {};
         }
         if(p.gear){
             if(!nc::valid(*p.gear)||!nc::timed_snapshot(p.gear->op)||p.gear->sequence!=p.serial||

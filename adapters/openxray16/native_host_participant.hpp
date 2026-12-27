@@ -119,16 +119,16 @@ class HostParticipant final {
     bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr);
     bool apply_zone_damage(const managed_zone_damage::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     bool apply_zone_motion(const managed_zone_damage::Impact&,u64);
-    bool scripted_emission_ready();
+    bool scripted_emission_ready(const CCustomOutfit* armor=nullptr);
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
-    bool scripted_telepatic_ready();
+    bool scripted_telepatic_ready(const CCustomOutfit* armor=nullptr);
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool cop_terminal_ready(u64);
     bool apply_cop_terminal(u64,managed_scripted_emission::Readback&);
     bool cop_marked_ready(u64);
     bool apply_cop_marked(u64,managed_scripted_emission::Readback&);
 #endif
-    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave);
+    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     bool apply_projectile_damage(const managed_projectile::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     // Actual clock-owned durable wound state, never an action permission.
     bool damage_wound_owner(const CCustomOutfit* armor=nullptr)const noexcept;

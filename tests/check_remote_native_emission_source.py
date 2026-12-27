@@ -46,24 +46,46 @@ level=(engine/"src/xrEngine/IGame_Level.cpp").read_text(encoding="utf-8-sig")
 game=(engine/"src/xrGame/GamePersistent.cpp").read_text(encoding="utf-8-sig")
 assert "Device.seqFrame.Add(this, REG_PRIORITY_HIGH + 1)" in persistent and "Device.seqFrame.Add(this);" in level
 ordered(game,"inherited::OnFrame();","Engine.Sheduler.Update();")
+actor=(engine/"src/xrGame/Actor.cpp").read_text(encoding="utf-8-sig")
+ordered(actor,"void CActor::Hit(SHit* pHDS)","HDS.power = HitArtefactsOnBelt(HDS.damage(), HDS.hit_type)","HDS.add_wound = true","inherited::Hit(&HDS)")
+outfit=(engine/"src/xrGame/CustomOutfit.cpp").read_text(encoding="utf-8-sig")
+ordered(outfit,"float CCustomOutfit::HitThroughArmor","float one = 0.1f","const float protect = GetDefHitTypeProtection(hit_type)","NewHitPower -= protect * one","Hit(hit_power, hit_type);")
+condition=(engine/"src/xrGame/EntityCondition.cpp").read_text(encoding="utf-8-sig")
+hit=condition[condition.index("CWound* CEntityCondition::ConditionHit"):condition.index("float CEntityCondition::BleedingSpeed")]
+ordered(hit,"bool bAddWound = pHDS->add_wound","hit_power = HitOutfitEffect","case ALife::eHitTypeTelepatic:","ChangePsyHealth(-hit_power)",
+        "m_fHealthLost = hit_power * m_fHealthHitPart","m_fDeltaHealth -= CanBeHarmed() ? m_fHealthLost : 0","m_fDeltaPower -= hit_power * m_fPowerHitPart","bAddWound = false")
+medusa=read(a+"managed_stock_medusa.hpp")
+ordered(medusa,"bool belt_recipe","ALife::eHitTypeTelepatic","if(c.protection[hit]!=0.f)return false","numeric_exact",
+        "a.m_ArtefactHitImmunities.GetHitImmunity(type)!=c.protection[n]","private_belt_radiation","!medusa_native::belt_recipe(config_)")
 r=read(a+"remote_emission_registry.inc")
+ordered(r,"remote_cop_worn_ready","before.native_worn","remote_condition_mutation_ready(r,before,step)",
+        "remote_inventory_capture(r,step)","bag.exact_worn_jacket(exact,owned)","jacket==p.committed_jacket()","remote_jacket_condition_source",
+        "p.scripted_telepatic_ready(jacket)","bag.preview_scripted_telepatic(exact,owned,power)","apply_remote_cop_worn",
+        "remote_cop_worn_ready(r,step,before,power)","role_life.mark().same(role)","remote_inventory_receipt(r)","p.body_native_exact(actual)",
+        "prepare_stock_armor_wear(role,exact,owned,power,0,0.f,true,ALife::eHitTypeTelepatic,true)","armor_wear_current","p.committed_jacket()",
+        "apply_scripted_telepatic(power,hp,false,&armor,&attempted)","if(!attempted)bag.cancel_stock_armor_wear","finish_stock_armor_wear",
+        "if(!p.actor_->g_Alive())","r.actor->set_health(hp.after)","bag.capture(exact)","remote_jacket_condition_settle(r,role,before,*after,*receipt)","settled=*after")
 ordered(r,"apply_remote_cop_party","remote_inventory_context()","checkpoint_native_condition_party()","frame_active_=true",
         "const auto party_current","!open()","checkpoint_native_condition_party()","remote_live_scene::same_grant",
         "remote_inventory_receipt(*r)","acknowledged_motion","solved_body_observation","verified_managed_motion_scope",
         "step!=r->managed->applied_step","cop_repeat_party().final_followup","auto checked=sample->sample.body","remote_inventory_capture")
 ordered(r,"remote_inventory_capture","remote_condition_mutation_ready","inspect(","prepare()","targets.size()!=witnessed.size()",
-        "cop_marked_ready","cop_terminal_ready","scripted_telepatic_ready","double(w.hp)-.05",
+        "cop_marked_ready","cop_terminal_ready","double(w.hp)-.05","w.worn=w.before.native_worn.has_value()","remote_cop_worn_ready(*r,t.step,w.before,w.loss)","scripted_telepatic_ready",
         "const auto exact_before","sample->sample==w.initial.sample","remote_inventory_capture",
         "cop_plan_valid","std::all_of(witnessed.begin(),witnessed.end(),exact_before)","book.begin",
         "book.fault","managed_emission_fault","receipt->begin","receipt->sheltered",
-        "apply_cop_marked","apply_cop_terminal","apply_scripted_telepatic","hp.before!=w.hp","set_health(hp.after)",
-        "remote_inventory_capture","want.metabolism->power_bits","*after==want","sample_managed_life",
+        "apply_cop_marked","apply_cop_terminal","apply_remote_cop_worn(*r,step,w.before,w.loss,hp,worn_settlement)","apply_scripted_telepatic","hp.before!=w.hp","set_health(hp.after)",
+        "remote_inventory_capture","want.metabolism->power_bits","if(w.worn)","!(*worn_settlement==*after)","*jacket=*changed","want.native_worn->condition_bits=after->native_worn->condition_bits","*after==want","sample_managed_life",
         "receipt->applied","party_rollback::recovery_required()","book.terminal","book.finish")
 assert "if(survival.anabiotic)return se::Result::unavailable" in r
 assert "visit_remote_visuals" not in r and "managed_medkit_inventory" not in r
 s=read(a+"managed_shelter_native.hpp")
+ordered(s,"cop_repeat_hit_hook_absent()",'lua_pushliteral(vm,"_G")',"lua_rawget(vm,globals)","lua_rawequal(vm,globals,-1)",
+        'lua_pushliteral(vm,"CActor__BeforeHitCallback")',"lua_rawget(vm,globals)","return lua_isnil(vm,-1)")
+assert "(final||cop_repeat_hit_hook_absent())" in s
 ordered(s,"const auto prepare=","const auto roster_current=","remote_manual_load_required()","runtime().idle()",
         "remote_pending::native_owner().apply_cop_party","visit_managed_cop_final_party","native_guest_host_runtime::apply_cop_party",
         "cop_surge_presentation::observe_outcomes","remote_pending::native_owner().emission_role_witness(initial)",
         "!remote_witnessed","unresolved_final_survival(initial.load)")
+print("REMOTE_NATIVE_EMISSION_WORN_SOURCE_OK each exact native original repeating armored hit and terminal, independent V13 full custody, once-only true wear and native psi/power/HP")
 print("REMOTE_NATIVE_EMISSION_SOURCE_OK complete attached authenticated active cohort, exact stock scheduler/solver scope, independent Handoff pre/post and original sheltered/repeat/final effects")

@@ -269,6 +269,20 @@ int main(){
     armed_animation.host_animation={HostGait::standing_run,Direction::forward,{HostHold::run,1,false},65,77,3};
     CHECK(rs::valid(armed_animation)&&party_gait::valid(armed_animation.host_animation));
     armed_animation.host_animation.held_model=0;CHECK(!rs::valid(armed_animation));
+    auto gadget_scene=animated_host;
+    gadget_scene.host_gadgets.detector={section_id("detector_simple"),91,92,93,4};
+    gadget_scene.host_gadgets.torch={{section_id("device_torch"),81,92,83,5},true,{0,0,10000}};
+    const auto gadget_scene_bytes=rs::wire::encode(gadget_scene);
+    CHECK(rs::valid(gadget_scene)&&gadget_scene_bytes[2]==3&&gadget_scene_bytes.size()==animated_host_bytes.size()+party_gadget::wire::host_width);
+    const auto gadget_read=rs::wire::decode(gadget_scene_bytes.data(),gadget_scene_bytes.size());
+    CHECK(gadget_read&&gadget_read->host_gadgets==gadget_scene.host_gadgets);
+    auto wrong_gadget=gadget_scene;wrong_gadget.host.reset();CHECK(!rs::valid(wrong_gadget));
+    wrong_gadget=gadget_scene;wrong_gadget.host_gadgets.torch.on=false;CHECK(!rs::valid(wrong_gadget));
+    wrong_gadget=gadget_scene;wrong_gadget.host_gadgets.torch.beam[2]=0; // on but exact dynamic beam unavailable
+    CHECK(rs::valid(wrong_gadget)&&!wrong_gadget.host_gadgets.torch.has_beam());
+    CHECK(party_gadget::capture_beam({0.f,0.f,1.f})&&!party_gadget::capture_beam({0.f,0.f,.1f}));
+    rs::Mirror gadget_scene_mirror;CHECK(gadget_scene_mirror.apply(gadget_scene,42,receive));
+    CHECK(gadget_scene_mirror.fresh(receive)->host->gadgets==gadget_scene.host_gadgets);
     rs::Mirror host_animation_mirror;CHECK(host_animation_mirror.apply(animated_host,42,receive));
     CHECK(host_animation_mirror.fresh(receive)->host->animation==animated_host.host_animation);
     auto withdrawn_animation=scene;withdrawn_animation.serial=2;withdrawn_animation.roster->sequence=2;
@@ -521,6 +535,17 @@ int main(){
     const auto withdrawn_torso_bytes=rp::wire::encode(withdrawn_torso);CHECK(withdrawn_torso_bytes[2]==4);
     CHECK(torso_mirror.apply(withdrawn_torso,receive+milliseconds(nc::view_ttl_ms+10)));
     CHECK(torso_mirror.fresh(receive+milliseconds(nc::view_ttl_ms+10))->stamps.at(21).torso.hold==Hold::unknown);
+    auto detector_frame=torso_frame;
+    detector_frame.stamps[1].detector={section_id("detector_simple"),91,92,93,4};
+    const auto detector_bytes=rp::wire::encode(detector_frame);
+    CHECK(rp::valid(detector_frame)&&detector_bytes[2]==6&&detector_bytes.size()==torso_bytes.size()+detector_frame.stamps.size()*party_gadget::wire::mount_width);
+    const auto detector_read=rp::wire::decode(detector_bytes.data(),detector_bytes.size());
+    CHECK(detector_read&&detector_read->stamps==detector_frame.stamps);
+    auto wrong_detector=detector_frame;wrong_detector.stamps[0].detector=detector_frame.stamps[1].detector;CHECK(!rp::valid(wrong_detector));
+    wrong_detector=detector_frame;wrong_detector.stamps[1].detector.section=section_id("device_torch");CHECK(!rp::valid(wrong_detector));
+    rp::Mirror detector_mirror;CHECK(detector_mirror.apply(detector_frame,receive));
+    CHECK(detector_mirror.fresh(receive)->stamps.at(22).detector.present());
+    CHECK(!detector_mirror.fresh(receive+milliseconds(nc::view_ttl_ms))->stamps.at(22).detector.present());
     auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
     wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74u_snag;CHECK(!rp::valid(wrong_section));
     auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;

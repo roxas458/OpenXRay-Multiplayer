@@ -220,7 +220,7 @@ public:
     template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect));});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect),true);});
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     template<class Visitor>bool visit_ai_sensory(Visitor&& inspect)noexcept{

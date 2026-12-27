@@ -16,7 +16,7 @@ scene=read('adapters/openxray16/remote_npc_display.hpp')
 ordered(core,'struct HostImage','HostActor actor','received','nominal','class HostMirror','bool apply(',
         'view_=HostImage{f.sequence,*f.actor,now,host_preview_period}')
 assert 'host_preview_mirror.apply(remote_offer->token,*f,now)' in net
-assert 'HostImage{std::uint32_t(f.serial),*f.host,now,period,f.host_animation}' in remote
+assert 'HostImage{std::uint32_t(f.serial),*f.host,now,period,f.host_animation,f.host_gadgets}' in remote
 ordered(track,'template<class Source>','host_body=std::is_same_v<Source,HostActor>',
         'static constexpr auto source_ttl=host_body?std::chrono::milliseconds(750)',
         'Source latest_row_', 'valid_host(row)', 'same_source(', 'if constexpr(host_body)',

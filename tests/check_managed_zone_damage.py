@@ -153,15 +153,18 @@ assert 'case ALife::eHitTypeTelepatic:return Kind::telepatic' in condition
 assert 'case Kind::telepatic:return ALife::eHitTypeTelepatic' in condition
 assert 'type==ALife::eHitTypeTelepatic&&(!psy_clock_bound_||!capture_psy(step))' in condition
 ordered(condition,'if(type==ALife::eHitTypeTelepatic){','durable_wounds&&durable_metabolism&&durable_psy',
-    'OXRMP_MetabolismClockReady(owner)&&OXRMP_PsyClockReady(owner)','m_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f')
+    'OXRMP_MetabolismClockReady(owner,armor)&&OXRMP_PsyClockReady(owner,armor)','m_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f')
 psy_native=condition[condition.index('if(type==ALife::eHitTypeTelepatic){',condition.index('bool CActorCondition::OXRMP_ApplyZoneDamage')):]
-ordered(psy_native,'OXRMP_CaptureMetabolism(owner)','OXRMP_CapturePsyHealth(owner)','OXRMP_CaptureWounds(owner)',
-    'effective=power*GetHitImmunity(type)','hp_delta=CanBeHarmed()','power_delta=-(effective*m_fPowerHitPart)',
-    'expected_psy_word=meta::capture_psy(expected_psy)','CEntityCondition::ConditionHit(&hit)==nullptr',
+ordered(psy_native,'OXRMP_CaptureMetabolism(owner,outfit)','OXRMP_CapturePsyHealth(owner,outfit)','OXRMP_CaptureWounds(owner,outfit)',
+    'effective=(armor?armor->effective:power)*GetHitImmunity(type)','hp_delta=CanBeHarmed()','power_delta=-(effective*m_fPowerHitPart)',
+    'expected_hp=GetHealth()','expected_invulnerability=m_fInvulnerableTime','expected_psy_word=meta::capture_psy(expected_psy)','if(worn_surge)*attempted=true','CEntityCondition::ConditionHit(&hit)==nullptr','m_fHealthLost==effective*m_fHealthHitPart',
     'm_fDeltaPsyHealth==-effective&&m_fDeltaHealth==hp_delta','m_fDeltaPower==power_delta&&m_fDeltaRadiation==0.f',
     'if(!stock_delta)','return false;','OXRMP_CommitHealthPowerDeltas();','m_fPsyHealth+=m_fDeltaPsyHealth;m_fDeltaPsyHealth=0.f',
-    'meta::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower())','meta::capture_psy(GetPsyHealth())!=expected_psy_word',
+    'meta::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower())','GetHealth()!=expected_hp||m_fInvulnerableTime!=expected_invulnerability','meta::capture_psy(GetPsyHealth())!=expected_psy_word',
     'if(!owner->g_Alive())return true;','actual_wounds&&*actual_wounds==*wounds&&actual_psy==expected_psy_word')
+assert "const bool worn_surge=armor&&scripted_telepatic&&type==ALife::eHitTypeTelepatic&&!first_wave" in condition
+assert "(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge)" in condition
+assert "if(worn_surge)hit.add_wound=armor->adds_wound" in condition
 assert 'CActor::Hit(' not in condition and '->Die(' not in condition and 'ChangeHealth(' not in psy_native
 assert 'x.field)return field_kind(x.type)' in queue
 assert 'psychic_field.type=Kind::telepatic' in (root/'tests/managed_zone_queue.cpp').read_text()
@@ -184,7 +187,7 @@ worn=native[native.index('// Actual no-wound zone HP/power.'):];ordered(worn,'OX
     'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)!=before')
 assert worn.count('CEntityCondition::ConditionHit(&hit)')==1
 assert 'SHit hit(power,actual_direction,nullptr,bone' in native and 'hit.add_wound=false' in native
-assert 'field||count!=1||scripted_telepatic||first_wave' in native
+assert 'field||count!=1||first_wave' in native and '(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge)' in native
 domain=(root/'adapters/openxray16/managed_zone_damage_native.hpp').read_text().split('bool worn_condition_type')[1].split('inline std::optional<Kind>')[0]
 for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitTypeShock'):assert kind in domain
 assert 'eHitTypeRadiation' not in domain and 'eHitTypeTelepatic' not in domain

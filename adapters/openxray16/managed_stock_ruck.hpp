@@ -744,8 +744,18 @@ private:
             :owner(o),bag(b),child(c),ticket(t),index(at),entity(e),native(e->ID),kind(k),before(row){}
         ArmorWearProof(const ArmorWearProof&)=delete;ArmorWearProof& operator=(const ArmorWearProof&)=delete;
     };
+    // Independent read-only preflight of the exact original repeat surge
+    // armor branch, before the complete party consumes any condition hit.
+    bool preview_scripted_telepatic(const Exact& actual,const Own& owned,float power){
+        if(!std::isfinite(power)||power<=0.f||power>1.f)return false;
+        auto* jacket=exact_worn_jacket(actual,owned);const auto layout=stock_layout();
+        if(!jacket||!layout||!layout->outfit||!jacket->wear_capture_ready()||!jacket->worn_rig_)return false;
+        auto& u=units_[*layout->outfit];if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
+        const auto preview=jacket->preview_stock_armor(*u.entity,u.logical,*jacket->worn_rig_,power,0,0.f,true,ALife::eHitTypeTelepatic);
+        return preview&&preview->add_wound&&preview->wear_power&&*preview->wear_power==power;
+    }
     std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
-            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type){
+            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type,bool original_scripted=false){
         using K=armor_wear::Kind;K kind{};
         switch(type){
         case ALife::eHitTypeFireWound:kind=K::fire_wound;break;
@@ -755,9 +765,10 @@ private:
         case ALife::eHitTypeLightBurn:kind=K::light_burn;break;
         case ALife::eHitTypeChemicalBurn:kind=K::chemical_burn;break;
         case ALife::eHitTypeShock:kind=K::shock;break;
+        case ALife::eHitTypeTelepatic:if(!original_scripted||bone!=0||ap!=0.f||!std::isfinite(power)||power<=0.f||power>1.f)return {};kind=K::scripted_telepatic;break;
         default:return {};
         }
-        if(add_wound!=armor_wear::can_add_wound(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
+        if(original_scripted!=(kind==K::scripted_telepatic)||add_wound!=armor_wear::stock_wound_flag(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
         const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
         const auto at=*layout->outfit;auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
         if(!jacket||!u.ticket||!jacket->wear_capture_ready()||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};

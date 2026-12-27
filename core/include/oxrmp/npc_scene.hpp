@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/party_gait.hpp"
+#include "oxrmp/party_gadget.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include <algorithm>
 #include <bitset>
@@ -67,7 +68,7 @@ constexpr auto host_preview_period=std::chrono::milliseconds(70);
 // OY may attach an actual stock visual witness to this same singleton.
 struct HostImage {std::uint32_t sequence{};HostActor actor;
     std::chrono::steady_clock::time_point received{};std::chrono::milliseconds nominal=host_preview_period;
-    party_gait::HostAnimation animation{};};
+    party_gait::HostAnimation animation{};party_gadget::Host gadgets{};};
 class HostMirror {
     std::uint32_t sequence_{};std::optional<HostImage> view_;
 public:

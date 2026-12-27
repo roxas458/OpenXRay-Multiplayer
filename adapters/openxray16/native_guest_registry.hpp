@@ -1082,7 +1082,7 @@ public:
     // its actual independent stock rows only after a genuine NativeReceipt
     // and current solved/installed motion ACK. No gameplay capability is
     // added; pending/unacknowledged/terminal owners cannot become visuals.
-    template<class Visitor>bool visit_remote_visuals(Visitor&& inspect){
+    template<class Visitor>bool visit_remote_visuals(Visitor&& inspect,bool gadgets=false){
         if(thread_!=std::this_thread::get_id()||frame_active_||!remote_pending_mode_||!gate_ready()||
            staging_||!prepared_clients_exact())return false;
         struct End{bool& active;~End(){active=false;}} end{frame_active_};frame_active_=true;
@@ -1128,8 +1128,19 @@ public:
             if(!current(w))return false;
             auto* r=find(w.handle);if(!r||!r->participant||!r->participant->actor_||!r->managed||!r->managed->solved)return false;
             const auto solved=*r->managed->solved;const auto direction=solved_direction(solved);
+            party_gadget::Mount detector{};
+            if(gadgets&&w.gear_admitted&&r->managed->ruck){
+                party_gadget::Mount observed{};
+                if(r->managed->ruck->visit_active_echo([&](const auto& e){return exact_supply(*r,e);},
+                    [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);},
+                    [&](auto& echo,const auto&,u16){
+                        observed=stock_gadget_native::stock_mount(*r->participant->actor_,echo,false);return observed.present();
+                    }))detector=observed;
+                if(!current(w))return false;
+                r=find(w.handle);if(!r||!r->participant||!r->participant->actor_)return false;
+            }
             inspect(static_cast<const CActor&>(*r->participant->actor_),w.lease,w.member,w.role,w.acknowledged,
-                w.pose,w.initial,solved,direction,w.gear_admitted,r->participant->paid_pm_presentation());
+                w.pose,w.initial,solved,direction,w.gear_admitted,r->participant->paid_pm_presentation(),detector);
             if(!current(w))return false;
         }
         return gate_ready()&&prepared_clients_exact()&&std::all_of(witnessed.begin(),witnessed.end(),current);
@@ -1157,7 +1168,7 @@ public:
         std::array<bool,bootstrap::max_managed_guests> seen{};bool malformed=false;
         const bool current=visit_remote_visuals([&](const CActor& actor,const Lease& lease,const personal::Binding& member,
             const lifetime::Mark& role,const native_guest_role::Frame& acknowledged,const Observation& pose,
-            const native_solved_body::NativeSample&,const guest_motion::SolvedBody& solved,Direction,bool admitted,const auto&){
+            const native_solved_body::NativeSample&,const guest_motion::SolvedBody& solved,Direction,bool admitted,const auto&,const party_gadget::Mount&){
             std::size_t n=0;while(n<party->size()&&!(*party)[n].lease.same_lifetime(lease))++n;
             if(n>=party->size()||seen[n]||!same_party()||!observer_action::same((*party)[n].binding,member)||
                !remote_live_scene::same_grant((*party)[n].acknowledged,acknowledged)){malformed=true;return;}

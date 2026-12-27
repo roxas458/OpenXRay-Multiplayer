@@ -48,8 +48,8 @@ struct PartyVisualStamp {
     std::uint8_t slot{};std::uint64_t birth{},role{},step{};
     native_pm_presentation::Cue action{};
     party_gait::Gait gait=party_gait::Gait::unknown;
-    party_gait::Torso torso{};
-    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait,torso)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait,b.torso);}
+    party_gait::Torso torso{};party_gadget::Mount detector{};
+    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait,torso,detector)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait,b.torso,b.detector);}
 };
 struct PartyProjection {
     std::optional<observer_scene::TimedFrame> poses; // actual other-role render serials
@@ -81,18 +81,18 @@ struct Frame {
     Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{};
     nr::Frame role;std::optional<census::Frame> roster;
     npc_scene::Rows living;std::optional<npc_scene::HostActor> host;Digest tag{};
-    party_gait::HostAnimation host_animation{};
+    party_gait::HostAnimation host_animation{};party_gadget::Host host_gadgets{};
 };
 inline bool valid(const Frame& f){
     if(!bootstrap::wire::codec::token_ok(f.checkpoint)||f.checkpoint==f.role.scope.token||!f.request||!f.serial||
-       !nr::valid(f.role)||f.role.op!=nr::Op::grant||!party_gait::valid(f.host_animation))return false;
-    if(f.op==Op::subscribe)return !f.roster&&f.living.empty()&&!f.host&&!f.host_animation.known();
+       !nr::valid(f.role)||f.role.op!=nr::Op::grant||!party_gait::valid(f.host_animation)||!party_gadget::valid(f.host_gadgets))return false;
+    if(f.op==Op::subscribe)return !f.roster&&f.living.empty()&&!f.host&&!f.host_animation.known()&&!f.host_gadgets.known();
     if(f.op!=Op::snapshot||!f.roster||f.serial>UINT32_MAX||!census::valid(*f.roster)||
        f.roster->op!=census::Op::snapshot||f.roster->sequence!=f.serial||f.living.size()>max_living||
        !native_npc_identity::same_owner(f.roster->scope,scope(f.role.scope))||
        f.roster->scope.actor_sequence!=f.role.scope.actor_sequence)return false;
-    if(!f.roster->complete)return f.living.empty()&&!f.host&&!f.host_animation.known();
-    if((f.host&&!npc_scene::valid_host(*f.host))||(!f.host&&f.host_animation.known()))return false;
+    if(!f.roster->complete)return f.living.empty()&&!f.host&&!f.host_animation.known()&&!f.host_gadgets.known();
+    if((f.host&&!npc_scene::valid_host(*f.host))||(!f.host&&(f.host_animation.known()||f.host_gadgets.known())))return false;
     const auto& rows=f.roster->rows;std::uint64_t previous=0;
     for(const auto& row:f.living){
         if(!npc_scene::valid(row)||row.id<=previous)return false;
@@ -107,13 +107,13 @@ namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t limit=checkpoint_transfer::packet_limit;
-static_assert(header+32+2+census::wire::limit+2+63+20+2*2+2*44+max_living*30<=limit,
+static_assert(header+32+2+census::wire::limit+2+63+20+party_gadget::wire::host_width+2*2+2*44+max_living*30<=limit,
               "complete scene must fit the dedicated checkpoint packet bound");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&(d[2]==1||d[2]==2);}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&(d[2]==1||d[2]==2||d[2]==3);}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
-    const bool animated=f.host_animation.known();
-    Bytes b{'O','Y',std::uint8_t(animated?2:1),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const bool gadget_wire=f.host_gadgets.known();const bool animated=gadget_wire||f.host_animation.known();
+    Bytes b{'O','Y',std::uint8_t(gadget_wire?3:animated?2:1),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
     const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
     auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
     if(f.op==Op::snapshot){
@@ -123,6 +123,7 @@ inline Bytes payload(const Frame& f){
             b.push_back(party_gait::pack(f.host_animation.torso));c::put(b,f.host_animation.held,8);
             c::put(b,f.host_animation.held_model,8);b.push_back(f.host_animation.addons);
         }
+        if(gadget_wire)party_gadget::wire::host_put(b,f.host_gadgets);
         for(std::size_t offset=0;;offset+=npc_scene::page_size){
             const auto count=std::min<std::size_t>(npc_scene::page_size,f.living.size()-offset);
             npc_scene::Page page{f.role.scope.token,f.roster->sequence,std::uint16_t(f.living.size()),std::uint16_t(offset),
@@ -147,12 +148,13 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         if(!f.roster)return {};
         const auto host_part=take();if(!host_part)return {};const auto host=npc_scene::wire::host_decode(host_part->d,host_part->n);
         if(!host||!(host->token==f.role.scope.token)||host->sequence!=f.serial)return {};f.host=host->actor;
-        if(d[2]==2){
+        if(d[2]>=2){
             if(r.n<20||!f.host)return {};
             f.host_animation.gait=party_gait::Gait(r.get(1));f.host_animation.direction=Direction(r.get(1));
             const auto torso=party_gait::unpack(std::uint8_t(r.get(1)));if(!torso)return {};f.host_animation.torso=*torso;
             f.host_animation.held=r.get(8);f.host_animation.held_model=r.get(8);f.host_animation.addons=std::uint8_t(r.get(1));
         }
+        if(d[2]==3){const auto gadgets=party_gadget::wire::host_get(r);if(!gadgets)return {};f.host_gadgets=*gadgets;}
         std::optional<unsigned> size;
         do {
             const auto part=take();if(!part)return {};const auto page=npc_scene::wire::decode(part->d,part->n);
@@ -187,7 +189,7 @@ public:
         }
         Presentation fresh{std::make_shared<const npc_scene::Image>(npc_scene::Image{std::uint32_t(f.serial),f.living}),now,
             std::make_shared<const census::Frame>(*f.roster),{}};
-        if(f.host)fresh.host=npc_scene::HostImage{std::uint32_t(f.serial),*f.host,now,period,f.host_animation};
+        if(f.host)fresh.host=npc_scene::HostImage{std::uint32_t(f.serial),*f.host,now,period,f.host_animation,f.host_gadgets};
         slots_=next;role_=f.role;shown_=std::move(fresh);sequence_=f.serial;return true;
     }
     std::optional<Presentation> fresh(Clock::time_point now)const{

@@ -194,6 +194,38 @@ def main():
         for file,updated in ruck_files.items():marker_files[file]=updated
         marker_files.update(personal_currency.edits(ENGINE,marker_files))
     coop_files=menu_edits(ENGINE)
+    # Observe the actual direction just applied by stock CTorch::UpdateCL.
+    # No extra light setter, animation, activation or inferred camera aim.
+    torch_header=ENGINE/"src/xrGame/Torch.h"
+    torch_cpp=ENGINE/"src/xrGame/Torch.cpp"
+    torch_source=torch_header.read_bytes();torch_impl=torch_cpp.read_bytes()
+    torch_nl=b"\r\n" if b"\r\n" in torch_source else b"\n"
+    torch_cpp_nl=b"\r\n" if b"\r\n" in torch_impl else b"\n"
+    torch_anchor=b"    bool torch_active() const;"
+    torch_fields=b"    Fvector2 m_prev_hp;"
+    torch_switch=b"    m_switched_on = light_on;"
+    torch_direction=b"                light_render->set_rotation(dir, right);"
+    torch_active=b"bool CTorch::torch_active() const { return (m_switched_on); }"
+    if (torch_source.count(torch_anchor)!=1 or torch_source.count(torch_fields)!=1 or
+        any(torch_impl.count(key)!=1 for key in (torch_switch,torch_direction,torch_active)) or
+        torch_header in coop_files or torch_cpp in coop_files):
+        raise SystemExit("Unexpected CTorch visual observer context")
+    torch_source=torch_source.replace(torch_fields,torch_fields+torch_nl+b"""    Fvector m_oxrmp_emitter_direction{};
+    u32 m_oxrmp_emitter_frame = 0;
+    bool m_oxrmp_emitter_known = false;""".replace(b"\n",torch_nl),1)
+    coop_files[torch_header]=torch_source.replace(torch_anchor,torch_anchor+torch_nl+b"    bool OXRMP_ObserveEmitterDirection(Fvector& out) const;",1)
+    torch_impl=torch_impl.replace(torch_switch,b"    if (light_on != m_switched_on) m_oxrmp_emitter_known = false;"+torch_cpp_nl+torch_switch,1)
+    torch_impl=torch_impl.replace(torch_direction,torch_direction+torch_cpp_nl+b"""                m_oxrmp_emitter_direction = dir;
+                m_oxrmp_emitter_frame = Device.dwFrame;
+                m_oxrmp_emitter_known = light_render->get_active() && _valid(dir);""".replace(b"\n",torch_cpp_nl),1)
+    torch_observer=b"""bool CTorch::OXRMP_ObserveEmitterDirection(Fvector& out) const
+{
+    if (!m_switched_on || !light_render || !light_render->get_active() ||
+        !m_oxrmp_emitter_known || Device.dwFrame - m_oxrmp_emitter_frame > 1u) return false;
+    out = m_oxrmp_emitter_direction;
+    return _valid(out);
+}""".replace(b"\n",torch_cpp_nl)
+    coop_files[torch_cpp]=torch_impl.replace(torch_active,torch_active+torch_cpp_nl+torch_observer,1)
     static_surface.other_guards(ENGINE,marker_files,coop_files)
     coop_files.update(packed_guid_edits(ENGINE))
     aspects=[checkpoint_files,marker_files,talk_files,coop_files]
@@ -641,7 +673,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')
-    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','native_idle_particles_display.hpp','guest_level_modifiers.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp','native_creature_cycle.hpp','stock_party_gait_native.hpp','stock_host_animation_native.hpp','native_stalker_sight.hpp','native_mount_pose.hpp','managed_ai_attention_hooks.hpp','managed_ai_attention_native.hpp','managed_melee_species_native.hpp','managed_npc_fire_stock.hpp','managed_guest_contact_threat.hpp','managed_stalker_contact_native.hpp')
+    required+=('prepared_guest_pose.hpp','prepared_guest_sweep.hpp','prepared_guest_solved_pose.hpp','prepared_guest_solved_sweep.hpp','oxrmp_solved_body_refresh.inc','oxrmp_prepared_body_refresh.inc','persistent_guest_actor_native.inc','prepared_guest_view_contract.hpp','prepared_guest_view_native.hpp','prepared_guest_scene_rows.hpp','native_ground_display.hpp','native_atmosphere_display.hpp','native_idle_particles_display.hpp','guest_level_modifiers.hpp','native_zone_observation.hpp','native_combat_capture.hpp','native_npc_perception_capture.hpp','native_creature_cycle.hpp','stock_party_gait_native.hpp','stock_host_animation_native.hpp','stock_gadget_native.hpp','native_stalker_sight.hpp','native_mount_pose.hpp','managed_ai_attention_hooks.hpp','managed_ai_attention_native.hpp','managed_melee_species_native.hpp','managed_npc_fire_stock.hpp','managed_guest_contact_threat.hpp','managed_stalker_contact_native.hpp')
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp','managed_avatar.hpp','stock_weapon_animation.hpp','stock_weapon_animation_native.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')

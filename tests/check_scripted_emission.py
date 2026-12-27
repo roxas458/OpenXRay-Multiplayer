@@ -28,7 +28,7 @@ assert 'r->participant->actor_->g_Alive()' in body and '*actual==want' in body
 assert not any(x in body for x in ('GE_HIT','GameID()=','Actor()->','->Die(','SetTaskState(','SetHealth('))
 provider=read('adapters/openxray16/managed_scripted_emission_native.inc')
 ordered(provider[provider.index('bool CActorCondition::OXRMP_CommitScriptedEmission('):provider.index('bool CActorCondition::OXRMP_CommitScriptedTelepatic(')],'OXRMP_CommitScriptedEmission(CActor* owner','OXRMP_ScriptedEmissionReady(owner,durable_wounds)','se::expected','before=GetHealth()','ChangeHealth(-loss)','OXRMP_CommitHealthPowerDeltas()','OXRMP_ClampHealthPower()','after=GetHealth()','checked->after','GetPower()==old_power')
-assert 'OXRMP_ProjectileDamageReady(owner,durable_wounds)' in provider and 'prepare_damage_difficulty()' in provider
+assert 'OXRMP_ProjectileDamageReady(owner,durable_wounds,false,armor)' in provider and 'prepare_damage_difficulty()' in provider
 assert '->Die(' not in provider and '->Hit(' not in provider and 'SetHealth(' not in provider
 recovery=read('adapters/openxray16/party_rollback_runtime.inc');fault=recovery[recovery.index('void managed_emission_fault('):recovery.index('// Called only by the checked stock writer')]
 assert 'r.managed_revoke=r.managed_frozen=true' in fault and 'r.managed_schedule=false' in fault
@@ -86,12 +86,14 @@ assert 'if (!o)\n        return 0.0f;' in stock_protection
 original=source[source.index('inline int original_surge_telepatic_pulse('):source.index('inline int scripted_emission_health_pulse(')]
 ordered(original,'exact_original_surge_callsite(original_surge_task::repeat_native_line,original_surge_task::repeat_update_line)','installed_config_exact()','observe_original_surge_roster(manifest,0.,false',
     'sr::Guest::outside','sr::Guest::unconditional','source_current()','se::Kind::original_telepatic','Level().GetGameTime()','native_guest_host_runtime::apply_scripted_emission')
-ordered(provider,'HostParticipant::scripted_telepatic_ready','psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_','prepare_zone_damage(ALife::eHitTypeTelepatic)',
-    'HostParticipant::apply_scripted_telepatic','OXRMP_CommitScriptedTelepatic(actor_,power')
+ordered(provider[provider.index('bool HostParticipant::scripted_telepatic_ready'):],'HostParticipant::scripted_telepatic_ready','psy_clock_bound_&&metabolism_clock_bound_&&wound_clock_bound_','if(!armor)return prepare_zone_damage(ALife::eHitTypeTelepatic)','armor==committed_jacket()','prepare_damage_bones(armor)','capture_metabolism(step,armor)','capture_psy(step,armor)',
+    'ALife::eHitTypeTelepatic,wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,armor,true','HostParticipant::apply_scripted_telepatic','OXRMP_CommitScriptedTelepatic(actor_,power')
 tele=provider[provider.index('bool CActorCondition::OXRMP_CommitScriptedTelepatic('):]
 ordered(tele,'OXRMP_ScriptedEmissionReady','OXRMP_ZoneDamageReady(owner,ALife::eHitTypeTelepatic','before=GetHealth()','!GodMode()&&!OXRMP_ApplyZoneDamage',
-    'Fvector().set(0.f,0.f,1.f)','durable_wounds,durable_metabolism,durable_psy,false,1,true,first_wave','after=GetHealth()')
+    'Fvector().set(0.f,0.f,1.f)','durable_wounds,durable_metabolism,durable_psy,false,1,true,first_wave,armor,attempted','after=GetHealth()')
 native_receiver=read('adapters/openxray16/managed_zone_damage_native.inc')
+assert 'scripted_emission_ready(committed_jacket())' in provider
+assert 'armor&&(first_wave||!attempted||!armor->outfit||!armor->adds_wound)' in provider
 assert 'scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1' in native_receiver
 assert 'm_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f' in native_receiver
 assert 'first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger())' in body and 'psy?(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known' in body

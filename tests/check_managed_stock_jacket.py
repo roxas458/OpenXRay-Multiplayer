@@ -184,20 +184,20 @@ ordered(hit,'worn_entity_','!exact(*entity,row_.id)','transaction.alive()','!wea
         'wear_pending_->preview.wear_power','*wear_pending_->preview.wear_power==power','CCustomOutfit::Hit(power,type)',
         'personal::condition_word(GetCondition())','personal::exact_jacket_condition(observed,GetCondition())','entity->m_fCondition=GetCondition();row_=observed',
         'wear_pending_->preview.after!=*after','wear_fault_=true','wear_pending_->seen=true')
-ordered(ruck,'jacket->wear_capture_ready()','struct ArmorWearProof','armor_wear::Kind kind','prepare_stock_armor_wear','case ALife::eHitTypeFireWound:kind=K::fire_wound','case ALife::eHitTypeWound:kind=K::wound','case ALife::eHitTypeStrike:kind=K::strike','case ALife::eHitTypeShock:kind=K::shock','default:return {}','add_wound!=armor_wear::can_add_wound(kind)','layout->outfit','owned(*u.entity,*u.ticket,u.born.mark())',
+ordered(ruck,'jacket->wear_capture_ready()','struct ArmorWearProof','armor_wear::Kind kind','preview_scripted_telepatic','exact_worn_jacket(actual,owned)','preview_stock_armor(*u.entity,u.logical,*jacket->worn_rig_,power,0,0.f,true,ALife::eHitTypeTelepatic)','preview->add_wound','prepare_stock_armor_wear','case ALife::eHitTypeFireWound:kind=K::fire_wound','case ALife::eHitTypeWound:kind=K::wound','case ALife::eHitTypeStrike:kind=K::strike','case ALife::eHitTypeShock:kind=K::shock','case ALife::eHitTypeTelepatic:if(!original_scripted','kind=K::scripted_telepatic','default:return {}','original_scripted!=(kind==K::scripted_telepatic)','add_wound!=armor_wear::stock_wound_flag(kind)','layout->outfit','owned(*u.entity,*u.ticket,u.born.mark())',
         'std::make_unique<ArmorWearProof>','jacket->begin_stock_wear','armor_wear_current','proof.owner.alive()','proof.transaction.mark().alive()',
         'u.born.mark().same(proof.child)','u.ticket->same(proof.ticket)','finish_stock_armor_wear','jacket->finish_stock_wear','proof.finished=true','jacket->wear_fault_=true',
         'armor_wear::Receipt(proof.owner,proof.bag,proof.child,proof.transaction.mark(),proof.native,proof.kind','cancel_stock_armor_wear','jacket->cancel_stock_wear','jacket->abandon_stock_wear()')
 receipt=read('adapters/openxray16/managed_jacket_wear_receipt.hpp')
-ordered(receipt,'enum class Kind:std::uint8_t','can_add_wound(Kind kind)','kind==Kind::fire_wound||kind==Kind::wound','class Receipt final','friend class oxrmp::managed_supply::StockRuck','friend class oxrmp::managed_supply::Handoff',
-        'bool valid()const noexcept','transaction_.alive()','kind_>=Kind::fire_wound&&kind_<=Kind::shock','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
+ordered(receipt,'enum class Kind:std::uint8_t','can_add_wound(Kind kind)','kind==Kind::fire_wound||kind==Kind::wound','stock_wound_flag(Kind kind)','can_add_wound(kind)||kind==Kind::scripted_telepatic','class Receipt final','friend class oxrmp::managed_supply::StockRuck','friend class oxrmp::managed_supply::Handoff',
+        'bool valid()const noexcept','transaction_.alive()','kind_>=Kind::fire_wound&&kind_<=Kind::scripted_telepatic','old&&next&&*next<=*old','called_?after_.condition_bits.has_value():after_==before_',
         'Receipt(const Receipt&)=delete','other.consumed_=true')
 handoff=read('adapters/openxray16/managed_supply_checkpoint.hpp')
 ordered(handoff,'private_worn_readback','!audited.outfit','personal::valid(audited)','projected.outfit=0','pending_inventory::managed_state(projected)',
         'jacket_damage_source','!owns(owner)','!private_worn_readback(audited)','audited.survival!=survival_expected_','*jacket==*jacket_expected_',
         'note_jacket_wear','!jacket_damage_source(owner,before)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
         '!private_worn_readback(audited)','audited.outfit!=receipt.after_.id','*jacket=receipt.after_',
-        'expected.health=audited.health','if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds','expected.metabolism->power_bits=audited.metabolism->power_bits',
+        'expected.health=audited.health','if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds','receipt.kind_==armor_wear::Kind::scripted_telepatic','managed_wound::value(*audited.psy_health_bits)>managed_wound::value(*expected.psy_health_bits)','expected.psy_health_bits=audited.psy_health_bits','expected.metabolism->power_bits=audited.metabolism->power_bits',
         'expected==audited','jacket_expected_=receipt.after_;worn_expected_=audited.native_worn;receipt.consumed_=true')
 assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg # no equipment/UI action
 projectile=read('adapters/openxray16/managed_projectile_registry.inc')

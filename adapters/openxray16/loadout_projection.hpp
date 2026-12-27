@@ -44,7 +44,7 @@ inline bool gadget_class(std::string cls,Gadget type){
         cls=="DET_SIMP"||cls=="DET_ADVA"||cls=="DET_ELIT"||cls=="DET_SCIE";
 }
 struct GadgetAsset {std::string mesh,bone,trace;Fmatrix offset{};};
-template<class Installed> inline bool gadget_asset(const held::Catalog& c,std::uint64_t id,Gadget type,GadgetAsset& out,Installed installed){
+template<class Installed> inline bool gadget_asset(const held::Catalog& c,std::uint64_t id,Gadget type,GadgetAsset& out,Installed installed,bool strict=false){
  const auto it=c.sections.find(id); if(!id||!c.settings||it==c.sections.end()||it->second.empty())return false;
  const auto* s=it->second.c_str();const auto& ini=*c.settings;
  if(!ini.line_exist(s,"class")||!ini.line_exist(s,"visual"))return false;
@@ -54,6 +54,7 @@ template<class Installed> inline bool gadget_asset(const held::Catalog& c,std::u
  out.bone=type==Gadget::torch?"bip01_head":"bip01_l_hand";out.offset.identity();out.trace.clear();
  // CAttachableItem angles are already radians. Belt/hip offsets are not hand offsets.
  const char* configured=ini.line_exist(s,"attach_bone_name")?ini.r_string(s,"attach_bone_name"):nullptr;
+ if(strict&&(!configured||out.bone!=configured||!ini.line_exist(s,"attach_angle_offset")||!ini.line_exist(s,"attach_position_offset")))return false;
  if(configured&&out.bone==configured&&ini.line_exist(s,"attach_angle_offset")&&ini.line_exist(s,"attach_position_offset")){
   const auto rot=ini.r_fvector3(s,"attach_angle_offset"),pos=ini.r_fvector3(s,"attach_position_offset");
   if(!held::finite_vector(rot)||!held::finite_vector(pos)||pos.square_magnitude()>1.f)return false;

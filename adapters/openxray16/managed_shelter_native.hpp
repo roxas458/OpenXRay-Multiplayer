@@ -52,6 +52,19 @@ bool exact_original_surge_callsite(int native_call_line,int update_call_line,int
         return false;
     }catch(...){return false;}
 }
+// The original private CoP scripts have no global CActor before-hit
+// override. Refuse an observed replacement rather than run or omit it in a
+// native psychic-hit transaction. No arbitrary Lua lookup/exec or new hook.
+bool cop_repeat_hit_hook_absent()noexcept{
+    if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+    auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||!lua_checkstack(vm,4))return false;
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    lua_pushliteral(vm,"_G");lua_rawget(vm,globals);
+    if(!lua_rawequal(vm,globals,-1))return false;
+    lua_pushliteral(vm,"CActor__BeforeHitCallback");lua_rawget(vm,globals);
+    return lua_isnil(vm,-1);
+}
 // Optional shared CoP cover recipes were enabled only by exact private
 // mounted script pins in the original source loader. Additionally inspect
 // the actual currently loaded original Lua closure origin/environment and
@@ -523,7 +536,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
         const auto stock_game=Level().GetGameTime();const auto stock_position=story->Position();
         const auto source_current=[&]{
             return (restored?original_surge_host_ready():original_surge_party_active()==1)&&
-                g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
+                (final||cop_repeat_hit_hook_absent())&&g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
                 same_vec(story->Position(),stock_position)&&&g_pGamePersistent->Environment()==&env&&env.CurrentWeather==weather&&
                 env.Current[0]==first&&env.Current[1]==second&&env.bWFX==active&&(!active||env.wfx_time==remaining)&&
                 (!restored||cop_loaded_weather_current(env))&&effect==env.CurrentWeatherName.c_str()&&Level().GetGameTime()==stock_game&&

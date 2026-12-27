@@ -1,6 +1,58 @@
 // Remote stock condition transactions. The complete attached socket roster,
 // actual local native owners and immutable private Handoffs are independent
 // witnesses. A read-only replica or partial visual cohort cannot pay a hit.
+// The exact original CoP repeating script hit (including t185) is a separate native
+// source from generic zone/projectile damage. Reborrow the real committed
+// outfit/CSE and preview its stock wear for ALL uncovered guests before any
+// party receipt begins. Existing independent Medusa belt identity/clock
+// remains unchanged; its exact stock recipe is neutral to Telepatic.
+bool remote_cop_worn_ready(Row& r,u64 step,const personal::State& before,float power){
+    if(!r.managed||!r.managed->remote_active||!r.managed->ruck||!r.participant||!r.participant->actor_||!before.native_worn||
+       !r.participant->committed_jacket()||!remote_condition_mutation_ready(r,before,step)||r.participant->wound_medicine_.active())return false;
+    auto& p=*r.participant;auto& bag=*r.managed->ruck;
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto current=remote_inventory_capture(r,step);const auto* jacket=bag.exact_worn_jacket(exact,owned);
+    return current&&*current==before&&jacket&&jacket==p.committed_jacket()&&
+        remote_jacket_condition_source(r,r.managed->role_life.mark(),before)&&p.scripted_telepatic_ready(jacket)&&
+        bag.preview_scripted_telepatic(exact,owned,power);
+}
+bool apply_remote_cop_worn(Row& r,u64 step,const personal::State& before,float power,
+        managed_scripted_emission::Readback& hp,std::optional<personal::State>& settled){
+    settled.reset();
+    if(!remote_cop_worn_ready(r,step,before,power))return false;
+    auto& p=*r.participant;auto& bag=*r.managed->ruck;
+    const auto h=handle(r);const auto role=r.managed->role_life.mark();const auto scope=r.managed->exact;
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto current=[&](){u64 actual{};return find(h)==&r&&r.managed&&r.managed->remote_active&&r.managed->ruck.get()==&bag&&r.participant.get()==&p&&
+        r.managed->role_life.mark().same(role)&&guest_story::same_owner_scope(r.managed->exact,scope)&&
+        remote_inventory_world(r)&&remote_inventory_receipt(r)&&p.body_native_exact(actual)&&actual==step&&complete_supply_scene(r);};
+    auto proof=bag.prepare_stock_armor_wear(role,exact,owned,power,0,0.f,true,ALife::eHitTypeTelepatic,true);
+    if(!proof||!proof->preview)return false;
+    const auto* jacket=bag.armor_wear_current(*proof,exact,owned);
+    if(!jacket||jacket!=p.committed_jacket()||!current())return false;
+    const managed_projectile::ArmorImpact armor{jacket,proof->preview->effective,proof->preview->add_wound};
+    bool attempted=false;
+    if(!p.apply_scripted_telepatic(power,hp,false,&armor,&attempted)||!attempted){
+        if(!attempted)bag.cancel_stock_armor_wear(*proof,exact,owned);
+        return false;
+    }
+    auto receipt=bag.finish_stock_armor_wear(*proof,exact,owned);
+    if(!receipt||!current())return false;
+    // Actual fatal hit is settled only by the existing party rollback
+    // life edge; never turn a worn killed player's bag into a living save.
+    if(!p.actor_->g_Alive())return std::isfinite(hp.after)&&hp.after<=0.f;
+    const auto health=guest_motion::living_health(hp.after);
+    if(!health||p.actor_->GetfHealth()!=hp.after||r.actor->get_killer_id()!=UINT16_MAX)return false;
+    r.actor->set_health(hp.after);if(r.actor->get_health()!=hp.after)return false;
+    // Observe every actual native child including the unchanged V13 belt
+    // and its pending clock. This is a raw private capture, not a second
+    // mutation or a replacement profile. Pay only the exact wear receipt.
+    const auto after=bag.capture(exact);
+    if(!after||after->health!=*health||!current()||!remote_jacket_condition_settle(r,role,before,*after,*receipt))return false;
+    settled=*after;return true;
+}
 template<class Targets,class Inspect,class Prepare,class Verify>
 managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_emission::Pulse& event,Targets& targets,
         Inspect&& inspect,Prepare&& prepare,Verify&& source_current){
@@ -29,7 +81,7 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
     struct Witness{
         Handle handle;Lease lease;personal::Binding member;StoryScope exact;lifetime::Mark role;
         Observation pose;native_solved_body::NativeSample initial;personal::State before;
-        float hp{};float loss{};bool covered{},marked{};
+        float hp{};float loss{};bool covered{},marked{},worn{};
     };
     std::vector<Witness> witnessed;witnessed.reserve(party->size());
     if(!party_current())return se::Result::unavailable;
@@ -65,7 +117,11 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
             solved.body.health=*after;
         }
         auto& pending=*r->managed->remote_active;
-        if(pending.inventory_medkit||pending.inventory_pickup||pending.inventory_receipt||r->participant->wound_medicine_.active())return se::Result::unavailable;
+        if(pending.inventory_medkit||pending.inventory_pickup||pending.inventory_receipt||pending.host_menu_transfer||pending.host_credit||
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+           pending.quest_handoff||
+#endif
+           r->participant->wound_medicine_.active())return se::Result::unavailable;
         const auto before=remote_inventory_capture(*r,step);
         if(!before||!remote_condition_mutation_ready(*r,*before,step)||!before->survival||
            !std::isfinite(hp)||hp<=0.f||hp>1.f||guest_motion::living_health(hp)!=std::optional<u16>{before->health}||
@@ -90,11 +146,12 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
             w.marked=survival.marked.has_value();
             if(w.marked?!r->participant->cop_marked_ready(t.step):!r->participant->cop_terminal_ready(t.step))return se::Result::unavailable;
         }else{
-            if(!r->participant->scripted_telepatic_ready())return se::Result::unavailable;
             if((survival.marked||survival.anabiotic)&&w.hp<=w.loss){
                 w.loss=static_cast<float>((std::max)(0.,double(w.hp)-.05));
                 if(w.loss<=0.f)return se::Result::unavailable;
             }
+            w.worn=w.before.native_worn.has_value();
+            if(w.worn?!remote_cop_worn_ready(*r,t.step,w.before,w.loss):!r->participant->scripted_telepatic_ready())return se::Result::unavailable;
         }
     }
     const auto exact_before=[&](const Witness& w){
@@ -126,9 +183,9 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
             if(!receipt||!exact_before(w)||!receipt->begin(pulse))return fail();
             if(w.covered){if(!receipt->sheltered(pulse))return fail();continue;}
             auto* r=find(w.handle);if(!r||!r->participant||!r->actor)return fail();
-            const auto step=w.initial.solved.step;se::Readback hp;
+            const auto step=w.initial.solved.step;se::Readback hp;std::optional<personal::State> worn_settlement;
             const bool applied=final?(w.marked?r->participant->apply_cop_marked(step,hp):r->participant->apply_cop_terminal(step,hp)):
-                r->participant->apply_scripted_telepatic(w.loss,hp,false);
+                (w.worn?apply_remote_cop_worn(*r,step,w.before,w.loss,hp,worn_settlement):r->participant->apply_scripted_telepatic(w.loss,hp,false));
             if(!applied||hp.before!=w.hp||hp.cop_marked!=w.marked||r->participant->actor_->GetfHealth()!=hp.after)return fail();
             if(r->participant->actor_->g_Alive()){
                 const auto health=guest_motion::living_health(hp.after);if(!health)return fail();
@@ -140,6 +197,15 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
                     // Stock condition receiver already checked the genuine
                     // psyche/power deltas; no other private field may change.
                     want.metabolism->power_bits=after->metabolism->power_bits;want.psy_health_bits=after->psy_health_bits;
+                    if(w.worn){
+                        // The completed one-shot native wear receipt already
+                        // proved this exact same private outfit-only change.
+                        if(!worn_settlement||!(*worn_settlement==*after)||!want.native_worn||!after->native_worn)return fail();
+                        const auto jacket=std::find_if(want.items.begin(),want.items.end(),[&](const auto& item){return item.id==want.outfit;});
+                        const auto changed=std::find_if(after->items.begin(),after->items.end(),[&](const auto& item){return item.id==want.outfit;});
+                        if(jacket==want.items.end()||changed==after->items.end()||jacket->kind!=personal::Kind::jacket||changed->kind!=personal::Kind::jacket)return fail();
+                        *jacket=*changed;want.native_worn->condition_bits=after->native_worn->condition_bits;
+                    }
                 }
                 if(!after||!(*after==want)||guest_motion::living_health(r->actor->get_health())!=health||
                    !sample_managed_life(r,w.lease,w.member,step)||!receipt->applied(pulse,hp))return fail();
