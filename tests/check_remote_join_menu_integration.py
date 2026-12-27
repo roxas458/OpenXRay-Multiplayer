@@ -36,5 +36,10 @@ assert 'socket_->authorize_checkpoint_transfer(selected,mounted_->witness().dige
 assert 'remote_level_entry' not in probe and 'menu_session::select' not in probe
 assert 'gameplay join is not enabled yet' in labels
 assert 'static_surface::queue_remote(std::move(socket),std::move(imported)' in probe
-assert 'exact&&remote_probe_.queue_verified_scene(true)' in menu
+assert 'exact&&remote_probe_.reserve_verified_scene(true)' in menu
+assert 'remote_probe_.poll_verified_scene()' in menu
+assert 'socket_->reserve_checkpoint_native_load(*completed,route_owner_->mark(),true)' in probe
+assert 'reservation->owner_lifetime().same(route_owner_->mark())' in probe
+reserve=probe.split('bool reserve_verified_scene(bool consent)',1)[1].split('bool remember_member',1)[0]
+assert 'mounted_current(' not in reserve and 'mounted_->witness().digest' in reserve
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')

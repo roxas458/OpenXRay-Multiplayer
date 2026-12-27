@@ -122,7 +122,8 @@ static bool independent_supply_world_verb(native_guest_action::Verb verb){
     namespace na=native_guest_action;
     return verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||
         verb==na::Verb::drop_medkit||verb==na::Verb::drop_bandage||na::extended_verb(verb)||
-        na::box_verb(verb)||na::expanded_box_verb(verb);
+        na::box_verb(verb)||na::expanded_box_verb(verb)||
+        verb==na::Verb::pickup_jacket||verb==na::Verb::pickup_echo||verb==na::Verb::pickup_medusa;
 }
 bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     const auto* stamp=action_scope(peer,p,now);
@@ -218,7 +219,7 @@ std::uint8_t action_consumption_mask(ENetPeer* peer,const Probe& p,Clock::time_p
         now-a.consumption_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.consumption_ready_mask:0;
 }
 bool action_jacket_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p,now))return false;
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.gear_protocol&&!a.recovery&&a.jacket_ready_at!=Clock::time_point{}&&now>=a.jacket_ready_at&&
         now-a.jacket_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
@@ -236,7 +237,7 @@ bool action_jacket_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point 
         now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p,now))return false;
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_protocol&&!a.recovery&&a.echo_ready_at!=Clock::time_point{}&&now>=a.echo_ready_at&&
         now-a.echo_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
@@ -254,7 +255,7 @@ bool action_echo_active_current(ENetPeer* peer,const Probe& p,Clock::time_point 
         now-a.echo_active_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_medusa_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p,now))return false;
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.medusa_protocol&&!a.recovery&&a.medusa_ready_at!=Clock::time_point{}&&now>=a.medusa_ready_at&&
         now-a.medusa_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));

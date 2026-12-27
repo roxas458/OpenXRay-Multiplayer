@@ -111,3 +111,26 @@ guests are already attached. The legacy same-PC fixture and its explicit
 launcher-owned membership/managed-player gates stay unchanged. It creates
 no remote actor or inventory and does not resolve the remaining native
 remote participant handoff. Windows runtime validation is still required.
+
+## Native managed owner continuity
+
+The actual native Registry exposes a narrow future approval hook only for
+an independently installed, already registered managed owner. The signed
+remote request must still be live and refer to precisely the transport
+lifetime of that actor's existing observer-control lease. Its
+checkpoint-bound selection and the live actor lease must share the exact
+native source base, campaign, world and stable member, despite the
+distinct wire observation bases. The host checks the actual marked writer
+proof, independently mounted-content digest, exact private exported image
+SHA-256, current owner-approved durable host credential and immutable
+personal checkpoint group containing that exact member once. No absent
+returning group creates a first starter kit.
+
+The genuine registered controller and complete private native stock ruck
+are revalidated around these checks; the only supplied owner mark is the
+one belonging to that actual managed role in the Registry. A checkpoint
+reader, temporary credential, local file, peer GUID or separate unrelated
+observer cannot satisfy it. The current isolated checkpoint-transfer
+Endpoint has no such native Registry row or observer lease. Its request
+therefore remains pending; this does not promote the lane into normal
+play or authorize a synthetic mark.

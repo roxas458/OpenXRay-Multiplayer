@@ -16,6 +16,7 @@ OXRMP_REMOTE_TEXT(open_map_label,"Открыть проверенную карт
 OXRMP_REMOTE_TEXT(open_map_short,"Открыть карту","Open map")
 OXRMP_REMOTE_TEXT(saved_label,"Мой сохранённый профиль","My saved member")
 OXRMP_REMOTE_TEXT(map_renderer_needed,"Для проверки карты нужен совместимый нативный рендерер.","Restricted map needs the matching native renderer.")
+OXRMP_REMOTE_TEXT(map_reserving,"Запрашиваем защищённую загрузку карты...","Requesting authenticated map loading...")
 OXRMP_REMOTE_TEXT(map_queued,"Открываем карту для проверки. Управление ещё закрыто.","Opening restricted map. Gameplay control remains closed.")
 OXRMP_REMOTE_TEXT(map_refused,"Не удалось открыть карту. Повтори проверку.","Map admission refused. Repeat preflight.")
 OXRMP_REMOTE_TEXT(invite_empty,"Вставь код приглашения от хоста.","Paste the host invitation.")

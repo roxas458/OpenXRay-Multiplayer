@@ -31,7 +31,7 @@ ordered(helper,"#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)","!native::
 # Use the exact same genuine loose/pristine source as pickup, never the
 # protected ruck, an installed recipe by itself, or a duplicate visual.
 ordinary=source.split("CSE_ALifeItem* ordinary_jacket_source")[1].split("bool visible_jacket")[0]
-ordered(ordinary,"typeid(obj)!=typeid(CStalkerOutfit)","obj.H_Parent()","supply.m_pInventory","!obj.getVisible()","supply.GetCondition()!=1.f","jacket_native::config()","jacket_native::mesh_exists(*config)","GetDefHitTypeProtection","GetHitImmunity","public_server(obj)","jacket_native::native_entity(*e,*config)","e->m_bALifeControl","e->m_bOnline","e->m_tSpawnID!=ALife::_SPAWN_ID(-1)","e->ID_Parent!=UINT16_MAX","sim.graph().level().object(obj.ID(),true)!=e","ground_position(obj,at)","e->match_configuration()")
+ordered(ordinary,"jacket_native::config()","typeid(obj)!=typeid(CStalkerOutfit)","obj.H_Parent()","supply.m_pInventory","!obj.getVisible()","supply.GetCondition()!=1.f","jacket_native::mesh_exists(*config)","GetDefHitTypeProtection","GetHitImmunity","public_server(obj)","jacket_native::native_entity(*e,*config)","e->m_bALifeControl","e->m_bOnline","e->m_tSpawnID!=ALife::_SPAWN_ID(-1)","e->ID_Parent!=UINT16_MAX","sim.graph().level().object(obj.ID(),true)!=e","ground_position(obj,at)","e->match_configuration()")
 for forbidden in ("DestroyObject(","H_SetParent(","CreatePhysicsShell(","setVisible(","network", "managed_drop("):
     assert forbidden not in helper, forbidden
 collect=cap.split("inline std::optional<Rows> collect")[1]

@@ -198,6 +198,19 @@ public:
             completed.digest()==digest_&&completed.content_digest()==content_digest_&&completed.image()&&image_&&
             image_->receipt==offer_.base.receipt&&image_->bytes.size()==offer_.base.byte_count;
     }
+    bool receipt_bytes_current(const checkpoint_transfer::Completed& completed)const noexcept{
+        return receipt_current(completed)&&*completed.image()==image_->bytes&&completed.live();
+    }
+    // A bounded loading reservation permits only acquisition of trusted
+    // mounted local map resources during the expected owner-thread stall.
+    // This method proves private disk custody, NOT a renewed network receipt.
+    bool private_source_current(const fs::path& stock_saves)const noexcept{
+        try{
+            if(!isolated_from(stock_saves)||!image_)return false;
+            const auto record=dropin_local::discover(directory_);
+            return record&&dropin_local::same(*record,manifest_)&&detail::exact_image(directory_,manifest_,image_)&&isolated_from(stock_saves);
+        }catch(...){return false;}
+    }
     bool current(const checkpoint_transfer::Completed& completed,const Witness& still_current)const noexcept{
         try{
             if(!selected_current(completed,offer_,member_,content_digest_,still_current)||completed.digest()!=digest_||

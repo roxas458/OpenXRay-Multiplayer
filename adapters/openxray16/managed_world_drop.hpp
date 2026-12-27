@@ -180,9 +180,12 @@ struct Key {
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{};
     lifetime::Mark bag;std::uint64_t serial{};personal::Kind kind=personal::Kind::medkit;
     std::optional<Box> box{};
+    // Exact already-proved original CoP public gear script wrapper. Retain
+    // this before the CSE disappears, not a later mutable installed class.
+    bool cop_gear_alias{};
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
 // Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
@@ -203,7 +206,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
         registry_removed_=local_destroyed_=false;box_detached_=false;return key_;

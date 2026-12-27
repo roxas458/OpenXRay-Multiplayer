@@ -44,10 +44,10 @@ assert 'm.melee.take(m.applied_step,step)' in consume and 'hit.melee!=take_melee
 # because the next independent role ACK is transiently absent. Actual
 # death still wins first; an unresolved effect must retain old checkpoint.
 assert 'm.projectiles.clear();m.melee.clear();m.zones.clear();' not in frame
-ordered(frame,'if(!after_alive)return terminal_ack(after)','if(!exact_ack)','damage_armed=false','if(advanced&&(m.projectiles.pending()||m.melee.pending()||m.zones.pending()))return fault()','apply_static_impact(current_step,current_step,false)')
+ordered(frame,'if(!after_alive)return terminal_ack(after)','if(!exact_ack)','damage_armed=false','if(advanced&&(m.projectiles.pending()||m.melee.pending()||m.zones.pending()||m.controller.zone_pull_pending()))return fault()','apply_static_impact(current_step,current_step,false)')
 assert 'if(!eligible)return false;' in consume
 retirement=frame[frame.index('bool close_managed_participant('):]
-ordered(retirement,'sample_managed_life(&r,r.lease,r.member,step)','if(m.projectiles.pending()||m.melee.pending()||m.zones.pending())','m.wound_capture_fault=true','managed_condition_fault(','m.closing=true','retire_ruck(r)')
+ordered(retirement,'sample_managed_life(&r,r.lease,r.member,step)','if(m.projectiles.pending()||m.melee.pending()||m.zones.pending()||m.controller.zone_pull_pending())','m.wound_capture_fault=true','managed_condition_fault(','m.closing=true','retire_ruck(r)')
 assert 'record_managed_melee' in registry
 
 stock_entity=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')

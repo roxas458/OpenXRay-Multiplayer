@@ -4,6 +4,10 @@ def edits(engine,prior):
     zone_header=engine/'src/xrGame/CustomZone.h'
     hairs=engine/'src/xrGame/HairsZone.cpp'
     hairs_header=engine/'src/xrGame/HairsZone.h'
+    mincer=engine/'src/xrGame/Mincer.cpp'
+    mincer_header=engine/'src/xrGame/Mincer.h'
+    gravi=engine/'src/xrGame/GraviZone.cpp'
+    gravi_header=engine/'src/xrGame/GraviZone.h'
     radio=engine/'src/xrGame/RadioactiveZone.cpp'
     radio_header=engine/'src/xrGame/RadioactiveZone.h'
     mosquito=engine/'src/xrGame/MosquitoBald.cpp'
@@ -140,6 +144,74 @@ def edits(engine,prior):
     }
 }'''
     return {
+        gravi_header:patch(gravi_header,[(b'#include "ai/monsters/telekinesis.h"',b'#include "ai/monsters/telekinesis.h"\nclass CActor;'),
+            (b'    virtual void Affect(SZoneObjectInfo* O);',b'''    virtual void Affect(SZoneObjectInfo* O);
+    bool OXRMP_ManagedGravityPlan(CActor&,Fvector&,float&,float&,bool&);
+    Fvector OXRMP_LivingPull(const Fvector&,float);''')]),
+        gravi:patch(gravi,[(b'#include "GraviZone.h"',b'#include "GraviZone.h"\n#include "Actor.h"\n#include <cmath>'),
+            (b'''void CBaseGraviZone::AffectPullAlife(CEntityAlive* EA, const Fvector& throw_in_dir, float dist)
+{
+    float rel_power = RelativePower(dist, Radius());
+    float throw_power = m_fThrowInImpulseAlive * rel_power * rel_power * rel_power * rel_power * rel_power;
+
+    Fvector vel;
+    vel.set(throw_in_dir);
+    vel.mul(throw_power);
+    EA->character_physics_support()->movement()->AddControlVel(vel);
+}''',b'''Fvector CBaseGraviZone::OXRMP_LivingPull(const Fvector& throw_in_dir,float dist)
+{
+    float rel_power = RelativePower(dist, Radius());
+    float throw_power = m_fThrowInImpulseAlive * rel_power * rel_power * rel_power * rel_power * rel_power;
+    Fvector vel;
+    vel.set(throw_in_dir);
+    vel.mul(throw_power);
+    return vel;
+}
+void CBaseGraviZone::AffectPullAlife(CEntityAlive* EA, const Fvector& throw_in_dir, float dist)
+{
+    EA->character_physics_support()->movement()->AddControlVel(OXRMP_LivingPull(throw_in_dir,dist));
+}
+
+bool CBaseGraviZone::OXRMP_ManagedGravityPlan(CActor& actor,Fvector& value,float& power,float& impulse,bool& pull)
+{
+    // The independently proven protected owner is the authoritative local
+    // actor-equivalent for this narrow receiver only; never change Local().
+    // Live actors have no shell. CTeleWhirlwindObject::raise/keep/release
+    // all require an active shell, so no telekinetic membership is needed.
+    if(!actor.g_Alive()||actor.PPhysicsShell()||actor.Local()||!OXRMP_ManagedActivationReady(false)||
+       !std::isfinite(m_fThrowInImpulseAlive)||m_fThrowInImpulseAlive<=0.f||m_fThrowInImpulseAlive>1000.f||
+       !std::isfinite(Radius())||Radius()<=0.f)return false;
+    const float fraction=BlowoutRadiusPercent(&actor);
+    if(!std::isfinite(fraction)||fraction<=0.f||fraction>1.f)return false;
+    Fvector center,body;
+    ThrowInCenter(center);actor.Center(body);value.sub(center,body);
+    const float dist=value.magnitude();if(!_valid(value)||!std::isfinite(dist))return false;
+    if(!fis_zero(dist))value.mul(1.f/dist);else value.set(0.f,1.f,0.f);
+    const bool outer=CheckAffectField(&actor,dist/Radius());
+    const bool explosion=m_dwBlowoutExplosionTime>=u32(m_iPreviousStateTime)&&m_dwBlowoutExplosionTime<u32(m_iStateTime);
+    power=0.f;impulse=0.f;pull=outer||!explosion;
+    if(pull){value=OXRMP_LivingPull(value,outer?dist:fraction*Radius());return _valid(value);}
+    power=Power(dist,Radius());impulse=m_fHitImpulseScale*power*actor.GetMass();
+    return std::isfinite(power)&&std::isfinite(impulse)&&_valid(value);
+}''')]),
+        mincer_header:patch(mincer_header,[(b'    virtual bool BlowoutState();',b'    virtual bool BlowoutState();\n    bool OXRMP_ManagedGravityPulse(u32,oxrmp::managed_zone_native::StockPulse&);')]),
+        mincer:patch(mincer,[(b'#include "Mincer.h"',b'#include "Mincer.h"\n#include <cmath>'),
+            (b'bool CMincer::BlowoutState()',b'''bool CMincer::OXRMP_ManagedGravityPulse(u32 frame,oxrmp::managed_zone_native::StockPulse& pulse)
+{
+    // CBaseGraviZone invokes AffectObjects at every BlowoutState, not just
+    // the explosion interval. Its original once-per-frame fence is shared.
+    if(m_dwAffectFrameNum!=frame||Device.dwFrame!=frame||Device.dwPrecacheFrame||
+       m_eZoneState!=eZoneStateBlowout||m_iPreviousStateTime<0||m_iStateTime<m_iPreviousStateTime||
+       m_eHitTypeBlowout!=ALife::eHitTypeStrike||!OXRMP_ManagedActivationReady(false)||
+       !std::isfinite(m_fThrowInImpulseAlive)||m_fThrowInImpulseAlive<=0.f||m_fThrowInImpulseAlive>1000.f||
+       !std::isfinite(m_fActorBlowoutRadiusPercent)||m_fActorBlowoutRadiusPercent<=0.f||m_fActorBlowoutRadiusPercent>1.f)return false;
+    pulse={u32(m_iPreviousStateTime),u32(m_iStateTime),m_dwBlowoutExplosionTime,u16(m_eHitTypeBlowout),
+        !!m_zone_flags.test(eIgnoreSmall),{m_fMaxPower,m_fAttenuation,m_fEffectiveRadius,m_fHitImpulseScale},false,u8(m_eZoneState),
+        {m_fThrowInImpulseAlive,m_fActorBlowoutRadiusPercent}};
+    return true;
+}
+
+bool CMincer::BlowoutState()''')]),
         zone_header:patch(zone_header,[(b'#include "xrEngine/Feel_Touch.h"',b'#include "xrEngine/Feel_Touch.h"\n#include "managed_zone_hooks.hpp"'),
             (b'    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }',b'''    IC ALife::EHitType GetHitType() { return m_eHitTypeBlowout; }
     // Read-only actual stock geometry/phase/recipe shared by exact supported

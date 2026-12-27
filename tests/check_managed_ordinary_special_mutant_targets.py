@@ -51,7 +51,10 @@ for token in ('GetScriptControl()','is_captured_pure()','ta_is_active()','is_jum
               'body.m_controlled&&body.m_controlled->is_under_control()','ordinary_special_state(body,species)'):
     assert token in controls,token
 assert 'static_cast<CSnork&>(body).start_threaten' in guard
-assert 'CLSID_AI_DOG_PSY' not in native and 'SM_SNORK' not in native and 'SM_P_DOG' not in native
+assert 'CLSID_AI_DOG_PSY' not in native and 'SM_DOG_P' not in native
+assert 'pair(body,xray::make_clsid("SM_SNORK"),"CSnork","snork_s")' in native
+assert 'pair(body,xray::make_clsid("SM_P_DOG"),"CAI_PseudoDog","pseudodog_s")' in native
+assert 'if(direct(body)!=species||species==Species::none)return false;' in native
 receiver=(r/'adapters/openxray16/managed_projectile_native.hpp').read_text()
 assert 'typeid(*entity)!=typeid(CSE_ALifeMonsterBase)' in receiver and 'owner->owns(*body,false)' in receiver
 assert 'OXRMP_NoCombatCallbacks()' in receiver and 'on_death(local->entity,nullptr)' in receiver

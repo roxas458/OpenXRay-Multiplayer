@@ -61,6 +61,9 @@
 #include "ground_loot_hooks.hpp"
 #include "oxrmp/appearance.hpp"
 #include "guest_story_native.hpp"
+#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+#include "remote_member_continuity.hpp"
+#endif
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.hpp"
 #endif
@@ -565,7 +568,7 @@ private:
             if(!r||!r->managed||!r->participant||!r->participant->body_native_exact(step)||
                !sample_managed_life(r,lease,binding,step))return false;
             if(!checkpoint_clock_clear(*r,step))return false; // no stale V5 bag after a same-solve native clock jump
-            if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false; // no new write before genuine pending impact is observed
+            if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending()||r->managed->controller.zone_pull_pending())return false; // no new write before genuine pending impact is observed
             if(r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_fault)return false; // active stock-rate restoration is not durable yet
             // The life preflight may consume a non-terminal stock strike
             // before the usual full pose publication. Keep the native CSE's
@@ -908,7 +911,7 @@ public:
         if(!r||r!=row||!r->actor||!r->managed||!r->participant)return se::Result::unavailable;
         // Never reorder the scripted effect ahead of already observed stock
         // damage or a pending personal action. Refuse before consuming serial.
-        if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending()||r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_request||
+        if(r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending()||r->managed->controller.zone_pull_pending()||r->managed->medkit.active()||r->participant->wound_medicine_.active()||r->managed->medkit_request||
            r->managed->drop_pending||r->managed->medkit_fault)return se::Result::unavailable;
         if(sheltered){
             if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
@@ -1154,6 +1157,54 @@ public:
         return queue_managed_zone(target,pose,step,serial,zone,type,bone,power,dir,secondary,count);
 #else
         (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)type;(void)bone;(void)power;(void)dir;(void)secondary;(void)count;return false;
+#endif
+    }
+#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+    // The dedicated checkpoint-only Endpoint has no managed row or control
+    // lease today. Therefore this owner hook leaves that request pending.
+    // Once a genuinely authenticated transport owns the existing native
+    // controller, only its exact registered role mark can approve the
+    // native handoff. Never mint an owner or use receipt/credential alone.
+    bool approve_remote_checkpoint_member(const checkpoint_transfer::NativeRequest& request,
+            const checkpoint_transfer::Digest& installed_content,bool explicit_consent)noexcept{
+        try{
+            if(!explicit_consent||!request.live()||thread_!=std::this_thread::get_id()||frame_active_||!gate_ready())return false;
+            for(const auto& row:rows_)if(row&&row->managed&&row->managed->story&&row->participant&&
+                observer_action::same(row->member,request.member())){
+                const auto lease=row->lease;const auto member=row->member;const auto h=handle(*row);
+                if(!request.link_lifetime().same(lease.control_lifetime())||!lease.alive()||
+                   !endpoint_.native_guest_role_current(lease))return false;
+                const auto story=*row->managed->story;const auto expected=row->managed->exact;
+                const auto witness=controller_witness(h,lease,member);
+                const auto actual=guest_story::native::verified_managed_controller_scope(story,witness);
+                if(!actual||!guest_story::same_owner_scope(*actual,expected)||!verify(h,lease,member))return false;
+                auto* r=find(h);
+                if(!r||!r->managed||!r->managed->ruck||!r->participant||!complete_supply_scene(*r))return false;
+                r=find(h);
+                if(!r||!r->managed||!r->managed->ruck||!guest_story::same_owner_scope(r->managed->exact,expected))return false;
+                const auto role=r->managed->role_life.mark();
+                if(!role.alive()||role.same(request.link_lifetime())||
+                   !remote_member_continuity::actual_host_checkpoint(request,lease,*actual,installed_content,explicit_consent))return false;
+                const auto rechecked=guest_story::native::verified_managed_controller_scope(story,witness);
+                if(!rechecked||!guest_story::same_owner_scope(*rechecked,expected)||!verify(h,lease,member))return false;
+                r=find(h);
+                if(!r||!r->managed||!r->managed->role_life.mark().same(role)||!r->managed->ruck||!complete_supply_scene(*r))return false;
+                r=find(h);
+                if(!r||!r->managed||!r->managed->role_life.mark().same(role)||
+                   !guest_story::same_owner_scope(r->managed->exact,expected)||!request.live()||
+                   !request.link_lifetime().same(lease.control_lifetime())||!gate_ready()||!endpoint_.native_guest_role_current(lease))return false;
+                return endpoint_.approve_checkpoint_native_guest(request,role,true);
+            }
+            return false;
+        }catch(...){return false;}
+    }
+#endif
+    bool record_managed_zone_pull(const CActor& target,const Observation& pose,u64 step,u64 serial,
+            const managed_zone_native::StockSource& zone,const Fvector& force){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        return queue_managed_zone(target,pose,step,serial,zone,ALife::eHitTypeStrike,0,0.f,force,false,1,true);
+#else
+        (void)target;(void)pose;(void)step;(void)serial;(void)zone;(void)force;return false;
 #endif
     }
     // Only the typed quest reader may use this narrow contact path. The

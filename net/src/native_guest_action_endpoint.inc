@@ -97,7 +97,7 @@ bool Endpoint::set_native_guest_jacket_host(const observer_control::Lease& lease
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.jacket_ready_at={};
         if(!ready)return true;
-        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
+        if((!p_->action_shared_single_current(row.first,row.second,Clock::now())&&!p_->action_ground_current(row.first,row.second,Clock::now()))||a.recovery||!native_guest_role_current(lease))return false;
         a.jacket_ready_at=Clock::now();return true;
     }return false;
 }
@@ -129,7 +129,7 @@ bool Endpoint::set_native_guest_echo_host(const observer_control::Lease& lease,b
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.echo_ready_at={};
         if(!ready)return true;
-        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
+        if((!p_->action_shared_single_current(row.first,row.second,Clock::now())&&!p_->action_ground_current(row.first,row.second,Clock::now()))||a.recovery||!native_guest_role_current(lease))return false;
         a.echo_ready_at=Clock::now();return true;
     }return false;
 }
@@ -160,7 +160,7 @@ bool Endpoint::set_native_guest_medusa_host(const observer_control::Lease& lease
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.medusa_ready_at={};
         if(!ready)return true;
-        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
+        if((!p_->action_shared_single_current(row.first,row.second,Clock::now())&&!p_->action_ground_current(row.first,row.second,Clock::now()))||a.recovery||!native_guest_role_current(lease))return false;
         a.medusa_ready_at=Clock::now();return true;
     }return false;
 }

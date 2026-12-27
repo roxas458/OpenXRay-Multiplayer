@@ -49,16 +49,58 @@ int main(){
     CHECK(guest.authorize_checkpoint_transfer(*selected,content,guest_credential,true)&&
           other_guest.authorize_checkpoint_transfer(*other_selected,content,other_guest_credential,true));
     CHECK(wait([&]{return guest.received_checkpoint_transfer()&&other_guest.received_checkpoint_transfer();}));
-    const auto complete=guest.received_checkpoint_transfer();CHECK(complete&&complete->live()&&complete->member().player()==invitation->member&&
-        ct::verify_image(complete->offer(),*complete->image(),complete->digest())&&*complete->image()==image&&complete->content_digest()==content);
+    const auto original_complete=guest.received_checkpoint_transfer();CHECK(original_complete&&original_complete->live()&&original_complete->member().player()==invitation->member&&
+        ct::verify_image(original_complete->offer(),*original_complete->image(),original_complete->digest())&&*original_complete->image()==image&&original_complete->content_digest()==content);
     CHECK(!host.ready()&&!host.id()&&!host.is_ready()&&!guest.ready()&&!guest.id()&&!guest.is_ready()&&host.sync_members().empty());
-    CHECK(!guest.request_observer_control(complete->offer())&&!host.enable_native_guest_actor_host());
+    CHECK(!guest.request_observer_control(original_complete->offer())&&!host.enable_native_guest_actor_host());
     CHECK(guest.checkpoint_transfer_selection()&&ct::same(*selected,*guest.checkpoint_transfer_selection()));
     // A verified image is not a native static owner or a host approval.
     CHECK(host.checkpoint_native_guest_requests().empty()&&!guest.checkpoint_native_guest_receipt()&&
           host.checkpoint_native_host_receipts().empty());
     lifetime::Owner actual_install,host_member_owner,other_install,other_host_owner;
     const auto other_complete=other_guest.received_checkpoint_transfer();CHECK(other_complete);
+    lifetime::Owner route_owner;
+    CHECK(!guest.reserve_checkpoint_native_load(*original_complete,{},true)&&
+          !guest.reserve_checkpoint_native_load(*other_complete,route_owner.mark(),true)&&
+          !guest.reserve_checkpoint_native_load(*original_complete,route_owner.mark(),false));
+    CHECK(guest.reserve_checkpoint_native_load(*original_complete,route_owner.mark(),true)&&
+          !guest.reserve_checkpoint_native_load(*original_complete,route_owner.mark(),true));
+    CHECK(wait([&]{return guest.checkpoint_native_load_reservation().has_value();}));
+    const auto reserved=guest.checkpoint_native_load_reservation();
+    CHECK(reserved&&reserved->live()&&reserved->owner_lifetime().same(route_owner.mark())&&
+          bootstrap::same(reserved->offer(),original_complete->offer())&&reserved->digest()==original_complete->digest()&&
+          observer_action::same(reserved->member(),original_complete->member())&&original_complete->live());
+    CHECK(!other_guest.begin_checkpoint_native_load(*reserved,true)&&!guest.begin_checkpoint_native_load(*reserved,false)&&
+          !guest.resume_checkpoint_native_load(*reserved,actual_install.mark(),true));
+    CHECK(guest.begin_checkpoint_native_load(*reserved,true)&&!original_complete->live()&&
+          !guest.received_checkpoint_transfer()&&!guest.begin_checkpoint_native_load(*reserved,true)&&
+          !guest.prepare_checkpoint_native_guest(*original_complete,actual_install.mark(),true));
+    // Simulate an actual owner thread blocked in stock map/texture loading.
+    // Only the host and unrelated guest process network events. The ordinary
+    // 2.5s proof expires; it must never be refreshed by queued old pulses.
+    const auto stalled_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(ct::proof_ms+500);
+    while(std::chrono::steady_clock::now()<stalled_until){
+        host.poll();other_guest.poll();std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(guest.active()&&reserved->live()&&!original_complete->live()&&!guest.received_checkpoint_transfer()&&
+          other_complete->live()&&host.checkpoint_native_guest_requests().empty()&&
+          guest.checkpoint_transfer_selection()&&ct::same(*selected,*guest.checkpoint_transfer_selection()));
+    const auto still_reserved=guest.checkpoint_native_load_reservation();
+    CHECK(still_reserved&&still_reserved->same(*reserved));
+    CHECK(!guest.resume_checkpoint_native_load(*reserved,route_owner.mark(),true)&&
+          !other_guest.resume_checkpoint_native_load(*reserved,other_install.mark(),true)&&
+          !guest.resume_checkpoint_native_load(*reserved,actual_install.mark(),false));
+    CHECK(guest.resume_checkpoint_native_load(*reserved,actual_install.mark(),true)&&!guest.received_checkpoint_transfer()&&
+          !guest.resume_checkpoint_native_load(*reserved,actual_install.mark(),true));
+    CHECK(wait([&]{return guest.received_checkpoint_transfer().has_value();}));
+    const auto complete=guest.received_checkpoint_transfer();
+    CHECK(complete&&complete->live()&&!original_complete->live()&&!reserved->live()&&
+          !guest.checkpoint_native_load_reservation()&&bootstrap::same(complete->offer(),original_complete->offer())&&
+          complete->image()==original_complete->image()&&complete->digest()==original_complete->digest()&&
+          observer_action::same(complete->member(),original_complete->member()));
+    CHECK(!guest.reserve_checkpoint_native_load(*complete,route_owner.mark(),true)&&
+          !guest.prepare_checkpoint_native_guest(*complete,other_install.mark(),true));
+
     CHECK(!guest.prepare_checkpoint_native_guest(*complete,{},true)&&
           !guest.prepare_checkpoint_native_guest(*complete,actual_install.mark(),false));
     CHECK(!other_guest.prepare_checkpoint_native_guest(*complete,other_install.mark(),true));

@@ -9,6 +9,8 @@ namespace oxrmp::remote_member_auth {
 // Windows-only opt-in cryptographic dependency for remote checkpoint
 // preflight, not a native gameplay admission or a stock Session member.
 using Digest=std::array<std::uint8_t,32>;
+// Public non-secret challenge from the same CNG provider; no fallback.
+std::optional<Digest> fresh_challenge()noexcept;
 enum class Role:std::uint8_t { host=1,guest=2 };
 enum class Direction:std::uint8_t { host_to_guest=1,guest_to_host=2 };
 struct Access;

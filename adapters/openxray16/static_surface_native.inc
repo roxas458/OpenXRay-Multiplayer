@@ -17,7 +17,9 @@
 #include "remote_level_entry_native.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "remote_checkpoint_scene_native.hpp"
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
 #define OXRMP_REMOTE_STATIC_SCENE 1
+#endif
 #endif
 #include "world_asset_native.hpp"
 #include "remote_npc_display.hpp"
@@ -959,23 +961,33 @@ void cancel_rejoin() noexcept{
 #endif
 }
 Outcome last() noexcept{return outcome;}
-#if defined(OXRMP_REMOTE_STATIC_SCENE)
+#if defined(_WIN32)&&defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 bool remote_map_available()noexcept{
-#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
     return CallOfPripyatMode&&!GEnv.isDedicatedServer&&RendererLease::remote_available();
 #else
     return false;
 #endif
 }
-bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,bool explicit_intent) noexcept{
+#endif
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,
+    checkpoint_transfer::LoadReservation reservation,lifetime::Owner reservation_owner,bool explicit_intent) noexcept{
     try{
         if(!explicit_intent||!remote_map_available()||!socket||loading||pending||remote_pending||g_pGameLevel||
            !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||
            Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
-        RemotePending source(std::move(socket),std::move(imported),std::move(mounted));
-        const auto checked=source.current();
-        if(!checked||!source.mounted.current()||!source.verified_disk(*checked)||
-           remote_entry::inspect_mounted(source.level())!=remote_entry::Assets::present)return false;
+        RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner));
+        if(!source.reservation_current()||!source.imported.isolated_from(RemotePending::saves()))return false;
+        const auto fresh=source.current();
+        if(!fresh||!source.imported.receipt_bytes_current(*fresh)||!source.reservation_current()||
+           !source.socket->begin_checkpoint_native_load(source.reservation,true))return false;
+        // Begin invalidated the short receipt now; old queued pulses can
+        // never be used to renew it after the engine thread returns. Keep
+        // the potentially slow exact disk and mounted source pass inside
+        // the bounded, no-gameplay hold, BEFORE deferring native creation.
+        if(!source.reservation_current()||!source.mounted.current()||!source.reserved_disk()||
+           remote_entry::inspect_mounted(source.level())!=remote_entry::Assets::present||!source.reservation_current())return false;
         remote_pending.emplace(std::move(source));outcome=Outcome::none;
         Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(remote_route)));return true;
     }catch(...){remote_pending.reset();return false;}
@@ -1020,10 +1032,12 @@ bool start(CLevel& level,const char* server,const char* client){
         try{
             if(!server&&remote&&source&&source->owner()&&remote_map_available()&&cold(level)&&!level.pLevel&&
                source->frontend.start(&level,true,true)==guest_frontend::Start::restricted&&level.OXRMP_PreparedGuestFrontend()){
-                const auto before=source->current();
-                if(before&&source->verified_disk(*before)&&source->mounted.current_serverless(&level)){
+                // No Endpoint poll or generic Completed during the blocking
+                // load. The bounded single-use reservation grants only local
+                // static acquisition, not restored transport authority.
+                if(source->reservation_current()&&source->reserved_disk()&&source->mounted.current_serverless(&level)){
                     const auto id=mounted_index(source->level());
-                    if(id>=0&&acquire_static(level,u32(id))&&source->map_current(level)&&
+                    if(id>=0&&source->reservation_current()&&acquire_static(level,u32(id))&&source->reservation_current()&&source->map_current(level)&&
                        level.OXRMP_SetPreparedLevelName(source->level().c_str())&&source->mounted.current_serverless(&level)){
                         remote_scene=std::make_unique<RemoteScene>(level,std::move(*source));
                         if(remote_scene->open()){outcome=Outcome::loaded;return true;}

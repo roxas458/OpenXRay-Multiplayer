@@ -78,6 +78,11 @@ public:
     // never a copied file receipt. Host approval must be an exact local
     // member owner mark, independent of source pin and socket lifetime.
 #define OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT 1
+#define OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT 1
+    bool reserve_checkpoint_native_load(const checkpoint_transfer::Completed&,lifetime::Mark route_owner,bool consent);
+    std::optional<checkpoint_transfer::LoadReservation> checkpoint_native_load_reservation()const;
+    bool begin_checkpoint_native_load(const checkpoint_transfer::LoadReservation&,bool consent);
+    bool resume_checkpoint_native_load(const checkpoint_transfer::LoadReservation&,lifetime::Mark actual_install,bool consent);
     bool prepare_checkpoint_native_guest(const checkpoint_transfer::Completed&,lifetime::Mark private_install,bool consent);
     std::vector<checkpoint_transfer::NativeRequest> checkpoint_native_guest_requests()const;
     bool approve_checkpoint_native_guest(const checkpoint_transfer::NativeRequest&,lifetime::Mark host_native_owner,bool consent);
@@ -280,7 +285,8 @@ public:
     // self-use/refresh base caps; separate K/consumption stamps are required.
     // A separate closed ordinary world-supply opt-in admits only exact stamped
     // loose/box pickups and direct drops, serialized across the physical party.
-    // Gear, arbitrary object IDs and other shared mutations remain excluded.
+    // Exact passive gear pickups use their own stamps; gear drop/activation,
+    // arbitrary object IDs and other shared mutations remain excluded.
     bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false,bool independent_ground=false);
     // Immediate lane withdrawal of all mutative authority; optional actual
     // read-only native inventory refresh. Historical ordinal receipts stay.

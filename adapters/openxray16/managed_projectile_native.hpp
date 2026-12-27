@@ -219,12 +219,17 @@ std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot
     auto* target=smart_cast<CGameObject*>(hit.O);const auto owner=campaign_native::HostAgentSource::bind(*g_actor);
     if(!target||target==g_actor||target->getDestroy()||!target->getReady()||!target->Local()||!owner)return {};
     auto* living=target->cast_entity_alive();const bool stalker=target->cast_stalker()!=nullptr;const bool mutant=target->cast_base_monster()!=nullptr;
-    if(!living||!living->g_Alive()||stalker==mutant||!owner->owns(*target,stalker))return {};
+    if(!living||!living->g_Alive()||stalker==mutant)return {};
+    auto* native_mutant=dynamic_cast<CBaseMonster*>(target);
+    const bool alias=mutant&&native_mutant&&mutant_species::scripted(*native_mutant)&&
+        mutant_species::ready(*native_mutant)&&mutant_species::scripted_body_ready(*native_mutant);
+    if(alias?!owner->owns_checked(*target,false,true):!owner->owns(*target,stalker))return {};
     const auto* entity=dynamic_cast<const CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(target->ID()));
     // Only canonical online ALife creature rows (explicitly no transient scripted targets).
     if(!entity||!entity->m_bALifeControl||!entity->m_bOnline||owner->sim.objects().object(target->ID(),true)!=entity)return {};
     const auto& scan=campaign_native::state();const auto found=scan.agents.slots.find(target->ID());const auto kind=stalker?AgentKind::stalker:AgentKind::mutant;
-    if(!scan.local_scan_complete||scan.epoch!=source.epoch||found==scan.agents.slots.end()||found->second.life!=AgentLife::alive||found->second.kind!=kind||found->second.level!=scan.level||found->second.story!=target->story_id()||!target->cNameSect().c_str()||found->second.section!=section_id(target->cNameSect().c_str()))return {};
+    const auto birth=owner->birth(*target,stalker);
+    if(!birth||!scan.agents.same_birth(target->ID(),birth)||!scan.local_scan_complete||scan.epoch!=source.epoch||found==scan.agents.slots.end()||found->second.life!=AgentLife::alive||found->second.kind!=kind||found->second.level!=scan.level||found->second.story!=target->story_id()||!target->cNameSect().c_str()||found->second.section!=section_id(target->cNameSect().c_str()))return {};
     auto* rig=target->Visual()?target->Visual()->dcast_PKinematics():nullptr;auto* form=dynamic_cast<CCF_Skeleton*>(target->GetCForm());
     if(!form||form->Owner()!=static_cast<IGameObject*>(target)||!rig||hit.element<0||std::uint32_t(hit.element)>=rig->LL_BoneCount()||!rig->LL_GetBoneVisible(u16(hit.element)))return {};
     const auto material=rig->LL_GetData(u16(hit.element)).game_mtl_idx;
@@ -314,9 +319,13 @@ class TargetReceiver final {
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return {};
         auto* body=dynamic_cast<CBaseMonster*>(Level().Objects.net_Find(t.target));auto* entity=dynamic_cast<CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(t.target));
         if(!body||!entity||mutant_species::exact(*body)==mutant_species::Species::none||
-           typeid(*entity)!=typeid(CSE_ALifeMonsterBase)||entity->m_tClassID!=body->GetClassId()||
+           entity->m_tClassID!=body->GetClassId()||
            (phase!=Phase::living&&!mutant_species::terminal(*body)))return {};
-        if(address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!owner->owns(*body,false)||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity)return {};
+        const bool alias=phase==Phase::living&&mutant_species::scripted(*body);
+        if(alias?(!dynamic_cast<const CSE_ALifeMonsterBase*>(entity)||!mutant_species::scripted_body_ready(*body)||
+                  !owner->owns_checked(*body,false,true)):
+                 (typeid(*entity)!=typeid(CSE_ALifeMonsterBase)||!owner->owns(*body,false)))return {};
+        if(address(static_cast<CGameObject*>(body))!=t.target_object||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||!body->is_spawned()||!body->Local()||!body->getReady()||body->getDestroy()||body->story_id()!=INVALID_STORY_ID||entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||!entity->m_bALifeControl||!entity->m_bOnline||entity->get_killer_id()!=UINT16_MAX||owner->sim.objects().object(t.target,true)!=entity)return {};
         if(phase==Phase::living){
             if(!body->g_Alive()||entity->get_health()!=body->GetfHealth())return {};
         }else{
@@ -330,6 +339,10 @@ class TargetReceiver final {
         }
         const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(t.target);
         if(!scan.local_scan_complete||scan.epoch!=b.epoch||row==scan.agents.slots.end()||row->second.id!=t.incarnation||row->second.kind!=AgentKind::mutant||row->second.life!=AgentLife::alive||row->second.level!=scan.level||row->second.story!=body->story_id()||!body->cNameSect().c_str()||row->second.section!=section_id(body->cNameSect().c_str()))return {};
+        if(phase==Phase::living){
+            const auto birth=owner->birth(*body,false);
+            if(!birth||!scan.agents.same_birth(t.target,birth))return {};
+        }
         const auto& h=i.actual_;auto* rig=body->Visual()?body->Visual()->dcast_PKinematics():nullptr;
         if(h.hit_type!=ALife::eHitTypeFireWound||h.who||h.whoID||h.weaponID||h.boneID!=t.bone||!_valid(h.dir)||!_valid(h.p_in_bone_space)||h.dir.square_magnitude()<=EPS_L||!rig||t.bone>=rig->LL_BoneCount()||(phase==Phase::living&&!rig->LL_GetBoneVisible(t.bone))||rig->LL_GetData(t.bone).game_mtl_idx!=t.material||!body->OXRMP_NoCombatCallbacks())return {};
         return Current{body,entity};

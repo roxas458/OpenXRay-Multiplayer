@@ -266,7 +266,7 @@ bool managed_admission_ready(const Handle& h,const Lease& lease,const personal::
             const auto& m=*r->managed;
             // Do not change the body cohort while an already-authorized
             // native effect, item promotion or wound treatment is unresolved.
-            if(!m.wound_bound||m.wound_capture_fault||m.medkit_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
+            if(!m.wound_bound||m.wound_capture_fault||m.medkit_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||m.controller.zone_pull_pending()||
                m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_request||m.action_receipt||m.drop_pending||
                m.jacket_pending||m.jacket_drop_pending||m.echo_pending||m.echo_drop_pending||m.medusa_pending||m.box_pending||
                !r->participant->checkpoint_resources_clear()||!complete_supply_scene(*r)||!checkpoint_wounds(*r,step)||!checkpoint_clock_clear(*r,step))return false;
@@ -467,7 +467,7 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
             // source clock. A later missing ACK must not quietly erase
             // them or authorize a stale hit. Fence the prior durable image
             // only when the necessary next solve cannot settle a real queue.
-            if(advanced&&(m.projectiles.pending()||m.melee.pending()||m.zones.pending()))return fault();
+            if(advanced&&(m.projectiles.pending()||m.melee.pending()||m.zones.pending()||m.controller.zone_pull_pending()))return fault();
             if(advanced&&!p.apply_static_impact(current_step,current_step,false))return fault();
         }else{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -604,7 +604,7 @@ bool close_managed_participant(Row& r){
     // conveniently undamaged returning profile. The exact current host
     // lineage/authority check inside this fence excludes unrelated/new
     // worlds and a previously confirmed terminal rollback.
-    if(m.projectiles.pending()||m.melee.pending()||m.zones.pending()){
+    if(m.projectiles.pending()||m.melee.pending()||m.zones.pending()||m.controller.zone_pull_pending()){
         m.wound_capture_fault=true;m.native_life.gap();m.damage_armed=false;
         party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),m.exact.world);
     }

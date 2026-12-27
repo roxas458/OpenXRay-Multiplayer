@@ -41,7 +41,10 @@ for token in ('GetScriptControl()','is_captured_pure()','ta_is_active()','is_jum
               'body.m_controlled&&body.m_controlled->is_under_control()',
               'static_cast<CTushkano&>(body).is_under_control()'):
     assert token in controls,token
-assert 'return Species::none' in native and 'SM_IZLOM' not in native and 'SM_TUSHK' not in native
+assert 'return Species::none' in native
+assert 'pair(body,xray::make_clsid("SM_IZLOM"),"CFracture","fracture_s")' in native
+assert 'pair(body,xray::make_clsid("SM_TUSHK"),"CTushkano","tushkano_s")' in native
+assert 'if(direct(body)!=species||species==Species::none)return false;' in native
 receiver=(root/'adapters/openxray16/managed_projectile_native.hpp').read_text()
 for token in ('typeid(*entity)!=typeid(CSE_ALifeMonsterBase)','owner->owns(*body,false)',
               'body->story_id()!=INVALID_STORY_ID','entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID',
@@ -50,4 +53,4 @@ for token in ('typeid(*entity)!=typeid(CSE_ALifeMonsterBase)','owner->owns(*body
 flight=(root/'adapters/openxray16/managed_guest_flight_target.inc').read_text()
 assert 'death_preflight(*now)' in flight and 'OXRMP_CommitGuestCondition' in flight
 assert 'complete_native_death(i,*death)' in flight
-print('MANAGED_ORDINARY_MUTANT_EXTENSION_SOURCE_OK exact Fracture/Tushkano original native condition and terminal lifecycle; no aliases, special controls or raw killer')
+print('MANAGED_ORDINARY_MUTANT_EXTENSION_SOURCE_OK exact Fracture/Tushkano original native condition and terminal lifecycle; no alias death, special controls or raw killer')

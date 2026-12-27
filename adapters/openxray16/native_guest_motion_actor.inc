@@ -136,6 +136,8 @@ struct HostController::State {
     std::thread::id thread=std::this_thread::get_id();
     JumpWindow jump_window{s_fJumpTime}; // exact stock CActor movement delay
     std::uint64_t initial_step{};
+    std::uint64_t zone_force_queued{},zone_force_applied{},zone_force_serial{};
+    Fvector zone_force{0.f,0.f,0.f};
     void suspend(std::uint64_t now)noexcept{input.suspend(now);stamina_clock.gap();}
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
@@ -173,12 +175,41 @@ bool HostController::submit(const native_guest_motion::AcceptedWish& input,const
        !lease.body_lifetime().same(s.lease_life)||!(f.scope.token==lease.offer().token))return false;
     return state_->input.push_received(key_of(s),input.sample(),now);
 }
+bool HostController::zone_pull_pending()const noexcept{
+    return state_&&(state_->zone_force_queued||state_->zone_force_applied);
+}
+bool HostController::queue_zone_pull(CActor& a,u64 step,u64 serial,const std::array<float,3>& force){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id()||
+       !step||!serial||serial<=state_->zone_force_serial||step<state_->zone_force_queued||exact_actor(state_->scope,true)!=&a)return false;
+    auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
+    auto* body=movement?movement->PHCharacter():nullptr;
+    if(!body)return false;
+    Resolved r{state_->scope,&a,movement,body,step};
+    if(!recheck(r,true)||!bound(this,r)||r.step!=step||movement->ParentObject()!=static_cast<IGameObject*>(&a))return false;
+    const Fvector incoming=Fvector().set(force[0],force[1],force[2]);
+    if(!finite(incoming)||incoming.square_magnitude()<=0.f||incoming.magnitude()>1000.001f)return false;
+    auto& stock=movement->vExternalImpulse;
+    const auto& prior=state_->zone_force;
+    // Never consume an unowned external impulse or a different body's
+    // force. The stock buffer is accumulated in original callback order.
+    if(movement->bExernalImpulse!=bool(state_->zone_force_queued)||stock.x!=prior.x||stock.y!=prior.y||stock.z!=prior.z)return false;
+    Fvector next;next.add(prior,incoming);if(!finite(next)||next.magnitude()>64000.1f)return false;
+    movement->AddControlVel(incoming);
+    // Mark immediately: an unexpected readback must still fence retention.
+    state_->zone_force_queued=step;state_->zone_force_serial=serial;state_->zone_force=next;
+    return movement->bExernalImpulse&&stock.x==next.x&&stock.y==next.y&&stock.z==next.z;
+#else
+    (void)a;(void)step;(void)serial;(void)force;return false;
+#endif
+}
 bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
     if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id())return false;
     auto r=resolve(ticket,witness,true);if(!r||!bound(this,*r)||!guest_story::same_owner_scope(state_->scope,r->scope))return false;
     const auto admitted=guest_story::native::verified_managed_motion_scope(ticket,witness);
     if(!recheck(*r,true)||!bound(this,*r)||!state_->steps.can_apply(Device.dwFrame,r->step))return false;
     const bool active=admitted&&guest_story::same_owner_scope(*admitted,r->scope);
+    bool force_authorized=active;
     const auto now=millis();
     // A missing issued-grant ACK can be transient. Stop now without
     // retiring this inbox; actual role teardown remains irreversible.
@@ -220,7 +251,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
         // pulse; do not keep an old positive scope across native mutation.
         box=box_of(*r);limits=restrictions(*r);f=factors(*r->actor);if(!box||!limits||!f)return false;
         if(!last_ack||!guest_story::same_owner_scope(*last_ack,r->scope)){
-            state_->suspend(millis());intent=neutral();
+            state_->suspend(millis());intent=neutral();force_authorized=false;
         }
     }
     if(!state_->jump_window.ready())limits->jump=false;
@@ -243,6 +274,21 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     // Exact physical controller operations used by stock Calculate, but NOT
     // generic g_Physics/Calculate (border Lua, raw GE_HIT, camera effects,
     // collision damage callback). Real host solver performs the motion.
+    // Stock CActor::g_Physics copies NET_SavedAccel before Calculate's
+    // external force branch. Keep the saved input distinct from the actual
+    // native solver acceleration; the original visual/input semantics stay.
+    const Fvector saved_input=accel;
+    if(state_->zone_force_queued){
+        auto* m=r->movement;const auto& force=m->vExternalImpulse;
+        if(!force_authorized||r->step<state_->zone_force_queued||!m->bExernalImpulse||
+           force.x!=state_->zone_force.x||force.y!=state_->zone_force.y||force.z!=state_->zone_force.z)return false;
+        // Exact pinned CPHMovementControl::Calculate externally accumulated
+        // force branch, before the original maximum velocity/acceleration.
+        // It is a real ODE force, not a velocity/position overwrite.
+        accel.add(force);if(!finite(accel))return false;
+        body->ApplyForce(force);m->vExternalImpulse.set(0.f,0.f,0.f);m->bExernalImpulse=false;
+        state_->zone_force.set(0.f,0.f,0.f);state_->zone_force_queued=0;state_->zone_force_applied=r->step;
+    }
     body->SetCamDir(direction);body->SetMaximumVelocity(accel.magnitude()/10.f);
     if(accel.square_magnitude()==0.f){if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,body,&a))return false;}
     else body->SetAcceleration(accel);
@@ -256,7 +302,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
     if(command->local_x>0)wish|=mcRStrafe;else if(command->local_x<0)wish|=mcLStrafe;
     if(jumped)wish|=mcJump;
     if(command->sprinting)wish|=mcSprint;
-    a.mstate_wishful=wish;a.NET_SavedAccel.set(accel);state_->last_look=intent->wish;state_->last_look.jump=false;
+    a.mstate_wishful=wish;a.NET_SavedAccel.set(saved_input);state_->last_look=intent->wish;state_->last_look.jump=false;
     return true; // input was applied to real native controller; NOT a solved pose
 }
 std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Witness& witness){
@@ -294,6 +340,9 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
         std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,*hp};
     if(!companion_input::valid(pose))return {};
+    // Do not settle an applied external force from another body's/world
+    // step or a sleeping/stale private sample. Actual native solve wins.
+    if(state_->zone_force_applied&&facts.body_step>state_->zone_force_applied)state_->zone_force_applied=0;
     return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
         *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};
 }

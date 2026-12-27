@@ -17,13 +17,13 @@ Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHi
     return r;
 }
 bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const managed_zone_native::StockSource& expected,
-        ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
+        ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count,bool gravity_pull=false){
     const auto kind=managed_zone_damage::from_stock(type);if(!kind)return false;
     auto* r=zone_owner(target,pose,step,type);if(!r||!g_actor||!g_pGameLevel)return false;
     const bool field=bone==BI_NONE;
     if(!count||count>(field?3u:1u)||r->managed->damage_order==UINT64_MAX)return false;
     managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,*kind,bone,power,{dir.x,dir.y,dir.z},secondary,field,count};
-    if(!managed_zone_damage::valid(hit)||expected.id==UINT16_MAX||!expected.object||!expected.entity||
+    if((gravity_pull?(!serial||count!=1||secondary||field||power!=0.f||type!=ALife::eHitTypeStrike||!_valid(dir)):!managed_zone_damage::valid(hit))||expected.id==UINT16_MAX||!expected.object||!expected.entity||
        !managed_zone_native::stock_revision_current(expected.revision))return false;
     // Native owner preparation above may run stock callbacks. Resolve exact
     // live rows anew; never dereference a formerly borrowed zone object.
@@ -34,7 +34,8 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
        !zone->GetCForm()||!zone->IsEnabled()||(!secondary&&zone->ZoneState()!=CCustomZone::eZoneStateBlowout)||zone->GetHitType()!=type)return false;
     const auto family=managed_zone_stock::family(*zone);
     if(!family||field!=(*family==managed_zone_stock::Family::radiation)||
-       (type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common))return false;
+       (type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common&&*family!=managed_zone_stock::Family::gravity)||
+       (gravity_pull&&*family!=managed_zone_stock::Family::gravity))return false;
     managed_zone_native::StockPulse pulse;
     const bool witnessed=managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse);
     if(!witnessed||pulse.secondary!=secondary||pulse.state!=u8(zone->ZoneState())||pulse.type!=static_cast<u16>(type)||!(pulse==expected.phase))return false;
@@ -50,6 +51,17 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
     // inherit an earlier accepted contact from the same native slot.
     const auto geometry=managed_zone_stock::geometry(*zone,*cse);
     if(!geometry||!(*geometry==expected.shape))return false;
+    if(*family==managed_zone_stock::Family::gravity){
+        // CMincer has mutually exclusive per-owner pull and explosion
+        // branches. Recompute the exact stock local-actor decision again
+        // after source and custody verification, never queue both.
+        auto& actor=const_cast<CActor&>(target);
+        Fvector actual{};float raw{},impulse{};bool pull{};
+        if(!zone->OXRMP_ManagedTouch(actor)||!managed_zone_stock::gravity_plan(*zone,actor,actual,raw,impulse,pull)||
+           pull!=gravity_pull||power!=raw||actual.x!=dir.x||actual.y!=dir.y||actual.z!=dir.z||
+           !managed_zone_native::stock_revision_current(expected.revision))return false;
+        if(pull)return r->managed->controller.queue_zone_pull(actor,step,serial,{actual.x,actual.y,actual.z});
+    }
     if(field){
         // Current exact original radio power, not a received amount. Its
         // private contact clock supplies the bounded count for this genuine

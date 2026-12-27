@@ -172,6 +172,19 @@ bool deliver(const Pulse& p){
             else forget_radio(p.source.id,p.lease);
             return;
         }
+        if(family&&*family==managed_zone_stock::Family::gravity){
+            // Every real BlowoutState callback for the exact stock mincer
+            // may pull a living body; only the explosion interval and its
+            // inner radius may strike that same independently proved actor.
+            Fvector value{};float raw{},impulse{};bool pull{};
+            if(!managed_zone_stock::gravity_plan(*zone,const_cast<CActor&>(guest),value,raw,impulse,pull))return;
+            const auto still=proof(*zone,false);if(!still||!p.source.same(*still)||!same_frame(p))return;
+            if(pull){if(_valid(value)&&value.square_magnitude()>0.f)
+                (void)registry.record_managed_zone_pull(guest,pose,solved.step,++serial,*still,value);}
+            else if(raw>.01f&&raw<=1000.f&&impulse>=0.f&&_valid(value)&&fsimilar(value.square_magnitude(),1.f,EPS_L))
+                (void)registry.record_managed_zone(guest,pose,solved.step,++serial,*still,ALife::eHitTypeStrike,u16(0),raw,value,false,1);
+            return;
+        }
         Fvector direction{};float power{},impulse{};
         // Same original computation for that actual witnessed stock lane:
         // primary Power or secondary configured power * RelativePower.

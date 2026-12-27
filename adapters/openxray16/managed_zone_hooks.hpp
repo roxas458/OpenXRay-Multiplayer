@@ -14,8 +14,9 @@ struct StockPulse {
     std::array<float,4> config{};
     bool secondary{};
     std::uint8_t state{};
+    std::array<float,2> gravity{}; // actual stock living pull strength and actor threshold
     bool operator==(const StockPulse& b)const noexcept{return previous==b.previous&&current==b.current&&explosion==b.explosion&&
-        type==b.type&&ignore_small==b.ignore_small&&config==b.config&&secondary==b.secondary&&state==b.state;}
+        type==b.type&&ignore_small==b.ignore_small&&config==b.config&&secondary==b.secondary&&state==b.state&&gravity==b.gravity;}
 };
 // Numeric owner-local receipt, never a borrowed zone or CSE pointer. It is
 // constructed only from the actual native stock callback's current source.

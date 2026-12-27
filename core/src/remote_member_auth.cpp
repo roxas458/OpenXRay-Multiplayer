@@ -332,6 +332,7 @@ CredentialPtr import_invitation(const Profile& profile,personal::Guid campaign,s
     }
     const auto key=Access::secret(std::move(bytes));return enroll_guest(profile,campaign,*member,key,consent);
 }
+std::optional<Digest> fresh_challenge()noexcept{Digest out{};return random(out)?std::optional<Digest>(out):std::nullopt;}
 bool valid(const Scope& scope)noexcept{
     return codec::offer_ok(scope.offer)&&scope.offer.basis==bootstrap::Basis::checkpoint_bound&&nonzero(scope.content);
 }

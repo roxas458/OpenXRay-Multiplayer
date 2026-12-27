@@ -81,6 +81,48 @@ public:
 // not claim a native actor, issue an observer lease, or turn the file copy
 // into an installed campaign. The exact weak marks cannot be serialized.
 constexpr auto native_request_timeout=std::chrono::seconds(120);
+// One authenticated loading reservation per retained checkpoint link. This
+// is a fixed local deadline, not a longer ordinary freshness window.
+constexpr auto native_load_timeout=std::chrono::seconds(120);
+constexpr auto native_load_challenge_timeout=std::chrono::seconds(12);
+class LoadReservation final{
+    friend class ::oxrmp::Endpoint;
+    Selection selected_;personal::Binding member_;std::uint64_t serial_{};
+    lifetime::Mark link_,owner_,reservation_;Clock::time_point deadline_{};
+    LoadReservation(Selection selected,personal::Binding member,std::uint64_t serial,lifetime::Mark link,
+        lifetime::Mark owner,lifetime::Mark reservation,Clock::time_point deadline)
+        :selected_(std::move(selected)),member_(std::move(member)),serial_(serial),link_(std::move(link)),
+        owner_(std::move(owner)),reservation_(std::move(reservation)),deadline_(deadline){}
+public:
+    const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
+    const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return selected_.digest;}
+    const Digest& content_digest()const noexcept{return selected_.content;}
+    std::uint64_t reservation_serial()const noexcept{return serial_;}
+    lifetime::Mark owner_lifetime()const noexcept{return owner_;}
+    lifetime::Mark link_lifetime()const noexcept{return link_;}
+    bool live()const noexcept{
+        const auto now=Clock::now();
+        return serial_&&link_.alive()&&owner_.alive()&&reservation_.alive()&&
+            now<deadline_&&deadline_-now<=native_load_timeout;
+    }
+    bool same(const LoadReservation& other)const noexcept{
+        return live()&&other.live()&&checkpoint_transfer::same(selected_,other.selected_)&&
+            member_.manifest()==other.member_.manifest()&&member_.campaign()==other.member_.campaign()&&member_.player()==other.member_.player()&&
+            serial_==other.serial_&&link_.same(other.link_)&&owner_.same(other.owner_)&&reservation_.same(other.reservation_)&&deadline_==other.deadline_;
+    }
+};
+struct LoadChallenge{std::uint64_t reservation{};Digest nonce{};};
+inline Bytes challenge_bytes(const LoadChallenge& c){
+    if(!c.reservation||!checkpoint_digest::valid(c.nonce))return {};
+    Bytes out;bootstrap::wire::codec::put(out,c.reservation,8);out.insert(out.end(),c.nonce.begin(),c.nonce.end());return out;
+}
+inline std::optional<LoadChallenge> load_challenge(const Bytes& bytes){
+    if(bytes.size()!=40)return {};
+    bootstrap::wire::codec::Reader r{bytes.data(),bytes.size()};LoadChallenge c;c.reservation=r.get(8);
+    std::copy(r.d,r.d+32,c.nonce.begin());
+    return c.reservation&&checkpoint_digest::valid(c.nonce)?std::optional<LoadChallenge>(c):std::nullopt;
+}
 enum class NativeSide:std::uint8_t{host,guest};
 class NativeRequest final{
     friend class ::oxrmp::Endpoint;
@@ -128,11 +170,13 @@ public:
 // Optional extension after an authenticated complete immutable image. Old
 // checkpoint readers remain read-only and simply never send native_request.
 enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed,pulse,
-    native_request,native_approved,native_ack,native_confirmed,native_keepalive};
+    native_request,native_approved,native_ack,native_confirmed,native_keepalive,
+    load_reserve,load_granted,load_started,load_resume,load_rechecked,load_recheck_ack};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::native_keepalive||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::load_recheck_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
+    if(f.op==Op::load_resume||f.op==Op::load_rechecked||f.op==Op::load_recheck_ack)return bool(load_challenge(f.bytes));
     return f.op==Op::chunk?!f.bytes.empty()&&f.bytes.size()<=chunk_bytes&&f.bytes.size()<=checkpoint_size::compressed_max+checkpoint_size::header_bytes-f.offset:f.bytes.empty();
 }
 namespace wire {
@@ -174,7 +218,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_keepalive))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::load_recheck_ack))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

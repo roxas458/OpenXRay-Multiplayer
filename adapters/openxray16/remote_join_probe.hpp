@@ -6,6 +6,7 @@
 #include "world_asset_native.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/remote_member_auth.hpp"
+#include "oxrmp/local_lifetime.hpp"
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -65,6 +66,7 @@ inline std::filesystem::path stock_saves(){
     string_path filename{};if(!FS.update_path(filename,"$game_saves$","oxrmp.remote"))return {};
     return world_asset::file_path(filename).parent_path();
 }
+enum class SceneQueueStatus{waiting,queued,refused};
 class Probe final {
     std::unique_ptr<Endpoint> socket_;
     std::string host_;std::uint16_t port_{};
@@ -75,6 +77,8 @@ class Probe final {
     ra::CredentialPtr credential_;
     bool invited_{},saved_member_{};
     std::optional<cp::VerifiedImport> verified_;
+    std::optional<lifetime::Owner> route_owner_;
+    Clock::time_point route_deadline_{};
     Clock::time_point rechecked_{};
     bool mounted_current(bool force=false){
         if(!mounted_)return false;
@@ -112,6 +116,8 @@ public:
     void stop()noexcept{
         import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel();if(content_id_)mc::guest_job().cancel();
         import_id_=world_id_=content_id_=owner_=0;
+        if(route_owner_)route_owner_->retire();
+        route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
         host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};
     }
@@ -176,11 +182,12 @@ public:
         return done->live()&&bootstrap::same(done->offer(),selected.offer)&&done->digest()==selected.digest&&
             done->content_digest()==selected.content&&credential_&&observer_action::same(done->member(),credential_->binding());
     }
-    // Explicit transfer of the verified map and authenticated checkpoint link
-    // into the native application-owned restricted scene route. The route
-    // itself must revalidate all evidence, and no stock ALife save is loaded.
-    bool queue_verified_scene(bool consent){
-        if(!consent||g_pGameLevel||!verified_||!socket_||!owner_||!credential_||!mounted_current(true))return false;
+    // Explicit second click reserves a bounded, authenticated native loading
+    // window. The ordinary Completed proof remains strict; a stalled local
+    // loader is never allowed to extend its own network authority.
+    bool reserve_verified_scene(bool consent){
+        if(!consent||g_pGameLevel||route_owner_||!verified_||!socket_||!socket_->active()||!owner_||!credential_||
+           !mounted_||!world_||mounted_->witness().world!=world_->world())return false;
         const auto selected=offer();
         const auto completed=socket_->received_checkpoint_transfer();
         if(!selected||!completed||!completed->live()||!exact(*selected)||
@@ -190,14 +197,41 @@ public:
            mounted_->witness().digest!=selected->content||
            !observer_action::same(completed->member(),credential_->binding())||
            !observer_action::same(verified_->member(),credential_->binding()))return false;
-        // Move exact local ownership. Never reopen another socket using the
-        // typed IP, construct a fake Ready, or leave this Probe able to retry.
-        auto socket=std::move(socket_);
-        auto imported=std::move(*verified_);
-        auto resources=std::move(*mounted_);
-        stop();
-        try{return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),true);}
-        catch(...){return false;}
+        try{
+            route_owner_.emplace();
+            if(!socket_->reserve_checkpoint_native_load(*completed,route_owner_->mark(),true)){
+                route_owner_->retire();route_owner_.reset();return false;
+            }
+            route_deadline_=Clock::now()+std::chrono::seconds(15);return true;
+        }catch(...){if(route_owner_)route_owner_->retire();route_owner_.reset();return false;}
+    }
+    SceneQueueStatus poll_verified_scene(){
+        try{
+            if(!route_owner_||!route_owner_->mark().alive()||g_pGameLevel||!socket_||!verified_||!credential_||
+               !mounted_||!world_||mounted_->witness().world!=world_->world()||Clock::now()>=route_deadline_)return SceneQueueStatus::refused;
+            for(const auto& message:socket_->poll())if(message.kind==Kind::reject)return SceneQueueStatus::refused;
+            if(!socket_->active())return SceneQueueStatus::refused;
+            auto reservation=socket_->checkpoint_native_load_reservation();
+            if(!reservation)return SceneQueueStatus::waiting;
+            if(!reservation->live()||!reservation->owner_lifetime().same(route_owner_->mark())||
+               !bootstrap::same(reservation->offer(),verified_->offer())||
+               !observer_action::same(reservation->member(),credential_->binding())||
+               reservation->digest()!=verified_->digest()||
+               reservation->content_digest()!=verified_->content_digest()||
+               reservation->content_digest()!=mounted_->witness().digest)return SceneQueueStatus::refused;
+            // Do not redo a full VFS census while the short generic link
+            // proof is running. The retained mounted witness is only a
+            // precondition, not admission. Exact ownership moves to the native route. It will
+            // independently verify current Completed, begin the signed load
+            // window, then demand a fresh challenged proof after map install.
+            auto socket=std::move(socket_);
+            auto imported=std::move(*verified_);
+            auto resources=std::move(*mounted_);
+            auto route=std::move(*route_owner_);
+            stop();
+            return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),std::move(*reservation),std::move(route),true)?
+                SceneQueueStatus::queued:SceneQueueStatus::refused;
+        }catch(...){return SceneQueueStatus::refused;}
     }
     bool remember_member(bool consent){
         if(!consent||!verified_||!socket_||!mounted_current(true))return false;

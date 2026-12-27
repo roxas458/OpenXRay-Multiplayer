@@ -7,10 +7,13 @@ struct RemotePending final {
     std::unique_ptr<Endpoint> socket;
     remote_checkpoint::VerifiedImport imported;
     mounted_content::Match mounted;
+    checkpoint_transfer::LoadReservation reservation;
+    lifetime::Owner reservation_owner;
     guest_frontend::Reservation frontend{true};
     const std::thread::id thread=std::this_thread::get_id();
-    RemotePending(std::unique_ptr<Endpoint> endpoint,remote_checkpoint::VerifiedImport receipt,mounted_content::Match resources)
-        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)){}
+    RemotePending(std::unique_ptr<Endpoint> endpoint,remote_checkpoint::VerifiedImport receipt,mounted_content::Match resources,
+        checkpoint_transfer::LoadReservation load,lifetime::Owner owner)
+        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)),reservation(std::move(load)),reservation_owner(std::move(owner)){}
     RemotePending(RemotePending&&)=default;
     RemotePending(const RemotePending&)=delete;
     bool owner()const noexcept{return thread==std::this_thread::get_id();}
@@ -20,35 +23,57 @@ struct RemotePending final {
         if(!FS.path_exist("$game_saves$")||!FS.update_path(local,"$game_saves$","oxrmp.remote",false))return {};
         return world_asset::file_path(local).parent_path();
     }
-    bool exact(const checkpoint_transfer::Completed& done)const noexcept{
+    bool scope_current()const noexcept{
         try{
             if(!owner()||!socket)return false;
             const auto selected=socket->checkpoint_transfer_selection();
             return socket->active()&&!socket->id()&&!socket->is_ready()&&selected&&
                 checkpoint_transfer::valid(*selected)&&bootstrap::same(selected->offer,imported.offer())&&
-                selected->digest==imported.digest()&&selected->content==imported.content_digest()&&imported.receipt_current(done)&&
+                selected->digest==imported.digest()&&selected->content==imported.content_digest()&&
                 imported.manifest().world==mounted.witness().world&&mounted.witness().digest==imported.content_digest()&&
                 mounted.level()==level()&&stock_name(level());
         }catch(...){return false;}
     }
-    // Poll/recheck exact current transfer at every native ownership boundary.
-    // The title job's file proof never substitutes for the stock owner's
-    // independent check, including the actual local saves alias separation.
-    std::optional<checkpoint_transfer::Completed> current()noexcept{
+    bool exact(const checkpoint_transfer::Completed& done)const noexcept{return scope_current()&&imported.receipt_current(done);}
+    bool reservation_current()const noexcept{
         try{
-            if(!owner()||!socket)return {};
-            for(const auto& message:socket->poll())if(message.kind==Kind::reject)return {};
+            if(!scope_current()||!reservation.live()||!reservation_owner.mark().same(reservation.owner_lifetime())||
+               !reservation.link_lifetime().alive())return false;
+            const auto live=socket->checkpoint_native_load_reservation();
+            return live&&reservation.same(*live)&&live->reservation_serial()==reservation.reservation_serial()&&
+                reservation.owner_lifetime().same(live->owner_lifetime())&&reservation.link_lifetime().same(live->link_lifetime())&&
+                bootstrap::same(live->offer(),reservation.offer())&&bootstrap::same(reservation.offer(),imported.offer())&&
+                remote_checkpoint::same_member(live->member(),reservation.member())&&remote_checkpoint::same_member(reservation.member(),imported.member())&&
+                live->digest()==reservation.digest()&&reservation.digest()==imported.digest()&&
+                live->content_digest()==reservation.content_digest()&&reservation.content_digest()==imported.content_digest();
+        }catch(...){return false;}
+    }
+    bool reserved_disk()const noexcept{
+        try{return reservation_current()&&imported.private_source_current(saves())&&reservation_current();}
+        catch(...){return false;}
+    }
+    bool poll_link()noexcept{
+        try{
+            if(!owner()||!socket)return false;
+            for(const auto& message:socket->poll())if(message.kind==Kind::reject)return false;
+            return scope_current();
+        }catch(...){return false;}
+    }
+    // Only the pre-load title and post-resume owner may consume generic
+    // Completed. During synchronous loading the old proof is fenced.
+    std::optional<checkpoint_transfer::Completed> current_receipt()const noexcept{
+        try{
+            if(!scope_current())return {};
             auto done=socket->received_checkpoint_transfer();return done&&exact(*done)?done:std::nullopt;
         }catch(...){return {};}
     }
-    bool verified_disk(const checkpoint_transfer::Completed& done)const noexcept{
-        try{
-            if(!exact(done)||!imported.isolated_from(saves()))return false;
-            const remote_checkpoint::Witness witness=[this,&done](const bootstrap::Offer& offer,const personal::Binding& member){
-                return exact(done)&&bootstrap::same(offer,imported.offer())&&remote_checkpoint::same_member(member,imported.member());
-            };
-            return imported.current(done,witness)&&exact(done)&&imported.isolated_from(saves());
-        }catch(...){return false;}
+    std::optional<checkpoint_transfer::Completed> current()noexcept{return poll_link()?current_receipt():std::nullopt;}
+    // Exact bytes in the original immutable package, with no full disk/VFS
+    // reread in the short post-challenge network window. The actual scene
+    // already completed the full private readback before sending resume.
+    bool installed_receipt(const checkpoint_transfer::Completed& done)const noexcept{
+        try{return exact(done)&&imported.receipt_bytes_current(done)&&imported.isolated_from(saves())&&done.live();}
+        catch(...){return false;}
     }
     bool map_current(CLevel& level)const noexcept{
         if(!owner()||g_pGameLevel!=&level||!level.OXRMP_PreparedGuestFrontend()||!cold(level)||!level.pLevel||
@@ -73,54 +98,61 @@ std::optional<RemotePending> remote_pending;
 // creates a stock actor, receives a spawn packet, or exposes a gameplay ID.
 class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;RemotePending source_;RendererLease renderer_;lifetime::Owner install_;
-    bool acquired_{},registered_{},captured_{},closing_{},requested_{},accepted_{};
+    bool acquired_{},registered_{},captured_{},closing_{},resuming_{},requested_{},accepted_{};
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
     void close()noexcept{
         if(closing_)return;
-        closing_=true;install_.retire();request_disconnect();
+        closing_=true;install_.retire();source_.reservation_owner.retire();request_disconnect();
     }
 public:
     RemoteScene(CLevel& level,RemotePending&& pending):level_(level),source_(std::move(pending)){}
     RemoteScene(const RemoteScene&)=delete;
     ~RemoteScene(){clear();}
     bool open(){
-        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||!pInput||!Device.b_is_Ready||
+        if(!source_.reservation_current()||!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||!pInput||!Device.b_is_Ready||
             Device.dwPrecacheFrame||load_screen_renderer.IsActive()||!renderer_.acquire_remote_map())return false;
         acquired_=true;
         if(!renderer_.camera_ready(false))return false;
         // Existing stock texture finalization, with no stock Game.Load,
         // HUD/actor registration, PreCache or stock network stage.
         GEnv.Render->DeferredLoad(FALSE);GEnv.Render->ResourcesDeferredUpload();
-        const auto done=source_.current();
-        if(!done||!source_.verified_disk(*done)||!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_))return false;
-        // Only the actual acquired geometry, exact cold frontend birth,
-        // retained mounted content and private import's complete disk read
-        // permit minting the install mark. The network proof is still a
-        // handoff request, not host-side native actor authority.
-#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
-        if(!source_.socket->prepare_checkpoint_native_guest(*done,install_.mark(),true))return false;
-        requested_=true;
-#else
-        return false;
-#endif
+        // A genuine load may block the owner for much longer than the old
+        // 2.5 second network proof. Verify exact local map/disk custody
+        // under the separate bounded reservation and send a fresh signed
+        // challenge BEFORE reading any queued network packet.
+        if(!source_.reserved_disk()||!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||
+           !source_.reservation_current()||!source_.socket->resume_checkpoint_native_load(source_.reservation,install_.mark(),true))return false;
+        resuming_=true;
         Device.seqFrame.Add(this,REG_PRIORITY_NORMAL+1);Device.seqRender.Add(this,REG_PRIORITY_NORMAL);registered_=true;
         IR_Capture();captured_=true;
         const auto now=std::chrono::steady_clock::now();deadline_=now+std::chrono::seconds(30);assets_at_=now+std::chrono::seconds(2);
         g_pGamePersistent->ShowLoadingScreen(false);
-        Msg("OXRMP: verified remote static map locally acquired; checkpoint-native handoff requested, no gameplay Ready");
+        Msg("OXRMP: verified remote static map locally acquired; waiting for fresh authenticated post-load challenge, no gameplay Ready");
         return true;
     }
     void leave()noexcept{close();}
     void OnFrame()override{
         if(closing_)return;
         try{
-            const auto now=std::chrono::steady_clock::now();const auto done=source_.current();
-            if(!requested_||!done||!install_.mark().alive()||!source_.installed_map(level_)||!renderer_.live()||
-                !Device.b_is_Ready||Device.dwPrecacheFrame||(!accepted_&&now>=deadline_)){close();return;}
+            const auto now=std::chrono::steady_clock::now();
+            if(!resuming_||!install_.mark().alive()||!source_.installed_map(level_)||!renderer_.live()||
+                !Device.b_is_Ready||Device.dwPrecacheFrame||(!accepted_&&now>=deadline_)||!source_.poll_link()){close();return;}
+            // Old in-flight signed pulses cannot create Completed while the
+            // challenge is pending. No peer packet or elapsed local time
+            // alone can reopen the native prepare path.
+            const auto done=source_.current_receipt();
+            if(!requested_){
+                if(!done){if(!source_.reservation_current())close();return;}
+                if(!source_.installed_receipt(*done)||!source_.installed_map(level_)||
+                    !source_.socket->prepare_checkpoint_native_guest(*done,install_.mark(),true)){close();return;}
+                requested_=true;deadline_=now+std::chrono::seconds(30);
+                Msg("OXRMP: fresh post-load authenticated receipt verified; checkpoint-native handoff requested");
+            }else if(!done){close();return;}
             if(now>=assets_at_){
-                // Complete mounted source census is not a per-render-frame
-                // hash. Recheck exact effective descriptors and file custody
-                // during the waiting lifecycle instead.
+                // No image reads or full content hash per frame. The actual
+                // scene checked byte/readback under the loading reservation;
+                // during this waiting stage periodically recheck the exact
+                // descriptor and private directory custody only.
                 if(!source_.mounted.current_serverless(&level_)||!source_.imported.isolated_from(RemotePending::saves())){close();return;}
                 assets_at_=now+std::chrono::seconds(2);
             }
@@ -134,7 +166,7 @@ public:
                     close();return;
                 }
                 if(!accepted_){
-                    if(!source_.verified_disk(*done)||!source_.mounted.current_serverless(&level_)||!source_.installed_map(level_)){
+                    if(!source_.installed_receipt(*done)||!source_.installed_map(level_)){
                         close();return;
                     }
                     accepted_=true;
@@ -153,14 +185,15 @@ public:
             const auto ru=observer_action_display::russian();
             const auto label=accepted_?journal_view::tr(ru,"Map and handoff verified; gameplay not connected. ESC: menu",
                 u8"Карта и передача подтверждены; игра ещё не подключена. ESC: меню"):
-                journal_view::tr(ru,"Map verified; waiting for host handoff. ESC: menu",u8"Карта проверена; ожидаем подтверждение хоста. ESC: меню");
+                requested_?journal_view::tr(ru,"Map verified; waiting for host handoff. ESC: menu",u8"Карта проверена; ожидаем подтверждение хоста. ESC: меню"):
+                journal_view::tr(ru,"Map loaded; rechecking secure host link. ESC: menu",u8"Карта загружена; проверяем защищённое соединение. ESC: меню");
             const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
             const auto old_color=font->GetColor();font->SetColor(0xffe6d9ba);font->Out(20,25,"%s",bytes.c_str());font->SetColor(old_color);UI().RenderFont();
         }
     }
     void IR_OnKeyboardPress(int key)override{if(key==SDL_SCANCODE_ESCAPE)close();}
     void clear()noexcept{
-        install_.retire();if(g_bRendering)std::abort();
+        install_.retire();source_.reservation_owner.retire();if(g_bRendering)std::abort();
         if(registered_){Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;}
         if(captured_){if(pInput)IR_Release();captured_=false;}
         source_.socket.reset(); // exact authenticated link retired before map destruction

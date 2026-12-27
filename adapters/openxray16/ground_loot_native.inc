@@ -19,6 +19,7 @@
 #include "managed_stock_echo.hpp"
 #include "managed_stock_medusa.hpp"
 #include "cop_medusa_script.hpp"
+#include "cop_equipment_world_script.hpp"
 #include "cop_box_script.hpp"
 #endif
 #include "medkit.h"
@@ -314,23 +315,33 @@ bool pickup_server_absent(const pickup::Key& k){
 // ground projection or changes older peer wire/asset validation.
 CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
     using namespace managed_supply;
+    const auto config=jacket_native::config();const bool cop=config&&config->class_id==xray::make_clsid("E_STLK  ");
     if(typeid(obj)!=typeid(CStalkerOutfit)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
        !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
-       obj.GetClassId()!=CLSID_EQUIPMENT_STALKER||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),jacket_recipe::section)||
+       !config||obj.GetClassId()!=config->class_id||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),jacket_recipe::section)||
        !obj.cName().c_str()||!handoff::generated_name(jacket_recipe::section,obj.cName().c_str(),obj.ID())||
        obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
        supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
        supply.GetCondition()!=1.f||!supply.IsUsingCondition()||supply.BaseSlot()!=OUTFIT_SLOT)return nullptr;
-    const auto config=jacket_native::config();const auto* outfit=dynamic_cast<const CStalkerOutfit*>(&obj);
+    const auto* outfit=dynamic_cast<const CStalkerOutfit*>(&obj);
     if(!config||!outfit||!jacket_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
        supply.Weight()!=config->weight||supply.Cost()!=config->cost||outfit->ef_equipment_type()!=config->equipment)return nullptr;
     for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
         if(outfit->GetDefHitTypeProtection(type)!=config->protection[n]||outfit->GetHitImmunity(type)!=config->immunity[n])return nullptr;}
     auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(obj));
     const auto& sim=ai().alife();
-    if(!e||!jacket_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+    if(!e)return nullptr;
+    const auto* alias=dynamic_cast<const CSE_ALifeItemCustomOutfit*>(e);
+    if(cop){
+        if(!alias||typeid(*alias)==typeid(CSE_ALifeItemCustomOutfit)||pSettings->line_exist(jacket_recipe::section,"story_id")||
+           alias->m_tClassID!=config->class_id||personal::condition_word(alias->m_fCondition)!=personal::condition_word(1.f)||
+           alias->m_fMass!=config->weight||alias->m_dwCost!=config->cost||alias->m_ef_equipment_type!=config->equipment||
+           !alias->get_visual()||normalize_model(alias->get_visual())!=config->model||!alias->m_upgrades.empty()||
+           !cop_equipment::ordinary(personal::Kind::jacket,*e))return nullptr;
+    }else if(!jacket_native::native_entity(*e,*config))return nullptr;
+    if(!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
        e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
-       e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||(e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
        sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
        !inventory_native::ground_position(obj,at))return nullptr;
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
@@ -338,22 +349,31 @@ CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,st
 }
 CSE_ALifeItem* ordinary_echo_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
     using namespace managed_supply;
+    const auto config=echo_native::config();const bool cop=config&&config->class_id==xray::make_clsid("DET_SIMP");
     if(typeid(obj)!=typeid(CSimpleDetector)||&supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||
        !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||!obj.getEnabled()||!obj.getVisible()||!obj.Visual()||
-       obj.GetClassId()!=CLSID_DETECTOR_SIMPLE||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),echo_recipe::section)||
+       !config||obj.GetClassId()!=config->class_id||!obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),echo_recipe::section)||
        !obj.cName().c_str()||!handoff::generated_name(echo_recipe::section,obj.cName().c_str(),obj.ID())||
        obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||supply.IsQuestItem()||
        supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
        supply.GetCondition()!=1.f||supply.BaseSlot()!=DETECTOR_SLOT)return nullptr;
-    const auto config=echo_native::config();const auto* detector=dynamic_cast<const CSimpleDetector*>(&obj);
+    const auto* detector=dynamic_cast<const CSimpleDetector*>(&obj);
     if(!config||!detector||!echo_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
        supply.Weight()!=config->weight||supply.Cost()!=config->cost||supply.IsUsingCondition()!=config->use_condition||detector->ef_detector_type()!=1||
        !detector->OXRMP_StockLooseDetectorOff(config->af,config->zone,config->visible,config->decay))return nullptr;
     for(u32 n=0;n<ALife::eHitTypeMax;++n)if(detector->GetHitImmunity(static_cast<ALife::EHitType>(n))!=config->immunity[n])return nullptr;
     auto* e=dynamic_cast<CSE_ALifeItem*>(public_server(obj));const auto& sim=ai().alife();
-    if(!e||!echo_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+    if(!e)return nullptr;
+    const auto* alias=dynamic_cast<const CSE_ALifeItemDetector*>(e);
+    if(cop){
+        if(!alias||typeid(*alias)==typeid(CSE_ALifeItemDetector)||pSettings->line_exist(echo_recipe::section,"story_id")||
+           alias->m_tClassID!=config->class_id||alias->m_fCondition!=1.f||alias->m_fMass!=config->weight||alias->m_dwCost!=config->cost||
+           alias->m_ef_detector_type!=1||!alias->get_visual()||normalize_model(alias->get_visual())!=config->model||!alias->m_upgrades.empty()||
+           !cop_equipment::ordinary(personal::Kind::echo,*e))return nullptr;
+    }else if(!echo_native::native_entity(*e,*config))return nullptr;
+    if(!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
        e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
-       e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||(e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||e->m_ini_string.size()||!e->client_data.empty()||e->ID_Parent!=UINT16_MAX||
        sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
        !inventory_native::ground_position(obj,at))return nullptr;
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
@@ -584,7 +604,9 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             const auto* birth=state().public_items.get(selected->ID());if(!birth||!birth->matches(selected,static_cast<const CSE_Abstract*>(entity)))return {};
             placement=birth->birth;
         }
-        const pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
+        pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
+        source.cop_gear_alias=(jacket&&selected->GetClassId()==xray::make_clsid("E_STLK  "))||
+            (echo&&selected->GetClassId()==xray::make_clsid("DET_SIMP"));
         // Reborrow the same actual public object and recheck the original
         // script identity before opening the irreversible consume journal.
         if(recipe&&recipe->cls==resident_inventory::NativeSupply::cop_food){
@@ -814,6 +836,13 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
             if(object->ID()==k.id){if(smart_cast<CGameObject*>(object)!=k.object){pickup::journal().fail();return S::recovery;}return S::pending;}}
         if(current)return S::pending;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(k.kind==personal::Kind::jacket||k.kind==personal::Kind::echo){
+            // Recheck the now absent script references on the removed exact
+            // original ID before private credit, after both native domains.
+            const auto cls=k.kind==personal::Kind::jacket?managed_supply::cartridge_recipe::jacket_class({}):managed_supply::cartridge_recipe::echo_class({});
+            const auto direct=k.kind==personal::Kind::jacket?CLSID_EQUIPMENT_STALKER:CLSID_DETECTOR_SIMPLE;
+            if(!cls||(*cls!=direct)!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
+        }
         // The script-backed original Medusa credits private custody only
         // after the stock net_Destroy also removed its actual db row.
         if(k.kind==personal::Kind::medusa){

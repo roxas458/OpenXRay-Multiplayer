@@ -501,7 +501,7 @@ bool managed_jacket_skin_preflight(const Handle& h,const Lease& lease,const pers
     if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->ruck||
        r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active()||
-       r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending())return false;
+       r->managed->projectiles.pending()||r->managed->melee.pending()||r->managed->zones.pending()||r->managed->controller.zone_pull_pending())return false;
     const auto owner=r->managed->role_life.mark();
     const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
     if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
@@ -548,7 +548,8 @@ void managed_echo_scan(const Handle& h,const Lease& lease,const personal::Bindin
 }
 // Closed ordinary supplies only. The same exclusive native transaction may
 // remove a real loose/box source or promote a direct native private CSE.
-// Script aliases, gear, arbitrary object IDs and story items are not a grant.
+// Exact loose gear can only enter private custody; no alias promotion,
+// arbitrary object IDs or story items are a grant.
 struct IndependentSupplyWorld{personal::Kind kind;bool drop{},box{};};
 static std::optional<IndependentSupplyWorld> private_ground_operation(native_guest_action::Verb verb){
     namespace na=native_guest_action;
@@ -559,13 +560,16 @@ static std::optional<IndependentSupplyWorld> private_ground_operation(native_gue
     case na::Verb::drop_bandage:return IndependentSupplyWorld{personal::Kind::bandage,true};
     case na::Verb::take_box_medkit:return IndependentSupplyWorld{personal::Kind::medkit,false,true};
     case na::Verb::take_box_bandage:return IndependentSupplyWorld{personal::Kind::bandage,false,true};
+    case na::Verb::pickup_jacket:return IndependentSupplyWorld{personal::Kind::jacket};
+    case na::Verb::pickup_echo:return IndependentSupplyWorld{personal::Kind::echo};
+    case na::Verb::pickup_medusa:return IndependentSupplyWorld{personal::Kind::medusa};
     default:break;
     }
     if(na::extended_verb(verb))return IndependentSupplyWorld{na::extended_kinds[na::extended_index(verb)],na::extended_drop(verb)};
     if(na::expanded_box_verb(verb))return IndependentSupplyWorld{na::extended_kinds[na::expanded_box_index(verb)],false,true};
     return {};
 }
-struct IndependentActionCaps{native_guest_action::Caps caps{};std::uint8_t consumption{},ground{},boxes{};bool extended_drop{};};
+struct IndependentActionCaps{native_guest_action::Caps caps{};std::uint8_t consumption{},ground{},boxes{};bool extended_drop{},jacket{},echo{},medusa{};};
 std::optional<IndependentActionCaps> stamp_independent_actions(const Handle& h,const Lease& lease,const personal::Binding& binding,
     const StoryScope& exact,const lifetime::Mark& owner,const personal::State& state){
     namespace na=native_guest_action;
@@ -598,14 +602,18 @@ std::optional<IndependentActionCaps> stamp_independent_actions(const Handle& h,c
         if(!can_pick(kind)&&!(extended_drop&&can_drop(kind)))ground&=~bit;
         if(!can_pick(kind))boxes&=~na::expanded_box_bit(na::expanded_box_action(n));
     }
-    const bool ground_enabled=ground||boxes||bool(caps&(na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap));
+    const bool jacket=managed_jacket_ready(h,lease,binding,exact),echo=managed_echo_ready(h,lease,binding,exact),medusa=managed_medusa_ready(h,lease,binding,exact);
+    const bool ground_enabled=jacket||echo||medusa||ground||boxes||bool(caps&(na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap));
     row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||
        !endpoint_.set_native_guest_action_host(lease,caps&~na::use_bandage_cap,true,ground_enabled))return {};
     (void)endpoint_.set_native_guest_treatment_host(lease,treatment);
     (void)endpoint_.set_native_guest_consumption_host(lease,consumption);
     (void)endpoint_.set_native_guest_extended_supply_host(lease,ground,extended_drop);
     (void)endpoint_.set_native_guest_expanded_boxes_host(lease,boxes);
-    return IndependentActionCaps{caps,consumption,ground,boxes,extended_drop};
+    (void)endpoint_.set_native_guest_jacket_host(lease,jacket);
+    (void)endpoint_.set_native_guest_echo_host(lease,echo);
+    (void)endpoint_.set_native_guest_medusa_host(lease,medusa);
+    return IndependentActionCaps{caps,consumption,ground,boxes,extended_drop,jacket,echo,medusa};
 }
 void managed_independent_ground_poll(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;namespace wd=managed_supply::world_drop;
@@ -631,7 +639,8 @@ void managed_independent_ground_poll(const Handle& h,const Lease& lease,const pe
     auto outcome=world_drop_outcome(result);
     const auto state=managed_medkit_inventory(*r);
     bool applied=false;
-    const bool extended=na::extended_verb(retained.verb)||na::expanded_box_verb(retained.verb);
+    const bool extended=na::extended_verb(retained.verb)||na::expanded_box_verb(retained.verb)||
+        retained.verb==na::Verb::pickup_jacket||retained.verb==na::Verb::pickup_echo||retained.verb==na::Verb::pickup_medusa;
     if(result.status==wd::Status::applied&&key_matches&&state&&
        (op->drop?unsigned(retained.before)==wd::count_kind(*state,op->kind)+1u:wd::count_kind(*state,op->kind)==unsigned(retained.before)+1u)&&
        (extended?(result.moved_kind==op->kind&&result.moved_before==retained.before&&result.moved_drop==op->drop&&result.moved_box==op->box):
@@ -643,6 +652,8 @@ void managed_independent_ground_poll(const Handle& h,const Lease& lease,const pe
            complete.jacket_carried==outcome.jacket_carried&&complete.echo_carried==outcome.echo_carried&&complete.medusa_carried==outcome.medusa_carried){
             complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;
             complete.native_box_code=outcome.native_box_code;complete.native_box_before=outcome.native_box_before;
+            complete.native_jacket_pickup=outcome.native_jacket_pickup;complete.native_echo_pickup=outcome.native_echo_pickup;
+            complete.native_medusa_pickup=outcome.native_medusa_pickup;
             if(na::matches_verb(retained.verb,complete)&&na::valid(complete)){outcome=complete;applied=true;}
         }
     }
@@ -709,12 +720,16 @@ void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const
         if(verb==na::Verb::refresh_weapon)return known_supply_outcome(na::Status::applied,*before);
         if(const auto op=private_ground_operation(verb)){
             namespace wd=managed_supply::world_drop;namespace wp=managed_supply::world_pickup;
-            if(na::expanded_box_verb(verb)?!(stamped->boxes&na::expanded_box_bit(verb)):
+            if(verb==na::Verb::pickup_jacket?!stamped->jacket||!managed_jacket_ready(h,lease,binding,exact):
+               verb==na::Verb::pickup_echo?!stamped->echo||!managed_echo_ready(h,lease,binding,exact):
+               verb==na::Verb::pickup_medusa?!stamped->medusa||!managed_medusa_ready(h,lease,binding,exact):
+               na::expanded_box_verb(verb)?!(stamped->boxes&na::expanded_box_bit(verb)):
                na::extended_verb(verb)?(!(stamped->ground&na::extended_bit(verb))||(op->drop&&!stamped->extended_drop)):
                !(caps&na::capability(verb)))return denied;
             if(pending_inventory::managed_world_drop_blocked()||
                (op->drop?!pending_inventory::managed_world_ordinary_drop_available(exact,op->kind):
                  (!wp::project(*before,op->kind)||(op->box&&!pending_inventory::managed_world_box_available(exact)))))return denied;
+            row=find(h);if(!row||!row->managed||!row->managed->ruck||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
             for(const auto& other:rows_)if(other&&(&*other)!=row&&other->managed&&
                 (other->managed->medkit_request||other->managed->drop_pending||other->managed->independent_ground))return denied;
             const auto bag=row->managed->ruck->pickup_bag();const auto count=wd::count_kind(*before,op->kind);

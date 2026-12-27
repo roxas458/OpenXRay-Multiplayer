@@ -45,6 +45,17 @@ int main(){
         j.removing(&registry,73);CHECK(j.server_returned(*second,true,now));j.destroying(&scene,73,&object);
         CHECK(j.complete_removal(*second,true,now)&&!j.claim(wrong,bag.mark(),now)&&j.claim(*second,bag.mark(),now)&&j.credited(*second,now));
     }
+    auto false_alias=source;false_alias.cop_gear_alias=true;CHECK(!j.begin(false_alias,placement.mark(),now));
+    // The true original script-wrapped source cannot be reinterpreted as a
+    // plain direct CSE after removal, or boxed as an ordinary consumable.
+    for(const auto kind:{personal::Kind::jacket,personal::Kind::echo}){
+        auto gear=source;gear.kind=kind;gear.cop_gear_alias=true;
+        auto held=j.begin(gear,placement.mark(),now);CHECK(held&&held->cop_gear_alias);
+        auto direct=*held;direct.cop_gear_alias=false;CHECK(!p::same(*held,direct));
+        j.removing(&registry,73);CHECK(j.server_returned(*held,true,now));j.destroying(&scene,73,&object);
+        CHECK(j.complete_removal(*held,true,now)&&!j.claim(direct,bag.mark(),now)&&!j.claim(*held,wrong.mark(),now));
+        CHECK(j.claim(*held,bag.mark(),now)&&j.credited(*held,now)&&!j.credited(*held,now));
+    }
     auto unsupported=source;unsupported.kind=personal::Kind::pm;CHECK(!j.begin(unsupported,placement.mark(),now));
     j.reset_world();second=j.begin(source,placement.mark(),now);CHECK(second);j.registry_gone(&registry);
     CHECK(j.state(*second,now)==p::Status::recovery);j.reset_world();placement.retire();CHECK(!j.begin(source,placement.mark(),now));

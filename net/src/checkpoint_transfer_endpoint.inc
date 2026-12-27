@@ -107,12 +107,80 @@ bool Endpoint::persist_checkpoint_transfer_member(bool confirmed){
     return grant&&remote_member_auth::persist_guest(p_->checkpoint_guest_credential,*grant,true);
 }
 
+bool Endpoint::reserve_checkpoint_native_load(const checkpoint_transfer::Completed& completed,lifetime::Mark route,bool consent){
+    namespace ct=checkpoint_transfer;
+    try{
+        const auto now=Clock::now();
+        if(!consent||!active()||!p_->checkpoint_only||p_->server||!route.alive()||
+           p_->checkpoint_load.phase!=Impl::CheckpointLoadPhase::idle||p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::idle||
+           p_->checkpoint_phase!=ct::Phase::complete||!p_->checkpoint_client_current(now)||
+           !completed.live()||!p_->checkpoint_selected||!p_->checkpoint_link||
+           !completed.link_.same(p_->checkpoint_link->mark())||route.same(completed.link_)||
+           !ct::same(completed.selected_,*p_->checkpoint_selected)||completed.image_!=p_->checkpoint_image||
+           completed.proof_.lock()!=p_->checkpoint_live)return false;
+        const auto* grant=p_->checkpoint_guest_grant();
+        if(!grant||!observer_action::same(grant->binding(),completed.member_))return false;
+        lifetime::Owner reservation;
+        if(!p_->checkpoint_guest_signed_send(ct::Op::load_reserve,*grant))return false;
+        auto& load=p_->checkpoint_load;
+        load.reservation.emplace(std::move(reservation));load.route=std::move(route);
+        load.serial=p_->checkpoint_sent_serial;load.deadline=now+ct::native_load_timeout;
+        load.phase=Impl::CheckpointLoadPhase::requested;enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
+std::optional<checkpoint_transfer::LoadReservation> Endpoint::checkpoint_native_load_reservation()const{
+    namespace ct=checkpoint_transfer;
+    try{
+        if(!active()||!p_->checkpoint_only||p_->server||!p_->checkpoint_client_current(Clock::now())||
+           !p_->checkpoint_selected||!p_->checkpoint_link||p_->checkpoint_phase!=ct::Phase::complete)return {};
+        const auto& load=p_->checkpoint_load;
+        const auto* grant=p_->checkpoint_guest_grant();
+        if(!grant||!load.exposed()||!load.reservation||!load.route.alive())return {};
+        ct::LoadReservation reserved(*p_->checkpoint_selected,grant->binding(),load.serial,p_->checkpoint_link->mark(),
+            load.route,load.reservation->mark(),load.deadline);
+        return reserved.live()?std::optional<ct::LoadReservation>(std::move(reserved)):std::nullopt;
+    }catch(...){return {};}
+}
+bool Endpoint::begin_checkpoint_native_load(const checkpoint_transfer::LoadReservation& reserved,bool consent){
+    namespace ct=checkpoint_transfer;
+    try{
+        if(!consent||p_->checkpoint_load.phase!=Impl::CheckpointLoadPhase::granted)return false;
+        const auto exact=checkpoint_native_load_reservation();const auto completed=received_checkpoint_transfer();
+        const auto* grant=p_->checkpoint_guest_grant();
+        if(!exact||!exact->same(reserved)||!completed||!completed->live()||!grant||
+           !p_->checkpoint_guest_signed_send(ct::Op::load_started,*grant))return false;
+        p_->checkpoint_load.phase=Impl::CheckpointLoadPhase::loading;
+        // Every old copied Completed becomes unusable at this local route
+        // boundary, before CLevel constructor or any synchronous map upload.
+        p_->checkpoint_live->at.store(0,std::memory_order_release);p_->checkpoint_live.reset();
+        enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
+bool Endpoint::resume_checkpoint_native_load(const checkpoint_transfer::LoadReservation& reserved,lifetime::Mark install,bool consent){
+    namespace ct=checkpoint_transfer;
+    try{
+        auto& load=p_->checkpoint_load;const auto now=Clock::now();
+        if(!consent||load.phase!=Impl::CheckpointLoadPhase::loading||p_->checkpoint_live||
+           !install.alive()||install.same(reserved.link_)||install.same(reserved.owner_)||install.same(reserved.reservation_))return false;
+        const auto exact=checkpoint_native_load_reservation();const auto* grant=p_->checkpoint_guest_grant();
+        if(!exact||!exact->same(reserved)||!grant||!load.current(now,true)||!load.challenge.empty())return false;
+        // Fresh cryptographic nonce is minted only after the actual native
+        // owner has acquired its installed resources, before polling stale traffic.
+        const auto nonce=remote_member_auth::fresh_challenge();if(!nonce)return false;
+        auto challenge=ct::challenge_bytes({load.serial,*nonce});
+        if(challenge.empty()||!p_->checkpoint_guest_signed_send(ct::Op::load_resume,*grant,challenge))return false;
+        load.install=std::move(install);load.challenge=std::move(challenge);
+        load.challenge_deadline=std::min(load.deadline,now+ct::native_load_challenge_timeout);
+        load.phase=Impl::CheckpointLoadPhase::resuming;enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
 bool Endpoint::prepare_checkpoint_native_guest(const checkpoint_transfer::Completed& installed,lifetime::Mark owner,bool consent){
     namespace ct=checkpoint_transfer;
     try{
         const auto now=Clock::now();
         if(!consent||!active()||!p_->checkpoint_only||p_->server||!owner.alive()||
-           p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::idle||
+           p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::idle||p_->checkpoint_load.reserved()||
+           (p_->checkpoint_load.phase==Impl::CheckpointLoadPhase::finished&&!p_->checkpoint_load.install.same(owner))||
            p_->checkpoint_phase!=ct::Phase::complete||!p_->checkpoint_client_current(now)||
            !installed.live()||!p_->checkpoint_selected||!p_->checkpoint_link||
            !installed.link_.same(p_->checkpoint_link->mark())||owner.same(installed.link_)||

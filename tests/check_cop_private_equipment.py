@@ -44,11 +44,14 @@ for name,legacy,alias,client,server,script,se,curr in (
     assert 'm_tClassID=' not in s.replace('m_tClassID==','')
     assert all(t not in s for t in ('g_object_factory->client_object(', 'g_object_factory->server_object(', 'script_engine().create('))
     public=view(directory+'pending_inventory_native.inc', f'bool {name}_available(const guest_story::Scope& exact)const', '#else')
-    ordered(public,f'{name}_native::config()',f'actual->class_id=={legacy}',f'{name}_native::mesh_exists(*actual)')
-    # The existing direct-native source and irreversible registry path
-    # must continue rejecting script aliases even when the private provider
-    # is able to load and recheck an exact internally constructed object.
-    assert f'obj.GetClassId()!={legacy}' in text(directory+'ground_loot_native.inc')
+    ordered(public,f'{name}_native::config()',f'{name}_native::mesh_exists(*actual)')
+    drop=view(directory+'pending_inventory_native.inc', f'bool {name}_drop_available(const guest_story::Scope& exact)const', '#else')
+    ordered(drop,f'{name}_native::config()',f'actual->class_id=={legacy}',f'{name}_available(exact)')
+    # Original public aliases may now be removed only with their precise
+    # original script cleanup proof; direct promotion remains unavailable.
+    ground=view(directory+'ground_loot_native.inc',f'ordinary_{name}_source(', '\n}\n')
+    ordered(ground,f'{name}_native::config()', f'xray::make_clsid("{alias}")','obj.GetClassId()!=config->class_id',
+        f'cop_equipment::ordinary(personal::Kind::{name},*e)',f'{name}_native::native_entity(*e,*config)')
     assert f'obj.GetClassId()=={legacy}' in text(directory+'native_world_props_capture.hpp')
     assert f'e.m_tClassID!={legacy}' in text(directory+'managed_world_drop_registry.inc')
 pm=text(directory+'managed_stock_pm.hpp')
@@ -62,4 +65,4 @@ ordered(echo,'!cartridge_recipe::matches_jacket(*outfit)','outfit->m_pInventory!
 ruck=text(directory+'managed_stock_ruck.hpp')
 ordered(ruck,'e.m_tClassID!=o.GetClassId()','else if(jacket)','jacket_exact(*u.local','else if(echo)','echo_exact(*u.local')
 assert 'state.outfit||(state.detector&&state.hand)' in text(directory+'pending_inventory_activation.hpp')
-print('COP_PRIVATE_EQUIPMENT_SOURCE_OK exact mounted class pair, native local/CSE readback and co-presence; direct public boundaries unchanged')
+print('COP_PRIVATE_EQUIPMENT_SOURCE_OK exact mounted class pair, native local/CSE readback and co-presence; original removal proof separated from direct public drop')

@@ -549,9 +549,9 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!pickup_available(exact))return false;
         const auto actual=managed_supply::jacket_native::config();
-        // The private alias does not authorize promotion/acquisition of
-        // a public script-owned object or advertise an unsupported action.
-        return actual&&actual->class_id==CLSID_EQUIPMENT_STALKER&&managed_supply::jacket_native::mesh_exists(*actual);
+        // Original script aliases now have a separate exact public removal
+        // proof. This readiness is not permission to promote a private CSE.
+        return actual&&managed_supply::jacket_native::mesh_exists(*actual);
 #else
         (void)exact;return false;
 #endif
@@ -560,9 +560,7 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!pickup_available(exact))return false;
         const auto actual=managed_supply::echo_native::config();
-        // The private alias does not authorize promotion/acquisition of
-        // a public script-owned object or advertise an unsupported action.
-        return actual&&actual->class_id==CLSID_DETECTOR_SIMPLE&&managed_supply::echo_native::mesh_exists(*actual);
+        return actual&&managed_supply::echo_native::mesh_exists(*actual);
 #else
         (void)exact;return false;
 #endif
@@ -577,10 +575,20 @@ public:
 #endif
     }
     bool jacket_drop_available(const guest_story::Scope& exact)const{
-        return drop_begin_&&drop_poll_&&jacket_available(exact);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        const auto actual=managed_supply::jacket_native::config();
+        return drop_begin_&&drop_poll_&&actual&&actual->class_id==CLSID_EQUIPMENT_STALKER&&jacket_available(exact);
+#else
+        (void)exact;return false;
+#endif
     }
     bool echo_drop_available(const guest_story::Scope& exact)const{
-        return drop_begin_&&drop_poll_&&echo_available(exact);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        const auto actual=managed_supply::echo_native::config();
+        return drop_begin_&&drop_poll_&&actual&&actual->class_id==CLSID_DETECTOR_SIMPLE&&echo_available(exact);
+#else
+        (void)exact;return false;
+#endif
     }
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -626,7 +634,7 @@ public:
         }catch(...){return world_fault();}
     }
     std::optional<PickupKey> ground_pickup_ticket(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,personal::Kind kind,bool box)const{
-        if(!wd::supported(kind)||view_thread_!=std::this_thread::get_id()||failed_||frozen_||capture_pending_||route_source_||
+        if(!wp::supported(kind)||(box&&!wd::box_supported(kind))||view_thread_!=std::this_thread::get_id()||failed_||frozen_||capture_pending_||route_source_||
            !view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!view_life_.same(owner)||!custody_.owns(owner)||!bag_life_.same(bag)||
            !pickup_||!pickup_before_||bool(pickup_->box)!=box||pickup_->kind!=kind||!pickup_->bag.same(bag)||
            wd::journal().blocked()||nh::journal().blocked()||rl::journal().blocked())return {};
@@ -635,7 +643,7 @@ public:
     }
     wd::Outcome poll_ground_pickup(const guest_story::Scope& exact,lifetime::Mark owner,const PickupKey& key){
         if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!view_life_.same(owner)||!custody_.owns(owner)||
-           !pickup_||!wp::same(*pickup_,key)||!wd::supported(key.kind))return {wd::Status::recovery};
+           !pickup_||!wp::same(*pickup_,key)||!wp::supported(key.kind)||(key.box&&!wd::box_supported(key.kind)))return {wd::Status::recovery};
         // This is the exact retained owner operation after actual stock
         // removal, not permission to start any other shared operation.
         const auto retained=ground_pickup_ticket(exact,owner,key.bag,key.kind,bool(key.box));

@@ -200,7 +200,7 @@ ordered(strike_stock,'case ALife::eHitTypePhysicStrike:', 'GetHitImmunity(pHDS->
 assert 'm_fHitBoneScale' not in strike_stock
 assert 'ADD(CMosquitoBald, CSE_ALifeAnomalousZone, make_clsid("ZS_MBALD")' in factory
 assert 'ADD(CMincer, CSE_ALifeAnomalousZone, make_clsid("ZS_MINCE")' in factory and 'ADD(CMincer, CSE_ALifeAnomalousZone, make_clsid("ZS_GALAN")' in factory
-ordered(closed,'if(zone.GetHitType()==ALife::eHitTypeStrike)','typeid(zone)==typeid(CMosquitoBald)','xray::make_clsid("ZS_MBALD")','std::strcmp(section.c_str(),"zone_mine_gravitational_weak")')
+ordered(closed,'if(zone.GetHitType()==ALife::eHitTypeStrike)','typeid(zone)==typeid(CMosquitoBald)','xray::make_clsid("ZS_MBALD")','std::strcmp(name,"zone_mine_gravitational_weak")')
 assert active.count('case ALife::eHitTypeStrike:')==1
 assert overlay[overlay.index('bool CCustomZone::OXRMP_ManagedPrimaryPulse'):overlay.index('bool CCustomZone::feel_touch_contact')].count('case ALife::eHitTypeStrike:')==1
 assert mosquito[mosquito.index('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse'):mosquito.index('bool CMosquitoBald::OXRMP_PrimaryHit')].count('case ALife::eHitTypeStrike:')==1
@@ -209,7 +209,7 @@ ordered(condition,'if(type==ALife::eHitTypeStrike)','GetHitImmunity(type)==g_act
 armor=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
 ordered(armor,'strike=type==ALife::eHitTypeStrike&&bone==static_cast<s16>(BI_NONE)','zone=!strike&&managed_zone_damage::worn_condition_type(type)','(strike?(bone!=static_cast<s16>(BI_NONE)||ap!=0.f)', '(zone&&(bone!=0||ap!=0.f))','prepare_stock_armor_wear(owner,exact,owned,power,bone,ap,!strike&&!zone,type)')
 assert 'type==ALife::eHitTypeStrike&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r))' in provider
-assert '(type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common)' in provider
+assert '(type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common&&*family!=managed_zone_stock::Family::gravity)' in provider
 assert 'const bool strike=hit.type==managed_zone_damage::Kind::strike' in provider
 # The stock living actor physics hit STOPS grounded/wall motion for strike,
 # burn and shock. It never uses the nominal zone impulse in those domains.
@@ -224,6 +224,49 @@ ordered(stop,'step<=hit.step','zd::stops_ground_motion','actor_->g_Alive()','act
 assert 'ApplyImpulse(' not in stop and 'SetPosition(' not in stop and 'CActor::Hit(' not in stop
 ordered(provider,'p.apply_zone_damage(hit)','p.actor_->g_Alive()&&!p.apply_zone_motion(hit,step)','last=hit.order')
 print('PINNED_MANAGED_GRAVITY_STRIKE_SOURCE_OK exact CoP weak native gravity source, actual no-wound health/power/armor effect and stock living ground/wall movement stop; no synthetic impulse')
+
+# Exact original strong/average CMincer living-only branch, unlike weak
+# mosquito-bald. The original source itself computes the fifth-power pull;
+# only actual BlowoutState/AffectObjects can witness a managed force or hit.
+stock_gravi=(stock/'GraviZone.cpp').read_text(encoding='utf-8-sig')
+stock_mincer=(stock/'Mincer.cpp').read_text(encoding='utf-8-sig')
+stock_whirl=(stock/'TeleWhirlwind.cpp').read_text(encoding='utf-8-sig')
+gravi=generated[stock/'GraviZone.cpp'].decode('utf-8-sig')
+mincer=generated[stock/'Mincer.cpp'].decode('utf-8-sig')
+ordered(stock_gravi,'bool CBaseGraviZone::BlowoutState()', 'UpdateBlowout();','AffectObjects();')
+ordered(stock_gravi,'ThrowInCenter(zone_center)','GO->Center(go_center)','CheckAffectField(GO, dist_to_radius) && CanApplyPhisImpulse','AffectPull(GO, throw_in_dir, dist)','m_dwBlowoutExplosionTime < (u32)m_iPreviousStateTime','AffectPull(GO, throw_in_dir, BlowoutRadiusPercent(GO) * Radius())','AffectThrow(O, GO, throw_in_dir, dist)')
+assert 'if (!smart_cast<CActor*>(EA))' in stock_mincer and 'inherited::AffectPullAlife(EA, throw_in_dir, dist)' in stock_mincer
+assert 'm_fActorBlowoutRadiusPercent' in stock_mincer and 'm_telekinetics.Center()' in stock_mincer
+for seam in ('void CTeleWhirlwindObject::raise(float step)','void CTeleWhirlwindObject::keep()','void CTeleWhirlwindObject::release()'):
+    body=stock_whirl.split(seam,1)[1].split('\n}',1)[0]
+    assert 'PPhysicsShell()' in body or 'm_pPhysicsShell' in body
+    assert 'isActive()' in body
+assert gravi.count('m_fThrowInImpulseAlive * rel_power * rel_power * rel_power * rel_power * rel_power')==1
+assert 'AddControlVel(OXRMP_LivingPull(throw_in_dir,dist))' in gravi
+plan=gravi.split('bool CBaseGraviZone::OXRMP_ManagedGravityPlan',1)[1].split('void CBaseGraviZone::AffectPullDead',1)[0]
+ordered(plan,'actor.PPhysicsShell()','actor.Local()','BlowoutRadiusPercent(&actor)','ThrowInCenter(center);actor.Center(body)','CheckAffectField(&actor,dist/Radius())','const bool explosion=','pull=outer||!explosion','OXRMP_LivingPull(value,outer?dist:fraction*Radius())','power=Power(dist,Radius())')
+assert 'CreateHit(' not in plan and 'Telekinesis().activate' not in plan and 'SetPosition(' not in plan
+assert 'm_dwAffectFrameNum!=frame' in mincer and 'm_eZoneState!=eZoneStateBlowout' in mincer
+assert 'm_fThrowInImpulseAlive,m_fActorBlowoutRadiusPercent' in mincer
+for seam in ('typeid(zone)==typeid(CMincer)','ZS_MINCE','ZS_GALAN','zone_mine_gravitational_big','zone_gravi_zone','OXRMP_ManagedGravityPulse','OXRMP_ManagedGravityPlan'):
+    assert seam in closed
+lane=bridge.split('if(family&&*family==managed_zone_stock::Family::gravity)',1)[1].split('Fvector direction{};',1)[0]
+ordered(lane,'gravity_plan(', 'proof(*zone,false)','same_frame(p)','if(pull)','record_managed_zone_pull','else if(raw>.01f','record_managed_zone(')
+ordered(provider,'managed_zone_stock::geometry(*zone,*cse)','*family==managed_zone_stock::Family::gravity','OXRMP_ManagedTouch(actor)','gravity_plan(*zone,actor','pull!=gravity_pull','power!=raw','stock_revision_current(expected.revision)','controller.queue_zone_pull')
+controller=(root/'adapters/openxray16/native_guest_motion_actor.inc').read_text()
+stock_calculate=move.split('void CPHMovementControl::Calculate(',1)[1].split('UpdateCollisionDamage()',1)[0]
+ordered(stock_calculate,'if (bExernalImpulse)','vAccel.add(vExternalImpulse)','m_character->ApplyForce(vExternalImpulse)','vExternalImpulse.set(0.f, 0.f, 0.f)','bExernalImpulse = false','SetMaximumVelocity(mAccel / 10.f)','SetAcceleration(vAccel)')
+queue_force=controller.split('bool HostController::queue_zone_pull(',1)[1].split('bool HostController::drive(',1)[0]
+ordered(queue_force,'serial<=state_->zone_force_serial','exact_actor(state_->scope,true)!=&a','recheck(r,true)','bound(this,r)','r.step!=step','movement->bExernalImpulse!=bool(state_->zone_force_queued)','next.add(prior,incoming)','movement->AddControlVel(incoming)','state_->zone_force_queued=step')
+force_drive=controller.split('if(state_->zone_force_queued){',1)[1].split('bool jumped=false',1)[0]
+ordered(force_drive,'!force_authorized','force.x!=state_->zone_force.x','accel.add(force)','body->ApplyForce(force)','m->vExternalImpulse.set','m->bExernalImpulse=false','state_->zone_force_queued=0','state_->zone_force_applied=r->step','SetMaximumVelocity(accel.magnitude()/10.f)','SetAcceleration(accel)')
+assert 'SetPosition(' not in force_drive and 'SetVelocity(' not in force_drive
+assert 'facts.body_step>state_->zone_force_applied' in controller
+assert 'const Fvector saved_input=accel;' in controller and 'a.NET_SavedAccel.set(saved_input)' in controller
+assert 'controller.zone_pull_pending()' in registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(bool boundary)')]
+assert 'm.controller.zone_pull_pending()' in frame[frame.index('bool close_managed_participant('):]
+assert '!m.controller.zone_pull_pending()' in (root/'adapters/openxray16/managed_sleep_registry.inc').read_text()
+print('PINNED_MANAGED_MINCER_LIVING_PULL_SOURCE_OK (exact stock outer/inner force or explosion, per-owner native physical accumulator and genuine solve fence)')
 
 # Optional original user-provided config oracle. Inspect in-place only,
 # never extract or include any retail asset in the repository or package.
@@ -244,4 +287,11 @@ if len(sys.argv)>2:
     weak=parsed['zone_mine_gravitational_weak']
     assert weak['class']=='ZS_MBALD' and weak['hit_type']=='strike' and float(weak['hit_impulse_scale'])>0
     assert parsed['zone_mine_gravitational_strong']['class']=='ZS_MINCE' and parsed['zone_mine_gravitational_average']['class']=='ZS_GALAN'
+    for name in ('zone_mine_gravitational_strong','zone_mine_gravitational_average'):
+        row=parsed[name]
+        assert row['hit_type']=='strike' and 0<float(row['throw_in_impulse_alive'])<=1000
+        assert 0<float(row['actor_blowout_radius_percent'])<=1 and int(row['blowout_explosion_time'])<int(row['blowout_time'])
+    assert 'zone_mine_gravitational_big]:zone_mine_gravitational_strong' in raw.decode('cp1251')
+    assert 'zone_gravi_zone]:zone_mine_gravitational_average' in raw.decode('cp1251')
+    print('PRIVATE_COP_GRAVITY_ORACLE_OK exact original strong/average/weak class recipes and inheritance, no raw game data distributed')
     print('PRIVATE_COP_WEAK_GRAVITY_ORACLE_OK exact original config identity, common native strike rather than Mincer, nonzero nominal stock impulse')

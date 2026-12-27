@@ -44,5 +44,20 @@ int main(){
         CHECK(decoded&&decoded->op==op&&decoded->serial==7&&decoded->offset==offer.base.byte_count&&decoded->bytes.empty());
         native.bytes.push_back(1);CHECK(ct::wire::encode(native).empty());
     }
+    for(auto op:{ct::Op::load_reserve,ct::Op::load_granted,ct::Op::load_started}){
+        ct::Data load{op,offer.token,7,offer.base.byte_count};load.tag.fill(0x54);
+        const auto bytes=ct::wire::encode(load);CHECK(ct::wire::decode(bytes.data(),bytes.size()));
+        load.bytes.push_back(1);CHECK(ct::wire::encode(load).empty());
+    }
+    const ct::LoadChallenge load{17,abc};const auto challenge=ct::challenge_bytes(load);
+    CHECK(challenge.size()==40&&ct::load_challenge(challenge)&&ct::load_challenge(challenge)->reservation==17&&
+          ct::load_challenge(challenge)->nonce==abc&&ct::challenge_bytes({0,abc}).empty()&&ct::challenge_bytes({17,{}}).empty());
+    for(auto op:{ct::Op::load_resume,ct::Op::load_rechecked,ct::Op::load_recheck_ack}){
+        ct::Data packet{op,offer.token,9,offer.base.byte_count,challenge};packet.tag.fill(0x54);
+        const auto bytes=ct::wire::encode(packet);const auto decoded=ct::wire::decode(bytes.data(),bytes.size());
+        CHECK(decoded&&decoded->bytes==challenge);
+        packet.bytes.pop_back();CHECK(ct::wire::encode(packet).empty());
+        packet.bytes=Bytes(40,0);CHECK(ct::wire::encode(packet).empty());
+    }
     std::cout<<"CHECKPOINT_TRANSFER_CODEC_OK exact typed bounded image integrity, no path or native action\n";
 }

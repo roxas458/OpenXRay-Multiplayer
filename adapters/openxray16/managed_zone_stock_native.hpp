@@ -5,6 +5,7 @@
 #include "xrEngine/xr_collide_form.h"
 #include "Actor.h"
 #include "MosquitoBald.h"
+#include "Mincer.h"
 #include "HairsZone.h"
 #include "RadioactiveZone.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
@@ -16,7 +17,7 @@
 namespace oxrmp::managed_zone_stock {
 // Closed original stock class pairs. A visual hairs anomaly is not a
 // CMosquitoBald, a generic visual/restrictor, a campfire or a moving zone.
-enum class Family {common,hairs,radiation};
+enum class Family {common,hairs,radiation,gravity};
 inline bool common_factory(CLASS_ID cls)noexcept{
     // Exact pinned native factories. In particular ZS_MBALD and ZS_BFUZZ
     // are registered real native client/server pairs, not guessed LTX names.
@@ -26,14 +27,15 @@ inline bool hairs_factory(CLASS_ID cls)noexcept{
     return cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ");
 }
 inline std::optional<Family> family(CCustomZone& zone){
-    // The supplied original CoP gravity mine has three distinct recipes.
-    // Only the weak one is the common native CMosquitoBald (ZS_MBALD);
-    // strong/average CMincer need their actual pull/throw/telekinesis and
-    // cannot inherit this single stock strike pulse.
+    // Exact supplied original recipes, including their two inherited CoP
+    // sections. No unrelated CMincer/GraviZone script alias is admitted.
     if(zone.GetHitType()==ALife::eHitTypeStrike){
-        const auto section=zone.cNameSect();
+        const auto section=zone.cNameSect();const auto* name=section.c_str();if(!name)return {};
+        if(typeid(zone)==typeid(CMincer)&&
+           ((zone.GetClassId()==xray::make_clsid("ZS_MINCE")&&(!std::strcmp(name,"zone_mine_gravitational_strong")||!std::strcmp(name,"zone_mine_gravitational_big")))||
+            (zone.GetClassId()==xray::make_clsid("ZS_GALAN")&&(!std::strcmp(name,"zone_mine_gravitational_average")||!std::strcmp(name,"zone_gravi_zone")))))return Family::gravity;
         return typeid(zone)==typeid(CMosquitoBald)&&zone.GetClassId()==xray::make_clsid("ZS_MBALD")&&
-            section.c_str()&&!std::strcmp(section.c_str(),"zone_mine_gravitational_weak")?std::optional<Family>(Family::common):std::nullopt;
+            !std::strcmp(name,"zone_mine_gravitational_weak")?std::optional<Family>(Family::common):std::nullopt;
     }
     if(typeid(zone)==typeid(CMosquitoBald)&&common_factory(zone.GetClassId()))return Family::common;
     if(typeid(zone)==typeid(CHairsZone)&&hairs_factory(zone.GetClassId())&&
@@ -49,6 +51,7 @@ inline bool entity_matches(CCustomZone& zone,const CSE_ALifeAnomalousZone& entit
 }
 inline bool pulse(CCustomZone& zone,u32 frame,bool secondary,managed_zone_native::StockPulse& out){
     const auto kind=family(zone);if(!kind)return false;
+    if(*kind==Family::gravity)return !secondary&&static_cast<CMincer&>(zone).OXRMP_ManagedGravityPulse(frame,out);
     if(*kind==Family::hairs)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out);
     if(*kind==Family::radiation)return !secondary&&zone.OXRMP_ManagedPrimaryPulse(frame,out);
     auto& common=static_cast<CMosquitoBald&>(zone);
@@ -57,15 +60,20 @@ inline bool pulse(CCustomZone& zone,u32 frame,bool secondary,managed_zone_native
 inline bool contact(CCustomZone& zone,CActor& actor,bool awaken_hairs,float actual_speed){
     const auto kind=family(zone);if(!kind)return false;
     if(*kind==Family::hairs)return static_cast<CHairsZone&>(zone).OXRMP_ManagedHairsContact(actor,awaken_hairs,actual_speed);
-    if(*kind==Family::radiation)return !awaken_hairs&&zone.OXRMP_ManagedActivationReady(false)&&zone.OXRMP_ManagedTouch(actor);
+    if(*kind==Family::radiation||*kind==Family::gravity)return !awaken_hairs&&zone.OXRMP_ManagedActivationReady(false)&&zone.OXRMP_ManagedTouch(actor);
     return !awaken_hairs&&static_cast<CMosquitoBald&>(zone).OXRMP_ManagedActiveContact(actor);
 }
 inline bool power(CCustomZone& zone,CActor& actor,bool secondary,Fvector& dir,float& value,float& impulse){
     const auto kind=family(zone);if(!kind)return false;
     if(*kind==Family::hairs)return !secondary&&static_cast<CHairsZone&>(zone).OXRMP_HairsHit(actor,dir,value,impulse);
+    if(*kind==Family::gravity)return false; // distinct living pull or actual terminal explosion
     if(*kind==Family::radiation)return false; // distinct per-contact stock field recipe below
     auto& common=static_cast<CMosquitoBald&>(zone);
     return secondary?common.OXRMP_SecondaryHit(actor,dir,value,impulse):common.OXRMP_PrimaryHit(actor,dir,value,impulse);
+}
+inline bool gravity_plan(CCustomZone& zone,CActor& actor,Fvector& value,float& power,float& impulse,bool& pull){
+    const auto kind=family(zone);
+    return kind&&*kind==Family::gravity&&static_cast<CMincer&>(zone).OXRMP_ManagedGravityPlan(actor,value,power,impulse,pull);
 }
 inline managed_zone_geometry::Matrix matrix_value(const Fmatrix& m)noexcept{
     return {m._11,m._12,m._13,m._14,m._21,m._22,m._23,m._24,m._31,m._32,m._33,m._34,m._41,m._42,m._43,m._44};
