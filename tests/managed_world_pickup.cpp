@@ -171,6 +171,12 @@ int main(){
     CHECK(j.host_detach(*echo_corpse_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*echo_corpse_key,true,now)&&j.claim(*echo_corpse_key,bag.mark(),now)&&j.credited(*echo_corpse_key,now));
 
+    auto sunrise_corpse=echo_corpse;sunrise_corpse.kind=personal::Kind::jacket;sunrise_corpse.outfit=personal::OutfitSection::sunrise;
+    CHECK(!j.begin_host_ruck(sunrise_corpse,now)&&!j.begin_box(sunrise_corpse,now));
+    const auto sunrise_corpse_key=j.begin_corpse_ruck(sunrise_corpse,now);CHECK(sunrise_corpse_key);
+    j.removing(&registry,73);CHECK(j.server_returned(*sunrise_corpse_key,true,now));
+    CHECK(j.host_detach(*sunrise_corpse_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*sunrise_corpse_key,true,now)&&j.claim(*sunrise_corpse_key,bag.mark(),now)&&j.credited(*sunrise_corpse_key,now));
     auto host_with_selected=host;host_with_selected.remaining[0].id=73;
     fake_host=host_source;fake_host.host_ruck=std::make_shared<const p::HostRuck>(host_with_selected);CHECK(!j.begin_host_ruck(fake_host,now));
     auto host_key=j.begin_host_ruck(host_source,now);CHECK(host_key&&j.blocked()&&j.pending_host_ruck(&scene,73));

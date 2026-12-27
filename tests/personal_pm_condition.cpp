@@ -154,6 +154,15 @@ int main(){
     const auto ak_bytes=p::encode(*fox,{2,stock_primary});CHECK(ak_bytes[4]==12&&p::decode(*fox,ak_bytes)->state==stock_primary);
     auto counterfeit_primary=stock_primary;counterfeit_primary.items.front().native_weapon->addons=4;CHECK(!pending_inventory::managed_state(counterfeit_primary));
     counterfeit_primary=stock_primary;counterfeit_primary.items.front().native_weapon->fire_mode=2;CHECK(!pending_inventory::managed_state(counterfeit_primary));
+    // The full-size stock variant has the same private primary lane but
+    // retains its own stable native section. No addon or second carrier is
+    // introduced by an ordinary unloaded addon slot in its installed config.
+    auto ak_original=stock_primary;ak_original.items.front().native_weapon->section=nw::Section::ak74;
+    CHECK(pending_inventory::managed_state(ak_original));
+    const auto ak_original_refill=rl::project(ak_original);CHECK(ak_original_refill&&ak_original_refill->pm_after.native_weapon->section==nw::Section::ak74);
+    CHECK(ak_original_refill->pm_after.rounds==30&&managed_supply::closed_pm_continuity(ak_original,ak_original_refill->after));
+    CHECK(!managed_supply::closed_pm_continuity(stock_primary,ak_original));
+    ak_original.items.front().native_weapon->addons=2;CHECK(!pending_inventory::managed_state(ak_original));
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

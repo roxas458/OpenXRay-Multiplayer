@@ -149,7 +149,7 @@ using world_drop::Clock;using world_drop::Status;
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 // A distinct real dead-inventory source may yield a proved passive Echo.
-inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo;}
+inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket;}
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
 // The non-target children are part of the proof, not another bag. Their
@@ -285,7 +285,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||k.host_ruck||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
            (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
@@ -313,7 +313,8 @@ public:
     }
     std::optional<Key> begin_corpse_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!corpse_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo)||k.box||!k.host_ruck||!k.host_ruck->parent||
+            if(!corpse_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::jacket)||
+               (k.kind==personal::Kind::jacket&&k.outfit!=personal::OutfitSection::sunrise)||k.box||!k.host_ruck||!k.host_ruck->parent||
                !valid_host_ruck(*k.host_ruck)||k.id==k.host_ruck->parent||retained(*k.host_ruck,k.id)||
                k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);

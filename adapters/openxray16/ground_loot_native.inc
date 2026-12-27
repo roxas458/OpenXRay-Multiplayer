@@ -968,7 +968,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
     try{
-        if((!managed_supply::world_drop::box_supported(kind)&&!(kind==personal::Kind::echo&&prior&&prior->corpse))||!bag.alive())return {};
+        if((!managed_supply::world_drop::box_supported(kind)&&!((kind==personal::Kind::echo||kind==personal::Kind::jacket)&&prior&&prior->corpse))||!bag.alive())return {};
         const auto offer=box_offer(actor,prior!=nullptr);if(!offer||(prior&&!offer->same(*prior)))return {};
         const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind](const auto& row){return row.kind==kind;});
         if(selected==offer->children.end())return {};

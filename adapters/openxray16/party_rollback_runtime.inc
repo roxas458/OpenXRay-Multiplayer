@@ -2163,9 +2163,14 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
         if(bytes||!actual||!cross_load->loaded({actual->world,actual->campaign,actual->key,actual->actor},birth))cross_load.reset();
     }
     if(remote_manual&&remote_manual->pinned()){
-        if(actual&&remote_manual->read_complete(slot,bytes,*actual,now())){
+        if(actual&&remote_manual->read_complete(slot,bytes,*actual,now())&&
+           remote_live_group_save::Capture::carry_rollback_first(remote_manual->source(),remote_manual->target().package(),
+               remote_manual->target().transfer(),remote_manual->prior_reader(),*actual)){
             r.managed_frozen=false;native::ordinary_load_verified();
-        }else{remote_manual->fail();private_loaded.clear();r.managed_frozen=true;}
+        }else{
+            remote_manual->fail();private_loaded.clear();r.managed_frozen=true;
+            try{notify("Common-load custody could not be fully verified. Shared rejoin withheld.",u8"Личная группа при общей загрузке не подтверждена. Переподключение отложено.");}catch(...){}
+        }
         return;
     }
     if(observer_recovery.requires_pinned()){
@@ -2271,6 +2276,20 @@ void tick(){
             else if(const auto ctx=recovery_context(true)){
                 if(private_owner_retired()&&observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
                     r.rejoin=observer_recovery.take_resume();
+                    if(r.rejoin&&r.rejoin->authenticated_remote()&&remote_live_group_save::first_bank().receipt){
+                        const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id,native_reader_world());
+                        // A real automatic rollback already verified exact
+                        // pinned native bytes and all enrolled profiles. An
+                        // unchanged unused first receipt is narrower still:
+                        // it must span only the actual single stock load.
+                        const auto& exact=r.rejoin->restored_package();
+                        if(!loaded||!loaded->reader.load||!remote_live_group_save::Capture::carry_rollback_first(exact,exact,
+                               r.rejoin->restored_transfer(),{loaded->reader.scene,loaded->reader.load-1},*loaded)){
+                            r.rejoin.reset();private_loaded.clear();observer_actor_until=0;r.managed_frozen=true;
+                            notify("Rollback custody could not be fully verified. Load a verified common save.",
+                                u8"Личная группа при откате не подтверждена. Загрузите проверенное общее сохранение.");return;
+                        }
+                    }
                     if(r.rejoin)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
                     native::ordinary_load_actor(true);observer_actor_until=0;r.managed_frozen=false;
                     if(!r.rejoin)notify("Host checkpoint restored. Save again to verify a new shared snapshot before reconnecting observers.",

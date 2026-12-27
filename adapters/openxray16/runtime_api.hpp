@@ -38,6 +38,7 @@ void shared_host_menu_end() noexcept;
 int party_restrictor_status(double id) noexcept;
 // Exact original dynamic CoP task root, its actual Lua zone and current owner frame.
 bool stock_task_party_zone(CGameTask*,const char*,const CScriptGameObject*) noexcept;
+bool stock_story_party_inside(const CScriptGameObject*,const CScriptGameObject*) noexcept;
 int stock_task_money_due(CGameTask*,const char*,double,bool) noexcept;
 // Exact original AtmosFear task-roster compatibility; read-only.
 int original_surge_party_active() noexcept;

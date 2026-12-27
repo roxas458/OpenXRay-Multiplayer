@@ -48,6 +48,7 @@
 #endif
 #include "managed_shelter_native.hpp"
 #include "stock_task_party_native.hpp"
+#include "stock_story_zone_native.hpp"
 #include "native_combat_capture.hpp"
 #include "peer_identity_native.hpp"
 #include "native_npc_perception_capture.hpp"
@@ -174,6 +175,7 @@ bool campaign_actions_blocked() noexcept {
 }
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 bool stock_task_party_zone(CGameTask* root,const char* id,const CScriptGameObject* zone) noexcept {return stock_task_party::party_zone(root,id,zone);}
+bool stock_story_party_inside(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_story_zone::party_inside(zone,actor);}
 int stock_task_money_due(CGameTask* root,const char* id,double amount,bool no_items) noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     return typed_stock_quest::native::dynamic_reward_due(root,id,amount,no_items);

@@ -98,7 +98,8 @@ inline constexpr PrivateSpec private_specs[]{
     {Section::beretta,Family::magazined,Ammo::fmj9x19,15},{Section::walther,Family::magazined,Ammo::fmj9x19,16},
     {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12},
     {Section::mp5,Family::magazined,Ammo::fmj9x19,30,Slot::primary,{{1,3,-1}},3},
-    {Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2}
+    {Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2},
+    {Section::ak74,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2}
 };
 inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
 inline constexpr unsigned max_private_sidearms=4,max_private_magazine=30;

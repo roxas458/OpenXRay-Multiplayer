@@ -80,9 +80,24 @@ inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family fam
     case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);
     case native_weapon::Family::ak74:return typeid(weapon)==typeid(CWeaponAK74);default:return false;}
 }
-// The AK74U has a stock WGL CSE subclass even though its actual original
-// config disables the launcher. Keep the corresponding native CSE shape;
-// do not substitute a base magazine CSE or admit a live second weapon.
+// Both original AK74-family rows retain the stock WGL CSE subclass. Its
+// installed config may provide an attachable addon slot, but no actual
+// extra item, secondary magazine or attached visual is admitted. Distinguish
+// the genuine unmodified original game configs instead of treating an
+// attachable slot as an attached object or rewriting its status to disabled.
+inline bool empty_wgl_statuses(native_weapon::Section section,const std::array<u32,3>& actual)noexcept{
+    const auto disabled=u32(ALife::eAddonDisabled),attachable=u32(ALife::eAddonAttachable);
+    switch(section){
+    case native_weapon::Section::ak74u:return actual==std::array<u32,3>{{disabled,disabled,disabled}};
+    case native_weapon::Section::ak74:return actual==std::array<u32,3>{{disabled,disabled,attachable}};
+    default:return false;}
+}
+inline bool exact_unattached(const CWeaponMagazined& weapon,const Config& expected)noexcept{
+    return !weapon.GetAddonsState()&&!weapon.IsScopeAttached()&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()&&
+        u32(weapon.get_ScopeStatus())==expected.statuses[0]&&u32(weapon.get_SilencerStatus())==expected.statuses[1]&&
+        u32(weapon.get_GrenadeLauncherStatus())==expected.statuses[2];
+}
+// Do not substitute a base magazine CSE or admit a live second weapon.
 inline bool entity_family(const CSE_ALifeItemWeaponMagazined& e,native_weapon::Family family,bool native_exact)noexcept{
     const auto* wgl=dynamic_cast<const CSE_ALifeItemWeaponMagazinedWGL*>(&e);
     if(family==native_weapon::Family::ak74)return wgl&&!wgl->m_bGrenadeMode&&(!native_exact||typeid(e)==typeid(CSE_ALifeItemWeaponMagazinedWGL));
@@ -118,7 +133,7 @@ inline std::optional<Config> config(const personal::Item& row){
     c.weight=*weight;c.cost=*cost;c.native_slot=expected_slot;c.animation_slot=*anim;c.sprint_allowed=*sprint;c.default_to_ruck=*ruck;c.control_inertion=*control;
     constexpr const char* status_keys[]{"scope_status","silencer_status","grenade_launcher_status"};
     for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||*v==ALife::eAddonPermanent)return {};c.statuses[i]=*v;}
-    if(family==native_weapon::Family::ak74&&std::any_of(c.statuses.begin(),c.statuses.end(),[](auto n){return n!=ALife::eAddonDisabled;}))return {};
+    if(family==native_weapon::Family::ak74&&(!row.native_weapon||!empty_wgl_statuses(row.native_weapon->section,c.statuses)))return {};
     auto vector=[&](const char* key)->std::optional<guest_actor::body_config::Vec3>{
         const auto* raw=r.text(s,key);if(!raw)return {};
         const auto v=guest_actor::body_config::detail::vector(raw);if(!v)return {};
@@ -332,7 +347,8 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         if constexpr(std::is_same_v<Native,CWeaponAK74>){
             return config_.family==native_weapon::Family::ak74&&!this->m_bGrenadeMode&&!this->iAmmoElapsed2&&!this->m_ammoType2&&
                 this->iMagazineSize2==int(config_.capacity)&&this->m_magazine2.empty()&&this->m_ammoTypes2.empty()&&
-                this->m_rockets.empty()&&this->m_launched_rockets.empty()&&this->m_eGrenadeLauncherStatus==ALife::eAddonDisabled;
+                this->m_rockets.empty()&&this->m_launched_rockets.empty()&&row_.native_weapon&&
+                pm_native::empty_wgl_statuses(row_.native_weapon->section,config_.statuses)&&pm_native::exact_unattached(*this,config_);
         }
         return config_.family!=native_weapon::Family::ak74;
     }
@@ -400,7 +416,8 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         if constexpr(std::is_same_v<Native,CWeaponAK74>){
             // Actual native WGL subclass remains in its ordinary primary
             // magazine mode. No secondary inventory, projectile or resource
-            // provider is created; the original stock launcher is disabled.
+            // provider is created: the actual stock launcher slot is either
+            // disabled or attachable with no addon attached.
             this->m_bGrenadeMode=false;this->m_ammoType2=0;this->iAmmoElapsed2=0;
             this->iMagazineSize2=int(config_.capacity);this->m_magazine2.clear();this->m_ammoTypes2.clear();
             if(!this->m_rockets.empty()||!this->m_launched_rockets.empty())return false;
@@ -709,7 +726,7 @@ public:
         const auto display=personal::condition_permille(*actual_wear);if(!display||*display!=row_.condition)return {};
         if(!slot_exact()||!stock_mode_exact()||!secondary_empty()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
            logical!=row_.id||this->ID()!=base.ID||this->cNameSect()!=config_.section.c_str()||this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||
-           this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
+           this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||!pm_native::exact_unattached(*this,config_)||
            !ordinary_flags()||this->BaseSlot()!=config_.native_slot||this->m_animation_slot!=config_.animation_slot||this->hud_sect!=config_.hud.c_str()||
            this->eHandDependence!=hd1Hand||this->GetAmmoElapsed()!=row_.rounds||this->GetAmmoMagSize()!=int(config_.capacity)||
            this->m_magazine.size()!=row_.rounds||this->m_ammoType!=config_.ammo.fmj_index||this->m_ammoTypes.size()!=config_.ammo.size)return {};
@@ -879,7 +896,7 @@ inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
         if(stock->family==native_weapon::Family::ak74){
             const auto* wgl=dynamic_cast<const CWeaponAK74*>(&weapon);
             if(!wgl||wgl->m_bGrenadeMode||wgl->iAmmoElapsed2||wgl->m_ammoType2||!wgl->m_magazine2.empty()||
-               !wgl->m_rockets.empty()||!wgl->m_launched_rockets.empty()||wgl->get_GrenadeLauncherStatus()!=ALife::eAddonDisabled)return {};
+               !wgl->m_rockets.empty()||!wgl->m_launched_rockets.empty()||wgl->IsGrenadeLauncherAttached())return {};
         }
         const auto elapsed=weapon.GetAmmoElapsed(),capacity=weapon.GetAmmoMagSize();
         if(capacity<=0||capacity>UINT8_MAX||elapsed<0||elapsed>capacity)return {};
@@ -889,7 +906,7 @@ inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
         row.native_weapon=native_weapon::Record{stock->section,stock->family,stock->slot,
             stock->ammo,u8(capacity),weapon.GetAddonsState(),u8(selected),bool(weapon.IsMisfire())};
         if(!personal::exact_pm_condition(row,weapon.GetCondition())||!pm_recipe::item(row))return {};
-        const auto cfg=pm_native::config(row);if(!cfg||weapon.GetClassId()!=cfg->class_id||e.m_tClassID!=cfg->class_id||
+        const auto cfg=pm_native::config(row);if(!cfg||!pm_native::exact_unattached(weapon,*cfg)||weapon.GetClassId()!=cfg->class_id||e.m_tClassID!=cfg->class_id||
            !e.s_name.c_str()||std::strcmp(e.s_name.c_str(),cfg->section.c_str())||!weapon.cNameVisual().c_str()||
            normalize_model(weapon.cNameVisual().c_str())!=cfg->model||!e.get_visual()||normalize_model(e.get_visual())!=cfg->model||
            weapon.BaseSlot()!=cfg->native_slot||weapon.IsPending()||weapon.IsWorking()||weapon.IsZoomed()||weapon.HasFireModes()!=cfg->explicit_mode||

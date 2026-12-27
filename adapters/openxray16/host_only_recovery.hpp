@@ -33,6 +33,10 @@ public:
     Resume(Resume&&)=default;Resume& operator=(Resume&&)=default;
     Resume(const Resume&)=delete;Resume& operator=(const Resume&)=delete;
     bool authenticated_remote()const noexcept{return source_.authenticated_remote;}
+    // Actual Recovery::finish alone creates Resume, after the exact pinned
+    // bytes, complete durable group and replacement living actor agree.
+    const dropin_local::Manifest& restored_package()const noexcept{return source_.package;}
+    const std::filesystem::path& restored_transfer()const noexcept{return source_.transfer;}
     bool current(const Context& live,const StockFacts& actual)const noexcept{
         try{
             auto expected=restored_;expected.world_epoch=live.owner.world_epoch;

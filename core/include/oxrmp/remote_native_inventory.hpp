@@ -9,9 +9,9 @@ using Clock=std::chrono::steady_clock;
 constexpr auto provider_ttl=std::chrono::milliseconds(250);
 constexpr auto subscription_period=std::chrono::milliseconds(750);
 constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::use_medkit_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
-constexpr bool box_action(na::Verb op)noexcept{return op==na::Verb::take_box_medkit||op==na::Verb::take_box_bandage||na::expanded_box_verb(op)||na::corpse_echo_verb(op);}
+constexpr bool box_action(na::Verb op)noexcept{return op==na::Verb::take_box_medkit||op==na::Verb::take_box_bandage||na::expanded_box_verb(op)||na::corpse_echo_verb(op)||na::corpse_sunrise_verb(op);}
 constexpr personal::Kind box_kind(na::Verb op)noexcept{
-    return na::corpse_echo_verb(op)?personal::Kind::echo:op==na::Verb::take_box_medkit?personal::Kind::medkit:op==na::Verb::take_box_bandage?personal::Kind::bandage:
+    return na::corpse_sunrise_verb(op)?personal::Kind::jacket:na::corpse_echo_verb(op)?personal::Kind::echo:op==na::Verb::take_box_medkit?personal::Kind::medkit:op==na::Verb::take_box_bandage?personal::Kind::bandage:
         na::expanded_box_verb(op)?na::extended_kinds[na::expanded_box_index(op)]:personal::Kind{};
 }
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
@@ -97,6 +97,9 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         // actual settled stock source is the only evidence for one spend.
         if(!na::weapon_follows(req.verb,before,reply.value))return false;
         projected.weapon=reply.value.weapon;
+    }else if(na::corpse_sunrise_verb(req.verb)){
+        if(reply.value.native_box_code!=na::corpse_sunrise_code||!reply.value.native_jacket_pickup||before.jacket_carried||!reply.value.jacket_carried)return false;
+        projected.jacket_carried=reply.value.jacket_carried;
     }else if(na::jacket_verb(req.verb)){
         if(!na::jacket_receipt_follows(req,reply,before))return false;projected.jacket_carried=reply.value.jacket_carried;
     }else if(na::jacket_active_verb(req.verb)){

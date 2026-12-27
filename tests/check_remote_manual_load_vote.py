@@ -37,3 +37,12 @@ order(patch,'P->r_stringZ_s(saved_name)','manual_remote_load_client_expected(sav
 assert 'OXRMP common checkpoint load not verified; no new-game fallback' in patch
 order(rollback,'struct CancelledCrossReply','restore_remote_cross_options()noexcept','pending_reply(history)','cancelled_cross_reply=CancelledCrossReply','void manual_cross_load_accepted')
 order(patch,'manual_remote_load_ignore_cancelled_reply(saved_name)','manual_remote_load_client_expected(saved_name)')
+
+# A genuine unspent supplemental first trial is preserved only through
+# an actual verified voted native reader and the exact previous/selected
+# immutable closed groups. A restored imitation cannot mint another trial.
+first=(a/'remote_live_group_save.hpp').read_text()
+carry=first[first.index('static bool carry_rollback_first('):first.index('std::optional<pending_inventory::FirstEnrollment> take_first_receipt')]
+order(carry,'bank.discard_older(before.load)','if(!bank.receipt)return true','actual.reader.load!=before.load+1','bank.load!=before.load','same_checkpoint(bank.key,old)','dropin_local::valid(source)','dropin_local::valid(target)','source.campaign!=target.campaign','compatible_world(source.target,target.target)','actual.campaign!=target.campaign','same_checkpoint(actual.key,next)','dropin_local::marker(transfer)!=target.campaign','prior_approved=remote_member_auth::members','approved=remote_member_auth::members','*prior_approved!=*approved','load_closed_checkpoint(source.target','load_closed_checkpoint(target.target','prior.status!=personal::Status::restored','restored.status!=personal::Status::restored','select_member(prior.members,bank.receipt->binding())','select_member(restored.members,bank.receipt->binding())','first_row(original)','first_row(chosen)','original->expected_revision!=chosen->expected_revision','original->state==chosen->state','matches_unspent(old,*original)','forward_first(old,before.load,next,actual.reader.load,chosen)')
+assert 'FirstEnrollment(' not in carry
+order(rollback,'void loaded(', 'remote_manual&&remote_manual->pinned()', 'remote_manual->read_complete(slot,bytes,*actual,now())','Capture::carry_rollback_first(remote_manual->source(),remote_manual->target().package()', 'remote_manual->target().transfer(),remote_manual->prior_reader(),*actual','native::ordinary_load_verified()', 'remote_manual->fail();private_loaded.clear();r.managed_frozen=true')

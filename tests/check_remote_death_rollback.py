@@ -25,3 +25,10 @@ order(rb,'void rejoin_export(', 'r.rejoin&&r.rejoin->authenticated_remote()', 'h
 native=(a/'native_guest_managed_frame.inc').read_text()
 order(native,'bool sample_managed_life(', 'endpoint_.native_guest_role_current(lease)', 'auto confirmed=', 'r->actor->set_health(0.f)', 'party_rollback::managed_death(edge)', 'm.native_life.observe(', 'terminal_ack(before)')
 print('REMOTE_DEATH_ROLLBACK_SOURCE_OK verified native positive/terminal edge, complete independent group, one pinned stock load and fresh common writer; no manual vote')
+
+# No new trial or synthetic role after automatic death. The finished
+# exact recovery provides the real same-key group; the existing once-issued
+# proof can advance across only one actual load and must survive the full
+# roster/readback check before the replacement owner is reopened.
+order(recovery,'class Resume','friend class Recovery','Candidate source_', 'restored_package()const noexcept{return source_.package;}','restored_transfer()const noexcept{return source_.transfer;}','class Recovery','bool finish(', 'after_scope(live,life)','group_exact()', 'disk_exact()', 'Resume(death_->candidate_')
+order(tick,'private_owner_retired()&&observer_recovery.finish','r.rejoin=observer_recovery.take_resume()', 'r.rejoin->authenticated_remote()&&remote_live_group_save::first_bank().receipt', 'private_loaded.current(loaded_lineage,ctx->owner.world','r.rejoin->restored_package()', 'carry_rollback_first(exact,exact,','r.rejoin->restored_transfer(),{loaded->reader.scene,loaded->reader.load-1},*loaded)', 'r.rejoin.reset();private_loaded.clear();observer_actor_until=0;r.managed_frozen=true','native::ordinary_load_actor(true)')

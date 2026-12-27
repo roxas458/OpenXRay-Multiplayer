@@ -304,10 +304,10 @@ inline void draw_box_menu(const static_surface::ManagedActionPanel& panel,CGameF
     line(360.f,120.f,journal_view::tr(ru,"Nearby loot: available items",u8"Доступный лут рядом"));
     CUIStatic icon("OXRMP native loot icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
     unsigned shown=0;
-    for(unsigned n=0;n<7;++n){
+    for(unsigned n=0;n<8;++n){
         if(!panel.box_slot_available(n))continue;
-        const auto kind=n==0?personal::Kind::medkit:n==1?personal::Kind::bandage:n==6?personal::Kind::echo:na::extended_kinds[n-2];
-        const auto* sect=section(kind);const auto rect=icon_rect(sect);const float y=170.f+59.f*shown++;
+        const auto kind=n==0?personal::Kind::medkit:n==1?personal::Kind::bandage:n==6?personal::Kind::echo:n==7?personal::Kind::jacket:na::extended_kinds[n-2];
+        const auto* sect=n==7?"stalker_outfit":section(kind);const auto rect=icon_rect(sect);const float y=170.f+54.f*shown++;
         if(rect){const float scale=(std::min)(104.f/rect->width(),48.f/rect->height());
             icon.SetTextureRect(*rect);icon.SetWndPos(Fvector2().set(360.f,y));icon.SetWndSize(Fvector2().set(rect->width()*scale,rect->height()*scale));icon.DrawTexture();}
         font->Out(478.f*sx,(y+2.f)*sy,"%u.",n+1);
@@ -317,12 +317,12 @@ inline void draw_box_menu(const static_surface::ManagedActionPanel& panel,CGameF
         }
     }
     if(!shown)line(360.f,175.f,journal_view::tr(ru,"Waiting for host / no supported item",u8"Ожидание хоста / нет доступного предмета"));
-    if(panel.view()&&panel.last()&&(na::box_verb(*panel.last())||na::expanded_box_verb(*panel.last())||na::corpse_echo_verb(*panel.last()))){
+    if(panel.view()&&panel.last()&&(na::box_verb(*panel.last())||na::expanded_box_verb(*panel.last())||na::corpse_gear_verb(*panel.last()))){
         const auto status=panel.view()->status;
         if(status==na::Status::applied)line(360.f,606.f,journal_view::tr(ru,"Item taken (host confirmed)",u8"Предмет взят (хост подтвердил)"));
         else if(status==na::Status::denied||status==na::Status::stale)line(360.f,606.f,journal_view::tr(ru,"Item not taken / source changed",u8"Предмет не взят / источник изменился"));
     }
-    line(360.f,640.f,journal_view::tr(ru,"1-7: take one item | ESC: close",u8"1-7: взять один предмет | ESC: закрыть"));
+    line(360.f,640.f,journal_view::tr(ru,"1-8: take one item | ESC: close",u8"1-8: взять один предмет | ESC: закрыть"));
     font->SetColor(old);
 }
 

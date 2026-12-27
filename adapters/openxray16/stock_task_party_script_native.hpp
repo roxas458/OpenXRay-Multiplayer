@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_task_party_script.hpp"
+#include "stock_story_zone_script.hpp"
 #include "original_surge_task_adapter_native.hpp"
 
 namespace oxrmp::stock_task_party {
@@ -9,6 +10,15 @@ namespace oxrmp::stock_task_party {
 // semantics remain the original branch because the fallback is always false.
 inline std::optional<std::string> installed_source(const char* path,const char* name,const char* bytes,std::size_t size)noexcept{
     try{
+        if(path&&name&&bytes&&!std::strcmp(name,"xr_logic")&&size==stock_story_zone::logic.size&&xr_FS&&FS.path_exist("$game_scripts$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+            string_path effective{};if(!FS.update_path(effective,"$game_scripts$","xr_logic.script",false)||std::strcmp(path,effective))return {};
+            const std::string_view source(bytes,size);
+            if(original_surge_task::fingerprint(source)!=stock_story_zone::logic.stamp||
+               !original_surge_task::cop_resource("$game_scripts$","sr_idle.script",stock_story_zone::idle)||
+               !original_surge_task::cop_resource("$game_scripts$","utils.script",stock_story_zone::utils))return {};
+            bool installed=false;for(const auto& r:stock_story_zone::rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
+            return stock_story_zone::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),installed);
+        }
         if(!path||!name||!bytes||std::strcmp(name,"task_objects")||size!=objects_pin.size||!xr_FS||
            !FS.path_exist("$game_scripts$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
         string_path effective{};if(!FS.update_path(effective,"$game_scripts$","task_objects.script",false)||std::strcmp(path,effective))return {};

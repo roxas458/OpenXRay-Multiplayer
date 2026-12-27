@@ -172,6 +172,40 @@ public:
             route.verified_arrival_member(actual,bank.receipt->binding()));
     }
 
+    // Called only after a genuine local verified common-load receipt (voted
+    // manual or actual death rollback). The historical selected group may
+    // precede a later ordinary save, but must contain the same still-unused
+    // first member, independently verified against the previous current
+    // group and the full exact closed profile census. No ordinary load can
+    // create/refresh an old trial, even if a starter happens to look alike.
+    static bool carry_rollback_first(const dropin_local::Manifest& source,const dropin_local::Manifest& target,
+            const std::filesystem::path& transfer,pending_inventory::ReaderWorld before,const pending_inventory::LoadedCheckpoint& actual)noexcept{
+        try{
+            auto& bank=first_bank();bank.discard_older(before.load);if(!bank.receipt)return true;
+            const personal::CheckpointKey old{source.base.level,source.base.receipt,source.base.byte_count};
+            const personal::CheckpointKey next{target.base.level,target.base.receipt,target.base.byte_count};
+            if(!before.scene||!before.load||before.load==UINT64_MAX||!actual.reader.scene||actual.reader.scene<before.scene||
+               actual.reader.load!=before.load+1||bank.load!=before.load||!resident_inventory::same_checkpoint(bank.key,old)||
+               !dropin_local::valid(source)||!dropin_local::valid(target)||source.campaign!=target.campaign||
+               !(source.world==target.world)||!bootstrap::compatible_world(source.target,target.target)||
+               actual.campaign!=target.campaign||!(actual.world==target.world)||actual.actor!=0||!resident_inventory::same_checkpoint(actual.key,next)||
+               !dropin_local::seeded(transfer)||dropin_local::marker(transfer)!=target.campaign)return false;
+            const auto prior_approved=remote_member_auth::members(remote_member_auth::Role::host,source.target,source.campaign,true);
+            const auto approved=remote_member_auth::members(remote_member_auth::Role::host,target.target,target.campaign,true);
+            if(!prior_approved||!approved||*prior_approved!=*approved)return false;
+            const personal::Store store(transfer.parent_path());
+            const auto prior=store.load_closed_checkpoint(source.target,source.campaign,old,*approved);
+            const auto restored=store.load_closed_checkpoint(target.target,target.campaign,next,*approved);
+            if(prior.status!=personal::Status::restored||restored.status!=personal::Status::restored)return false;
+            const auto* original=pending_inventory::select_member(prior.members,bank.receipt->binding());
+            const auto* chosen=pending_inventory::select_member(restored.members,bank.receipt->binding());
+            if(!first_row(original)||!first_row(chosen)||!pending_inventory::same(original->key,chosen->key)||
+               original->expected_revision!=chosen->expected_revision||!(original->state==chosen->state)||
+               !bank.receipt->matches_unspent(old,*original))return false;
+            return forward_first(old,before.load,next,actual.reader.load,chosen);
+        }catch(...){return false;}
+    }
+
     std::optional<pending_inventory::FirstEnrollment> take_first_receipt(personal::CheckpointKey key){
         if(!sealed_||!first_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,key))return {};
         pending_inventory::FirstEnrollment receipt(key,*first_,true);first_.reset();return std::optional<pending_inventory::FirstEnrollment>(std::move(receipt));

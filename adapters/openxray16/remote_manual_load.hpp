@@ -117,6 +117,7 @@ public:
     const Target& target()const noexcept{return target_;}
     lifetime::Mark pin()const noexcept{return pin_life_.mark();}
     const dropin_local::Manifest& source()const noexcept{return source_;}
+    pending_inventory::ReaderWorld prior_reader()const noexcept{return read_before_;}
     std::uint64_t ticket()const noexcept{return ticket_;}
     Phase phase()const noexcept{return phase_;}
     bool voting()const noexcept{return phase_==Phase::voting;}
