@@ -8,6 +8,8 @@
 #include "WeaponHPSA.h"
 #include "WeaponLR300.h"
 #include "WeaponAK74.h"
+#include "WeaponSVD.h"
+#include "WeaponSVU.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "game_cl_single.h"
@@ -64,7 +66,8 @@ inline std::optional<float> hit_power(const Reader& r,const char* s){
 }
 inline CLASS_ID direct_class(native_weapon::Family family)noexcept{
     switch(family){case native_weapon::Family::pistol:return CLSID_OBJECT_W_PM;case native_weapon::Family::hpsa:return CLSID_OBJECT_W_HPSA;
-    case native_weapon::Family::magazined:return CLSID_OBJECT_W_LR300;case native_weapon::Family::ak74:return CLSID_OBJECT_W_AK74;default:return 0;}
+    case native_weapon::Family::magazined:return CLSID_OBJECT_W_LR300;case native_weapon::Family::ak74:return CLSID_OBJECT_W_AK74;
+    case native_weapon::Family::svd:return CLSID_OBJECT_W_SVD;case native_weapon::Family::svu:return CLSID_OBJECT_W_SVU;default:return 0;}
 }
 inline std::optional<CLASS_ID> weapon_class(const Reader& r,const char* s,native_weapon::Family family){
     switch(family){
@@ -72,13 +75,17 @@ inline std::optional<CLASS_ID> weapon_class(const Reader& r,const char* s,native
     case native_weapon::Family::hpsa:return r.stock_class(s,CLSID_OBJECT_W_HPSA,xray::make_clsid("WP_HPSA "),"CWeaponHPSA","se_item.se_weapon_magazined","wpn_hpsa_s");
     case native_weapon::Family::magazined:return r.stock_class(s,CLSID_OBJECT_W_LR300,xray::make_clsid("WP_LR300"),"CWeaponLR300","se_item.se_weapon_magazined","wpn_lr300_s");
     case native_weapon::Family::ak74:return r.stock_class(s,CLSID_OBJECT_W_AK74,xray::make_clsid("WP_AK74 "),"CWeaponAK74","se_item.se_weapon_magazined_w_gl","wpn_ak74_s");
+    case native_weapon::Family::svd:return r.stock_class(s,CLSID_OBJECT_W_SVD,xray::make_clsid("WP_SVD  "),"CWeaponSVD","se_item.se_weapon_magazined","wpn_svd_s");
+    case native_weapon::Family::svu:return r.stock_class(s,CLSID_OBJECT_W_SVU,xray::make_clsid("WP_SVU  "),"CWeaponSVU","se_item.se_weapon_magazined","wpn_svu_s");
     default:return {};}
 }
 inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family family)noexcept{
     switch(family){case native_weapon::Family::pistol:return typeid(weapon)==typeid(CWeaponPM);
     case native_weapon::Family::hpsa:return typeid(weapon)==typeid(CWeaponHPSA);
     case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);
-    case native_weapon::Family::ak74:return typeid(weapon)==typeid(CWeaponAK74);default:return false;}
+    case native_weapon::Family::ak74:return typeid(weapon)==typeid(CWeaponAK74);
+    case native_weapon::Family::svd:return typeid(weapon)==typeid(CWeaponSVD);
+    case native_weapon::Family::svu:return typeid(weapon)==typeid(CWeaponSVU);default:return false;}
 }
 // Original WGL-family rows retain the stock WGL CSE subclass. Its
 // installed config may provide an attachable addon slot, but no actual
@@ -94,8 +101,14 @@ inline bool empty_wgl_statuses(native_weapon::Section section,const std::array<u
     case native_weapon::Section::lr300:return actual==std::array<u32,3>{{attachable,attachable,attachable}};
     default:return false;}
 }
+inline bool fixed_stock_scope(native_weapon::Family family)noexcept{
+    return family==native_weapon::Family::svd||family==native_weapon::Family::svu;
+}
 inline bool exact_unattached(const CWeaponMagazined& weapon,const Config& expected)noexcept{
-    return !weapon.GetAddonsState()&&!weapon.IsScopeAttached()&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()&&
+    // A real permanent original model scope is not an addon inventory row.
+    // Preserve its authored presence. All mutable attached addons remain
+    // refused, including any permanent part on an unreviewed class.
+    return !weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()&&
         u32(weapon.get_ScopeStatus())==expected.statuses[0]&&u32(weapon.get_SilencerStatus())==expected.statuses[1]&&
         u32(weapon.get_GrenadeLauncherStatus())==expected.statuses[2];
 }
@@ -134,7 +147,8 @@ inline std::optional<Config> config(const personal::Item& row){
     if(!weight||!cost||!slot||!anim||!capacity||!hand||!sprint||!ruck||!control)return {};
     c.weight=*weight;c.cost=*cost;c.native_slot=expected_slot;c.animation_slot=*anim;c.sprint_allowed=*sprint;c.default_to_ruck=*ruck;c.control_inertion=*control;
     constexpr const char* status_keys[]{"scope_status","silencer_status","grenade_launcher_status"};
-    for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||*v==ALife::eAddonPermanent)return {};c.statuses[i]=*v;}
+    for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||(*v==ALife::eAddonPermanent&&!(i==0&&fixed_stock_scope(family))))return {};c.statuses[i]=*v;}
+    if(fixed_stock_scope(family)&&c.statuses!=std::array<u32,3>{{ALife::eAddonPermanent,ALife::eAddonDisabled,ALife::eAddonDisabled}})return {};
     if(family==native_weapon::Family::ak74&&(!row.native_weapon||!empty_wgl_statuses(row.native_weapon->section,c.statuses)))return {};
     auto vector=[&](const char* key)->std::optional<guest_actor::body_config::Vec3>{
         const auto* raw=r.text(s,key);if(!raw)return {};
@@ -236,11 +250,20 @@ inline bool context()noexcept{
     return g_pGamePersistent&&g_pGameLevel&&GEnv.Render&&!g_bRendering&&!GEnv.isDedicatedServer;
 }
 constexpr const char* addon_bones[]{"wpn_scope","wpn_silencer","wpn_launcher","wpn_grenade_launcher"};
-inline bool model_intact(IKinematics& k,IKinematicsAnimated* anim){
+inline bool model_intact(IKinematics& k,IKinematicsAnimated* anim,const Config& cfg,const std::optional<bool>& scope_authored){
     if(!k.LL_BoneCount()||k.LL_BoneCount()>64||k.LL_GetBoneRoot()>=k.LL_BoneCount()||k.GetUpdateCallback()||k.GetUpdateCallbackParam()||
        (anim&&(anim->GetUpdateTracksCalback()||anim->GetBlendDestroyCallback())))return false;
     for(u16 i=0;i<k.LL_BoneCount();++i){auto& b=k.LL_GetBoneInstance(i);if(b.callback()||b.callback_param())return false;}
-    for(const auto* bone:addon_bones){const auto i=k.LL_BoneID(bone);if(i!=BI_NONE&&(i>=k.LL_BoneCount()||i==k.LL_GetBoneRoot()||k.LL_GetBoneVisible(i)))return false;}
+    if(!fixed_stock_scope(cfg.family)&&scope_authored)return false;
+    for(const auto* bone:addon_bones){const auto i=k.LL_BoneID(bone);
+        if(i!=BI_NONE&&(i>=k.LL_BoneCount()||i==k.LL_GetBoneRoot()))return false;
+        if(fixed_stock_scope(cfg.family)&&!std::strcmp(bone,"wpn_scope")){
+            // Weapon.cpp leaves permanent world-model geometry authored.
+            // Never fabricate a separate scope bone, detach it, or guess its
+            // visibility from config or network data after model creation.
+            if((i==BI_NONE)!=!scope_authored||(i!=BI_NONE&&bool(k.LL_GetBoneVisible(i))!=*scope_authored))return false;
+        }else if(i!=BI_NONE&&k.LL_GetBoneVisible(i))return false;
+    }
     return k.LL_GetBoneVisible(k.LL_GetBoneRoot())!=FALSE;
 }
 inline bool finite_rig(IKinematics& k){
@@ -339,6 +362,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
     pm_native::Config config_;personal::Item row_;
     std::optional<pm_native::FireConfig> fire_;
     IRender* renderer_{};IRenderVisual* model_{};
+    std::optional<bool> scope_authored_{}; // actual local installed fixed world-model bone, if any
     bool prepared_{},equipped_{};
     u16 flags()const noexcept{return u16(CInventoryItem::FCanTake|CInventoryItem::FCanTrade|CInventoryItem::Fruck|CInventoryItem::FUsingCondition|(config_.default_to_ruck?CInventoryItem::FRuckDefault:0)|(config_.sprint_allowed?CInventoryItem::FAllowSprint:0));}
     bool owner_context()const noexcept{return thread_==std::this_thread::get_id()&&settings_==pSettings&&persistent_==g_pGamePersistent&&pm_native::context();}
@@ -459,9 +483,12 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         // enters global HUD code, which is not an allowed private route).
         for(const auto* name:pm_native::addon_bones){const auto n=k->LL_BoneID(name);if(n==BI_NONE)continue;
             if(n>=k->LL_BoneCount()||n==k->LL_GetBoneRoot())return false;
+            if(pm_native::fixed_stock_scope(config_.family)&&!std::strcmp(name,"wpn_scope")){
+                scope_authored_=bool(k->LL_GetBoneVisible(n));continue;
+            }
             if(k->LL_GetBoneVisible(n))k->LL_SetBoneVisible(n,FALSE,TRUE);}
         k->CalculateBones_Invalidate();k->CalculateBones(TRUE);
-        if(!pm_native::model_intact(*k,anim)||!pm_native::finite_rig(*k)||!owner_context()||renderer!=GEnv.Render)return false;
+        if(!pm_native::model_intact(*k,anim,config_,scope_authored_)||!pm_native::finite_rig(*k)||!owner_context()||renderer!=GEnv.Render)return false;
         const shared_str native_name(config_.model.c_str());renderer_=renderer;model_=visual;visual=nullptr;
         this->renderable.visual=model_;this->renderable.invisible=true;this->NameVisual=native_name;
         prepared_=true;return true;
@@ -734,7 +761,7 @@ public:
         if(model_){
             if(!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||this->cNameVisual()!=config_.model.c_str())std::terminate();
             auto* k=model_->dcast_PKinematics();auto* anim=model_->dcast_PKinematicsAnimated();
-            if(!k||!pm_native::model_intact(*k,anim))std::terminate();
+            if(!k||!pm_native::model_intact(*k,anim,config_,scope_authored_))std::terminate();
             renderer_->model_Delete(this->renderable.visual);if(this->renderable.visual)std::terminate();
             this->NameVisual=nullptr;model_=nullptr;
         }
@@ -786,7 +813,7 @@ public:
         const u32 expected_cost=config_.cost+u32(std::floor(float(config_.cartridge.box_cost)*(float(row_.rounds)/float(config_.cartridge.box_size))));
         if(this->Weight()!=expected_weight||this->Cost()!=expected_cost)return {};
         auto* k=model_->dcast_PKinematics();auto* anim=model_->dcast_PKinematicsAnimated();
-        if(!k||!pm_native::model_intact(*k,anim))return {};
+        if(!k||!pm_native::model_intact(*k,anim,config_,scope_authored_))return {};
         // Actual native local magazine and exact condition word must agree
         // with the stock CSE. A legacy row is materialized at its old
         // permille condition, retaining unknown precision until an actual
@@ -921,6 +948,8 @@ inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
     case native_weapon::Family::hpsa:return LocalStock<CWeaponHPSA>::create_native(*cfg,row);
     case native_weapon::Family::magazined:return LocalStock<CWeaponLR300>::create_native(*cfg,row);
     case native_weapon::Family::ak74:return LocalStock<CWeaponAK74>::create_native(*cfg,row);
+    case native_weapon::Family::svd:return LocalStock<CWeaponSVD>::create_native(*cfg,row);
+    case native_weapon::Family::svu:return LocalStock<CWeaponSVU>::create_native(*cfg,row);
     default:return {};}
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)

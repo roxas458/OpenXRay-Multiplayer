@@ -10,13 +10,14 @@ for want in ['pure_staged_replies(const Graph& g,const Node& n)', 'reply->next.e
              'stageable(const tq::Definition& d)', '!d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement', 'if(!valid(f)||!f.resumed_gives.empty())return {}',
              'proof=f.info_reads.find(id)', 'proof==f.info_reads.end()||!proof->second', 'next.origin!=next_', '!(before.graph==fresh.graph)', 'reply->next!=next.successors', 'pure_staged_npc(const Graph& g,const Node& n)', 'npc_after(before,*selected)!=reply',
              'giving!=reply||info_effect(*selected)', 'before.effects.find(next.effect)', 'stageable(closing->second)',
+             'reactive_member_reply(const Graph& g,const Node& n)', 'cold->next==warm->next', 'npc_after(fresh,*fresh_selected)!=fresh_reply', 'result.next=choices(f,warm->next)', 'std::move(gives),true}',
              'grants!=next.gives', 'choices(fresh,next.successors)', 'f.resumed_gives!=frame_->resumed_gives', 'current[n].id!=offer_->options[n].id', 'candidate',
              'result.quest=intermediate->second;result.resume=Continuation{token', 'pure_closing_replies(f.graph,*n)']:
  assert want in g,want
 for want in ['bool(resume_graph)!=bool(resumed_gives)', '!sd::stageable_topic(*resume_graph)', 'std::any_of(topic_shape.begin(),topic_shape.end()', '!metadata::loaded_graph(actual,*graph)', 'known->count(id)&&!resumed_gives->count(id)',
              'sd::info_predicate(*known,frame.info_reads,id,true)', 'frame.resumed_gives=*resumed_gives', '!(frame.graph==*resume_graph)', 'remote_bag_read||!sd::stageable(*step->quest)',
              'managed_conversations().bound(visit,next->frame.scope)', '!managed_conversations().occupied(next->frame.scope,&visit)', 'visit.resume(inspected->frame,next->frame,*step->resume,Clock::now())',
-             'managed_conversations().invalidate_after_write()']:
+             'managed_conversations().invalidate_after_write()', 'if(step->resume->reactive)', 'reactive_passive=s->managed&&warm']:
  assert want in n,want
 start=n.index('const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);')
 assert start<n.index('if(step->resume){',start)<n.index('visit.resume(inspected->frame',start)<n.index('return {Status::committed',start)
@@ -55,4 +56,13 @@ if args.private_input:
    assert not roles[phrase] and [x.text.strip() for x in response.findall('give_info')]==[flag]
    assert [x.text.strip() for x in response.findall('next')]==successors and not response.findall('action') and not response.findall('precondition')
    assert all(roles[id] for id in successors)
+  # Exact original Vano recruitment path. The earlier XML give makes
+  # its original NPC reply 2 eligible before the separate 5000 payment.
+  root=ET.fromstring(archive.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251'))
+  vano=root.find('.//dialog[@id="jup_a10_stalker_vano_outfit_money_yes"]')
+  nodes={n.attrib['id']:n for n in vano.findall('phrase_list/phrase')};told='jup_a10_stalker_vano_outfit_money_yes_told'
+  assert nodes['0'].findtext('give_info')==told and [x.text.strip() for x in nodes['0'].findall('next')]==['1','2']
+  assert nodes['1'].findtext('dont_has_info')==told and nodes['1'].findtext('give_info')==told and nodes['2'].findtext('has_info')==told
+  assert [x.text.strip() for x in nodes['1'].findall('next')]==[x.text.strip() for x in nodes['2'].findall('next')]==['11','12','13']
+  assert nodes['11'].findtext('action')=='dialogs_jupiter.jup_a10_actor_give_outfit_money' and nodes['11'].findtext('give_info')=='jup_a10_stalker_vano_get_money'
 print('PASS: intermediate original canonical story give, fresh exact authored continuation and single-write gate (source only)')

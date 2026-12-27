@@ -53,7 +53,9 @@ inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& ac
     const auto held_id=section_id(pm->stock_weapon().cNameSect().c_str());const auto model=stock_weapon_animation::actual_held_model(pm->stock_weapon());
     if(!held_id||!model||!stock_weapon_animation::valid(state))return {};
     if(muzzle_ready)*muzzle_ready=pm->native_muzzle_ready(actor,*held);
-    return stock_weapon_animation::Actual{state,held_id,model,0,true,object.ID()};
+    const auto& weapon=pm->stock_weapon();
+    const auto addons=std::uint8_t((weapon.IsScopeAttached()?1u:0u)|(weapon.IsSilencerAttached()?2u:0u)|(weapon.IsGrenadeLauncherAttached()?4u:0u));
+    return stock_weapon_animation::Actual{state,held_id,model,addons,true,object.ID()};
 }
 struct Sample {
     std::optional<stock_weapon_animation::Actual> held;bool private_pm{},muzzle_ready{};

@@ -21,7 +21,7 @@ enum class Ammo:std::uint8_t {none,fmj9x18,pmm9x18,fmj9x19,pbp9x19,fmj45,hydro45
     ss190_556,ap556,ap9x39,pab9x39,buck12,zhekan12,h1_762,pkm100,gauss,gauss_cardan,vog25,m209,og7b};
 // Only these original stock cartridge sections currently have a real private
 // CWeaponAmmo box/closed native carrier provider. Other catalogue data is value-only.
-inline constexpr std::array<Ammo,5> private_cartridges{{Ammo::fmj9x18,Ammo::fmj9x19,Ammo::fmj45,Ammo::fmj545,Ammo::ss190_556}};
+inline constexpr std::array<Ammo,6> private_cartridges{{Ammo::fmj9x18,Ammo::fmj9x19,Ammo::fmj45,Ammo::fmj545,Ammo::ss190_556,Ammo::h1_762}};
 inline std::optional<unsigned> private_cartridge_index(Ammo id)noexcept{
     for(unsigned n=0;n<private_cartridges.size();++n)if(private_cartridges[n]==id)return n;
     return {};
@@ -101,7 +101,9 @@ inline constexpr PrivateSpec private_specs[]{
     {Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2},
     {Section::ak74,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2},
     {Section::lr300,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,3,-1}},3},
-    {Section::sig550,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,-1,0}},2}
+    {Section::sig550,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,-1,0}},2},
+    {Section::svd,Family::svd,Ammo::h1_762,10,Slot::primary},
+    {Section::svu,Family::svu,Ammo::h1_762,10,Slot::primary}
 };
 inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
 inline constexpr unsigned max_private_sidearms=4,max_private_magazine=30;

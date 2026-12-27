@@ -99,7 +99,7 @@ struct Recipe {
         box_cost==b.box_cost&&flags==b.flags&&same_params(params,b.params);}
 };
 inline std::optional<Recipe> read(native_weapon::Ammo selected=native_weapon::Ammo::fmj9x18){
-    const Reader r;const auto* s=native_weapon::ammo_section(selected);if(!pm_recipe::alternate_for(selected)||!s)return {};
+    const Reader r;const auto* s=native_weapon::ammo_section(selected);if(!native_weapon::private_cartridge_index(selected)||!s)return {};
     const auto cls=r.stock_class(s,CLSID_OBJECT_AMMO,xray::make_clsid("AMMO_S  "),"CWeaponAmmo","se_item.se_ammo","wpn_ammo_s");
     if(!r.ini||item_script_policy::protected_section(r.ini,s)||!cls||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||

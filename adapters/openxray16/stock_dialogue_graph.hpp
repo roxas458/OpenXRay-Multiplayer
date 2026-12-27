@@ -126,6 +126,22 @@ inline bool pure_staged_replies(const Graph& g,const Node& n){
     }
     return first!=nullptr;
 }
+// A real stock member give can change which NPC answer is eligible.
+// Admit only the exact mutually exclusive single-flag pair: cold answer
+// requires absence (may repeat that same flag), warm answer requires the
+// just-given flag and has no effect; the authored onward choices coincide.
+// Never choose or display the cold answer before the real stock commit.
+inline const Node* reactive_member_reply(const Graph& g,const Node& n){
+    if(!stageable_topic(g)||n.info.empty()||!n.more_info.empty()||!n.disable.empty()||!n.action.empty()||n.next.size()!=2)return nullptr;
+    const Node* cold=nullptr;const Node* warm=nullptr;
+    for(const auto& id:n.next){const auto* reply=g.get(id);
+        if(!reply||reply->text.empty()||reply->next.empty()||!reply->conditions.empty()||!reply->action.empty()||!reply->disable.empty()||!reply->more_info.empty())return nullptr;
+        if((reply->have.size()==1&&reply->have.front()==n.info)&&reply->lacks.empty()&&reply->info.empty()&&!warm)warm=reply;
+        else if((reply->lacks.size()==1&&reply->lacks.front()==n.info)&&reply->have.empty()&&(reply->info.empty()||reply->info==n.info)&&!cold)cold=reply;
+        else return nullptr;
+    }
+    return cold&&warm&&cold->next==warm->next?warm:nullptr;
+}
 // The stock NPC can itself give an original pure story flag while
 // answering. Its parent's selected member utterance must be side-effect
 // free, and npc_after() must find that exact unique actual eligible reply.
@@ -225,7 +241,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
-        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)):!pure_staged_npc(g,n))return {};
+        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)&&!reactive_member_reply(g,n)):!pure_staged_npc(g,n))return {};
     }
     return parity;
 }
@@ -277,7 +293,7 @@ inline bool valid(const Frame& f){
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
-            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?pure_staged_replies(f.graph,n):pure_staged_npc(f.graph,n))&&
+            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)):pure_staged_npc(f.graph,n))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
@@ -301,7 +317,7 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
-        if(!n->next.empty()&&(parity->at(id)?pure_staged_replies(f.graph,*n):pure_staged_npc(f.graph,*n))&&
+        if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):pure_staged_npc(f.graph,*n))&&
            (!f.scope.managed||!stageable(d)))return false;
         if(d.close_member_first){
             if(!f.scope.managed||*d.close_member_first!=parity->at(id)||!terminal_close_effect(*n,d))return false;
@@ -359,7 +375,7 @@ inline bool same(const Frame& a,const Frame& b){
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
-struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;};
+struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{};};
 struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};};
 class Session final{
     using Time=tq::Clock::time_point;
@@ -367,6 +383,11 @@ class Session final{
     std::uint64_t next_{};const std::thread::id thread_=std::this_thread::get_id();
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     static bool eligible(const Frame& f,const Node& n){return f.eligible.count(n.id)!=0;}
+    static bool reactive_branch(const Frame& f,const Node& member,const Node& warm,bool present){
+        if(member.next.size()!=2)return false;
+        for(const auto& id:member.next){const auto* reply=f.graph.get(id);if(!reply||eligible(f,*reply)!=((reply->id==warm.id)==present))return false;}
+        return true;
+    }
     static const Node* npc_after(const Frame& f,const Node& guest){
         const Node* reply=nullptr;
         for(const auto& id:guest.next){
@@ -394,6 +415,17 @@ class Session final{
         const bool passive_close=f.passive_closes.count(n.id)!=0;
         bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action||passive_close)){
             if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);
+            else if(const auto* warm=reactive_member_reply(f.graph,n)){
+                const auto proof=f.info_reads.find(n.info);
+                if(f.scope.managed&&proof!=f.info_reads.end()){
+                    if(!proof->second)ok=effect!=f.effects.end()&&stageable(effect->second)&&reactive_branch(f,n,*warm,false);
+                    else if(effect==f.effects.end()&&reactive_branch(f,n,*warm,true)&&npc_after(f,n)==warm){
+                        // The actual stock duplicate InfoPortion receive is
+                        // a no-op, even across a later new conversation.
+                        for(const auto& id:warm->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}
+                    }
+                }
+            }
             else if(pure_staged_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&stageable(effect->second);
             else if(const auto* npc=npc_after(f,n)){
                 const auto closing=f.effects.find(npc->id);
@@ -471,9 +503,17 @@ public:
             const auto* giving=before.graph.get(next.effect);const auto effect=before.effects.find(next.effect);
             const auto parity=roles(before.graph);
             if(!selected||!reply||!giving||!parity||!parity->at(selected->id)||parity->at(reply->id)||!eligible(before,*selected)||
-               npc_after(before,*selected)!=reply||effect==before.effects.end()||!stageable(effect->second)||reply->next!=next.successors)return {};
-            if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
-            else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||!pure_staged_npc(before.graph,*reply))return {};
+               effect==before.effects.end()||!stageable(effect->second)||reply->next!=next.successors)return {};
+            if(next.reactive){
+                const auto absent=before.info_reads.find(selected->info);
+                const auto* fresh_selected=fresh.graph.get(selected->id);const auto* fresh_reply=fresh.graph.get(reply->id);
+                if(giving!=selected||reactive_member_reply(before.graph,*selected)!=reply||absent==before.info_reads.end()||absent->second||!reactive_branch(before,*selected,*reply,false)||
+                   !fresh_selected||!fresh_reply||!reactive_branch(fresh,*fresh_selected,*fresh_reply,true)||npc_after(fresh,*fresh_selected)!=fresh_reply)return {};
+            }else{
+                if(npc_after(before,*selected)!=reply)return {};
+                if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
+                else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||!pure_staged_npc(before.graph,*reply))return {};
+            }
             auto grants=before.resumed_gives;grants.insert(giving->info);grants.insert(giving->more_info.begin(),giving->more_info.end());
             if(grants!=next.gives)return {};
             frame_=fresh;until_=now+std::chrono::seconds(20);auto offer=choices(fresh,next.successors);if(!offer)clear();return offer;
@@ -514,6 +554,21 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
+            if(const auto* warm=reactive_member_reply(f.graph,*selected)){
+                const auto effect=f.effects.find(selected->id);const auto absent=f.info_reads.find(selected->info);
+                if(!f.scope.managed||absent==f.info_reads.end()){clear();return {};}
+                if(absent->second){
+                    if(effect!=f.effects.end()||!reactive_branch(f,*selected,*warm,true)||npc_after(f,*selected)!=warm){clear();return {};}
+                    result.npc_reply=warm->label;result.next=choices(f,warm->next);if(!result.next){clear();return {};}
+                    frame_=f;until_=now+std::chrono::seconds(20);return result; // no second original info write
+                }
+                if(effect==f.effects.end()||!stageable(effect->second)||!reactive_branch(f,*selected,*warm,false)){clear();return {};}
+                auto gives=f.resumed_gives;gives.insert(selected->info);
+                // The NPC line is deliberately left unset until its actual
+                // fresh original post-write eligibility has been proved.
+                result.quest=effect->second;result.resume=Continuation{token,selected->id,warm->id,selected->id,warm->next,std::move(gives),true};
+                clear();return result;
+            }
             const Node* terminal=selected;
             if(!selected->next.empty()){
                 const auto* response=npc_after(f,*selected);if(!response){clear();return {};}

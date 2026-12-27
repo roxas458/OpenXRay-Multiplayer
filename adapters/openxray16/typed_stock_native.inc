@@ -1371,7 +1371,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(frame.effects.empty()){
             // Do not change legacy one-topic resolution or displace any
             // previously supported task when adding optional conversation.
-            if((!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
+            const auto* entry=frame.graph.get("0");const auto* warm=entry?sd::reactive_member_reply(frame.graph,*entry):nullptr;
+            const auto remembered=entry?frame.info_reads.find(entry->info):frame.info_reads.end();
+            const bool reactive_passive=s->managed&&warm&&remembered!=frame.info_reads.end()&&remembered->second&&frame.eligible.count(warm->id);
+            if((!reactive_passive&&!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
             passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});continue;
         }
         if(result){
@@ -2383,7 +2386,13 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                 const auto next=inspect_graph(ticket,witness,read_actor,&topic,nullptr,&inspected->frame.graph,&step->resume->gives);
                 if(next&&exclusive.clean()&&managed_conversations().bound(visit,next->frame.scope)&&!managed_conversations().occupied(next->frame.scope,&visit)){
                     auto offer=visit.resume(inspected->frame,next->frame,*step->resume,Clock::now());
-                    if(offer)return {Status::spoken,std::move(offer),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+                    if(offer){
+                        // For stock reply predicates that depend on the exact
+                        // just-committed member flag, only now can the genuine
+                        // original NPC line be announced, never the cold line.
+                        if(step->resume->reactive){const auto* reply=next->frame.graph.get(step->resume->reply);if(!reply){visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),{},exact};}step->npc_reply=reply->label;}
+                        return {Status::spoken,std::move(offer),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+                    }
                 }
             }catch(...){visit.clear();}
             // Never undo, repeat or report denied after the accepted real

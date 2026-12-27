@@ -69,7 +69,10 @@ inline const char* alternate_for(native_weapon::Ammo selected)noexcept{
     case A::ss190_556:return native_weapon::ammo_section(A::ap556);default:return nullptr;}
 }
 inline std::optional<AmmoCatalog> ammo(std::string_view text,native_weapon::Ammo selected=native_weapon::Ammo::fmj9x18)noexcept{
-    const auto* primary=native_weapon::ammo_section(selected);const auto* other_ammo=alternate_for(selected);if(!primary||!other_ammo)return {};
+    const auto* primary=native_weapon::ammo_section(selected);const auto* other_ammo=alternate_for(selected);
+    // Some original stock classes have exactly one authored ammo section.
+    // Do not manufacture an alternate or accept an unknown/modded section.
+    if(!primary||!native_weapon::private_cartridge_index(selected))return {};
     if(text.empty()||text.size()>128)return {};
     const auto trim=[](std::string_view s){while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);
         while(!s.empty()&&(s.back()==' '||s.back()=='\t'))s.remove_suffix(1);return s;};
@@ -78,7 +81,7 @@ inline std::optional<AmmoCatalog> ammo(std::string_view text,native_weapon::Ammo
         const auto sep=text.find(',');const auto name=trim(text.substr(0,sep));
         if(name.empty()||out.size>=out.names.size())return {};
         if(name==primary){if(found)return {};found=true;out.fmj_index=out.size;}
-        else if(name==other_ammo){if(other)return {};other=true;}
+        else if(other_ammo&&name==other_ammo){if(other)return {};other=true;}
         else return {};
         out.names[out.size++]=name==primary?std::string_view(primary):std::string_view(other_ammo);
         if(sep==std::string_view::npos)break;

@@ -119,6 +119,7 @@ CHECKS = (
     ("check_native_stock_weapon_families.py", "positional"),
     ("check_native_ak_family.py", "positional"),
     ("check_native_weapon_mode.py", "positional"),
+    ("check_native_scoped_weapon_families.py", "positional"),
     ("check_managed_pm_slot.py", "positional"),
     ("check_managed_pm_precision.py", "positional"),
     ("check_managed_guest_projectile_birth.py", "positional"),

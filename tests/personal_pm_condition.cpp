@@ -78,6 +78,9 @@ int main(){
     auto mixed_belt=active_belt;p::Item belted_fifth{8,p::Kind::ammo,13,1000,0};belted_fifth.native_ammo=nw::Ammo::ss190_556;
     mixed_belt.items.push_back(belted_fifth);CHECK(p::valid(mixed_belt)&&pending_inventory::managed_worn_checkpoint_state(mixed_belt));
     const auto v13_fifth=p::encode(*fox,{2,mixed_belt});CHECK(v13_fifth[4]==13&&p::decode(*fox,v13_fifth)->state==mixed_belt);
+    auto sixth_belt=mixed_belt;p::Item belted_sixth{9,p::Kind::ammo,6,1000,0};belted_sixth.native_ammo=nw::Ammo::h1_762;
+    sixth_belt.items.push_back(belted_sixth);CHECK(p::valid(sixth_belt)&&pending_inventory::managed_worn_checkpoint_state(sixth_belt));
+    const auto v13_sixth=p::encode(*fox,{2,sixth_belt});CHECK(v13_sixth[4]==13&&p::decode(*fox,v13_sixth)->state==sixth_belt);
     CHECK(p::encode(*fox,{2,active_belt})==v13);
     CHECK(p::encode(*fox,{2,sunrise})==v11); // old bytes unchanged
     auto no_generic_weapon=sunrise;no_generic_weapon.items.erase(no_generic_weapon.items.begin());
@@ -125,8 +128,10 @@ int main(){
         row.rounds=std::uint8_t(spec.capacity-1);CHECK(p::valid(one)&&pending_inventory::managed_state(one));
         CHECK(p::decode(*fox,p::encode(*fox,{2,one}))->state==one&&ph::project(one,true));
         if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!rl::project(one)); // do not refill 9x19/.45 from the legacy 9x18 box
-        const auto* name=nw::ammo_section(spec.ammo);const auto* alt=managed_supply::pm_recipe::alternate_for(spec.ammo);CHECK(name&&alt);
-        const auto table=managed_supply::pm_recipe::ammo(std::string(name)+","+alt,spec.ammo);CHECK(table&&table->size==2&&table->names[table->fmj_index]==name);
+        const auto* name=nw::ammo_section(spec.ammo);const auto* alt=managed_supply::pm_recipe::alternate_for(spec.ammo);CHECK(name);
+        const auto table=managed_supply::pm_recipe::ammo(alt?std::string(name)+","+alt:std::string(name),spec.ammo);
+        CHECK(table&&table->size==(alt?2u:1u)&&table->names[table->fmj_index]==name);
+        if(!alt)CHECK(spec.ammo==nw::Ammo::h1_762&&!managed_supply::pm_recipe::ammo(std::string(name)+",ammo_9x18_fmj",spec.ammo));
         if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!managed_supply::pm_recipe::ammo("ammo_9x18_fmj,ammo_9x18_pmm",spec.ammo));
     }
     // Actual primary source retains all original mode identities; the
@@ -182,6 +187,21 @@ int main(){
         const auto fifth_bytes=p::encode(*fox,{2,mixed});CHECK(fifth_bytes[4]==12&&p::decode(*fox,fifth_bytes)->state==mixed);
         auto contaminated=own_refill->after;contaminated.items.back().count++;
         CHECK(!managed_supply::closed_pm_continuity(mixed,contaminated));
+    }
+    // Distinct stock scoped classes have no alternate native cartridge in
+    // their original installed table. One real sixth reserve does not feed
+    // the earlier primary, and never represents a detachable scope item.
+    for(auto section:{nw::Section::svd,nw::Section::svu}){
+        auto mixed=stock_primary;auto& row=mixed.items.front();
+        const auto* spec=nw::private_spec(section);CHECK(spec&&spec->ammo==nw::Ammo::h1_762);
+        row.native_weapon=nw::Record{section,spec->family,spec->slot,spec->ammo,spec->capacity,0,0,false};row.rounds=4;
+        CHECK(pending_inventory::managed_state(mixed)&&!rl::project(mixed)&&!nw::next_private_mode(*row.native_weapon));
+        p::Item sixth{8,p::Kind::ammo,6,1000,0};sixth.native_ammo=nw::Ammo::h1_762;
+        mixed.items.push_back(sixth);CHECK(pending_inventory::managed_state(mixed));
+        const auto own_refill=rl::project(mixed);CHECK(own_refill&&own_refill->ammo_before==sixth&&own_refill->pm_after.native_weapon->section==section);
+        CHECK(own_refill->pm_after.rounds==spec->capacity&&managed_supply::closed_pm_continuity(mixed,own_refill->after));
+        const auto sixth_bytes=p::encode(*fox,{2,mixed});CHECK(sixth_bytes[4]==12&&p::decode(*fox,sixth_bytes)->state==mixed);
+        auto invented_scope=mixed;invented_scope.items.front().native_weapon->addons=1;CHECK(!pending_inventory::managed_state(invented_scope));
     }
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;

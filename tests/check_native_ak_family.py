@@ -16,7 +16,7 @@ stock=(E/'src/xrGame/WeaponMagazinedWGrenade.cpp').read_text(encoding='utf-8-sig
 ordered(stock,'CWeaponMagazinedWGrenade::CWeaponMagazinedWGrenade','m_ammoType2 = 0','m_bGrenadeMode = false','CWeaponMagazinedWGrenade::~CWeaponMagazinedWGrenade','CWeaponMagazinedWGrenade::Weight() const','inherited::Weight()','GetMagazineWeight(m_magazine2)')
 assert 'class CSE_ALifeItemWeaponMagazinedWGL : public CSE_ALifeItemWeaponMagazined' in (E/'src/xrServerEntities/xrServer_Objects_ALife_Items.h').read_text()
 cat=read('core/include/oxrmp/native_weapon_catalog.hpp')
-assert 'std::array<Ammo,5> private_cartridges' in cat and 'Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2' in cat
+assert 'std::array<Ammo,6> private_cartridges' in cat and 'Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2' in cat
 assert 'Section::ak74,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2' in cat
 s=read(A+'managed_stock_pm.hpp')
 ordered(s,'CLSID_OBJECT_W_AK74','"CWeaponAK74","se_item.se_weapon_magazined_w_gl","wpn_ak74_s"','typeid(weapon)==typeid(CWeaponAK74)',
@@ -29,7 +29,7 @@ ordered(s,'CLSID_OBJECT_W_AK74','"CWeaponAK74","se_item.se_weapon_magazined_w_gl
         'wgl->IsGrenadeLauncherAttached()','pm_native::exact_unattached(weapon,*cfg)','xr_new<CSE_ALifeItemWeaponMagazinedWGL>','entity_family(*entity,cfg->family,true)')
 ordered(s,'empty_wgl_statuses(native_weapon::Section section','case native_weapon::Section::ak74u:return actual==std::array<u32,3>{{disabled,disabled,disabled}}',
         'case native_weapon::Section::ak74:return actual==std::array<u32,3>{{disabled,disabled,attachable}}','default:return false','exact_unattached(const CWeaponMagazined& weapon',
-        '!weapon.GetAddonsState()&&!weapon.IsScopeAttached()&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()',
+        '!weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()',
         'u32(weapon.get_GrenadeLauncherStatus())==expected.statuses[2]')
 weapon=(E/'src/xrGame/Weapon.cpp').read_text(encoding='utf-8-sig')
 ordered(weapon,'bool CWeapon::IsGrenadeLauncherAttached() const','ALife::eAddonAttachable == m_eGrenadeLauncherStatus','m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonGrenadeLauncher','ALife::eAddonPermanent == m_eGrenadeLauncherStatus')
@@ -39,7 +39,7 @@ script=read(A+'cop_equipment_world_script.hpp');assert '{personal::Kind::weapon,
 ordered(script,'variant(personal::Kind kind,bool wgl=false)','row.wgl==wgl','exact_unregister','story_absent','treasure_absent','variant(kind,wgl)')
 g=read(A+'ground_loot_native.inc');ordered(g,'ordinary_weapon_source','entity_family(*e,spec->family,!cop)','cop_equipment::ordinary(personal::Kind::weapon,*e,spec->family==native_weapon::Family::ak74)','LocalPM::loose_record','cop_equipment::removed(k.kind,k.id,cfg->family==native_weapon::Family::ak74)')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
-ordered(wire,'primary_extension=belt||fifth_reserve||mode_extension||r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
+ordered(wire,'primary_extension=belt||fifth_reserve||mode_extension||sixth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
         'r.value.weapon.reserves[3],2','r.value.weapon.fire_mode,1','ack=read(d,n,22)','primary_extension?4:0','for(unsigned n=0;n<3;++n)out.value.weapon.reserves[n]',
         'out.value.weapon.reserves[3]','out.value.weapon.fire_mode')
 assert 'case A::fmj545:return native_weapon::ammo_section(A::ap545)' in read(A+'managed_pm_recipe.hpp')
@@ -51,8 +51,8 @@ ordered(s,'case native_weapon::Section::sig550:return actual==std::array<u32,3>{
         'exact_unattached(const CWeaponMagazined& weapon','!weapon.GetAddonsState()')
 ordered(wire,'if(w.section!=native_weapon::Section::none&&reserve_channel(w)!=0)w.reserves_known=true',
         'w.reserve=reserves[reserve_channel(w)]','const bool fifth_reserve=r.value.weapon.reserves[4]!=0',
-        'start(mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(belt||fifth_reserve||mode_extension)c::put',
-        'if(fifth_reserve||mode_extension)c::put(b,r.value.weapon.reserves[4],2)','ack=read(d,n,24)','fifth_reserve?2:0',
+        'start(sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(belt||fifth_reserve||mode_extension||sixth_reserve)c::put',
+        'if(fifth_reserve||mode_extension||sixth_reserve)c::put(b,r.value.weapon.reserves[4],2)','ack=read(d,n,24)','fifth_reserve?2:0',
         'if((!flags&&!fifth_reserve)||flags>15)return {}','out.value.weapon.reserves[4]=std::uint16_t(r.get(2))',
         'if(!mode_extension&&!out.value.weapon.reserves[4])return {}')
 assert 'const auto belt24_read=na::wire::receipt' in read('tests/native_guest_action.cpp')

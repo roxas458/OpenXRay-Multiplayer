@@ -696,6 +696,9 @@ int main(){
     auto belted_fifth=rb::Image(*belted_bag.image);personal::Item fifth_box{54,personal::Kind::ammo,13,1000,0};fifth_box.native_ammo=nw::Ammo::ss190_556;
     belted_fifth.rows.push_back(fifth_box);auto belted_fifth_frame=belted_bag;belted_fifth_frame.image=belted_fifth;
     const auto oh5_fifth=rb::wire::encode(belted_fifth_frame);CHECK(oh5_fifth[2]==5&&rb::wire::decode(oh5_fifth.data(),oh5_fifth.size())->image==belted_fifth_frame.image);
+    auto with_sixth=belted_fifth_frame;personal::Item sixth_box{55,personal::Kind::ammo,6,1000,0};sixth_box.native_ammo=nw::Ammo::h1_762;
+    with_sixth.image->rows.push_back(sixth_box);const auto oh5_sixth=rb::wire::encode(with_sixth);
+    CHECK(oh5_sixth[2]==5&&rb::wire::decode(oh5_sixth.data(),oh5_sixth.size())->image==with_sixth.image);
     CHECK(rb::wire::encode(belted_bag)==oh5);
     CHECK(rb::wire::encode(sunrise_bag)==outfit_bytes);
 
@@ -779,6 +782,22 @@ int main(){
     legacy_plus_fifth.items.push_back({2,personal::Kind::ammo9x18,8,1000,0});
     const auto observed_empty_fifth=na::weapon_state(legacy_plus_fifth);
     CHECK(observed_empty_fifth&&observed_empty_fifth->reserves_known&&observed_empty_fifth->reserve==0&&observed_empty_fifth->reserves[0]==8);
+    auto sixth_reply=remote_native_inventory::receipt(ack,114,ammo_before);sixth_reply.value.status=na::Status::applied;
+    sixth_reply.value.weapon.reserves[5]=6;sixth_reply.value.native_ammo_pickup=nw::Ammo::h1_762;sixth_reply.value.native_ammo_count=6;
+    const auto ov26=na::wire::encode(sixth_reply);CHECK(!ov26.empty()&&ov26[3]==26&&ov26.size()==ov25.size()+2);
+    const auto ov26_read=na::wire::receipt(ov26.data(),ov26.size());
+    CHECK(ov26_read&&ov26_read->value.weapon.reserves[5]==6&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,114},*ov26_read,ammo_before));
+    auto noncanonical26=ov26;noncanonical26[noncanonical26.size()-2]=noncanonical26.back()=0;CHECK(!na::wire::receipt(noncanonical26.data(),noncanonical26.size()));
+    auto invalid_mode26=ov26;invalid_mode26[invalid_mode26.size()-3]=4;CHECK(!na::wire::receipt(invalid_mode26.data(),invalid_mode26.size()));
+    CHECK(!na::wire::receipt(ov26.data(),ov26.size()-1)&&na::wire::encode(mode_applied)==ov25);
+    for(auto section:{nw::Section::svd,nw::Section::svu}){
+        auto primary=ammo_before;primary.weapon.section=section;primary.weapon.capacity=10;primary.weapon.rounds=4;
+        primary.weapon.reserves[5]=6;primary.weapon.reserve=6;primary.capabilities|=na::reload_pm_cap;
+        CHECK(na::weapon_available(na::Verb::reload_pm,primary));
+        auto loaded=primary;loaded.status=na::Status::applied;loaded.weapon.rounds=10;loaded.weapon.reserve=0;loaded.weapon.reserves[5]=0;
+        CHECK(na::weapon_follows(na::Verb::reload_pm,primary,loaded));
+        loaded.weapon.reserves[0]--;CHECK(!na::weapon_follows(na::Verb::reload_pm,primary,loaded));
+    }
     auto different=ammo_before;different.weapon.section=nw::Section::hpsa;different.weapon.capacity=13;different.weapon.rounds=0;
     different.ammo_pickup_available=false;different.weapon.reserves={8,15,6};different.weapon.reserve=15;different.capabilities|=na::reload_pm_cap;CHECK(na::weapon_available(na::Verb::reload_pm,different));
     auto matching=different;matching.status=na::Status::applied;matching.weapon.rounds=13;matching.weapon.reserves[1]=2;matching.weapon.reserve=2;

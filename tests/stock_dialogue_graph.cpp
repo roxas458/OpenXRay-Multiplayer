@@ -542,6 +542,52 @@ int main(){
         // An unknown action is not the reviewed pure NPC memory.
         CHECK(!s.begin(bad,now));
     }
+    {
+        // Exact original Vano outfit-money topic. Root 0 remembers the
+        // explanation, then the stock NPC reply changes from the cold
+        // lacks-flag branch to the warm has-flag branch. The later original
+        // payment is a separate member choice against the actual wallet.
+        int told_index=0,told_data=0,paid_index=0,paid_data=0,npc_entity=0;
+        auto vano=f;vano.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        vano.graph.id="jup_a10_stalker_vano_outfit_money_yes";
+        const std::string told="jup_a10_stalker_vano_outfit_money_yes_told",paid="jup_a10_stalker_vano_get_money";
+        const std::string able="dialogs_jupiter.jup_a10_actor_has_outfit_money",unable="dialogs_jupiter.jup_a10_actor_has_not_outfit_money",fee="dialogs_jupiter.jup_a10_actor_give_outfit_money";
+        vano.graph.have={"jup_a10_stalker_vano_need_outfit_told"};vano.graph.lacks={paid};
+        vano.graph.nodes={
+            {"0","Ask","Ask",{},{},{},told,{"1","2"},false},
+            {"1","Cold","Cold",{},{told},{},told,{"11","12","13"},false},
+            {"2","Warm","Warm",{told},{},{},"",{"11","12","13"},false},
+            {"11","Pay","Pay",{},{},{able},paid,{"111"},false,fee},
+            {"111","Thanks","Thanks",{},{},{},"",{},false},
+            {"12","Cannot pay","Cannot pay",{},{},{unable},"",{"121"},false},
+            {"121","Again","Again",{},{},{},"",{},false},
+            {"13","Later","Later",{},{},{able},"",{"131"},false},
+            {"131","Fine","Fine",{},{},{},"",{},false}};
+        auto remember=flag;remember.dialogue=vano.graph.id;remember.phrase="0";remember.give_info=told;remember.label="Ask";
+        remember.story_info=tq::StoryInfo{&told_index,&told_data,{}};remember.source_identity={"fixture","fixture","pure_original_info",told,"0"};
+        auto cold=remember;cold.phrase="1";cold.label="Cold";cold.lacks={told};
+        auto money=flag;money.dialogue=vano.graph.id;money.phrase="11";money.give_info=paid;money.label="Pay";
+        money.story_info=tq::StoryInfo{&paid_index,&paid_data,{}};money.source_identity={"fixture","fixture","pure_original_info",paid,"0"};
+        money.reward=tq::MintReward{fee,5000,false,true,true};
+        vano.bags.guest.money=6000;vano.bags.guest.custody=personal::State{};vano.bags.guest.custody->money=6000;
+        vano.bags.counterparty=tq::NpcBalance{scope.npc,scope.story,scope.agent,scope.contact,&npc_entity,100};
+        vano.eligible={"0","1","11","111","121","13","131"};vano.effects={{"0",remember},{"1",cold},{"11",money}};
+        vano.info_reads={{told,false},{paid,false},{"jup_a10_stalker_vano_need_outfit_told",true}};
+        vano.reviewed={{"11",{{"stock_actor_wallet:positive",true}}},{"12",{{"stock_actor_wallet:negative",false}}},{"13",{{"stock_actor_wallet:positive",true}}}};
+        CHECK(sd::valid(vano));auto enter=s.begin(vano,now);CHECK(enter);
+        auto explained=s.choose(vano,enter->token,"0",now);CHECK(explained&&explained->quest&&explained->quest->give_info==told&&explained->resume&&explained->resume->reactive&&explained->npc_reply.empty());
+        auto after=vano;after.effects.erase("0");after.effects.erase("1");after.eligible.erase("1");after.eligible.insert("2");after.resumed_gives={told};after.info_reads[told]=true;
+        auto wrong=after;wrong.eligible.insert("1");CHECK(!s.resume(vano,wrong,*explained->resume,now));
+        auto fake=*explained->resume;fake.reply="1";CHECK(!s.resume(vano,after,fake,now));
+        auto next=s.resume(vano,after,*explained->resume,now);CHECK(next&&next->options.size()==2&&next->options[0].id=="11");
+        auto transfer=s.choose(after,next->token,"11",now);CHECK(transfer&&transfer->quest&&transfer->quest->give_info==paid&&transfer->quest->reward==money.reward&&!s.active());
+        // Returning later after the first original flag was already known:
+        // stock duplicate receive does not grant again and still says Warm.
+        auto returning=after;returning.resumed_gives.clear();auto again=s.begin(returning,now);CHECK(again);
+        auto warm=s.choose(returning,again->token,"0",now);CHECK(warm&&warm->npc_reply=="Warm"&&!warm->quest&&warm->next);s.clear();
+        auto bad=vano;bad.graph.nodes[1].lacks={"other_flag"};CHECK(!sd::valid(bad));
+        bad=vano;bad.graph.nodes[2].action="unreviewed";CHECK(!sd::valid(bad));
+    }
     // Exact direct stock give_info_portion on the guest's own utterance
     // is the same real flag effect, not an added XML give_info.
     auto direct_narrative=narrative_frame;direct_narrative.graph.nodes[4].info.clear();
