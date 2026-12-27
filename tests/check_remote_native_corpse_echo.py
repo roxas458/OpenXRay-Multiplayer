@@ -15,7 +15,7 @@ s=read(A+'corpse_ruck_source.inc')
 assert 'corpse_ruck_echo(' in s,'no exact original carried passive detector source'
 ordered(s[s.index('CSE_ALifeItem* corpse_ruck_echo('):], 'typeid(obj)!=typeid(CSimpleDetector)','eItemPlaceRuck','npc.attached(&item)','OXRMP_StockLooseDetectorOff','server_custody','cop_equipment::ordinary(personal::Kind::echo','e->can_save()','corpse_loot_offer','corpse_ruck_echo','personal::Kind::echo','begin_corpse_loot','corpse_ruck_echo','source.cop_gear_alias','begin_corpse_ruck','item.DestroyObject()')
 n=read(A+'ground_loot_native.inc')
-ordered(n[n.index('std::optional<pickup::Key> begin_box_pickup(CActor& actor'):],'(kind==personal::Kind::echo||kind==personal::Kind::jacket)&&prior&&prior->corpse','box_offer(actor,prior!=nullptr)','offer->same(*prior)','begin_corpse_loot')
+ordered(n[n.index('std::optional<pickup::Key> begin_box_pickup(CActor& actor'):],'(kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa)&&prior&&prior->corpse','box_offer(actor,prior!=nullptr)','offer->same(*prior)','begin_corpse_loot')
 j=read(A+'managed_world_drop.hpp')
 ordered(j,'corpse_supported(personal::Kind kind)','kind==personal::Kind::echo','begin_corpse_ruck(Key k','corpse_supported(k.kind)','k.cop_gear_alias&&k.kind!=personal::Kind::echo','k.host_ruck->parent')
 h=read(A+'managed_supply_checkpoint.hpp')
@@ -30,7 +30,7 @@ ordered(g,'remote_box_readiness','active.box_offer->corpse','remote_artifact_pic
 # New row is actual existing stock use-menu action, not reused ground Echo.
 panel=read(A+'managed_action_panel.hpp')
 ordered(panel,'box_slot(unsigned n)','Verb::take_corpse_echo','box_slot_available','open_box','box_choose')
-ui=read(A+'remote_private_bag_display.hpp');ordered(ui,'draw_box_menu','InventoryUtilities::GetEquipmentIconsShader','n<8','personal::Kind::echo','section(kind)')
+ui=read(A+'remote_private_bag_display.hpp');ordered(ui,'draw_box_menu','InventoryUtilities::GetEquipmentIconsShader','n<9','personal::Kind::echo','section(kind)')
 stock=(a.engine/'src/xrGame/CustomDetector.cpp').read_text(encoding='utf-8-sig')
 assert 'CCustomDetector::OnMoveToRuck' in stock
 print('REMOTE_NATIVE_CORPSE_ECHO_SOURCE_OK exact passive stock detector corpse debit, native private credit, distinct signed source receipt and original-use loot row')

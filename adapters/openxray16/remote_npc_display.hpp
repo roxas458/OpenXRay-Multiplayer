@@ -1127,13 +1127,13 @@ private:
     }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
-    static remote_live_scene::PartyProjection current_remote_party(const remote_live_scene::Presentation& image,
+    static remote_live_scene::PartyProjection current_remote_party(const std::shared_ptr<const remote_live_scene::PartyProjection>& image,
             const native_guest_role::Frame& installed){
         namespace rs=remote_live_scene;namespace nc=native_combat;namespace pn=native_player_names;
         rs::PartyProjection out{};
-        if(!image.party||!image.party->serial||image.party->serial>UINT32_MAX||!image.party->names||
-           !pn::valid(*image.party->names)||image.party->names->sequence!=image.party->serial)return out;
-        const auto& p=*image.party;auto role=p.names->ack;role.op=native_guest_role::Op::grant;
+        if(!image||!image->serial||image->serial>UINT32_MAX||!image->names||
+           !pn::valid(*image->names)||image->names->sequence!=image->serial)return out;
+        const auto& p=*image;auto role=p.names->ack;role.op=native_guest_role::Op::grant;
         if(!rs::follows_grant(role,installed))return out;
         if(!native_pm_presentation::valid(p.own_action))return {};
         if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty()||p.own_action.serial)return {};
@@ -1231,6 +1231,66 @@ public:
         remote_party_.reset();
 #endif
     }
+private:
+    void withdraw_remote_world(){
+        pool_.clear();host_={};deaths_.clear();corpses_.clear();ground_.clear();world_props_.clear();
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        roster_required_=true;roster_.reset();roster_frame_=Device.dwFrame;
+        remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=0;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+        remote_artifacts_.reset();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
+        remote_detail_.reset();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
+        remote_death_.reset();
+#endif
+    }
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+    void withdraw_remote_party(){
+        companions_.clear();remote_party_.reset();silence_pm_audio();
+        if(aimed_player_==PlayerRole::companion){aimed_name_.clear();aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);}
+    }
+    void refresh_remote_party(const Endpoint& peer,const native_guest_role::LocalSource& owner,
+            const native_guest_role::Frame& installed,Clock::time_point now){
+        remote_party_=current_remote_party(peer.checkpoint_native_party_view(owner),installed);
+        present_pm_audio(*remote_party_,installed,now);
+        if(remote_party_->gear&&!remote_party_->gear->rows.empty()){
+            try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}
+        }
+    }
+    void show_remote_party_only(const Endpoint& peer,const native_guest_role::LocalSource& owner,
+            const remote_native_motion::Feedback& installed,Clock::time_point now){
+        // Missing OY removes every NPC/world/host row. OG has an independent
+        // current signed real-role witness and must not lose its mesh/track.
+        withdraw_remote_world();refresh_remote_party(peer,owner,installed.grant,now);
+        (void)render_schedule_.frame(Device.dwFrame);auto& created=render_schedule_.created();
+        update_companions(remote_party_->poses,now,created,remote_party_->gear,&*remote_party_);
+        const auto companion_view=remote_party_->poses?std::optional<observer_scene::Frame>(remote_party_->poses->frame):std::nullopt;
+        choose_npc_name({}, {}, {}, companion_view,
+            [](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},
+            [&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);});
+        remote_rows_frame_=Device.dwFrame;
+    }
+    bool party_only_rows(const std::vector<const ISpatial*>& rows)const{
+        if(!remote_party_||!remote_party_->poses)return false;
+        // No OY receipt may authorize a world/host pointer. Check that every
+        // actual still-registered spatial row is exactly one independently
+        // signed current other-guest visual of this real owner.
+        for(const auto* row:rows){
+            bool matched=false;
+            for(const auto& [id,e]:companions_)if(e.mesh&&static_cast<const ISpatial*>(e.mesh.get())==row&&
+                std::any_of(remote_party_->poses->frame.rows.begin(),remote_party_->poses->frame.rows.end(),
+                    [&](const auto& visual){return visual.visual==id&&visual.model==e.model;})){
+                matched=true;break;
+            }
+            if(!matched)return false;
+        }
+        return true;
+    }
+#endif
+public:
     bool update_remote(Endpoint& peer,const bootstrap::Offer& offer,const native_guest_role::LocalSource& owner,
             const remote_native_motion::Feedback& installed){
         if(!native_safe()||!camera_valid_||!remote_scene_owner(peer,offer,owner,installed)||
@@ -1239,9 +1299,16 @@ public:
         // This explicitly requests only the signed read-only live scene on
         // the acknowledged role/socket. Pending send pressure is unavailable
         // presentation, never an old unsigned stream or mutation authority.
-        if(!peer.request_checkpoint_native_scene(owner)){withdraw_remote_scene();return true;}
-        const auto image=peer.checkpoint_native_scene_view(owner);
-        if(!image){withdraw_remote_scene();return true;}
+        const bool requested=peer.request_checkpoint_native_scene(owner);
+        const auto image=requested?peer.checkpoint_native_scene_view(owner):std::optional<remote_live_scene::Presentation>{};
+        if(!image){
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+            show_remote_party_only(peer,owner,installed,now);
+#else
+            withdraw_remote_scene();
+#endif
+            return true;
+        }
         if(!valid_remote_image(*image,offer,installed.grant.scope,now))return false;
         if(remote_sequence_floor_&&image->roster->sequence<remote_sequence_floor_)return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
@@ -1264,11 +1331,7 @@ public:
         const native_combat::View host_combat;
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
-        remote_party_=current_remote_party(*image,installed.grant);
-        present_pm_audio(*remote_party_,installed.grant,now);
-        if(remote_party_->gear&&!remote_party_->gear->rows.empty()){
-            try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}
-        }
+        refresh_remote_party(peer,owner,installed.grant,now);
         const auto companion_view=remote_party_->poses?std::optional<observer_scene::Frame>(remote_party_->poses->frame):std::nullopt;
         const auto player_name=[&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);};
 #else
@@ -1350,17 +1413,18 @@ public:
         if(remote_snapshot_sequence_){
             const auto still=peer.checkpoint_native_scene_view(owner);
             if(!still||!valid_remote_image(*still,offer,installed.grant.scope,Clock::now())||
-               still->roster->sequence!=remote_snapshot_sequence_)withdraw_remote_scene();
+               still->roster->sequence!=remote_snapshot_sequence_)withdraw_remote_world();
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
-            else if(!remote_detail_||!same_remote_detail(*remote_detail_,current_remote_detail(*still)))withdraw_remote_scene();
+            else if(!remote_detail_||!same_remote_detail(*remote_detail_,current_remote_detail(*still)))withdraw_remote_world();
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
-            else if(!remote_death_||!same_remote_death(*remote_death_,current_remote_death(*still)))withdraw_remote_scene();
-#endif
-#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
-            else if(!remote_party_||!same_remote_party(*remote_party_,current_remote_party(*still,installed.grant)))withdraw_remote_scene();
+            else if(!remote_death_||!same_remote_death(*remote_death_,current_remote_death(*still)))withdraw_remote_world();
 #endif
         }
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        const auto still_party=current_remote_party(peer.checkpoint_native_party_view(owner),installed.grant);
+        if(!remote_party_||!same_remote_party(*remote_party_,still_party))withdraw_remote_party();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
         // The signed view can expire between update and native row receipt.
         // Never allow a previous artifact palette to outlive its exact
@@ -1370,7 +1434,14 @@ public:
         }
 #endif
         auto rows=collect_registered_rows();
-        if(!rows||(!remote_snapshot_sequence_&&!rows->empty()))return {};
+        if(!rows)return {};
+        if(!remote_snapshot_sequence_&&!rows->empty()){
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+            if(!party_only_rows(*rows))return {};
+#else
+            return {};
+#endif
+        }
         return rows;
     }
 #endif

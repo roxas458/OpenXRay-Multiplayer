@@ -177,7 +177,7 @@ std::pair<CArtefact*,float> CAfList::OXRMP_ScanDetached(Fvector position,const I
     path=game/'ParticlesPlayer.h';out[path]=replace(source(path),'    void net_SpawnParticles();',
         '    void net_SpawnParticles();\n    bool OXRMP_ParticleOwner(const IGameObject* expected) const noexcept { return expected && m_self_object==expected; }','exact stock artifact particle owner')
     path=game/'Artefact.h';out[path]=replace(source(path),'    bool CanBeInvisible();',
-        '    bool CanBeInvisible();\n    bool OXRMP_DetectorRevealOwner() const noexcept;\n    const shared_str& OXRMP_DetectorIdleParticles() const noexcept { return m_sParticlesName; }','exact actual stock artefact reveal resource witness')
+        '    bool CanBeInvisible();\n    bool OXRMP_DetectorRevealOwner() const noexcept;\n    bool OXRMP_PassiveLootOwner(const IGameObject* owner,bool lights,float range,float r,float g,float b) const noexcept;\n    const shared_str& OXRMP_DetectorIdleParticles() const noexcept { return m_sParticlesName; }','exact actual stock artefact reveal resource witness')
     path=game/'Artefact.cpp';data=replace(source(path),'#include "Artefact.h"','#include "Artefact.h"\n#include <cmath>','finite stock reveal resource check');out[path]=replace(data,'bool CArtefact::CanBeInvisible() { return (m_detectorObj != NULL); }',
         """bool CArtefact::CanBeInvisible() { return (m_detectorObj != NULL); }
 bool CArtefact::OXRMP_DetectorRevealOwner() const noexcept
@@ -187,6 +187,19 @@ bool CArtefact::OXRMP_DetectorRevealOwner() const noexcept
         (getVisible() || (!m_bLightsEnabled || (!m_pTrailLight && GEnv.Render &&
             std::isfinite(m_fTrailLightRange) && m_fTrailLightRange>0.f && m_fTrailLightRange<=100.f &&
             std::isfinite(m_TrailLightColor.r) && std::isfinite(m_TrailLightColor.g) && std::isfinite(m_TrailLightColor.b))));
+}
+// Actual stock OnH_A_Chield cleared the detector path, stopped its
+// lights/particles. The normal just-before-destroy detach restarts them;
+// require the original native owner and safe loaded recreation fields.
+bool CArtefact::OXRMP_PassiveLootOwner(const IGameObject* owner,bool lights,float range,float r,float g,float b) const noexcept
+{
+    return owner && H_Parent()==owner && GetState()==eHidden && !IsPending() && !m_activationObj &&
+        m_detectorObj && m_detectorObj->m_parent==this && !m_detectorObj->m_currPatrolPath &&
+        !m_detectorObj->m_currPatrolVertex && !m_pTrailLight && m_CarringBoneID==UINT16_MAX &&
+        OXRMP_ParticleOwner(static_cast<const IGameObject*>(this)) && m_bLightsEnabled==lights &&
+        (!lights || (GEnv.Render && std::isfinite(range) && range>0.f && range<=100.f &&
+            m_fTrailLightRange==range && std::isfinite(r) && std::isfinite(g) && std::isfinite(b) &&
+            m_TrailLightColor.r==r && m_TrailLightColor.g==g && m_TrailLightColor.b==b));
 }""",'no detached/scripted artifact reveal or unsafe light recreation')
     path=game/'Artefact.h';out[path]=replace(out[path],'    virtual void CreateArtefactActivation();',
         '    virtual void CreateArtefactActivation();\n    void OXRMP_LoadPassiveArtefactParameters(LPCSTR section);','shared original numeric artifact loader')

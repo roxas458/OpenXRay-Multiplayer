@@ -205,6 +205,8 @@ void remote_box_readiness(Row& r,const personal::State& actual,u64 step,native_g
     if(!active.box_offer||!active.box_edition)return;
     if(active.box_offer->corpse&&std::any_of(active.box_offer->children.begin(),active.box_offer->children.end(),[](const auto& item){return item.kind==personal::Kind::echo;})&&
        remote_artifact_pickup_ready(r,actual,step,personal::Kind::echo))value.box_mask|=na::corpse_echo_bit;
+    if(active.box_offer->corpse&&std::any_of(active.box_offer->children.begin(),active.box_offer->children.end(),[](const auto& item){return item.kind==personal::Kind::medusa;})&&
+       remote_artifact_pickup_ready(r,actual,step,personal::Kind::medusa))value.box_mask|=na::corpse_medusa_bit;
     if(active.box_offer->corpse&&std::any_of(active.box_offer->children.begin(),active.box_offer->children.end(),[](const auto& item){return item.kind==personal::Kind::jacket;})){
         const auto sunrise=managed_supply::jacket_native::config(personal::OutfitSection::sunrise);
         if(sunrise&&managed_supply::jacket_native::mesh_exists(*sunrise)&&
@@ -473,7 +475,7 @@ native_guest_action::Outcome remote_inventory_pickup_begin(Row& r,const personal
     const bool box=remote_native_inventory::box_action(verb);
     auto& owner=*r.managed->remote_active;const auto offered=box?owner.box_offer:std::nullopt;
     const auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
-    const bool weapon=verb==na::Verb::pickup_weapon,ammo=verb==na::Verb::pickup_ammo,echo=na::echo_verb(verb)||na::corpse_echo_verb(verb),medusa=na::medusa_verb(verb),jacket=na::jacket_verb(verb)||na::corpse_sunrise_verb(verb);
+    const bool weapon=verb==na::Verb::pickup_weapon,ammo=verb==na::Verb::pickup_ammo,echo=na::echo_verb(verb)||na::corpse_echo_verb(verb),medusa=na::medusa_verb(verb)||na::corpse_medusa_verb(verb),jacket=na::jacket_verb(verb)||na::corpse_sunrise_verb(verb);
     const auto kind=box?remote_native_inventory::box_kind(verb):weapon?personal::Kind::weapon:ammo?personal::Kind::ammo:echo?personal::Kind::echo:medusa?personal::Kind::medusa:jacket?personal::Kind::jacket:personal::Kind::medkit;
     const auto outfit=jacket?std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}:std::nullopt;
     if((box&&(!offered||!owner.box_offer||!offered->same(*owner.box_offer)||(na::corpse_gear_verb(verb)&&!offered->corpse)))||(!box&&!weapon&&!ammo&&!echo&&!medusa&&!jacket&&verb!=na::Verb::pickup_medkit)||!remote_native_inventory::available(verb,denied)||
@@ -552,12 +554,15 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             const auto actual=bag.capture([&](const auto& e){return exact_supply(r,e);});
             const auto others=remote_inventory_peers(r,step);
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others))return fault();
-            if(key.kind==personal::Kind::echo&&key.host_ruck&&key.host_ruck->parent){
-                if(!wp::journal().credited(key,wp::Clock::now())||!active.custody.note_echo_corpse_pickup(mark,key,*current,*actual))return fault();
+            if(key.host_ruck&&key.host_ruck->parent){
+                const bool echo=key.kind==personal::Kind::echo;
+                if(!wp::journal().credited(key,wp::Clock::now())||
+                   !(echo?active.custody.note_echo_corpse_pickup(mark,key,*current,*actual):active.custody.note_medusa_corpse_pickup(mark,key,*current,*actual)))return fault();
                 const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
                 active.box_offer.reset();active.box_probe_at=0;
                 auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
-                value.native_echo_pickup=true;value.native_box_code=na::corpse_echo_code;
+                value.native_echo_pickup=echo;value.native_medusa_pickup=!echo;
+                value.native_box_code=echo?na::corpse_echo_code:na::corpse_medusa_code;
                 if(!na::valid(value))return fault();active.inventory_pickup.reset();active.inventory_receipt=value;return true;
             }
             const auto received=managed_supply::world_drop::movement_receipt(*actual,key.kind,

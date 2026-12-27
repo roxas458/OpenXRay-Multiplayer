@@ -174,6 +174,41 @@ CSE_ALifeItem* corpse_ruck_sunrise(CAI_Stalker& npc,CInventoryItem& item,CSE_ALi
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
+// A real passive carried original Medusa, not a revealed loose object
+// or an artifact still associated with an anomaly, script, active belt
+// or special story. Normal native detach and original binder destruction
+// remain the sole source loss path.
+CSE_ALifeItem* corpse_ruck_medusa(CAI_Stalker& npc,CInventoryItem& item,CSE_ALifeHumanStalker& actor){
+    using namespace managed_supply;
+    auto& obj=item.object();auto& inv=npc.inventory();const auto id=obj.ID();const auto config=medusa_native::config();
+    if(!config||(config->class_id==medusa_native::cop_class?typeid(obj)!=typeid(CGraviArtefact):typeid(obj)!=typeid(CElectricBall))||
+       npc.g_Alive()||actor.g_Alive()||npc.ID()!=actor.ID||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||
+       obj.H_Parent()!=&npc||!obj.Visual()||obj.GetClassId()!=config->class_id||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),medusa_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(medusa_recipe::section,obj.cName().c_str(),id)||
+       obj.story_id()!=INVALID_STORY_ID||bool(obj.GetScriptBinderObject())!=config->script_binding||obj.spawn_ini()||item.IsQuestItem()||
+       item.is_helper_item()||item.has_any_upgrades()||item.GetDropManual()||!item.CanTake()||!item.CanTrade()||
+       item.GetCondition()!=1.f||!item.Belt()||item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||
+       std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||
+       std::count(inv.m_belt.begin(),inv.m_belt.end(),&item)||npc.attached(&item)||
+       Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
+    auto* a=obj.cast_artefact();
+    if(!a||static_cast<CGameObject*>(a)!=&obj||!a->CanBeInvisible()||
+       !a->OXRMP_PassiveLootOwner(&npc,config->lights,config->light_range,config->color[0],config->color[1],config->color[2])||
+       !medusa_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
+       (config->particles.empty()?a->OXRMP_DetectorIdleParticles().size()!=0:a->OXRMP_DetectorIdleParticles()!=config->particles.c_str())||!medusa_native::numeric_exact(*a,*config))return nullptr;
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItemArtefact*>(Level().Server->ID_to_entity(id));
+    if(!e||!actor.owner||!server_custody(*e,*actor.owner,sim.objects().object(id,true),&actor,id,medusa_recipe::section,actor.ID)||
+       !medusa_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||
+       e->ID_Phantom!=UINT16_MAX||e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||
+       !e->name_replace()||!handoff::generated_name(medusa_recipe::section,e->name_replace(),id)||sim.graph().level().object(id,true)||
+       pSettings->line_exist(medusa_recipe::section,"story_id"))return nullptr;
+    if(config->script_binding&&!cop_medusa::ordinary(id,&obj))return nullptr;
+    const auto& points=sim.graph().objects();
+    return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
+}
 CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
     if(!k.host_ruck||!k.host_ruck->parent||!pickup_server_absent(k))return nullptr;
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(k.host_ruck->parent));
@@ -200,6 +235,12 @@ std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker
             if(children.size()>personal::capacity)return {};
             continue;
         }
+        if(!std::strcmp(section,managed_supply::medusa_recipe::section)){
+            auto* native=corpse_ruck_medusa(npc,*item,entity);
+            if(native)children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),personal::Kind::medusa});
+            if(children.size()>personal::capacity)return {};
+            continue;
+        }
         for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
             auto* native=corpse_ruck_supply(npc,*item,entity,row.kind);if(!native)break;
             children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),row.kind});
@@ -216,7 +257,7 @@ std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup:
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer.corpse->parent));
     auto* native=npc?corpse_ruck_anchor(*npc):nullptr;auto* supply=smart_cast<CInventoryItem*>(&item);
     if(!npc||!native||static_cast<CGameObject*>(npc)!=offer.corpse->object||static_cast<const CSE_Abstract*>(native)!=offer.corpse->entity||!supply||
-       (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity)return {};
+       (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):chosen.kind==personal::Kind::medusa?corpse_ruck_medusa(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity)return {};
     auto before=corpse_ruck_roster(*npc,*native,item.ID(),&item,false);if(!before)return {};
     auto expected=*offer.corpse;
     const auto row=std::find_if(expected.remaining.begin(),expected.remaining.end(),[&](const auto& r){return r.id==item.ID();});

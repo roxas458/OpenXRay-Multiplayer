@@ -440,6 +440,28 @@ int main(int argc,char** argv){
     CHECK(continued_or&&reader.acknowledge_checkpoint_native_motion(source_local,*continued_or)&&
           attached_receipt.live()&&primary.active()&&reader.active());
 
+    // Actual authenticated OG subscription and complete host name/party
+    // projection are available on the exact native role even before any OY
+    // NPC subscription or roster receipt. This fixture has only one native
+    // guest, so no additional mock companion body is manufactured.
+    if(argc==2&&std::string_view(argv[1])=="--og-independent"){
+        auto installed=continued_or->grant.sequence;
+        CHECK(!reader.checkpoint_native_scene_view(source_local)&&!reader.checkpoint_native_party_view(source_local));
+        auto tick=[&]{native_tick();if(const auto feedback=reader.checkpoint_native_motion_view(source_local)){
+            if(feedback->grant.sequence>installed&&reader.acknowledge_checkpoint_native_motion(source_local,*feedback))installed=feedback->grant.sequence;
+        }
+            (void)reader.request_checkpoint_native_party(source_local,"Fixture Guest");
+            primary.publish_checkpoint_native_party(true,{},model_id("actors/fixture"),"Fixture Host");
+        };
+        CHECK(attached_wait([&]{tick();return reader.checkpoint_native_party_view(source_local)!=nullptr;}));
+        const auto party=reader.checkpoint_native_party_view(source_local);
+        CHECK(party&&party->poses&&party->poses->frame.rows.empty()&&party->names&&
+              party->names->nickname=="Fixture Guest"&&!reader.checkpoint_native_scene_view(source_local)&&
+              !reader.checkpoint_native_party_view({}));
+        local_actor.retire();CHECK(!reader.checkpoint_native_party_view(source_local));
+        std::cout<<"CHECKPOINT_OG_INDEPENDENT_OK actual authenticated party receipt without OY scene, exact owner retirement\n";return 0;
+    }
+
     // Existing standard active socket must outlive the redundant OT
     // admission role's TTL while actual owner samples + installed OR ACKs
     // continue. The old pre-admission getter is closed, no old role re-ACK.

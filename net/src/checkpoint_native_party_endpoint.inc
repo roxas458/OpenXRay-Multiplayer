@@ -142,3 +142,18 @@ bool Endpoint::request_checkpoint_native_party(const native_guest_role::LocalSou
         local.party_subscription=*frame.names;++local.party_request_serial;local.party_requested_at=now;return true;
     }catch(...){return false;}
 }
+
+std::shared_ptr<const remote_live_scene::PartyProjection> Endpoint::checkpoint_native_party_view(const native_guest_role::LocalSource& owner)const{
+    const auto now=Clock::now();
+    if(!checkpoint_native_guest_receipt()||!p_->checkpoint_scene_guest_open(now)||!p_->checkpoint_motion_guest->owner.same(owner))return {};
+    const auto& local=*p_->checkpoint_motion_guest;
+    if(!local.party_subscription)return {};
+    const auto party=local.party_mirror.fresh(now);
+    if(party&&party->names&&party->names->proposal==local.party_subscription->proposal&&
+       party->names->nickname==local.party_subscription->nickname&&
+       native_player_names::follows(local.party_subscription->ack,party->names->ack)){
+        auto role=party->names->ack;role.op=native_guest_role::Op::grant;
+        if(remote_live_scene::follows_grant(role,local.acknowledged->grant))return party;
+    }
+    return {};
+}

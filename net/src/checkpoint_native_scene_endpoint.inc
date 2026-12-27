@@ -142,10 +142,6 @@ std::optional<remote_live_scene::Presentation> Endpoint::checkpoint_native_scene
     auto scene=local.scene_mirror.fresh(now);
     if(scene&&local.detail_subscription)scene->detail=local.detail_mirror.fresh(*scene,now);
     if(scene&&local.death_subscription)scene->death=local.death_mirror.fresh(*scene,now);
-    if(scene&&local.party_subscription){
-        auto party=local.party_mirror.fresh(now);
-        if(party&&party->names&&party->names->proposal==local.party_subscription->proposal&&
-           party->names->nickname==local.party_subscription->nickname)scene->party=std::move(party);
-    }
+    if(scene)scene->party=checkpoint_native_party_view(owner);
     return scene;
 }

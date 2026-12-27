@@ -839,6 +839,21 @@ int main(){
     auto unbelt_receipt=ri::receipt(ack,200,after_belt);unbelt_receipt.value.status=na::Status::applied;
     unbelt_receipt.value.medusa_belt_active=false;unbelt_receipt.value.native_medusa_unbelt=true;
     CHECK(ri::follows(unbelt_request,unbelt_receipt,after_belt));
+    auto corpse_medusa_before=*signed_medusa_before;corpse_medusa_before.echo_active=false;
+    corpse_medusa_before.medusa_pickup_available=false;corpse_medusa_before.box_mask=na::corpse_medusa_bit;
+    CHECK(ri::available(na::Verb::take_corpse_medusa,corpse_medusa_before)&&!ri::available(na::Verb::pickup_medusa,corpse_medusa_before));
+    const na::Request corpse_medusa_request{ack,na::Verb::take_corpse_medusa,113};
+    auto corpse_medusa_receipt=ri::receipt(ack,113,*signed_medusa_after);corpse_medusa_receipt.value.echo_active=false;
+    corpse_medusa_receipt.value.native_box_code=na::corpse_medusa_code;
+    const auto corpse_medusa_bytes=na::wire::encode(corpse_medusa_receipt);
+    const auto corpse_medusa_read=na::wire::receipt(corpse_medusa_bytes.data(),corpse_medusa_bytes.size());
+    CHECK(corpse_medusa_read&&ri::follows(corpse_medusa_request,*corpse_medusa_read,corpse_medusa_before));
+    auto wrong_corpse_medusa=corpse_medusa_receipt;wrong_corpse_medusa.value.native_box_code=0;
+    CHECK(!ri::follows(corpse_medusa_request,wrong_corpse_medusa,corpse_medusa_before));
+    auto wrong_medusa_request=corpse_medusa_request;wrong_medusa_request.verb=na::Verb::pickup_medusa;
+    CHECK(!ri::follows(wrong_medusa_request,corpse_medusa_receipt,*signed_medusa_before));
+    wrong_corpse_medusa=corpse_medusa_receipt;++wrong_corpse_medusa.value.medkits;
+    CHECK(!ri::follows(corpse_medusa_request,wrong_corpse_medusa,corpse_medusa_before));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

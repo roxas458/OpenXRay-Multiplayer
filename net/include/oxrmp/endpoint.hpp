@@ -244,6 +244,9 @@ public:
     void publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>&,
         std::uint64_t actual_host_model,const std::string& actual_host_name);
     bool request_checkpoint_native_party(const native_guest_role::LocalSource&,const std::string& nickname);
+    // Separately signed complete actual native party projection, never
+    // conditional on unrelated NPC scene packet delivery.
+    std::shared_ptr<const remote_live_scene::PartyProjection> checkpoint_native_party_view(const native_guest_role::LocalSource&)const;
     bool request_checkpoint_native_scene(const native_guest_role::LocalSource&);
     std::optional<remote_live_scene::Presentation> checkpoint_native_scene_view(const native_guest_role::LocalSource&)const;
 #define OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT 1
