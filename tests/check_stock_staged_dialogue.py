@@ -20,7 +20,7 @@ for want in ['bool(resume_graph)!=bool(resumed_gives)', '!sd::stageable_topic(*r
              'managed_conversations().invalidate_after_write()', 'if(step->resume->reactive)', 'npc_wallet_close=s->managed&&!roles->at(n.id)', 'exact,wallet}', 'reactive_passive=s->managed&&warm']:
  assert want in n,want
 start=n.index('const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);')
-assert start<n.index('if(step->resume){',start)<n.index('visit.resume(inspected->frame',start)<n.index('return {Status::committed',start)
+assert start<n.index('if(step->resume){',start)<n.index('visit.finish_terminal(inspected->frame',start)<n.index('return {Status::committed',start)<n.index('visit.resume(inspected->frame',start)<n.index('visit.clear();return {Status::committed',n.index('visit.resume(inspected->frame',start))
 assert 'for(auto& slot:slots_)slot.session.clear();' in party
 if args.private_input:
  with zipfile.ZipFile(args.private_input/'configs.zip') as archive:

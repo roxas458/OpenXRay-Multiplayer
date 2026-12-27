@@ -35,6 +35,7 @@ extern float cammera_into_collision_shift;
 #include "stock_story_life_native.hpp"
 #include "stock_faction_dialogue_native.hpp"
 #include "stock_party_recruitment_native.hpp"
+#include "stock_zulus_counter_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -1133,6 +1134,11 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             });
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
+        }
+        if(stock_zulus_counter::find(callback)){
+            if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};
+            const auto checked=stock_zulus_counter::review(GEnv.ScriptEngine->lua(),callback,stock_topic,stock_phrase,*g_actor,*canonical_contact);
+            if(!checked)return {};identity=checked->identity;return checked->passed;
         }
         if(callback==stock_party_recruitment::predicate){
             if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};
@@ -2405,6 +2411,10 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             try{
                 const auto next=inspect_graph(ticket,witness,read_actor,&topic,nullptr,&inspected->frame.graph,&step->resume->gives);
                 if(next&&exclusive.clean()&&managed_conversations().bound(visit,next->frame.scope)&&!managed_conversations().occupied(next->frame.scope,&visit)){
+                    if(step->resume->terminal){
+                        const auto reply=visit.finish_terminal(inspected->frame,next->frame,*step->resume);
+                        if(reply)return {Status::committed,{},inspected->npc,std::move(step->selected),*reply,exact,wallet};
+                    }
                     auto offer=visit.resume(inspected->frame,next->frame,*step->resume,Clock::now());
                     if(offer){
                         // For stock reply predicates that depend on the exact

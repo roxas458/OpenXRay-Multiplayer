@@ -557,6 +557,32 @@ int main(){
         tampered=monolith;tampered.graph.nodes[2].info="jup_b218_monolith_hired";CHECK(!sd::valid(tampered)); // an agreement is not a hire
         tampered=monolith;tampered.graph.id="third_party_topic";CHECK(!sd::valid(tampered));
     }
+    {
+        namespace z=stock_zulus_counter;
+        CHECK(z::evaluate(z::rules[0],0)==true&&z::evaluate(z::rules[0],3)==false&&z::evaluate(z::rules[1],3)==true);
+        CHECK(!z::evaluate(z::rules[1],4)&&!z::allowed(z::rules[1],z::topic,"1"));
+        auto report=narrative_frame;report.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        report.graph.id=std::string(z::topic);report.graph.have={"jup_b218_pripyat_group_gathering"};report.graph.lacks={std::string(z::told),"jup_b218_gather_squad_complete"};
+        report.graph.nodes={
+            {"0","Ask","Ask",{},{},{},std::string(z::told),{"1","2"},false},
+            {"1","Partial","Partial",{},{},{std::string(z::rules[0].callback)},"",{},false},
+            {"2","Complete","Complete",{},{},{std::string(z::rules[1].callback)},"",{},false}};
+        report.eligible={"0","2"};report.reviewed={{"1",{{"stock_zulus_count:3",false}}},{"2",{{"stock_zulus_count:3",true}}}};
+        auto actual=flag;actual.dialogue=report.graph.id;actual.phrase="0";actual.give_info=std::string(z::told);actual.label="Ask";
+        actual.source_identity={"fixture","fixture","pure_original_info",actual.give_info,"0"};actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        report.effects={{"0",actual}};report.info_reads={{std::string(z::told),false}};
+        CHECK(sd::valid(report));auto offered=s.begin(report,now);CHECK(offered);
+        auto reply=s.choose(report,offered->token,"0",now);
+        CHECK(reply&&reply->quest&&reply->resume&&reply->resume->terminal&&reply->npc_reply.empty()&&!reply->next&&!s.active());
+        auto after=report;after.effects.clear();after.resumed_gives={std::string(z::told)};after.info_reads[std::string(z::told)]=true;
+        CHECK(sd::valid(after)&&!s.begin(after,now));
+        auto changed=after;changed.eligible={"0","1"};changed.reviewed={{"1",{{"stock_zulus_count:2",true}}},{"2",{{"stock_zulus_count:2",false}}}};
+        CHECK(sd::valid(changed)&&!s.finish_terminal(report,changed,*reply->resume));
+        CHECK(s.finish_terminal(report,after,*reply->resume)=="Complete");
+        auto forged=report;forged.graph.nodes[2].info="jup_b218_gather_squad_complete";CHECK(!sd::valid(forged));
+        report.eligible={"0","1"};report.reviewed=changed.reviewed;offered=s.begin(report,now);CHECK(offered);
+        reply=s.choose(report,offered->token,"0",now);CHECK(reply&&reply->resume&&s.finish_terminal(report,changed,*reply->resume)=="Partial");
+    }
     auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
     later.info_reads=after_unlock;
     CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();

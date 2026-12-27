@@ -293,6 +293,7 @@ CHECKS = (
     ("check_cop_actor_wallet_predicates.py", "positional"),
     ("check_cop_faction_recruitment.py", "positional"),
     ("check_cop_party_recruitment.py", "positional"),
+    ("check_cop_zulus_counter.py", "positional"),
     ("check_managed_dialogue_party.py", ""),
     ("check_guest_story_party_roles.py", ""),
     ("check_stock_dialogue_conjunction.py", "positional"),

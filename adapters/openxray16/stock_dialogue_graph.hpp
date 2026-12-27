@@ -5,6 +5,7 @@
 #include "stock_actor_wallet_condition_rules.hpp"
 #include "stock_faction_dialogue_rules.hpp"
 #include "stock_party_recruitment_rules.hpp"
+#include "stock_zulus_counter_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -104,6 +105,21 @@ inline bool equivalent_npc_reply(const Node& a,const Node& b){
 // Original info effects may have no continuation or only unconditional,
 // purely decorative terminal NPC replies. A new task/info condition may not
 // be hidden behind a not-yet-executed original transition.
+// The exact original Zulus party-report dialogue gives its told flag
+// before evaluating two complementary, entirely passive NPC replies.
+inline bool count_closing_replies(const Graph& g,const Node& n){
+    namespace z=stock_zulus_counter;
+    if(g.id!=z::topic||g.nodes.size()!=3||!g.conditions.empty()||!g.topic_action.empty()||
+       g.have!=std::vector<std::string>{"jup_b218_pripyat_group_gathering"}||
+       g.lacks!=std::vector<std::string>{std::string(z::told),"jup_b218_gather_squad_complete"}||
+       n.id!="0"||n.info!=z::told||!n.more_info.empty()||!n.disable.empty()||!n.action.empty()||
+       !n.conditions.empty()||!n.have.empty()||!n.lacks.empty()||n.next!=std::vector<std::string>{"1","2"})return false;
+    for(const auto& id:n.next){const auto* reply=g.get(id);
+        if(!reply||reply->text.empty()||!reply->next.empty()||reply->finalizer||info_effect(*reply)||!reply->action.empty()||
+           !reply->have.empty()||!reply->lacks.empty()||reply->conditions.size()!=1)return false;
+        const auto* rule=z::find(reply->conditions.front());if(!rule||!z::allowed(*rule,g.id,id))return false;
+    }return true;
+}
 inline bool pure_closing_replies(const Graph& g,const Node& n){
     const Node* first=nullptr;
     for(const auto& id:n.next){
@@ -290,6 +306,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(!n.disable.empty()&&gifts.count(n.disable))return {};
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
+    if(g.id==stock_zulus_counter::topic&&(!g.get("0")||!count_closing_replies(g,*g.get("0"))))return {};
     if(has_silent_nodes(g))return pure_hub_roles(g);
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
@@ -298,6 +315,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
         if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& callback){
             if(const auto* rule=stock_faction_dialogue::find(callback))return stock_faction_dialogue::allows(*rule,g.id,n.id,true);
+            if(const auto* rule=stock_zulus_counter::find(callback))return stock_zulus_counter::allowed(*rule,g.id,n.id);
             return speaker_independent_condition_name(callback);
         }))return false; // other NPC-side predicates cannot use member custody
         if(!guest&&!n.more_info.empty()&&!n.action.empty()&&((n.action!="dialogs.break_dialog"&&!stock_dialogue_money::find(n.action))||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
@@ -310,7 +328,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
-        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)&&!reactive_member_reply(g,n)):!pure_staged_npc(g,n))return {};
+        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)&&!reactive_member_reply(g,n)&&!count_closing_replies(g,n)):!pure_staged_npc(g,n))return {};
     }
     return parity;
 }
@@ -363,7 +381,7 @@ inline bool valid(const Frame& f){
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
-            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)):(pure_staged_npc(f.graph,n)||money_staged_npc_close(f.graph,n)))&&
+            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)||count_closing_replies(f.graph,n)):(pure_staged_npc(f.graph,n)||money_staged_npc_close(f.graph,n)))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
@@ -387,6 +405,7 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
+        if(count_closing_replies(f.graph,*n)&&(!f.scope.managed||d.kind!=tq::Kind::story||!stageable(d)))return false;
         if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):(pure_staged_npc(f.graph,*n)||money_staged_npc_close(f.graph,*n)))&&
            (!f.scope.managed||!stageable_effect(f.graph,*n,d)))return false;
         if(!parity->at(id)&&money_staged_npc_close(f.graph,*n)&&(!money_close_effect(f.graph,*n,d)||
@@ -447,7 +466,7 @@ inline bool same(const Frame& a,const Frame& b){
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
-struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{};};
+struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{},terminal{};};
 struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};};
 class Session final{
     using Time=tq::Clock::time_point;
@@ -498,6 +517,7 @@ class Session final{
                     }
                 }
             }
+            else if(count_closing_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&stageable(effect->second)&&npc_after(f,n);
             else if(pure_staged_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&stageable(effect->second);
             else if(const auto* npc=npc_after(f,n)){
                 const auto closing=f.effects.find(npc->id);
@@ -569,7 +589,7 @@ public:
     // choice. Re-open exactly the authored next member rows after the
     // native canonical Gate has committed and invalidated every old offer.
     std::optional<Offer> resume(const Frame& before,const Frame& fresh,const Continuation& next,Time now)noexcept{
-        if(!owner()||active()||!next.origin||next.origin!=next_)return {};
+        if(!owner()||active()||!next.origin||next.origin!=next_||next.terminal)return {};
         try{
             if(!valid(before)||!valid(fresh)||!tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||
                before.npc_label!=fresh.npc_label||fresh.resumed_gives!=next.gives)return {};
@@ -601,6 +621,21 @@ public:
             if(grants!=next.gives)return {};
             frame_=fresh;until_=now+std::chrono::seconds(20);auto offer=choices(fresh,next.successors);if(!offer)clear();return offer;
         }catch(...){clear();return {};}
+    }
+    std::optional<std::string> finish_terminal(const Frame& before,const Frame& fresh,const Continuation& next)noexcept{
+        if(!owner()||active()||!next.terminal||next.reactive||!next.origin||next.origin!=next_||!next.successors.empty())return {};
+        try{
+            const auto* member=before.graph.get(next.selected);const auto* live=fresh.graph.get(next.selected);
+            const auto effect=before.effects.find(next.effect);
+            if(!member||!live||next.effect!=next.selected||!count_closing_replies(before.graph,*member)||!valid(before)||!valid(fresh)||
+               !tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||before.npc_label!=fresh.npc_label||
+               !eligible(before,*member)||effect==before.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)||
+               next.gives!=std::set<std::string>{member->info}||fresh.resumed_gives!=next.gives||fresh.effects.count(member->id)||
+               before.reviewed!=fresh.reviewed)return {};
+            const auto* expected=npc_after(before,*member);const auto* reply=npc_after(fresh,*live);
+            if(!expected||!reply||expected->id!=next.reply||reply->id!=next.reply)return {};
+            return reply->label; // exact current original terminal response, never a speculative one
+        }catch(...){return {};}
     }
     bool current(const Frame& f,Time now)const noexcept{
         try{
@@ -637,6 +672,11 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
+            if(count_closing_replies(f.graph,*selected)){
+                const auto effect=f.effects.find(selected->id);const auto* reply=npc_after(f,*selected);
+                if(!f.scope.managed||!f.resumed_gives.empty()||!reply||effect==f.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)){clear();return {};}
+                result.quest=effect->second;result.resume=Continuation{token,selected->id,reply->id,selected->id,{}, {selected->info},false,true};clear();return result;
+            }
             if(const auto* warm=reactive_member_reply(f.graph,*selected)){
                 const auto effect=f.effects.find(selected->id);const auto absent=f.info_reads.find(selected->info);
                 if(!f.scope.managed||absent==f.info_reads.end()){clear();return {};}
