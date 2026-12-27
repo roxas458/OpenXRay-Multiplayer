@@ -54,11 +54,22 @@ inline constexpr std::string_view fallback=R"LUA(		if t == nil and k == 0 and se
 )LUA";
 inline constexpr int party_query_line=238; // original line 224 + fallback line 14
 // Exact original dynamic terminal flag, native task and literal reward.
-struct RewardRule{std::string_view task,level,flag;std::uint32_t money;};
-inline constexpr std::array<RewardRule,3> rewards{{
-    {"zat_b14_learn_about_strange_occurrence","zaton","zat_b14_give_item_linker",3000},
-    {"zat_b14_learn_about_strange_occurrence_by_stalkers","zaton","zat_b14_give_item_linker",3000},
-    {"jup_b6_employ_stalkers","jupiter","jup_b6_employed_stalker_reward_taken",3000}
+enum class RewardWorld{none,b14_one,b14_two};
+struct RewardRule{
+    std::string_view task,level,flag,money_text;std::uint32_t money; // maximum original finite amount
+    unsigned completion_list{};std::string_view completion_flag{};RewardWorld on_complete=RewardWorld::none;
+    // One exact original negative info branch and unconditional fallback.
+    std::string_view absent_flag{},absent_text{};std::uint32_t absent_money{};
+};
+inline constexpr std::array<RewardRule,5> rewards{{
+    {"zat_b14_learn_about_strange_occurrence","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_one},
+    {"zat_b14_learn_about_strange_occurrence_by_stalkers","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_two},
+    {"jup_b6_employ_stalkers","jupiter","jup_b6_employed_stalker_reward_taken","3000",3000},
+    {"zat_b5_barmen_reward","zaton","zat_b5_barmen_give_revard","3500",3500,0,"zat_b5_task_end"},
+    // Original task begins on Zaton but this completion dialogue is in
+    // Jupiter, with Trapper. Do not equate LTX file region with live map.
+    {"zat_b106_hunt_himera","jupiter","jup_b220_trapper_zaton_chimera_hunted_told","3000",3000,3,{},RewardWorld::none,
+        "zat_b106_one_hit","2000",2000}
 }};
 inline bool reward_flag(std::string_view id)noexcept{for(const auto& r:rewards)if(r.flag==id)return true;return false;}
 inline constexpr std::size_t reward_begin=9034,reward_end=9088; // original stock money invocation, line 249

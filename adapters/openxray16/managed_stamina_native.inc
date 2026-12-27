@@ -11,8 +11,10 @@ bool CActorCondition::OXRMP_ManagedStamina(CActor* owner,float seconds,float wei
     // transient/uncommitted skin borrows. Stock ConditionWalk uses the
     // real GetOutfit()->GetPowerLoss(); no guessed inertia multiplier.
     if(const auto* outfit=owner->GetOutfit()){
+        const auto section=outfit->object().cNameSect();
         if(owner->inventory().ItemFromSlot(OUTFIT_SLOT)!=outfit||
-           outfit->object().H_Parent()!=owner||outfit->object().cNameSect()!=shared_str("novice_outfit")||
+           outfit->object().H_Parent()!=owner||
+           (section!=shared_str("novice_outfit")&&section!=shared_str("stalker_outfit"))||
            !std::isfinite(outfit->GetPowerLoss())||outfit->GetPowerLoss()<0.f||outfit->GetPowerLoss()>1000.f||
            !owner->inventory().m_belt.empty()||owner->inventory().ItemFromSlot(HELMET_SLOT))return false;
     }else if(owner->inventory().ItemFromSlot(OUTFIT_SLOT))return false;

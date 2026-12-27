@@ -5,13 +5,21 @@ flag. Its `CGeneralTask:give_reward` normally relocates money to `db.actor`,
 which is the host. Paying the guest during the earlier dialogue would be too
 early, because the stock task may fail or reverse instead.
 
-This increment covers the fixed 3000-ruble, no-item-reward family actually
-present in the private original `tm_zaton.ltx` and `tm_jupiter.ltx`: the two
-B14 artifact quest variants and B6 scientist employment. Only an eligible
+The covered no-item-reward family actually present in the private original
+`tm_zaton.ltx` and `tm_jupiter.ltx` is the two B14 artifact variants and B6
+scientist employment (3000 rubles), B5 bartender reward (3500 rubles and its
+actual canonical completion info), and B106 Chimera hunt reward (2000 or 3000
+rubles from the exact original conditional rule). B106 is started in Zaton
+and its original reward dialogue occurs with Trapper in Jupiter; the active
+native task is retained across the real shared route, not selected merely by
+which LTX file contains its definition. The guest wallet preflight uses the
+maximum allowed original value; the actual amount is determined only when
+the real task manager evaluates the original reward condition and invokes
+its genuine relocation. Only an eligible
 original pure terminal flag committed by the requesting authenticated
 managed member can retain a claimant. It requires the exact active original
 native task root and loaded original task-manager instance, exact currently
-parsed positive condition and literal payout, original callback prototypes,
+parsed positive condition and closed literal/conditional payout, original callback prototypes,
 actual mounted compatibility hashes and genuine private wallet eligibility.
 No peer selects the task, flag, amount or player identity. Ambiguous active
 instances or unreviewed combined effects fail closed. B14 physical artifact

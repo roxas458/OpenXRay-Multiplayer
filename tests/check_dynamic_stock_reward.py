@@ -12,14 +12,20 @@ for wanted in ['reward_begin=9034,reward_end=9088','reward_query_line=268','out.
 for wanted in ['mounted_current("$game_scripts$","task_objects.script"','orig::code(vm,fn,0)','lua_cpcall(vm,inspect,&out)',
  'orig::exact_instance(vm,active,manager_class,"CRandomTask")','orig::member(vm,active,"task_info")','orig::exact_instance(vm,task,task_class,"CGeneralTask")',
  'instance->get_instance(luabind::detail::registered_class<CGameTask>::id).first!=out->root','shape.reward,"task_objects"',
- 'exact_row(vm,lua_gettop(vm),"3000",0,0)','plain(vm,lua_gettop(vm),0)','positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)',
+ 'reward_shape(vm,lua_gettop(vm),rule)','plain(vm,lua_gettop(vm),0)','positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)',
  'shape.helper,"dialogs"','stock_actor_wallet_condition::binding::exact_binding','exact->GetTaskState()','root.m_ReceiveTime!=received',
- 'prior->second!=row.game_task','stock_task_party::Scope::current()','amount!=p.rule->money','!detail::callsite()','Phase::earned;return 1',
+ 'prior->second!=row.game_task','stock_task_party::Scope::current()','amount!=due','!detail::callsite()','Phase::earned;return 1',
  'current.phase==Phase::waiting&&state==eTaskStateFail','phase(claim()->plan)==eTaskStateCompleted','guest_story::same_owner_scope(claim()->plan.owner,owner)',
  'load>claim()->plan.load&&campaign==claim()->plan.owner.member.campaign()']:
  assert wanted in n,wanted
 assert 'SetMoney(' not in n and 'SetTaskState(' not in n and 'OnReceiveInfo(' not in n
 assert 'def("oxrmp_task_money_due"' in patch
+for text in ['zat_b5_barmen_reward','zat_b106_hunt_himera','zat_b5_task_end','zat_b106_one_hit','jup_b220_trapper_zaton_chimera_hunted_told']:
+ assert text in a,text
+for text in ['rule.completion_list','rule.completion_flag','rule.absent_flag','rule.absent_money','row_at(vm,list,2,1','row_at(vm,list,2,2','current.plan.earned_money=due','live->earned_money!=expected.earned_money']:
+ assert text in n,text
+assert 'plan.earned_money,false,false' in t
+
 order=['const auto dynamic_selected=stock_dynamic_reward::select','dynamic_claim=stock_dynamic_reward::prepare','stock_dynamic_reward::arm']
 assert [t.index(v) for v in order]==sorted(t.index(v) for v in order)
 assert 'if(dynamic_reward_pending())return false' in t
@@ -43,4 +49,12 @@ if args.private_input:
   for file,key,flag in [('tm_zaton.ltx','zat_b14_learn_about_strange_occurrence','zat_b14_give_item_linker'),('tm_zaton.ltx','zat_b14_learn_about_strange_occurrence_by_stalkers','zat_b14_give_item_linker'),('tm_jupiter.ltx','jup_b6_employ_stalkers','jup_b6_employed_stalker_reward_taken')]:
    source=archive.read('configs/misc/'+file).decode('cp1251');part=re.split(r'^\[',source.split('['+key+']',1)[1],maxsplit=1,flags=re.M)[0]
    assert re.search(r'condlist_0\s*=\s*\{\+'+flag+r'\}\s+complete',part) and 'reward_money = 3000' in part and 'reward_item' not in part
+  zaton=archive.read('configs/misc/tm_zaton.ltx').decode('cp1251')
+  b5=re.split(r'^\[',zaton.split('[zat_b5_barmen_reward]',1)[1],maxsplit=1,flags=re.M)[0]
+  b106=re.split(r'^\[',zaton.split('[zat_b106_hunt_himera]',1)[1],maxsplit=1,flags=re.M)[0]
+  assert 'reward_money = 3500' in b5 and '{+zat_b5_barmen_give_revard} complete %+zat_b5_task_end%' in b5 and 'reward_item' not in b5
+  assert 'reward_money = {-zat_b106_one_hit} 2000, 3000' in b106 and 'condlist_3 = {+jup_b220_trapper_zaton_chimera_hunted_told} complete' in b106 and 'reward_item' not in b106
+  jupiter=archive.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')
+  assert 'jup_b220_trapper_zaton_chimera_hunted_told' in jupiter and 'jup_b220_trapper_zaton_chimera_hunted' in jupiter
+
 print('PASS: exact native stock dynamic reward origin, root completion, once-only actual member settlement and checkpoint fence (source only)')

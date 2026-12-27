@@ -62,16 +62,26 @@ inline bool text(lua_State* vm,int at,std::string_view value){
 inline bool field_text(lua_State* vm,int table,const char* name,std::string_view value){
     if(!orig::raw_member(vm,table,name))return false;const bool ok=text(vm,lua_gettop(vm),value);lua_pop(vm,1);return ok;
 }
-inline bool exact_row(lua_State* vm,int list,std::string_view section,unsigned checks,unsigned sets){
-    if(!plain(vm,list,1))return false;lua_rawgeti(vm,list,1);const int row=lua_gettop(vm);
+inline bool row_at(lua_State* vm,int list,unsigned total,unsigned index,std::string_view section,unsigned checks,unsigned sets){
+    if(!plain(vm,list,total)||!index||index>total)return false;lua_rawgeti(vm,list,int(index));const int row=lua_gettop(vm);
     if(!plain(vm,row,3)||!field_text(vm,row,"section",section)||!orig::raw_member(vm,row,"infop_check")||!plain(vm,lua_gettop(vm),checks)||
        !orig::raw_member(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),sets))return false;
     lua_pop(vm,2);return true; // leaves exact row for further read
 }
-inline bool positive(lua_State* vm,int row,const char* list,unsigned n,std::string_view flag){
+inline bool exact_row(lua_State* vm,int list,std::string_view section,unsigned checks,unsigned sets){return row_at(vm,list,1,1,section,checks,sets);}
+inline bool flag_shape(lua_State* vm,int row,const char* list,unsigned n,std::string_view flag,bool required){
     if(!orig::raw_member(vm,row,list))return false;lua_rawgeti(vm,lua_gettop(vm),int(n));const int check=lua_gettop(vm);
-    if(!plain(vm,check,2)||!field_text(vm,check,"name",flag)||!orig::raw_member(vm,check,"required")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
+    if(!plain(vm,check,2)||!field_text(vm,check,"name",flag)||!orig::raw_member(vm,check,"required")||!lua_isboolean(vm,-1)||(lua_toboolean(vm,-1)!=0)!=required)return false;
     lua_pop(vm,3);return true;
+}
+inline bool positive(lua_State* vm,int row,const char* list,unsigned n,std::string_view flag){return flag_shape(vm,row,list,n,flag,true);}
+inline bool reward_shape(lua_State* vm,int list,const Rule& rule){
+    if(rule.absent_flag.empty())return exact_row(vm,list,rule.money_text,0,0);
+    // Exact original conditional currency recipe, not an arbitrary
+    // condlist or an amount chosen by the peer. Keep every other rule closed.
+    return rule.absent_money&&rule.absent_money<rule.money&&
+        row_at(vm,list,2,1,rule.absent_text,1,0)&&flag_shape(vm,lua_gettop(vm),"infop_check",1,rule.absent_flag,false)&&
+        row_at(vm,list,2,2,rule.money_text,0,0);
 }
 inline bool code_is(lua_State* vm,int fn,const Bytes& actual,const char* module){
     const auto observed=orig::code(vm,fn,0);return observed&&*observed==actual&&orig::environment(vm,fn,module);
@@ -99,16 +109,18 @@ inline int inspect(lua_State* vm){
     const auto* instance=luabind::detail::get_instance(vm,task_instance);
     if(!instance||instance->get_instance(luabind::detail::registered_class<CGameTask>::id).first!=out->root)return 0;
     if(!orig::member(vm,task,"give_reward")||!code_is(vm,lua_gettop(vm),shape.reward,"task_objects"))return 0;
-    if(!orig::member(vm,task,"reward_money")||!exact_row(vm,lua_gettop(vm),"3000",0,0)||
+    if(!orig::member(vm,task,"reward_money")||!reward_shape(vm,lua_gettop(vm),rule)||
        !orig::member(vm,task,"reward_item")||!plain(vm,lua_gettop(vm),0)||!orig::member(vm,task,"condlist")||!lua_istable(vm,-1))return 0;
-    lua_rawgeti(vm,lua_gettop(vm),0);
-    if(!exact_row(vm,lua_gettop(vm),"complete",1,0)||!positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)||!orig::member(vm,task,"on_complete"))return 0;
-    // Original world-only on_complete is left to stock. Verify the actual
-    // parsed table still matches the closed vanilla recipe.
-    if(rule.level=="jupiter"){
+    lua_rawgeti(vm,lua_gettop(vm),int(rule.completion_list));
+    if(!exact_row(vm,lua_gettop(vm),"complete",1,rule.completion_flag.empty()?0:1)||!positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)||
+       (!rule.completion_flag.empty()&&!positive(vm,lua_gettop(vm),"infop_set",1,rule.completion_flag))||!orig::member(vm,task,"on_complete"))return 0;
+    // Actual stock B5 sets its canonical info through the completion row;
+    // B14 sets its exact original on_complete flags, and B6/B106 have none.
+    // None is rerun or fabricated by the guest payout provider.
+    if(rule.on_complete==stock_task_party::RewardWorld::none){
         if(!plain(vm,lua_gettop(vm),0))return 0;
     }else{
-        const unsigned count=rule.task=="zat_b14_learn_about_strange_occurrence"?1:2;
+        const unsigned count=rule.on_complete==stock_task_party::RewardWorld::b14_one?1:2;
         if(!exact_row(vm,lua_gettop(vm),"",0,count)||!positive(vm,lua_gettop(vm),"infop_set",1,"zat_b14_smart_terrain_open")||
            (count==2&&!positive(vm,lua_gettop(vm),"infop_set",2,rule.flag)))return 0;
     }
@@ -168,7 +180,9 @@ inline const vGameTasks* rows(const Context& c){
     return actual&&actual==Level().GameTaskManager().OXRMP_TaskRows()&&actual->size()<=journal_rows_max?actual:nullptr;
 }
 }
-struct Plan{const Rule* rule{};Context context;JournalKey key;CGameTask* root{};Owner owner;tq::Scope contact;std::uint64_t load{};};
+struct Plan{const Rule* rule{};Context context;JournalKey key;CGameTask* root{};Owner owner;tq::Scope contact;std::uint64_t load{};
+    std::uint32_t earned_money{}; // actual stock chosen amount, never an early guest estimate
+};
 enum class Phase{waiting,earned,faulted};
 struct Claim{Plan plan;Phase phase=Phase::waiting;std::uint32_t frames{},last_frame{};};
 inline std::optional<Claim>& claim(){static std::optional<Claim> value;return value;}
@@ -225,11 +239,12 @@ inline int observe(CGameTask* root,const char* id,double amount,bool no_items)no
         if(!claim())return 0;auto& current=*claim();const auto& p=current.plan;
         if(root!=p.root&&(!id||p.rule->task!=id))return 0;
         const auto* stock=stock_task_party::Scope::current();
+        const auto due=p.rule->absent_flag.empty()||!g_actor||g_actor->HasInfo(p.rule->absent_flag.data())?p.rule->money:p.rule->absent_money;
         if(current.phase!=Phase::waiting||!stock||stock->task!=p.root||!g_pGameLevel||stock->manager!=&Level().GameTaskManager()||root!=p.root||
-           !id||p.rule->task!=id||!no_items||!std::isfinite(amount)||amount!=p.rule->money||!guest_story::live(p.owner)||
+           !id||p.rule->task!=id||!no_items||!std::isfinite(amount)||!due||amount!=due||!guest_story::live(p.owner)||
            phase(p)!=eTaskStateInProgress||!g_actor||!g_actor->HasInfo(p.rule->flag.data())||!detail::callsite()||!detail::review(*p.rule,root)){
             fault();return -1;}
-        current.phase=Phase::earned;return 1;
+        current.plan.earned_money=due;current.phase=Phase::earned;return 1;
     }catch(...){fault();return -1;}
 }
 inline void tick()noexcept{
@@ -243,12 +258,12 @@ inline void tick()noexcept{
 }
 inline const Plan* earned(const Owner& owner)noexcept{
     try{return claim()&&claim()->phase==Phase::earned&&guest_story::same_owner_scope(claim()->plan.owner,owner)&&
-        guest_story::live(owner)&&phase(claim()->plan)==eTaskStateCompleted?&claim()->plan:nullptr;}catch(...){return nullptr;}
+        guest_story::live(owner)&&claim()->plan.earned_money&&phase(claim()->plan)==eTaskStateCompleted?&claim()->plan:nullptr;}catch(...){return nullptr;}
 }
 inline bool finish(const Plan& expected,const Owner& owner)noexcept{
     try{const auto* live=earned(owner);
         if(!live||live->rule!=expected.rule||live->root!=expected.root||!(live->context==expected.context)||
-           !(live->key==expected.key)||live->load!=expected.load){fault();return false;}claim().reset();return true;
+           !(live->key==expected.key)||live->load!=expected.load||live->earned_money!=expected.earned_money){fault();return false;}claim().reset();return true;
     }catch(...){fault();return false;}
 }
 inline void verified_load(personal::Guid campaign,const party_profile::World& world,std::uint64_t load)noexcept{

@@ -2787,7 +2787,7 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
         // then pay this exact original role once using existing wallet proof.
         if(const auto* earned=stock_dynamic_reward::earned(*scope);earned&&wallet){
             const auto plan=*earned; // value witness; no pointer escapes provider
-            const MintReward reward{"task_manager.task_complete",plan.rule->money,false,false};
+            const MintReward reward{"task_manager.task_complete",plan.earned_money,false,false};
             const auto before=wallet(*scope);const auto story_before=g_actor?bag(*g_actor):std::nullopt;
             stock_quest::Window exclusive(true);
             if(before&&before->money&&story_before&&exclusive.clean()&&

@@ -16,6 +16,9 @@ def ordered(source,*seams):
 ordered(source[source.index('HostController::stamina('):], 'resolve(', 'verified_managed_motion_scope(', 'recheck(*r,true)', 'stamina_clock.advance(', 'Level().GetGameTime()', 'OXRMP_ManagedStamina(')
 ordered(frame,'controller.observe(', 'publish_solved_body_observation(', 'controller.stamina(', 'controller.drive(')
 ordered(condition,'OXRMP_MotionConditionLoaded(', 'SetConditionDeltaTime(seconds)', 'ConditionWalk(', 'ConditionStand(', 'SetPower(GetPower())', 'SetConditionDeltaTime(0.f)')
+ordered(condition,'owner->GetOutfit()','ItemFromSlot(OUTFIT_SLOT)!=outfit','outfit->object().H_Parent()!=owner',
+        'section!=shared_str("novice_outfit")&&section!=shared_str("stalker_outfit")','GetPowerLoss()',
+        '!owner->inventory().m_belt.empty()')
 assert 'owner==g_actor' in condition and 'owner->g_Alive()' in condition
 assert 'UpdateCondition(' not in '\n'.join(line.split('//',1)[0] for line in condition.splitlines())
 print('managed stamina actual stock local walk/stand and exact solved/ack clock, no global condition update')
