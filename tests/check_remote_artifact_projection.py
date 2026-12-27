@@ -24,7 +24,7 @@ ordered(host,"checkpoint_artifact_send","display?enet_list_size","grant.sign","E
         "follows_grant(frame->role,local.acknowledged->grant)","artifact_mirror.apply")
 adapter="adapters/openxray16/"
 capture=read(adapter+"native_world_props_capture.hpp")
-ordered(capture,"collect(","only_artifacts=false","unseen hidden","source_admission","only_artifacts&&*k!=SourceKind::artefact",
+ordered(capture,"collect(","artifact_and_echo=false","unseen hidden","source_admission","artifact_and_echo&&*k!=SourceKind::artefact&&*k!=SourceKind::echo&&*k!=SourceKind::retail_echo",
         "keep_nearest","prove(*source,*obj","observe(*obj","valid_visible_ids")
 campaign=read(adapter+"campaign_native.hpp")
 ordered(campaign,"capture_checkpoint_native_artifacts","native_world_props::collect","checkpoint_native_artifact_interests(),visible,true",

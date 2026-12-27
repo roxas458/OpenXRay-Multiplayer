@@ -1,5 +1,5 @@
 // The only ordinary host inventory transfer source currently admitted is
-// one pristine, generated, non-story stock medkit. Original actor0 remains
+// one pristine, generated, non-story stock consumable. Original actor0 remains
 // the canonical owner until the genuine stock destroy/reject/net_Destroy.
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
@@ -63,16 +63,17 @@ std::optional<pickup::HostRuck> host_ruck_roster(CSE_ALifeCreatureActor& actor,u
     std::sort(roster.remaining.begin(),roster.remaining.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     return pickup::valid_host_ruck(roster)?std::optional<pickup::HostRuck>{std::move(roster)}:std::nullopt;
 }
-CSE_ALifeItem* host_ruck_medkit(CInventoryItem& item,CSE_ALifeCreatureActor& actor){
-    const auto candidate=handoff_item::inspect(item);const auto recipe=resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit);
-    if(!candidate||candidate->type!=handoff::Section::medkit||!recipe||candidate->remaining!=1||candidate->maximum!=1||
-       item.GetCondition()!=1.f||!g_actor->OXRMP_EmptyItemDropCallback()||host_ruck_anchor()!=&actor)return nullptr;
+CSE_ALifeItem* host_ruck_supply(CInventoryItem& item,CSE_ALifeCreatureActor& actor,personal::Kind kind){
+    const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);auto* eat=item.cast_eatable_item();
+    if(!managed_supply::world_drop::supported(kind)||!recipe||!eat||eat->GetRemainingUses()!=1||eat->GetMaxUses()!=1||
+       !item.CanTake()||!item.CanTrade()||item.GetCondition()!=1.f||!g_actor->OXRMP_EmptyItemDropCallback()||host_ruck_anchor()!=&actor||
+       g_actor->OXRMP_StockMayAttach(shared_str(recipe->section)))return nullptr;
     auto& obj=item.object();auto& inv=g_actor->inventory();const auto id=obj.ID();
-    if(!obj.Local()||!obj.is_spawned()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=g_actor||
+    if(!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=g_actor||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),recipe->section)||
        item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||
        std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||item.GetDropManual()||g_actor->attached(&item)||
-       pSettings->line_exist(recipe->section,"attach_angle_offset")||pSettings->line_exist(recipe->section,"attach_position_offset")||
-       pSettings->line_exist(recipe->section,"attach_bone_name")||ordinary_metadata(obj,item)!=section_id(recipe->section)||
+       ordinary_metadata(obj,item)!=section_id(recipe->section)||
        obj.GetClassId()!=recipe->cls||Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
     const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
     const bool cop=recipe->cls==resident_inventory::NativeSupply::cop_food;
@@ -83,7 +84,9 @@ CSE_ALifeItem* host_ruck_medkit(CInventoryItem& item,CSE_ALifeCreatureActor& act
        (e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||!e->name_replace()||!handoff::generated_name(recipe->section,e->name_replace(),id)||
        e->m_fMass!=item.Weight()||e->m_dwCost!=item.Cost()||sim.graph().level().object(id,true)||pSettings->line_exist(recipe->section,"story_id"))return nullptr;
     if(cop){if(typeid(obj)!=typeid(CFoodItem)||!cop_supply::ordinary(*e)||!cop_box::no_treasure(id))return nullptr;}
-    else if(typeid(obj)!=typeid(CMedkit)||!resident_inventory::NativeSupply::config(personal::Kind::medkit))return nullptr;
+    else if(kind==personal::Kind::antirad){if(!exact_antirad(obj,item,*e))return nullptr;}
+    else if(managed_supply::world_drop::food(kind)){if(!exact_food(obj,item,*e,*recipe))return nullptr;}
+    else if(typeid(obj)!=typeid(CMedkit)||!resident_inventory::NativeSupply::config(kind))return nullptr;
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
@@ -95,21 +98,27 @@ bool host_ruck_after_server(const pickup::Key& key){
     return current&&current->money==source.money&&current->server_money==source.server_money&&current->remaining==source.remaining;
 }
 }
-bool host_ruck_transfer_source(CInventoryItem& item)noexcept{
-    try{auto* anchor=host_ruck_anchor();return anchor&&host_ruck_medkit(item,*anchor)&&
-        host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false).has_value();}catch(...){return false;}
+std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noexcept{
+    try{
+        auto* anchor=host_ruck_anchor();const auto* section=item.object().cNameSect().c_str();if(!anchor||!section)return {};
+        for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
+            if(!host_ruck_supply(item,*anchor,row.kind)||!host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))return {};
+            return row.kind;
+        }
+        return {};
+    }catch(...){return {};}
 }
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag)noexcept{
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind)noexcept{
     try{
         if(!sync_context()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &recipient==g_actor||!recipient.g_Alive()||!g_actor||!psNET_direct_connect||!OnServer())return {};
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
-        auto* actor=host_ruck_anchor();auto* e=actor?host_ruck_medkit(item,*actor):nullptr;if(!e)return {};
+        auto* actor=host_ruck_anchor();auto* e=actor?host_ruck_supply(item,*actor,kind):nullptr;if(!e)return {};
         auto& obj=item.object();auto roster=host_ruck_roster(*actor,obj.ID(),static_cast<const CGameObject*>(&obj),false);if(!roster)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(e),
-            obj.ID(),e->m_tGraphID,bag,0,personal::Kind::medkit};
+            obj.ID(),e->m_tGraphID,bag,0,kind};
         source.host_ruck=std::make_shared<const pickup::HostRuck>(std::move(*roster));
         const auto key=pickup::journal().begin_host_ruck(source,pickup::Clock::now());if(!key)return {};
         // Stock server first removes the exact actual CSE and its parent
@@ -131,7 +140,7 @@ struct HostTakeWitness {
 };
 std::optional<HostTakeWitness>& host_take_witness(){static std::optional<HostTakeWitness> value;return value;}
 bool same_host_credit_plan(const HostCreditPlan& a,const HostCreditPlan& b){
-    return a.scene==b.scene&&a.server==b.server&&a.registry==b.registry&&a.bag.same(b.bag)&&a.before==b.before;
+    return a.scene==b.scene&&a.server==b.server&&a.registry==b.registry&&a.bag.same(b.bag)&&a.kind==b.kind&&a.before==b.before;
 }
 bool host_take_context(const HostTakeWitness& w){
     return w.plan.bag.alive()&&w.plan.before&&g_pGameLevel==w.plan.scene&&g_pGameLevel&&
@@ -148,9 +157,12 @@ void stock_host_credit_take_before(CGameObject& owner,CInventoryItem& item)noexc
         if(pickup::retained(*w.plan.before,id))return; // previously carried native item, not this new factory credit
         if(w.id&&w.id!=id)return; // unrelated item; final complete host roster catches any actual change
         auto* anchor=host_ruck_anchor();auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
-        if(w.before||!anchor||!entity||entity!=ai().alife().objects().object(id,true)||entity->ID_Parent!=0||
+        const auto recipe=resident_inventory::NativeSupply::private_recipe(w.plan.kind);
+        if(!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||w.before||!anchor||!entity||entity!=ai().alife().objects().object(id,true)||entity->ID_Parent!=0||
            entity->owner!=anchor->owner||object.GetClassId()!=resident_inventory::NativeSupply::cop_food||
-           !object.cNameSect().c_str()||std::strcmp(object.cNameSect().c_str(),"medkit")||
+           !object.cNameSect().c_str()||std::strcmp(object.cNameSect().c_str(),recipe->section)||
+           !entity->s_name.c_str()||std::strcmp(entity->s_name.c_str(),recipe->section)||
+           g_actor->OXRMP_StockMayAttach(shared_str(recipe->section))||
            !owner.OXRMP_OriginalMedkitTakeCallback(resident_inventory::NativeSupply::cop_food)||
            !cop_supply::ordinary(*entity)||!cop_box::no_treasure(id)){w.fault=true;return;}
         if(w.entity&&w.entity!=static_cast<const CSE_Abstract*>(entity)){w.fault=true;return;}
@@ -172,7 +184,7 @@ bool host_ruck_same(const pickup::HostRuck& a,const pickup::HostRuck& b){
     return pickup::valid_host_ruck(a)&&pickup::valid_host_ruck(b)&&a.object==b.object&&a.entity==b.entity&&
         a.spawned==b.spawned&&a.money==b.money&&a.server_money==b.server_money&&a.remaining==b.remaining;
 }
-std::optional<HostCreditPlan> prepare_host_medkit_credit(CActor& sender,lifetime::Mark bag)noexcept{
+std::optional<HostCreditPlan> prepare_host_supply_credit(CActor& sender,lifetime::Mark bag,personal::Kind kind)noexcept{
     try{
         auto& witness=host_take_witness();
         if(witness&&!host_take_context(*witness))witness.reset();
@@ -182,25 +194,27 @@ std::optional<HostCreditPlan> prepare_host_medkit_credit(CActor& sender,lifetime
            managed_supply::npc_handoff::journal().blocked()||g_actor->Position().distance_to_sqr(sender.Position())>4.f)return {};
         for(const auto x:{g_actor->Position().x,g_actor->Position().y,g_actor->Position().z,
             sender.Position().x,sender.Position().y,sender.Position().z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
-        auto* anchor=host_ruck_anchor();const auto recipe=resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit);
-        if(!anchor||!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||
+        auto* anchor=host_ruck_anchor();const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
+        if(!anchor||!managed_supply::world_drop::supported(kind)||!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||
+           g_actor->OXRMP_StockMayAttach(shared_str(recipe->section))||
            pSettings->line_exist(recipe->section,"story_id")||pSettings->line_exist(recipe->section,"custom_data")||
            pSettings->line_exist(recipe->section,"spawn_ini")||pSettings->line_exist(recipe->section,"script_binding")||
            !g_actor->OXRMP_OriginalMedkitTakeCallback(recipe->cls))return {};
         const auto roster=host_ruck_roster(*anchor,0,nullptr,true);if(!roster)return {};
         const auto weight=g_actor->inventory().TotalWeight()+pSettings->r_float(recipe->section,"inv_weight");
         if(!std::isfinite(weight)||!std::isfinite(g_actor->MaxCarryWeight())||weight>g_actor->MaxCarryWeight())return {};
-        return HostCreditPlan{g_pGameLevel,Level().Server,&ai().alife().objects(),bag,
+        return HostCreditPlan{g_pGameLevel,Level().Server,&ai().alife().objects(),bag,kind,
             std::make_shared<const pickup::HostRuck>(*roster)};
     }catch(...){return {};}
 }
-HostCreditBegin begin_host_medkit_credit(CActor& sender,const HostCreditPlan& plan)noexcept{
+HostCreditBegin begin_host_supply_credit(CActor& sender,const HostCreditPlan& plan)noexcept{
     bool invoked=false;
     try{
-        const auto prior=prepare_host_medkit_credit(sender,plan.bag);
+        const auto prior=prepare_host_supply_credit(sender,plan.bag,plan.kind);
         if(!prior||prior->scene!=plan.scene||prior->server!=plan.server||prior->registry!=plan.registry||!plan.before||
            !host_ruck_same(*prior->before,*plan.before))return {};
-        auto* actor=host_ruck_anchor();if(!actor||!actor->m_bOnline||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||
+        const auto recipe=resident_inventory::NativeSupply::private_recipe(plan.kind);
+        auto* actor=host_ruck_anchor();if(!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||!actor||!actor->m_bOnline||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||
            !ai().level_graph().valid_vertex_id(actor->m_tNodeID)||!ai().game_graph().valid_vertex_id(actor->m_tGraphID))return {};
         // This is the original stock alife():create implementation for
         // an online parent. It owns original factory constructor,
@@ -209,13 +223,13 @@ HostCreditBegin begin_host_medkit_credit(CActor& sender,const HostCreditPlan& pl
         auto& witness=host_take_witness();if(witness)return {};
         witness.emplace(HostTakeWitness{plan});
         invoked=true;
-        auto* created=CALifeSimulator__spawn_item2(&ai().alife(),"medkit",actor->o_Position,actor->m_tNodeID,actor->m_tGraphID,0);
+        auto* created=CALifeSimulator__spawn_item2(&ai().alife(),recipe->section,actor->o_Position,actor->m_tNodeID,actor->m_tGraphID,0);
         auto* item=dynamic_cast<CSE_ALifeItem*>(created);
         if(!item||!item->ID||item->ID==UINT16_MAX||item->ID_Parent!=0||item->owner!=actor->owner||
            Level().Server->ID_to_entity(item->ID)!=item||ai().alife().objects().object(item->ID,true)!=item||
            !item->m_bALifeControl||!item->m_bOnline||item->m_story_id!=INVALID_STORY_ID||item->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
            item->m_tSpawnID!=ALife::_SPAWN_ID(-1)||item->m_tClassID!=resident_inventory::NativeSupply::cop_food||
-           !item->s_name.c_str()||std::strcmp(item->s_name.c_str(),"medkit")||item->m_fCondition!=1.f||
+           !item->s_name.c_str()||std::strcmp(item->s_name.c_str(),recipe->section)||item->m_fCondition!=1.f||
            !cop_supply::ordinary(*item)||!cop_box::no_treasure(item->ID))return {HostCreditStatus::recovery,{}};
         if(!witness||witness->fault||!same_host_credit_plan(witness->plan,plan)||
            (witness->id&&witness->id!=item->ID)||(witness->entity&&witness->entity!=static_cast<const CSE_Abstract*>(item)))
@@ -225,7 +239,7 @@ HostCreditBegin begin_host_medkit_credit(CActor& sender,const HostCreditPlan& pl
             std::chrono::steady_clock::now()+std::chrono::seconds(8)}};
     }catch(...){return {invoked?HostCreditStatus::recovery:HostCreditStatus::denied,{}};}
 }
-HostCreditStatus poll_host_medkit_credit(const HostCreditKey& k)noexcept{
+HostCreditStatus poll_host_supply_credit(const HostCreditKey& k)noexcept{
     try{
         if(!k.plan.bag.alive()||!k.plan.before||!k.id||k.id==UINT16_MAX||!k.entity||
            std::chrono::steady_clock::now()>=k.deadline||!g_pGameLevel||g_pGameLevel!=k.plan.scene||
@@ -246,24 +260,24 @@ HostCreditStatus poll_host_medkit_credit(const HostCreditKey& k)noexcept{
         auto* item=smart_cast<CInventoryItem*>(object);
         if(!item)return HostCreditStatus::recovery;
         if(!object->getReady()||!object->is_spawned()||!item->m_pInventory)return HostCreditStatus::waiting;
-        if(!reconcile_stock()||host_ruck_medkit(*item,*actor)!=entity)return HostCreditStatus::recovery;
+        if(!reconcile_stock()||host_ruck_supply(*item,*actor,k.plan.kind)!=entity)return HostCreditStatus::recovery;
         const auto after=host_ruck_roster(*actor,k.id,static_cast<const CGameObject*>(object),false);
         if(!after||!host_ruck_same(*after,*k.plan.before))return HostCreditStatus::recovery;
         return HostCreditStatus::credited;
     }catch(...){return HostCreditStatus::recovery;}
 }
-bool finish_host_medkit_credit(const HostCreditKey& k)noexcept{
+bool finish_host_supply_credit(const HostCreditKey& k)noexcept{
     auto& witness=host_take_witness();
-    if(poll_host_medkit_credit(k)!=HostCreditStatus::credited||!witness)return false;
+    if(poll_host_supply_credit(k)!=HostCreditStatus::credited||!witness)return false;
     witness.reset();return true;
 }
 #else
 void stock_host_credit_take_before(CGameObject&,CInventoryItem&)noexcept{}
 void stock_host_credit_take_after(CGameObject&,CInventoryItem&)noexcept{}
-bool finish_host_medkit_credit(const HostCreditKey&)noexcept{return false;}
-std::optional<HostCreditPlan> prepare_host_medkit_credit(CActor&,lifetime::Mark)noexcept{return {};}
-HostCreditBegin begin_host_medkit_credit(CActor&,const HostCreditPlan&)noexcept{return {};}
-HostCreditStatus poll_host_medkit_credit(const HostCreditKey&)noexcept{return HostCreditStatus::recovery;}
-bool host_ruck_transfer_source(CInventoryItem&)noexcept{return false;}
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark)noexcept{return {};}
+bool finish_host_supply_credit(const HostCreditKey&)noexcept{return false;}
+std::optional<HostCreditPlan> prepare_host_supply_credit(CActor&,lifetime::Mark,personal::Kind)noexcept{return {};}
+HostCreditBegin begin_host_supply_credit(CActor&,const HostCreditPlan&)noexcept{return {};}
+HostCreditStatus poll_host_supply_credit(const HostCreditKey&)noexcept{return HostCreditStatus::recovery;}
+std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem&)noexcept{return {};}
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark,personal::Kind)noexcept{return {};}
 #endif

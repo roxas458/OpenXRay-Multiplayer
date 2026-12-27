@@ -475,7 +475,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     registration=b'        def("get_target_obj", &g_get_target_obj),'
     if lua_source.count(include)!=1 or lua_source.count(registration)!=1:
         raise SystemExit("Unexpected stock level Lua registration")
-    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "managed_clock_change_native.hpp"'+nl+b'#include "xrEngine/GameFont.h"',1)
+    lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "GameTask.h"'+nl+b'#include "managed_clock_change_native.hpp"'+nl+b'#include "xrEngine/GameFont.h"',1)
     stock_clock=nl.join((b'        u32 value = days * 86400 + hours * 3600 + mins * 60;',
         b'        float fValue = static_cast<float>(value);',
         b'        value *= 1000; // msec',
@@ -500,6 +500,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'            Msg("! OXRMP: stock script time jump requires the previous verified shared checkpoint (no exact shared sleep settlement)");')),1)
     lua_source=lua_source.replace(registration,
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
+        b'        def("oxrmp_task_party_zone", +[](CGameTask* task,const char* id,const CScriptGameObject* zone) -> bool { return oxrmp::runtime::stock_task_party_zone(task,id,zone); }),'+nl+
         b'        def("oxrmp_surge_party_active", +[]() -> int { return oxrmp::runtime::original_surge_party_active(); }),'+nl+
         b'        def("oxrmp_cop_loaded_final_ready", +[]() -> int { return oxrmp::runtime::cop_loaded_final_ready(); }),'+nl+
         b'        def("oxrmp_cop_phase_observed", +[](double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final,bool prior_rumble) { oxrmp::runtime::cop_phase_observed(phase,active,task,rumble,shock,quake,final,prior_rumble); }),'+nl+
@@ -544,11 +545,13 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        l_caLuaFileName, caNameSpaceName))'))
     if script_data.count(script_include)!=1 or script_data.count(stock_read)!=1:
         raise SystemExit("Unexpected pinned original script reader context")
-    script_data=script_data.replace(script_include,script_include+sn+b'#include "../../../../adapters/openxray16/original_surge_task_adapter_native.hpp"',1)
+    script_data=script_data.replace(script_include,script_include+sn+b'#include "../../../../adapters/openxray16/original_surge_task_adapter_native.hpp"'+sn+b'#include "../../../../adapters/openxray16/stock_task_party_script_native.hpp"',1)
     script_data=script_data.replace(stock_read,sn.join((
-        b'    const auto oxrmp_original_surge = oxrmp::original_surge_task::installed_source(caScriptName, caNameSpaceName,',
+        b'    auto oxrmp_original_surge = oxrmp::original_surge_task::installed_source(caScriptName, caNameSpaceName,',
         b'        static_cast<LPCSTR>(l_tpFileReader->pointer()), l_tpFileReader->length());',
         b'    if (oxrmp_original_surge) Msg("OXRMP: exact mounted cooperative surge adapter enabled");',
+        b'    if (!oxrmp_original_surge) oxrmp_original_surge = oxrmp::stock_task_party::installed_source(caScriptName, caNameSpaceName,',
+        b'        static_cast<LPCSTR>(l_tpFileReader->pointer()), l_tpFileReader->length());',
         b'    if (!load_buffer(lua(), oxrmp_original_surge ? oxrmp_original_surge->data() : static_cast<LPCSTR>(l_tpFileReader->pointer()),',
         b'        oxrmp_original_surge ? oxrmp_original_surge->size() : l_tpFileReader->length(), l_caLuaFileName, caNameSpaceName))')),1)
     coop_files[script_engine]=script_data
@@ -627,7 +630,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     if args.native_guest_host_body_fixture: required+=('native_host_body_world.inc','native_host_body_owner.inc','native_host_foot_path.hpp','managed_stock_ruck.hpp','managed_stock_local.hpp','managed_pm_recipe.hpp','managed_stock_cartridge.hpp','managed_stock_pm.hpp','managed_stock_ammo.hpp','managed_stock_jacket.hpp','managed_stock_echo.hpp','managed_medusa_recipe.hpp','managed_stock_medusa.hpp','managed_echo_active.hpp','managed_echo_scan_native.hpp','managed_pm_reload.hpp','managed_pm_hand.hpp','managed_ruck_layout.hpp','managed_ruck_registry.inc','managed_world_drop_registry.inc','managed_medkit.hpp','managed_medkit_native.hpp','managed_medkit_native.inc','managed_medkit_registry.inc','managed_consumable_native.hpp','managed_consumable_native.inc','managed_projectile.hpp','managed_projectile_native.inc','managed_projectile_registry.inc','managed_zone_damage.hpp','managed_zone_damage_native.hpp','managed_zone_damage_native.inc','managed_material_radiation.hpp','managed_material_native.inc','managed_zone_registry.inc','managed_scripted_emission_native.inc','managed_wound_native.inc','managed_survival_native.inc','managed_sleep_condition.hpp','managed_sleep_condition_native.inc','managed_avatar_native.hpp','managed_weapon_visual_native.hpp','native_pm_sound.hpp',)
     if args.native_guest_host_contact_fixture: required+=('native_host_primary_contact_world.inc','native_host_primary_contact_geom.inc','native_host_contact_classes.hpp','managed_projectile_stamp.hpp','managed_projectile_receipt.hpp','managed_mutant_impact.hpp','managed_mutant_species_native.hpp','managed_guest_flight.hpp','managed_guest_flight_target.inc','managed_guest_flight_contact.inc','managed_projectile_hooks.hpp','managed_projectile_native.hpp','managed_zone_hooks.hpp','managed_zone_native.hpp','managed_zone_stock_native.hpp','managed_shelter_native.hpp','managed_sleep_zone.hpp')
     if args.native_guest_host_contact_fixture: required+=('managed_guest_discharge_native.inc',)
-    required+=('managed_scripted_emission.hpp','managed_scripted_first_wave.hpp','managed_scripted_final_wave.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp','original_surge_task_adapter.hpp','original_surge_task_adapter_native.hpp','original_cop_surge.hpp','original_surge_shelter_roster.hpp')
+    required+=('managed_scripted_emission.hpp','managed_scripted_first_wave.hpp','managed_scripted_final_wave.hpp','managed_guest_attribution.hpp','surge_source_export_native.hpp','sleep_source_export_native.hpp','original_surge_task_adapter.hpp','original_surge_task_adapter_native.hpp','original_cop_surge.hpp','original_surge_shelter_roster.hpp','stock_task_party_script.hpp','stock_task_party_script_native.hpp','stock_task_party_scope.hpp','stock_task_party_native.hpp')
     required+=('prepared_guest_game_binding.hpp','prepared_guest_game_owner.inc')
     required+=('prepared_guest_world_order.hpp','prepared_guest_world_native.inc','prepared_guest_world_owner.hpp')
     required+=('prepared_empty_inventory.inc','prepared_guest_body_config.hpp','prepared_guest_body_config_native.hpp','oxrmp_prepared_body_native.inc','prepared_guest_body_owner.inc','persistent_guest_frontend.hpp','persistent_guest_owner.inc')

@@ -22,7 +22,7 @@
 // scene does not run CUIActorMenu with a live stock inventory owner. Do NOT
 // copy actor0 inventory or give UI a fabricated CInventoryItem pointer.
 // Draw original installed equipment atlas icons and names, not altered
-// icons/assets/stats. The exact medkit context action now submits a typed
+// icons/assets/stats. The exact ordinary consumable context action now submits a typed
 // owner request. Stock CUIActorMenu mutation remains untouched.
 namespace oxrmp::remote_bag_display {
 inline const char* section(personal::Kind kind)noexcept{
@@ -262,11 +262,11 @@ public:
             journal_view::tr(ru,"  |  Left / Right: page   Esc: close",u8"  |  Влево / вправо: страница   Esc: закрыть"));
         using S=remote_native_gift::Status;
         if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
-        else if(result_==S::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Medkit transferred",u8"Медкомплект передан"));
+        else if(result_==S::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item transferred",u8"Предмет передан"));
         else if(result_==S::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer unresolved. Restore shared checkpoint",u8"Передача не подтверждена. Восстановите общее сохранение"));
         else if(result_==S::denied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer refused; item not moved",u8"Передача отклонена; предмет не перемещён"));
         else if(local_refused_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer not sent",u8"Запрос передачи не отправлен"));
-        else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click an ordinary medkit to transfer",u8"ПКМ по обычному медкомплекту: передать"));
+        else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click an ordinary consumable to transfer",u8"ПКМ по обычному расходнику: передать"));
         if(logical_&&view_&&view_->edition==context_edition_){
             font->SetColor(0xffb0e6cb);
             for(std::size_t n=0;n<offered_.size();++n){

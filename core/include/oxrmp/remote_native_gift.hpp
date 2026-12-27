@@ -11,9 +11,13 @@ inline bool valid(const Target& t){return t.slot==1?!t.birth&&!t.role:t.slot>=2&
 struct Choice {std::uint64_t basis{},edition{};std::uint16_t logical{};Target target;};
 inline bool operator==(const Choice& a,const Choice& b){return a.basis==b.basis&&a.edition==b.edition&&a.logical==b.logical&&a.target==b.target;}
 inline bool valid(const Choice& c){return c.basis&&c.edition&&c.logical&&valid(c.target);}
+inline constexpr bool ordinary_supply(personal::Kind kind)noexcept{
+    using K=personal::Kind;return kind==K::medkit||kind==K::bandage||kind==K::antirad||
+        kind==K::bread||kind==K::sausage||kind==K::tin;
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return rb::valid(image)&&row!=image.rows.end()&&row->kind==personal::Kind::medkit&&row->count&&
+    return rb::valid(image)&&row!=image.rows.end()&&ordinary_supply(row->kind)&&row->count&&!row->native_weapon&&
         row->condition==1000&&!row->rounds&&!row->condition_bits&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector;
 }
 struct Frame{

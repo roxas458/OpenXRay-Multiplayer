@@ -273,7 +273,7 @@ public:
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(k.kind!=personal::Kind::medkit||k.cop_gear_alias||k.box||!k.host_ruck||!valid_host_ruck(*k.host_ruck)||
+            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}

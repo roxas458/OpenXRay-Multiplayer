@@ -118,6 +118,19 @@ int main(){
     auto host_source=source;host_source.host_ruck=std::make_shared<const p::HostRuck>(host);
     CHECK(!j.begin(host_source,new_placement.mark(),now)&&!j.begin_box(host_source,now));
     auto fake_host=host_source;fake_host.kind=personal::Kind::pm;CHECK(!j.begin_host_ruck(fake_host,now));
+    // All six closed ordinary consumables may use the same actual source
+    // journal. Wrong kind cannot claim another item's removal receipt.
+    for(auto kind:{personal::Kind::medkit,personal::Kind::bandage,personal::Kind::antirad,
+                  personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+        auto one=host_source;one.kind=kind;const auto receipt=j.begin_host_ruck(one,now);
+        CHECK(receipt&&receipt->kind==kind);
+        auto wrong_kind=*receipt;wrong_kind.kind=kind==personal::Kind::medkit?personal::Kind::bread:personal::Kind::medkit;
+        CHECK(!p::same(*receipt,wrong_kind)&&!j.host_detach(wrong_kind,true,now));
+        j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now)&&j.host_detach(*receipt,true,now));
+        j.destroying(&scene,73,&object);CHECK(j.complete_removal(*receipt,true,now));
+        CHECK(!j.claim(wrong_kind,bag.mark(),now)&&j.claim(*receipt,bag.mark(),now));
+        CHECK(j.credited(*receipt,now)&&!j.credited(*receipt,now));
+    }
     auto host_with_selected=host;host_with_selected.remaining[0].id=73;
     fake_host=host_source;fake_host.host_ruck=std::make_shared<const p::HostRuck>(host_with_selected);CHECK(!j.begin_host_ruck(fake_host,now));
     auto host_key=j.begin_host_ruck(host_source,now);CHECK(host_key&&j.blocked()&&j.pending_host_ruck(&scene,73));

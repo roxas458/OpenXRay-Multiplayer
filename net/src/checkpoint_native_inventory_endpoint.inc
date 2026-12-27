@@ -93,10 +93,13 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         // or former mutation marker may become a new action permission.
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
+        value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false;
+        value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=false;
+        value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;
         value.native_discharge=0;value.native_discharge_flight=false;
         return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;
     }
-    if(inv.pending)return na::Outcome{now-inv.sent_at<(inv.pending->intent->verb==na::Verb::pickup_medkit?
+    if(inv.pending)return na::Outcome{now-inv.sent_at<(na::world_verb(inv.pending->intent->verb)||inv.pending->intent->verb==na::Verb::pickup_weapon?
         std::chrono::seconds(10):std::chrono::seconds(3))?na::Status::waiting:na::Status::recovery};
     return inv.reply&&(inv.ordinal||inv.reply->value.inventory_known)?std::optional<na::Outcome>{inv.reply->value}:std::nullopt;
 }

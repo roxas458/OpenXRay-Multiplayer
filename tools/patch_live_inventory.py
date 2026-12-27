@@ -21,4 +21,9 @@ def edits(engine, prior):
             data=data.replace(take,b'    oxrmp::ground_native::stock_host_credit_take_before(*object,*inventory_item);'+nl+take+nl+
                 b'    oxrmp::ground_native::stock_host_credit_take_after(*object,*inventory_item);',1)
         result[p]=data
+    p=root/'attachment_owner.h';data=prior.get(p,p.read_bytes());nl=b'\r\n' if b'\r\n' in data else b'\n'
+    needle=b'    virtual bool can_attach(const CInventoryItem* inventory_item) const;'
+    if data.count(needle)!=1:raise SystemExit('Unexpected attachment owner source context')
+    method=(b'    bool OXRMP_StockMayAttach(const shared_str& section) const { for (const auto& candidate : m_attach_item_sections) if (candidate == section) return true; return false; }')
+    result[p]=data.replace(needle,needle+nl+method,1)
     return result

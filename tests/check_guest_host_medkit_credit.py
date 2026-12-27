@@ -1,4 +1,4 @@
-"""Source-only verified original public medkit receiver and private one-shot escrow."""
+"""Source-only verified original public S_FOOD supply receiver and private one-shot escrow."""
 from pathlib import Path
 import argparse,hashlib,zipfile
 ROOT=Path(__file__).resolve().parents[1]
@@ -27,16 +27,16 @@ stock=read("adapters/openxray16/host_ruck_transfer_source.inc")
 ordered(stock,"struct HostTakeWitness","stock_host_credit_take_before","host_take_context","pickup::retained",
         "ID_to_entity(id)","objects().object(id,true)","entity->ID_Parent!=0","OXRMP_OriginalMedkitTakeCallback",
         "cop_supply::ordinary","cop_box::no_treasure","w.before=true","stock_host_credit_take_after",
-        "w.after=true","prepare_host_medkit_credit","host_ruck_anchor()","private_recipe(personal::Kind::medkit)",
+        "w.after=true","prepare_host_supply_credit","host_ruck_anchor()","private_recipe(kind)","world_drop::supported(kind)","OXRMP_StockMayAttach",
         "story_id","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster(*anchor,0,nullptr,true)",
-        "begin_host_medkit_credit","prepare_host_medkit_credit(sender,plan.bag)","host_ruck_same",
-        "witness.emplace","invoked=true","CALifeSimulator__spawn_item2(&ai().alife(),\"medkit\"",
+        "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind)","host_ruck_same",
+        "witness.emplace","invoked=true","CALifeSimulator__spawn_item2(&ai().alife(),recipe->section",
         "item->ID_Parent!=0","item->owner!=actor->owner","objects().object(item->ID,true)",
         "cop_supply::ordinary(*item)","cop_box::no_treasure","HostCreditStatus::waiting",
-        "poll_host_medkit_credit","witness->id!=k.id","witness->entity!=k.entity",
+        "poll_host_supply_credit","witness->id!=k.id","witness->entity!=k.entity",
         "objects().object(k.id,true)","!witness->before||!witness->after","witness->spawned!=object->spawn_time()",
-        "host_ruck_medkit(*item,*actor)!=entity","host_ruck_roster(*actor,k.id",
-        "host_ruck_same(*after,*k.plan.before)","HostCreditStatus::credited","finish_host_medkit_credit","witness.reset()")
+        "host_ruck_supply(*item,*actor,k.plan.kind)!=entity","host_ruck_roster(*actor,k.id",
+        "host_ruck_same(*after,*k.plan.before)","HostCreditStatus::credited","finish_host_supply_credit","witness.reset()")
 assert "Process_spawn(" not in stock and "F_entity_Create(" not in stock # stock wrapper performs actual native operation
 patch=read("tools/patch_live_inventory.py")
 ordered(patch,'fname==\'InventoryOwner.cpp\'','object->callback(GameObject::eOnItemTake)','stock_host_credit_take_before',
@@ -47,21 +47,21 @@ ordered(actor,"OXRMP_OriginalMedkitTakeCallback","GameObject::eOnItemTake","OXRM
 print("GUEST_HOST_CREDIT_ORIGINAL_NATIVE_SOURCE_OK existing stock factory, actual native before/after actor0 Take witness and complete public inventory/registry credit, no direct packet fabrication")
 gift=read("adapters/openxray16/remote_gift_registry.inc")
 ordered(gift,"remote_host_gift_reach","remote_host_gift_begin","found->source.same(accepted.before)",
-        "prepare_host_medkit_credit","checkpoint_native_gift_target_clear","gear::journal().begin(a.role)",
-        "stock.begin_withdrawal(logical,personal::Kind::medkit","host_medkit_escrow_matches",
-        "begin_host_medkit_credit","HostCreditStatus::denied","stock.restore_withdrawal",
+        "prepare_host_supply_credit","checkpoint_native_gift_target_clear","gear::journal().begin(a.role)",
+        "stock.begin_withdrawal(logical,kind","host_supply_escrow_matches",
+        "begin_host_supply_credit","HostCreditStatus::denied","stock.restore_withdrawal",
         "remote_gift_same_party(before,*restored)","HostCreditStatus::waiting","active.host_credit.emplace","return S::pending",
         "remote_host_gift_removed","same_retirement_origin","remote_host_gift_settle","complete_checkpoint_native_gift(*receipt,sender.lease,S::recovery)",
-        "remote_inventory_fault(sender)","poll_host_medkit_credit","HostCreditStatus::waiting","HostCreditStatus::credited",
-        "stock.commit_host_medkit_escrow","remote_gift_party(false)","remote_host_gift_removed(escrow,current->source)",
-        "old.source.same(now->source)","finish_host_medkit_credit(escrow.key)","gear::journal().finish(escrow.role)",
+        "remote_inventory_fault(sender)","poll_host_supply_credit","HostCreditStatus::waiting","HostCreditStatus::credited",
+        "stock.commit_host_supply_escrow","remote_gift_party(false)","remote_host_gift_removed(escrow,current->source)",
+        "old.source.same(now->source)","finish_host_supply_credit(escrow.key)","gear::journal().finish(escrow.role)",
         "complete_checkpoint_native_gift(*receipt,sender.lease,S::applied)","drive_authenticated_gifts",
         "remote_host_gift_settle")
 ruck=read("adapters/openxray16/managed_stock_ruck.hpp")
-ordered(ruck,"host_medkit_escrow_matches","pending_->transaction.mark().same(receipt.transaction_)",
-        "u.kind==personal::Kind::medkit","u.born.mark().same(receipt.unit_)","u.born.mark().same(born)",
+ordered(ruck,"host_supply_escrow_matches","pending_->transaction.mark().same(receipt.transaction_)",
+        "debit::supply(kind)&&u.kind==kind","u.born.mark().same(receipt.unit_)","u.born.mark().same(born)",
         "u.entity->ID_Parent==UINT16_MAX","owned(*u.entity,*u.ticket,u.born.mark())",
-        "commit_host_medkit_escrow","host_medkit_escrow_matches","e.owner=nullptr","remove(e,*u.ticket)",
+        "commit_host_supply_escrow","host_supply_escrow_matches","e.owner=nullptr","remove(e,*u.ticket)",
         "u.born.retire()","pending_.reset()","units_.erase")
 proto=read("core/include/oxrmp/remote_native_gift.hpp")
 ordered(proto,"pending}; // pending is owner-local only","t.slot==1?!t.birth&&!t.role","f.status<=Status::recovery")

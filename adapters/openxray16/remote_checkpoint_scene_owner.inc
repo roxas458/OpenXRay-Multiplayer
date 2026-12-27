@@ -686,6 +686,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
         if(key==SDL_SCANCODE_X){inventory_actions_.weapon_cycle_key(down);return;}
         if(key==SDL_SCANCODE_BACKSLASH){inventory_actions_.echo_active_key(down);return;}
+        if(key==SDL_SCANCODE_RIGHTBRACKET){inventory_actions_.echo_key(down);return;}
+        if(key==SDL_SCANCODE_SEMICOLON){inventory_actions_.medusa_key(down);return;}
         const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
             key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}

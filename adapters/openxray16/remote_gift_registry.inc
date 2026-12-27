@@ -1,4 +1,4 @@
-// One closed ordinary medkit gift between two actually admitted private
+// One closed ordinary consumable gift between two actually admitted private
 // stock rucks. No public spawn, stock actor0 copy, player-supplied native ID,
 // Lua callback or mediated ledger-only mutation. The actual CSE, local
 // CFoodItem/CMedkit and birth move together with a fresh Gate child ticket.
@@ -86,12 +86,13 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
     const auto& a=*found;const auto logical=accepted.request.choice.logical;
     auto expected=a.state;
     auto item=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==expected.items.end()||item->kind!=personal::Kind::medkit||!item->count||item->condition!=1000)return S::denied;
+    if(item==expected.items.end()||!rg::ordinary_supply(item->kind)||!item->count||item->condition!=1000)return S::denied;
+    const auto kind=item->kind;
     if(!--item->count)expected.items.erase(item);
     const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
     if(unit==a.source.units.end()||!unit->born.alive()||!pending_inventory::managed_state(expected))return S::denied;
     const auto born=unit->born;auto& m=*sender.managed;auto& active=*m.remote_active;auto& stock=*m.ruck;
-    const auto plan=ground_native::prepare_host_medkit_credit(*sender.participant->actor_,a.bag);
+    const auto plan=ground_native::prepare_host_supply_credit(*sender.participant->actor_,a.bag,kind);
     if(!plan)return S::denied; // no factory or private mutation on unknown original callback
     std::vector<RemoteActive::HostCreditPeer> others;others.reserve(before.size()-1);
     for(const auto& member:before)if(member.row!=&sender){
@@ -104,7 +105,7 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
     if(!gear::journal().begin(a.role))return S::denied;
     const auto fault=[&](){(void)remote_inventory_fault(sender);return S::recovery;};
     try{
-        const auto withdrawal=stock.begin_withdrawal(logical,personal::Kind::medkit,exact);
+        const auto withdrawal=stock.begin_withdrawal(logical,kind,exact);
         if(!withdrawal){
             const auto actual=remote_gift_party(false);
             if(!actual||!remote_gift_same_party(before,*actual)||!gear::journal().finish(a.role))return fault();
@@ -113,8 +114,8 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
         // Physical source item no longer belongs to the usable guest
         // rucksack. Keep the same private CSE/child ticket in escrow while
         // the stock original public registration and actual actor0 Take run.
-        if(!stock.host_medkit_escrow_matches(*withdrawal,logical,born,exact,owned)||!complete_supply_scene(sender))return fault();
-        const auto result=ground_native::begin_host_medkit_credit(*sender.participant->actor_,*plan);
+        if(!stock.host_supply_escrow_matches(*withdrawal,logical,kind,born,exact,owned)||!complete_supply_scene(sender))return fault();
+        const auto result=ground_native::begin_host_supply_credit(*sender.participant->actor_,*plan);
         if(result.status==ground_native::HostCreditStatus::denied){
             if(!stock.restore_withdrawal(*withdrawal,exact))return fault();
             const auto restored=remote_gift_party(false);
@@ -154,15 +155,15 @@ void remote_host_gift_settle(Row& sender){
         if(!receipt||!escrow.role.same(sender.managed->role_life.mark())||!escrow.bag.same(stock.pickup_bag())||
            !gear::journal().owns(escrow.role)||!remote_inventory_world(sender,false)||
            !escrow.born.alive())return fault();
-        const auto result=ground_native::poll_host_medkit_credit(escrow.key);
+        const auto result=ground_native::poll_host_supply_credit(escrow.key);
         if(result==ground_native::HostCreditStatus::waiting)return;
         if(result!=ground_native::HostCreditStatus::credited)return fault();
         // Actual native public CSE + local inventory and entire actor0
-        // retained roster proved one real new ordinary medkit. Only now
+        // retained roster proved one real new ordinary supply. Only now
         // irreversibly debit this matching private escrow unit/child ticket.
         const auto exact=[&](const auto& e){return exact_supply(sender,e);};
         const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(sender,e,t,b);};
-        if(!stock.commit_host_medkit_escrow(escrow.withdrawal,escrow.logical,escrow.born,exact,owned,
+        if(!stock.commit_host_supply_escrow(escrow.withdrawal,escrow.logical,escrow.key.plan.kind,escrow.born,exact,owned,
             [&](auto& e,const auto& t){return remove_supply(sender,e,t);}))return fault();
         const auto after=remote_gift_party(false);
         if(!after||after->size()!=escrow.others.size()+1)return fault();
@@ -176,7 +177,7 @@ void remote_host_gift_settle(Row& sender){
             if(now==after->end()||!now->role.same(old.role)||!now->bag.same(old.bag)||now->visual!=old.visual||
                now->form!=old.form||!old.source.same(now->source))return fault();
         }
-        if(!ground_native::finish_host_medkit_credit(escrow.key)||!gear::journal().finish(escrow.role)||
+        if(!ground_native::finish_host_supply_credit(escrow.key)||!gear::journal().finish(escrow.role)||
            !endpoint_.complete_checkpoint_native_gift(*receipt,sender.lease,S::applied))return fault();
         active.host_credit.reset();
     }catch(...){fault();}
@@ -215,11 +216,12 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     auto after_a=a.state;const auto logical=accepted.request.choice.logical;
     auto item=std::find_if(after_a.items.begin(),after_a.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==after_a.items.end()||item->kind!=personal::Kind::medkit||!item->count||item->condition!=1000)return S::denied;
+    if(item==after_a.items.end()||!rg::ordinary_supply(item->kind)||!item->count||item->condition!=1000)return S::denied;
+    const auto kind=item->kind;
     if(!--item->count)after_a.items.erase(item);
-    const auto after_b=wp::project(b.state,personal::Kind::medkit);
+    const auto after_b=wp::project(b.state,kind);
     if(!after_b||!pending_inventory::managed_state(after_a)||!pending_inventory::managed_state(*after_b))return S::denied;
-    const auto received_row=std::find_if(after_b->items.begin(),after_b->items.end(),[](const auto& row){return row.kind==personal::Kind::medkit;});
+    const auto received_row=std::find_if(after_b->items.begin(),after_b->items.end(),[kind](const auto& row){return row.kind==kind;});
     const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
     if(received_row==after_b->items.end()||unit==a.source.units.end()||!unit->born.alive())return S::denied;
     const auto born=unit->born;auto& from=*sender.managed->ruck;auto& to=*receiver.managed->ruck;
@@ -238,7 +240,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
         };
         // Same exact native object/CSE/child birth travels through the
         // protected Gate's move_child; no grant_removed_supply or spawn.
-        const auto moved=from.transfer_one(to,logical,personal::Kind::medkit,forward,exact,current);
+        const auto moved=from.transfer_one(to,logical,kind,forward,exact,current);
         const auto actual=remote_gift_party(false);
         if(!moved){
             if(!actual||!remote_gift_same_party(*before,*actual)||!gear::journal().finish(role))return fault();

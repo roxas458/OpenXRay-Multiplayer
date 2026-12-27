@@ -37,8 +37,8 @@ bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 // Actual stock local-owner removal, followed by exact client destruction.
 // Host original inventory context selection only. This is actual native
 // source verification, not the old consent-only handoff preview.
-bool host_ruck_transfer_source(CInventoryItem&)noexcept;
-std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag)noexcept;
+std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem&)noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag,personal::Kind kind)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit,
     const std::function<bool(const personal::Item&)>& weapon_preflight={}) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;

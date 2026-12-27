@@ -47,6 +47,7 @@
 #include "remote_checkpoint_host.hpp"
 #endif
 #include "managed_shelter_native.hpp"
+#include "stock_task_party_native.hpp"
 #include "native_combat_capture.hpp"
 #include "peer_identity_native.hpp"
 #include "native_npc_perception_capture.hpp"
@@ -123,6 +124,7 @@ bool campaign_actions_blocked() noexcept {
     return party_rollback::actions_blocked();
 }
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
+bool stock_task_party_zone(CGameTask* root,const char* id,const CScriptGameObject* zone) noexcept {return stock_task_party::party_zone(root,id,zone);}
 int cop_surge_event(const char* roster,double serial,double phase,bool final) noexcept {return managed_shelter_native::cop_surge_event(roster,serial,phase,final);}
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int cop_loaded_final_ready() noexcept {return managed_shelter_native::cop_loaded_final_ready();}

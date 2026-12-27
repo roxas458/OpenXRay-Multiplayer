@@ -7,7 +7,7 @@
 #include "object_factory.h"
 #include <set>
 
-// Exact original mounted CoP public medkit creation and actor item-take
+// Exact original mounted CoP public S_FOOD supply creation and actor item-take
 // admission. Only private source hashes, byte offsets and actual loaded
 // prototype witnesses. No game script body or asset is redistributed.
 // No original Lua callback is invoked to test eligibility.

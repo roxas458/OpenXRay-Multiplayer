@@ -4,7 +4,7 @@
 
 namespace oxrmp::remote_artifacts {
 // AP1, independent typed presentation. Every row is an actual host-visible
-// stock artifact mesh and physical palette, never an entity, target, or
+// stock artifact or loose Echo detector mesh and physical palette, never an entity, target, or
 // permission to discover/collect a hidden artifact.
 namespace nr=native_guest_role;
 using Clock=std::chrono::steady_clock;

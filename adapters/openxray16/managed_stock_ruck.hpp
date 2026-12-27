@@ -482,21 +482,21 @@ public:
         return checkout_world(logical,kind,actual,false);
     }
     // Host-bound conversion paid exactly once, only after the actual
-    // original public actor0 medkit has settled. The private stock unit was
+    // original public actor0 supply has settled. The private stock unit was
     // already removed from both owner lists in begin_withdrawal; native
     // child ticket and exact same escrow birth must still be held here.
-    bool host_medkit_escrow_matches(const Withdrawal& receipt,u16 logical,const lifetime::Mark& born,
+    bool host_supply_escrow_matches(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
         const Exact& actual,const Own& owned)const{
         if(!pending_||!logical||!born.alive()||!actual||!owned||!shape(se_)||
            !pending_->transaction.mark().same(receipt.transaction_)||pending_->index>=units_.size())return false;
         const auto& u=units_[pending_->index];
-        return u.kind==personal::Kind::medkit&&u.logical==logical&&u.born.mark().same(receipt.unit_)&&u.born.mark().same(born)&&
+        return debit::supply(kind)&&u.kind==kind&&u.logical==logical&&u.born.mark().same(receipt.unit_)&&u.born.mark().same(born)&&
             u.ticket&&u.entity&&u.entity->owner==&client_&&u.entity->ID_Parent==UINT16_MAX&&actual(*u.entity)&&
             owned(*u.entity,*u.ticket,u.born.mark());
     }
-    bool commit_host_medkit_escrow(const Withdrawal& receipt,u16 logical,const lifetime::Mark& born,
+    bool commit_host_supply_escrow(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
         const Exact& actual,const Own& owned,const Remove& remove){
-        if(!remove||!host_medkit_escrow_matches(receipt,logical,born,actual,owned))return false;
+        if(!remove||!host_supply_escrow_matches(receipt,logical,kind,born,actual,owned))return false;
         const auto n=pending_->index;auto& u=units_[n];auto& e=*u.entity;
         // Already in private escrow: no Take, Drop, script, new native
         // supply, arbitrary ID or restoration to the carried inventory.

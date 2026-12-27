@@ -699,6 +699,28 @@ int main(){
     auto extra_pop=remote_pm_result;--extra_pop.value.weapon.rounds;CHECK(!ri::follows(flight_req,extra_pop,*remote_pm_before));
     auto extra_supply=remote_pm_result;++extra_supply.value.medkits;CHECK(!ri::follows(flight_req,extra_supply,*remote_pm_before));
     auto wrong_verb=flight_req;wrong_verb.verb=na::Verb::fire_pm;CHECK(!ri::follows(wrong_verb,remote_pm_result,*remote_pm_before));
+    // Remote ordinary Echo and Jellyfish pickups use explicit native
+    // credits. A prior active Echo remains exactly active during the
+    // Jellyfish credit; no arbitrary extra gear or money/medicine change.
+    auto signed_echo_before=ri::project(echo_ready),signed_echo_after=ri::project(echo_applied);
+    CHECK(signed_echo_before&&signed_echo_after&&ri::available(na::Verb::pickup_echo,*signed_echo_before));
+    const auto signed_echo=ri::receipt(ack,echo_intent.ordinal,*signed_echo_after);
+    CHECK(ri::follows(echo_intent,signed_echo,*signed_echo_before));
+    auto forged_echo=signed_echo;forged_echo.value.native_echo_pickup=false;
+    CHECK(!ri::follows(echo_intent,forged_echo,*signed_echo_before));
+    auto signed_medusa_source=medusa_ready;signed_medusa_source.echo_active=true;
+    signed_medusa_source.echo_drop_available=false;signed_medusa_source.weapon.hand=false;
+    auto signed_medusa_target=signed_medusa_source;signed_medusa_target.status=na::Status::applied;
+    signed_medusa_target.medusa_carried=true;signed_medusa_target.medusa_pickup_available=false;
+    signed_medusa_target.native_medusa_pickup=true;
+    const auto signed_medusa_before=ri::project(signed_medusa_source),signed_medusa_after=ri::project(signed_medusa_target);
+    CHECK(signed_medusa_before&&signed_medusa_after&&ri::available(na::Verb::pickup_medusa,*signed_medusa_before));
+    const auto signed_medusa=ri::receipt(ack,medusa_request.ordinal,*signed_medusa_after);
+    CHECK(ri::follows(medusa_request,signed_medusa,*signed_medusa_before));
+    auto forged_medusa=signed_medusa;forged_medusa.value.echo_active=false;
+    CHECK(!ri::follows(medusa_request,forged_medusa,*signed_medusa_before));
+    forged_medusa=signed_medusa;++forged_medusa.value.medkits;
+    CHECK(!ri::follows(medusa_request,forged_medusa,*signed_medusa_before));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

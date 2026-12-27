@@ -11,7 +11,7 @@ constexpr auto subscription_period=std::chrono::milliseconds(750);
 constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::use_medkit_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
 constexpr bool supported(na::Verb op)noexcept{
     return op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||
-        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::cycle_weapon||na::echo_active_verb(op);
+        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op);
 }
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
 // real native owner callback. Unexpected mutation receipts are rejected,
@@ -20,13 +20,12 @@ inline bool restricted(const na::Outcome& o){
     return na::valid(o)&&!(o.capabilities&~supported_caps)&&(!o.native_discharge||o.status==na::Status::applied)&&!o.native_bandage_before&&
         !o.extended_mask&&!o.native_extended_code&&!o.native_extended_before&&!o.consume_mask&&!o.native_consumed_code&&!o.native_consumed_before&&
         !o.jacket_pickup_available&&!o.native_jacket_pickup&&!o.box_mask&&!o.native_box_code&&!o.native_box_before&&!o.jacket_drop_available&&!o.native_jacket_drop&&
-        !o.echo_pickup_available&&!o.native_echo_pickup&&!o.echo_drop_available&&!o.native_echo_drop&&
-        !o.medusa_pickup_available&&!o.native_medusa_pickup;
+        !o.echo_drop_available&&!o.native_echo_drop;
 }
 inline std::optional<na::Outcome> project(na::Outcome o){
     if(!na::valid(o))return {};
     o.capabilities&=supported_caps;o.extended_mask=o.consume_mask=o.box_mask=0;
-    o.jacket_pickup_available=o.jacket_drop_available=o.echo_pickup_available=o.echo_drop_available=o.medusa_pickup_available=false;
+    o.jacket_pickup_available=o.jacket_drop_available=o.echo_drop_available=false;
     return restricted(o)?std::optional<na::Outcome>{o}:std::nullopt;
 }
 inline bool available(na::Verb verb,const na::Outcome& o){
@@ -74,6 +73,10 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         projected.weapon=reply.value.weapon;
     }else if(na::jacket_active_verb(req.verb)){
         if(!na::jacket_active_receipt_follows(req,reply,before))return false;projected.jacket_active=reply.value.jacket_active;
+    }else if(na::echo_verb(req.verb)){
+        if(!na::echo_receipt_follows(req,reply,before))return false;projected.echo_carried=reply.value.echo_carried;
+    }else if(na::medusa_verb(req.verb)){
+        if(!na::medusa_receipt_follows(req,reply,before))return false;projected.medusa_carried=reply.value.medusa_carried;
     }else if(na::echo_active_verb(req.verb)){
         if(!na::echo_active_receipt_follows(req,reply,before))return false;projected.echo_active=reply.value.echo_active;
     }else if(req.verb==na::Verb::refresh_weapon)return true; // actual new readback, not a local mutation

@@ -18,7 +18,7 @@ def task_observation_edits(engine):
     // when observing a canonical actor-0 registry or its absence.
     const vGameTasks* OXRMP_TaskRows() const noexcept { return m_gametasks; }''')
     change('GametaskManager.cpp','#include "GametaskManager.h"',
-           '#include "GametaskManager.h"\n#include "stock_quest_events.hpp"')
+           '#include "GametaskManager.h"\n#include "stock_quest_events.hpp"\n#include "stock_task_party_scope.hpp"')
     change('GametaskManager.cpp','CGameTaskManager::~CGameTaskManager()\n{',
            'CGameTaskManager::~CGameTaskManager()\n{\n    oxrmp::stock_quest::events::owner().forget(this);')
     change('GametaskManager.cpp','    t->ChangeStateCallback();\n\n    return t;',
@@ -43,4 +43,12 @@ void CGameTaskManager::SetActiveTask(CGameTask* task)''','''        task->m_read
 }
 
 void CGameTaskManager::SetActiveTask(CGameTask* task)''')
+    # The same exact stock root update runs normally. A read-only native
+    # party predicate can only be borrowed while this actual root is being
+    # evaluated, never during the subsequent SetTaskState/reward callback.
+    change('GametaskManager.cpp','                ETaskState const state = obj.UpdateState();',
+           '''                ETaskState const state = [&]() {
+                    const oxrmp::stock_task_party::Scope oxrmp_stock_task(this,t,i);
+                    return obj.UpdateState();
+                }();''')
     return files
