@@ -74,6 +74,10 @@ int main(){
     auto unknown_belt=active_belt;unknown_belt.medusa_clock.reset();CHECK(p::encode(*fox,{2,unknown_belt}).empty());
     auto foreign_belt=active_belt;foreign_belt.belt=6;CHECK(!p::valid(foreign_belt));
     auto positive_delta=active_belt;positive_delta.medusa_clock->pending_bits=managed_wound::bits(.1f);CHECK(!p::valid(positive_delta));
+    auto mixed_belt=active_belt;p::Item belted_fifth{8,p::Kind::ammo,13,1000,0};belted_fifth.native_ammo=nw::Ammo::ss190_556;
+    mixed_belt.items.push_back(belted_fifth);CHECK(p::valid(mixed_belt)&&pending_inventory::managed_worn_checkpoint_state(mixed_belt));
+    const auto v13_fifth=p::encode(*fox,{2,mixed_belt});CHECK(v13_fifth[4]==13&&p::decode(*fox,v13_fifth)->state==mixed_belt);
+    CHECK(p::encode(*fox,{2,active_belt})==v13);
     CHECK(p::encode(*fox,{2,sunrise})==v11); // old bytes unchanged
     auto no_generic_weapon=sunrise;no_generic_weapon.items.erase(no_generic_weapon.items.begin());
     const auto v11_empty_weapons=p::encode(*fox,{2,no_generic_weapon});
@@ -113,7 +117,7 @@ int main(){
     CHECK(!managed_supply::world_pickup::project(ring,p::Kind::weapon,sidearm));
     CHECK(p::valid(*additional)&&pending_inventory::managed_state(*additional)&&p::decode(*fox,p::encode(*fox,{2,*additional}))->state==*additional);
     CHECK(!managed_supply::world_pickup::project(empty,p::Kind::weapon)&&!managed_supply::closed_pm_continuity(empty,generic));
-    // Ten concrete stock carriers (including one primary) across three native C++ classes.
+    // Reviewed original stock carriers across the existing four native C++ classes.
     // The full generic catalogue remains value-only for other families.
     for(const auto& spec:nw::private_specs){
         auto one=generic;auto& row=one.items.front();row.native_weapon=nw::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
@@ -163,6 +167,21 @@ int main(){
     CHECK(ak_original_refill->pm_after.rounds==30&&managed_supply::closed_pm_continuity(ak_original,ak_original_refill->after));
     CHECK(!managed_supply::closed_pm_continuity(stock_primary,ak_original));
     ak_original.items.front().native_weapon->addons=2;CHECK(!pending_inventory::managed_state(ak_original));
+    // Genuine same-family stock primaries retain distinct section identity
+    // and use only their own original fifth item lane in a mixed ruck.
+    for(auto section:{nw::Section::lr300,nw::Section::sig550}){
+        auto mixed=stock_primary;auto& row=mixed.items.front();
+        const auto* spec=nw::private_spec(section);CHECK(spec&&spec->ammo==nw::Ammo::ss190_556);
+        row.native_weapon=nw::Record{section,spec->family,spec->slot,spec->ammo,spec->capacity,0,std::uint8_t(spec->mode_count-1),false};
+        CHECK(pending_inventory::managed_state(mixed)&&!rl::project(mixed));
+        p::Item fifth{8,p::Kind::ammo,18,1000,0};fifth.native_ammo=nw::Ammo::ss190_556;
+        mixed.items.push_back(fifth);CHECK(pending_inventory::managed_state(mixed));
+        const auto own_refill=rl::project(mixed);CHECK(own_refill&&own_refill->ammo_before==fifth&&own_refill->pm_after.native_weapon->section==section);
+        CHECK(own_refill->pm_after.rounds==30&&managed_supply::closed_pm_continuity(mixed,own_refill->after));
+        const auto fifth_bytes=p::encode(*fox,{2,mixed});CHECK(fifth_bytes[4]==12&&p::decode(*fox,fifth_bytes)->state==mixed);
+        auto contaminated=own_refill->after;contaminated.items.back().count++;
+        CHECK(!managed_supply::closed_pm_continuity(mixed,contaminated));
+    }
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

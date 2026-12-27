@@ -267,6 +267,24 @@ int main() {
     CHECK(!bounded.sample(t+milliseconds(1180))); // unchanged source expiry: local presentation is gone
     const auto companion_withdraw=companion_row(1,0,false,Direction::forward);
     bounded.clear();CHECK(!bounded.sample(t+milliseconds(1181))&&bounded.accept(1,companion_withdraw,t+milliseconds(1181),t+milliseconds(1181)));
+    // Signed OG poses carry older actual source residence and the exact
+    // publisher's 100ms cadence, not ON4's 80ms floor or a new getter clock.
+    CompanionTrack party_age;
+    CHECK(party_age.accept(1,c0,t,t,90,milliseconds(100)));
+    CHECK(party_age.accept(2,c1,t+milliseconds(100),t+milliseconds(100),120,milliseconds(100)));
+    const auto paced_party=party_age.sample(t+milliseconds(150));
+    CHECK(paced_party&&paced_party->moving&&std::abs(paced_party->pose.metres[0]-.2f)<.001f);
+    CHECK(party_age.accept(2,c1,t+milliseconds(100),t+milliseconds(160),120,milliseconds(100)));
+    CHECK(!party_age.accept(2,c1,t+milliseconds(100),t+milliseconds(161),0,milliseconds(100)));
+    CHECK(party_age.sample(t+milliseconds(729))&&!party_age.sample(t+milliseconds(730)));
+    // Already aged actual source can snap to its true still-fresh endpoint,
+    // but must not build another interpolation horizon on top of that age.
+    CompanionTrack aged_snap;
+    CHECK(aged_snap.accept(1,c0,t,t,0,milliseconds(100)));
+    CHECK(aged_snap.accept(2,c1,t+milliseconds(100),t+milliseconds(120),350,milliseconds(100)));
+    CHECK(aged_snap.sample(t+milliseconds(120))&&!aged_snap.sample(t+milliseconds(120))->moving&&
+          std::abs(aged_snap.sample(t+milliseconds(120))->pose.metres[0]-.4f)<.001f);
+    CHECK(!aged_snap.sample(t+milliseconds(500)));
     // Actual renderer lanes all have high demand. Each gets the first two
     // real allocation opportunities in turn, not starvation behind props.
     RenderSchedule schedule;std::array<unsigned,render_lanes.size()> allocations{};

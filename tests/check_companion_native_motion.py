@@ -27,7 +27,7 @@ assert 'distance_sq' in track and 'milliseconds(650)' in track
 assert 'from.moving||to.moving' in track and 'to.moving?to.direction:from.direction' in track
 assert 'return Sample{legs_[count_-1].to.pose,false' in track # no extrapolation or running in place
 comp=scene.split('void update_companions(',1)[1].split('void update_corpses(',1)[0]
-ordered(comp,'if(!image){companions_.clear();return;}','if(row.visual==image->frame.grant)','if(e.model!=row.model&&e.model)e={}','if(e.model!=row.model)e.model=row.model','e.pose.accept(image->frame.sequence,row,image->received,now)','e.pose.sample(now)','host_body_visible(target,camera)','host_body_visible(shown->pose,camera)','e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction','update_companions(peer.observer_scene_presentation(verified)')
+ordered(comp,'if(!image){companions_.clear();return;}','if(row.visual==image->frame.grant)','if(e.model!=row.model&&e.model)e={}','if(e.model!=row.model)e.model=row.model','e.pose.accept(image->frame.sequence,row,image->received,now,image->source_age_ms,image->nominal)','e.pose.sample(now)','host_body_visible(target,camera)','host_body_visible(shown->pose,camera)','e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction','update_companions(peer.observer_scene_presentation(verified)')
 assert 'e.pose.direction(now)' not in comp and 'e.pose.moving(now)' not in comp
 assert 'if(!seen.count(it->first))it=companions_.erase(it)' in comp
 assert 'CompanionEntry' in scene and 'observer_scene::presentation::Track pose' in scene

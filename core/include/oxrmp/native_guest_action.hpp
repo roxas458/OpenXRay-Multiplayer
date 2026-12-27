@@ -106,7 +106,7 @@ struct WeaponState {
     bool known{},present{},hand{};std::uint8_t rounds{};std::uint16_t reserve{};
     native_weapon::Section section{};std::uint8_t capacity{}; // actual generic private native identity; absent is the unchanged legacy PM
     std::uint8_t owned{};std::uint16_t selected{}; // only multi-bank summary: stable logical row, never a native ID or request target
-    bool reserves_known{};std::array<std::uint16_t,native_weapon::private_cartridges.size()> reserves{}; // V21 first three exact carriers, V22 adds fourth
+    bool reserves_known{};std::array<std::uint16_t,native_weapon::private_cartridges.size()> reserves{}; // V21 first three, V22 fourth, V24 fifth actual stock carrier
     std::uint8_t fire_mode{}; // exact original selected mode index, V22 when not zero
 };
 inline unsigned weapon_count(WeaponState w){return w.owned?w.owned:unsigned(w.present);}
@@ -149,6 +149,9 @@ inline std::optional<WeaponState> weapon_state(const personal::State& state){
     if(choice){w.present=true;w.hand=choice->id==state.hand;w.rounds=choice->rounds;
         if(choice->native_weapon){w.section=choice->native_weapon->section;w.capacity=choice->native_weapon->capacity;w.fire_mode=choice->native_weapon->fire_mode;}
         if(count>1){w.owned=std::uint8_t(count);w.selected=choice->id;}}
+    // A selected original carrier using a different stock item never reports
+    // the legacy starter reserve as its own, even before acquiring a new box.
+    if(w.section!=native_weapon::Section::none&&reserve_channel(w)!=0)w.reserves_known=true;
     if(w.reserves_known){w.reserves=reserves;w.reserve=reserves[reserve_channel(w)];}
     else w.reserve=reserves[0];return valid(w)?std::optional<WeaponState>(w):std::nullopt;
 }
@@ -669,9 +672,10 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
     const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
 }
 inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.value.medusa_belt_active||r.value.medusa_belt_available||r.value.native_medusa_belt||r.value.native_medusa_unbelt;
-    const bool primary_extension=belt||r.value.weapon.fire_mode||r.value.weapon.reserves[3];
+    const bool fifth_reserve=r.value.weapon.reserves[4]!=0;
+    const bool primary_extension=belt||fifth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3];
     const bool ammo=primary_extension||r.value.weapon.reserves_known||r.value.ammo_pickup_available||r.value.native_ammo_pickup!=native_weapon::Ammo::none;
-    auto b=start(belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+    auto b=start(fifth_reserve?24:belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
@@ -707,7 +711,10 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.v
     // V22 extends the exact old three-box receipt. Last byte is reserved
     // and canonical zero until a separately reviewed native mode action.
     if(primary_extension){c::put(b,r.value.weapon.reserves[3],2);c::put(b,r.value.weapon.fire_mode,1);c::put(b,0,1);}
-    if(belt)c::put(b,(r.value.medusa_belt_active?1u:0u)|(r.value.medusa_belt_available?2u:0u)|(r.value.native_medusa_belt?4u:0u)|(r.value.native_medusa_unbelt?8u:0u),1);
+    if(belt||fifth_reserve)c::put(b,(r.value.medusa_belt_active?1u:0u)|(r.value.medusa_belt_available?2u:0u)|(r.value.native_medusa_belt?4u:0u)|(r.value.native_medusa_unbelt?8u:0u),1);
+    // V24 extends the complete V23 layout. Its optional belt flags and
+    // fourth reserve/mode may all be zero, but its fifth count may not.
+    if(fifth_reserve)c::put(b,r.value.weapon.reserves[4],2);
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false,extended=false,consumption=false,gear=false,expanded_boxes=false,jacket_drop=false,echo=false,echo_drop=false,echo_active=false,medusa=false,jacket_active=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
@@ -737,7 +744,9 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(!ack){ack=read(d,n,22);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=bool(ack);}
     bool native_belt=false;
     if(!ack){ack=read(d,n,23);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0))return {};c::Reader r{d+header,n-header};
+    bool fifth_reserve=false;
+    if(!ack){ack=read(d,n,24);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0)+(fifth_reserve?2:0))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
@@ -787,9 +796,10 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
         out.value.native_ammo_pickup=native_weapon::Ammo(r.get(1));out.value.native_ammo_count=std::uint16_t(r.get(2));}
     if(primary_extension){out.value.weapon.reserves[3]=std::uint16_t(r.get(2));out.value.weapon.fire_mode=std::uint8_t(r.get(1));
         if(r.get(1)||(!native_belt&&!out.value.weapon.reserves[3]&&!out.value.weapon.fire_mode))return {};}
-    if(native_belt){const auto flags=r.get(1);if(!flags||flags>15)return {};
+    if(native_belt){const auto flags=r.get(1);if((!flags&&!fifth_reserve)||flags>15)return {};
         out.value.medusa_belt_active=bool(flags&1u);out.value.medusa_belt_available=bool(flags&2u);
         out.value.native_medusa_belt=bool(flags&4u);out.value.native_medusa_unbelt=bool(flags&8u);}
+    if(fifth_reserve){out.value.weapon.reserves[4]=std::uint16_t(r.get(2));if(!out.value.weapon.reserves[4])return {};}
     return extra_known<=1&&source_flight<=1&&known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
 }
 }

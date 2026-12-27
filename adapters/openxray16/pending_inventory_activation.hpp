@@ -9,7 +9,7 @@
 
 namespace oxrmp::managed_supply {class Handoff;}
 namespace oxrmp::native_guest {class Registry;}
-namespace oxrmp::remote_live_group_save {class Capture;}
+namespace oxrmp::remote_live_group_save {class Capture;struct FirstBank;}
 namespace oxrmp::pending_inventory {
 using resident_inventory::same;
 enum class Approval {off,first,returning};
@@ -163,16 +163,13 @@ class FirstEnrollment final{
     FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false):key_(key),member_(std::move(member)),secondary_(secondary){}
     friend class oxrmp::managed_supply::Handoff;
     friend class oxrmp::remote_live_group_save::Capture;
+    friend struct oxrmp::remote_live_group_save::FirstBank;
     // Forward an existing, still-unused actual trial receipt only after the
     // same exact immutable row has been independently carried by a native
     // checkpoint writer/reader. This is not a second FirstEnrollment.
     bool matches_unspent(personal::CheckpointKey key,const personal::CheckpointMember& member)const noexcept{
         return !spent_&&!confirmed_&&secondary_&&resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
-    }
-    bool relocate_unspent(personal::CheckpointKey source,personal::CheckpointKey destination,const personal::CheckpointMember& member)noexcept{
-        if(!matches_unspent(source,member))return false;
-        key_=destination;return true;
     }
     // The successful original checkpoint arm can additionally authorize
     // exactly one fresh native survival readback. A failed or unconsumed

@@ -452,8 +452,10 @@ std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images
     if(thread_!=std::this_thread::get_id()||frame_active_||!remote_pending_mode_||!gate_ready()||staging_||!generation||
        source.original.empty()||source.original.size()>=bootstrap::max_managed_guests)return {};
     auto& first_bank=remote_live_group_save::first_bank();
-    if(first_bank.receipt&&source.world.stock_load>first_bank.load)first_bank.receipt.reset();
-    if(first_bank.receipt)return {}; // finish the previous genuine first native activation before another issuance
+    first_bank.discard_older(source.world.stock_load);
+    // One new real trial per writer, not one globally pending player.
+    // Earlier absent first members retain their own exact unspent rows.
+    if(!first_bank.can_add(source.key,source.world.stock_load))return {};
     const auto requests=endpoint_.checkpoint_native_guest_requests();
     if(requests.size()!=1)return {}; // one newly arriving trial per fresh common writer; never omit another pending role
     const auto request=requests.front();
@@ -464,7 +466,7 @@ std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images
            !observer_action::same(candidate->member,request.member()))return {};
         row=&*candidate;
     }
-    if(!row||pending_inventory::select_member(source.original,row->member)||!row->lease.alive())return {};
+    if(!row||pending_inventory::select_member(source.original,row->member)||first_bank.contains(row->member)||!row->lease.alive())return {};
     const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
     if(!remote_stock_ready(h,lease,member))return {};
     const auto role=endpoint_.native_guest_role_request(lease);

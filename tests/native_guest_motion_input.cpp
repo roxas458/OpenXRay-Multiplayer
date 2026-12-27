@@ -381,6 +381,7 @@ int main(){
     CHECK(party_mirror.apply(party_frame,receive)&&!party_mirror.apply(party_frame,receive+milliseconds(100)));
     auto party_view=party_mirror.fresh(receive+milliseconds(90));
     CHECK(party_view&&party_view->poses->frame.rows.size()==2&&party_view->slots.at(21)==3&&party_view->stamps.at(21).role==88&&
+        party_view->poses->received==receive&&party_view->poses->source_age_ms==20&&party_view->poses->nominal==rp::period&&
         pn::match(party_view->names,0,23)->nickname=="Actual Host"&&pn::match(party_view->names,21,19)->nickname=="Other One"&&
         nc::match(party_view->gear,nc::Domain::companion,21,19)->stock.held_model==77);
     CHECK(!party_mirror.fresh(receive+milliseconds(rp::view_ttl_ms-20)));

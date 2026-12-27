@@ -89,6 +89,7 @@ CHECKS = (
     ("check_checkpoint_native_scene_death_source.py", ""),
     ("check_checkpoint_native_party_source.py", ""),
     ("check_checkpoint_party_independent.py", ""),
+    ("check_checkpoint_party_source_age.py", ""),
     ("check_checkpoint_native_pending_link_source.py", ""),
     ("check_checkpoint_native_pending_feedback_source.py", ""),
     ("check_checkpoint_native_role_transport_source.py", ""),

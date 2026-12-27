@@ -80,7 +80,7 @@ inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family fam
     case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);
     case native_weapon::Family::ak74:return typeid(weapon)==typeid(CWeaponAK74);default:return false;}
 }
-// Both original AK74-family rows retain the stock WGL CSE subclass. Its
+// Original WGL-family rows retain the stock WGL CSE subclass. Its
 // installed config may provide an attachable addon slot, but no actual
 // extra item, secondary magazine or attached visual is admitted. Distinguish
 // the genuine unmodified original game configs instead of treating an
@@ -90,6 +90,8 @@ inline bool empty_wgl_statuses(native_weapon::Section section,const std::array<u
     switch(section){
     case native_weapon::Section::ak74u:return actual==std::array<u32,3>{{disabled,disabled,disabled}};
     case native_weapon::Section::ak74:return actual==std::array<u32,3>{{disabled,disabled,attachable}};
+    case native_weapon::Section::sig550:return actual==std::array<u32,3>{{disabled,disabled,attachable}};
+    case native_weapon::Section::lr300:return actual==std::array<u32,3>{{attachable,attachable,attachable}};
     default:return false;}
 }
 inline bool exact_unattached(const CWeaponMagazined& weapon,const Config& expected)noexcept{

@@ -50,8 +50,8 @@ ordered(registry,'remote_medusa_belt_ready','remote_inventory_mutation_ready','a
         'remote_medusa_belt_slot','gear::journal().owns(role)','m.ruck->set_medusa_belt','active.custody.note_medusa_belt','remote_inventory_gear','gear::journal().begin(role)','remote_medusa_belt_slot','same_independent_equipment_peers','gear::journal().finish(role)','reply.native_medusa_belt=','na::matches_verb','na::medusa_belt_verb(verb))return remote_inventory_gear')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
 ordered(wire,'belt_medusa,unbelt_medusa','medusa_belt_verb','medusa_belt_active{}','native_medusa_belt{}','medusa_belt_active&&o.jacket_activation_available',
-        'medusa_belt_available(Verb','medusa_belt_verb(v)?','v==Verb::belt_medusa?o.native_medusa_belt','const bool primary_extension=belt||','start(belt?23:primary_extension?22',
-        'for(unsigned n=0;n<3;++n)','r.value.weapon.reserves[3]','if(belt)c::put','ack=read(d,n,22)','ack=read(d,n,23)','native_belt?1:0','!native_belt&&!out.value.weapon.reserves[3]','out.value.medusa_belt_active')
+        'medusa_belt_available(Verb','medusa_belt_verb(v)?','v==Verb::belt_medusa?o.native_medusa_belt','const bool primary_extension=belt||','start(fifth_reserve?24:belt?23:primary_extension?22',
+        'for(unsigned n=0;n<3;++n)','r.value.weapon.reserves[3]','if(belt||fifth_reserve)c::put','ack=read(d,n,22)','ack=read(d,n,23)','native_belt?1:0','!native_belt&&!out.value.weapon.reserves[3]','out.value.medusa_belt_active')
 ordered(read(a+'managed_pm_hand.hpp'),'project_worn','passive.belt=0','project(passive,equip)','auto after=before','after.hand=hand->hand')
 assert 'stock.capture_medusa_clock()' in registry and 'actual->medusa_clock=*clock' in registry
 assert 'projected.medusa_belt_active=reply.value.medusa_belt_active' in read('core/include/oxrmp/remote_native_inventory.hpp')

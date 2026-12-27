@@ -642,7 +642,7 @@ class Scene final {
             // Track model identity even before its first visible allocation;
             // an off-screen outfit replacement must not retain old legs.
             if(e.model!=row.model)e.model=row.model;
-            if(!e.pose.accept(image->frame.sequence,row,image->received,now)){if(e.mesh)e.mesh->hide();continue;}
+            if(!e.pose.accept(image->frame.sequence,row,image->received,now,image->source_age_ms,image->nominal)){if(e.mesh)e.mesh->hide();continue;}
             const auto shown=e.pose.sample(now);
             if(!shown||!bounds.contains(position(shown->pose))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(shown->pose,camera)){
                 if(e.mesh)e.mesh->hide();continue;
@@ -1140,8 +1140,8 @@ private:
             for(const auto& row:p.names->rows)if(row.visual)return {};
             return p;}
         const auto& poses=p.poses->frame;
-        if(!observer_scene::valid(poses)||poses.sequence!=p.serial||
-           !(poses.token==role.scope.token)||poses.grant!=role.scope.grant||
+        if(!observer_scene::valid(poses)||poses.sequence!=p.serial||p.poses->source_age_ms>=rs::party::source_ttl_ms||
+           p.poses->nominal!=rs::party::period||!(poses.token==role.scope.token)||poses.grant!=role.scope.grant||
            poses.rows.size()>rs::party::max_others||p.slots.size()!=poses.rows.size()||p.stamps.size()!=poses.rows.size())return {};
         std::set<std::uint8_t> slots;
         for(const auto& row:poses.rows){
@@ -1169,7 +1169,8 @@ private:
     static bool same_remote_party(const remote_live_scene::PartyProjection& a,const remote_live_scene::PartyProjection& b){
         if(a.serial!=b.serial||!(a.own_action==b.own_action)||a.slots!=b.slots||a.stamps!=b.stamps||bool(a.poses)!=bool(b.poses)||
            bool(a.gear)!=bool(b.gear)||bool(a.names)!=bool(b.names))return false;
-        if(a.poses&&(a.poses->received!=b.poses->received||a.poses->frame.rows!=b.poses->frame.rows))return false;
+        if(a.poses&&(a.poses->received!=b.poses->received||a.poses->source_age_ms!=b.poses->source_age_ms||
+           a.poses->nominal!=b.poses->nominal||a.poses->frame.rows!=b.poses->frame.rows))return false;
         if(a.gear&&(a.gear->rows!=b.gear->rows||a.gear->source_age_ms!=b.gear->source_age_ms))return false;
         if(a.names&&(a.names->rows!=b.names->rows||a.names->nickname!=b.names->nickname||a.names->proposal!=b.names->proposal))return false;
         return true;

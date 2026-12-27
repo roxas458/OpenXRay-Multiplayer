@@ -27,7 +27,7 @@ bool flush_companion_scene(ENetPeer* peer,Probe& p,Clock::time_point now){
     }();
     const auto elapsed=now-p.companion_scene_sent_at;
     if(p.companion_scene_grant==grant->key.serial&&!membership&&
-       (elapsed<std::chrono::milliseconds(80)||(rows==p.companion_scene_last&&elapsed<std::chrono::milliseconds(250))))return true;
+       (elapsed<observer_scene::legacy_presentation_period||(rows==p.companion_scene_last&&elapsed<std::chrono::milliseconds(250))))return true;
     if(p.companion_scene_seq==UINT32_MAX)return false;
     if(!send_bytes(peer,observer_scene::wire::encode({*p.offered,grant->key.serial,p.companion_scene_seq+1,rows})))return false;
     ++p.companion_scene_seq;p.companion_scene_grant=grant->key.serial;p.companion_scene_sent_at=now;p.companion_scene_last=std::move(rows);

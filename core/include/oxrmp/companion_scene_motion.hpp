@@ -10,7 +10,8 @@ using Clock=std::chrono::steady_clock;
 using Pose=npc_scene::Pose;
 struct Sample {Pose pose;bool moving{};Direction direction=Direction::forward;};
 // One local, display-only track for each actual companion visual serial.
-// ON4 sends changed rows no faster than 80 ms, but independent packets can
+// ON4 sends changed rows no faster than 80 ms; authenticated OG uses its
+// own 100 ms period and signed aggregate age. Independent packets can
 // arrive in bursts after a slow link or missing frame. Keep the current real
 // interpolation leg instead of restarting it at every burst. Pace only the
 // bounded future legs; no authoritative body, input, or extrapolation here.
@@ -20,7 +21,8 @@ class Track final {
     static constexpr std::size_t max_legs=4;
     static constexpr auto max_playout=std::chrono::milliseconds(320);
     static constexpr auto max_leg=std::chrono::milliseconds(220);
-    static constexpr auto minimum_leg=std::chrono::milliseconds(80);
+    static constexpr auto minimum_leg=legacy_presentation_period;
+    static constexpr auto source_ttl=std::chrono::milliseconds(750);
     std::array<Leg,max_legs> legs_{};
     std::size_t count_{};
     Point settled_{},latest_{};
@@ -28,6 +30,7 @@ class Track final {
     std::uint32_t sequence_{};
     Clock::time_point received_{},render_at_{};
     float cadence_=.080f;
+    std::uint16_t source_age_ms_{};std::chrono::milliseconds nominal_{};
     static std::optional<Point> point(const Row& row)noexcept{
         if(!row.visual||!row.model||row.direction>Direction::right||
            !companion_input::valid(companion_input::BodyPose{row.cm,row.yaw,1000}))return {};
@@ -60,31 +63,38 @@ class Track final {
         const bool moving=t<1.f&&dx*dx+dz*dz>.000025f&&(from.moving||to.moving);
         return {p,moving,moving?(to.moving?to.direction:from.direction):Direction::forward};
     }
-    void commit(const Row& row,const Point& p,std::uint32_t seq,Clock::time_point received,Clock::time_point now)noexcept{
-        latest_=p;latest_row_=row;sequence_=seq;received_=received;render_at_=now;
+    void commit(const Row& row,const Point& p,std::uint32_t seq,Clock::time_point received,Clock::time_point now,
+                std::uint16_t source_age_ms,std::chrono::milliseconds nominal)noexcept{
+        latest_=p;latest_row_=row;sequence_=seq;received_=received;render_at_=now;source_age_ms_=source_age_ms;nominal_=nominal;
     }
 public:
     void clear()noexcept{*this={};}
     std::uint32_t sequence()const noexcept{return sequence_;}
     std::optional<Sample> sample(Clock::time_point now)const noexcept{
-        if(!sequence_||now<received_||now-received_>=std::chrono::milliseconds(750))return {};
+        if(!sequence_||now<received_||now-received_+std::chrono::milliseconds(source_age_ms_)>=source_ttl)return {};
         for(std::size_t i=0;i<count_;++i)if(now<legs_[i].end)return sample_leg(legs_[i],now);
         if(count_)return Sample{legs_[count_-1].to.pose,false,Direction::forward};
         return Sample{settled_.pose,false,Direction::forward};
     }
-    bool accept(std::uint32_t seq,const Row& row,Clock::time_point received,Clock::time_point now)noexcept{
+    bool accept(std::uint32_t seq,const Row& row,Clock::time_point received,Clock::time_point now,
+                std::uint16_t source_age_ms=0,std::chrono::milliseconds nominal=legacy_presentation_period)noexcept{
         const auto next=point(row);
-        if(!seq||!next||received==Clock::time_point{}||now<received||now-received>=std::chrono::milliseconds(750)||
-           (sequence_&&(seq<sequence_||received<received_||now<render_at_||row.visual!=latest_row_.visual||row.model!=latest_row_.model)))return false;
+        if(!seq||!next||received==Clock::time_point{}||now<received||
+           now-received+std::chrono::milliseconds(source_age_ms)>=source_ttl||nominal<minimum_leg||nominal>std::chrono::milliseconds(180)||
+           (sequence_&&(seq<sequence_||received<received_||now<render_at_||row.visual!=latest_row_.visual||row.model!=latest_row_.model||nominal!=nominal_)))return false;
         // The render loop repeatedly reads the same immutable transport
         // image. Its receipt time and actual contents cannot change, and an
         // old repeat never creates an extra keyframe or a newer deadline.
-        if(seq==sequence_)return latest_row_==row&&received==received_;
+        if(seq==sequence_)return latest_row_==row&&received==received_&&source_age_ms==source_age_ms_;
         const auto shown=sample(now);
         const bool continuous=sequence_&&shown&&received-received_<std::chrono::milliseconds(650)&&
+            now-received+std::chrono::milliseconds(source_age_ms)<max_playout&&
             npc_scene::distance_sq(latest_.pose,next->pose)<=36.f&&npc_scene::distance_sq(shown->pose,next->pose)<=36.f;
         if(!continuous){
-            count_=0;settled_=*next;cadence_=.080f;commit(row,*next,seq,received,now);return true;
+            // Old but still valid signed sample snaps the exact endpoint;
+            // do not append another full playout delay to its source age.
+            count_=0;settled_=*next;cadence_=std::chrono::duration<float>(nominal).count();
+            commit(row,*next,seq,received,now,source_age_ms,nominal);return true;
         }
         drain(now);
         const auto gap=seq-sequence_;
@@ -92,19 +102,20 @@ public:
         // source gait, never interrupt/extend a currently playing leg.
         if(npc_scene::same_pose(latest_.pose,next->pose)){
             if(!count_)settled_=*next;
-            commit(row,*next,seq,received,now);return true;
+            commit(row,*next,seq,received,now,source_age_ms,nominal);return true;
         }
         const auto spacing=std::chrono::duration<float>(received-received_).count()/float(gap);
         // Ignore an arrival burst as a source timing signal; allow a stable
         // slow capture cadence without interpreting unchanged 250ms heartbeats
         // or unrelated peer membership churn as an actual moving source rate.
+        const auto min_seconds=std::chrono::duration<float>(nominal_).count();
         if(latest_.moving&&next->moving&&spacing>=.04f&&spacing<=.25f)
-            cadence_+=.15f*(std::clamp(spacing,.080f,.180f)-cadence_);
-        const auto nominal=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(
-            std::clamp(cadence_*float(std::min<std::uint32_t>(gap,3)),.080f,.220f)));
+            cadence_+=.15f*(std::clamp(spacing,min_seconds,.180f)-cadence_);
+        const auto planned=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(
+            std::clamp(cadence_*float(std::min<std::uint32_t>(gap,3)),min_seconds,.220f)));
         const auto horizon=now+max_playout;
         auto begin=count_?legs_[count_-1].end:now;
-        auto duration=std::max(nominal,std::chrono::duration_cast<Clock::duration>(minimum_leg));
+        auto duration=(std::max)(planned,std::chrono::duration_cast<Clock::duration>(nominal_));
         if(count_==max_legs||begin+duration>horizon){
             // Preserve the currently active leg and its real destination.
             // Coalesce only unplayed intermediate poses when queued jitter
@@ -127,7 +138,7 @@ public:
                 count_=0;settled_=*next;
             }else legs_[count_++]={from,*next,begin,begin+duration};
         }else if(!count_)settled_=*next;
-        commit(row,*next,seq,received,now);return true;
+        commit(row,*next,seq,received,now,source_age_ms,nominal);return true;
     }
 };
 }

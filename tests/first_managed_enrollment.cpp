@@ -1,5 +1,6 @@
 #include "host_only_recovery.hpp"
 #include "managed_supply_checkpoint.hpp"
+#include "remote_live_group_save.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -205,5 +206,38 @@ int main(){
             &returning,personal::StarterKit::managed_supplies,{},*roster,&restored_siblings)&&!returning&&restored_siblings.empty());
         CHECK(pi::same_members(store.load_checkpoint(profile,*campaign,key).members,*group));
     }
-    std::cout<<"FIRST_MANAGED_ENROLLMENT_OK exact single first group, first host/guest death, fences and returning non-mint\n";
+    // Independent move-only proof-bank fixture using two genuinely issued
+    // secondary immutable group receipts; this tests bank custody only,
+    // not the separate authenticated native armed trial/stock writer gate.
+    {
+        const auto dir=root/"first-bank";CHECK(dropin_local::io::make_private_leaf(dir));
+        const auto transfer=dir/"transfer";const auto campaign=dropin_local::initialize(transfer);
+        CHECK(campaign&&dropin_local::claim(transfer,*campaign));
+        auto a=personal::bind_guest(profile,*campaign,{101,102});
+        auto b=personal::bind_guest(profile,*campaign,{103,104});
+        auto c=personal::bind_guest(profile,*campaign,{105,106});CHECK(a&&b&&c);
+        const pi::Roster roster{*a,*b,*c};const personal::CheckpointKey key{level,723,64};
+        const personal::Store store(dir);std::optional<pi::FirstEnrollment> primary;
+        std::vector<std::optional<pi::FirstEnrollment>> secondary;
+        const auto group=pi::prepare(store,profile,*campaign,key,*a,pi::Approval::first,[]{return true;},true,&primary,
+            personal::StarterKit::managed_supplies,{},roster,&secondary);
+        CHECK(group&&primary&&secondary.size()==2&&secondary[0]&&secondary[1]);
+        remote_live_group_save::FirstBank bank;
+        const auto* first_row=pi::select_member(*group,secondary[0]->binding());
+        const auto* second_row=pi::select_member(*group,secondary[1]->binding());CHECK(first_row&&second_row);
+        const managed_supply::Source first{profile,*campaign,key,*first_row,*group},second{profile,*campaign,key,*second_row,*group};
+        CHECK(bank.empty()&&bank.can_add(key,7));
+        CHECK(!bank.remember(key,7,std::move(*primary))&&bank.empty()); // only a secondary proof
+        CHECK(bank.remember(key,7,std::move(*secondary[0]))&&bank.remember(key,7,std::move(*secondary[1]))&&bank.size()==2);
+        CHECK(bank.contains(first.member.key)&&bank.contains(second.member.key));
+        auto wrong=second;++wrong.checkpoint.receipt;
+        CHECK(!bank.can_add(wrong.checkpoint,7)&&!bank.take(wrong,7)&&bank.size()==2);
+        wrong=second;wrong.member.state.health=999;
+        CHECK(!bank.take(wrong,7)&&!bank.take(second,6)&&bank.size()==2); // unspent exact row, same real load only
+        auto taken=bank.take(second,7);CHECK(taken&&bank.size()==1&&bank.contains(first.member.key)&&!bank.contains(second.member.key));
+        CHECK(!bank.take(second,7)&&taken->consume(key,second.member));
+        CHECK(!bank.remember(key,7,std::move(*taken))&&bank.size()==1&&bank.contains(first.member.key));
+        CHECK(!bank.take(first,8)&&bank.empty()); // a real newer reader invalidates the old uncarried proof
+    }
+    std::cout<<"FIRST_MANAGED_ENROLLMENT_OK exact single first group, first host/guest death, fences, returning non-mint, independent first bank\n";
 }

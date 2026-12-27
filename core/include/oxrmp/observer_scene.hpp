@@ -29,9 +29,12 @@ struct Row {
 };
 using Rows=std::vector<Row>;
 struct Frame {bootstrap::Token token;std::uint64_t grant{};std::uint32_t sequence{};Rows rows;};
-// Local presentation receipt only. Never encoded: this is the exact
-// accepted complete frame's local transport arrival, not a wire timestamp.
-struct TimedFrame {Frame frame;std::chrono::steady_clock::time_point received;};
+constexpr auto legacy_presentation_period=std::chrono::milliseconds(80);
+// Local presentation receipt only. Never encoded as ON4: retain the exact
+// accepted complete frame's local arrival, actual source age if provided by
+// signed OG, and the matching local publisher's nominal minimum cadence.
+struct TimedFrame {Frame frame;std::chrono::steady_clock::time_point received;
+    std::uint16_t source_age_ms{};std::chrono::milliseconds nominal=legacy_presentation_period;};
 inline bool valid(const Frame& f){
     if(!bootstrap::wire::codec::token_ok(f.token)||!f.grant||!f.sequence||f.rows.size()>max_others)return false;
     std::uint64_t prev=0;

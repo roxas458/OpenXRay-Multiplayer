@@ -1,6 +1,7 @@
 #pragma once
 #include "managed_supply_checkpoint.hpp"
 #include "menu_host_loaded_group.hpp"
+#include <array>
 
 namespace oxrmp::remote_live_group_save {
 using Images=std::vector<managed_supply::MemberImage>;
@@ -19,22 +20,43 @@ public:
     bool live()const noexcept{return generation_&&actual_.alive();}
 };
 struct LateCapture{LateTrial trial;Images images;};
-// One genuine supplemental first receipt survives its old Registry only as
-// immutable new common key/member provenance. It cannot grant an item or
-// role and is consumed by the actual future active Handoff after new pairing.
+// Each genuine supplemental trial survives its original Registry only as
+// immutable new common-key/member provenance. Independent absent members
+// may coexist; taking one cannot erase another. This is a fixed local bank,
+// never an item/role grant or another first-enrollment source.
 struct FirstBank{
-    std::optional<pending_inventory::FirstEnrollment> receipt;
+private:
+    friend class Capture;
+    std::array<std::optional<pending_inventory::FirstEnrollment>,bootstrap::max_managed_guests> slots_{};
     personal::CheckpointKey key{};
     std::uint64_t load{};
-    void remember(personal::CheckpointKey exact,std::uint64_t history,pending_inventory::FirstEnrollment value){
-        receipt.reset();receipt.emplace(std::move(value));key=exact;load=history;
+    void clear()noexcept{for(auto& row:slots_)row.reset();key={};load=0;}
+    bool matches_scope(personal::CheckpointKey exact,std::uint64_t history)const noexcept{
+        return history&&load==history&&resident_inventory::same_checkpoint(key,exact);
     }
-    void discard_older(std::uint64_t history)noexcept{if(receipt&&history>load)receipt.reset();}
+public:
+    std::size_t size()const noexcept{return std::count_if(slots_.begin(),slots_.end(),[](const auto& row){return bool(row);});}
+    bool empty()const noexcept{return size()==0;}
+    bool can_add(personal::CheckpointKey exact,std::uint64_t history)const noexcept{
+        return exact.level&&exact.receipt&&checkpoint_size::valid_image(exact.byte_count)&&history&&
+            size()<slots_.size()&&(empty()||matches_scope(exact,history));
+    }
+    bool contains(const personal::Binding& exact)const noexcept{
+        return std::any_of(slots_.begin(),slots_.end(),[&](const auto& row){return row&&pending_inventory::same(row->binding(),exact);});
+    }
+    bool remember(personal::CheckpointKey exact,std::uint64_t history,pending_inventory::FirstEnrollment value)noexcept{
+        if(!can_add(exact,history)||contains(value.binding())||!value.matches_unspent(exact,value.member_))return false;
+        const auto free=std::find_if(slots_.begin(),slots_.end(),[](const auto& row){return !row;});
+        if(free==slots_.end())return false;
+        free->emplace(std::move(value));key=exact;load=history;return true;
+    }
+    void discard_older(std::uint64_t history)noexcept{if(!empty()&&history>load)clear();}
     std::optional<pending_inventory::FirstEnrollment> take(const managed_supply::Source& source,std::uint64_t history){
         discard_older(history); // a real newer stock reader, not new socket
-        if(!receipt||history!=load||!resident_inventory::same_checkpoint(key,source.checkpoint)||
-           !pending_inventory::same(receipt->binding(),source.member.key))return {};
-        auto out=std::move(receipt);receipt.reset();return out;
+        if(!matches_scope(source.checkpoint,history))return {};
+        auto it=std::find_if(slots_.begin(),slots_.end(),[&](const auto& row){return row&&pending_inventory::same(row->binding(),source.member.key);});
+        if(it==slots_.end()||!(*it)->matches_unspent(source.checkpoint,source.member))return {};
+        auto out=std::move(*it);it->reset();if(empty())clear();return out;
     }
 };
 inline FirstBank& first_bank(){static FirstBank bank;return bank;}
@@ -104,24 +126,37 @@ class Capture final {
     static bool first_row(const personal::CheckpointMember* row)noexcept{
         try{return row&&row->expected_revision==1&&row->state==personal::managed_armed_starter();}catch(...){return false;}
     }
+    template<class Find>
     static bool forward_first(personal::CheckpointKey source,std::uint64_t before,
-            personal::CheckpointKey destination,std::uint64_t after,const personal::CheckpointMember* row)noexcept{
-        auto& bank=first_bank();
-        bank.discard_older(before);
-        if(!bank.receipt)return true;
-        if(bank.load!=before||!resident_inventory::same_checkpoint(bank.key,source)||!first_row(row)||
-           !bank.receipt->relocate_unspent(source,destination,*row))return false;
-        bank.key=destination;bank.load=after;return true;
+            personal::CheckpointKey destination,std::uint64_t after,Find&& find)noexcept{
+        try{
+            auto& bank=first_bank();bank.discard_older(before);
+            if(bank.empty())return true;
+            if(!bank.matches_scope(source,before)||!after||!destination.level||!destination.receipt||
+               !checkpoint_size::valid_image(destination.byte_count))return false;
+            // Validate every exact member's original unspent proof and
+            // destination row BEFORE changing any key. No callback or
+            // fallible operation may run during the all-row key commit.
+            for(const auto& receipt:bank.slots_)if(receipt){
+                const auto* row=find(receipt->binding());
+                if(!first_row(row)||!receipt->matches_unspent(source,*row))return false;
+            }
+            for(auto& receipt:bank.slots_)if(receipt)receipt->key_=destination;
+            bank.key=destination;bank.load=after;return true;
+        }catch(...){return false;}
     }
-    // The existing one-use trial must belong to this exact previous group
-    // and be byte-for-byte unchanged, not an already active/captured profile.
+    // All existing one-use trials must belong to this exact previous group
+    // and be byte-for-byte unchanged, not already active/captured profiles.
     bool first_receipt_current()const noexcept{
-        const auto& bank=first_bank();if(!bank.receipt)return true;
-        const auto* old=pending_inventory::select_member(source_.original,bank.receipt->binding());
-        const auto* next=pending_inventory::select_member(merged_,bank.receipt->binding());
-        return bank.load==source_.world.stock_load&&resident_inventory::same_checkpoint(bank.key,source_.key)&&
-            first_row(old)&&first_row(next)&&old->state==next->state&&bank.receipt->matches_unspent(source_.key,*old)&&
-            std::none_of(images_.begin(),images_.end(),[&](const auto& image){return pending_inventory::same(image.durable.member.key,old->key);});
+        const auto& bank=first_bank();if(bank.empty())return true;
+        if(!bank.matches_scope(source_.key,source_.world.stock_load))return false;
+        for(const auto& receipt:bank.slots_)if(receipt){
+            const auto* old=pending_inventory::select_member(source_.original,receipt->binding());
+            const auto* next=pending_inventory::select_member(merged_,receipt->binding());
+            if(!first_row(old)||!first_row(next)||!(old->state==next->state)||!receipt->matches_unspent(source_.key,*old)||
+               std::any_of(images_.begin(),images_.end(),[&](const auto& image){return pending_inventory::same(image.durable.member.key,old->key);}))return false;
+        }
+        return true;
     }
 public:
     static std::optional<Capture> begin(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,
@@ -136,7 +171,9 @@ public:
     static std::optional<Capture> begin_late(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,
         std::vector<personal::Guid> approved,LateCapture actual){
         const auto first=actual.trial.first();
+        first_bank().discard_older(source.world.stock_load);
         if(!actual.trial.live()||source.original.empty()||source.original.size()>=bootstrap::max_managed_guests||
+           !first_bank().can_add(source.key,source.world.stock_load)||first_bank().contains(first.key)||
            first.key.campaign()!=source.world.campaign||first.key.manifest()!=source.world.profile.manifest||
            first.expected_revision!=1||!(first.state==personal::managed_armed_starter())||
            pending_inventory::select_member(source.original,first.key)||!std::binary_search(approved.begin(),approved.end(),first.key.player()))return {};
@@ -150,9 +187,8 @@ public:
     // confirmation only across the exact audited unchanged starter row.
     bool carry_first_receipt(personal::CheckpointKey destination)noexcept{
         if(!sealed_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,destination)||!first_receipt_current())return false;
-        auto& bank=first_bank();
-        const auto* row=bank.receipt?pending_inventory::select_member(merged_,bank.receipt->binding()):nullptr;
-        return forward_first(source_.key,source_.world.stock_load,destination,source_.world.stock_load,row);
+        return forward_first(source_.key,source_.world.stock_load,destination,source_.world.stock_load,
+            [&](const auto& member){return pending_inventory::select_member(merged_,member);});
     }
     // A verified, dormant-group follow-up stock writer may publish the
     // already carried first member before that absent guest reconnects.
@@ -160,16 +196,16 @@ public:
     static bool carry_closed_first(const menu_host_loaded_group::Capture& saved,const menu_host_loaded_group::Scope& exact,
             personal::CheckpointKey destination)noexcept{
         auto& bank=first_bank();bank.discard_older(exact.reader.reader.load);
-        if(!bank.receipt)return true;
+        if(bank.empty())return true;
         return forward_first(exact.reader.key,exact.reader.reader.load,destination,exact.reader.reader.load,
-            saved.verified_member(exact,destination,bank.receipt->binding()));
+            [&](const auto& member){return saved.verified_member(exact,destination,member);});
     }
     static bool carry_dormant_arrival_first(const menu_host_loaded_group::Travel& route,
             const pending_inventory::LoadedCheckpoint& actual)noexcept{
         auto& bank=first_bank();const auto& old=route.source_reader();bank.discard_older(old.reader.load);
-        if(!bank.receipt)return true;
+        if(bank.empty())return true;
         return forward_first(old.key,old.reader.load,actual.key,actual.reader.load,
-            route.verified_arrival_member(actual,bank.receipt->binding()));
+            [&](const auto& member){return route.verified_arrival_member(actual,member);});
     }
 
     // Called only after a genuine local verified common-load receipt (voted
@@ -181,11 +217,11 @@ public:
     static bool carry_rollback_first(const dropin_local::Manifest& source,const dropin_local::Manifest& target,
             const std::filesystem::path& transfer,pending_inventory::ReaderWorld before,const pending_inventory::LoadedCheckpoint& actual)noexcept{
         try{
-            auto& bank=first_bank();bank.discard_older(before.load);if(!bank.receipt)return true;
+            auto& bank=first_bank();bank.discard_older(before.load);if(bank.empty())return true;
             const personal::CheckpointKey old{source.base.level,source.base.receipt,source.base.byte_count};
             const personal::CheckpointKey next{target.base.level,target.base.receipt,target.base.byte_count};
             if(!before.scene||!before.load||before.load==UINT64_MAX||!actual.reader.scene||actual.reader.scene<before.scene||
-               actual.reader.load!=before.load+1||bank.load!=before.load||!resident_inventory::same_checkpoint(bank.key,old)||
+               actual.reader.load!=before.load+1||!bank.matches_scope(old,before.load)||
                !dropin_local::valid(source)||!dropin_local::valid(target)||source.campaign!=target.campaign||
                !(source.world==target.world)||!bootstrap::compatible_world(source.target,target.target)||
                actual.campaign!=target.campaign||!(actual.world==target.world)||actual.actor!=0||!resident_inventory::same_checkpoint(actual.key,next)||
@@ -197,12 +233,13 @@ public:
             const auto prior=store.load_closed_checkpoint(source.target,source.campaign,old,*approved);
             const auto restored=store.load_closed_checkpoint(target.target,target.campaign,next,*approved);
             if(prior.status!=personal::Status::restored||restored.status!=personal::Status::restored)return false;
-            const auto* original=pending_inventory::select_member(prior.members,bank.receipt->binding());
-            const auto* chosen=pending_inventory::select_member(restored.members,bank.receipt->binding());
-            if(!first_row(original)||!first_row(chosen)||!pending_inventory::same(original->key,chosen->key)||
-               original->expected_revision!=chosen->expected_revision||!(original->state==chosen->state)||
-               !bank.receipt->matches_unspent(old,*original))return false;
-            return forward_first(old,before.load,next,actual.reader.load,chosen);
+            return forward_first(old,before.load,next,actual.reader.load,[&](const auto& member)->const personal::CheckpointMember*{
+                const auto* original=pending_inventory::select_member(prior.members,member);
+                const auto* chosen=pending_inventory::select_member(restored.members,member);
+                if(!first_row(original)||!first_row(chosen)||!pending_inventory::same(original->key,chosen->key)||
+                   original->expected_revision!=chosen->expected_revision||!(original->state==chosen->state))return nullptr;
+                return chosen; // forward_first checks every exact unspent proof before any move
+            });
         }catch(...){return false;}
     }
 
@@ -265,13 +302,13 @@ public:
     bool carry_arrival_first(const Profile& target,const std::filesystem::path& transfer,
             const pending_inventory::LoadedCheckpoint& actual)noexcept{
         auto& bank=first_bank();
-        if(!bank.receipt)return true; // normal established travel has no first provenance
+        if(bank.empty())return true; // normal established travel has no first provenance
         if(!arrival_current(target,transfer,actual.key)||!first_receipt_current()||!(actual.world==source_.world.world)||
            actual.campaign!=source_.world.campaign||actual.actor!=source_.world.actor||!actual.reader.scene||
            actual.reader.scene==source_.world.scene_birth||source_.world.stock_load==UINT64_MAX||
            actual.reader.load!=source_.world.stock_load+1)return false;
-        const auto* row=pending_inventory::select_member(merged_,bank.receipt->binding());
-        return forward_first(source_.key,source_.world.stock_load,actual.key,actual.reader.load,row);
+        return forward_first(source_.key,source_.world.stock_load,actual.key,actual.reader.load,
+            [&](const auto& member){return pending_inventory::select_member(merged_,member);});
     }
     bool seal(const save_world_witness::Scope& owner,const std::filesystem::path& transfer,const Images& retired,
         personal::CheckpointKey destination,const save_world_witness::Proof& proof){

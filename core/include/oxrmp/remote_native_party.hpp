@@ -181,7 +181,7 @@ public:
         const auto elapsed=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-received_).count());
         if(elapsed+frame_->source_age_ms>=view_ttl_ms)return {};
         PartyProjection p;p.serial=frame_->serial;p.names=std::make_shared<const pn::Frame>(*frame_->names);
-        if(frame_->complete){p.own_action=frame_->own_action;p.poses=os::TimedFrame{*frame_->poses,received_};
+        if(frame_->complete){p.own_action=frame_->own_action;p.poses=os::TimedFrame{*frame_->poses,received_,frame_->source_age_ms,period};
             p.gear=nc::presentation(std::make_shared<const nc::Frame>(*frame_->gear),elapsed);
             for(std::size_t i=0;i<frame_->stamps.size();++i){
                 const auto id=frame_->poses->rows[i].visual;

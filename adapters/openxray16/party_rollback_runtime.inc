@@ -1480,12 +1480,16 @@ bool publish_local()noexcept{
                 return false;
             }
             if(r.remote_save&&!native_guest_host_runtime::finish_remote_checkpoint(*r.remote_save))return false;
-            if(r.remote_save&&r.remote_save->late()){
+            if(r.remote_save){
                 const personal::CheckpointKey key{b.level,b.receipt,b.byte_count};
-                auto receipt=r.remote_save->take_first_receipt(key);if(!receipt)return false;
-                remote_live_group_save::first_bank().remember(key,native_reader_world().load,std::move(*receipt));
-            }else if(r.remote_save){
-                if(!r.remote_save->carry_first_receipt({b.level,b.receipt,b.byte_count}))return false;
+                // Move EVERY earlier genuine still-unused receipt before
+                // appending the separately verified new member. No prior
+                // absent profile is replaced by the latest arrival.
+                if(!r.remote_save->carry_first_receipt(key))return false;
+                if(r.remote_save->late()){
+                    auto receipt=r.remote_save->take_first_receipt(key);if(!receipt||
+                       !remote_live_group_save::first_bank().remember(key,native_reader_world().load,std::move(*receipt)))return false;
+                }
             }else if(r.menu_loaded_group){
                 const auto scope=menu_loaded_group_scope();
                 if(!scope||!remote_live_group_save::Capture::carry_closed_first(*r.menu_loaded_group,*scope,
@@ -2276,7 +2280,7 @@ void tick(){
             else if(const auto ctx=recovery_context(true)){
                 if(private_owner_retired()&&observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
                     r.rejoin=observer_recovery.take_resume();
-                    if(r.rejoin&&r.rejoin->authenticated_remote()&&remote_live_group_save::first_bank().receipt){
+                    if(r.rejoin&&r.rejoin->authenticated_remote()&&!remote_live_group_save::first_bank().empty()){
                         const auto loaded=private_loaded.current(loaded_lineage,ctx->owner.world,ctx->owner.level,ctx->owner.actor_id,native_reader_world());
                         // A real automatic rollback already verified exact
                         // pinned native bytes and all enrolled profiles. An

@@ -693,6 +693,10 @@ int main(){
     for(std::size_t n=0;n<oh5.size();++n)CHECK(!rb::wire::decode(oh5.data(),n));
     auto fake_belt=belted_bag;fake_belt.image->belt=50;CHECK(rb::wire::encode(fake_belt).empty());
     fake_belt=belted_bag;fake_belt.image->outfit=0;CHECK(rb::wire::encode(fake_belt).empty());
+    auto belted_fifth=rb::Image(*belted_bag.image);personal::Item fifth_box{54,personal::Kind::ammo,13,1000,0};fifth_box.native_ammo=nw::Ammo::ss190_556;
+    belted_fifth.rows.push_back(fifth_box);auto belted_fifth_frame=belted_bag;belted_fifth_frame.image=belted_fifth;
+    const auto oh5_fifth=rb::wire::encode(belted_fifth_frame);CHECK(oh5_fifth[2]==5&&rb::wire::decode(oh5_fifth.data(),oh5_fifth.size())->image==belted_fifth_frame.image);
+    CHECK(rb::wire::encode(belted_bag)==oh5);
     CHECK(rb::wire::encode(sunrise_bag)==outfit_bytes);
 
     auto ammo_bag=sunrise_bag;personal::Item original_ammo{51,personal::Kind::ammo,15,1000,0};original_ammo.native_ammo=nw::Ammo::fmj9x19;
@@ -728,6 +732,26 @@ int main(){
     auto actual_fullsize_loaded=ak_loaded;actual_fullsize_loaded.weapon.section=nw::Section::ak74;
     CHECK(na::weapon_available(na::Verb::reload_pm,actual_fullsize)&&na::weapon_follows(na::Verb::reload_pm,actual_fullsize,actual_fullsize_loaded));
     CHECK(!na::weapon_follows(na::Verb::reload_pm,actual_fullsize,ak_loaded));
+    auto fifth_reply=remote_native_inventory::receipt(ack,113,ammo_before);fifth_reply.value.status=na::Status::applied;
+    fifth_reply.value.weapon.reserves[4]=18;fifth_reply.value.native_ammo_pickup=nw::Ammo::ss190_556;fifth_reply.value.native_ammo_count=18;
+    const auto ov24=na::wire::encode(fifth_reply);CHECK(!ov24.empty()&&ov24[3]==24&&ov24.size()==ov22.size()+3);
+    const auto ov24_read=na::wire::receipt(ov24.data(),ov24.size());
+    CHECK(ov24_read&&ov24_read->value.weapon.reserves[4]==18&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,113},*ov24_read,ammo_before));
+    auto noncanonical24=ov24;noncanonical24[noncanonical24.size()-2]=noncanonical24.back()=0;CHECK(!na::wire::receipt(noncanonical24.data(),noncanonical24.size()));
+    auto invalid_belt24=ov24;invalid_belt24[invalid_belt24.size()-3]=16;CHECK(!na::wire::receipt(invalid_belt24.data(),invalid_belt24.size()));
+    CHECK(!na::wire::receipt(ov24.data(),ov24.size()-1)&&na::wire::encode(ammo_reply)==ov21&&na::wire::encode(fourth_reply)==ov22);
+    for(auto stock_section:{nw::Section::lr300,nw::Section::sig550}){
+        auto stock_primary=ammo_before;stock_primary.weapon.section=stock_section;stock_primary.weapon.capacity=30;stock_primary.weapon.rounds=12;
+        stock_primary.weapon.reserves[4]=18;stock_primary.weapon.reserve=18;stock_primary.capabilities|=na::reload_pm_cap;
+        CHECK(na::weapon_available(na::Verb::reload_pm,stock_primary));
+        auto stock_loaded=stock_primary;stock_loaded.status=na::Status::applied;stock_loaded.weapon.rounds=30;stock_loaded.weapon.reserve=0;stock_loaded.weapon.reserves[4]=0;
+        CHECK(na::weapon_follows(na::Verb::reload_pm,stock_primary,stock_loaded));
+        stock_loaded.weapon.reserves[0]--;CHECK(!na::weapon_follows(na::Verb::reload_pm,stock_primary,stock_loaded));
+    }
+    auto legacy_plus_fifth=held_generic;legacy_plus_fifth.items.front().native_weapon=nw::Record{nw::Section::lr300,nw::Family::ak74,nw::Slot::primary,nw::Ammo::ss190_556,30,0,0,false};
+    legacy_plus_fifth.items.push_back({2,personal::Kind::ammo9x18,8,1000,0});
+    const auto observed_empty_fifth=na::weapon_state(legacy_plus_fifth);
+    CHECK(observed_empty_fifth&&observed_empty_fifth->reserves_known&&observed_empty_fifth->reserve==0&&observed_empty_fifth->reserves[0]==8);
     auto different=ammo_before;different.weapon.section=nw::Section::hpsa;different.weapon.capacity=13;different.weapon.rounds=0;
     different.ammo_pickup_available=false;different.weapon.reserves={8,15,6};different.weapon.reserve=15;different.capabilities|=na::reload_pm_cap;CHECK(na::weapon_available(na::Verb::reload_pm,different));
     auto matching=different;matching.status=na::Status::applied;matching.weapon.rounds=13;matching.weapon.reserves[1]=2;matching.weapon.reserve=2;
@@ -828,6 +852,11 @@ int main(){
     const auto ov23=na::wire::encode(belt_receipt);CHECK(!ov23.empty()&&ov23[3]==23);
     const auto decoded_ov23=na::wire::receipt(ov23.data(),ov23.size());
     CHECK(decoded_ov23&&decoded_ov23->value.weapon.reserves[3]==11&&ri::follows(belt_request,*decoded_ov23,belt_ready));
+    auto belt_with_fifth=belt_receipt;belt_with_fifth.value.weapon.reserves[4]=13;
+    const auto belt24=na::wire::encode(belt_with_fifth);CHECK(!belt24.empty()&&belt24[3]==24&&belt24.size()==ov23.size()+2);
+    const auto belt24_read=na::wire::receipt(belt24.data(),belt24.size());
+    CHECK(belt24_read&&belt24_read->value.medusa_belt_active&&belt24_read->value.weapon.reserves[3]==11&&belt24_read->value.weapon.reserves[4]==13);
+    CHECK(na::wire::encode(belt_receipt)==ov23);
     auto dishonest_belt=belt_receipt;dishonest_belt.value.native_medusa_belt=false;CHECK(!ri::follows(belt_request,dishonest_belt,belt_ready));
     dishonest_belt=belt_receipt;++dishonest_belt.value.medkits;CHECK(!ri::follows(belt_request,dishonest_belt,belt_ready));
     CHECK(!ri::available(na::Verb::deactivate_jacket,belt_receipt.value));
