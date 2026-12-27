@@ -22,6 +22,16 @@ int main(){
     CHECK(!journal.fault_after(post.mark())&&!journal.blocked());
     CHECK(journal.begin(foreign.mark())&&!journal.fault_after(post.mark())&&journal.owns(foreign.mark()));
     CHECK(journal.fault_after(foreign.mark())&&journal.blocked()&&!journal.owns(foreign.mark()));journal.reset_world();
+    // Gear can hold a transaction mark distinct from the actual physical
+    // role. Retirement of another member observes the actual role, not the
+    // transaction mark, and may never treat a fault as healthy activity.
+    lifetime::Owner actual_role,actual_transaction,unrelated;
+    CHECK(journal.retirement_activity(actual_role.mark())==false);
+    CHECK(journal.begin(actual_transaction.mark(),actual_role.mark())&&journal.owns(actual_transaction.mark()));
+    CHECK(journal.retirement_activity(actual_role.mark())==true&&!journal.retirement_activity(unrelated.mark()));
+    CHECK(!journal.retirement_activity(actual_transaction.mark())&&journal.blocked());
+    journal.fail();CHECK(!journal.retirement_activity(actual_role.mark())&&journal.blocked());journal.reset_world();
+    CHECK(journal.retirement_activity(actual_role.mark())==false);
     for(unsigned loaded=0;loaded<=8;++loaded)for(unsigned loose=1;loose<=64;++loose){
         auto state=personal::managed_starter();state.health=713;state.money=529;
         personal::Item pm{1,K::pm,1,627,static_cast<std::uint8_t>(loaded)};

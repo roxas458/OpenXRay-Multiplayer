@@ -20,16 +20,24 @@ struct Outcome {Status status=Status::denied;std::optional<personal::State> stat
 // until actual world replacement, not simply until a second request.
 class Journal final {
     enum class Phase {idle,active,fault};
-    mutable std::mutex mutex_;Phase phase_=Phase::idle;lifetime::Mark owner_;
+    mutable std::mutex mutex_;Phase phase_=Phase::idle;lifetime::Mark owner_,role_;
 public:
-    bool begin(lifetime::Mark owner)noexcept{
-        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle||!owner.alive())return false;owner_=owner;phase_=Phase::active;return true;}catch(...){return false;}
+    bool begin(lifetime::Mark owner)noexcept{return begin(owner,owner);}
+    // The mirror source may have a separate exact synchronous transaction
+    // mark. Keep its actual native role distinct for retirement witnessing.
+    bool begin(lifetime::Mark owner,lifetime::Mark role)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle||!owner.alive()||!role.alive())return false;owner_=owner;role_=role;phase_=Phase::active;return true;}catch(...){return false;}
+    }
+    std::optional<bool> retirement_activity(lifetime::Mark role)const noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_==Phase::idle)return false;
+            if(phase_==Phase::active&&role_.same(role)&&owner_.alive())return true;
+            return {};}catch(...){return {};}
     }
     bool owns(const lifetime::Mark& owner)const noexcept{
         try{std::lock_guard<std::mutex> l(mutex_);return phase_==Phase::active&&owner_.same(owner);}catch(...){return false;}
     }
     bool finish(const lifetime::Mark& owner)noexcept{
-        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::active||!owner_.same(owner))return false;owner_={};phase_=Phase::idle;return true;}catch(...){return false;}
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::active||!owner_.same(owner))return false;owner_={};role_={};phase_=Phase::idle;return true;}catch(...){return false;}
     }
     // Trusted current-owner final local verification may fail AFTER finish
     // released the synchronous journal. Preserve the fault across idle too;
@@ -38,12 +46,12 @@ public:
     bool fault_after(lifetime::Mark owner)noexcept{
         try{std::lock_guard<std::mutex> l(mutex_);
             if(!owner.alive()||(phase_!=Phase::idle&&!owner_.same(owner)))return false;
-            owner_=owner;phase_=Phase::fault;return true;
+            if(phase_==Phase::idle)role_=owner;owner_=owner;phase_=Phase::fault;return true;
         }catch(...){return false;}
     }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle;}catch(...){return true;}}
-    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(mutex_);owner_={};phase_=Phase::idle;}catch(...){}}
+    void reset_world()noexcept{try{std::lock_guard<std::mutex> l(mutex_);owner_={};role_={};phase_=Phase::idle;}catch(...){}}
 };
 inline Journal& journal(){static Journal j;return j;}
 

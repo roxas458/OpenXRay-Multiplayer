@@ -181,14 +181,14 @@ class Runtime final {
     std::optional<managed_supply::TransportWorld> managed_world_;
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
-    lifetime::Mark view_life_;std::optional<guest_story::Scope> view_scope_;
+    lifetime::Mark view_life_,bag_life_;std::optional<guest_story::Scope> view_scope_;
     ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;HandApply echo_apply_;EchoReady echo_ready_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;std::optional<std::uint8_t> drop_count_before_;
     std::optional<personal::Item> drop_jacket_before_,drop_echo_before_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){pending_first_.reset();view_={};view_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};bag_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();mark_capture_failed();frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> merge_retired(const managed_supply::Source& source,std::optional<Capture> actual,
@@ -200,7 +200,7 @@ class Runtime final {
     }
     std::optional<Capture> managed_capture(const managed_supply::Source& source)const{
         if(!custody_.live())return merge_retired(source,custody_.snapshot(source));
-        if(!frozen_||!custody_.owns(view_life_)||!view_)return {};
+        if(!frozen_||!custody_.owns(view_life_)||!view_||!bag_life_.alive())return {};
         const auto read=view_;const auto owner=view_life_;
         auto state=read(nullptr);
         return state?merge_retired(source,custody_.snapshot_live(source,owner,*state)):std::nullopt;
@@ -364,9 +364,9 @@ public:
         return !frozen_&&!failed_&&view_&&view_life_.same(owner)&&custody_.survival_matches(owner,live);
     }
     bool confirm_first(lifetime::Mark owner,const personal::State& audited){
-        if(!pending_first_)return custody_.owns(owner); // existing immutable group, no new receipt
+        if(!pending_first_)return custody_.owns(owner)&&bag_life_.alive(); // existing immutable group, no new receipt
         auto pending=std::move(*pending_first_);pending_first_.reset();
-        if(!pending.owner.same(owner)||!custody_.owns(owner)||!view_life_.same(owner)||!view_||failed_||frozen_)return false;
+        if(!pending.owner.same(owner)||!custody_.owns(owner)||!view_life_.same(owner)||!view_||!bag_life_.alive()||failed_||frozen_)return false;
         const auto a=active_anchor();if(!a||!(a->package.base==pending.base))return false;
         const auto source=managed_source(*a);
         if(!source||!(source->member.state==audited)||!custody_.snapshot_live(*source,owner,audited))return false;
@@ -380,6 +380,11 @@ public:
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||!known_||!same(*known_,scope.member)||(lane_&&!same(*lane_,scope.member))||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
         view_=std::move(read);view_life_=owner;view_scope_=scope;return true;
+    }
+    bool bind_bag(lifetime::Mark owner,lifetime::Mark bag){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||!view_scope_||bag_life_.alive()||!bag.alive()||
+           bag.same(owner)||bag.same(view_scope_->actor_life)||bag.same(view_scope_->owner_life)||bag.same(view_scope_->lease_life))return false;
+        bag_life_=bag;return true;
     }
     bool bind_reload(lifetime::Mark owner,ReloadApply apply){
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||reload_apply_||!apply)return false;
@@ -790,7 +795,7 @@ public:
         mark_capture_failed();frozen_=true;return false;
     }
     std::optional<personal::State> view(const guest_story::Scope& exact) const{
-        if(frozen_||failed_||!custody_.owns(view_life_)||!view_||!view_scope_||!guest_story::valid(exact)||
+        if(frozen_||failed_||!custody_.owns(view_life_)||!view_||!bag_life_.alive()||!view_scope_||!guest_story::valid(exact)||
            exact.role!=guest_story::Role::managed_host_participant||!guest_story::same_owner_scope(*view_scope_,exact))return {};
         const auto read=view_;const auto owner=view_life_;auto actual=read(&exact);
         return actual&&custody_.owns(owner)&&!frozen_&&!failed_?actual:std::nullopt;
@@ -808,7 +813,7 @@ public:
         // actual readback on this stack; validate its live Handoff and
         // original immutable group before any stock writer/role retirement.
         const auto current=[&]{return managed_requested()&&!failed_&&!frozen_&&!capture_pending_&&!route_source_&&!pending_first_&&!world_busy()&&
-            owner.alive()&&view_life_.same(owner)&&custody_.owns(owner)&&view_&&view_scope_&&guest_story::live(*view_scope_)&&
+            owner.alive()&&view_life_.same(owner)&&custody_.owns(owner)&&view_&&bag_life_.alive()&&view_scope_&&guest_story::live(*view_scope_)&&
             view_scope_->lease_life.same(lease.body_lifetime())&&same(view_scope_->member,member)&&known_&&same(*known_,member);};
         if(!current())return false;
         const auto a=active_anchor();if(!a||!matches_offer(*a,lease,member))return false;
@@ -816,13 +821,26 @@ public:
         if(!source||!merge_retired(*source,custody_.snapshot_live(*source,owner,audited)))return false;
         const auto now=active_anchor();return now&&equal(*a,*now)&&matches_offer(*now,lease,member)&&current();
     }
-    void abandon(lifetime::Mark owner){if(custody_.owns(owner)){if(world_busy())world_fault();mark_capture_failed();frozen_=true;clear_view();custody_={};managed_world_.reset();}}
-    bool retire(lifetime::Mark owner,const personal::State& audited){
+    void abandon(lifetime::Mark owner,bool foreign=false){
+        if(custody_.owns(owner)){
+            if(world_busy()&&!foreign)world_fault();
+            mark_capture_failed();frozen_=true;clear_view();custody_={};managed_world_.reset();
+        }
+    }
+    bool retire(lifetime::Mark owner,const personal::State& audited,bool foreign=false){
+        if(!custody_.owns(owner)||!view_life_.same(owner)||!bag_life_.alive())return false;
         // An unconfirmed jacket debit/credit is not a valid new carried
         // identity on disconnect. Fence before any capture or retirement.
         if((drop_&&(drop_->key.kind==personal::Kind::jacket||drop_->key.kind==personal::Kind::echo))||(pickup_&&(pickup_->kind==personal::Kind::jacket||pickup_->kind==personal::Kind::echo||pickup_->kind==personal::Kind::medusa))){world_fault();return false;}
+        // The retiring bag itself cannot be captured as a complete profile
+        // while any of its own native movement/handoff is unconfirmed.
+        if(drop_||pickup_||npc_handoff_){world_fault();return false;}
         if(!custody_.retire(owner,audited))return false;
-        if(drop_||world_busy())world_fault();
+        // A completely separate still-live party bag may have a genuine
+        // outstanding shared journal. Its pending action continues to fence
+        // ALL common saves, but this exact unrelated retirement does not
+        // turn that other owner's pending transaction into a recovery fault.
+        if(world_busy()&&!foreign)world_fault();
         clear_view();return true;
     }
     bool install(){
@@ -1108,7 +1126,7 @@ class PartyRuntime final {
             if(std::any_of(matched.begin(),matched.end(),[&](const auto& member){return same(member,row.binding);}))return false;
             matched.push_back(row.binding);
             const auto* lane=find(row.binding);
-            if(!lane||!lane->custody_.live()||!lane->view_scope_||!lane->view_||lane->failed_||lane->pending_first_||
+            if(!lane||!lane->custody_.live()||!lane->view_scope_||!lane->view_||!lane->bag_life_.alive()||lane->failed_||lane->pending_first_||
                !lane->custody_.owns(lane->view_life_))return false;
             const auto& s=*lane->view_scope_;const auto& ack=row.acknowledged;
             if(!guest_story::valid(s)||!s.managed||!native_guest_role::valid(ack)||!row.lease.alive()||
@@ -1118,7 +1136,7 @@ class PartyRuntime final {
                ack.scope.identity.native_client!=s.native_client||ack.scope.identity.birth!=s.managed->birth||
                ack.scope.grant!=s.managed->grant||ack.solved.role!=s.managed->role)return false;
             for(const auto& other:lanes_)if(other&&other.get()!=lane&&other->custody_.live()&&
-                (!other->view_scope_||!guest_story::coexist_managed(s,*other->view_scope_)))return false;
+                (!other->view_scope_||!other->bag_life_.alive()||lane->bag_life_.same(other->bag_life_)||!guest_story::coexist_managed(s,*other->view_scope_)))return false;
         }
         return native::companion_authority()==authority;
     }
@@ -1166,6 +1184,34 @@ public:
         if(freezing_||provider!=CaptureProvider::none||!guest_story::valid(exact))return nullptr;
         auto* lane=find(exact.member);
         return lane&&lane->view_scope_&&lane->custody_.owns(lane->view_life_)&&guest_story::same_owner_scope(*lane->view_scope_,exact)?lane:nullptr;
+    }
+    bool independent_bag(lifetime::Mark owner,lifetime::Mark bag)const{
+        const auto* lane=for_owner(owner);
+        if(!lane||!bag.alive()||!lane->view_scope_)return false;
+        for(const auto& other:lanes_)if(other&&other.get()!=lane&&other->custody_.live()){
+            if(!other->bag_life_.alive()||bag.same(other->bag_life_)||bag.same(other->view_life_)||!other->view_scope_||
+               bag.same(other->view_scope_->actor_life)||bag.same(other->view_scope_->owner_life)||bag.same(other->view_scope_->lease_life)||
+               other->bag_life_.same(owner)||other->bag_life_.same(lane->view_scope_->actor_life)||
+               other->bag_life_.same(lane->view_scope_->owner_life)||other->bag_life_.same(lane->view_scope_->lease_life))return false;
+        }
+        return true;
+    }
+    bool foreign_pending(lifetime::Mark owner)const{
+        const auto* retiring=for_owner(owner);
+        if(!retiring||!retiring->bag_life_.alive()||retiring->drop_||retiring->pickup_||retiring->npc_handoff_||!world_busy())return false;
+        const auto now=wd::Clock::now();
+        for(const auto& other:lanes_)if(other&&other.get()!=retiring&&other->custody_.owns(other->view_life_)&&
+            other->view_scope_&&guest_story::live(*other->view_scope_)&&other->bag_life_.alive()&&
+            !other->bag_life_.same(retiring->bag_life_)&&!other->view_life_.same(owner)&&!other->failed_){
+            // Every journal says either idle (false), exact live other
+            // activity (true), or uncertain/different owner (nullopt).
+            const auto drop=wd::journal().retirement_activity(other->bag_life_,now);
+            const auto pickup=wp::journal().retirement_activity(other->bag_life_,now);
+            const auto npc=nh::journal().retirement_activity(other->bag_life_,now);
+            const auto gear=rl::journal().retirement_activity(other->view_life_);
+            if(drop&&pickup&&npc&&gear&&(*drop||*pickup||*npc||*gear))return true;
+        }
+        return false; // unknown, own, expired, faulted or mixed-owner activity is NEVER exempt
     }
     bool independent(lifetime::Mark owner,const guest_story::Scope& scope)const{
         const auto* lane=for_owner(owner);
@@ -1378,6 +1424,13 @@ bool bind_managed_view(lifetime::Mark m,const guest_story::Scope& scope,ManagedV
         if(auto* lane=for_owner(m))return lane->bind_view(m,scope,std::move(read));return false;
     }catch(...){return false;}
 }
+bool bind_managed_bag(lifetime::Mark owner,lifetime::Mark bag)noexcept{
+    try{
+        if(party_runtime().selected()&&!party_runtime().independent_bag(owner,bag))return false;
+        if(auto* lane=for_owner(owner))return lane->bind_bag(owner,bag);
+        return false;
+    }catch(...){return false;}
+}
 bool bind_managed_reload(lifetime::Mark m,ReloadApply apply)noexcept{
     try{if(auto* lane=for_owner(m))return lane->bind_reload(m,std::move(apply));return {};}catch(...){return false;}
 }
@@ -1512,9 +1565,9 @@ bool managed_debit_commit(const guest_story::Scope& exact,const DebitPlan& plan)
 std::optional<personal::State> sample_managed(const guest_story::Scope& expected) noexcept {
     try{if(auto* lane=for_scope(expected))return lane->view(expected);return {};}catch(...){return {};}
 }
-void abandon_managed(lifetime::Mark m) noexcept {if(auto* lane=for_owner(m))lane->abandon(m);}
+void abandon_managed(lifetime::Mark m) noexcept {if(auto* lane=for_owner(m))lane->abandon(m,party_runtime().foreign_pending(m));}
 bool retire_managed(lifetime::Mark m,const personal::State& s) noexcept {
-    try{if(auto* lane=for_owner(m))return lane->retire(m,s);return {};}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->retire(m,s,party_runtime().foreign_pending(m));return {};}catch(...){return false;}
 }
 Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind)noexcept{
     try{

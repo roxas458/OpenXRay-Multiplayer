@@ -123,6 +123,13 @@ public:
         try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle&&key_&&key_->registry==registry)phase_=Phase::fault;}catch(...){}
     }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
+    // Read-only retirement witness. Idle is harmless; a live pending
+    // transaction must name the exact other private bag and stay healthy.
+    std::optional<bool> retirement_activity(const lifetime::Mark& bag,Clock::time_point now)const noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);if(phase_==Phase::idle)return false;
+            if(phase_!=Phase::fault&&key_&&key_->bag.same(bag)&&key_->birth.alive()&&now<deadline_)return true;
+            return {};}catch(...){return {};}
+    }
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle;}catch(...){return true;}}
     // Only actual native world shutdown/reload, never a request timeout,
     // dropped client or someone's attempt to submit a second action.
@@ -273,6 +280,11 @@ public:
             key_={};phase_=Phase::idle;return true;}catch(...){return false;}
     }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
+    std::optional<bool> retirement_activity(const lifetime::Mark& bag,Clock::time_point now)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle)return false;
+            if(phase_!=Phase::fault&&key_.bag.same(bag)&&fresh(now))return true;
+            return {};}catch(...){return {};}
+    }
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle;}catch(...){return true;}}
     void reset_world()noexcept{try{std::lock_guard<std::mutex> l(m_);key_={};phase_=Phase::idle;}catch(...){}}
 };
@@ -371,6 +383,11 @@ public:
             phase_=Phase::idle;ticket_={};object_=nullptr;attached_=client_admitted_=reject_expected_=false;return true;}catch(...){return false;}
     }
     void fail()noexcept{try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle)phase_=Phase::fault;}catch(...){}}
+    std::optional<bool> retirement_activity(const lifetime::Mark& bag,Clock::time_point now)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle)return false;
+            if(phase_!=Phase::fault&&ticket_.bag.same(bag)&&fresh(now))return true;
+            return {};}catch(...){return {};}
+    }
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle;}catch(...){return true;}}
     void reset_world()noexcept{try{std::lock_guard<std::mutex> l(m_);ticket_={};phase_=Phase::idle;object_=nullptr;attached_=client_admitted_=reject_expected_=false;}catch(...){}}
 };

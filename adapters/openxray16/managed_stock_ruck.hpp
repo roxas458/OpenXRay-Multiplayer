@@ -710,7 +710,7 @@ private:
             const auto& retained=units_[at];
             if(retained.entity.get()!=proof->native.entity||dynamic_cast<const LocalPM*>(retained.local.get())!=proof->native.object||
                !retained.ticket||!retained.ticket->same(proof->ticket)||!retained.born.mark().same(proof->child)||
-               !owned(*retained.entity,*retained.ticket,proof->child)||!reload::journal().begin(proof->transaction.mark()))return {};
+               !owned(*retained.entity,*retained.ticket,proof->child)||!reload::journal().begin(proof->transaction.mark(),proof->owner))return {};
             proof->armed=true;
             // Exactly one fresh real stock RNG draw for the admitted intent;
             // diagnostics never call this. No target, wear or ammo mutation.

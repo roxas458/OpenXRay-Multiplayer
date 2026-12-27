@@ -323,6 +323,111 @@ int main(){
     CHECK(narrative_gate.confirm_progress(*flag_receipt,scope,journal,bags,actual_flags));
     CHECK(narrative_gate.finish(*flag_receipt,scope,journal,bags));
     sd::InfoReads after_unlock;CHECK(sd::info_predicate(actual_flags,after_unlock,"narrative_ready",true)==true);
+    {
+        namespace sa=stock_alife_condition;
+        const auto* can=sa::find("dialogs_jupiter.jup_b6_actor_can_start");
+        const auto* cannot=sa::find("dialogs_jupiter.jup_b6_actor_can_not_start");
+        const auto* heli=sa::find("dialogs.quest_dialog_heli_precond");
+        CHECK(can&&cannot&&heli&&cannot->delegate==can->callback);
+        const auto eval=[](const sa::Rule& r,unsigned bits){
+            unsigned index=0;
+            return sa::evaluate(r,[&](std::string_view)->std::optional<bool>{return bool(bits&(1u<<index++));});
+        };
+        // Full Boolean truth tables for the exact stock conditions, and
+        // their delegated inverse. Do not lose a later employed-squad flag.
+        for(unsigned bits=0;bits<32;++bits){
+            const bool available=!(bits&1u)||bool(bits&30u);
+            CHECK(eval(*can,bits)==available&&eval(*cannot,bits)==!available);
+        }
+        const auto original_heli_gate=[&](unsigned bits){return eval(*heli,bits);};
+        for(unsigned bits=0;bits<64;++bits)CHECK(original_heli_gate(bits)==(!(bits&32u)&&(bits&31u)!=31u));
+
+        // Original scientist scan topic and original phrase IDs, edges,
+        // campaign gate names and effect IDs. Fixture labels and source
+        // pointers are synthetic; no stock text or assets are shipped.
+        auto scan=f;scan.graph.id="jup_b6_scientist_nuclear_physicist_scan_anomaly";
+        scan.graph.conditions={"dialogs_jupiter.jup_b6_scientist_nuclear_physicist_scan_anomaly_precond"};
+        scan.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","131"},false},
+            {"1","Explain","Explain",{},{},{"dialogs_jupiter.jup_b32_task_give_dialog_precond"},"",{"11","12"},false},
+            {"131","Pending","Pending",{"jup_b32_task_start"},{"jup_b32_task_end"},{},"",{},true},
+            {"11","Measure","Measure",{"jup_b32_task_end"},{"jup_b6_give_task","jup_b6_task_fail"},{},"",{"112","113"},false},
+            {"112","Prepare","Prepare",{},{},{std::string(can->callback)},"",{"1121","1122"},false},
+            {"113","No squad","No squad",{},{},{std::string(cannot->callback)},"jup_b6_scientists_have_no_stalkers",{},false},
+            {"1121","Agree","Agree",{},{},{},"",{"11211"},false},
+            {"11211","Accepted","Accepted",{},{},{},"jup_b6_give_task",{},false},
+            {"1122","Decline","Decline",{},{},{},"",{},true},
+            {"12","Scanners","Scanners",{},{"jup_b32_task_start"},{},"",{"121","122"},false},
+            {"121","Offer","Offer",{},{"jup_b32_task_end"},{},"",{"1211","1212"},false},
+            {"1211","Take","Take",{},{},{},"",{"12111"},false},
+            {"12111","Received","Received",{},{},{},"jup_b32_task_start",{},false},
+            {"1212","Decline","Decline",{},{},{},"",{},true},
+            {"122","More","More",{"jup_b32_task_end"},{},{},"",{"1221","1222"},false},
+            {"1221","Agree","Agree",{},{},{},"",{"12211"},false},
+            {"12211","Accepted","Accepted",{},{},{},"jup_b32_task_addon_start",{},false},
+            {"1222","Decline","Decline",{},{},{},"",{},true}
+        };
+        scan.graph.nodes[16].more_info={"jup_b32_task_start"};
+        scan.effects.clear();
+        // These three actual single-info terminal branches exercise the
+        // unchanged stock story transaction. The compound branch is not
+        // assigned a fixture effect here, so cannot falsely pass.
+        std::array<int,3> indices{},data{};
+        unsigned index=0;
+        for(const auto& id:{"113","11211","12111"}){
+            const auto* n=scan.graph.get(id);CHECK(n);
+            auto d=flag;d.dialogue=scan.graph.id;d.phrase=n->id;d.give_info=n->info;d.label=n->label;
+            d.source_identity={"fixture","fixture","pure_original_info",d.give_info,"0"};
+            d.story_info=tq::StoryInfo{&indices[index],&data[index],{}};
+            scan.effects.emplace(n->id,std::move(d));++index;
+        }
+        const auto original_scientist_scan_gate=[&](sd::Frame& frame,const sd::InfoFlags& known){
+            frame.info_reads.clear();frame.reviewed.clear();frame.eligible.clear();
+            auto local=[&](const std::string& id,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
+                           const std::vector<std::string>& conditions)->std::optional<bool>{
+                bool eligible=true;
+                for(const auto& n:have){const auto pass=sd::info_predicate(known,frame.info_reads,n,true);if(!pass)return {};eligible&=*pass;}
+                for(const auto& n:lacks){const auto pass=sd::info_predicate(known,frame.info_reads,n,false);if(!pass)return {};eligible&=*pass;}
+                if(conditions.empty())return eligible;
+                return sd::callback_conjunction(conditions,eligible,frame.reviewed[id],[&](const std::string& callback,std::string& identity){
+                    const auto* rule=sa::find(callback);if(!rule)return std::optional<bool>{};
+                    identity="stock_alife_info:"+callback;
+                    return sa::evaluate(*rule,[&](std::string_view name){return sd::info_predicate(known,frame.info_reads,std::string(name),true);});
+                });
+            };
+            const auto topic=local("",frame.graph.have,frame.graph.lacks,frame.graph.conditions);
+            if(!topic||!*topic)return false;
+            for(const auto& n:frame.graph.nodes){
+                const auto pass=local(n.id,n.have,n.lacks,n.conditions);if(!pass)return false;
+                if(*pass)frame.eligible.insert(n.id);
+            }
+            return sd::valid(frame);
+        };
+        sd::InfoFlags status{"jup_b6_b32_quest_active"};
+        CHECK(original_scientist_scan_gate(scan,status));
+        auto op=s.begin(scan,now);CHECK(op);
+        auto step=s.choose(scan,op->token,"0",now);CHECK(step&&step->next&&step->next->options.size()==1&&step->next->options.front().id=="12");
+        step=s.choose(scan,step->next->token,"12",now);CHECK(step&&step->next);
+        step=s.choose(scan,step->next->token,"1211",now);
+        CHECK(step&&step->quest&&step->quest->give_info=="jup_b32_task_start"&&!s.active());
+        status.insert("jup_b32_task_start");status.insert("jup_b32_task_end");status.insert("jup_b1_squad_is_dead");
+        CHECK(original_scientist_scan_gate(scan,status));
+        op=s.begin(scan,now);CHECK(op);
+        step=s.choose(scan,op->token,"0",now);CHECK(step&&step->next&&step->next->options.size()==1&&step->next->options.front().id=="11");
+        step=s.choose(scan,step->next->token,"11",now);
+        CHECK(step&&step->quest&&step->quest->give_info=="jup_b6_scientists_have_no_stalkers"&&!s.active());
+        status.insert("jup_b6_freedom_employed");
+        CHECK(original_scientist_scan_gate(scan,status));op=s.begin(scan,now);CHECK(op);
+        auto original_scientist_masked_recheck=scan;status.insert("jup_b6_gonta_employed");
+        CHECK(original_scientist_scan_gate(original_scientist_masked_recheck,status));
+        CHECK(scan.eligible==original_scientist_masked_recheck.eligible&&scan.reviewed==original_scientist_masked_recheck.reviewed);
+        CHECK(!s.choose(original_scientist_masked_recheck,op->token,"0",now)&&!s.active()); // masked flag changed
+        scan=original_scientist_masked_recheck;op=s.begin(scan,now);CHECK(op);
+        step=s.choose(scan,op->token,"0",now);CHECK(step&&step->next);
+        step=s.choose(scan,step->next->token,"11",now);CHECK(step&&step->next&&step->next->options.size()==2);
+        step=s.choose(scan,step->next->token,"1121",now);
+        CHECK(step&&step->quest&&step->quest->give_info=="jup_b6_give_task"&&!s.active());
+    }
     auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
     later.info_reads=after_unlock;
     CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();

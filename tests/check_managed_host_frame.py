@@ -55,7 +55,7 @@ resources=(root/'adapters/openxray16/native_host_resources.inc').read_text()
 clear=resources[resources.index('bool HostParticipant::checkpoint_resources_clear()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
 assert 'resource_busy_' in clear and 'retained_jacket_skin' in clear and 'GetOutfit()' in clear and 'anchor()' not in clear and 'can_save()' not in clear
 custody_runtime=(root/'adapters/openxray16/pending_inventory_native.inc').read_text()
-preflight=custody_runtime[custody_runtime.index('bool checkpoint_managed('):custody_runtime.index('void abandon(lifetime::Mark owner)')]
+preflight=custody_runtime[custody_runtime.index('bool checkpoint_managed('):custody_runtime.index('void abandon(lifetime::Mark owner,')]
 ordered(preflight,'custody_.owns(owner)','active_anchor()', 'matches_offer(', 'managed_source(', 'custody_.snapshot_live(', 'active_anchor()', 'equal(*a,*now)')
 assert 'view_(' not in preflight # no nested managed callback or second native capture
 assert 'managed_checkpoint_faulted()' in custody_runtime and 'managed_failed_load_.store(load?load:UINT64_MAX,std::memory_order_release)' in custody_runtime

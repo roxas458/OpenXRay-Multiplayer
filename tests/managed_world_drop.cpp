@@ -9,7 +9,10 @@ int main(){
     const auto now=w::Clock::now();
     const w::Key key{&registry,&entity,73,item.mark(),bag.mark()};
     const w::Key foreign{&other_registry,&other_entity,73,item.mark(),bag.mark()};
+    CHECK(j.retirement_activity(bag.mark(),now)==false);
     CHECK(!j.blocked()&&j.begin(key,now)&&j.blocked()&&!j.begin(foreign,now));
+    CHECK(j.retirement_activity(bag.mark(),now)==true&&!j.retirement_activity(stale.mark(),now));
+    CHECK(!j.retirement_activity(bag.mark(),now+std::chrono::seconds(9))&&j.blocked());
     CHECK(!j.visible(key,now)&&j.pending(key,now)==w::Status::denied);
     // Exact rollback of the initial registry insert must not be confused
     // with destruction of an already adopted ordinary world entity.
@@ -22,6 +25,7 @@ int main(){
     CHECK(j.begin(key,now)&&j.adopted(key));
     j.removing(&other_registry,73);CHECK(j.pending(key,now)==w::Status::pending);
     j.removing(&registry,73);CHECK(j.pending(key,now)==w::Status::recovery&&j.blocked()&&!j.visible(key,now));
+    CHECK(!j.retirement_activity(bag.mark(),now));
     CHECK(!j.cancel(key)&&!j.begin(key,now));
     j.reset_world();CHECK(!j.blocked());
     CHECK(j.begin(key,now)&&j.adopted(key));

@@ -108,6 +108,7 @@ bool install_ruck(Row& initial){
         };
         auto first=read();if(!first)return {};auto second=read();return second&&*first==*second?second:std::nullopt;
     }))return false;
+    if(!pending_inventory::bind_managed_bag(owner,r.managed->ruck->pickup_bag()))return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     // Debit additionally needs the admitted *dialogue contact* source, not a
     // motion-only token or generic old observer action. Reacquire after every

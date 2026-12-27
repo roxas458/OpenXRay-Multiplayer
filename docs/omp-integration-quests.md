@@ -214,3 +214,33 @@ stays true. Counted XML sites may still have other unsupported callbacks,
 effects or task scripts. Native Windows compilation and the actual quest
 progression have not yet been tested; no retail script or config is shipped
 by this adapter.
+
+### Original Jupiter scientist scan/replacement-squad branch
+
+The previous shared A-Life predicate work left two original conditions in
+the scientist anomaly-scan dialogue unsupported. That dialogue contains 18
+original phrases and four original callback names. The remaining positive
+condition checks the original scientist-squad death flag and four possible
+replacement employment flags; the original negative condition is an
+explicit invocation of that same positive function followed by negation.
+Both are now admitted as exact world-only conditions. The negative wrapper
+must resolve its independently pinned positive peer through the actual same
+native script namespace, with the exact loaded leaf prototype and already
+verified A-Life helper. Neither live script is invoked. Arbitrary delegated
+callbacks and replacement global aliases remain unavailable.
+
+The same review adds the original six-flag helicopter-search condition.
+Across all 15 reviewed predicates, the supplied dialogue XML now has 31
+active references (seven more than the previous pass). Every prerequisite,
+including masked replacement or helicopter flags, goes into the immutable
+visit witness. The original scan topic's ordinary choices can now derive the
+existing scanner-request, unavailable-squad and accepted-measurement
+effects through the same authority and quest receipt path. The original
+Jupiter control logic already starts its scanner task on the actual
+scanner-request info portion and starts its add-on task on the original
+add-on portion; this change does not invent a task or execute arbitrary
+guest Lua. The C++ fixture represents the original topic's IDs, alternation,
+gates and terminal flag IDs, but uses synthetic text/metadata and remains
+uncompiled under the current no-build policy. Full scanner-task assignment
+and original script-driven consequences require actual Windows campaign
+validation.

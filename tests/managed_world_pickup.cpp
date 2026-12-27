@@ -8,10 +8,14 @@ int main(){
     lifetime::Owner bag,placement,wrong;
     const auto now=p::Clock::now();
     const p::Key source{&scene,&server,&registry,&object,&entity,73,4,bag.mark()};
+    CHECK(j.retirement_activity(bag.mark(),now)==false);
     auto key=j.begin(source,placement.mark(),now);CHECK(key&&j.blocked()&&!j.begin(source,placement.mark(),now));
+    CHECK(j.retirement_activity(bag.mark(),now)==true&&!j.retirement_activity(wrong.mark(),now));
+    CHECK(!j.retirement_activity(bag.mark(),now+std::chrono::seconds(9))&&j.blocked());
     CHECK(!j.claim(*key,bag.mark(),now)&&!j.complete_removal(*key,true,now));
     j.removing(&other,73);j.removing(&registry,72);
     CHECK(!j.server_returned(*key,true,now)&&j.state(*key,now)==p::Status::recovery&&j.blocked());
+    CHECK(!j.retirement_activity(bag.mark(),now));
     j.reset_world();auto first=j.begin(source,placement.mark(),now);CHECK(first&&!p::same(*first,*key));
     j.removing(&registry,73);CHECK(j.server_returned(*first,true,now));
     CHECK(!j.complete_removal(*first,true,now)); // mere absence without actual native client destruction is NOT a receipt

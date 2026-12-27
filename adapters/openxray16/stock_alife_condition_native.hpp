@@ -17,7 +17,7 @@ inline constexpr Pin inputs[]{
 };
 inline constexpr const char* modules[]{"dialogs","dialogs_jupiter","dialogs_zaton"};
 inline constexpr unsigned getter_begin=4703,getter_end=4783;
-struct Expected{Bytes helper,predicate;};
+struct Expected{Bytes helper,predicate;std::optional<Bytes> delegate;};
 inline std::optional<std::string> mounted_slice(const Pin& pin,unsigned begin,unsigned end){
     if(begin>=end||end>pin.length||end-begin>512)return {};
     string_path file{};if(!FS.update_path(file,"$game_scripts$",pin.name,false))return {};
@@ -47,7 +47,22 @@ inline std::optional<Expected> installed(const Rule& rule)noexcept{
         };
         const auto h=compile("local aa;return function(info_id)"+*helper,1);
         const auto p=compile("return function(first_speaker,second_speaker)"+*predicate,0);
-        return h&&p?std::optional<Expected>(Expected{*h,*p}):std::nullopt;
+        if(!h||!p)return {};
+        Expected expected{*h,*p,{}};
+        if(!rule.delegate.empty()){
+            // The one original negating wrapper may reference ONLY its
+            // independently pinned positive peer in the same stock module.
+            // No general script delegation or recursive helper path.
+            const auto* delegate=find(rule.delegate);
+            if(!delegate||!delegate->delegate.empty()||delegate->file!=rule.file||
+               delegate->logic!=Logic::scientists_ready||rule.logic!=Logic::scientists_unavailable||
+               delegate->count!=rule.count||delegate->flags!=rule.flags)return {};
+            const auto body=mounted_slice(inputs[delegate->file],delegate->begin,delegate->end);
+            if(!body)return {};
+            expected.delegate=compile("return function(first_speaker,second_speaker)"+*body,0);
+            if(!expected.delegate)return {};
+        }
+        return expected;
     }catch(...){return {};}
 }
 struct Read{const Rule* rule{};const Expected* expected{};const CALifeSimulator* current{};bool ok{};};
@@ -59,10 +74,24 @@ inline int inspect(lua_State* vm){
     const auto name=rule.callback.substr(std::strlen(module_name)+1);
     lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
     if(!module(vm,module_name))return 0;
-    lua_pushlstring(vm,name.data(),name.size());lua_rawget(vm,-2);
-    const int fn=lua_gettop(vm);const auto predicate=code(vm,fn,0);
-    if(!predicate||!(*predicate==out->expected->predicate)||!environment(vm,fn,module_name)||
-       !resolve(vm,fn,"has_alife_info"))return 0;
+    const int stock_module=lua_gettop(vm);
+    lua_pushlstring(vm,name.data(),name.size());lua_rawget(vm,stock_module);
+    int fn=lua_gettop(vm);const auto predicate=code(vm,fn,0);
+    if(!predicate||!(*predicate==out->expected->predicate)||!environment(vm,fn,module_name))return 0;
+    if(out->expected->delegate){
+        // Original jup_b6_actor_can_not_start calls the positive predicate
+        // by module name. Compare its entire loaded body and exact raw
+        // module target before following its own verified A-Life helper.
+        const auto delegate_name=rule.delegate.substr(std::strlen(module_name)+1);
+        if(delegate_name!="jup_b6_actor_can_start"||!resolve(vm,fn,delegate_name.data()))return 0;
+        const int target=lua_gettop(vm);
+        lua_pushlstring(vm,delegate_name.data(),delegate_name.size());lua_rawget(vm,stock_module);
+        const auto delegated=code(vm,target,0);
+        if(!lua_rawequal(vm,target,-1)||!delegated||!(*delegated==*out->expected->delegate)||
+           !environment(vm,target,module_name))return 0;
+        fn=target;
+    }
+    if(!resolve(vm,fn,"has_alife_info"))return 0;
     const int helper=lua_gettop(vm);const auto actual=code(vm,helper,1);
     if(!actual||!(*actual==out->expected->helper)||!environment(vm,helper,nullptr)||
        !raw_member(vm,globals,"has_alife_info")||!lua_rawequal(vm,helper,-1))return 0;

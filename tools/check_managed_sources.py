@@ -57,6 +57,7 @@ CHECKS = (
     ("check_managed_guest_attribution.py", "positional"),
     ("check_managed_party_attribution.py", ""),
     ("check_managed_admission_ready.py", ""),
+    ("check_party_custody_retirement.py", ""),
     ("check_managed_discharge_transaction.py", ""),
     ("check_managed_stock_pop_mirror.py", "positional"),
     ("check_managed_controlled_stock_pop.py", "positional"),

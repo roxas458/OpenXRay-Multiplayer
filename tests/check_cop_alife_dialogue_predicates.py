@@ -36,4 +36,12 @@ patch=(root/'tools/patch_typed_stock_metadata.py').read_text()
 assert 'stock_alife_info_binding_native.hpp' in patch and 'capture_registered_alife_info(luaState)' in patch
 fixture=(root/'tests/stock_dialogue_graph.cpp').read_text()
 assert 'original_products_condition' in fixture and 'original_products_recheck' in fixture
+assert 'dialogs_jupiter.jup_b6_actor_can_start' in rules, 'original scientist scan availability missing'
+assert 'dialogs_jupiter.jup_b6_actor_can_not_start' in rules
+assert 'dialogs.quest_dialog_heli_precond' in rules
+assert 'std::optional<Bytes> delegate' in header and 'delegate->delegate.empty()' in header
+assert 'resolve(vm,fn,delegate_name.data())' in header and 'lua_rawequal(vm,target,-1)' in header
+assert 'original_scientist_scan_gate' in fixture and 'original_scientist_masked_recheck' in fixture
+assert 'original_heli_gate' in fixture
+
 print('COP_ALIFE_DIALOGUE_PREDICATES_SOURCE_OK exact original callbacks plus actual actor-zero A-Life binding and shared visit reads')

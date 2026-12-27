@@ -1,5 +1,7 @@
 # Co-op from the Call of Pripyat main menu
 
+> This document describes the **legacy overlay** Host/Join path. It does not establish a working native authoritative campaign over LAN. The current managed developer path still verifies a shared local package and uses loopback. Full remote campaign joining (verified package transfer, durable member enrollment, and the actual native role acknowledgement) remains a separate requirement; no separate multi-copy launcher is part of the planned player experience.
+
 The overlay DLL adds **Cooperative** (**Кооператив**) as a native entry in the original root menu. No console command, PowerShell script or replacement retail UI files are needed.
 
 1. Launch the same OXRMP build from both separate game copies. One PC: leave the address at **127.0.0.1** on both. For two PCs on a trusted LAN enter the host PC's own private IPv4 address on **both**. Use the same UDP port (default **29860**).

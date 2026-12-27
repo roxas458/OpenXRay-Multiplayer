@@ -249,7 +249,7 @@ inline bool valid(const Frame& f){
         for(const auto& read:rows)if(read.shape.empty()||read.shape.size()>128||
             (!read.passed&&(key.empty()||f.eligible.count(key))))return false;
     }
-    if(f.info_reads.size()>25u*(32u+condition_limit))return false;
+    if(f.info_reads.size()>25u*(32u+6u*condition_limit))return false;
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;

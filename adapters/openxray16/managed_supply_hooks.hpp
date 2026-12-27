@@ -12,6 +12,9 @@ namespace oxrmp::managed_supply::armor_wear {class Receipt;}
 namespace oxrmp::pending_inventory {
 using ManagedView=std::function<std::optional<personal::State>(const guest_story::Scope*)>;
 bool bind_managed_view(lifetime::Mark,const guest_story::Scope&,ManagedView) noexcept;
+// Independent actual StockRuck incarnation, bound next to the exact native
+// view; a different lane may never borrow this mark for retirement.
+bool bind_managed_bag(lifetime::Mark owner,lifetime::Mark bag) noexcept;
 using ReloadOutcome=managed_supply::reload::Outcome;
 using ReloadApply=std::function<ReloadOutcome(const guest_story::Scope&,const personal::State&)>;
 // Exact internal host-owner provider only. No OV11 capability or input/menu

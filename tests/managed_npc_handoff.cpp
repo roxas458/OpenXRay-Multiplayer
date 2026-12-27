@@ -6,12 +6,15 @@ namespace w=managed_supply::world_drop;
 #define CHECK(x) do{if(!(x)){std::cerr<<"managed NPC handoff "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
     h::Journal journal;int scene{},server{},registry{},receiver_go{},receiver_parent{},receiver_cse{},item_cse{},item_go{},other{};
-    lifetime::Owner item,bag;const auto now=h::Clock::now();
+    lifetime::Owner item,bag,other_bag;const auto now=h::Clock::now();
     const h::Receiver npc{&scene,&server,&registry,&receiver_go,&receiver_parent,&receiver_cse,34,8};
     const h::Ticket source{npc,&item_cse,73,item.mark(),bag.mark()};
     const w::Key promoted{&registry,&item_cse,73,item.mark(),bag.mark()};
     const w::Key wrong{&registry,&other,73,item.mark(),bag.mark()};
+    CHECK(journal.retirement_activity(bag.mark(),now)==false);
     auto t=journal.begin(source,now);CHECK(t&&journal.blocked()&&!journal.begin(source,now));
+    CHECK(journal.retirement_activity(bag.mark(),now)==true&&!journal.retirement_activity(other_bag.mark(),now));
+    CHECK(!journal.retirement_activity(bag.mark(),now+std::chrono::seconds(13))&&journal.blocked());
     const auto receipt=h::receipt(*t,promoted);CHECK(!journal.committed(*t,receipt,now));
     CHECK(!journal.taking(*t,wrong,&item_go,now)&&journal.taking(*t,promoted,&item_go,now));
     CHECK(!journal.delivered(*t,&item_go,now)&&!journal.committed(*t,receipt,now));
@@ -55,7 +58,7 @@ int main(){
     CHECK(!journal.detached_reject(*next,&item_go,false)&&!journal.detached_reject(*next,&other,true));
     CHECK(journal.detached_reject(*next,&item_go,true)&&!journal.detached_reject(*next,&item_go,true));
     CHECK(!journal.expected_reject(&scene,73,&receiver_go)&&!journal.committed(*next,h::receipt(*next,promoted),now)&&journal.blocked());
-    journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));journal.fail();
+    journal.reset_world();next=journal.begin(source,now);CHECK(next&&journal.taking(*next,promoted,&item_go,now));journal.fail();CHECK(!journal.retirement_activity(bag.mark(),now));
     CHECK(journal.client_take(*next,&item_go,true,true,now)==h::TakeDecision::reject&&journal.expected_reject(&scene,73,&receiver_go));
     CHECK(journal.detached_reject(*next,&item_go,true)&&journal.blocked());
     journal.reset_world();
