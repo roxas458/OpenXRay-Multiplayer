@@ -1034,6 +1034,31 @@ public:
             auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};
         }catch(...){return {S::recovery,{}};}
     }
+    // Native checkpoint binder only. Reproduce the exact saved logical
+    // weapon after the actual original outfit rig and belt are installed.
+    // Normal equip/holster remains deterministic and targetless; no wire or
+    // new slot request reaches this restore-only same-child transaction.
+    hand::Outcome restore_saved_worn_hand(const personal::State& expected,const personal::State& saved,const Exact& actual,const Own& owned){
+        using S=hand::Status;
+        if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        try{
+            auto before=capture(actual);if(!before||!(*before==expected))return {};
+            const auto projected=hand::project_worn_restore(*before,saved);if(!projected)return {S::denied,std::move(before)};
+            const auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return personal::weapon_kind(u.kind)&&u.logical==saved.hand;});
+            if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return {};
+            const auto row=pm_exact(*it->local,*it->entity,it->logical);
+            const auto expected_item=std::find_if(saved.items.begin(),saved.items.end(),[&](const auto& item){return item.id==saved.hand;});
+            if(!row||expected_item==saved.items.end()||!(*row==*expected_item))return {};
+            const auto at=static_cast<std::size_t>(it-units_.begin());
+            if(!change_native_hand(at,true,*row,actual)){
+                auto unchanged=capture(actual);return unchanged&&*unchanged==*before?hand::Outcome{S::denied,std::move(unchanged)}:hand::Outcome{S::recovery,{}};
+            }
+            auto after=capture(actual);
+            if(after&&*after==*projected&&*after==saved&&owned(*it->entity,*it->ticket,it->born.mark()))return {S::applied,std::move(after)};
+            if(!change_native_hand(at,false,*row,actual))return {S::recovery,{}};
+            auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};
+        }catch(...){return {S::recovery,{}};}
+    }
     // One exclusive owner-frame transaction, two exact private stock slot
     // changes. Neither child is recreated; the old hand is restored on a
     // refused second equip or failed complete native bag readback.

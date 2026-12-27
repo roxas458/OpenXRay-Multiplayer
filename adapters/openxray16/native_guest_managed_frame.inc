@@ -180,8 +180,9 @@ bool bind_profile_wounds(Row& r,u64 step){
         }
         if(seed.hand){
             // The body and actual weapon use independently verified native
-            // slots. Never restore PM on a soon-to-be-discarded old rig.
-            const auto equipped=stock.set_carried_pm_hand(worn_without_hand,true,exact,owned);
+            // slots. Never restore on the old rig, or substitute the first
+            // carried weapon for the exact saved logical hand.
+            const auto equipped=stock.restore_saved_worn_hand(worn_without_hand,seed,exact,owned);
             if(equipped.status!=managed_supply::hand::Status::applied||!equipped.state||!(*equipped.state==seed))return false;
         }
     }

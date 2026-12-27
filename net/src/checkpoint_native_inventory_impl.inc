@@ -129,10 +129,10 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
 
     // At delivery advertise only a fresh provider stamp on this same
     // role. An uncertain/older native result is never a new capability.
-    value.capabilities=0;value.box_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
+    value.capabilities=0;value.box_mask=0;value.consume_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
     std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
-    value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=false;
+    value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=value.weapon_mode_available=false;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
         value.capabilities=inv.stamp->value.capabilities&na::refresh_weapon_cap;
         if(ri::same_bag(value,inv.stamp->value)){
@@ -145,6 +145,15 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
             value.weapon_pickup_available=inv.stamp->value.weapon_pickup_available;
             value.weapon_cycle_available=inv.stamp->value.weapon_cycle_available;
             value.ammo_pickup_available=inv.stamp->value.ammo_pickup_available;
+            value.weapon_mode_available=inv.stamp->value.weapon_mode_available;
+            // A read-only reply can carry the latest actual condition
+            // readback. An applied receipt keeps the exact historical
+            // native postimage and receives new readiness only if equal.
+            if(value.status==na::Status::idle||value.status==na::Status::denied){
+                value.metabolism=inv.stamp->value.metabolism;value.metabolic_health=inv.stamp->value.metabolic_health;
+            }
+            if(value.metabolism==inv.stamp->value.metabolism&&value.metabolic_health==inv.stamp->value.metabolic_health)
+                value.consume_mask=inv.stamp->value.consume_mask;
         }
     }
     const auto reply=ri::receipt(*ack,original.intent->ordinal,value);

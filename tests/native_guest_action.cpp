@@ -925,6 +925,22 @@ int main(){
     CHECK(!ri::follows(wrong_medusa_request,corpse_medusa_receipt,*signed_medusa_before));
     wrong_corpse_medusa=corpse_medusa_receipt;++wrong_corpse_medusa.value.medkits;
     CHECK(!ri::follows(corpse_medusa_request,wrong_corpse_medusa,corpse_medusa_before));
+    // Existing original metabolism receipt is also reachable through the
+    // signed current remote owner lane, with one exact consumed item.
+    const auto remote_food_before=ri::project(consume_before),remote_food_after=ri::project(consumed);
+    CHECK(remote_food_before&&remote_food_after&&ri::available(consume_request.verb,*remote_food_before));
+    const auto remote_food_receipt=ri::receipt(ack,consume_request.ordinal,*remote_food_after);
+    const auto remote_food_bytes=na::wire::encode(remote_food_receipt);
+    const auto remote_food_read=na::wire::receipt(remote_food_bytes.data(),remote_food_bytes.size());
+    CHECK(remote_food_read&&ri::follows(consume_request,*remote_food_read,*remote_food_before));
+    auto forged_food=remote_food_receipt;forged_food.value.native_consumed_before=1;
+    CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
+    forged_food=remote_food_receipt;++forged_food.value.medkits;
+    CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
+    forged_food=remote_food_receipt;forged_food.value.native_consumed_code=0;forged_food.value.native_consumed_before=0;
+    CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
+    auto unavailable_food=*remote_food_before;unavailable_food.consume_mask=0;
+    CHECK(!ri::follows(consume_request,remote_food_receipt,unavailable_food));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

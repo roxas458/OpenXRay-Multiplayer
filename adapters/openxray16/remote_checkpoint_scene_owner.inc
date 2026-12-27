@@ -807,6 +807,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
            )inventory_actions_.update({},false);
         if(key==SDL_SCANCODE_C){inventory_actions_.cycle_extended(down);return;}
+        if(key==SDL_SCANCODE_O){inventory_actions_.consume_key(down);return;}
         if(key==SDL_SCANCODE_Q){inventory_actions_.expanded_box_key(down);return;}
         if(key==SDL_SCANCODE_V){inventory_actions_.key(na::Verb::take_box_medkit,down);return;}
         if(key==SDL_SCANCODE_M){inventory_actions_.key(na::Verb::take_box_bandage,down);return;}

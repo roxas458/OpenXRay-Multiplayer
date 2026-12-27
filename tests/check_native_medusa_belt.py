@@ -42,7 +42,7 @@ codec=read('core/include/oxrmp/personal_profile.hpp')
 ordered(codec,'std::uint16_t belt{}','medusa_clock{}','a.belt==b.belt','(!before.medusa_clock||after.medusa_clock.has_value())','(!s.belt||sunrise)',
         'belt_clock?13:ammo?12','detail::put(b,r.state.belt,2)','r.state.medusa_clock->elapsed_bits','r.state.medusa_clock->pending_bits','belt_version=b[4]==13','r.state.belt=u16()','managed_medusa_belt::valid(clock)','r.state.medusa_clock=clock')
 frame=read(a+'native_guest_managed_frame.inc')
-ordered(frame,'bind_medusa_clock(seed.medusa_clock)','worn_without_belt.belt=0','p.jacket_skin_preflight','stock.capture_medusa_clock()','actual->medusa_clock=*clock','*actual==worn_without_belt','stock.set_medusa_belt(worn_without_belt,true,exact,owned)','*belt.state==worn_without_hand','stock.set_carried_pm_hand','*readback==expected')
+ordered(frame,'bind_medusa_clock(seed.medusa_clock)','worn_without_belt.belt=0','p.jacket_skin_preflight','stock.capture_medusa_clock()','actual->medusa_clock=*clock','*actual==worn_without_belt','stock.set_medusa_belt(worn_without_belt,true,exact,owned)','*belt.state==worn_without_hand','stock.restore_saved_worn_hand','*readback==expected')
 h=read(a+'managed_supply_checkpoint.hpp')
 ordered(h,'belt_expected_=next.belt','bool medusa_belt_source','personal::OutfitSection::sunrise','before.belt!=belt_expected_','note_medusa_belt','projected.belt=equip?medusa_expected_->id:0','projected==after','belt_expected_=after.belt','audited.belt!=belt_expected_')
 registry=read(a+'remote_inventory_registry.inc')

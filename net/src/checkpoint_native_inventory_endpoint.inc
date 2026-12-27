@@ -101,11 +101,14 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         // or former mutation marker may become a new action permission.
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
         value.box_mask=value.native_box_code=value.native_box_before=0;
+        value.consume_mask=value.native_consumed_code=value.native_consumed_before=0;
+        value.native_bandage_before=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
         value.jacket_pickup_available=value.native_jacket_pickup=false;
         value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
         value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=value.native_medusa_belt=value.native_medusa_unbelt=false;
         value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;
+        value.weapon_mode_available=value.native_weapon_mode=false;
         value.ammo_pickup_available=false;value.native_ammo_pickup=native_weapon::Ammo::none;value.native_ammo_count=0;
         value.native_discharge=0;value.native_discharge_flight=false;
         return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;

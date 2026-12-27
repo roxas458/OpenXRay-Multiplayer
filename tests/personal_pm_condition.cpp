@@ -146,8 +146,8 @@ int main(){
     auto long_refill=rl::project(primary);CHECK(long_refill&&long_refill->pm_after.rounds==30&&long_refill->ammo_before==native_box&&long_refill->pm_after.native_weapon==picked_primary.native_weapon);
     CHECK(managed_supply::closed_pm_continuity(primary,long_refill->after));
     auto legacy_plus_primary=managed_supply::world_pickup::project(old,p::Kind::weapon,picked_primary);CHECK(legacy_plus_primary&&pending_inventory::managed_state(*legacy_plus_primary));
-    auto held_first=ph::project(*legacy_plus_primary,true);CHECK(held_first&&held_first->hand==1);
-    auto held_primary=ph::project_cycle(*held_first);CHECK(held_primary&&held_primary->items==legacy_plus_primary->items&&held_primary->hand!=1);
+    auto primary_held_first=ph::project(*legacy_plus_primary,true);CHECK(primary_held_first&&primary_held_first->hand==1);
+    auto held_primary=ph::project_cycle(*primary_held_first);CHECK(held_primary&&held_primary->items==legacy_plus_primary->items&&held_primary->hand!=1);
     auto stock_primary=generic;auto& ak=stock_primary.items.front();
     const auto* ak_spec=nw::private_spec(nw::Section::ak74u);CHECK(ak_spec&&ak_spec->family==nw::Family::ak74&&ak_spec->slot==nw::Slot::primary);
     ak.native_weapon=nw::Record{ak_spec->section,ak_spec->family,ak_spec->slot,ak_spec->ammo,ak_spec->capacity,0,1,false};ak.rounds=12;
@@ -246,6 +246,20 @@ int main(){
     CHECK(pending_inventory::managed_worn_checkpoint_state(*worn_held)&&!pending_inventory::managed_state(*worn_held)&&!ph::project(*worn_held,false));
     const auto worn_held_v9=p::encode(*fox,{2,*worn_held});CHECK(worn_held_v9[4]==9&&p::decode(*fox,worn_held_v9)->state==*worn_held);
     CHECK(ph::project_worn(*worn_held,false)==worn&&!ph::project_worn(*worn_held,true));
+    // Actual persisted second weapon on a worn rig must be restored by
+    // saved logical identity. Generic targetless equip still selects the PM.
+    auto worn_multi=worn;auto saved_primary=picked_primary;saved_primary.id=17;worn_multi.items.push_back(saved_primary);
+    CHECK(pending_inventory::managed_worn_checkpoint_state(worn_multi));
+    auto worn_saved=worn_multi;worn_saved.hand=saved_primary.id;
+    const auto roundtrip=p::decode(*fox,p::encode(*fox,{2,worn_saved}));CHECK(roundtrip&&roundtrip->state==worn_saved);
+    CHECK(ph::project_worn(worn_multi,true)&&ph::project_worn(worn_multi,true)->hand==1);
+    CHECK(ph::project_worn_restore(worn_multi,roundtrip->state)==std::optional<p::State>(worn_saved));
+    CHECK(!ph::project_worn_restore(worn_saved,worn_saved)&&!ph::project_worn_restore(worn_multi,worn_multi));
+    auto foreign_saved=worn_saved;foreign_saved.hand=999;CHECK(!ph::project_worn_restore(worn_multi,foreign_saved));
+    foreign_saved=worn_saved;foreign_saved.hand=worn_saved.outfit;CHECK(!ph::project_worn_restore(worn_multi,foreign_saved));
+    foreign_saved=worn_saved;++*foreign_saved.money;CHECK(!ph::project_worn_restore(worn_multi,foreign_saved));
+    foreign_saved=worn_saved;--foreign_saved.items.back().rounds;CHECK(!ph::project_worn_restore(worn_multi,foreign_saved));
+    foreign_saved=worn_saved;++foreign_saved.native_worn->skin_rig;CHECK(!ph::project_worn_restore(worn_multi,foreign_saved));
     namespace debit=managed_supply::debit;
     const auto worn_treated=debit::project_worn_medicine(*worn_held,p::Kind::medkit,1);
     CHECK(worn_treated&&worn_treated->native_worn==worn.native_worn&&worn_treated->hand==worn_held->hand&&

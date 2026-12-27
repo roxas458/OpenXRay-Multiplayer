@@ -380,6 +380,7 @@ CHECKS = (
     ("check_remote_native_corpse_sunrise.py", "flag"),
     ("check_remote_native_corpse_medusa.py", "flag"),
     ("check_remote_worn_medicine.py", "flag"),
+    ("check_remote_native_metabolism_consumption.py", "flag"),
     ("check_remote_native_echo_source.py", ""),
     ("check_remote_artifact_projection.py", ""),
     ("check_remote_native_artifact_pickup.py", ""),

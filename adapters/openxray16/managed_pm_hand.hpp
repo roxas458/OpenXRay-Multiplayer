@@ -48,4 +48,18 @@ inline std::optional<personal::State> project_worn(const personal::State& before
     auto after=before;after.hand=hand->hand;
     return pending_inventory::managed_worn_checkpoint_state(after)?std::optional<personal::State>{after}:std::nullopt;
 }
+// Checkpoint restoration is NOT the targetless gameplay equip action. The
+// actual prior outfit/physiology/belt/inventory proof must equal the exact
+// immutable saved member except for its deliberately passive hand. Select
+// that saved logical weapon, not whichever owned row happens to sort first.
+inline std::optional<personal::State> project_worn_restore(const personal::State& before,const personal::State& saved){
+    if(!pending_inventory::managed_worn_checkpoint_state(before)||!pending_inventory::managed_worn_checkpoint_state(saved)||
+       before.hand||!saved.hand||before.detector||saved.detector)return {};
+    auto passive=saved;passive.hand=0;
+    if(!(before==passive))return {};
+    const auto row=std::find_if(before.items.begin(),before.items.end(),[&](const auto& item){return item.id==saved.hand;});
+    if(row==before.items.end()||!personal::weapon_kind(row->kind)||!pm_recipe::item(*row))return {};
+    auto restored=before;restored.hand=row->id;
+    return restored==saved?std::optional<personal::State>{std::move(restored)}:std::nullopt;
+}
 }

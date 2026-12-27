@@ -237,6 +237,15 @@ bool remote_worn_medicine_ready(Row& r,const personal::State& state,u64 step,per
        r.participant->medkit_treatment_ready(*recipe,armor)&&managed_medkit::can_use(*recipe,r.participant->actor_->GetfHealth(),
           r.participant->actor_->conditions().GetMaxHealth(),state.wounds&&!state.wounds->rows.empty());
 }
+// Exact actual ordinary native food/antirad recipe and current personal
+// condition. This is a read-only readiness probe; never debits stock.
+bool remote_consumption_ready(Row& r,const personal::State& state,u64 step,personal::Kind kind){
+    if(!managed_consumable::supported(kind)||state.native_worn||state.belt||state.detector||
+       !r.managed||!r.managed->ruck||!r.participant||!r.managed->metabolism_known||!state.metabolism||
+       !remote_inventory_mutation_ready(r,state,step)||r.managed->ruck->medusa_delta_pending())return false;
+    const auto recipe=managed_consumable::installed_recipe(kind);
+    return recipe&&managed_supply::debit::project(state,kind,1)&&r.participant->preview_metabolism_supply(step,*recipe).has_value();
+}
 native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::State& actual,u64 step,native_guest_action::Status status){
     namespace na=native_guest_action;
     auto value=known_supply_outcome(status,actual,na::refresh_weapon_cap);
@@ -274,6 +283,8 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
              p.actor_->conditions().GetMaxHealth(),!actual.wounds->rows.empty())))
             value.capabilities|=kind==personal::Kind::medkit?na::use_medkit_cap:na::use_bandage_cap;
     }
+    for(unsigned n=0;n<na::extended_kinds.size();++n)
+        if(remote_consumption_ready(r,actual,step,na::extended_kinds[n]))value.consume_mask|=na::consume_bit(na::consume_action(n));
     // Cheap capacity and original interaction-origin proof at each stamp;
     // exact detached native unit trial, eye ray and CSE removal on request.
     if(!worn&&resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit)&&
@@ -666,6 +677,47 @@ native_guest_action::Outcome consume_remote_worn_medicine(Row& r,const personal:
         return na::valid(value)?value:remote_inventory_fault(r);
     }catch(...){return paid?remote_inventory_fault(r):denied;}
 }
+// Paid actual original private food/anti-rad under the exact signed
+// owner. The existing original native condition preview/commit and
+// WoundRestore clock are reused, never a requested or fabricated HP.
+native_guest_action::Outcome consume_remote_metabolism_supply(Row& r,const personal::State& before,u64 step,native_guest_action::Verb verb){
+    namespace na=native_guest_action;namespace debit=managed_supply::debit;
+    const auto denied=known_supply_outcome(na::Status::denied,before);auto& p=*r.participant;auto& bag=*r.managed->ruck;
+    const auto role=r.managed->role_life.mark();
+    if(!na::consume_verb(verb)||!managed_supply::reload::journal().owns(role)||before.native_worn||before.belt||before.detector||
+       !before.metabolism||!before.wounds||bag.medusa_delta_pending())return denied;
+    const auto current=remote_inventory_capture(r,step);if(!current||!(*current==before))return denied;
+    const auto kind=na::extended_kinds[na::consume_index(verb)];const auto count=managed_supply::world_drop::count_kind(before,kind);
+    if(!count||count>UINT8_MAX)return denied;
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
+    const auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
+    bool paid=false;
+    try{
+        const auto plan=bag.debit_plan(before,kind,1,exact,owned);if(!plan||plan->units.size()!=1)return denied;
+        auto* object=const_cast<CPhysicsShellHolder*>(static_cast<const CPhysicsShellHolder*>(plan->units.front().object));
+        auto* item=object?smart_cast<CInventoryItem*>(object):nullptr;
+        if(!item||&item->object()!=object||object->ID()!=plan->units.front().native||object->H_Parent()!=p.actor_||
+           item->m_pInventory!=&p.actor_->inventory())return denied;
+        const auto recipe=managed_consumable::selected_recipe(*object,kind);if(!recipe)return denied;
+        const auto effect=p.preview_metabolism_supply(step,*recipe);if(!effect)return denied;
+        const auto hp=guest_motion::living_health(managed_wound::value(effect->health_bits));if(!hp)return denied;
+        auto expected=plan->after;expected.health=*hp;expected.metabolism=effect->metabolism;expected.wounds=effect->wounds;
+        if(!pending_inventory::managed_state(expected))return denied;
+        paid=true;
+        if(!bag.commit_debit(*plan,exact,owned,remove)){
+            const auto still=remote_inventory_capture(r,step);if(still&&*still==before)return denied;
+            return remote_inventory_fault(r);
+        }
+        if(!p.apply_metabolism_supply(step,*recipe,*effect))return remote_inventory_fault(r);
+        r.actor->set_health(p.actor_->GetfHealth());
+        const auto after=remote_inventory_capture(r,step);
+        if(!after||!(*after==expected)||managed_supply::world_drop::count_kind(*after,kind)+1u!=count)return remote_inventory_fault(r);
+        auto value=known_supply_outcome(na::Status::applied,*after);
+        value.native_consumed_code=na::consume_code(verb);value.native_consumed_before=static_cast<std::uint8_t>(count);
+        return na::valid(value)?value:remote_inventory_fault(r);
+    }catch(...){return paid?remote_inventory_fault(r):denied;}
+}
 bool remote_inventory_step(Row& r,u64 step){
     namespace na=native_guest_action;namespace gear=managed_supply::reload;
     auto& active=*r.managed->remote_active;
@@ -675,17 +727,19 @@ bool remote_inventory_step(Row& r,u64 step){
     active.inventory_receipt=na::Outcome{na::Status::stale};
     if(step<=pending.step||!remote_inventory_ack(r,pending.accepted,step,false)||!remote_inventory_context())return true;
     const auto verb=pending.accepted.request().verb;
-    if(!na::treatment_verb(verb))return true;
-    const auto kind=na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
+    const bool consumption=na::consume_verb(verb);
+    if(!na::treatment_verb(verb)&&!consumption)return true;
+    const auto kind=consumption?na::extended_kinds[na::consume_index(verb)]:na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
     const auto before=remote_inventory_capture(r,step);
     if(!before||!remote_inventory_mutation_ready(r,*before,step)||before->belt||r.managed->ruck->medusa_delta_pending()||
-       (before->native_worn&&!remote_worn_medicine_ready(r,*before,step,kind)))return true;
+       (consumption?!remote_consumption_ready(r,*before,step,kind):(before->native_worn&&!remote_worn_medicine_ready(r,*before,step,kind))))return true;
     const auto current=remote_inventory_outcome(r,*before,step,na::Status::idle);
     const auto peers=remote_inventory_peers(r,step);const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
     if(!peers||!remote_native_inventory::same_bag(pending.before,current)||!remote_native_inventory::available(verb,current)||
        !gear::journal().begin(role))return true;
     try{
-        auto result=before->native_worn?consume_remote_worn_medicine(r,*before,step,kind):consume_managed_medkit(r,kind);
+        auto result=consumption?consume_remote_metabolism_supply(r,*before,step,verb):
+            before->native_worn?consume_remote_worn_medicine(r,*before,step,kind):consume_managed_medkit(r,kind);
         // Actual verified native selected CSE debit and stock condition; one ordinary unit only.
         const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
         const bool applied=result.status==na::Status::applied;
@@ -698,6 +752,12 @@ bool remote_inventory_step(Row& r,u64 step){
         if(applied&&kind==personal::Kind::bandage){
             if(result.native_bandage_before!=managed_supply::world_drop::count_kind(*before,kind)){active.inventory_receipt=remote_inventory_fault(r);return false;}
             value.native_bandage_before=result.native_bandage_before;
+        }
+        if(applied&&consumption){
+            if(result.native_consumed_code!=na::consume_code(verb)||result.native_consumed_before!=managed_supply::world_drop::count_kind(*before,kind)){
+                active.inventory_receipt=remote_inventory_fault(r);return false;
+            }
+            value.native_consumed_code=result.native_consumed_code;value.native_consumed_before=result.native_consumed_before;
         }
         if(!na::valid(value)){active.inventory_receipt=remote_inventory_fault(r);return false;}
         active.inventory_receipt=value;return true;
@@ -735,7 +795,7 @@ void remote_inventory_frame(Row& r,u64 step){
         if(verb==na::Verb::pickup_weapon||verb==na::Verb::pickup_ammo)return remote_inventory_pickup_begin(r,*now,step,verb);
         if(na::echo_verb(verb)||na::medusa_verb(verb)||remote_native_inventory::box_action(verb))return remote_inventory_pickup_begin(r,*now,step,verb);
         if(na::jacket_verb(verb))return remote_inventory_pickup_begin(r,*now,step,verb);
-        if(na::treatment_verb(verb)){active.inventory_medkit.emplace(RemoteActive::InventoryMedication{accepted,readiness,step});return {na::Status::pending};}
+        if(na::treatment_verb(verb)||na::consume_verb(verb)){active.inventory_medkit.emplace(RemoteActive::InventoryMedication{accepted,readiness,step});return {na::Status::pending};}
         return {na::Status::denied};
     });
     if(!handled&&!active.inventory_medkit&&!active.inventory_pickup&&!active.inventory_receipt)remote_host_transfer_begin(r,step);
