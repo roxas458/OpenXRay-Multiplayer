@@ -9,13 +9,17 @@
 namespace oxrmp {
 // Local render time is mapped to source time; an arrival burst must not turn
 // two evenly spaced capture times into two tiny interpolation segments.
-struct MotionPoint {std::array<double,3> p{},look{0,0,1};double yaw=0;};
+struct MotionPoint {std::array<double,3> p{},look{0,0,1};double yaw=0;bool moving=false; Motion motion=Motion::idle; Direction direction=Direction::forward;};
 inline double angular_delta(double from,double to) {
     double d=std::remainder(to-from,2*pi);
     return std::abs(std::abs(d)-pi)<1.e-7?pi:d; // deterministic direction for exactly opposite headings
 }
 inline MotionPoint interpolate(const MotionPoint& a,const MotionPoint& b,double t) {
-    MotionPoint r;for(unsigned i=0;i<3;++i)r.p[i]=a.p[i]+(b.p[i]-a.p[i])*t;
+    // The destination gait describes the displacement into that capture.
+    // At an exact capture boundary keep that frame's own state.
+    const auto& gait=t<=0.?a:b;
+    MotionPoint r;r.moving=gait.moving;r.motion=gait.motion;r.direction=gait.direction;
+    for(unsigned i=0;i<3;++i)r.p[i]=a.p[i]+(b.p[i]-a.p[i])*t;
     r.yaw=std::remainder(a.yaw+angular_delta(a.yaw,b.yaw)*t,2*pi);
     const auto pitch=[](const auto& d){return std::atan2(d[1],std::hypot(d[0],d[2]));};
     auto h1=std::atan2(a.look[0],a.look[2]),h2=std::atan2(b.look[0],b.look[2]);

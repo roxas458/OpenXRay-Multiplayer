@@ -23,6 +23,7 @@ bool Replicas::apply(const Message& m,double now) {
         point.p[i]=m.pose.position[i]/100.;point.look[i]=m.pose.look[i]/1000.;
     }
     point.yaw=m.pose.body_yaw*pi/18000.;
+    point.moving=m.pose.moving!=0;point.motion=m.pose.motion;point.direction=m.pose.direction;
     if(!t.stream.push(point,m.pose.sequence,m.pose.capture_ms,now))return false;
     t.to=m.pose;t.arrival=now;t.has=true;
     return true;
@@ -39,7 +40,7 @@ std::optional<Sample> Replicas::sample(std::uint64_t id,double now) const {
     const auto delay=t.stream.render_delay(now);const auto p=t.stream.sample(now,delay);if(!p)return {};
     Sample s;s.buffer_s=delay;s.pose_age_s=now-t.arrival;s.body_yaw=float(p->yaw);
     for(unsigned i=0;i<3;++i){s.position[i]=float(p->p[i]);s.look[i]=float(p->look[i]);}
-    s.moving=t.to.moving!=0; s.motion=t.to.motion; s.direction=t.to.direction;
+    s.moving=p->moving; s.motion=p->motion; s.direction=p->direction;
     // Freeze the last known position during short packet gaps instead of
     // playing a walk/run cycle in place. The existing two-second expiry stays.
     if(now-t.arrival>0.35) {

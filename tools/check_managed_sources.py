@@ -204,6 +204,7 @@ CHECKS = (
     ("check_native_stock_shot_source.py", ""),
     ("check_remote_animation_handover.py", "positional"),
     ("check_scene_motion_burst.py", ""),
+    ("check_buffered_gait_source.py", ""),
     ("check_scene_life_fence.py", ""),
     ("check_native_scene_render_schedule.py", "positional"),
     ("check_native_agent_roster_source.py", ""),

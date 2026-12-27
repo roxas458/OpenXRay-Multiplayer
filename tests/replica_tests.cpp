@@ -66,5 +66,19 @@ int main() {
     auto resumed=gaps.sample(5,22.2);
     if(!resumed || !resumed->moving) return 36;
     if(!gaps.apply({Kind::left,5},22.3) || !gaps.visible(22.3).empty()) return 37;
+    // A later stop packet must not freeze animation while the render clock
+    // still plays the previous movement segment.
+    Replicas burst;
+    Message gait{Kind::pose,6}; gait.pose={1,{0,0,0},{0,0,1000},0};
+    if(!burst.apply({Kind::joined,6},30) || !burst.apply({Kind::ready,6},30) || !burst.apply(gait,30)) return 38;
+    gait.pose.sequence=2; gait.pose.capture_ms=100; gait.pose.position[0]=100;
+    gait.pose.moving=1; gait.pose.motion=Motion::crouch_walk; gait.pose.direction=Direction::left;
+    if(!burst.apply(gait,30.1)) return 39;
+    gait.pose.sequence=3; gait.pose.capture_ms=150; gait.pose.moving=0; gait.pose.motion=Motion::idle; gait.pose.direction=Direction::forward;
+    if(!burst.apply(gait,30.15)) return 40;
+    const auto walking=burst.sample(6,30.15);
+    if(!walking || !walking->moving || walking->motion!=Motion::crouch_walk || walking->direction!=Direction::left) return 41;
+    const auto stopped=burst.sample(6,30.26);
+    if(!stopped || stopped->moving || stopped->motion!=Motion::idle) return 42;
     return 0;
 }
