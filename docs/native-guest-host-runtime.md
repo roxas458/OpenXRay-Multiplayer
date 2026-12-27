@@ -60,8 +60,9 @@ exactly once. The bytes are concatenated without whitespace or separators. Witho
 member is unchanged. An individual guest may select its own already
 provisioned member using `OXRMP_LOCAL_MEMBER_ID` (same GUID syntax); the
 default remains the base member. Ambiguous, malformed, duplicate or
-unprovisioned identities fail closed. This is not a remote enrollment or
-launcher feature.
+unprovisioned identities fail closed. This is not remote enrollment. The matched native contact developer launcher
+can explicitly provision up to three guests in a new local session; older
+pair layouts remain unchanged.
 
 One exact Endpoint borrow and stock lifecycle Gate cover all independently
 prepared rows. Each row has a fresh native client, CSE ID and birth mark,

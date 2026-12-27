@@ -12,7 +12,7 @@ $defs=@('OXRMP_PREPARED_GUEST_ACTOR=1','OXRMP_PREPARED_GUEST_GAME_CONTEXT=1','OX
 $phys=@('OXRMP_PREPARED_GUEST_BODY=1','OXRMP_PERSISTENT_GUEST_FRONTEND=1','OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE=1')
 $hostKeys=@('OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE','OXRMP_HOST_NATIVE_GUEST_RUNTIME_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_RESOURCES_FIXTURE','OXRMP_HOST_NATIVE_PARTICIPANT_BODY_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE','OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE')
 $guestKeys=@('OXRMP_LOCAL_PREPARED_ACTOR','OXRMP_LOCAL_PREPARED_GAME','OXRMP_LOCAL_PREPARED_PHYSICS','OXRMP_LOCAL_PREPARED_WORLD','OXRMP_LOCAL_PREPARED_BODY','OXRMP_LOCAL_PERSISTENT_GUEST','OXRMP_LOCAL_MANAGED_GUEST')
-$keys=$hostKeys+$guestKeys+@('OXRMP_HOST_OBSERVER_ITEMS','OXRMP_APPLY_WORLD','OXRMP_HOST_NATIVE_EXPERIMENTAL_PM')
+$keys=$hostKeys+$guestKeys+@('OXRMP_HOST_OBSERVER_ITEMS','OXRMP_APPLY_WORLD','OXRMP_HOST_NATIVE_EXPERIMENTAL_PM','OXRMP_LOCAL_MEMBER_ID')
 $old=@{};foreach($k in $keys){$old[$k]=[Environment]::GetEnvironmentVariable($k,'Process')}
 try{
     foreach($d in @($kit,$one,$two)){
@@ -79,6 +79,39 @@ try{
     Reject {Get-OxrContactLaunch $p host} 'requires explicit personal starter mode';Reject {Get-OxrContactLaunch $p client first} 'guest cannot provision inventory';Reject {Get-OxrContactLaunch $p solo} 'no solo fixture'
     $normal=Get-OxrLaunch $p host;foreach($key in $keys){Check (!$normal.EnvironmentVariables[$key]) "ordinary launcher strips contact flag $key"}
     Check ($p.Roles[0].Saves -cne $p.Roles[1].Saves -and @([IO.Directory]::EnumerateFileSystemEntries($p.Roles[1].Saves)).Count -eq 0) 'independent saves and no copied host save'
+    # Independent four-copy developer setup, not an engine/game launch.
+    $fourSession=Join-Path $dir 'four session'
+    $three=Join-Path $dir 'guest copy 2';$four=Join-Path $dir 'guest copy 3'
+    foreach($d in @($three,$four)){
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'bin'))
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'patches'))
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'resources'))
+        $null=[IO.Directory]::CreateDirectory((Join-Path $d 'gamedata/scripts'))
+        [IO.File]::WriteAllText((Join-Path $d 'fsgame.ltx'),'unchanged root file')
+        foreach($f in $files){[IO.File]::Copy((Join-Path $one $f),(Join-Path $d $f),$false)}
+        foreach($f in @('resources/base.db0','gamedata/scripts/test.script','root.db1')){[IO.File]::Copy((Join-Path $one $f),(Join-Path $d $f),$false)}
+    }
+    Reject {Get-OxrContactLayout $fourSession $one @($two,$two) ([guid]::NewGuid().ToString('N'))} 'duplicate guest copy refused'
+    $layout4=Get-OxrContactLayout $fourSession $one @($two,$three,$four) ([guid]::NewGuid().ToString('N'))
+    Assert-OxrFixtureCopies $m $layout4;Assert-OxrContactResources $layout4
+    $lastFile=Join-Path $four 'root.db1';[IO.File]::WriteAllText($lastFile,'wrong last copy')
+    Reject {Assert-OxrContactResources $layout4} 'fourth resource mismatch refused'
+    [IO.File]::WriteAllText($lastFile,'root-data')
+    Initialize-OxrContactParty $fourSession $one @($two,$three,$four) 29861 ''
+    $p4=Read-OxrContactParty $fourSession
+    Check ($p4.Roles.Count -eq 4 -and ($p4.GuestMembers|Select-Object -Unique).Count -eq 3) 'complete independent profiles'
+    $h4=Get-OxrContactLaunch $p4 host first
+    Check (!$h4.EnvironmentVariables['OXRMP_LOCAL_MEMBER_ID']) 'host ambient member stripped'
+    foreach($i in 1..3){
+        $si=Get-OxrContactLaunch $p4 client '' $false $i
+        Check ($si.WorkingDirectory -ceq $p4.Roles[$i].Root -and $si.EnvironmentVariables['OXRMP_LOCAL_MEMBER_ID'] -ceq $p4.GuestMembers[$i-1]) "selected own native client identity $i"
+        Check (@([IO.Directory]::EnumerateFileSystemEntries($p4.Roles[$i].Saves)).Count -eq 0) "empty guest save folder $i"
+    }
+    Reject {Get-OxrContactLaunch $p4 client '' $false 4} 'no unconfigured fourth guest'
+    Reject {Get-OxrContactLaunch $p4 host first-armed} 'multi-party armed starter still unsupported'
+    $partyFile=Join-Path $fourSession 'guest.party'
+    [IO.File]::AppendAllText($partyFile,'0')
+    Reject {Read-OxrContactParty $fourSession} 'changed roster rejected before launch'
     Write-Output 'NATIVE_HOST_CONTACT_LAUNCHER_OK exact kit and game resource hashes; managed host/guest flags; no engine launch'
 }finally{
     foreach($k in $keys){[Environment]::SetEnvironmentVariable($k,$old[$k],'Process')}

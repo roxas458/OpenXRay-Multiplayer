@@ -18,6 +18,7 @@ CHECKS = (
     ("check_playtest_diagnostics_source.py", ""),
     ("native_host_contact_local_plan.py", ""),
     ("check_contact_resource_parity.py", "positional"),
+    ("check_contact_four_player_launcher.py", ""),
     ("check_native_contact_canonical_classes.py", "positional"),
     ("check_host_contact_cohort.py", ""),
     ("windows_legacy_macro_audit.py", ""),

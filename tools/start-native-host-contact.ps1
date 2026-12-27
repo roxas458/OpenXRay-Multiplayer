@@ -4,14 +4,15 @@
 param(
     [ValidateSet('setup','check','host','client')][string]$Mode,
     [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,23}$')][string]$Session,
-    [string]$HostRoot,[string]$ClientRoot,[string]$HostSave,
+    [string]$HostRoot,[string]$ClientRoot,[string[]]$AdditionalClientRoots,[string]$HostSave,
+    [ValidateRange(1,3)][int]$GuestIndex=1,
     [ValidateRange(1,65535)][int]$Port=29860,
     [ValidateSet('first','first-armed','returning')][string]$PrivateInventory,
     [switch]$ExperimentalGuestShot,
     [switch]$DevelopmentOnly
 )
 $ErrorActionPreference='Stop'
-$contactArguments=@{Mode=$Mode;Session=$Session;HostRoot=$HostRoot;ClientRoot=$ClientRoot;HostSave=$HostSave;Port=$Port;PortSpecified=$PSBoundParameters.ContainsKey('Port');PrivateInventory=$PrivateInventory;ExperimentalGuestShot=$ExperimentalGuestShot.IsPresent;DevelopmentOnly=$DevelopmentOnly.IsPresent}
+$contactArguments=@{Mode=$Mode;Session=$Session;HostRoot=$HostRoot;ClientRoot=$ClientRoot;AdditionalClientRoots=$AdditionalClientRoots;GuestIndex=$GuestIndex;GuestIndexSpecified=$PSBoundParameters.ContainsKey('GuestIndex');HostSave=$HostSave;Port=$Port;PortSpecified=$PSBoundParameters.ContainsKey('Port');PrivateInventory=$PrivateInventory;ExperimentalGuestShot=$ExperimentalGuestShot.IsPresent;DevelopmentOnly=$DevelopmentOnly.IsPresent}
 . (Join-Path $PSScriptRoot 'start-native-guest-fixture.ps1')
 function Get-OxrContactManifest([string]$kitRoot){
     $kitRoot=Get-OxrPath $kitRoot
@@ -87,28 +88,115 @@ function Get-OxrContactResourceHash([string]$path){
     if(!$after.Exists -or $after.Length -ne $length -or $after.LastWriteTimeUtc -ne $mtime){throw "Game resource changed during check: $path"}
     return @{Length=$length;Sha=$hash}
 }
-function Assert-OxrContactResources($p){
-    if(@($p.Roles).Count -ne 2){throw 'Expected two isolated game data roots.'}
-    $left=Get-OxrContactResourceFiles $p.Roles[0].Root
-    $right=Get-OxrContactResourceFiles $p.Roles[1].Root
-    if($left.Count -ne $right.Count){throw 'The two game copies have different resource file sets (archives or loose gamedata).'}
-    foreach($key in $left.Keys){
-        if(!$right.ContainsKey($key)){throw "Game resource only exists in one copy: $key"}
-        $a=Get-OxrContactResourceHash $left[$key]
-        $b=Get-OxrContactResourceHash $right[$key]
-        if($a.Length -ne $b.Length -or $a.Sha -cne $b.Sha){throw "Game resource differs between the two copies: $key"}
+# Format 3 extends only the managed development launcher. Keep the existing
+# format-2 pair layout, validators, and launch arguments for old sessions.
+function Get-OxrContactLayout([string]$homeDir,[string]$hostRoot,[string[]]$clients,[string]$id){
+    if($clients.Count -lt 1 -or $clients.Count -gt 3){throw 'Use one host and one to three distinct guest copies.'}
+    $p=Get-OxrLayout $homeDir $hostRoot $clients[0] $id
+    for($i=1;$i -lt $clients.Count;++$i){
+        $pair=Get-OxrLayout $homeDir $hostRoot $clients[$i] $id
+        foreach($existing in $p.Roles){
+            if(Test-OxrOverlap $existing.Root $pair.Roles[1].Root){throw 'Game copies must be pairwise distinct and non-overlapping.'}
+        }
+        $p.Roles+=@($pair.Roles[1])
     }
-    # Re-enumerate to catch a changed set while hashing. This does not claim
-    # to lock the entire game directory for the later engine process.
-    foreach($pair in @(@{Root=$p.Roles[0].Root;Files=$left},@{Root=$p.Roles[1].Root;Files=$right})){
+    return $p
+}
+function Test-OxrContactMembers($p,[string[]]$members){
+    if($members.Count -ne ($p.Roles.Count-1) -or $members.Count -lt 2 -or $members.Count -gt 3){throw 'Invalid multi-guest member count.'}
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach($member in $members){
+        if($member -cnotmatch '^[0-9a-f]{32}$' -or $member -ceq $p.Id -or $member -ceq '00000000000000000000000000000000' -or !$seen.Add($member)){
+            throw 'Invalid or duplicate durable guest identity.'
+        }
+    }
+}
+function Initialize-OxrContactParty([string]$sessionDir,[string]$hostRoot,[string[]]$clients,[int]$port,[string]$seed){
+    if($clients.Count -eq 1){Initialize-OxrParty $sessionDir $hostRoot $clients[0] $port $seed;return}
+    if($port -lt 1 -or $port -gt 65535){throw 'Bad port.'}
+    $id=[guid]::NewGuid().ToString('N');$p=Get-OxrContactLayout $sessionDir $hostRoot $clients $id
+    $members=@(foreach($client in $clients){[guid]::NewGuid().ToString('N')})
+    Test-OxrContactMembers $p $members
+    if($seed){
+        $seed=Get-OxrPath $seed
+        if(![IO.File]::Exists($seed) -or [IO.Path]::GetExtension($seed) -ine '.scop' -or
+           [IO.FileInfo]::new($seed).Length -lt 12 -or [IO.FileInfo]::new($seed).Length -gt 67108864){throw 'Choose a local .scop host save (12 bytes to 64 MiB).'}
+    }
+    if([IO.Directory]::Exists($sessionDir)){throw 'Session name already used. Choose a new name (setup never overwrites files).'}
+    New-OxrPrivateDir $sessionDir;New-OxrPrivateDir $p.Dir
+    foreach($r in $p.Roles){New-OxrPrivateDir $r.App;New-OxrPrivateDir $r.Saves;Write-OxrNew $r.Config $p.Text}
+    if($seed){[IO.File]::Copy($seed,(Join-Path $p.Roles[0].Saves 'oxrmp_test_seed.scop'),$false)}
+    # Exact native dropin_member format: session GUID then distinct member
+    # GUIDs, without separators or newline. Primary appears once in roster.
+    Write-OxrNew (Join-Path $sessionDir 'guest.member') ($id+$members[0])
+    Write-OxrNew (Join-Path $sessionDir 'guest.party') ($id+($members -join ''))
+    $meta=@{Format=3;Id=$id;GuestMember=$members[0];GuestMembers=$members;HostRoot=$p.Roles[0].Root;
+        ClientRoots=@($p.Roles|Select-Object -Skip 1|ForEach-Object {$_.Root});Port=$port}
+    Write-OxrNew (Join-Path $sessionDir 'session.json') (ConvertTo-Json $meta -Compress)
+}
+function Read-OxrContactParty([string]$sessionDir){
+    $file=Get-OxrPath (Join-Path $sessionDir 'session.json')
+    Test-OxrPrivateAcl $sessionDir
+    if(![IO.File]::Exists($file) -or [IO.FileInfo]::new($file).Length -gt 8192){throw 'No valid setup marker. Run setup with a new session name first.'}
+    $m=[IO.File]::ReadAllText($file)|ConvertFrom-Json
+    if($m.Format -ne 3){
+        $legacy=Read-OxrParty $sessionDir
+        if([IO.File]::Exists((Get-OxrPath (Join-Path $sessionDir 'guest.party')))){throw 'Unexpected guest.party in old pair session; create a new multi-guest session.'}
+        return $legacy
+    }
+    if([int]$m.Port -lt 1 -or [int]$m.Port -gt 65535){throw 'Invalid session configuration.'}
+    $p=Get-OxrContactLayout $sessionDir $m.HostRoot @($m.ClientRoots) $m.Id;$p.Port=[int]$m.Port
+    $members=@($m.GuestMembers)
+    Test-OxrContactMembers $p $members
+    if($m.GuestMember -cne $members[0]){throw 'Wrong primary guest marker.'}
+    $memberFile=Get-OxrPath (Join-Path $sessionDir 'guest.member')
+    $partyFile=Get-OxrPath (Join-Path $sessionDir 'guest.party')
+    if(![IO.File]::Exists($memberFile) -or [IO.FileInfo]::new($memberFile).Length -ne 64 -or
+       [IO.File]::ReadAllText($memberFile) -cne ($p.Id+$members[0]) -or
+       ![IO.File]::Exists($partyFile) -or [IO.FileInfo]::new($partyFile).Length -ne (32*($members.Count+1)) -or
+       [IO.File]::ReadAllText($partyFile) -cne ($p.Id+($members -join ''))){throw 'Missing/changed durable party marker; refusing to re-enroll.'}
+    $p.GuestMember=$members[0];$p.GuestMembers=$members
+    Test-OxrPrivateAcl $p.Dir;Assert-OxrTree $p.Dir
+    foreach($r in $p.Roles){
+        Test-OxrPrivateAcl $r.App;Test-OxrPrivateAcl $r.Saves
+        if(![IO.Directory]::Exists($r.Saves) -or ![IO.File]::Exists($r.Config) -or
+           ![string]::Equals([IO.File]::ReadAllText($r.Config),$p.Text,[StringComparison]::Ordinal)){throw 'Private save path or dedicated fs-ltx is missing/changed; refusing to run.'}
+        Assert-OxrTree $r.App;Assert-OxrSaveFiles $r.Saves
+    }
+    return $p
+}
+function Assert-OxrContactResources($p){
+    if(@($p.Roles).Count -lt 2 -or @($p.Roles).Count -gt 4){throw 'Expected two to four isolated game data roots.'}
+    $left=Get-OxrContactResourceFiles $p.Roles[0].Root
+    $hashes=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach($key in $left.Keys){$hashes.Add($key,(Get-OxrContactResourceHash $left[$key]))}
+    $scans=@(@{Root=$p.Roles[0].Root;Files=$left})
+    foreach($guest in @($p.Roles | Select-Object -Skip 1)){
+        $right=Get-OxrContactResourceFiles $guest.Root
+        if($left.Count -ne $right.Count){throw 'The game copies have different resource file sets (archives or loose gamedata).'}
+        foreach($key in $left.Keys){
+            if(!$right.ContainsKey($key)){throw "Game resource only exists in one copy: $key"}
+            $a=$hashes[$key];$b=Get-OxrContactResourceHash $right[$key]
+            if($a.Length -ne $b.Length -or $a.Sha -cne $b.Sha){throw "Game resource differs between test copies: $key"}
+        }
+        $scans+=@{Root=$guest.Root;Files=$right}
+    }
+    # Re-enumerate to catch a changed set while hashing. No lock is held for
+    # the later engine process, and no assets are copied/networked.
+    foreach($pair in $scans){
         $now=Get-OxrContactResourceFiles $pair.Root
         if($now.Count -ne $pair.Files.Count){throw 'Game resource set changed during check.'}
         foreach($key in $pair.Files.Keys){if(!$now.ContainsKey($key) -or $now[$key] -cne $pair.Files[$key]){throw 'Game resource set changed during check.'}}
     }
-    Write-Host "Matching local game resource files: $($left.Count)."
+    Write-Host "Matching local game resource files: $($left.Count) across $($p.Roles.Count) copies."
 }
-function Get-OxrContactLaunch($p,[string]$role,[string]$inventory='',[bool]$experimentalGuestShot=$false){
+function Get-OxrContactLaunch($p,[string]$role,[string]$inventory='',[bool]$experimentalGuestShot=$false,[int]$guestIndex=1){
     if(!$p.GuestMember){throw 'A distinct durable guest identity is required.'}
+    if($guestIndex -lt 1 -or $guestIndex -ge $p.Roles.Count){throw 'Guest index outside the configured party.'}
+    if($role -eq 'host' -and $guestIndex -ne 1){throw 'GuestIndex is only for a client launch.'}
+    if($p.Roles.Count -gt 2 -and ($inventory -ieq 'first-armed' -or $experimentalGuestShot)){
+        throw 'Multi-guest sessions require managed supplies; armed-first and experimental shot are single-guest only.'
+    }
     if($experimentalGuestShot -and $role -ne 'host'){throw 'Only the host can explicitly enable the experimental guest shot.'}
     if($role -eq 'host'){
         $inventory=$inventory.ToLowerInvariant()
@@ -126,8 +214,12 @@ function Get-OxrContactLaunch($p,[string]$role,[string]$inventory='',[bool]$expe
         $v['OXRMP_HOST_OBSERVER_ITEMS']='managed-'+$inventory
     }elseif($role -eq 'client'){
         if($inventory){throw 'Only the host provisions the private personal inventory.'}
-        $si=Get-OxrFixtureLaunch $p client Body
+        $selected=$p.Clone()
+        $selected.Roles=@($p.Roles[0],$p.Roles[$guestIndex])
+        if($p.Roles.Count -gt 2){$selected.GuestMember=$p.GuestMembers[$guestIndex-1]}
+        $si=Get-OxrFixtureLaunch $selected client Body
         $v=$si.EnvironmentVariables
+        if($p.Roles.Count -gt 2){$v['OXRMP_LOCAL_MEMBER_ID']=$selected.GuestMember}
         $v['OXRMP_LOCAL_PERSISTENT_GUEST']='1';$v['OXRMP_LOCAL_MANAGED_GUEST']='1'
     }else{throw 'Invalid contact kit role.'}
     $si.EnvironmentVariables.Remove('OXRMP_HOST_NATIVE_EXPERIMENTAL_PM')
@@ -140,31 +232,36 @@ function Invoke-OxrNativeHostContact($a){
     if(!$a.DevelopmentOnly -or !$a.Mode -or !$a.Session){throw 'Explicit -DevelopmentOnly -Mode setup|check|host|client -Session required. NOT a finished co-op release.'}
     if(($a.Mode -eq 'host' -and !$a.PrivateInventory) -or ($a.Mode -ne 'host' -and $a.PrivateInventory)){throw 'Only host requires explicit -PrivateInventory first|first-armed|returning.'}
     if($a.ExperimentalGuestShot -and $a.Mode -ne 'host'){throw 'ExperimentalGuestShot is an explicit host-only opt-in.'}
+    if($a.GuestIndexSpecified -and $a.Mode -ne 'client'){throw 'GuestIndex is only for a client launch.'}
     $manifest=Get-OxrContactManifest $PSScriptRoot
     $base=Get-OxrPath (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OXRMP-NativeHostContactSessions')
     $homeDir=Get-OxrPath (Join-Path $base ('session-'+$a.Session))
     if($a.Mode -eq 'setup'){
-        if(!$a.HostRoot -or !$a.ClientRoot){throw 'Setup requires two separately installed disposable CoP copies.'}
-        $layout=Get-OxrLayout $homeDir $a.HostRoot $a.ClientRoot ([guid]::NewGuid().ToString('N'))
+        if(!$a.HostRoot -or !$a.ClientRoot){throw 'Setup requires a host and primary disposable client copy.'}
+        $clients=@($a.ClientRoot)+@($a.AdditionalClientRoots|Where-Object {$_})
+        $layout=Get-OxrContactLayout $homeDir $a.HostRoot $clients ([guid]::NewGuid().ToString('N'))
         Assert-OxrFixtureCopies $manifest $layout
         Assert-OxrContactResources $layout
         if(![IO.Directory]::Exists($base)){New-OxrPrivateDir $base}
         Test-OxrPrivateAcl $base
-        Initialize-OxrParty $homeDir $a.HostRoot $a.ClientRoot $a.Port $a.HostSave
-    }elseif($a.HostRoot -or $a.ClientRoot -or $a.HostSave -or $a.PortSpecified){throw 'Roots/port fixed at setup; use a new session.'}
+        Initialize-OxrContactParty $homeDir $a.HostRoot $clients $a.Port $a.HostSave
+    }elseif($a.HostRoot -or $a.ClientRoot -or $a.AdditionalClientRoots -or $a.HostSave -or $a.PortSpecified){throw 'Roots/port fixed at setup; use a new session.'}
     Test-OxrPrivateAcl $base
-    $p=Read-OxrParty $homeDir
+    $p=Read-OxrContactParty $homeDir
     Assert-OxrFixtureCopies $manifest $p
     if($a.Mode -ne 'setup'){Assert-OxrContactResources $p}
     if(!$p.GuestMember){throw 'Fresh format-2 local paired member required.'}
     Write-Host "Managed development build $($manifest.Source). Host saves: $($p.Roles[0].Saves)"
-    Write-Host "Client saves: $($p.Roles[1].Saves). Private transfer: $($p.Dir). No gameplay Ready implied."
-    Write-Host "Native logs: host $(Join-Path $p.Roles[0].App 'logs'); guest $(Join-Path $p.Roles[1].App 'logs')."
+    Write-Host "Private transfer: $($p.Dir). No gameplay Ready implied."
+    for($i=1;$i -lt $p.Roles.Count;++$i){Write-Host "Guest ${i} saves: $($p.Roles[$i].Saves); logs: $(Join-Path $p.Roles[$i].App 'logs')."}
+    Write-Host "Host logs: $(Join-Path $p.Roles[0].App 'logs')."
     if($a.Mode -in @('setup','check')){return}
-    $roleLock=Get-OxrPath (Join-Path $homeDir ($a.Mode+'.lock'))
+    if($a.GuestIndex -lt 1 -or $a.GuestIndex -ge $p.Roles.Count){throw 'Guest index outside the configured party.'}
+    $lockName=if($a.Mode -eq 'client' -and $p.Roles.Count -gt 2){$a.Mode+'-'+$a.GuestIndex+'.lock'}else{$a.Mode+'.lock'}
+    $roleLock=Get-OxrPath (Join-Path $homeDir $lockName)
     $lock=[IO.File]::Open($roleLock,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
     try{
-        $si=Get-OxrContactLaunch $p $a.Mode $a.PrivateInventory ([bool]$a.ExperimentalGuestShot)
+        $si=Get-OxrContactLaunch $p $a.Mode $a.PrivateInventory ([bool]$a.ExperimentalGuestShot) $a.GuestIndex
         Write-Host "Launching explicit native contact test at 127.0.0.1:$($p.Port). Diagnostic: $($si.EnvironmentVariables['OXRMP_DIAGNOSTIC_LOG'])"
         $process=[Diagnostics.Process]::Start($si)
         try{$process.WaitForExit();if($process.ExitCode -ne 0){throw "xrEngine exited with code $($process.ExitCode)"}}finally{$process.Dispose()}
