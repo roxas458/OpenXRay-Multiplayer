@@ -208,7 +208,7 @@ std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_mot
     for(auto& item:p_->checkpoint_peers)if(item.second.control.lane&&item.second.control.lane->lease.same_lifetime(lease)){
         auto& row=item.second;auto& lane=*row.control.lane;const auto now=Clock::now();
         if(!p_->checkpoint_motion_host_open(row,now)||!p_->checkpoint_host_grant(row)){lane.motion.retire();return {};}
-        if(p_->native_party_sleep_ticket||p_->checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return {};}
+        if(p_->native_party_sleep_active()||p_->checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return {};}
         if(!lane.acknowledged||now<lane.ack_at||now-lane.ack_at>=remote_native_motion::source_ttl)return {};
         auto sample=lane.motion.take(nm::millis(now));
         if(!sample||sample->frame.solved.role!=lane.solved.role||!native_guest_role::follows(sample->frame.scope,lane.scope))return {};

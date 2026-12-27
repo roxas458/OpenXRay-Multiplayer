@@ -79,6 +79,7 @@ int main(){
     rd::Frame final{rd::Op::receipt,checkpoint,ack.scope.token,44,5,typed.serial};final.receipt=nd::Reply{newer,1,req.ordinal,original_final};final.tag.fill(0x5a);
     const auto final_bytes=rd::wire::encode(final);const auto final_read=rd::wire::decode(final_bytes.data(),final_bytes.size());
     CHECK(final_read&&rd::follows(req,before,*final_read->receipt)&&rd::host_to_guest(final_read->op));
+    auto pending_wire=final;pending_wire.receipt->value=local_pending;CHECK(rd::wire::encode(pending_wire).empty());
     auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
     mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));
     rd::Frame speech{rd::Op::event,checkpoint,ack.scope.token,44,6,0};speech.event=event;speech.tag.fill(0x5a);

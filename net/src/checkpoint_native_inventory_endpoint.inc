@@ -6,7 +6,7 @@ bool Endpoint::stamp_checkpoint_native_inventory_host(const checkpoint_transfer:
         if(!row)return false;
         auto& inv=row->inventory;inv.stamp.reset();
         const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now());const auto value=ri::project(actual_idle);
-        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_ticket)return false;
+        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_active())return false;
         inv.stamp=Impl::CheckpointInventoryPeer::Stamp{*ack,*value,Clock::now()};return true;
     }catch(...){return false;}
 }

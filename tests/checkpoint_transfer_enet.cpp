@@ -447,6 +447,38 @@ int main(){
         return lines.size()==1&&lines.front().contact==guide&&lines.front().selected=="Fixture choice";}));
     CHECK(!primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted&){++calls;return nd::Outcome{nd::Status::recovery};})&&calls==2);
 
+    // An actual native provider can defer only the originally consumed
+    // exact offered choice. There is no signed pending receipt or second
+    // callback; eventual immutable actual completion is delivered once.
+    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0));
+    CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
+        ++calls;if(intent.request().verb==nd::Verb::begin)return nd::Outcome{nd::Status::offered,guide,766,{"Fixture payment"}};
+        return nd::Outcome{nd::Status::denied};
+    });const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&view->token==766;}));
+    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0));
+    CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
+        ++calls;if(intent.request().verb==nd::Verb::choose&&intent.request().token==766)return nd::Outcome{nd::Status::pending};
+        return nd::Outcome{nd::Status::denied};
+    });return primary.checkpoint_native_dialogue_deferred(attached_receipt,*lease).has_value();}));
+    const auto deferred=primary.checkpoint_native_dialogue_deferred(attached_receipt,*lease);
+    CHECK(deferred&&calls==4&&primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,*deferred)&&
+          !primary.checkpoint_native_dialogue_deferred(attached_receipt,*wrong_lease)&&
+          !reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0)&&
+          !primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted&){++calls;return nd::Outcome{nd::Status::recovery};}));
+    auto wrong_request=*deferred;++wrong_request.ordinal;
+    const nd::Outcome final{nd::Status::committed,guide,0,{},"Fixture payment","Fixture delivered"};
+    CHECK(!primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,wrong_request)&&
+          !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,wrong_request,final)&&
+          !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,nd::Outcome{nd::Status::pending}));
+    CHECK(primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)&&
+          !primary.complete_checkpoint_native_dialogue(attached_receipt,*lease,*deferred,final)&&
+          !primary.checkpoint_native_dialogue_retained(attached_receipt,*lease,*deferred));
+    CHECK(attached_wait([&]{dialogue_tick();const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&*view==final;}));
+    const auto delivered_speech=primary.take_checkpoint_native_dialogue_host_events();
+    CHECK(calls==4&&delivered_speech.size()==1&&delivered_speech.front().selected=="Fixture payment");
+    CHECK(attached_wait([&]{dialogue_tick();const auto lines=reader.take_checkpoint_native_dialogue_events(*approval,source_local);
+        return lines.size()==1&&lines.front().selected=="Fixture payment"&&lines.front().committed;}));
+
     // Actual canonical host journal on the same admitted native socket,
     // independent of the original immutable checkpoint snapshot.
     (void)primary.observe_journal(journal);CHECK(!reader.checkpoint_native_journal_view({}));

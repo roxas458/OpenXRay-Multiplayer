@@ -519,7 +519,7 @@ bool checkpoint_motion_publish_verified(ENetPeer* peer,CheckpointPeer& row,const
     }
     auto& lane=*transport.lane;
     if(!checkpoint_motion_host_open(row,now))return false;
-    if(native_party_sleep_ticket){lane.motion.suspend_through(lane.feedback_sequence);return true;}
+    if(native_party_sleep_active()){lane.motion.suspend_through(lane.feedback_sequence);return true;}
     if(lane.sent_at!=Clock::time_point{}&&now-lane.sent_at<rm::active_feedback_period)return true;
     if(lane.sent_at!=Clock::time_point{}){
         const auto& last=lane.issued[lane.feedback_sequence%lane.issued.size()];
@@ -562,7 +562,7 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
         auto& lane=*transport.lane;const auto& input=*frame.wish;
         if(!observer_action::same(lane.member,grant->binding())||!nr::follows(input.scope,lane.scope)||
            input.solved.role!=lane.solved.role)return false;
-        if(native_party_sleep_ticket||checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
+        if(native_party_sleep_active()||checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
         const auto received=nm::millis(now);
         if(lane.acknowledged&&now>=lane.ack_at&&now-lane.ack_at<rm::source_ttl&&
            nm::exact_ack(input,lane.acknowledged->frame)){

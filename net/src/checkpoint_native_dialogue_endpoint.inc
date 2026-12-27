@@ -28,7 +28,7 @@ bool Endpoint::handle_checkpoint_native_dialogue(const checkpoint_transfer::Nati
         const auto ack=p_->checkpoint_dialogue_host_ack(*row,now);const auto& pending=*d.pending;
         const auto request=*pending.frame.intent;
         if(!ack||!nd::receipt_ack_follows(request.ack,*ack))return false;
-        if(d.recovery||p_->native_party_sleep_ticket||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_dialogue_inventory_busy(*row)||
+        if(d.recovery||p_->native_party_sleep_active()||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_dialogue_inventory_busy(*row)||
            now<pending.at||now-pending.at>=rd::request_ttl||
            (request.verb!=nd::Verb::begin&&now>=d.expires)){
             d.response=Impl::CheckpointDialoguePeer::Completed{std::move(*d.pending),nd::Outcome{d.recovery?nd::Status::recovery:nd::Status::stale},now};
@@ -44,20 +44,66 @@ bool Endpoint::handle_checkpoint_native_dialogue(const checkpoint_transfer::Nati
         const nd::Accepted intent(lease,request,received);
         nd::Outcome result{nd::Status::stale};
         try{if(intent.live(native_guest_motion::millis()))result=handle(intent);}catch(...){result={nd::Status::recovery};}
-        // This restricted native provider supports synchronous verified
-        // canonical story transitions only. Do not retry a deferred/unknown
-        // personal custody mutation or invent a completed quest.
+        // A genuine native provider may retain the exact original choice
+        // for its separately proven local custody settlement. Never send a
+        // pending result or execute the consumed original ordinal again.
         row=p_->checkpoint_dialogue_owner(receipt,lease,false);
         if(!row||!row->dialogue.inflight||row->dialogue.response||row->dialogue.inflight->frame.serial!=serial||
            !nd::same_request(*row->dialogue.inflight->frame.intent,request))return false;
         auto& exact=row->dialogue;const auto at=Clock::now();const auto retained=p_->checkpoint_dialogue_host_ack(*row,at,false);
         if(!retained||!nd::receipt_ack_follows(request.ack,*retained))return false;
+        if(nd::defer_choice(request,exact.inflight->before,result)){
+            if(exact.deferred||exact.seen!=request.ordinal||exact.inflight->frame.basis!=exact.reply_serial||
+               !(exact.current==exact.inflight->before))return false;
+            exact.deferred=true;exact.deferred_deadline=at+rd::deferred_owner_ttl;return true;
+        }
         if(!nd::follows_request(request,exact.inflight->before,result))result={nd::Status::recovery};
         exact.recovery=exact.recovery||result.status==nd::Status::recovery;
         exact.response=Impl::CheckpointDialoguePeer::Completed{std::move(*exact.inflight),std::move(result),at};exact.inflight.reset();
         // Actual committed/accepted speech only, after terminal result was
         // retained. Optional presentation failure cannot execute it again.
         p_->checkpoint_dialogue_speech(lease,*retained,exact.response->outcome,at);return true;
+    }catch(...){return false;}
+}
+std::optional<native_guest_dialogue::Request> Endpoint::checkpoint_native_dialogue_deferred(const checkpoint_transfer::NativeReceipt& receipt,
+        const observer_control::Lease& lease)const{
+    try{
+        const auto now=Clock::now();const auto* row=p_->checkpoint_dialogue_owner(receipt,lease);
+        if(!row||!p_->checkpoint_dialogue_provider_current(*row,now)||p_->native_party_sleep_active()||p_->checkpoint_load_vote_blocks(*row)||
+           now>=row->dialogue.deferred_deadline)return {};
+        const auto ack=p_->checkpoint_dialogue_host_ack(*row,now);
+        // Fresh actual ACK permits only the native provider's independently
+        // witnessed next phase, inside its own original bounded deadline.
+        return ack&&p_->checkpoint_dialogue_deferred_current(*row,*ack)?row->dialogue.inflight->frame.intent:std::nullopt;
+    }catch(...){return {};}
+}
+bool Endpoint::checkpoint_native_dialogue_retained(const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
+        const native_guest_dialogue::Request& request)const{
+    namespace nd=native_guest_dialogue;
+    try{
+        const auto* row=p_->checkpoint_dialogue_owner(receipt,lease,false);
+        const auto ack=row?p_->checkpoint_dialogue_host_ack(*row,Clock::now(),false):std::nullopt;
+        // Original still-live owner and exact original request only. Even
+        // after action deadline or ACK issue-age gap, a provider may retain
+        // its already-applied immutable terminal receipt. No action proof.
+        return row&&ack&&p_->checkpoint_dialogue_deferred_current(*row,*ack)&&nd::same_request(*row->dialogue.inflight->frame.intent,request);
+    }catch(...){return false;}
+}
+bool Endpoint::complete_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
+        const native_guest_dialogue::Request& request,const native_guest_dialogue::Outcome& result){
+    namespace nd=native_guest_dialogue;
+    try{
+        if(!checkpoint_native_dialogue_retained(receipt,lease,request)||!nd::valid(result)||result.status==nd::Status::idle)return false;
+        auto* row=p_->checkpoint_dialogue_owner(receipt,lease,false);const auto now=Clock::now();
+        if(!row)return false;const auto ack=p_->checkpoint_dialogue_host_ack(*row,now,false);
+        if(!ack||!p_->checkpoint_dialogue_deferred_current(*row,*ack)||!nd::same_request(*row->dialogue.inflight->frame.intent,request)||
+           !nd::follows_request(request,row->dialogue.inflight->before,result))return false;
+        // Copy immutable final outcome BEFORE retiring the original native
+        // reservation. Allocation failure retries only this receipt copy.
+        auto final=result;auto& d=row->dialogue;
+        d.response=Impl::CheckpointDialoguePeer::Completed{std::move(*d.inflight),std::move(final),now};
+        d.inflight.reset();d.deferred=false;d.deferred_deadline={};d.recovery=d.recovery||result.status==nd::Status::recovery;
+        p_->checkpoint_dialogue_speech(lease,*ack,d.response->outcome,now);return true;
     }catch(...){return false;}
 }
 static bool checkpoint_dialogue_same_receipt(const checkpoint_transfer::NativeReceipt& actual,const checkpoint_transfer::NativeReceipt& expected){

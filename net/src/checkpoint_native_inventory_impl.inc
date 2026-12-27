@@ -23,7 +23,7 @@ std::optional<native_guest_role::Frame> checkpoint_inventory_guest_ack(Clock::ti
 bool checkpoint_inventory_stamp_current(const CheckpointPeer& row,Clock::time_point now)const{
     namespace ri=remote_native_inventory;namespace nr=native_guest_role;
     const auto& inv=row.inventory;
-    if(!inv.stamp||inv.recovery||native_party_sleep_ticket||now<inv.stamp->at||now-inv.stamp->at>=ri::provider_ttl)return false;
+    if(!inv.stamp||inv.recovery||native_party_sleep_active()||now<inv.stamp->at||now-inv.stamp->at>=ri::provider_ttl)return false;
     const auto ack=checkpoint_inventory_host_ack(row,now);
     return ack&&nr::follows(inv.stamp->ack.scope,ack->scope)&&inv.stamp->ack.sequence<=ack->sequence&&
         inv.stamp->ack.solved.role==ack->solved.role&&inv.stamp->ack.solved.step<=ack->solved.step;

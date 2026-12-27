@@ -63,13 +63,24 @@ Gate& gate(){static Gate g;return g;}
 // additionally requires a distinct exact quiescent owner/Handoff read.
 thread_local const RemoteBagReader* remote_bag_read=nullptr;
 thread_local const RemoteWalletReader* remote_wallet_read=nullptr;
+thread_local const RemoteHandoffProvider* remote_handoff=nullptr;
+thread_local const checkpoint_transfer::NativeReceipt* remote_dialogue_receipt=nullptr;
 struct RemoteBagWindow{
     const RemoteBagReader* previous;
     const RemoteWalletReader* previous_wallet;
-    RemoteBagWindow(const RemoteBagReader& read,const RemoteWalletReader& wallet):previous(remote_bag_read),previous_wallet(remote_wallet_read){
+    const RemoteHandoffProvider* previous_handoff;
+    const checkpoint_transfer::NativeReceipt* previous_receipt;
+    RemoteBagWindow(const RemoteBagReader& read,const RemoteWalletReader& wallet,const RemoteHandoffProvider& handoff,
+        const checkpoint_transfer::NativeReceipt& receipt):previous(remote_bag_read),previous_wallet(remote_wallet_read),
+        previous_handoff(remote_handoff),previous_receipt(remote_dialogue_receipt){
         remote_bag_read=&read;remote_wallet_read=wallet?&wallet:nullptr;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        remote_handoff=handoff?&handoff:nullptr;remote_dialogue_receipt=&receipt;
+#else
+        (void)handoff;(void)receipt;remote_handoff=nullptr;remote_dialogue_receipt=nullptr;
+#endif
     }
-    ~RemoteBagWindow(){remote_bag_read=previous;remote_wallet_read=previous_wallet;}
+    ~RemoteBagWindow(){remote_bag_read=previous;remote_wallet_read=previous_wallet;remote_handoff=previous_handoff;remote_dialogue_receipt=previous_receipt;}
 };
 
 struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};};
@@ -194,6 +205,8 @@ std::optional<Bag> bag(CActor& a,const Scope* s=nullptr){
             b.custody=(*remote_bag_read)(*s);if(!b.custody)return {};
             b.read_only_custody=true; // native per-owner Handoff read, never physical delivery
             b.wallet_settlement=remote_wallet_read&&(*remote_wallet_read)(*s)==b.custody; // separate actual quiescent wallet
+            b.handoff_settlement=b.wallet_settlement&&remote_handoff&&pending_inventory::managed_state(*b.custody)&&
+                remote_handoff->available(*s); // independently actual owner and closed native stock transfer provider
         }else if(pending_inventory::managed_requested()){
             b.custody=pending_inventory::sample_managed(*s);if(!b.custody)return {};
         }
@@ -1015,6 +1028,7 @@ struct DeferredHandoff{
     native_guest_dialogue::Contact contact;std::string selected,npc_reply;
     Clock::time_point deadline;std::optional<native_guest_dialogue::Outcome> final{};
     std::unique_ptr<stock_quest::Window::Deferred> fence{};
+    bool remote{}; // actual retained transport origin, no stored provider/owner pointer
 };
 std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> pending;return pending;}
 #endif
@@ -1210,7 +1224,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // second exact quiescent wallet owner proof. Its
                     // read-only native bag cannot authorize item delivery.
                     if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
-                    if(remote_bag_read&&(!remote_wallet_read||!gb->wallet_settlement||!shape||shape->debit||!shape->money))continue;
+                    if(remote_bag_read&&(!remote_wallet_read||!gb->wallet_settlement||!shape||
+                       (shape->debit?(!remote_handoff||!gb->handoff_settlement):!shape->money)))continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
                     if(shape->debit){
                         // Exactly original direct transfer_item for the six
@@ -1218,8 +1233,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                         // scripted effect or generic drop. Prove the original
                         // selected native unit and actual eligible NPC now.
                         const auto supply=handoff_supply(*shape);
-                        if(gb->custody->hand||!supply||!tq::unique_handoff_supply(*gb->custody,supply->kind)||!pending_inventory::managed_npc_handoff_available(*s))continue;
-                        const auto plan=pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1);
+                        if(gb->custody->hand||!supply||!tq::unique_handoff_supply(*gb->custody,supply->kind)||
+                           !(remote_bag_read?(remote_handoff&&gb->handoff_settlement&&remote_handoff->available(*s)):pending_inventory::managed_npc_handoff_available(*s)))continue;
+                        const auto plan=remote_bag_read?remote_handoff->plan(*s,*gb->custody,supply->kind,1):
+                            pending_inventory::managed_debit_plan(*s,*gb->custody,supply->kind,1);
                         const auto* original=actor->inventory().GetItemFromInventory(supply->section);
                         const auto receiver=ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true);
                         if(!plan||!managed_supply::debit::valid(*plan)||!original||!receiver||receiver->object!=contact_match->object||
@@ -1439,7 +1456,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(!own||own->actor!=v->proof.scope.actor_object||!(visit_identity(own->scope)==v->proof.scope.managed)||
            !bags||!bags->guest.custody||!exclusive.clean())return reward_preflight_failure();
         const bool available=remote_bag_read?
-            (!d.item_payment&&remote_wallet_read&&bags->guest.wallet_settlement&&
+            ((!d.item_payment||(item_ready&&remote_handoff&&bags->guest.handoff_settlement))&&remote_wallet_read&&bags->guest.wallet_settlement&&
              personal_currency::native::managed_observed_wallet_available(ticket,witness,own->scope,v->proof.scope,*bags->guest.custody,bags->counterparty,*d.reward,*remote_wallet_read)):
             ((d.reward->from_contact||d.reward->to_contact)?
              (bags->counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags->guest.custody,*bags->counterparty,d.reward->amount,d.reward->to_contact)):
@@ -1862,7 +1879,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb,npc_cash});
         if(!mint||!gb->custody||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
         const bool paid=remote_bag_read?
-            (!d.item_payment&&remote_wallet_read&&gb->wallet_settlement&&
+            ((!d.item_payment||(item_ready&&remote_handoff&&gb->handoff_settlement))&&remote_wallet_read&&gb->wallet_settlement&&
              personal_currency::native::managed_observed_wallet_reward(ticket,witness,*scope,fresh,*gb->custody,npc_cash,*mint,*remote_wallet_read)):
             ((mint->from_contact||mint->to_contact)?
              (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount,mint->to_contact)):
@@ -1941,7 +1958,16 @@ void fail_handoff()noexcept{
     if(!handoff()||handoff()->final)return;
     const auto receipt=handoff()->receipt;
     handoff()->final=native_guest_dialogue::Outcome{native_guest_dialogue::Status::recovery,{},{},{},{},{}};
-    {HandoffWindow call;pending_inventory::managed_npc_handoff_abort();}
+    {
+        HandoffWindow call;
+        if(handoff()->remote){
+            // During teardown/timeout the owner callback may be absent;
+            // fence the retained native global receipt, never an unrelated
+            // local fixture. The exact Registry row retires its own fault.
+            if(remote_handoff&&remote_dialogue_receipt&&remote_dialogue_receipt->link_lifetime().same(handoff()->lease.control_lifetime()))remote_handoff->abort();
+            else {managed_supply::npc_handoff::journal().fail();managed_supply::world_drop::journal().fail();}
+        }else pending_inventory::managed_npc_handoff_abort();
+    }
     quarantine(receipt);
 }
 // Re-read the exact loaded original topic, all reviewed conditions and the
@@ -1963,7 +1989,7 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
     auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),d.dialogue);
     if(!graph)return false;CPhraseDialog actual;actual.Load(d.dialogue.c_str());if(!metadata::loaded_graph(actual,*graph))return false;
     const auto member=member_supplies(*host.actor,host.scope,before.bags.guest);
-    const auto wallet=current.custody?personal_currency::native::managed_wallet(ticket,witness,host.scope,*current.custody):std::nullopt;
+    const auto wallet=current.custody?read_managed_wallet(ticket,witness,host.scope,*current.custody):std::nullopt;
     sd::InfoReads reads;std::set<std::string> eligible;sd::ReviewedConditions reviewed;
     sd::PredicateReads identity;
     const auto allowed=graph_predicate(*known,reads,graph->have,graph->lacks,graph->conditions,member,before.bags.guest,wallet,community,identity);
@@ -2075,7 +2101,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
-        if(remote_bag_read&&(terminal.proof.definition.item_payment||
+        if(remote_bag_read&&((terminal.proof.definition.item_payment&&(!remote_handoff||!terminal.proof.bags.guest.handoff_settlement))||
            (terminal.proof.definition.reward&&(!remote_wallet_read||!terminal.proof.bags.guest.wallet_settlement))))
             return {Status::personal_effect_unavailable,{},{},{},{}}; // before any canonical claim or delivery
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
@@ -2100,10 +2126,12 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             // and the precise original Accepted request can start it.
             handoff().emplace(DeferredHandoff{terminal,std::move(inspected->frame),*receipt,original_request->lease(),original_request->request(),
                 exact,std::move(step->selected),std::move(step->npc_reply),Clock::now()+tq::handoff_timeout});
+            handoff()->remote=bool(remote_bag_read);
             handoff()->fence=std::make_unique<stock_quest::Window::Deferred>(exclusive);
             if(!handoff()->fence->held()||!gate().begin_handoff(*receipt,terminal.proof,Clock::now())){handoff().reset();gate().deny_unstarted(*receipt);return {};}
             HandoffWindow call;
-            const auto started=pending_inventory::managed_npc_handoff_begin(admitted->scope,*target->object,terminal.proof.definition.item_payment->plan);
+            const auto started=remote_bag_read?remote_handoff->begin(admitted->scope,*target->object,terminal.proof.definition.item_payment->plan):
+                pending_inventory::managed_npc_handoff_begin(admitted->scope,*target->object,terminal.proof.definition.item_payment->plan);
             using WorldStatus=managed_supply::world_drop::Status;
             if(started.status==WorldStatus::pending&&!started.receipt&&exclusive.clean())
                 return {Status::pending,{},{},{},{}};
@@ -2240,11 +2268,46 @@ bool retained_lease(const DeferredHandoff& p,const observer_control::Lease& leas
     return (p.lease.alive()?p.lease.same_lifetime(lease):!lease.alive())&&
         p.lease.session()==lease.session()&&p.lease.world()==lease.world()&&bootstrap::same(p.lease.offer(),lease.offer());
 }
+// The actual retained original request chooses one transport origin for
+// its entire physical handoff. No generic inner packet and no re-opening a
+// legacy OV7 deferred ordinal for an authenticated native OL guest.
+bool remote_handoff_receipt(const observer_control::Lease& lease)noexcept{
+    return remote_dialogue_receipt&&remote_dialogue_receipt->live()&&
+        remote_dialogue_receipt->side()==checkpoint_transfer::NativeSide::host&&
+        remote_dialogue_receipt->link_lifetime().same(lease.control_lifetime());
+}
+std::optional<nd::Request> handoff_deferred(Endpoint& endpoint,const observer_control::Lease& lease){
+    if(handoff()&&handoff()->remote){
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        if(remote_handoff_receipt(lease))return endpoint.checkpoint_native_dialogue_deferred(*remote_dialogue_receipt,lease);
+#endif
+        return {};
+    }
+    return endpoint.native_guest_dialogue_deferred(lease);
+}
+bool handoff_retained(Endpoint& endpoint,const observer_control::Lease& lease,const nd::Request& request){
+    if(handoff()&&handoff()->remote){
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        if(remote_handoff_receipt(lease))return endpoint.checkpoint_native_dialogue_retained(*remote_dialogue_receipt,lease,request);
+#endif
+        return false;
+    }
+    return endpoint.native_guest_dialogue_retained(lease,request);
+}
+bool handoff_complete(Endpoint& endpoint,const observer_control::Lease& lease,const nd::Request& request,const nd::Outcome& value){
+    if(handoff()&&handoff()->remote){
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        if(remote_handoff_receipt(lease))return endpoint.complete_checkpoint_native_dialogue(*remote_dialogue_receipt,lease,request,value);
+#endif
+        return false;
+    }
+    return endpoint.complete_native_guest_dialogue(lease,request,value);
+}
 // Only retain the claimed original request through a transient issued-ACK
 // age gap. Never use retention itself to sample, mutate or claim delivery.
 bool waiting_handoff_ack(Endpoint& endpoint,const observer_control::Lease& lease){
     return handoff()&&!handoff()->final&&retained_lease(*handoff(),lease)&&Clock::now()<handoff()->deadline&&
-        !endpoint.native_guest_dialogue_deferred(lease)&&endpoint.native_guest_dialogue_retained(lease,handoff()->request);
+        !handoff_deferred(endpoint,lease)&&handoff_retained(endpoint,lease,handoff()->request);
 }
 // Transport delivery or local speech construction may fail AFTER the
 // exact native transaction has settled. Retain the immutable final only
@@ -2254,7 +2317,7 @@ bool keep_final_handoff_receipt(Endpoint& endpoint,const observer_control::Lease
     if(!handoff())return false;
     const auto& p=*handoff();
     return stock_dialogue::retry_final_receipt(p.lease,lease,p.request,p.final,
-        [&](const observer_control::Lease& exact,const nd::Request& request){return endpoint.native_guest_dialogue_retained(exact,request);});
+        [&](const observer_control::Lease& exact,const nd::Request& request){return handoff_retained(endpoint,exact,request);});
 }
 // Actual stock ownership events can still be queued when the provider
 // first proves the real delivered item and canonical NPC. Never enter the
@@ -2267,13 +2330,13 @@ bool waiting_handoff_output_queue(Endpoint& endpoint,const observer_control::Lea
     const auto& p=*handoff();const auto& old=p.terminal.proof;
     if((!old.definition.outcome_source&&!old.definition.conjunction_source)||!old.definition.item_payment||!matches_delivery(*old.definition.item_payment,old.scope,delivered)||
        !g_actor||g_actor!=p.terminal.story||!callbacks_clear(*g_actor))return false;
-    const auto original=endpoint.native_guest_dialogue_deferred(lease);
+    const auto original=handoff_deferred(endpoint,lease);
     return original&&nd::same_request(*original,p.request)&&!stock_story_queue_idle(*g_actor);
 }
 void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness){
     if(!handoff()||!retained_lease(*handoff(),lease))return;
     if(!handoff()->final){
-        const auto claimed=endpoint.native_guest_dialogue_deferred(lease);
+        const auto claimed=handoff_deferred(endpoint,lease);
         if(Clock::now()>=handoff()->deadline){fail_handoff();}
         else if(!claimed){
             // A still-live original issued ACK may briefly age out under
@@ -2288,7 +2351,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
             // from under any subsequent borrowed source reference.
             HandoffWindow call;
             const guest_story::Book::Witness current=[&](const Scope& s){
-                const auto request=endpoint.native_guest_dialogue_deferred(lease);
+                const auto request=handoff_deferred(endpoint,lease);
                 return request&&handoff()&&nd::same_request(*request,handoff()->request)&&witness&&witness(s)&&managed_exact(endpoint,lease,s);
             };
             auto host=gs::verified_managed_dialogue_contact(ticket,current);auto journal=canonical();
@@ -2300,7 +2363,9 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                 if(waiting_handoff_ack(endpoint,lease))return;
                 fail_handoff();
             }else{
-                const auto checked=pending_inventory::managed_npc_handoff_poll(host->scope,*target->object);
+                const auto checked=handoff()->remote?
+                    (remote_handoff&&remote_handoff_receipt(lease)?remote_handoff->poll(host->scope,*target->object):RemoteHandoffProvider::Outcome{managed_supply::world_drop::Status::recovery}):
+                    pending_inventory::managed_npc_handoff_poll(host->scope,*target->object);
                 using WorldStatus=managed_supply::world_drop::Status;
                 if(checked.status==WorldStatus::pending&&!checked.receipt&&exclusive.clean())return;
                 if(checked.status!=WorldStatus::applied||!checked.receipt||!exclusive.clean())fail_handoff();
@@ -2318,6 +2383,22 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                     auto hb=g_actor&&g_actor==handoff()->terminal.story?bag(*g_actor):std::nullopt;
                     const bool unchanged=host&&journal&&actor&&found&&gb&&hb&&found->object==old.scope.contact&&found->agent==old.scope.agent&&
                         journal_unchanged(old.journal,*journal)&&exclusive.clean();
+                    // Native item delivery was already independently read
+                    // from the exact recipient. A transient quiescent-wallet
+                    // or provider acknowledgement gap must neither reopen
+                    // the physical take nor make a known delivered asset a
+                    // false partial quest failure. Compare an EPHEMERAL
+                    // snapshot with only the old local provider tags copied
+                    // for this wait decision; never pass it to the Gate or
+                    // any mutation. Re-read genuine tags on the next frame.
+                    if(unchanged&&handoff()->remote&&gb->read_only_custody&&
+                       (!gb->wallet_settlement||!gb->handoff_settlement)&&Clock::now()<handoff()->deadline&&
+                       handoff_retained(endpoint,lease,handoff()->request)){
+                        auto wait_only=*gb;
+                        wait_only.wallet_settlement=old.bags.guest.wallet_settlement;
+                        wait_only.handoff_settlement=old.bags.guest.handoff_settlement;
+                        if(tq::delivered_bags(old.definition,old.scope,old.bags,{wait_only,*hb,old.bags.counterparty}))return;
+                    }
                     if(unchanged&&waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
                     if(!unchanged||!recheck_handoff_source(*handoff(),*host,*journal,*gb,ticket,current)||!exclusive.clean()){
                         // The provider may already own a genuine delivered
@@ -2341,7 +2422,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                             if(waiting_handoff_ack(endpoint,lease))return;
                             fail_handoff();
                         }else{
-                            const auto ready=endpoint.native_guest_dialogue_deferred(lease);
+                            const auto ready=handoff_deferred(endpoint,lease);
                             if(Clock::now()>=handoff()->deadline||!ready||!nd::same_request(*ready,handoff()->request)){
                                 if(waiting_handoff_ack(endpoint,lease))return;
                                 fail_handoff();return; // no fresh exact original request: never claim or mutate
@@ -2351,7 +2432,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                                 if(waiting_handoff_ack(endpoint,lease)||waiting_handoff_output_queue(endpoint,lease,arrived,exclusive))return;
                                 fail_handoff();return;
                             }
-                            const auto current_request=endpoint.native_guest_dialogue_deferred(lease);
+                            const auto current_request=handoff_deferred(endpoint,lease);
                             if(!current_request||!nd::same_request(*current_request,handoff()->request)||Clock::now()>=handoff()->deadline){
                                 if(waiting_handoff_ack(endpoint,lease))return;
                                 fail_handoff();return;
@@ -2371,7 +2452,10 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                                 // stock mutation; never dereference a stale
                                 // borrowed receiver pointer after callbacks.
                                 auto* npc=result==Status::committed&&g_pGameLevel?smart_cast<CGameObject*>(Level().Objects.net_Find(fresh.npc)):nullptr;
-                                if(!npc||npc!=fresh.contact||!pending_inventory::managed_npc_handoff_finish(s,*npc,delivered,true,rewarded_wallet)){
+                                const bool settled=npc&&npc==fresh.contact&&(handoff()->remote?
+                                    (remote_handoff&&remote_handoff_receipt(lease)&&remote_handoff->finish(s,*npc,delivered,true,rewarded_wallet)):
+                                    pending_inventory::managed_npc_handoff_finish(s,*npc,delivered,true,rewarded_wallet));
+                                if(!settled){
                                     fail_handoff();
                                 }else{
                                     // Canonical stock journal and actual native
@@ -2390,12 +2474,12 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
         }
     }
     if(handoff()&&handoff()->final){
-        if(endpoint.complete_native_guest_dialogue(lease,handoff()->request,*handoff()->final)||!lease.alive())handoff().reset();
+        if(handoff_complete(endpoint,lease,handoff()->request,*handoff()->final)||!lease.alive())handoff().reset();
         // A terminal result has already committed or entered recovery. Its
         // native deadline is irrelevant now. Never drop it merely because
         // the issued ACK is briefly unavailable; only actual transport
         // retirement/removal of the exact claimed request may discard it.
-        else if(!endpoint.native_guest_dialogue_retained(lease,handoff()->request))handoff().reset();
+        else if(!handoff_retained(endpoint,lease,handoff()->request))handoff().reset();
     }
 }
 #endif
@@ -2410,14 +2494,14 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
         const auto scope=gs::verified_managed_motion_scope(ticket,witness);
         if(!scope||!managed_exact(endpoint,lease,*scope)){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-            if(handoff()&&retained_lease(*handoff(),lease)&&(handoff()->final||Clock::now()<handoff()->deadline)&&
-               endpoint.native_guest_dialogue_retained(lease,handoff()->request))return false;
+            if(handoff()&&!handoff()->remote&&retained_lease(*handoff(),lease)&&(handoff()->final||Clock::now()<handoff()->deadline)&&
+               handoff_retained(endpoint,lease,handoff()->request))return false;
 #endif
             conversation_cancel_managed(lease);return false;
         }
         if(!endpoint.enable_native_guest_dialogue_host())return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(handoff()&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,witness);
+        if(handoff()&&!handoff()->remote&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,witness);
         // Keep one host-wide native mutation/deferred handoff. A different
         // recipient may retain a read-only visit, but no new choice is
         // consumed while another guest has unresolved original stock writes.
@@ -2483,23 +2567,33 @@ void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
 
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
 bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
-    const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const RemoteBagReader& read,const RemoteWalletReader& wallet)noexcept{
+    const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const RemoteBagReader& read,const RemoteWalletReader& wallet,
+    const RemoteHandoffProvider& handoff_provider)noexcept{
     // No reentrant borrowed reader or parallel legacy effect window. The
     // same PartySessions and canonical Gate remain the only story owner.
     if(remote_bag_read||!read||!witness||transaction_active()||!receipt.live()||receipt.side()!=checkpoint_transfer::NativeSide::host||
        !receipt.link_lifetime().same(lease.control_lifetime()))return false;
+    // Scoped to the exact synchronous owner-frame call, including failure
+    // handling and immutable terminal receipt retry; never retained callback.
+    RemoteBagWindow custody(read,wallet,handoff_provider,receipt);
     try{
         const auto exact_receipt=[&](const Scope& s){
             return receipt.live()&&observer_action::same(receipt.member(),s.member)&&
                 receipt.link_lifetime().same(lease.control_lifetime())&&witness(s)&&managed_exact(endpoint,lease,s);
         };
         const auto scope=gs::verified_managed_motion_scope(ticket,exact_receipt);
-        if(!scope){conversation_cancel_managed(lease);return false;}
+        if(!scope){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(handoff()&&handoff()->remote&&retained_lease(*handoff(),lease)&&(handoff()->final||Clock::now()<handoff()->deadline)&&
+               handoff_retained(endpoint,lease,handoff()->request))return false;
+#endif
+            conversation_cancel_managed(lease);return false;
+        }
+        if(!endpoint.enable_checkpoint_native_dialogue_host(receipt,lease))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(handoff()&&handoff()->remote&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,exact_receipt);
         if(handoff())return false; // never consume another visit during retained original effect
 #endif
-        if(!endpoint.enable_checkpoint_native_dialogue_host(receipt,lease))return false;
-        RemoteBagWindow custody(read,wallet);
         const auto wire=endpoint.checkpoint_native_dialogue_current(receipt,lease);
         if(auto* visit=managed_conversations().find(lease,Clock::now());visit&&
             (!conversation_owned(*scope,*visit)||!wire||!nd::has_offer(wire->status)))managed_conversations().cancel(lease);
@@ -2527,7 +2621,12 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
             dialogue_hud::say(dialogue_feed::make(speaker,line.contact.npc,line.selected,false,line.npc_reply));
         }
         return true;
-    }catch(...){conversation_cancel_managed(lease);return false;}
+    }catch(...){
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(keep_final_handoff_receipt(endpoint,lease))return false;
+#endif
+        conversation_cancel_managed(lease);return false;
+    }
 }
 #endif
 

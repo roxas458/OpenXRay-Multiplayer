@@ -27,6 +27,7 @@
 #include "oxrmp/remote_native_load_vote.hpp"
 #define OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT 1
+#define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/native_npc_identity.hpp"
@@ -165,6 +166,10 @@ public:
     std::optional<native_guest_dialogue::Outcome> checkpoint_native_dialogue_current(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
     bool handle_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
         const std::function<native_guest_dialogue::Outcome(const native_guest_dialogue::Accepted&)>&);
+    std::optional<native_guest_dialogue::Request> checkpoint_native_dialogue_deferred(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
+    bool checkpoint_native_dialogue_retained(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_dialogue::Request&)const;
+    bool complete_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
+        const native_guest_dialogue::Request&,const native_guest_dialogue::Outcome&);
     bool subscribe_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&);
     std::optional<native_guest_dialogue::Outcome> checkpoint_native_dialogue_view(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&)const;
     bool submit_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&,

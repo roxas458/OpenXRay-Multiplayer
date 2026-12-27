@@ -184,6 +184,11 @@ private:
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
         std::optional<native_guest_action::Outcome> inventory_receipt;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        // Actual promoted stock item and exact NPC recipient. This is not
+        // a peer item ID or a second local fixture Runtime.
+        std::optional<pending_inventory::NpcHandoffPending> quest_handoff;
+#endif
         RemoteActive(managed_supply::Source base,managed_supply::TransportWorld live,checkpoint_transfer::NativeRequest request)
             :durable(std::move(base)),world(std::move(live)),pending(std::move(request)){}
     };

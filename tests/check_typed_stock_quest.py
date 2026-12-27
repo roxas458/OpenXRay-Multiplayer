@@ -48,8 +48,8 @@ def main():
     assert 'bounded_info_id(value)' in classifier and 'predicate.info_test=InfoTest{id,method}' in classifier
     assert 'campaign_info_flags' in md and 'canonical!=installed' in md
     assert 'identity="money_at_least="+std::to_string' in predicate and 'wallet!=fresh_wallet' in native
-    assert native.count('personal_currency::native::managed_wallet(')==2
-    assert native.count('read_managed_wallet(')==3 and 'personal_currency::native::managed_wallet_observed(' in native
+    assert native.count('personal_currency::native::managed_wallet(')==1
+    assert native.count('read_managed_wallet(')==4 and 'personal_currency::native::managed_wallet_observed(' in native
 
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml,d.map)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')
@@ -143,14 +143,14 @@ def main():
     assert 'ground_native::npc_receiver(*contact_match->object,*actor,supply->kind,true)' in native
     assert 'delivered.serial,delivered.item.kind' in native
     handoff_poll=native[native.index('void poll_handoff('):native.index('bool conversation_update_managed(')]
-    ordered(handoff_poll,'native_guest_dialogue_deferred(lease)','waiting_handoff_ack(endpoint,lease)','HandoffWindow call','verified_managed_dialogue_contact(ticket,current)','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','complete_native_guest_dialogue','native_guest_dialogue_retained(lease,handoff()->request)')
+    ordered(handoff_poll,'handoff_deferred(endpoint,lease)','waiting_handoff_ack(endpoint,lease)','HandoffWindow call','verified_managed_dialogue_contact(ticket,current)','managed_npc_handoff_poll','WorldStatus::applied','recheck_handoff_source','gate().claim_handoff','execute(&handoff()->terminal','managed_npc_handoff_finish','stock_quest::refresh_canonical_journal','nd::Status::committed','handoff_complete(endpoint,lease')
     gap=native[native.index('bool waiting_handoff_ack('):native.index('void poll_handoff(')]
-    ordered(gap,'!handoff()->final','Clock::now()<handoff()->deadline','!endpoint.native_guest_dialogue_deferred(lease)','endpoint.native_guest_dialogue_retained(lease,handoff()->request)')
+    ordered(gap,'!handoff()->final','Clock::now()<handoff()->deadline','!handoff_deferred(endpoint,lease)','handoff_retained(endpoint,lease,handoff()->request)')
     before_claim=handoff_poll[:handoff_poll.index('gate().claim_handoff')]
     assert before_claim.count('if(waiting_handoff_ack(endpoint,lease))return;')>=4
-    ordered(before_claim,'const auto ready=endpoint.native_guest_dialogue_deferred(lease)','!nd::same_request(*ready,handoff()->request)','fail_handoff();return;','const Delivery proof')
+    ordered(before_claim,'const auto ready=handoff_deferred(endpoint,lease)','!nd::same_request(*ready,handoff()->request)','fail_handoff();return;','const Delivery proof')
     terminal=handoff_poll[handoff_poll.index('if(handoff()&&handoff()->final)'):]
-    assert 'Clock::now()' not in terminal and 'native_guest_dialogue_retained(lease,handoff()->request)' in terminal
+    assert 'Clock::now()' not in terminal and 'handoff_retained(endpoint,lease,handoff()->request)' in terminal
     assert '(handoff()->final||Clock::now()<handoff()->deadline)' in native
     assert 'npc_handoff_active()&&gate().handoff_ready(receipt)' in commit
     assert 'if(!handoff()||handoff()->final)return;' in native and 'managed_npc_handoff_abort()' in native

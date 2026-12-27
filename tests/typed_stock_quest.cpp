@@ -1179,6 +1179,26 @@ int main(){
     CHECK(!wallet_gate.claim_reward(*one_wallet,wallet_quest.scope,done,wallet_only));
     CHECK(wallet_gate.finish(*one_wallet,wallet_quest.scope,done,*wallet_credit));
     CHECK(!wallet_gate.finish(*one_wallet,wallet_quest.scope,done,*wallet_credit));
+    // The distinct actual deferred provider may project the original one
+    // exact unit only. Its value tag cannot replace the stock receiver
+    // receipt or claim a reward before that exact delivery+canonical state.
+    auto remote_delivery=compound;remote_delivery.bags=wallet_only;remote_delivery.bags.guest.handoff_settlement=true;
+    CHECK(tq::valid(remote_delivery)&&!tq::same_visit_bags(wallet_only,remote_delivery.bags,remote_delivery.scope));
+    const auto remote_after_item=tq::projected_item_delivery(remote_delivery.definition,remote_delivery.scope,remote_delivery.bags);
+    const auto remote_after_paid=tq::projected_bags(remote_delivery.definition,remote_delivery.scope,remote_delivery.bags);
+    CHECK(remote_after_item&&remote_after_paid&&remote_after_item->guest.items.empty()&&remote_after_item->guest.money==200&&remote_after_paid->guest.money==700);
+    tq::Gate native_remote;const auto remote_offer=native_remote.publish(remote_delivery,now);CHECK(remote_offer);
+    const auto remote_claim=native_remote.take(remote_offer->token,remote_delivery,now);CHECK(remote_claim);
+    CHECK(native_remote.begin_handoff(*remote_claim,remote_delivery,now));
+    CHECK(!native_remote.claim_reward(*remote_claim,remote_delivery.scope,done,remote_delivery.bags));
+    CHECK(!native_remote.claim_handoff(*remote_claim,remote_delivery.scope,granted(),*remote_after_item,wrong_unit,now));
+    CHECK(native_remote.claim_handoff(*remote_claim,remote_delivery.scope,granted(),*remote_after_item,delivered,now));
+    CHECK(!native_remote.claim_handoff(*remote_claim,remote_delivery.scope,granted(),*remote_after_item,delivered,now));
+    CHECK(native_remote.claim_reward(*remote_claim,remote_delivery.scope,done,*remote_after_item));
+    CHECK(!native_remote.claim_reward(*remote_claim,remote_delivery.scope,done,*remote_after_item));
+    CHECK(native_remote.finish(*remote_claim,remote_delivery.scope,done,*remote_after_paid));
+    CHECK(!native_remote.finish(*remote_claim,remote_delivery.scope,done,*remote_after_paid));
+
 
 
 

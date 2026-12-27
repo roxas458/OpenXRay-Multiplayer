@@ -38,6 +38,18 @@ bool checkpoint_dialogue_provider_current(const CheckpointPeer& row,Clock::time_
     return d.provider&&ack&&now>=d.provider->at&&now-d.provider->at<remote_native_dialogue::provider_ttl&&
         native_guest_dialogue::receipt_ack_follows(d.provider->ack,*ack);
 }
+// Already consumed original choice on the same live authenticated native
+// role only. Retention is wait/terminal-receipt preservation, not permission
+// to perform a subsequent native custody operation.
+bool checkpoint_dialogue_deferred_current(const CheckpointPeer& row,const native_guest_role::Frame& ack)const{
+    namespace nd=native_guest_dialogue;
+    const auto& d=row.dialogue;
+    if(!d.subscribed||!d.deferred||!d.inflight||d.pending||d.response||!d.inflight->frame.intent||
+       d.inflight->frame.basis!=d.reply_serial||!(d.current==d.inflight->before))return false;
+    const auto& req=*d.inflight->frame.intent;
+    return d.seen==req.ordinal&&req.verb==nd::Verb::choose&&nd::has_offer(d.inflight->before.status)&&
+        req.token==d.inflight->before.token&&req.row<d.inflight->before.options.size()&&nd::receipt_ack_follows(req.ack,ack);
+}
 bool checkpoint_dialogue_inventory_busy(const CheckpointPeer& row)const noexcept{
     return row.inventory.recovery||row.inventory.pending||row.inventory.inflight||row.inventory.response;
 }
@@ -88,7 +100,7 @@ bool checkpoint_dialogue_host_frame(CheckpointPeer& row,const remote_native_dial
     d.seen=req.ordinal;d.received=packet.serial;
     // Valid but aged request: definite no-effect receipt. No provider
     // callback, arbitrary target, text, script or stock packet from ingress.
-    if(d.recovery||native_party_sleep_ticket||checkpoint_load_vote_blocks(row)||checkpoint_dialogue_inventory_busy(row)||!checkpoint_dialogue_provider_current(row,now)||
+    if(d.recovery||native_party_sleep_active()||checkpoint_load_vote_blocks(row)||checkpoint_dialogue_inventory_busy(row)||!checkpoint_dialogue_provider_current(row,now)||
        !nd::same_ack(req.ack,*ack)||(expired&&req.verb!=nd::Verb::begin)){
         d.response=CheckpointDialoguePeer::Completed{std::move(pending),nd::Outcome{d.recovery?nd::Status::recovery:nd::Status::stale},now};return true;
     }

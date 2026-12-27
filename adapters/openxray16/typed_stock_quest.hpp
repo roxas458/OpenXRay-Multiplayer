@@ -578,11 +578,12 @@ struct Bag{
     // native snapshot is the only evidence for a negative item predicate.
     std::optional<personal::State> custody{};
     // Owner-local exact snapshot provenance. A read-only native Handoff
-    // is never a physical delivery provider. A separately proven exact
-    // quiescent wallet may settle only a stock-derived money-only effect.
-    // Neither flag is decoded from a player input.
-    bool read_only_custody{},wallet_settlement{};
-    bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody,read_only_custody,wallet_settlement)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody,b.read_only_custody,b.wallet_settlement);}
+    // alone is never a physical delivery provider. A separately proven
+    // quiescent wallet and independently retained original native handoff
+    // each authorize only their exact stock-derived effect. None of these
+    // flags is decoded from a player input.
+    bool read_only_custody{},wallet_settlement{},handoff_settlement{};
+    bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody,read_only_custody,wallet_settlement,handoff_settlement)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody,b.read_only_custody,b.wallet_settlement,b.handoff_settlement);}
 };
 inline bool verified_supply_bag(const Bag& b){
     // Full native custody already audited CActor/CSE child identity and
@@ -617,8 +618,10 @@ struct BagStamp{Bag guest,host;std::optional<NpcBalance> counterparty{};
 
 inline bool valid(const BagStamp& b,const Scope& s){
     if(!b.guest.inventory||!b.host.inventory||b.guest.inventory==b.host.inventory||b.guest.actor!=s.actor||b.host.actor||b.guest.items.size()>512||b.host.items.size()>512)return false;
-    if(b.host.custody||b.host.read_only_custody||b.host.wallet_settlement||(b.guest.read_only_custody&&!b.guest.custody)||
+    if(b.host.custody||b.host.read_only_custody||b.host.wallet_settlement||b.host.handoff_settlement||(b.guest.read_only_custody&&!b.guest.custody)||
        (b.guest.wallet_settlement&&(!b.guest.read_only_custody||!b.guest.custody))||
+       (b.guest.handoff_settlement&&(!b.guest.read_only_custody||!b.guest.wallet_settlement||!b.guest.custody||
+                                    !pending_inventory::managed_state(*b.guest.custody)))||
        (b.guest.custody&&(!s.managed||!verified_supply_bag(b.guest))))return false;
     if(b.counterparty){
         const auto& npc=*b.counterparty;
@@ -632,7 +635,7 @@ inline bool valid(const BagStamp& b,const Scope& s){
 // Two disjoint projections: physical NPC delivery (wallet unchanged), then
 // one original credit. Never overwrite the paid wallet with the debit plan.
 inline std::optional<BagStamp> projected_item_delivery(const Definition& d,const Scope& s,const BagStamp& before){
-    if(!valid(d)||!d.item_payment||!valid(before,s)||before.guest.read_only_custody)return {};
+    if(!valid(d)||!d.item_payment||!valid(before,s)||(before.guest.read_only_custody&&!before.guest.handoff_settlement))return {};
     const auto& p=*d.item_payment;const auto& unit=p.plan.units.front();
     if(!s.managed||!verified_supply_bag(before.guest)||!before.guest.custody||!(*before.guest.custody==p.plan.before)||
        p.npc_entity==s.contact||p.npc_entity==s.actor_object||p.npc_entity==s.native_owner||
@@ -719,7 +722,8 @@ inline bool same_visit_bags(const BagStamp& a,const BagStamp& b,const Scope& s){
     return s.managed&&a.host==b.host&&a.counterparty==b.counterparty&&
         a.guest.inventory==b.guest.inventory&&a.guest.actor==b.guest.actor&&a.guest.money==b.guest.money&&
         a.guest.modify_frame==b.guest.modify_frame&&a.guest.items==b.guest.items&&
-        a.guest.read_only_custody==b.guest.read_only_custody&&a.guest.wallet_settlement==b.guest.wallet_settlement&&a.guest.custody&&b.guest.custody&&
+        a.guest.read_only_custody==b.guest.read_only_custody&&a.guest.wallet_settlement==b.guest.wallet_settlement&&
+        a.guest.handoff_settlement==b.guest.handoff_settlement&&a.guest.custody&&b.guest.custody&&
         same_visit_assets(*a.guest.custody,*b.guest.custody,a.guest.read_only_custody);
 }
 inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& before,const BagStamp& current){

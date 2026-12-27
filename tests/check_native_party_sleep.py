@@ -56,6 +56,14 @@ ordered(dropin,"bool service_probe","discard_sleep_handshakes(now,e.peer)","ENET
 ordered(dropin,"void flush_probes","discard_sleep_handshakes(now)","flush_native_party_sleep(peer,m,now)")
 assert 'joining_during_sleep' in fixture and 'ordinary late join resumes after sleep' in fixture
 
+ordered(impl,"bool native_party_sleep_active()","if(!native_party_sleep_ticket)return false","for(const auto& row:probes)",
+        "ballot.state().ticket==native_party_sleep_ticket&&ballot.blocked()","return false;")
+# A completed or cancelled legacy ticket is still the next ID's high water,
+# never the permanent remote action/motion lock. No remote sleep admission.
+for remote in ("checkpoint_native_inventory_impl.inc","checkpoint_transfer_impl.inc","checkpoint_native_inventory_endpoint.inc",
+               "native_guest_role_endpoint.inc","checkpoint_native_dialogue_endpoint.inc","checkpoint_native_dialogue_impl.inc"):
+    data=read("net/src/"+remote)
+    assert "native_party_sleep_active()" in data and "native_party_sleep_ticket" not in data
 ordered(impl,"sleep_roster_current(","native_party_sleep_members.size()!=probes.size()","sleep_party_socket(probes.begin()->first)","lease.same_lifetime(lease)","host_role_live","guest.sleep.request->solved.role==guest.role.solved->role","guest.sleep.ballot.state().ticket==native_party_sleep_ticket","found!=1")
 for fact in ("OV16 complete group subscription","one vote is not quorum","decline prevents entire group sleep","unanimous group begin","atomic group terminal receipt"):
     assert fact in fixture

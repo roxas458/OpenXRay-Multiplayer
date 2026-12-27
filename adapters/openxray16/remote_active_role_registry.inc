@@ -260,6 +260,7 @@ bool finish_authenticated_admissions(){
     }
     return true;
 }
+#include "remote_quest_handoff_registry.inc"
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 // Only the same active native row's actual complete physical StockRuck and
 // immutable Handoff form a read-only dialogue predicate source. A socket,
@@ -304,9 +305,17 @@ void drive_authenticated_dialogues(){
             const auto stable=[&](){
                 if(!owned(expected)||Device.Paused()||g_bRendering||Device.dwPrecacheFrame||staging_||!prepared_clients_exact()||
                    !remote_writer_.alive()||managed_sleep::busy()||managed_clock_change::checkpoint_blocked()||
-                   party_rollback::actions_blocked()||pending_inventory::managed_checkpoint_faulted()||
-                   pending_inventory::managed_world_drop_blocked()||!party_rollback::native_custody_clear())return false;
-                const auto* r=find(h);if(!r||!r->managed||!r->managed->remote_active||!r->managed->story||
+                   party_rollback::actions_blocked()||pending_inventory::managed_checkpoint_faulted()||!party_rollback::native_custody_clear())return false;
+                auto* r=find(h);
+                bool own_delivery=false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+                // Only this already-verified actual delivered original
+                // handoff may admit its own canonical money settlement
+                // while the NPC journal remains held for that last receipt.
+                own_delivery=r&&remote_quest_delivered(*r);
+#endif
+                if(pending_inventory::managed_world_drop_blocked()&&!own_delivery)return false;
+                if(!r||!r->managed||!r->managed->remote_active||!r->managed->story||
                    !r->managed->role_life.mark().same(role)||!r->participant||!r->managed->ruck||
                    r->participant->ruck_!=r->managed->ruck.get()||!r->managed->started||!r->managed->held||r->managed->closing||
                    r->managed->wound_capture_fault||r->managed->medkit_fault||r->managed->medkit.active()||r->managed->medkit_request||
@@ -320,6 +329,9 @@ void drive_authenticated_dialogues(){
                 for(const auto& other:rows_)if(other&&other->managed&&other->managed->remote_active){
                     const auto& a=*other->managed->remote_active;
                     if(a.inventory_medkit||a.inventory_pickup||a.inventory_receipt)return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+                    if(a.quest_handoff&&(&*other!=r||!own_delivery))return false;
+#endif
                 }
                 const auto writer=party_rollback::host_writer_scope();const auto authority=native::companion_authority();
                 const auto load=managed_scripted_emission::native_load_serial();
@@ -337,10 +349,37 @@ void drive_authenticated_dialogues(){
             const auto actual=read(expected);
             return actual&&actual->money&&stable()?actual:std::nullopt;
         };
+        typed_stock_quest::native::RemoteHandoffProvider quest;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+        // Synchronous exact owner-frame provider. The retained physical
+        // receipt lives inside this Member's RemoteActive and the existing
+        // host-wide native journals; no borrowed callback survives here.
+        quest={
+            [&](const StoryScope& scope){
+                if(!owned(scope))return false;
+                if(remote_quest_source(h,lease,member,exact,role,false))return true;
+                if(auto* r=remote_quest_source(h,lease,member,exact,role,true))return remote_quest_delivered(*r);
+                return false;
+            },
+            [&](const StoryScope& scope,const personal::State& state,personal::Kind kind,u16 count){
+                return owned(scope)?remote_quest_debit(h,lease,member,exact,role,state,kind,count):std::nullopt;
+            },
+            [&](const StoryScope& scope,CGameObject& npc,const managed_supply::debit::Plan& plan){
+                return owned(scope)?remote_quest_begin(h,lease,member,exact,role,npc,plan):QuestHandoffOutcome{};
+            },
+            [&](const StoryScope& scope,CGameObject& npc){
+                return owned(scope)?remote_quest_poll(h,lease,member,exact,role,npc):QuestHandoffOutcome{managed_supply::world_drop::Status::pending};
+            },
+            [&](const StoryScope& scope,CGameObject& npc,const QuestHandoffReceipt& receipt,bool committed,std::optional<std::uint32_t> rewarded_wallet){
+                return owned(scope)&&remote_quest_finish(h,lease,member,exact,role,npc,receipt,committed,rewarded_wallet);
+            },
+            [&]{(void)remote_quest_fault(h,role);}
+        };
+#endif
         (void)visit_managed_quest(lease,[&](Endpoint& endpoint,const Lease& selected,const guest_story::Book::Ticket& story,
             const guest_story::Book::Witness& native_witness){
             const guest_story::Book::Witness live=[&](const StoryScope& scope){return native_witness(scope)&&owned(scope);};
-            (void)typed_stock_quest::native::conversation_update_remote(endpoint,*receipt,selected,story,live,read,wallet);
+            (void)typed_stock_quest::native::conversation_update_remote(endpoint,*receipt,selected,story,live,read,wallet,quest);
         });
         if(!gate_ready())return;
     }
@@ -381,6 +420,9 @@ bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,
         if(!checkpoint_clock_clear(*r,step)||m.wound_capture_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
            m.controller.zone_pull_pending()||m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_fault||
            active.inventory_medkit||active.inventory_receipt||active.inventory_pickup||
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+           active.quest_handoff||
+#endif
            !r->participant->checkpoint_resources_clear()||!m.ruck||r->participant->ruck_!=m.ruck.get()||
            !remote_live_group_save::same(source,active.durable)||!managed_supply::same_stock_world(active.world,source.world)||
            active.world.epoch!=source.world.epoch)return false;
@@ -402,6 +444,13 @@ bool close_authenticated_managed(Row& r){
     typed_stock_quest::native::conversation_cancel_managed(r.lease); // exact visit, before any inverse
 #endif
     const auto role=m.role_life.mark();
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    if(active.quest_handoff){
+        // A promoted ordinary quest item is already actual world custody;
+        // no old private bag can overwrite the unresolved one-shot effect.
+        (void)remote_quest_fault(handle(r),role);
+    }
+#endif
     if(active.inventory_pickup){
         // A removed public stock source awaiting credit is not a complete
         // private checkpoint. Only actual stock load can recover this fault.

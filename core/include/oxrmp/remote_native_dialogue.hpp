@@ -10,6 +10,7 @@ using Digest=checkpoint_transfer::Digest;
 enum class Op:std::uint8_t {intent=1,receipt,event};
 constexpr auto provider_ttl=std::chrono::milliseconds(750);
 constexpr auto request_ttl=std::chrono::milliseconds(1800);
+constexpr auto deferred_owner_ttl=std::chrono::seconds(12); // action ceiling; actual original stock custody deadline may be shorter
 constexpr auto offer_ttl=std::chrono::seconds(20);
 constexpr auto event_ttl=std::chrono::seconds(10);
 constexpr std::size_t max_events=8;

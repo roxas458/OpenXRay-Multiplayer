@@ -9,10 +9,13 @@ for phrase in ('original.same_lifetime(current)','request.verb==nd::Verb::choose
 provider=read('adapters/openxray16/typed_stock_native.inc')
 keep=provider[provider.index('bool keep_final_handoff_receipt('):provider.index('void poll_handoff(')]
 assert 'p.lease,lease,p.request,p.final' in keep
-assert 'endpoint.native_guest_dialogue_retained(exact,request)' in keep
-assert 'managed_npc_handoff_poll' not in keep and 'gate().' not in keep and 'complete_native_guest_dialogue' not in keep
+assert 'handoff_retained(endpoint,exact,request)' in keep
+retained=provider[provider.index('bool handoff_retained('):provider.index('bool handoff_complete(')]
+assert 'endpoint.checkpoint_native_dialogue_retained(*remote_dialogue_receipt,lease,request)' in retained
+assert 'endpoint.native_guest_dialogue_retained(lease,request)' in retained
+assert 'managed_npc_handoff_poll' not in keep and 'gate().' not in keep and 'handoff_complete(' not in keep
 poll=provider[provider.index('void poll_handoff('):provider.index('bool conversation_update_managed(')]
-assert poll.index('if(!handoff()->final)')<poll.index('gate().claim_handoff')<poll.index('execute(&handoff()->terminal')<poll.index('managed_npc_handoff_finish')<poll.index('handoff()->final=nd::Outcome{nd::Status::committed')<poll.index('complete_native_guest_dialogue')
+assert poll.index('if(!handoff()->final)')<poll.index('gate().claim_handoff')<poll.index('execute(&handoff()->terminal')<poll.index('managed_npc_handoff_finish')<poll.index('handoff()->final=nd::Outcome{nd::Status::committed')<poll.index('handoff_complete(endpoint,lease')
 update=provider[provider.index('bool conversation_update_managed('):provider.index('void conversation_cancel_managed(')]
 exception=update[update.rindex('catch(...)'):]
 assert exception.index('if(keep_final_handoff_receipt(endpoint,lease))return false;')<exception.index('conversation_cancel_managed(lease);return false;')

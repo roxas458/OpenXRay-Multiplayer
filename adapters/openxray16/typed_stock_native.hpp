@@ -50,10 +50,27 @@ bool conversation_update_managed(Endpoint&,const observer_control::Lease&,const 
 // actor0 bag or by a capability from the legacy fixture. A second exact
 // quiescent native wallet read admits only the existing stock money effect.
 // The two readers are synchronous, never registered as item/debit providers.
+// An optional separate physical provider below is meaningful only on the
+// exact retained signed deferred transport and original native Gate.
 using RemoteBagReader=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
 using RemoteWalletReader=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
+// Exact actual owner-frame provider for the one already-reviewed physical
+// supply transfer. No callback or pointer is retained across frames; only
+// actual original request/stock unit/ticket values are retained by their owners.
+struct RemoteHandoffProvider {
+    using Scope=guest_story::Scope;using Plan=managed_supply::debit::Plan;
+    using Outcome=managed_supply::npc_handoff::Outcome;using Receipt=managed_supply::npc_handoff::Receipt;
+    std::function<bool(const Scope&)> available;
+    std::function<std::optional<Plan>(const Scope&,const personal::State&,personal::Kind,std::uint16_t)> plan;
+    std::function<Outcome(const Scope&,CGameObject&,const Plan&)> begin;
+    std::function<Outcome(const Scope&,CGameObject&)> poll;
+    std::function<bool(const Scope&,CGameObject&,const Receipt&,bool,std::optional<std::uint32_t>)> finish;
+    std::function<void()> abort;
+    explicit operator bool()const noexcept{return available&&plan&&begin&&poll&&finish&&abort;}
+};
 bool conversation_update_remote(Endpoint&,const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
-    const guest_story::Book::Ticket&,const guest_story::Book::Witness&,const RemoteBagReader&,const RemoteWalletReader&)noexcept;
+    const guest_story::Book::Ticket&,const guest_story::Book::Witness&,const RemoteBagReader&,const RemoteWalletReader&,
+    const RemoteHandoffProvider& handoff={})noexcept;
 void conversation_cancel_managed(const observer_control::Lease&)noexcept;
 bool poisoned()noexcept;
 }

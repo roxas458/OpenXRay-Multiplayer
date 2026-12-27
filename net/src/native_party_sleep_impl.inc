@@ -79,6 +79,18 @@ bool sleep_mutation_clear(const Probe& p)const{
         (!a.response||!a.response->first)&&!d.pending&&!d.handling&&!d.deferred&&(!d.response||!d.response->first)&&
         !nd::has_offer(d.current.status)&&d.current.status!=nd::Status::recovery;
 }
+// The host ticket is a monotone identity, not an active barrier. While
+// a real exact ballot remains pending/consented/executing, retain the remote
+// action/motion fence even across a transient ACK gap. A terminal old vote
+// must not freeze later remote native owners for the entire endpoint life.
+bool native_party_sleep_active()const noexcept{
+    if(!native_party_sleep_ticket)return false;
+    for(const auto& row:probes)if(row.second.control){
+        const auto& ballot=row.second.control->native_guest.sleep.ballot;
+        if(ballot.state().ticket==native_party_sleep_ticket&&ballot.blocked())return true;
+    }
+    return false;
+}
 bool sleep_blocks_guest()const{return native_party_sleep_mirror.blocked();}
 bool sleep_blocks_host(const Probe& p)const{return p.control&&p.control->native_guest.sleep.ballot.blocked();}
 // Snapshot the real highest issued role grant before leaving or progressing
