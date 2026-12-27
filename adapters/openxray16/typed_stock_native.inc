@@ -33,6 +33,7 @@ extern float cammera_into_collision_shift;
 #include "stock_surge_condition_native.hpp"
 #include "stock_alife_condition_native.hpp"
 #include "stock_story_life_native.hpp"
+#include "stock_faction_dialogue_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -1098,7 +1099,8 @@ std::optional<DeferredHandoff>& handoff(){static std::optional<DeferredHandoff> 
 
 std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& reads,const std::vector<std::string>& have,const std::vector<std::string>& lacks,
     const std::vector<std::string>& callbacks,const std::optional<Supplies>& member,const Bag& stamped,
-    std::optional<std::uint32_t> wallet,const std::optional<std::string>& community,sd::PredicateReads& identities){
+    std::optional<std::uint32_t> wallet,const std::optional<std::string>& community,sd::PredicateReads& identities,
+    CGameObject* canonical_contact=nullptr,std::string_view stock_topic={},std::string_view stock_phrase={}){
     bool allowed=true;
     for(const auto& flag:have){const auto pass=sd::info_predicate(known,reads,flag,true);if(!pass)return {};if(!*pass)allowed=false;}
     for(const auto& flag:lacks){const auto pass=sd::info_predicate(known,reads,flag,false);if(!pass)return {};if(!*pass)allowed=false;}
@@ -1130,6 +1132,11 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             });
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
+        }
+        if(stock_faction_dialogue::find(callback)){
+            if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};
+            const auto checked=stock_faction_dialogue::review(GEnv.ScriptEngine->lua(),callback,stock_topic,stock_phrase,*g_actor,*canonical_contact);
+            if(!checked)return {};identity=checked->identity;return checked->passed;
         }
         if(sd::actor_wallet_condition_name(callback)){
             if(!g_actor||g_actor->ID()!=0||!g_actor->OXRMP_ExistingLuaGameObject())return {};
@@ -1250,7 +1257,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             }
             n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
             if(!valid_dialogue_label(n.label)){unsupported=true;break;}
-            sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,community,condition_shape);
+            sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,community,condition_shape,
+                s->managed&&!roles->at(n.id)?contact_match->object:nullptr,frame.graph.id,n.id);
             if(!pass){unsupported=true;break;}
             if(!n.conditions.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);

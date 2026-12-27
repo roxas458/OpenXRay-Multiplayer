@@ -13,7 +13,8 @@ assert 'lua_pcall(vm,' not in header and 'luaL_loadbuffer(vm,' not in header
 assert 'lua_getupvalue(vm,getter,2)' in header and 'started==finished' in header
 graph=(root/'adapters/openxray16/stock_dialogue_graph.hpp').read_text()
 assert 'shared_world_condition_name' in graph
-assert '!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),speaker_independent_condition_name)' in graph
+assert '!guest&&!std::all_of(n.conditions.begin(),n.conditions.end()' in graph
+assert 'stock_faction_dialogue::allows(*rule,g.id,n.id,true)' in graph and 'return speaker_independent_condition_name(callback);' in graph
 assert 'dialogs.is_surge_running' in graph and 'dialogs.is_surge_not_running' in graph
 assert 'if(sd::surge_condition_name(callback))' in native and 'if(!read)return {}' in native
 assert 'auto npc_surge' in (root/'tests/stock_dialogue_graph.cpp').read_text()

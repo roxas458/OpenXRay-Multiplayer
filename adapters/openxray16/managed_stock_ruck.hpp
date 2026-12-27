@@ -973,9 +973,10 @@ public:
     // witnesses are required for every one of the selected existing objects.
     std::optional<debit::Plan> debit_plan(const personal::State& expected,personal::Kind kind,u16 count,
                                          const Exact& actual,const Own& owned,debit::Mode mode=debit::Mode::ordinary) const{
-        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine&&mode!=debit::Mode::worn_consumable&&mode!=debit::Mode::belt_food&&mode!=debit::Mode::belt_antirad))return {};
+        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine&&mode!=debit::Mode::worn_consumable&&mode!=debit::Mode::belt_food&&mode!=debit::Mode::belt_antirad&&mode!=debit::Mode::belt_medicine))return {};
         const auto before=capture(actual);if(!before||!(*before==expected))return {};
-        const auto after=mode==debit::Mode::belt_antirad?debit::project_belt_antirad(*before,kind,count):
+        const auto after=mode==debit::Mode::belt_medicine?debit::project_belt_medicine(*before,kind,count):
+            mode==debit::Mode::belt_antirad?debit::project_belt_antirad(*before,kind,count):
             mode==debit::Mode::belt_food?debit::project_belt_food(*before,kind,count):
             mode==debit::Mode::worn_consumable?debit::project_worn_consumable(*before,kind,count):
             mode==debit::Mode::worn_medicine?debit::project_worn_medicine(*before,kind,count):debit::project(*before,kind,count);if(!after)return {};

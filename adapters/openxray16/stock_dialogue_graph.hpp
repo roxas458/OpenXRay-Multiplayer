@@ -3,6 +3,7 @@
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
 #include "stock_actor_wallet_condition_rules.hpp"
+#include "stock_faction_dialogue_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -145,9 +146,15 @@ inline const Node* reactive_member_reply(const Graph& g,const Node& n){
 // The stock NPC can itself give an original pure story flag while
 // answering. Its parent's selected member utterance must be side-effect
 // free, and npc_after() must find that exact unique actual eligible reply.
+inline bool staged_faction_npc(const Graph& g,const Node& n){
+    if(n.conditions.size()!=1||n.info.empty()||!n.more_info.empty()||n.lacks.size()!=1||n.lacks.front()!=n.info||!n.have.empty()||n.next.size()!=1)return false;
+    const auto* r=stock_faction_dialogue::find(n.conditions.front());
+    return r&&r->test==stock_faction_dialogue::Test::not_enemy&&stock_faction_dialogue::allows(*r,g.id,n.id,true)&&
+        n.info==stock_faction_dialogue::told(r->duty)&&n.next.front()=="11";
+}
 inline bool pure_staged_npc(const Graph& g,const Node& n){
     return stageable_topic(g)&&!n.info.empty()&&n.disable.empty()&&n.action.empty()&&
-        n.conditions.empty()&&!n.text.empty()&&!n.next.empty();
+        (n.conditions.empty()||staged_faction_npc(g,n))&&!n.text.empty()&&!n.next.empty();
 }
 // Original NPC XML flag + reviewed positive native wallet credit, then
 // exactly one actual final member break_dialog line. This is not a debit,
@@ -261,7 +268,10 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
-        if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),speaker_independent_condition_name))return false; // other NPC-side predicates cannot use member custody
+        if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& callback){
+            if(const auto* rule=stock_faction_dialogue::find(callback))return stock_faction_dialogue::allows(*rule,g.id,n.id,true);
+            return speaker_independent_condition_name(callback);
+        }))return false; // other NPC-side predicates cannot use member custody
         if(!guest&&!n.more_info.empty()&&!n.action.empty()&&((n.action!="dialogs.break_dialog"&&!stock_dialogue_money::find(n.action))||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
@@ -548,6 +558,11 @@ public:
                 if(npc_after(before,*selected)!=reply)return {};
                 if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
                 else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||(!pure_staged_npc(before.graph,*reply)&&!money_close_effect(before.graph,*reply,effect->second)))return {};
+            }
+            if(staged_faction_npc(before.graph,*giving)){
+                const auto old=before.reviewed.find(giving->id),live=fresh.reviewed.find(giving->id);
+                if(old==before.reviewed.end()||live==fresh.reviewed.end()||old->second!=live->second||
+                   old->second.size()!=1||!old->second.front().passed)return {};
             }
             if(money_close_effect(before.graph,*giving,effect->second)){
                 const auto expected=tq::projected_bags(effect->second,before.scope,before.bags);

@@ -453,6 +453,71 @@ int main(){
         step=s.choose(scan,step->next->token,"1121",now);
         CHECK(step&&step->quest&&step->quest->give_info=="jup_b6_give_task"&&!s.active());
     }
+    {
+        namespace fr=stock_faction_dialogue;
+        // Exact original recruitment branch shape (Freedom). Synthetic
+        // labels/source pointers only. NPC speaks the reputation predicate.
+        auto recruit=narrative_frame;recruit.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        recruit.graph.id=std::string(fr::topic(false));
+        const auto told=std::string(fr::told(false));
+        const auto ready=std::string("jup_b4_freedom_redy_go_to_monolit_squad");
+        const auto not_enemy=std::string(fr::rules[0].callback),enemy=std::string(fr::rules[1].callback);
+        const auto friendly=std::string(fr::rules[2].callback),neutral=std::string(fr::rules[3].callback);
+        recruit.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","3","2"},false},
+            {"1","Explain","Explain",{},{told},{not_enemy},told,{"11"},false},
+            {"2","Again","Again",{told},{},{},"",{"1111","1112"},false},
+            {"3","Refusal","Refusal",{},{},{enemy},"",{},false},
+            {"11","Continue","Continue",{},{},{},"",{"111"},false},
+            {"111","Discuss","Discuss",{},{},{},"",{"1111","1112"},false},
+            {"1111","Request","Request",{},{},{},"",{"11111","11112"},false},
+            {"1112","Leave","Leave",{},{},{},"",{},false},
+            {"11111","Neutral","Neutral",{},{},{neutral},"",{},false},
+            {"11112","Agreed","Agreed",{},{},{friendly},ready,{},false}};
+        recruit.effects.clear();recruit.reviewed.clear();recruit.info_reads.clear();
+        auto make_definition=[&](const std::string& id){
+            auto d=flag;const auto* n=recruit.graph.get(id);d.dialogue=recruit.graph.id;d.phrase=n->id;d.label=n->label;d.give_info=n->info;
+            d.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};d.source_identity={"fixture","fixture","pure_original_info",d.give_info,"0"};return d;
+        };
+        const auto explanation=make_definition("1"),agreement=make_definition("11112");
+        auto set_relation=[&](sd::Frame& frame,fr::Relation relation,bool already_told){
+            frame.effects.clear();frame.reviewed.clear();frame.info_reads={{told,already_told}};
+            frame.eligible.clear();
+            for(const auto& n:frame.graph.nodes){
+                bool pass=(n.id!="1"||!already_told)&&(n.id!="2"||already_told);
+                if(!n.conditions.empty()){
+                    const auto* r=fr::find(n.conditions.front());
+                    if(!r||!fr::allows(*r,frame.graph.id,n.id,true))return false;
+                    const bool stock=fr::evaluate(*r,relation);pass&=stock;
+                    frame.reviewed[n.id]={{"story_relation:"+std::to_string(unsigned(relation)),stock}};
+                }
+                if(pass)frame.eligible.insert(n.id);
+            }
+            if(frame.eligible.count("1"))frame.effects.emplace("1",explanation);
+            if(frame.eligible.count("11112"))frame.effects.emplace("11112",agreement);
+            return sd::valid(frame);
+        };
+        CHECK(set_relation(recruit,fr::Relation::friend_,false));
+        CHECK(fr::evaluate(fr::rules[0],fr::Relation::neutral)&&!fr::evaluate(fr::rules[0],fr::Relation::enemy));
+        CHECK(!fr::allows(fr::rules[0],recruit.graph.id,"1",false));
+        auto root=s.begin(recruit,now);CHECK(root);
+        auto reply=s.choose(recruit,root->token,"0",now);
+        CHECK(reply&&reply->quest&&reply->quest->give_info==told&&reply->resume&&!s.active());
+        auto post=recruit;CHECK(set_relation(post,fr::Relation::friend_,true));post.resumed_gives={told};
+        CHECK(sd::valid(post));auto changed=post;CHECK(set_relation(changed,fr::Relation::neutral,true));
+        CHECK(!s.resume(recruit,changed,*reply->resume,now)); // actual original relation changed after explanation
+        auto onward=s.resume(recruit,post,*reply->resume,now);CHECK(onward&&onward->options.size()==1&&onward->options.front().id=="11");
+        CHECK(!s.choose(post,root->token,"11",now));
+        auto step=s.choose(post,onward->token,"11",now);CHECK(step&&step->next&&step->next->options.size()==2);
+        auto recruited=s.choose(post,step->next->token,"1111",now);
+        CHECK(recruited&&recruited->quest&&recruited->quest->give_info==ready&&!s.active()); // actual stock ready flag, not hired flag
+        // Neutral relationship never produces the actual friend's ready flag.
+        auto denied=recruit;CHECK(set_relation(denied,fr::Relation::neutral,true));
+        root=s.begin(denied,now);CHECK(root);step=s.choose(denied,root->token,"0",now);CHECK(step&&step->next);
+        recruited=s.choose(denied,step->next->token,"1111",now);CHECK(recruited&&!recruited->quest&&recruited->npc_reply=="Neutral");
+        auto foreign=recruit;foreign.graph.id="mod_recruit";CHECK(!sd::roles(foreign.graph));
+        foreign=recruit;foreign.graph.nodes[1].info="other_hiring";CHECK(!sd::roles(foreign.graph));
+    }
     auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
     later.info_reads=after_unlock;
     CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();

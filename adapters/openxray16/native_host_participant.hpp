@@ -108,7 +108,7 @@ class HostParticipant final {
     managed_medkit::WoundRestore wound_medicine_;
     const CCustomOutfit* worn_medicine_armor_{}; // pointer identity only, always reborrow committed_jacket()
     lifetime::Mark worn_medicine_role_;
-    u16 worn_medicine_belt_{}; // actual exact logical V13 child; only exact paid food/anti-rad
+    u16 worn_medicine_belt_{}; // actual exact logical V13 child; only exact paid original food or medicine
     bool worn_medicine_radiation_paid_{}; // actual stock antirad timer, never a belt dose
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();

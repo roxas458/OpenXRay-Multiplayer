@@ -50,6 +50,14 @@ inline std::optional<Recipe> installed_recipe(personal::Kind kind,bool durable_w
     if(bandage&&!(result.wounds>0.f||result.bleeding_rate>0.f))return {};
     return valid(result)?std::optional<Recipe>{result}:std::nullopt;
 }
+// Exact original CoP S_FOOD medication families. No instant HP or
+// wound healing, radiation, alcohol or arbitrary modified recipe.
+inline bool belt_medicine_recipe(personal::Kind kind,const Recipe& r){
+    const auto native=resident_inventory::NativeSupply::private_recipe(kind);
+    return native&&native->cls==resident_inventory::NativeSupply::cop_food&&valid(r)&&
+        r.immediate==0.f&&r.wounds==0.f&&r.radiation_rate==0.f&&r.bleeding_rate>0.f&&
+        (kind==personal::Kind::medkit?r.rate>0.f:kind==personal::Kind::bandage&&r.rate==0.f);
+}
 inline CEatableItemObject* selected_medicine(CPhysicsShellHolder* object,personal::Kind kind){
     if(!object||(kind!=personal::Kind::medkit&&kind!=personal::Kind::bandage))return nullptr;
     const auto native=resident_inventory::NativeSupply::private_recipe(kind);

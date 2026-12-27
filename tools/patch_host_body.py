@@ -166,7 +166,7 @@ private:
     friend class oxrmp::guest_motion::HostController;
     bool OXRMP_ManagedStamina(CActor*,float,float) noexcept;
     bool OXRMP_ApplyStaticStrike(CActor*,float,const Fvector&,bool durable_wounds=false,const oxrmp::managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr) noexcept;
-    bool OXRMP_MedkitCondition(const CActor*,bool durable_wounds=false,const CCustomOutfit* armor=nullptr) noexcept;
+    bool OXRMP_MedkitCondition(const CActor*,bool durable_wounds=false,const CCustomOutfit* armor=nullptr,bool belt_medicine=false) noexcept;
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
     bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false,const oxrmp::managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr) noexcept;
@@ -187,11 +187,11 @@ private:
     bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
     std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&,float hp_restore=0.f,float rad_restore=0.f,const CCustomOutfit* armor=nullptr,bool belt_consumable=false) const noexcept;
     bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&,const CCustomOutfit* armor=nullptr,bool belt_consumable=false) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f,const CCustomOutfit* armor=nullptr,float medusa_due=0.f,bool worn_medicine_paid=false,bool worn_radiation_paid=false,bool worn_belt_consumable_paid=false) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f,const CCustomOutfit* armor=nullptr,float medusa_due=0.f,bool worn_medicine_paid=false,bool worn_radiation_paid=false,bool worn_belt_treatment_paid=false) noexcept;
     std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*,const CCustomOutfit* armor=nullptr) noexcept;
     bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&,const CCustomOutfit* armor=nullptr) noexcept;
-    bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr) noexcept;
-    bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr) noexcept;
+    bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr,bool belt_medicine=false) noexcept;
+    bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr,bool belt_medicine=false) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')
     path=physics/'PHWorld.h';out[path]=replace(out[path],'struct SGameMtlPair;','struct SGameMtl;\nstruct SGameMtlPair;','contact material declaration')
     path=physics/'PHSimpleCharacterInline.h';data=out[path]

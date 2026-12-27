@@ -222,17 +222,20 @@ void remote_box_readiness(Row& r,const personal::State& actual,u64 step,native_g
 }
 // A worn treatment is the exact current protected native outfit and
 // complete child roster, not a way to relax the general passive bag gate.
-// No concurrent belt dose, unknown condition or unproved stock armor.
+// Exact active belt treatment preserves the independent pending artifact
+// dose; an unknown condition or unproved stock armor remains closed.
 bool remote_worn_medicine_ready(Row& r,const personal::State& state,u64 step,personal::Kind kind){
-    if(!state.native_worn||state.belt||state.detector||!r.managed||!r.managed->remote_active||!r.managed->ruck||
-       !r.participant||!remote_inventory_mutation_ready(r,state,step)||r.managed->ruck->medusa_delta_pending())return false;
+    if(!state.native_worn||state.detector||!r.managed||!r.managed->remote_active||!r.managed->ruck||
+       !r.participant||!remote_inventory_mutation_ready(r,state,step)||(!state.belt&&r.managed->ruck->medusa_delta_pending()))return false;
     const auto role=r.managed->role_life.mark();auto& active=*r.managed->remote_active;
     const auto* armor=r.participant->committed_jacket();
-    if(!armor||!active.custody.worn_medicine_source(role,state)||
+    if(!armor||(state.belt?(!active.custody.belt_consumable_source(role,state)||
+       r.managed->ruck->exact_active_medusa_belt()!=std::optional<u16>{state.belt}):!active.custody.worn_medicine_source(role,state))||
        r.managed->ruck->exact_worn_jacket([&](const auto& e){return exact_supply(r,e);},
           [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);})!=armor)return false;
     const auto recipe=managed_medkit::installed_recipe(kind,true);
-    return recipe&&managed_supply::debit::project_worn_medicine(state,kind,1)&&
+    return recipe&&(state.belt?(managed_supply::debit::project_belt_medicine(state,kind,1)&&managed_medkit::belt_medicine_recipe(kind,*recipe)):
+       managed_supply::debit::project_worn_medicine(state,kind,1).has_value())&&
        (kind!=personal::Kind::bandage||(state.wounds&&!state.wounds->rows.empty()))&&
        r.participant->medkit_treatment_ready(*recipe,armor)&&managed_medkit::can_use(*recipe,r.participant->actor_->GetfHealth(),
           r.participant->actor_->conditions().GetMaxHealth(),state.wounds&&!state.wounds->rows.empty());
@@ -287,7 +290,7 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
         if(!worn&&managed_supply::reload::project(actual))value.capabilities|=na::reload_pm_cap;
         if(!worn&&managed_combat_ready(handle(r),r.lease,r.member,true,true))value.capabilities|=na::flight_pm_cap;
     }
-    if(!actual.belt&&!r.managed->ruck->medusa_delta_pending())for(const auto kind:{personal::Kind::medkit,personal::Kind::bandage}){
+    if(actual.belt||!r.managed->ruck->medusa_delta_pending())for(const auto kind:{personal::Kind::medkit,personal::Kind::bandage}){
         if(!managed_supply::world_drop::count_kind(actual,kind)||(kind==personal::Kind::bandage&&actual.wounds->rows.empty()))continue;
         const auto recipe=managed_medkit::installed_recipe(kind,true);
         if(worn?remote_worn_medicine_ready(r,actual,step,kind):
@@ -654,8 +657,10 @@ native_guest_action::Outcome consume_remote_worn_medicine(Row& r,const personal:
     // General readiness is checked before opening the exclusive journal.
     // Reborrowing it here would see our OWN journal as busy and deny every
     // real payment. The exact already admitted owner is the only scope.
-    if(!armor||!managed_supply::reload::journal().owns(role)||!before.native_worn||before.belt||before.detector||
-       bag.medusa_delta_pending()||!r.managed->remote_active->custody.worn_medicine_source(role,before))return denied;
+    const auto& custody=r.managed->remote_active->custody;
+    if(!armor||!managed_supply::reload::journal().owns(role)||!before.native_worn||before.detector||
+       (before.belt?(!custody.belt_consumable_source(role,before)||bag.exact_active_medusa_belt()!=std::optional<u16>{before.belt}):
+       (bag.medusa_delta_pending()||!custody.worn_medicine_source(role,before))))return denied;
     const auto current=remote_inventory_capture(r,step);if(!current||!(*current==before))return denied;
     const auto count=managed_supply::world_drop::count_kind(before,kind);
     const auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -663,21 +668,25 @@ native_guest_action::Outcome consume_remote_worn_medicine(Row& r,const personal:
     const auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
     bool paid=false;
     try{
-        const auto plan=bag.debit_plan(before,kind,1,exact,owned,debit::Mode::worn_medicine);
+        const auto mode=before.belt?debit::Mode::belt_medicine:debit::Mode::worn_medicine;
+        const auto plan=bag.debit_plan(before,kind,1,exact,owned,mode);
         if(!plan||plan->units.size()!=1)return denied;
         auto* object=const_cast<CPhysicsShellHolder*>(static_cast<const CPhysicsShellHolder*>(plan->units.front().object));
         auto* item=managed_medkit::selected_medicine(object,kind);
         if(!item||&item->CInventoryItem::object()!=object||object->H_Parent()!=p.actor_||item->m_pInventory!=&p.actor_->inventory()||
            object->ID()!=plan->units.front().native)return denied;
         const auto medicine=managed_medkit::recipe(*item,true,kind);
-        if(!medicine||!managed_medkit::can_use(*medicine,p.actor_->GetfHealth(),p.actor_->conditions().GetMaxHealth(),!before.wounds->rows.empty())||
+        if(!medicine||(before.belt&&!managed_medkit::belt_medicine_recipe(kind,*medicine))||
+           !managed_medkit::can_use(*medicine,p.actor_->GetfHealth(),p.actor_->conditions().GetMaxHealth(),!before.wounds->rows.empty())||
            !p.medkit_treatment_ready(*medicine,armor)||bag.exact_worn_jacket(exact,owned)!=armor)return denied;
+        const auto initial_hp=managed_wound::bits(p.actor_->GetfHealth());
         paid=true;
-        if(!bag.commit_debit(*plan,exact,owned,remove,debit::Mode::worn_medicine)){
+        if(!bag.commit_debit(*plan,exact,owned,remove,mode)){
             const auto still=remote_inventory_capture(r,step);if(still&&*still==before)return denied;
             return remote_inventory_fault(r);
         }
-        if(!p.apply_medkit_treatment(*medicine,armor))return remote_inventory_fault(r);
+        if(!p.apply_medkit_treatment(*medicine,armor)||
+           (before.belt&&managed_wound::bits(p.actor_->GetfHealth())!=initial_hp))return remote_inventory_fault(r);
         r.actor->set_health(p.actor_->GetfHealth());
         const auto after=remote_inventory_capture(r,step);const auto wounds=p.capture_wounds(step,armor);
         const auto health=guest_motion::living_health(p.actor_->GetfHealth());
@@ -749,7 +758,7 @@ bool remote_inventory_step(Row& r,u64 step){
     if(!na::treatment_verb(verb)&&!consumption)return true;
     const auto kind=consumption?na::extended_kinds[na::consume_index(verb)]:na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
     const auto before=remote_inventory_capture(r,step);
-    if(!before||!remote_inventory_mutation_ready(r,*before,step)||(!consumption&&before->belt)||
+    if(!before||!remote_inventory_mutation_ready(r,*before,step)||
        (!before->belt&&r.managed->ruck->medusa_delta_pending())||
        (consumption?!remote_consumption_ready(r,*before,step,kind):(before->native_worn&&!remote_worn_medicine_ready(r,*before,step,kind))))return true;
     const auto current=remote_inventory_outcome(r,*before,step,na::Status::idle);

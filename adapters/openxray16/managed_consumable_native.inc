@@ -6,7 +6,7 @@ std::optional<oxrmp::managed_metabolism::SupplyEffect> CActorCondition::OXRMP_Pr
     try{
         const auto before=OXRMP_CaptureMetabolism(owner,armor);auto wounds=OXRMP_CaptureWounds(owner,armor);
         const auto belt_rate=belt_consumable?oxrmp::managed_supply::private_medusa_belt_rate(owner):std::optional<float>{};
-        if(belt_consumable&&(!armor||!belt_rate||*belt_rate!=oxrmp::managed_medusa_belt::stock_rate||
+        if(belt_consumable&&(!armor||!belt_rate||*belt_rate!=oxrmp::managed_medusa_belt::stock_rate||fis_zero(m_fMinWoundSize)||
            ((!oxrmp::managed_consumable::belt_food_values(value)||rad_restore!=0.f)&&
             (!oxrmp::managed_consumable::belt_antirad_values(value)||hp_restore!=0.f))))return {};
         if(!std::isfinite(hp_restore)||hp_restore<0.f||hp_restore>1.f||!std::isfinite(rad_restore)||rad_restore<0.f||rad_restore>1.f||
@@ -62,8 +62,7 @@ std::optional<managed_metabolism::SupplyEffect> HostParticipant::preview_metabol
     const auto belt=belt_consumable?ruck_->exact_active_medusa_belt():std::optional<u16>{};
     if(armor&&(committed_jacket()!=armor||actor_->GetOutfit()!=armor||!active_role_.alive()||
        (!belt_consumable&&ruck_->medusa_delta_pending())))return {};
-    if(belt_consumable&&(!armor||!belt||!managed_consumable::belt_consumable_recipe(r)||
-       wound_medicine_.bleeding_active()))return {};
+    if(belt_consumable&&(!armor||!belt||!managed_consumable::belt_consumable_recipe(r)))return {};
     if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||
        (armor&&(!worn_medicine_role_.same(active_role_)||worn_medicine_belt_!=belt.value_or(0)||
         worn_medicine_radiation_paid_!=wound_medicine_.radiation_active()))))return {};
