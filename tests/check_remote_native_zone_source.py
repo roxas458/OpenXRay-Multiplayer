@@ -27,11 +27,15 @@ ordered(r,"remote_zone_state","remote_inventory_capture","remote_zone_condition:
         "remote_zone_owner","remote_inventory_context","target.GetOutfit()","remote_condition_members()","remote_condition_row",
         "damage_armed","zones.ready()","applied_step!=step","native_guest_actor::same_identity","inventory_medkit",
         "remote_zone_state(*r,step)","prepare_zone_damage(type)")
+ordered(r,"remote_condition_health","remote_inventory_receipt","r.actor->ID!=r.participant->actor_->ID()",
+        "body_native_exact","living_health(r.participant->actor_->GetfHealth())","set_health(*hp*.001f)","living_health(r.actor->get_health())==hp")
 ordered(r,"remote_zone_settle","remote_fault_load_","remote_inventory_world","remote_inventory_receipt","hit.step!=r.managed->applied_step",
-        "pickup_bag()","before=remote_zone_state","apply_zone_damage(hit)","!p.actor_->g_Alive()","complete_supply_scene(r)",
-        "after=remote_zone_state","remote_zone_condition::settled","set_health(","apply_zone_motion(hit,step)","catch(...){return fault();}",
-        "remote_material_radiation","apply_material_radiation(after_step,step","before=remote_zone_state","if(!before)return true",
+        "pickup_bag()","remote_condition_health(r,step)","before=remote_zone_state","apply_zone_damage(hit)","!p.actor_->g_Alive()","complete_supply_scene(r)",
+        "hp=remote_condition_health(r,step)","after=remote_zone_state","remote_zone_condition::settled","apply_zone_motion(hit,step)","catch(...){return fault();}",
+        "remote_material_radiation","apply_material_radiation(after_step,step","remote_condition_health(r,step)","before=remote_zone_state","if(!before)return true",
         "remote_zone_condition::settled(*before,*actual,managed_zone_damage::Kind::radiation)")
+ruck=read(a+"managed_stock_ruck.hpp")
+assert "alive!=guest_motion::living_health(se_.get_health())" in ruck
 assert "visit_remote_visuals" not in r and "managed_medkit_inventory" not in r
 h=read(a+"remote_zone_condition.hpp")
 ordered(h,"bool durable","managed_wound::valid","managed_metabolism::valid","valid_psy","!state.survival->anabiotic","!state.outfit",

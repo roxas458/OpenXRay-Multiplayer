@@ -27,7 +27,7 @@ assert 'HostStalkerCensusPhase::committed' in world
 assert 'bank.census_body==body.body&&bank.census_owner==body.owner&&bank.census_ode==body.ode&&bank.census_space==body.space' in world
 assert 'bank.census_birth==body.birth&&bank.census_creation==body.creation' in world
 assert 'actual==oxrmp_host_stalker_count' in world
-assert 'clear();if(!begin())return;' in owner and 'staged!=1' in owner
+assert 'clear();if(native_guest_host_runtime::remote_ai_owner()||!begin())return;' in owner and 'staged!=1' in owner
 assert 'gathered=false;return;' in owner and '++staged' in owner
 fixture=read('tests/native_host_primary_contact.cpp')
 assert '!oxrmp_commit_host_stalker_census(&space_,&list_,1)' in fixture

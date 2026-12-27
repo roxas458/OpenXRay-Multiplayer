@@ -1115,6 +1115,96 @@ public:
         }
         return gate_ready()&&prepared_clients_exact()&&std::all_of(witnessed.begin(),witnessed.end(),current);
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    // The visual visitor intentionally permits partial presentation. AI
+    // geometry/nearest body tests cannot: require every actual attached
+    // authenticated native role + exact private CSE and same solved ACK.
+    // A pending/unacknowledged additional role prevents partial selection.
+    template<class Visitor>bool visit_remote_sensory_party(Visitor&& inspect){
+        if(!remote_pending_mode_||frame_active_||!gate_ready()||!prepared_clients_exact())return false;
+        const auto party=endpoint_.checkpoint_native_sensory_party();
+        if(!party||party->empty()||party->size()>bootstrap::max_managed_guests)return false;
+        const auto same_party=[&]{
+            const auto actual=endpoint_.checkpoint_native_sensory_party();
+            if(!actual||actual->size()!=party->size()||
+               std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& r){return bool(r);}))!=party->size())return false;
+            for(std::size_t n=0;n<party->size();++n){
+                const auto& a=(*party)[n];const auto& b=(*actual)[n];
+                if(!a.lease.same_lifetime(b.lease)||!observer_action::same(a.binding,b.binding)||
+                   !remote_live_scene::same_grant(a.acknowledged,b.acknowledged))return false;
+            }return true;
+        };
+        if(!same_party())return false;
+        std::array<bool,bootstrap::max_managed_guests> seen{};bool malformed=false;
+        const bool current=visit_remote_visuals([&](const CActor& actor,const Lease& lease,const personal::Binding& member,
+            const lifetime::Mark& role,const native_guest_role::Frame& acknowledged,const Observation& pose,
+            const native_solved_body::NativeSample&,const guest_motion::SolvedBody& solved,Direction,bool admitted,const auto&){
+            std::size_t n=0;while(n<party->size()&&!(*party)[n].lease.same_lifetime(lease))++n;
+            if(n>=party->size()||seen[n]||!same_party()||!observer_action::same((*party)[n].binding,member)||
+               !remote_live_scene::same_grant((*party)[n].acknowledged,acknowledged)){malformed=true;return;}
+            Row* exact=nullptr;
+            for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)){
+                if(exact){malformed=true;return;}exact=&*row;
+            }
+            if(!exact||!exact->actor||!exact->managed||!exact->managed->role_life.mark().same(role)||
+               !exact->participant||exact->participant->actor_!=&actor||exact->actor->ID!=pose.id){malformed=true;return;}
+            seen[n]=true;
+            inspect(actor,static_cast<const CSE_ALifeCreatureActor&>(*exact->actor),lease,pose,solved,admitted);
+        });
+        if(!current||malformed||!same_party())return false;
+        for(std::size_t n=0;n<party->size();++n)if(!seen[n])return false;
+        return true;
+    }
+    // Stock projectile/melee callback borrows only one already proved member
+    // after the full read-only nearest-body pass has unwound. Its effect
+    // receiver rechecks the exact actual inventory/role/body separately.
+    // Keep Registry frame_active_ false here as in the original stock
+    // visit_managed_zone_member: queue native effects, never nested writes.
+    template<class Visitor>bool visit_remote_ai_member(const Lease& expected,Visitor&& inspect){
+        if(!expected.alive()||frame_active_||!remote_pending_mode_)return false;
+        const auto party=endpoint_.checkpoint_native_sensory_party();if(!party)return false;
+        const auto same_party=[&]{
+            const auto actual=endpoint_.checkpoint_native_sensory_party();if(!actual||actual->size()!=party->size())return false;
+            for(std::size_t n=0;n<party->size();++n){
+                const auto& a=(*party)[n];const auto& b=(*actual)[n];
+                if(!a.lease.same_lifetime(b.lease)||!observer_action::same(a.binding,b.binding)||
+                   !remote_live_scene::same_grant(a.acknowledged,b.acknowledged))return false;
+            }return true;
+        };
+        struct Pick {Handle handle;Lease lease;personal::Binding member;StoryScope exact;
+            lifetime::Mark role;native_guest_role::Frame ack;Observation pose;native_solved_body::NativeSample sample;};
+        std::optional<Pick> selected;bool malformed=false;
+        const bool complete=visit_remote_sensory_party([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+            const Lease& lease,const Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            if(!lease.same_lifetime(expected))return;
+            for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->managed&&row->actor.get()==&entity&&
+                row->participant&&row->participant->actor_==&actor){
+                const auto h=handle(*row);const auto exact=row->managed->exact;const auto member=row->member;
+                const auto ack=endpoint_.native_guest_role_current(lease);const auto sample=solved_body_observation(h,lease,member,exact);
+                if(selected||!ack||!sample||sample->solved.step!=solved.step){malformed=true;return;}
+                selected=Pick{h,lease,member,exact,row->managed->role_life.mark(),*ack,pose,*sample};
+            }
+        });
+        if(!complete||malformed||!selected)return false;
+        const auto current=[&]()->Row*{
+            const auto& w=*selected;
+            if(frame_active_||!remote_receipt_current(w.handle,w.lease,w.member,w.exact)||
+               !acknowledged_motion(w.handle,w.lease,w.member,w.exact)||!same_party())return nullptr;
+            const auto ack=endpoint_.native_guest_role_current(w.lease);
+            const auto actual=solved_body_observation(w.handle,w.lease,w.member,w.exact);auto* r=find(w.handle);
+            if(!r||!r->actor||!r->managed||!r->managed->solved||!r->participant||!r->participant->actor_||
+               !r->managed->role_life.mark().same(w.role)||!ack||!remote_live_scene::same_grant(*ack,w.ack)||
+               !actual||!(actual->solved==w.sample.solved)||!(actual->sample==w.sample.sample))return nullptr;
+            const auto pose=native_observation(*r);
+            return pose&&native_guest_actor::same_identity(*pose,w.pose)&&pose->body==w.pose.body&&pose->pitch==w.pose.pitch?r:nullptr;
+        };
+        auto* r=current();if(!r)return false;
+        const auto solved=*r->managed->solved;
+        inspect(static_cast<const CActor&>(*r->participant->actor_),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),
+            selected->lease,selected->pose,solved);
+        return current()!=nullptr;
+    }
+#endif
 #endif
     // Synchronous checked READ-ONLY visual observer. No actor pointer can
     // escape into transport callbacks or become another movement owner.

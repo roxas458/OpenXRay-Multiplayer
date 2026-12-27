@@ -402,6 +402,11 @@ public:
     // Attached listener, every actual authenticated active native role, no
     // pending socket or unsettled action. This read proof grants no mutation.
     std::optional<std::vector<NativePartyMember>> checkpoint_native_condition_party()const noexcept;
+    // Complete actual attached native OR owners for read-only perception.
+    // Inventory/dialogue admission policy is deliberately separate; this
+    // provides no damage/action/save permission.
+    std::optional<std::vector<NativePartyMember>> checkpoint_native_sensory_party()const noexcept;
+
     // Native stock host UI owner only; never invoked by ENet polling.
     std::optional<std::uint64_t> request_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint8_t hours);
     bool begin_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);

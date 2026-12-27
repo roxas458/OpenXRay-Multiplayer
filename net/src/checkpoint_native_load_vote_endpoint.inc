@@ -79,6 +79,12 @@ std::optional<std::vector<Endpoint::NativePartyMember>> Endpoint::checkpoint_nat
     try{
         const auto now=Clock::now();
         if(checkpoint_native_load_vote_active()||!p_->checkpoint_load_vote_controls_clear(now))return {};
+        return checkpoint_native_sensory_party();
+    }catch(...){return {};}
+}
+std::optional<std::vector<Endpoint::NativePartyMember>> Endpoint::checkpoint_native_sensory_party()const noexcept{
+    try{
+        const auto now=Clock::now();
         const auto actual=p_->checkpoint_load_vote_cohort(now);
         if(!actual||actual->empty())return {};
         std::vector<NativePartyMember> rows;rows.reserve(actual->size());

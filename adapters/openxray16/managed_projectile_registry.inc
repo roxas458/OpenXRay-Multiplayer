@@ -1,8 +1,14 @@
 // Actual stock projectile bridge only. Called synchronously by the native
 // owner-thread collision hook, never by Endpoint polling or a wire packet.
 // This does not grant a general stock attack/action or expose the private row.
-Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step){
-    if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||!g_pGameLevel||&Level()!=scope_.scene||
+Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step,bool allow_remote=false){
+    bool motion=managed_motion_;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(remote_pending_mode_&&allow_remote)motion=true; // exact independent actual receipt below
+#else
+    (void)allow_remote;
+#endif
+    if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!motion||!g_pGameLevel||&Level()!=scope_.scene||
        !Level().game||Device.Paused()||party_rollback::actions_blocked()||&target==g_actor||!target.g_Alive()||!step||
        !native_guest_actor::valid(pose))return nullptr;
     for(auto& row:rows_)if(row&&row->managed&&row->managed->story&&row->managed->solved&&row->participant&&row->participant->actor_==&target){
@@ -15,6 +21,20 @@ Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step)
         const auto actual=native_observation(*r);u64 body{};
         if(!actual||!native_guest_actor::same_identity(*actual,pose)||!(actual->body==pose.body)||actual->pitch!=pose.pitch||
            !r->participant->body_native_exact(body)||body!=step||!r->participant->primary_motion_pair(false))return nullptr;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_){
+            // The complete sensory cohort grants no mutation. The actual
+            // private stock role, durable Handoff and condition fence must
+            // independently prove this exact selected body on every hit.
+            if(!allow_remote||!owner->managed||!remote_inventory_context()||!remote_inventory_new_writes_allowed()||
+               !remote_inventory_world(*r,false)||!remote_inventory_receipt(*r))return nullptr;
+            const auto party=endpoint_.checkpoint_native_condition_party();
+            if(!party||std::count_if(party->begin(),party->end(),[&](const auto& current){
+                return current.lease.same_lifetime(lease)&&observer_action::same(current.binding,member)&&
+                    current.acknowledged.solved.role==owner->managed->role;
+            })!=1)return nullptr;
+        }
+#endif
         return r;
     }
     return nullptr;
@@ -49,6 +69,26 @@ std::optional<WornConditionReadback> worn_condition_readback(Row& r,u64 step){
         return WornConditionReadback{jacket,std::move(*state)};
     }catch(...){return {};}
 }
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+// The authenticated stock owner holds its own independent Handoff, not the
+// legacy pending_inventory lane. Compare the exact live durable custody
+// snapshot before a worn hit; settle its one genuine native wear receipt
+// into the SAME held Handoff (never a second profile or supplied value).
+bool remote_jacket_condition_source(Row& r,lifetime::Mark owner,const personal::State& audited){
+    if(!r.managed||!r.managed->remote_active||!r.managed->role_life.mark().same(owner)||
+       !remote_inventory_world(r,false)||!remote_inventory_receipt(r))return false;
+    auto& active=*r.managed->remote_active;
+    return active.custody.jacket_damage_source(owner,audited)&&
+        active.custody.snapshot_live(active.durable,owner,audited).has_value();
+}
+bool remote_jacket_condition_settle(Row& r,lifetime::Mark owner,const personal::State& before,
+       const personal::State& after,managed_supply::armor_wear::Receipt& receipt){
+    if(!remote_jacket_condition_source(r,owner,before))return false;
+    auto& active=*r.managed->remote_active;
+    return active.custody.note_jacket_wear(owner,before,after,receipt)&&
+        active.custody.snapshot_live(active.durable,owner,after).has_value();
+}
+#endif
 // Shared exact owner transaction for one actually consumed stock hit.
 // Each source-specific caller supplies its original raw native effect and
 // independent readiness/apply routine. The same real child wear receipt and
@@ -79,8 +119,12 @@ bool apply_worn_condition(Row& r,u64 step,ALife::EHitType type,s16 bone,float po
         const auto mirror_hp=[&](){if(!current())return false;const auto hp=guest_motion::living_health(p.actor_->GetfHealth());
             if(!hp)return false;r.actor->set_health(p.actor_->GetfHealth());return guest_motion::living_health(r.actor->get_health())==hp;};
         if(!mirror_hp())return false;
-        const auto before=worn_condition_readback(r,step);if(!before||!prepare(p,before->jacket)||!current()||
-           !pending_inventory::managed_jacket_damage_source(scope,owner,before->state))return false;
+        const auto before=worn_condition_readback(r,step);if(!before||!prepare(p,before->jacket)||!current())return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_){if(!remote_jacket_condition_source(r,owner,before->state))return false;}
+        else
+#endif
+        if(!pending_inventory::managed_jacket_damage_source(scope,owner,before->state))return false;
         // Ordinary stock invulnerability suppresses the entire hit; do not arm
         // or issue a wear receipt for an effect the engine did not execute.
         if(GodMode()||!p.actor_->conditions().CanBeHarmed())return true;
@@ -105,6 +149,9 @@ bool apply_worn_condition(Row& r,u64 step,ALife::EHitType type,s16 bone,float po
         if(!mirror_hp())return false;
         const auto after=worn_condition_readback(r,step);
         if(!after||after->jacket!=before->jacket||!current())return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_)return remote_jacket_condition_settle(r,owner,before->state,after->state,*receipt);
+#endif
         return pending_inventory::settle_managed_jacket_damage(scope,owner,before->state,after->state,*receipt);
     }catch(...){return false;} // enclosing exact owner frame faults the old checkpoint
 }
@@ -136,13 +183,17 @@ bool apply_worn_zone(Row& r,const managed_zone_damage::Impact& hit,u64 step){
         [&](auto& p,const auto& armor,bool& attempted){return p.apply_zone_damage(hit,&armor,&attempted);});
 }
 Row* projectile_owner(const CActor& target,const Observation& pose,u64 step){
-    auto* r=managed_damage_owner(target,pose,step);
+    auto* r=managed_damage_owner(target,pose,step,true);
     if(!r||!r->managed->projectiles.ready())return nullptr;
     // Exact active owned jacket projection, never a generic armor pass.
     // The existing active outfit admission is still disabled; the branch
     // only becomes reachable after genuine durable equip in a later stage.
     if(target.GetOutfit()){
         const auto worn=worn_condition_readback(*r,step);
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_)return worn&&remote_jacket_condition_source(*r,r->managed->role_life.mark(),worn->state)&&
+            r->participant->prepare_projectile_damage(worn->jacket)?r:nullptr;
+#endif
         return worn&&pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)&&
             r->participant->prepare_projectile_damage(worn->jacket)?r:nullptr;
     }
@@ -181,10 +232,14 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
 // different source and queue from ordinary firearm ObjectHit. Nothing is
 // retained from the source object beyond this local owner-thread borrow.
 Row* melee_owner(const CActor& target,const Observation& pose,u64 step){
-    auto* r=managed_damage_owner(target,pose,step);
+    auto* r=managed_damage_owner(target,pose,step,true);
     if(!r||!r->managed->wound_known||!r->managed->melee.ready()||!r->participant->melee_motion_ready(step))return nullptr;
     if(target.GetOutfit()){
         const auto worn=worn_condition_readback(*r,step);
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_)return worn&&remote_jacket_condition_source(*r,r->managed->role_life.mark(),worn->state)&&
+            r->participant->prepare_melee_damage(worn->jacket)?r:nullptr;
+#endif
         return worn&&pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)&&
             r->participant->prepare_melee_damage(worn->jacket)?r:nullptr;
     }

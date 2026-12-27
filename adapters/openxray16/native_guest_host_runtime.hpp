@@ -632,10 +632,22 @@ template<class Visitor>inline bool with_managed_zone_member(const observer_contr
     }catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_projectile_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
-    try{return runtime().with_managed_projectile_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
+    try{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(remote_pending::native_owner().has_native_roles())
+            return remote_pending::native_owner().with_ai_member(lease,std::forward<Visitor>(inspect));
+#endif
+        return runtime().with_managed_projectile_member(lease,std::forward<Visitor>(inspect));
+    }catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_melee_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
-    try{return runtime().with_managed_melee_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
+    try{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(remote_pending::native_owner().has_native_roles())
+            return remote_pending::native_owner().with_ai_member(lease,std::forward<Visitor>(inspect));
+#endif
+        return runtime().with_managed_melee_member(lease,std::forward<Visitor>(inspect));
+    }catch(...){return false;}
 }
 inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type)noexcept{
     try{return runtime().managed_zone_ready(actor,pose,step,type);}catch(...){return false;}
@@ -651,6 +663,22 @@ inline bool probe_managed_stock_projectile(bool* target_ready=nullptr)noexcept{
 template<class Visitor>bool visit_managed_solved(Visitor&& inspect){return runtime().visit_managed_solved(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_attention(Visitor&& inspect){return runtime().visit_managed_attention(std::forward<Visitor>(inspect));}
 template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){return runtime().visit_managed_sensory_party(std::forward<Visitor>(inspect));}
+// AI/physics only: read-only actual attached native cohort. No change to
+// the legacy condition/quest visitor or its explicit all-party fences.
+inline bool remote_ai_owner()noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return remote_pending::native_owner().has_native_roles();
+#else
+    return false;
+#endif
+}
+template<class Visitor>bool visit_managed_sensory_party_ai(Visitor&& inspect){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(remote_ai_owner())return remote_pending::native_owner().visit_ai_sensory(std::forward<Visitor>(inspect));
+#endif
+    return runtime().visit_managed_sensory_party(std::forward<Visitor>(inspect));
+}
+
 template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return runtime().visit_single_managed_party(std::forward<Visitor>(inspect));}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 template<class Verify>inline managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
@@ -682,6 +710,8 @@ inline bool finish_remote_checkpoint(const remote_live_group_save::Capture&)noex
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_sensory_party(Visitor&&){return false;}
+inline bool remote_ai_owner()noexcept{return false;}
+template<class Visitor>bool visit_managed_sensory_party_ai(Visitor&&){return false;}
 template<class Visitor>bool visit_single_managed_party(Visitor&&){return false;}
 }
 #endif

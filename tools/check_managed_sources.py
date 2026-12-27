@@ -36,6 +36,7 @@ CHECKS = (
     ("check_remote_native_resources.py", ""),
     ("check_remote_native_first_enrollment.py", ""),
     ("check_remote_native_active_role.py", ""),
+    ("check_remote_native_ai_owner.py", ""),
     ("check_remote_native_dialogue_owner.py", ""),
     ("check_remote_native_quest_handoff.py", ""),
     ("check_remote_native_journal_owner.py", ""),

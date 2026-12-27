@@ -152,7 +152,7 @@ inline void refresh_owner_frame() noexcept {
             }
             ++staged; // also witness an actual empty nearby-NPC set
         };
-        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const bool current=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){collect(guest,entity,lease,pose,solved);});
         if(current&&gathered&&staged&&world_current()&&oxrmp_commit_host_stalker_census(&level->ObjectSpace,&level->Objects,staged))return;
         // A pending/unacknowledged additional invite must not break the
@@ -160,7 +160,7 @@ inline void refresh_owner_frame() noexcept {
         // every staged prefix and retry the old independently acknowledged
         // motion observation. The native commit requires EXACTLY one held
         // physical body now; a first-row result can never mask a real cohort.
-        clear();if(!begin())return;
+        clear();if(native_guest_host_runtime::remote_ai_owner()||!begin())return;
         const bool single_fallback=native_guest_host_runtime::visit_managed_attention(collect);
         if(!single_fallback||!gathered||staged!=1||!world_current()||!oxrmp_commit_host_stalker_census(&level->ObjectSpace,&level->Objects,staged))clear();
     } catch(...) {clear();}

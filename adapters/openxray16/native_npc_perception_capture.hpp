@@ -103,11 +103,12 @@ inline void update(CActor& actor)noexcept{
                     sight_interests.push_back(pose.body.position);
             }
         };
-        bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor&,
+        bool current=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor&,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
             collect(guest,lease,pose,solved,admitted);
         });
-        if(!current){managed.clear();sight_interests.clear();current=native_guest_host_runtime::visit_managed_solved(collect);}
+        if(!current){managed.clear();sight_interests.clear();
+            if(!native_guest_host_runtime::remote_ai_owner())current=native_guest_host_runtime::visit_managed_solved(collect);}
         if(current)known.insert(managed.begin(),managed.end());else sight_interests.clear();
 #endif
         // The authenticated LAN lane supplies only independently solved

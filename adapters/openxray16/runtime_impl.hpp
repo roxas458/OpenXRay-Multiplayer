@@ -365,9 +365,6 @@ void frame(CActor* actor,const char* level) {
         // not discard its same-frame source before the actual attached
         // remote body's new solve is published below.
         if(!native_guest_host_runtime::remote_manual_load_required())managed_zone_native::refresh_owner_frame();
-        managed_ai_attention_native::refresh_owner_frame();
-        managed_stalker_contact_native::refresh_owner_frame();
-        managed_projectile_native::refresh_owner_frame();
         // The owner supplies actual applied, live native Body poses from this
         // exact engine frame, not input or a peer's predicted coordinates.
         // Match the companion model already chosen for native host display.
@@ -425,6 +422,12 @@ void frame(CActor* actor,const char* level) {
         }
 #endif
 #endif
+        // Actual authenticated native owner has solved this frame now.
+        // Never sample the previous attached owner's pose against today's
+        // NPC sense, physics contact census, or stock projectile callback.
+        managed_ai_attention_native::refresh_owner_frame();
+        managed_stalker_contact_native::refresh_owner_frame();
+        managed_projectile_native::refresh_owner_frame();
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

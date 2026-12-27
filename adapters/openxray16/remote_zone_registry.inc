@@ -61,6 +61,20 @@ Row* remote_zone_owner(const CActor& target,const Observation& pose,u64 step,ALi
     }
     return nullptr;
 }
+// StockRuck captures require the real private CActor and its paired CSE
+// to agree on the living solver's exact permille. A wound tick or a stock
+// condition hit can change native HP before ordinary pose publication.
+// Mirror only the actual selected living native body's current HP, never
+// a peer value or an invented new solved frame.
+std::optional<u16> remote_condition_health(Row& r,u64 step){
+    if(!remote_inventory_world(r)||!remote_inventory_receipt(r)||!r.actor||!r.participant||!r.participant->actor_||
+       r.actor->ID!=r.participant->actor_->ID()||!r.participant->actor_->g_Alive())return {};
+    u64 physical{};if(!r.participant->body_native_exact(physical)||physical!=step)return {};
+    const auto hp=guest_motion::living_health(r.participant->actor_->GetfHealth());
+    if(!hp)return {};
+    r.actor->set_health(*hp*.001f);
+    return guest_motion::living_health(r.actor->get_health())==hp?hp:std::nullopt;
+}
 // Previously paid source/step remains local only. Do not lose a real accepted
 // dose if a different guest departs while this exact owner advances. The
 // genuine next role/ACK, native body and immutable Handoff still must agree.
@@ -70,6 +84,7 @@ bool remote_zone_settle(Row& r,const managed_zone_damage::Impact& hit,u64 step){
         if(!remote_inventory_world(r)||!remote_inventory_receipt(r)||!r.managed||!r.participant||!r.participant->actor_||
            !r.managed->exact.managed||hit.step!=r.managed->applied_step||hit.step>=step)return fault();
         const auto role=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
+        if(!remote_condition_health(r,step))return fault();
         const auto before=remote_zone_state(r,step);
         if(!before||r.participant->actor_->GetOutfit()||!r.participant->apply_zone_damage(hit)||
            !r.managed->role_life.mark().same(role)||!r.managed->ruck->pickup_bag().same(bag))return fault();
@@ -79,12 +94,11 @@ bool remote_zone_settle(Row& r,const managed_zone_damage::Impact& hit,u64 step){
             // a packet. Caller samples the original acknowledged life owner.
             return std::isfinite(p.actor_->GetfHealth())&&p.actor_->GetfHealth()<=0.f&&complete_supply_scene(r)?true:fault();
         }
+        const auto hp=remote_condition_health(r,step);
+        if(!hp)return fault();
         const auto after=remote_zone_state(r,step);
-        if(!after||!remote_zone_condition::settled(*before,*after,hit.type))return fault();
-        const auto hp=guest_motion::living_health(p.actor_->GetfHealth());
-        if(!hp||*hp!=after->health)return fault();
-        r.actor->set_health(*hp*.001f);
-        if(guest_motion::living_health(r.actor->get_health())!=hp||!p.apply_zone_motion(hit,step))return fault();
+        if(!after||*hp!=after->health||!remote_zone_condition::settled(*before,*after,hit.type))return fault();
+        if(!p.apply_zone_motion(hit,step))return fault();
         return true; // actual stock motion was applied exactly once, only while alive
     }catch(...){return fault();}
 }
@@ -98,6 +112,7 @@ bool remote_material_radiation(Row& r,u64 after_step,u64 step){
         std::optional<personal::State> before;
         const auto role=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
         if(!r.participant->apply_material_radiation(after_step,step,[&]{
+            if(!remote_condition_health(r,step))return false;
             before=remote_zone_state(r,step);return before.has_value();
         }))return fault();
         if(!before)return true;

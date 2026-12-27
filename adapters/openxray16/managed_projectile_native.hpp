@@ -171,7 +171,7 @@ std::optional<SelectedContact> select_private_contact(const collide::ray_defs& r
     if(!current_hint(true))return {};
     const auto expected=hints;std::array<bool,bootstrap::max_managed_guests> seen{};
     std::vector<SelectedContact> found;found.reserve(expected.size());bool malformed=false;
-    const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+    const bool complete=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
         const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
         std::size_t n=0;while(n<expected.size()&&!native_guest_actor::same_identity(expected[n].actor,pose))++n;
         if(n==expected.size()||seen[n]||!target_current(guest,entity,pose,solved,expected[n])){malformed=true;return;}
@@ -562,7 +562,7 @@ void refresh_owner_frame() noexcept{
             guest_probe=GuestProbe{epoch,scene,now,ready,target};
         }
         std::vector<Frame> observed;bool malformed=false;
-        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const bool current=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             if(observed.size()>=bootstrap::max_managed_guests||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||!guest.g_Alive()||!pose.body.health||guest.ID()!=pose.id||entity.ID!=pose.id||
                &guest==g_actor||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||!guest.Visual()){malformed=true;return;}

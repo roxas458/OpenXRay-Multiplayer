@@ -276,7 +276,7 @@ std::optional<ShotPermit> actual_ray(CAI_Stalker& npc,CWeaponMagazined& weapon,c
     struct RayCandidate{observer_control::Lease lease;Frame frame;StockRayHit hit;bool hostile{};};
     const auto frames=sensory_hints;std::array<bool,bootstrap::max_managed_guests> seen{};
     std::vector<RayCandidate> found;found.reserve(frames.size());bool malformed=false;
-    const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+    const bool current=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
         const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
         std::size_t n=0;while(n<frames.size()&&!native_guest_actor::same_identity(frames[n].actor,pose))++n;
         if(n==frames.size()||seen[n]||!sensory_current(frames[n])||!exact_frame_body(guest,entity,pose,solved,frames[n])){malformed=true;return;}
@@ -328,7 +328,7 @@ void refresh_owner_frame() noexcept{
         // sights and independently reborrowed stock firearm/melee receipts.
         // No singular first-owner attack hint remains.
         std::vector<Frame> collected;bool malformed=false;
-        const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const bool complete=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             const auto seed=managed_relation::source(entity);
             if(!seed||!managed_relation::matches(guest,*seed)||collected.size()>=bootstrap::max_managed_guests){malformed=true;return;}
@@ -378,7 +378,7 @@ template<class Probe>std::optional<VisualCandidate> select_sensory_candidate(CCu
     // even if its own relationship or visibility does not qualify.
     auto visit=[&](auto&& examine){
         std::array<bool,bootstrap::max_managed_guests> seen{};bool malformed=false;
-        const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const bool complete=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             std::size_t n=0;
             while(n<frames.size()&&!native_guest_actor::same_identity(frames[n].actor,pose))++n;

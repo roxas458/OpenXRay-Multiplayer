@@ -222,6 +222,27 @@ public:
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;
         return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect));});
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    template<class Visitor>bool visit_ai_sensory(Visitor&& inspect)noexcept{
+        try{
+            if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
+               !listener_.alive()||!writer_.alive()||Device.Paused())return false;
+            return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_sensory_party(std::forward<Visitor>(inspect));});
+        }catch(...){return false;}
+    }
+    template<class Visitor>bool with_ai_member(const Lease& expected,Visitor&& inspect)noexcept{
+        try{
+            if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
+               !listener_.alive()||!writer_.alive()||Device.Paused()||!current_active(expected))return false;
+            return owner_.frame([&](Registry& registry,const Borrow&){
+                return registry.visit_remote_ai_member(expected,[&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+                    const Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+                        if(lease.same_lifetime(expected))inspect(registry,actor,entity,lease,pose,solved);
+                    })&&bool(current_active(expected));
+            });
+        }catch(...){return false;}
+    }
+#endif
     bool flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const Lease& lease)noexcept{
         try{
             const auto active=current_active(lease);
