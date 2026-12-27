@@ -93,21 +93,32 @@ int main(){
     links.members[3]={fifth_offer,fifth_socket.mark(),3};links.size=4;
     CHECK(book.sync(scope,links,make)==4);auto third=book.lease(third_offer.token),fourth=book.lease(fourth_offer.token),fifth=book.lease(fifth_offer.token);
     CHECK(third&&fourth&&fifth&&second->alive());
-    gs::Handoff party(bootstrap::max_managed_guests);const gs::Sample initial_party{at,400};
-    CHECK(party.begin(scope,*second,party_r1.mark(),initial_party,401)&&party.begin(scope,*third,party_r2.mark(),initial_party,401));
-    CHECK(!party.begin(scope,*fourth,party_r2.mark(),initial_party,401)&&!party.begin(scope,*fourth,third->control_lifetime(),initial_party,401));
-    CHECK(party.begin(scope,*fourth,party_r3.mark(),initial_party,401)&&!party.available(*fifth)); // three independent local handoff slots
+    const auto member1=personal::bind_guest(profile,other_offer.campaign,{5,2}),member2=personal::bind_guest(profile,other_offer.campaign,{5,3}),
+        member3=personal::bind_guest(profile,other_offer.campaign,{5,4}),foreign_member=personal::bind_guest(profile,other_offer.campaign,{5,5});
+    CHECK(member1&&member2&&member3&&foreign_member);
+    const managed_guest_party::Roster roster{*member1,{*member1,*member2,*member3}};
+    const managed_guest_party::Roster reordered{*member1,{*member3,*member1,*member2}};
+    const managed_guest_party::Roster wrong_primary{*member2,roster.members},changed_member{*member1,{*member1,*member2,*foreign_member}},
+        duplicate{*member1,{*member1,*member1,*member2}};
+    gs::Handoff party;const gs::Sample initial_party{at,400};
+    CHECK(!party.available(*second,&*member1)&&!party.configure_party(scope,duplicate));
+    CHECK(party.configure_party(scope,roster)&&!party.available(*second)&&!party.available(*second,&*foreign_member));
+    CHECK(party.begin(scope,*second,party_r1.mark(),initial_party,401,&*member1)&&party.begin(scope,*third,party_r2.mark(),initial_party,401,&*member2));
+    CHECK(party.configure_party(scope,reordered)&&!party.configure_party(scope,wrong_primary)&&!party.configure_party(scope,changed_member));
+    CHECK(!party.available(*fifth,&*member2)); // second socket cannot impersonate an occupied stable member
+    CHECK(!party.begin(scope,*fourth,party_r2.mark(),initial_party,401,&*member3)&&!party.begin(scope,*fourth,third->control_lifetime(),initial_party,401,&*member3));
+    CHECK(party.begin(scope,*fourth,party_r3.mark(),initial_party,401,&*member3)&&!party.available(*fifth,&*foreign_member)); // three independent local handoff slots
     CHECK(party.record(scope,*second,party_r1.mark(),{at,1,true,Direction::forward},402));
     CHECK(party.record(scope,*third,party_r2.mark(),{second_at,1,false,Direction::right},402));
     CHECK(party.record(scope,*fourth,party_r3.mark(),{at,10,false,Direction::left},402));
     CHECK(!party.record(scope,*third,party_r1.mark(),{at,2,false,Direction::forward},403));
     CHECK(party.solved(scope,*second,403)->solved.seed.body==at.body&&party.solved(scope,*third,403)->solved.seed.body==second_at.body&&party.solved(scope,*fourth,403)->solved.step==10);
     CHECK(!party.retire(*third,party_r1.mark())&&party.retire(*third,party_r2.mark())&&!party.solved(scope,*third,403));
-    CHECK(party.solved(scope,*second,403)&&party.solved(scope,*fourth,403)&&!party.available(*fifth)&&!party.clear());
+    CHECK(party.solved(scope,*second,403)&&party.solved(scope,*fourth,403)&&!party.available(*fifth,&*member2)&&!party.clear());
     links.members[1]=links.members[3];links.size=3;CHECK(book.sync(scope,links,make)==3&&!third->alive());
-    CHECK(!party.available(*fifth));party_r2.retire();CHECK(!party.available(*fifth)); // exact control still lives
-    third_socket.retire();CHECK(party.available(*fifth));
-    CHECK(party.begin(scope,*fifth,party_r4.mark(),initial_party,405)&&party.record(scope,*fifth,party_r4.mark(),{at,1,false,Direction::right},405));
+    CHECK(!party.available(*fifth,&*member2));party_r2.retire();CHECK(!party.available(*fifth,&*member2)); // exact control still lives
+    third_socket.retire();CHECK(party.available(*fifth,&*member2)&&!party.available(*fifth,&*member1));
+    CHECK(party.begin(scope,*fifth,party_r4.mark(),initial_party,405,&*member2)&&party.record(scope,*fifth,party_r4.mark(),{at,1,false,Direction::right},405));
     CHECK(!party.live(scope,*third)&&party.solved(scope,*second,406)&&party.solved(scope,*fourth,406)&&party.solved(scope,*fifth,406));
     unsigned sealed=0;bool live_controls=true;party.withdraw([&](const auto& owner){live_controls=live_controls&&owner.alive();++sealed;});CHECK(sealed==3&&live_controls&&!party.clear()); // preserves all deferred inverses
     CHECK(party.retire(*second,party_r1.mark())&&party.retire(*fourth,party_r3.mark())&&party.retire(*fifth,party_r4.mark()));

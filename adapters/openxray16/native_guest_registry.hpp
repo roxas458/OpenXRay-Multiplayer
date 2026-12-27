@@ -699,6 +699,31 @@ public:
 #endif
         return false;
     }
+    // Actual stock zone callback only. The Runtime holds its owner borrow
+    // while this exact selected body is rechecked, and gives the callback
+    // the same Registry for its native condition receipt. No arbitrary
+    // actor selection by Lua, wire, or a stale first-owner observation.
+    template<class Visitor>bool visit_managed_zone_member(const Lease& expected,Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||!expected.alive())return false;
+        for(auto& row:rows_)if(row&&row->lease.same_lifetime(expected)&&row->managed&&row->managed->solved&&row->managed->story&&row->participant){
+            const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;const auto scope=row->managed->exact;
+            const auto ticket=*row->managed->story;
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,controller_witness(h,lease,member));
+            if(!motion||!guest_story::same_owner_scope(*motion,scope)||!acknowledged_motion(h,lease,member,*motion))return false;
+            const auto initial=solved_body_observation(h,lease,member,scope);if(!initial)return false;
+            auto* r=find(h);if(!r||!r->actor||!r->participant||!r->managed||!r->managed->solved)return false;
+            const auto pose=native_observation(*r);if(!pose||!(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch)return false;
+            const auto solved=*r->managed->solved;const auto* actor=r->participant->actor_;if(!actor)return false;
+            inspect(static_cast<const CActor&>(*actor),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),lease,*pose,solved);
+            const auto after=solved_body_observation(h,lease,member,scope);
+            return after&&after->solved==initial->solved&&after->sample==initial->sample&&acknowledged_motion(h,lease,member,*motion);
+        }
+#else
+        (void)expected;(void)inspect;
+#endif
+        return false;
+    }
     // A complete, independently acknowledged sensory cohort. This separate
     // synchronous visitor does not change the first-owner attack visitor or
     // the stricter single-party gameplay/rollback guard. Callback receives

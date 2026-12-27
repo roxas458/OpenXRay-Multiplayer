@@ -16,12 +16,16 @@
 #include <chrono>
 #include <cmath>
 #include <typeinfo>
+#include <vector>
+#include <algorithm>
 #endif
 namespace oxrmp::managed_zone_native {
 namespace {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 using Clock=std::chrono::steady_clock;
-constexpr std::size_t capacity=64;
+constexpr std::size_t source_capacity=64;
+constexpr std::size_t owner_capacity=bootstrap::max_managed_guests;
+constexpr std::size_t capacity=source_capacity*owner_capacity;
 struct Hint {native_guest_actor::Observation actor;observer_control::Lease lease;std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};Clock::time_point at;};
 using Source=StockSource;
 struct Pulse {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
@@ -35,10 +39,10 @@ struct RadioContact {Source source;native_guest_actor::Observation actor;observe
 // Only the actual Level owner frame has this lease/hint. Worker threads see
 // an empty thread-local book. Everything retained is local numeric or weak
 // lease evidence; no zone/guest/CSE pointer survives the stock callback.
-thread_local std::optional<Hint> hint;
+thread_local std::vector<Hint> hints;
 thread_local std::array<std::optional<Pulse>,capacity> pending;
 thread_local std::array<std::optional<RadioContact>,capacity> radio_contacts;
-thread_local std::array<std::uint16_t,capacity> seen{};
+thread_local std::array<std::uint16_t,source_capacity> seen{};
 thread_local std::size_t seen_count{};
 thread_local std::uint32_t seen_frame{};
 thread_local std::uint64_t serial{};
@@ -48,8 +52,9 @@ bool allowed(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel
     g_actor->getReady()&&!g_actor->getDestroy()&&Level().CurrentEntity()==g_actor&&Level().CurrentControlEntity()==g_actor&&!Device.Paused()&&!g_bRendering&&
     !Device.dwPrecacheFrame&&!runtime::campaign_actions_blocked()&&!checkpoints::travel_active()&&!native::ordinary_host_pending()&&
     physics_world()&&!physics_world()->Processing();}
-bool hint_current(){const auto now=Clock::now();return hint&&hint->lease.alive()&&now>=hint->at&&now-hint->at<std::chrono::milliseconds(150)&&allowed()&&
-    hint->epoch==native::connection_epoch()&&hint->scene==addr(g_pGameLevel)&&hint->physics==addr(physics_world());}
+bool hint_current(const Hint& hint){const auto now=Clock::now();return hint.lease.alive()&&now>=hint.at&&now-hint.at<std::chrono::milliseconds(150)&&allowed()&&
+    hint.epoch==native::connection_epoch()&&hint.scene==addr(g_pGameLevel)&&hint.physics==addr(physics_world());}
+bool hints_current(){return !hints.empty()&&hints.size()<=owner_capacity&&std::all_of(hints.begin(),hints.end(),[](const auto& h){return hint_current(h);});}
 std::optional<Source> owned_shape(CCustomZone& zone){
     // Only the independently verified exact common, hairs or radiation
     // stock class. No moving subclass/campfire/generic zone implementation.
@@ -78,21 +83,26 @@ std::optional<Source> proof(CCustomZone& zone,bool secondary){
 bool same_frame(const Pulse& p){return p.frame==Device.dwFrame&&p.epoch==native::connection_epoch()&&p.scene==addr(g_pGameLevel)&&
     physics_world()&&p.physics==addr(physics_world())&&!physics_world()->Processing()&&p.step==physics_world()->StepsNum()&&p.lease.alive();}
 void forget_radio(u16 id){for(auto& r:radio_contacts)if(r&&r->source.id==id)r.reset();}
-RadioContact* remember_radio(Source source,const native_guest_actor::Observation& pose,const observer_control::Lease& lease,u64 step){
+void forget_radio(u16 id,const observer_control::Lease& owner){
+    for(auto& r:radio_contacts)if(r&&r->source.id==id&&r->lease.same_lifetime(owner))r.reset();
+}
+RadioContact* remember_radio(Source source,const native_guest_actor::Observation& pose,const observer_control::Lease& lease,u64 step,
+        u64 epoch,std::uintptr_t scene,std::uintptr_t physics){
     const float now=Device.fTimeGlobal;
-    if(!hint||!step||!std::isfinite(now)||now<0.f||!lease.alive())return nullptr;
+    if(!step||!std::isfinite(now)||now<0.f||!lease.alive()||!allowed()||
+       epoch!=native::connection_epoch()||scene!=addr(g_pGameLevel)||physics!=addr(physics_world()))return nullptr;
     // The native field's time belongs to one exact contact/lifetime only.
     // Its stock three-interval cap also bounds allowed contact uncertainty;
     // an unobserved longer interval cannot create retroactive dose.
     source.phase={};
-    for(auto& row:radio_contacts)if(row&&row->source.id==source.id){
+    for(auto& row:radio_contacts)if(row&&row->source.id==source.id&&row->lease.same_lifetime(lease)){
         if(row->source.same_lifetime(source)&&(source.spawned!=Device.dwFrame||row->source.revision==source.revision)&&row->lease.same_lifetime(lease)&&native_guest_actor::same_identity(row->actor,pose)&&
-           row->epoch==hint->epoch&&row->scene==hint->scene&&row->physics==hint->physics&&row->step<=step&&
+           row->epoch==epoch&&row->scene==scene&&row->physics==physics&&row->step<=step&&
            now>=row->observed&&now-row->observed<=.3f){row->source.revision=source.revision;row->step=step;row->observed=now;return &*row;}
         row.reset();break;
     }
     for(auto& row:radio_contacts)if(!row){
-        row.emplace(RadioContact{source,pose,lease,hint->epoch,step,hint->scene,hint->physics,now,now});
+        row.emplace(RadioContact{source,pose,lease,epoch,step,scene,physics,now,now});
         return &*row;
     }
     return nullptr;
@@ -113,7 +123,7 @@ bool deliver(const Pulse& p){
     if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return true;
     const auto live=proof(*zone,p.source.phase.secondary);if(!live||!p.source.same(*live))return true;
     bool inspected=false;
-    const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+    const bool current=native_guest_host_runtime::with_managed_zone_member(p.lease,[&](native_guest::Registry& registry,const CActor& guest,const CSE_ALifeCreatureActor& entity,
         const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
         inspected=true;
         if(!p.lease.same_lifetime(lease)||!native_guest_actor::same_identity(p.actor,pose)||!(p.step==solved.step)||!(pose.body==solved.body)||pose.pitch!=solved.pitch||
@@ -127,8 +137,8 @@ bool deliver(const Pulse& p){
         // CCF_Shape/Actor contact and absence of an ordinary enrolled row.
         // No duplicate ordinary callbacks or private stock touch insertion.
         if(!current_zone->OXRMP_ManagedTouch(const_cast<CActor&>(guest))||
-           !native_guest_host_runtime::managed_zone_ready(guest,pose,solved.step,current_zone->GetHitType())){
-            forget_radio(p.source.id);return;
+           !registry.managed_zone_ready(guest,pose,solved.step,current_zone->GetHitType())){
+            forget_radio(p.source.id,p.lease);return;
         }
         zone=smart_cast<CCustomZone*>(Level().Objects.net_Find(p.source.id));
         if(!zone||addr(static_cast<CCustomZone*>(zone))!=p.source.object)return;
@@ -138,28 +148,28 @@ bool deliver(const Pulse& p){
             // Exactly the actual stock radio AffectObjects callback, not a
             // private repeating timer. A contact beginning now has no dose.
             if(p.source.phase.secondary||!managed_zone_stock::contact(*zone,const_cast<CActor&>(guest),false,0.f)){
-                forget_radio(p.source.id);return;
+                forget_radio(p.source.id,p.lease);return;
             }
-            auto* contact=remember_radio(*ready_source,pose,lease,solved.step);if(!contact)return;
+            auto* contact=remember_radio(*ready_source,pose,lease,solved.step,p.epoch,p.scene,p.physics);if(!contact)return;
             const auto raw=managed_zone_stock::radiation_power(*zone,guest,ready_source->shape);
             const auto plan=raw?managed_zone_damage::field_plan(contact->affected,Device.fTimeGlobal,*raw,EPS):std::nullopt;
-            if(!plan){forget_radio(p.source.id);return;}
+            if(!plan){forget_radio(p.source.id,p.lease);return;}
             if(!plan->count){contact->affected=plan->affected;return;}
             const auto still=proof(*zone,false);
-            if(!still||!p.source.same(*still)||!same_frame(p)){forget_radio(p.source.id);return;}
+            if(!still||!p.source.same(*still)||!same_frame(p)){forget_radio(p.source.id,p.lease);return;}
             // Stock field uses BI_NONE and zero direction/impulse. Queue
             // each original equal dose in order, all or none, preserving
             // the actual binary32 accumulations rather than scaling HP.
             const float previous=contact->affected;
-            if(!native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*still,ALife::eHitTypeRadiation,
+            if(!registry.record_managed_zone(guest,pose,solved.step,++serial,*still,ALife::eHitTypeRadiation,
                 BI_NONE,plan->dose,Fvector().set(0.f,0.f,0.f),false,plan->count)){
-                forget_radio(p.source.id);return;
+                forget_radio(p.source.id,p.lease);return;
             }
             // Reborrow the same private clock after the exact owner callback.
             // No pointer to an optional book row survives a native call.
-            auto* committed=remember_radio(*still,pose,lease,solved.step);
+            auto* committed=remember_radio(*still,pose,lease,solved.step,p.epoch,p.scene,p.physics);
             if(committed&&committed->affected==previous)committed->affected=plan->affected;
-            else forget_radio(p.source.id);
+            else forget_radio(p.source.id,p.lease);
             return;
         }
         Fvector direction{};float power{},impulse{};
@@ -176,7 +186,7 @@ bool deliver(const Pulse& p){
         const auto still=proof(*zone,p.source.phase.secondary);if(!still||!p.source.same(*still)||!same_frame(p))return;
         // No physics impulse, ordinary event, sound or particle. The native
         // condition owner applies the original supported HP/power portion.
-        (void)native_guest_host_runtime::record_managed_zone(guest,pose,solved.step,++serial,*still,zone->GetHitType(),u16(0),power,direction,secondary,1);
+        (void)registry.record_managed_zone(guest,pose,solved.step,++serial,*still,zone->GetHitType(),u16(0),power,direction,secondary,1);
     });
     return inspected||current;
 }
@@ -184,7 +194,7 @@ bool deliver(const Pulse& p){
 }
 void clear() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    hint.reset();for(auto& p:pending)p.reset();for(auto& c:radio_contacts)c.reset();seen_count=0;
+    hints.clear();for(auto& p:pending)p.reset();for(auto& c:radio_contacts)c.reset();seen_count=0;
 #endif
 }
 bool stock_revision_current(std::uint64_t revision)noexcept{
@@ -202,7 +212,16 @@ void stock_destroyed() noexcept{
 void begin_owner_frame() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{prune(); // keep real same-frame pulses before the Level native update
-        if(!hint_current()){hint.reset();for(auto& p:pending)p.reset();for(auto& c:radio_contacts)c.reset();}
+        if(!allowed()){clear();return;}
+        if(!hints_current()){
+            hints.clear(); // no new source capture from an incomplete cohort
+            // A different departed owner cannot erase an already captured
+            // same-frame stock source for a still exact owner. Its own
+            // delivery reborrows the real role and source before any hit.
+            for(auto& p:pending)if(p&&!same_frame(*p))p.reset();
+            for(auto& c:radio_contacts)if(c&&(!c->lease.alive()||c->epoch!=native::connection_epoch()||
+                c->scene!=addr(g_pGameLevel)||c->physics!=addr(physics_world())))c.reset();
+        }
     }catch(...){clear();}
 #endif
 }
@@ -218,52 +237,64 @@ static bool observe_active_contact(CCustomZone& zone,bool awaken_hairs,bool radi
         // Unlike a pending real pulse, an activation cannot borrow a previous
         // transform. A stock schedule pass without a current solved native
         // body changes absolutely nothing; the next real pass can observe it.
-        if(!hint_current())return false;
+        if(!hints_current())return false;
         const auto step=physics_world()->StepsNum();if(!step)return false;
         const auto source=owned_shape(zone);if(!source){if(radio)forget_radio(zone.ID());return false;}
         const auto state=zone.ZoneState();
         const auto family=managed_zone_stock::family(zone);
         if(!family||radio!=(*family==managed_zone_stock::Family::radiation)||
            (awaken_hairs&&(*family!=managed_zone_stock::Family::hairs||state!=CCustomZone::eZoneStateIdle)))return false;
-        bool contact=false,inspected=false;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(!hint->lease.same_lifetime(lease)||!native_guest_actor::same_identity(hint->actor,pose)||solved.step!=step||
-               !(pose.body==solved.body)||pose.pitch!=solved.pitch||&guest==g_actor||!guest.g_Alive()||!pose.body.health||
-               guest.ID()!=pose.id||entity.ID!=pose.id||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||
-               !guest.Visual()||!guest.GetCForm()||!hint_current())return;
-            inspected=true;
-            const auto checked=owned_shape(zone);if(!checked||!source->same(*checked)||zone.ZoneState()!=state)return;
-            // Do not activate a condition lane that cannot accept the actual
-            // stock no-wound health/power receipt once the blowout occurs.
-            auto& target=const_cast<CActor&>(guest);
-            float stock_speed{};
-            if(awaken_hairs){
-                // The ordinary actor CPHMovementControl::Calculate reads
-                // GetSavedVelocity().magnitude() into fActualVelocity.
-                // This protected controller does not execute generic
-                // Calculate/Hit, so read that SAME original velocity source
-                // from its exact admitted native solved body, not a stale
-                // default GetVelocityActual or a received input speed.
-                auto* support=target.character_physics_support();
-                auto* movement=support?support->movement():nullptr;
-                auto* body=movement?movement->PHCharacter():nullptr;
-                u64 exact_step{};
-                if(!body||!oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&target,exact_step)||
-                   exact_step!=step)return;
-                Fvector saved{};body->GetSavedVelocity(saved);if(!_valid(saved))return;
-                stock_speed=saved.magnitude();
-                if(!std::isfinite(stock_speed)||stock_speed<0.f||stock_speed>200.f)return;
-            }
-            if(!managed_zone_stock::contact(zone,target,awaken_hairs,stock_speed)||
-               !native_guest_host_runtime::managed_zone_ready(guest,pose,step,zone.GetHitType()))return;
-            if(radio&&!remember_radio(*checked,pose,lease,step))return;
-            contact=true;
-        });
-        if(radio&&inspected&&(!current||!contact))forget_radio(zone.ID());
-        if(!current||!contact||!hint_current()||physics_world()->StepsNum()!=step)return false;
-        const auto checked=owned_shape(zone);
-        return checked&&source->same(*checked)&&zone.ZoneState()==state;
+        bool any_contact=false;
+        const auto owners=hints; // numeric/weak owner evidence only
+        for(const auto& hint:owners){
+            bool contact=false,inspected=false;
+            const bool current=native_guest_host_runtime::with_managed_zone_member(hint.lease,[&](native_guest::Registry& registry,const CActor& guest,const CSE_ALifeCreatureActor& entity,
+                const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+                if(!hint.lease.same_lifetime(lease)||!native_guest_actor::same_identity(hint.actor,pose)||solved.step!=step||
+                   !(pose.body==solved.body)||pose.pitch!=solved.pitch||&guest==g_actor||!guest.g_Alive()||!pose.body.health||
+                   guest.ID()!=pose.id||entity.ID!=pose.id||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||
+                   !guest.Visual()||!guest.GetCForm()||!hint_current(hint))return;
+                inspected=true;
+                auto* exact=smart_cast<CCustomZone*>(Level().Objects.net_Find(source->id));
+                if(!exact||addr(exact)!=source->object)return;
+                const auto checked=owned_shape(*exact);if(!checked||!source->same(*checked)||exact->ZoneState()!=state)return;
+                // Do not activate a condition lane that cannot accept the actual
+                // stock no-wound health/power receipt once the blowout occurs.
+                auto& target=const_cast<CActor&>(guest);
+                float stock_speed{};
+                if(awaken_hairs){
+                    // The ordinary actor CPHMovementControl::Calculate reads
+                    // GetSavedVelocity().magnitude() into fActualVelocity.
+                    // This protected controller does not execute generic
+                    // Calculate/Hit, so read that SAME original velocity source
+                    // from its exact admitted native solved body, not a stale
+                    // default GetVelocityActual or a received input speed.
+                    auto* support=target.character_physics_support();
+                    auto* movement=support?support->movement():nullptr;
+                    auto* body=movement?movement->PHCharacter():nullptr;
+                    u64 exact_step{};
+                    if(!body||!oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&target,exact_step)||
+                       exact_step!=step)return;
+                    Fvector saved{};body->GetSavedVelocity(saved);if(!_valid(saved))return;
+                    stock_speed=saved.magnitude();
+                    if(!std::isfinite(stock_speed)||stock_speed<0.f||stock_speed>200.f)return;
+                }
+                if(!managed_zone_stock::contact(*exact,target,awaken_hairs,stock_speed)||
+                   !registry.managed_zone_ready(guest,pose,step,exact->GetHitType()))return;
+                exact=smart_cast<CCustomZone*>(Level().Objects.net_Find(source->id));
+                if(!exact||addr(exact)!=source->object)return;
+                const auto still=owned_shape(*exact);if(!still||!source->same(*still)||exact->ZoneState()!=state)return;
+                if(radio&&!remember_radio(*still,pose,lease,step,hint.epoch,hint.scene,hint.physics))return;
+                contact=true;
+            });
+            if(radio&&(!current||!inspected||!contact))forget_radio(source->id,hint.lease);
+            if(current&&contact&&hint_current(hint))any_contact=true;
+        }
+        if(!any_contact||!allowed()||physics_world()->StepsNum()!=step)return false;
+        auto* exact=smart_cast<CCustomZone*>(Level().Objects.net_Find(source->id));
+        if(!exact||addr(exact)!=source->object)return false;
+        const auto checked=owned_shape(*exact);
+        return checked&&source->same(*checked)&&exact->ZoneState()==state;
     }catch(...){return false;}
 #else
     (void)zone;(void)awaken_hairs;(void)radio;return false;
@@ -282,18 +313,33 @@ bool hairs_awaking_contact(CCustomZone& zone) noexcept{return observe_active_con
 static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!hint_current())return;prune();
-        const auto step=physics_world()->StepsNum();if(!step||step<hint->step||seen_count==capacity)return;
+        if(!hints_current())return;prune();
+        const auto step=physics_world()->StepsNum();if(!step||seen_count==source_capacity)return;
+        const auto owners=hints;
+        for(const auto& hint:owners)if(step<hint.step)return;
+        if(std::size_t(std::count_if(pending.begin(),pending.end(),[](const auto& slot){return !slot;}))<owners.size())return;
         const auto source=proof(zone,secondary);if(!source)return;
         for(std::size_t i=0;i<seen_count;++i)if(seen[i]==source->id)return;
-        seen[seen_count++]=source->id;
-        for(auto& slot:pending)if(!slot){
-            slot.emplace(Pulse{*source,hint->actor,hint->lease,hint->epoch,step,Device.dwFrame,hint->scene,hint->physics});
-            // Some stock callbacks occur before the native owner observes this
-            // frame's physics step. Never test a stale actor XFORM then. Keep
-            // only numeric source evidence until its same actual step is read.
-            if(hint->frame==Device.dwFrame&&hint->step==step){const auto captured=*slot;if(deliver(captured))slot.reset();}
-            return;
+        // The original affect-frame fence admits the source once, but its
+        // real touch/damage receipt belongs to each exact body separately.
+        std::array<std::size_t,owner_capacity> reserved{};std::size_t count=0;
+        struct Reservation {
+            std::array<std::size_t,owner_capacity>& slots;std::size_t& count;bool committed{};
+            ~Reservation(){if(!committed)for(std::size_t i=0;i<count;++i)pending[slots[i]].reset();}
+        } reservation{reserved,count};
+        for(const auto& hint:owners){
+            for(std::size_t i=0;i<pending.size();++i)if(!pending[i]){
+                pending[i].emplace(Pulse{*source,hint.actor,hint.lease,hint.epoch,step,Device.dwFrame,hint.scene,hint.physics});
+                reserved[count++]=i;break;
+            }
+        }
+        if(count!=owners.size())return;
+        reservation.committed=true;seen[seen_count++]=source->id;
+        // Some stock callbacks precede the native owner observation of the
+        // current physics step. Keep only the real source/owner evidence.
+        for(std::size_t i=0;i<count;++i){
+            auto& slot=pending[reserved[i]];
+            if(slot&&owners[i].frame==Device.dwFrame&&owners[i].step==step){const auto captured=*slot;if(deliver(captured))slot.reset();}
         }
     }catch(...){}
 #else
@@ -309,14 +355,16 @@ void refresh_owner_frame() noexcept{
         // This is the real post-controller-read Level frame. No future frame
         // or physics step can turn an old phase pulse into damage.
         for(auto& p:pending)if(p){const auto captured=*p;(void)deliver(captured);p.reset();}
-        hint.reset();std::optional<Hint> observed;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(solved.step&&solved.step==physics_world()->StepsNum()&&pose.body==solved.body&&pose.pitch==solved.pitch&&actor.g_Alive()&&pose.body.health&&
+        hints.clear();std::vector<Hint> observed;bool malformed=false;
+        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            if(observed.size()<owner_capacity&&solved.step&&solved.step==physics_world()->StepsNum()&&pose.body==solved.body&&pose.pitch==solved.pitch&&actor.g_Alive()&&pose.body.health&&
                actor.ID()==pose.id&&entity.ID==pose.id&&&actor!=g_actor&&!actor.spatial.node_ptr&&lease.alive())
-                observed.emplace(Hint{pose,lease,native::connection_epoch(),solved.step,Device.dwFrame,addr(g_pGameLevel),addr(physics_world()),Clock::now()});
+                observed.push_back(Hint{pose,lease,native::connection_epoch(),solved.step,Device.dwFrame,addr(g_pGameLevel),addr(physics_world()),Clock::now()});
+            else malformed=true;
         });
-        if(current&&observed)hint=std::move(observed);
+        if(current&&!malformed&&!observed.empty())hints=std::move(observed);
+        else for(auto& c:radio_contacts)c.reset(); // no future dose from an unverified contact gap
     }catch(...){clear();}
 #endif
 }

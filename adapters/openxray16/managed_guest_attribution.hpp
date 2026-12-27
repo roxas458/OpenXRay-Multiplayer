@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
+#include "oxrmp/dropin_bootstrap.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -187,14 +188,50 @@ class Ledger final {
     struct Pending {Context context;Source source;Receipt receipt;std::uint64_t token;bool mutating=false;};
     Snapshot snapshot_;
     std::optional<Pending> pending_;
-    std::optional<Source> last_; // weak lifetime + high water; never an actor ID
-    std::optional<Source> retired_history_; // any still-live outgoing owner must actually retire before new history
+    struct OwnerHistory{personal::Guid member;Source source;};
+    // Each living native role has its OWN impact serial high water. The
+    // single global pending transaction and receipt ordinal remain shared.
+    std::array<std::optional<OwnerHistory>,bootstrap::max_managed_guests> owners_{};
+    std::optional<Source> last_; // exact most recent synchronous release only
+    std::array<lifetime::Mark,bootstrap::max_managed_guests> outgoing_roles_{};
+    bool outgoing_overflow_{}; // impossible under the ordinary role cap; fail closed if violated
     std::uint64_t token_{};
     bool broken_=false,loading_=false;
     lifetime::Owner life_;
     mutable std::mutex mutex_;
     bool blocked_unlocked()const noexcept{return broken_||loading_||pending_.has_value();}
     bool has_history_unlocked()const noexcept{return !snapshot_.entries.empty();}
+    static bool live(const OwnerHistory& row)noexcept{return row.source.role.alive()||row.source.lease.alive();}
+    bool outgoing_live()const noexcept{
+        return outgoing_overflow_||std::any_of(outgoing_roles_.begin(),outgoing_roles_.end(),[](const auto& role){return role.alive();});
+    }
+    bool ready_unlocked(const Context& context)const noexcept{
+        return !blocked_unlocked()&&context.valid()&&snapshot_.entries.size()<capacity&&token_!=UINT64_MAX&&
+            !outgoing_live()&&(!has_history_unlocked()||snapshot_.context==context);
+    }
+    // A disconnected socket alone is not proof its physical role retired.
+    // The old exact member stays blocked until that native role mark dies.
+    std::optional<OwnerHistory>* owner_slot(const personal::Binding& member,const Source& source)noexcept{
+        std::optional<OwnerHistory>* chosen=nullptr;std::optional<OwnerHistory>* free=nullptr;
+        for(auto& row:owners_){
+            if(row&&!live(*row))row.reset();
+            if(!row){if(!free)free=&row;continue;}
+            if(row->source.same_owner(source)){
+                if(chosen||row->member!=member.player()||source.serial<=row->source.serial)return nullptr;
+                chosen=&row;continue;
+            }
+            // A fresh role under the same retained exact lease/member may
+            // start its own counters only after actual old role retirement.
+            if(row->source.lease.same(source.lease)&&!row->source.role.alive()&&row->member==member.player()){
+                if(chosen)return nullptr;chosen=&row;continue;
+            }
+            const std::array<lifetime::Mark,4> old{{row->source.lease,row->source.role,row->source.child,row->source.transaction}};
+            const std::array<lifetime::Mark,4> next{{source.lease,source.role,source.child,source.transaction}};
+            if(row->member==member.player())return nullptr;
+            for(const auto& a:old)for(const auto& b:next)if(a.same(b))return nullptr;
+        }
+        return chosen?chosen:free;
+    }
     bool owns(const Attempt& a)const noexcept{return pending_&&a.token_&&pending_->token==a.token_&&life_.mark().same(a.owner_);}
     bool matches_unlocked(const Attempt& a,const personal::Binding& member,const Source& source,const Target& target,float before)const noexcept{
         return owns(a)&&pending_->context.campaign==member.campaign()&&pending_->receipt.member==member.player()&&
@@ -204,7 +241,17 @@ class Ledger final {
         return !blocked_unlocked()&&last_&&last_->same(source)&&has_history_unlocked()&&snapshot_.entries.back()==receipt;
     }
     void begin_native_load_unlocked()noexcept{
-        if(last_&&last_->lease.alive()&&last_->role.alive())retired_history_=last_;
+        // Preserve EVERY outgoing actual role until its native retirement,
+        // even if the socket already expired or the stock loader entered
+        // twice (reader entry followed by exact decoded root staging).
+        for(auto& row:owners_)if(row){
+            const auto role=row->source.role;
+            if(role.alive()&&std::none_of(outgoing_roles_.begin(),outgoing_roles_.end(),[&](const auto& old){return old.same(role);})){
+                auto free=std::find_if(outgoing_roles_.begin(),outgoing_roles_.end(),[](const auto& old){return !old.alive();});
+                if(free==outgoing_roles_.end())outgoing_overflow_=true;else *free=role;
+            }
+            row.reset();
+        }
         snapshot_=Snapshot{};pending_.reset();last_.reset();broken_=false;loading_=true;
     } // token_ never resets
 public:
@@ -214,26 +261,31 @@ public:
     bool has_history()const noexcept{std::lock_guard<std::mutex> lock(mutex_);return has_history_unlocked();}
     bool ready(const Context& context)const noexcept{
         std::lock_guard<std::mutex> lock(mutex_);
-        return !blocked_unlocked()&&context.valid()&&snapshot_.entries.size()<capacity&&token_!=UINT64_MAX&&
-            (!retired_history_||!retired_history_->lease.alive()||!retired_history_->role.alive())&&(!has_history_unlocked()||snapshot_.context==context);
+        return ready_unlocked(context);
+    }
+    bool ready(const Context& context,const personal::Binding& member,const lifetime::Mark& lease)const noexcept{
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!ready_unlocked(context)||member.campaign()!=context.campaign||member.player()==context.campaign||!lease.alive())return false;
+        bool free=false,matched=false;
+        for(const auto& row:owners_){
+            if(!row||!live(*row)){free=true;continue;}
+            if(row->source.lease.same(lease)){
+                if(matched||row->member!=member.player())return false;
+                matched=true;
+            }else if(row->member==member.player()||row->source.role.same(lease)||row->source.child.same(lease)||row->source.transaction.same(lease))return false;
+        }
+        return matched||free;
     }
     std::optional<Attempt> begin(const Context& context,const personal::Binding& member,const Source& source,const Target& target,float before)noexcept{
         try{
             const std::lock_guard<std::mutex> lock(mutex_);
-            if(blocked_unlocked()||!context.valid()||member.campaign()!=context.campaign||member.player()==context.campaign||!source.valid()||!target.valid()||
-               !std::isfinite(before)||before<=0.f||before>1.f||snapshot_.entries.size()>=capacity||token_==UINT64_MAX||
-               (has_history_unlocked()&&!(snapshot_.context==context)))return {};
-            if(retired_history_){
-                if(retired_history_->lease.alive()&&retired_history_->role.alive())return {};
-                retired_history_.reset();
-            }
-            if(last_){
-                if(last_->same_owner(source)){if(source.serial<=last_->serial)return {};}
-                else if(last_->lease.alive()&&last_->role.alive())return {}; // never replace another still-live native role
-            }
+            if(!ready_unlocked(context)||member.campaign()!=context.campaign||member.player()==context.campaign||!source.valid()||!target.valid()||
+               !source.serial||!std::isfinite(before)||before<=0.f||before>1.f)return {};
+            auto* slot=owner_slot(member,source);if(!slot)return {};
             // No vector allocation after the actual stock effect starts.
             if(snapshot_.entries.capacity()==snapshot_.entries.size())snapshot_.entries.reserve((std::min)(capacity,(std::max)(std::size_t(32),snapshot_.entries.size()*2)));
-            pending_=Pending{context,source,Receipt{snapshot_.entries.size()+1,member.player(),target,before,before,true},++token_};last_=source;
+            pending_=Pending{context,source,Receipt{snapshot_.entries.size()+1,member.player(),target,before,before,true},++token_};
+            slot->emplace(OwnerHistory{member.player(),source});last_=source;
             return Attempt(token_,life_.mark());
         }catch(...){return {};}
     }

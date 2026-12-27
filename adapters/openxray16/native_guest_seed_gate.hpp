@@ -1,6 +1,7 @@
 #pragma once
 #include "pending_resident_book.hpp"
 #include "managed_avatar.hpp"
+#include "managed_guest_party.hpp"
 #include <thread>
 
 namespace oxrmp::native_guest_seed {
@@ -74,7 +75,9 @@ public:
 struct Solved{Seed seed;std::uint64_t step{};bool moving{};Direction direction=Direction::forward;std::optional<managed_avatar::Frame> rig{};};
 struct SolvedSample{Solved solved;std::uint64_t sampled_ms{};lifetime::Mark role;};
 class Handoff final{
-    struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;Sample initial;std::optional<SolvedSample> actual;bool retired{},withdrawn{};};
+    struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;Sample initial;std::optional<personal::Binding> member;std::optional<SolvedSample> actual;bool retired{},withdrawn{};};
+    struct Configured{observer_control::Scope scope;managed_guest_party::Roster roster;};
+    std::optional<Configured> configured_;
     std::array<std::optional<Row>,bootstrap::max_managed_guests> rows_{};
     std::size_t active_limit_{};
     std::thread::id thread_{};
@@ -100,11 +103,22 @@ class Handoff final{
         return nullptr;
     }
 public:
-    // The production PendingResidents instance retains the deliberately
-    // conservative one-live role limit. Three exact independently proven
-    // owner rows can be exercised without changing live gameplay admission.
+    // Bare construction keeps a one-live fixture policy. The production
+    // owner uses configure_party only with a sealed exact local transport
+    // roster; independent stock body/recovery authorization still occurs
+    // in the actual native Registry before every new role.
     explicit Handoff(std::size_t active_limit=1)noexcept:
         active_limit_(active_limit&&active_limit<=rows_.size()?active_limit:0){}
+    bool configure_party(const observer_control::Scope& scope,const managed_guest_party::Roster& roster)noexcept{
+        try{
+            if((thread_!=std::thread::id{}&&!thread())||!scope.active()||!managed_guest_party::valid(roster))return false;
+            if(configured_&&configured_->scope.same(scope)&&managed_guest_party::same(configured_->roster,roster))return true;
+            // Do not increase/decrease or change identity of an occupied
+            // lane bank. A change requires complete old native inverses.
+            for(const auto& row:rows_)if(row&&!reusable(*row))return false;
+            configured_.emplace(Configured{scope,roster});thread_=std::this_thread::get_id();return true;
+        }catch(...){return false;}
+    }
     bool held(const observer_control::Lease& lease)const noexcept{
         if(!thread())return false;
         // Immutable offer equality even after role retirement: no stale
@@ -112,21 +126,31 @@ public:
         for(const auto& row:rows_)if(row&&same_ticket(row->lease,lease))return true;
         return false;
     }
-    bool available(const observer_control::Lease& lease)const noexcept{
-        if(!active_limit_||(thread_!=std::thread::id{}&&!thread())||!lease.alive()||held(lease))return false;
+    bool available(const observer_control::Lease& lease,const personal::Binding* member=nullptr)const noexcept{
+        if((thread_!=std::thread::id{}&&!thread())||!lease.alive()||held(lease))return false;
+        const auto limit=configured_?configured_->roster.members.size():active_limit_;
+        if(!limit)return false;
+        if(configured_){
+            const auto& scope=configured_->scope;
+            if(!member||!managed_guest_party::contains(configured_->roster,*member)||
+               !observer_action::matches(*member,lease.offer())||scope.session!=lease.session()||
+               scope.world!=lease.world()||scope.level!=lease.offer().base.level)return false;
+        }else if(member)return false; // no unconfigured stable-member grant
         std::size_t occupied=0;
         for(const auto& row:rows_)if(row&&!reusable(*row)){
             if(row->lease.peer()==lease.peer()||row->lease.body_lifetime().same(lease.body_lifetime())||
-               row->lease.control_lifetime().same(lease.control_lifetime()))return false;
+               row->lease.control_lifetime().same(lease.control_lifetime())||
+               (member&&row->member&&observer_action::same(*row->member,*member)))return false;
             ++occupied;
         }
-        return occupied<active_limit_;
+        return occupied<limit;
     }
-    bool begin(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Sample& initial,std::uint64_t now)noexcept{
+    bool begin(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Sample& initial,std::uint64_t now,const personal::Binding* member=nullptr)noexcept{
         try{
             if(!scope.active()||!lease.alive()||lease.session()!=scope.session||lease.world()!=scope.world||
                lease.offer().base.level!=scope.level||!role.alive()||role.same(lease.body_lifetime())||role.same(lease.control_lifetime())||
-               !valid(initial.seed)||now<initial.sampled_ms||now-initial.sampled_ms>=150||!available(lease))return false;
+               !valid(initial.seed)||now<initial.sampled_ms||now-initial.sampled_ms>=150||!available(lease,member)||
+               (configured_&&!configured_->scope.same(scope)))return false;
             std::optional<Row>* slot=nullptr;
             for(auto& row:rows_){
                 if(!row||reusable(*row)){if(!slot)slot=&row;continue;}
@@ -135,7 +159,7 @@ public:
                    row->role.same(lease.control_lifetime()))return false;
             }
             if(!slot)return false;
-            slot->emplace(Row{scope,lease,role,initial,{},false,false});thread_=std::this_thread::get_id();return true;
+            slot->emplace(Row{scope,lease,role,initial,member?std::optional<personal::Binding>(*member):std::nullopt,{},false,false});thread_=std::this_thread::get_id();return true;
         }catch(...){return false;}
     }
     bool live(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role)const noexcept{
@@ -178,7 +202,7 @@ public:
     }
     bool clear()noexcept{
         for(const auto& row:rows_)if(row&&(!thread()||!reusable(*row)))return false;
-        for(auto& row:rows_)row.reset();thread_={};return true;
+        for(auto& row:rows_)row.reset();configured_.reset();thread_={};return true;
     }
 };
 }

@@ -175,6 +175,9 @@ int main(){
         const auto key=hor::key(*package);const personal::Store store(dir);
         const hor::Candidate candidate{*package,*proof,image,transfer,true};hor::Gate gate;
         CHECK(gate.await_first(owner,hor::Life::alive,candidate));
+        CHECK(gate.managed_enrollment_ready(owner,base,*primary,true));
+        CHECK(!gate.managed_enrollment_ready(owner,base,*primary,false));
+        for(const auto& key:*roster)if(!pi::same(key,*primary))CHECK(!gate.managed_enrollment_ready(owner,base,key,true));
         std::optional<pi::FirstEnrollment> first,returning;std::vector<std::optional<pi::FirstEnrollment>> siblings,restored_siblings;
         const auto group=pi::prepare(store,profile,*campaign,key,*primary,pi::Approval::first,[]{return true;},true,
             &first,personal::StarterKit::managed_supplies,{},*roster,&siblings);
@@ -182,6 +185,8 @@ int main(){
         CHECK(siblings[0]->secondary()&&siblings[1]->secondary()&&!pi::same(siblings[0]->binding(),siblings[1]->binding()));
         CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*siblings[0])); // cannot arm before actual primary
         CHECK(gate.confirm_first(owner,hor::Life::alive,base,*first));
+        for(const auto& key:*roster)CHECK(gate.managed_enrollment_ready(owner,base,key,false));
+        auto bad_base=base;++bad_base.generation;CHECK(!gate.managed_enrollment_ready(owner,bad_base,*primary,true));
         CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*siblings[0])); // burned early receipt
         const auto* row=pi::select_member(*group,siblings[1]->binding());CHECK(row);
         CHECK(gate.managed_checkpoint_ready(owner,base,row->key));

@@ -145,6 +145,43 @@ int main(){
         auto bad=npc_surge;bad.graph.nodes[1].conditions.push_back("stock_fixture.has_supply");
         bad.reviewed.at("1").push_back({"medkit",true});CHECK(!sd::valid(bad));
     }
+    {
+        namespace sa=stock_alife_condition;
+        // Real original Jupiter scientist products gate: completed OR failed,
+        // never both. A different guest cannot keep a stale world choice.
+        const auto* rule=sa::find("dialogs_jupiter.jup_b47_actor_can_take_task");
+        CHECK(rule);
+        const auto original_products_condition=[&](sd::Frame& frame,const sd::InfoFlags& flags){
+            frame.info_reads.clear();
+            const auto value=sa::evaluate(*rule,[&](std::string_view id){
+                return sd::info_predicate(flags,frame.info_reads,std::string(id),true);
+            });
+            if(value)frame.reviewed[""]={{"stock_alife_info:dialogs_jupiter.jup_b47_actor_can_take_task",*value}};
+            return value;
+        };
+        auto products=f;products.graph.conditions={std::string(rule->callback)};
+        CHECK(original_products_condition(products,{"jup_b6_task_done"})==true&&products.info_reads.size()==2);
+        CHECK(sd::valid(products));auto op=s.begin(products,now);CHECK(op);
+        auto original_products_recheck=products;
+        CHECK(original_products_condition(original_products_recheck,{"jup_b6_task_fail"})==true);
+        CHECK(!s.choose(original_products_recheck,op->token,"0",now)&&!s.active()); // same result, different world flags
+        CHECK(original_products_condition(products,{"jup_b6_task_done","jup_b6_task_fail"})==false);
+        CHECK(original_products_condition(products,{})==false);
+        // Every supported rule reads its complete fixed flag set. An
+        // unavailable later flag refuses even an otherwise permitted branch.
+        for(const auto& item:sa::rules){
+            unsigned reads=0;
+            CHECK(!sa::evaluate(item,[&](std::string_view)->std::optional<bool>{
+                return ++reads==item.count?std::nullopt:std::optional<bool>(true);
+            }));
+            CHECK(reads==item.count);
+        }
+        auto npc=f;npc.graph.nodes[1].conditions={std::string(rule->callback)};
+        npc.reviewed={{"1",{{"stock_alife_info:"+std::string(rule->callback),true}}}};
+        CHECK(sd::valid(npc));
+        npc.graph.nodes[1].conditions.push_back("stock_fixture.has_supply");CHECK(!sd::valid(npc));
+        CHECK(!sa::find("dialogs_jupiter.unknown"));
+    }
     // A real local observer-control Lease provides the live lifetime
     // witness. Throw after the actual provider produced its immutable
     // final result but before the exact deferred ordinal was consumed.

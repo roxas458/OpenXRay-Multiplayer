@@ -31,6 +31,7 @@ extern float cammera_into_collision_shift;
 #include "stock_script_shape_lua.hpp"
 #include "stock_level_condition_native.hpp"
 #include "stock_surge_condition_native.hpp"
+#include "stock_alife_condition_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "NET_Queue.h"
@@ -1019,6 +1020,13 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             const auto read=stock_surge_condition::review(GEnv.ScriptEngine->lua(),callback);
             if(!read)return {}; // no guessed sky phase or member callback fallback
             identity=read->identity;return read->passed;
+        }
+        if(sd::alife_condition_name(callback)){
+            const auto checked=stock_alife_condition::review(GEnv.ScriptEngine->lua(),callback,[&](std::string_view id){
+                const std::string flag(id);return sd::info_predicate(known,reads,flag,true);
+            });
+            if(!checked)return {}; // unknown helper/simulator is not an absent world flag
+            identity="stock_alife_info:"+callback;return *checked;
         }
         const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
         if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||

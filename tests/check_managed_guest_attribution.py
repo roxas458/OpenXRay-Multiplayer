@@ -41,7 +41,7 @@ ordered(ledger,'std::optional<Receipt> commit(','receipt.after=actual_after','re
 assert 'native_death&&after==-1.f&&native_death->matches(source,target)' in rollback
 assert 'if(context&&observed&&source.domain==managed_guest_attribution::SourceDomain::gear&&pending_inventory::managed_discharge_custody_current(source.transaction))' in rollback # actual sealed stock death only
 assert 'source.role' not in receipt and 'destroy_revision' in ledger and 'life_.mark().same(a.owner_)' in ledger
-assert 'retired_history_->lease.alive()&&retired_history_->role.alive()' in ledger
+assert 'outgoing_live()' in ledger and 'row->source.role' in ledger and 'role.alive()' in ledger
 assert 'managed_guest_attribution::ledger().faulted()' in between(rollback,'bool recovery_required()','bool blocks_travel()')
 assert 'route_.source.party.world==*facts.attribution_world' in read(paths/'native_arrival_writer.hpp')
 print('MANAGED_GUEST_ATTRIBUTION_SOURCE_OK immutable history in actual optional ALife root chunk; exact member/world, one native receipt, no stock killer ID, real load replaces prior history')

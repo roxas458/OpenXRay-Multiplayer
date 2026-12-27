@@ -290,6 +290,19 @@ class Runtime final {
         book_=std::move(book);frozen_=false;return true;
     }
 public:
+    static bool group_available(const Anchor& a){
+        const personal::Store store(a.root);const auto group=store.load_checkpoint(a.package.target,a.package.campaign,a.key());
+        if(exact_group(group,a.party,true))return select_member(group.members,a.binding)!=nullptr;
+        return group.status==personal::Status::missing&&managed_first_kit().has_value()&&pristine_namespace();
+    }
+    bool admission_ready(const Anchor& a,const managed_supply::TransportWorld& live)const{
+        if((lane_&&!same(*lane_,a.binding))||(known_&&!same(*known_,a.binding))||book_||frozen_||failed_||capture_pending_||
+           route_source_||custody_.live()||pending_first_||world_busy()||!group_available(a))return false;
+        if(!custody_.engaged())return !managed_world_;
+        const auto durable=managed_source(a);const auto* base=custody_.retired_source();
+        return durable&&base&&managed_supply::same(*base,*durable)&&managed_world_&&
+            managed_supply::same_stock_world(*managed_world_,live)&&managed_world_->epoch<=live.epoch&&retired_.can_resume(*durable,live);
+    }
     explicit Runtime(std::optional<personal::Binding> member={}):lane_(std::move(member)){}
     std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready,std::vector<std::optional<FirstEnrollment>>* siblings=nullptr){
         if((lane_&&!same(*lane_,key))||!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||world_busy())return {};
@@ -1163,6 +1176,12 @@ public:
             (!other->view_scope_||!guest_story::coexist_managed(scope,*other->view_scope_)))return false;
         return true;
     }
+    bool admission_ready(const Anchor& a,const managed_supply::TransportWorld& live)const{
+        if(freezing_||provider!=CaptureProvider::none||route_||faulted()||world_busy()||a.party.size()<2||!share_base(a,live))return false;
+        const auto* lane=find(a.binding);
+        if(lane)return lane->admission_ready(a,live);
+        return Runtime::group_available(a)&&std::any_of(lanes_.begin(),lanes_.end(),[](const auto& slot){return !slot;});
+    }
     std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& binding,lifetime::Mark owner,const Witness& first_equipment){
         if(freezing_||provider!=CaptureProvider::none||route_||faulted()||world_busy()||for_owner(owner))return {};
         const auto a=current_anchor(&binding);const auto live=live_transport_world();
@@ -1321,9 +1340,25 @@ void finish_save(bool published){
     }catch(...){}
 }
 }
+bool managed_admission_ready(const observer_control::Lease& lease,const personal::Binding& binding)noexcept{
+    try{
+        if(!managed_requested()||provider!=CaptureProvider::none||world_busy()||managed_checkpoint_faulted()||Device.Paused())return false;
+        const auto a=current_anchor(&binding);const auto live=live_transport_world();const auto paired=native::observer_action_binding(lease);
+        if(!a||!live||!paired||!same(*paired,binding)||!native::observer_control_active(lease)||!matches_offer(*a,lease,binding)||
+           !managed_supply::same_profile(live->profile,a->package.target)||!(live->world==a->package.world)||live->campaign!=a->package.campaign||
+           live->root!=a->root||live->epoch!=a->authority.session||
+           !party_rollback::managed_enrollment_ready(binding,lease,managed_first_kit().has_value()&&pristine_namespace()))return false;
+        // Unlike checkpoint publication, a pending pre-body role NEED NOT
+        // already be present in native_guest_party_members(). The registry
+        // verifies every actual existing owner and actual new body itself.
+        const bool ready=a->party.size()>1||party_runtime().selected()?party_runtime().admission_ready(*a,*live):runtime().admission_ready(*a,*live);
+        const auto now=current_anchor(&binding);const auto stock=live_transport_world();
+        return ready&&now&&equal(*a,*now)&&stock&&managed_supply::same_stock_world(*live,*stock)&&live->epoch==stock->epoch&&matches_offer(*now,lease,binding);
+    }catch(...){return false;}
+}
 std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m,const Witness& first_equipment_ready) noexcept {
     try{
-        if(provider!=CaptureProvider::none)return {};
+        if(provider!=CaptureProvider::none||!managed_admission_ready(l,b))return {};
         const auto anchor=current_anchor(&b);
         if(!anchor)return {};
         if(anchor->party.size()>1||party_runtime().selected())return party_runtime().acquire(l,b,m,first_equipment_ready);

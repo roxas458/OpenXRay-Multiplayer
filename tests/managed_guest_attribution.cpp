@@ -45,6 +45,10 @@ int main(){
     auto stale_role=source;stale_role.role=reused_role.mark();stale_role.serial=1;
     CHECK(!ledger.begin(context,*other,stale_role,target,.5f)); // previous exact role still alive
     role.retire();CHECK(!source.valid());
+    CHECK(!ledger.begin(context,*other,stale_role,target,.5f)); // a still-bound lease cannot adopt a different member
+    lease.retire();child.retire();
+    lifetime::Owner other_lease,other_child,other_tx;
+    stale_role.lease=other_lease.mark();stale_role.child=other_child.mark();stale_role.transaction=other_tx.mark();
     auto uncertain=ledger.begin(context,*other,stale_role,target,.5f);CHECK(uncertain);
     CHECK(ledger.enter_native_mutation(*uncertain,*other,stale_role,target,.5f));
     CHECK(!ledger.commit(*uncertain,context,stale_role,target,0.f,true)); // incoherent actual terminal readback
@@ -55,7 +59,7 @@ int main(){
     CHECK(ledger.restore(ga::inspect_root(prior.data(),prior.size()),context));
     CHECK(ledger.writer(context)==exact&&!ledger.commit(*uncertain,context,stale_role,target,.1f,true));
     stale_role.serial++;CHECK(!ledger.begin(context,*other,stale_role,target,.5f)); // actual old role must retire across native load
-    lease.retire();reused_role.retire();child.retire();CHECK(!ledger.begin(context,*member,source,target,.5f));
+    other_lease.retire();reused_role.retire();other_child.retire();CHECK(!ledger.begin(context,*member,source,target,.5f));
     lifetime::Owner new_lease,new_role,new_child,new_tx,cancelled_tx;ga::Source returning{new_lease.mark(),new_role.mark(),new_child.mark(),1,new_tx.mark()};
     auto denied=returning;denied.transaction=cancelled_tx.mark();
     auto pristine=ledger.begin(context,*other,denied,target,.4f);CHECK(pristine&&ledger.cancel(*pristine)&&!ledger.blocked());
@@ -127,6 +131,40 @@ int main(){
     const auto flight_save=flight_ledger.writer(context);CHECK(flight_save&&flight_save->at(4)==2);
     const auto flight_read=ga::decode(flight_save->data(),flight_save->size());
     CHECK(flight_read&&flight_read->entries.size()==2&&flight_read->entries.back()==*flight_death);
+    // Actual independent local receipts for three simultaneously alive
+    // role/lease pairs can alternate in the same canonical history. No
+    // owner may reset an earlier serial or seize another live source.
+    {
+        const auto third_member=personal::bind_guest(profile,context.campaign,{81,82});CHECK(third_member);
+        lifetime::Owner a_lease,a_role,a_child,a_tx,b_lease,b_role,b_child,b_tx,c_lease,c_role,c_child,c_tx;
+        ga::Source a{a_lease.mark(),a_role.mark(),a_child.mark(),1,a_tx.mark()};
+        ga::Source b{b_lease.mark(),b_role.mark(),b_child.mark(),1,b_tx.mark()};
+        ga::Source c{c_lease.mark(),c_role.mark(),c_child.mark(),1,c_tx.mark()};
+        ga::Ledger party;
+        const auto commit=[&](const auto& member,const ga::Source& stamp){
+            auto attempt=party.begin(context,member,stamp,target,.8f);
+            return attempt&&party.enter_native_mutation(*attempt,member,stamp,target,.8f)?
+                party.commit(*attempt,context,stamp,target,.7f,true):std::nullopt;
+        };
+        CHECK(party.ready(context,*member,a_lease.mark())&&party.ready(context,*other,b_lease.mark()));
+        const auto a1=commit(*member,a),b1=commit(*other,b),c1=commit(*third_member,c);
+        CHECK(a1&&b1&&c1&&a1->ordinal==1&&b1->ordinal==2&&c1->ordinal==3); // interleaved native party attribution
+        CHECK(!party.ready(context,*other,a_lease.mark())&&!party.begin(context,*other,a,target,.6f));
+        CHECK(!party.begin(context,*member,a,target,.6f)&&!party.begin(context,*other,b,target,.6f));
+        lifetime::Owner a_second;b.serial++;auto cancelled=party.begin(context,*other,b,target,.6f);CHECK(cancelled&&party.cancel(*cancelled));
+        CHECK(!party.begin(context,*other,b,target,.6f));
+        ++a.serial;a.transaction=a_second.mark();const auto a2=commit(*member,a);CHECK(a2&&a2->ordinal==4);
+        CHECK(!party.fault_committed(*c1,c)); // older owner cannot poison current receipt
+        const auto encoded=party.writer(context);CHECK(encoded);
+        const auto decoded=ga::decode(encoded->data(),encoded->size());CHECK(decoded&&decoded->entries.size()==4&&decoded->entries[1].member==other->player());
+        party.begin_native_load();party.begin_native_load();CHECK(party.restore({ga::Load::present,*decoded},context));
+        a_lease.retire();b_lease.retire();c_lease.retire();
+        lifetime::Owner next_lease,next_role,next_child,next_tx;
+        ga::Source next{next_lease.mark(),next_role.mark(),next_child.mark(),1,next_tx.mark()};
+        CHECK(!party.ready(context)&&!party.begin(context,*member,next,target,.8f));
+        a_role.retire();CHECK(!party.ready(context));b_role.retire();CHECK(!party.ready(context));
+        c_role.retire();CHECK(party.ready(context,*member,next_lease.mark())&&commit(*member,next));
+    }
     ga::Snapshot full{context,{}};full.entries.reserve(ga::capacity);
     for(std::size_t i=0;i<ga::capacity;++i){auto row=*first;row.ordinal=i+1;full.entries.push_back(row);}
     ledger.begin_native_load();CHECK(ledger.restore({ga::Load::present,std::move(full)},context));

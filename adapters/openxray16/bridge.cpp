@@ -46,6 +46,7 @@ native_guest_transport::Fence prepared_transport;
 // borrow during ordinary stop/teardown before the Endpoint destructor runs.
 struct PreparedTransportExitGuard {~PreparedTransportExitGuard(){if(!prepared_transport.idle())std::abort();}} prepared_transport_exit;
 std::vector<PreparedParticipant> prepared_nominations;
+std::optional<managed_guest_party::Roster> prepared_party;
 #endif
 Replicas replicas;
 std::optional<TalkRequest> talk_requested;
@@ -123,7 +124,7 @@ void handoff_observe(const handoff_wire::Packet&);
 void clear_connection() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     if(!prepared_transport.before_reset(endpoint.get(),epoch))std::abort(); // fixture only, do not delete a borrowed endpoint
-    prepared_nominations.clear();
+    prepared_nominations.clear();prepared_party.reset();
 #endif
     resident_host_open=resident_guest_requested=false;resident_guest_retry={};
     host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};probe_stage_stamp=0;probe_published_notice=false;
@@ -498,22 +499,44 @@ bool prepared_transport_allowed(){
         flag_enabled("OXRMP_HOST_OBSERVER_ACTIONS")&&dropin_local::opt_in()&&address=="127.0.0.1"&&
         endpoint&&epoch&&!ordinary_host_pending()&&sync_members().empty();
 }
-// Build current candidate set from exact owner-frame leases only. Do not
-// trust a candidate's claimed member, a numeric peer, or a duplicate body.
-std::optional<std::vector<PreparedParticipant>> paired_preparations(const std::vector<observer_control::Lease>& candidates){
+// Read the launcher-owned primary and full roster, independent of remotely
+// claimed names or the order in which the pending sockets arrive. Recheck
+// primary against a second read rather than mixing two mutable config views.
+std::optional<managed_guest_party::Roster> prepared_local_party(const observer_control::Lease& lease){
+    if(!observer_native_enabled()||!flag_enabled("OXRMP_HOST_OBSERVER_ACTIONS")||
+       lease.session()!=epoch||!endpoint->observer_control_active(lease))return {};
+    const auto dir=dropin_local::configured();
+    const auto first=dropin_member::binding(dir,profile,lease.offer().campaign);
+    auto members=dropin_member::party_bindings(dir,profile,lease.offer().campaign);
+    const auto checked=dropin_member::binding(dir,profile,lease.offer().campaign);
+    if(!first||!members||!checked||!observer_action::same(*first,*checked))return {};
+    managed_guest_party::Roster roster{*first,std::move(*members)};
+    return managed_guest_party::valid(roster)?std::optional<managed_guest_party::Roster>(std::move(roster)):std::nullopt;
+}
+struct PreparedSet{std::vector<PreparedParticipant> rows;std::optional<managed_guest_party::Roster> party;};
+// Build exact current candidate set under ONE configured protected party.
+// A changed primary or member set cannot adopt a surviving native role.
+std::optional<PreparedSet> paired_preparations(const std::vector<observer_control::Lease>& candidates,
+        const managed_guest_party::Roster* sealed=nullptr){
     if(candidates.size()>bootstrap::max_guests)return {};
-    std::vector<PreparedParticipant> rows;
+    PreparedSet result;auto& rows=result.rows;
+    if(sealed)result.party=*sealed;
     for(const auto& l:candidates){
-        if(!local_observer_actions(l)||!endpoint->enable_native_guest_actor_host())continue;
+        if(!endpoint->observer_control_active(l))continue;
+        auto local=prepared_local_party(l);
+        if(!local||(result.party&&!managed_guest_party::same(*result.party,*local)))return {};
+        if(!endpoint->enable_observer_party_actions_host(local->members)||!endpoint->enable_native_guest_actor_host())continue;
         const auto m=endpoint->native_guest_actor_binding(l);if(!m)continue;
+        if(!managed_guest_party::contains(*local,*m))return {};
         // Legacy observer candidates are filtered above; only actual paired
         // native owners consume the bounded managed party capacity.
         if(rows.size()>=bootstrap::max_managed_guests)return {};
         for(const auto& old:rows)if(old.lease.same_lifetime(l)||old.lease.peer()==l.peer()||
                 old.member.player()==m->player())return {};
+        if(!result.party)result.party=std::move(local);
         rows.push_back({l,*m});
     }
-    return rows;
+    return result;
 }
 
 }
@@ -523,44 +546,54 @@ std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const st
         if(!prepared_transport_allowed()||!prepared_transport.idle()||!owner.alive()||!context||!retire||
            candidates.empty()||candidates.size()>bootstrap::max_guests)return {};
         auto selected=paired_preparations(candidates);
-        if(!selected||selected->empty()){endpoint->disable_native_guest_actor_host();return {};}
+        if(!selected||!selected->party||selected->rows.empty()){endpoint->disable_native_guest_actor_host();return {};}
         // Preserve the first nomination only as the initial source-compatible
         // witness. The independent borrow owns the entire protected Registry.
-        auto result_lease=selected->front().lease;auto result_member=selected->front().member;
-        prepared_nominations=std::move(*selected);
+        auto result_lease=selected->rows.front().lease;auto result_member=selected->rows.front().member;
+        prepared_party=std::move(selected->party);prepared_nominations=std::move(selected->rows);
         auto ticket=prepared_transport.attach(endpoint.get(),epoch,owner,context,retire);
-        if(!ticket){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();return {};}
+        if(!ticket){prepared_nominations.clear();prepared_party.reset();endpoint->disable_native_guest_actor_host();return {};}
         static_assert(std::is_nothrow_move_constructible_v<PreparedTransportBorrow>);
         return PreparedTransportBorrow{endpoint.get(),epoch,std::move(result_lease),std::move(result_member),*ticket};
     }catch(...){
-        if(endpoint&&prepared_transport.idle()){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();}
+        if(endpoint&&prepared_transport.idle()){prepared_nominations.clear();prepared_party.reset();endpoint->disable_native_guest_actor_host();}
         return {};
     }
 }
 std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
     const lifetime::Mark& owner,const std::vector<observer_control::Lease>& candidates) noexcept{
     try{
-        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch))return {};
-        auto selected=paired_preparations(candidates);
+        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party)return {};
+        auto selected=paired_preparations(candidates,&*prepared_party);
         if(!selected){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();return {};}
-        prepared_nominations=*selected;return selected;
+        prepared_nominations=selected->rows;return std::move(selected->rows);
     }catch(...){return {};}
 }
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,const lifetime::Mark& owner) noexcept{
     if(!prepared_transport.release(ticket,owner,endpoint.get(),epoch))return false;
-    prepared_nominations.clear();if(endpoint)endpoint->disable_native_guest_actor_host();
+    prepared_nominations.clear();prepared_party.reset();if(endpoint)endpoint->disable_native_guest_actor_host();
     return true;
 }
 std::optional<personal::Binding> current_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
     const lifetime::Mark& owner,const observer_control::Lease& lease) noexcept{
     try{
-        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||
-           !local_observer_actions(lease))return {};
+        if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party)return {};
+        const auto local=prepared_local_party(lease);
+        if(!local||!managed_guest_party::same(*prepared_party,*local)||
+           !endpoint->enable_observer_party_actions_host(local->members))return {};
         for(const auto& row:prepared_nominations)if(row.lease.same_lifetime(lease)){
             const auto member=endpoint->native_guest_actor_binding(lease);
-            return member&&observer_action::same(*member,row.member)?member:std::nullopt;
+            return member&&managed_guest_party::contains(*prepared_party,*member)&&observer_action::same(*member,row.member)?member:std::nullopt;
         }
         return {};
+    }catch(...){return {};}
+}
+std::optional<PreparedPartyMember> current_prepared_guest_party(const native_guest_transport::Fence::Ticket& ticket,
+    const lifetime::Mark& owner,const observer_control::Lease& lease) noexcept{
+    try{
+        const auto member=current_prepared_guest_transport(ticket,owner,lease);
+        if(!member||!prepared_party||!prepared_transport.current(ticket,owner,endpoint.get(),epoch))return {};
+        return PreparedPartyMember{*prepared_party,*member};
     }catch(...){return {};}
 }
 bool cancel_native_sleep_vote(const observer_control::Lease& lease,std::uint64_t session,std::uint64_t ticket) noexcept{

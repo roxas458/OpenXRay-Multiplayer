@@ -47,7 +47,9 @@ protected:''')
     change('GameTask.cpp','#include "map_manager.h"','#include "map_manager.h"\n#include "stock_task_marker_lookup.hpp"')
     change('GameTask.cpp','            const ALife::_STORY_ID _sid = story_id(object_story_id);','''            const auto verified_story = oxrmp::typed_stock_quest::marker::GrantLookup::resolve(id.c_str(), object_story_id);
             const ALife::_STORY_ID _sid = verified_story ? *verified_story : story_id(object_story_id);''')
-    change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"')
+    change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"\n#include "stock_alife_info_binding_native.hpp"')
+    change('alife_simulator_script.cpp','''    class CALifeSimulatorExporter1''','''    oxrmp::stock_alife_condition::capture_registered_alife_info(luaState);
+    class CALifeSimulatorExporter1''')
     change('alife_simulator_script.cpp','''        luabind::module(luaState)[instance];
     }
 

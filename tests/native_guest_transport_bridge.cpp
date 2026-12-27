@@ -156,11 +156,23 @@ int main(){
     CHECK(group.borrow);group.simulated_registry=true;
     const auto fetch=[&](const observer_control::Lease& l){return native::current_prepared_guest_transport(group.borrow->ticket,group.life.mark(),l);};
     const auto sync=[&](const std::vector<observer_control::Lease>& leases){return native::sync_prepared_guest_transport(group.borrow->ticket,group.life.mark(),leases);};
+    const auto party_member=[&](const observer_control::Lease& lease){return native::current_prepared_guest_party(group.borrow->ticket,group.life.mark(),lease);};
+    const auto a=party_member(*first),b=party_member(*other_lease);
+    CHECK(a&&b&&observer_action::same(a->roster.primary,*member)&&managed_guest_party::same(a->roster,b->roster)&&
+          observer_action::same(a->member,*member)&&observer_action::same(b->member,(*both)[1]));
+    const auto order_swap=session+player2+player;
+    CHECK(dropin_local::io::write(root,"guest.party",dropin_local::Bytes(order_swap.begin(),order_swap.end()),true));
+    CHECK(party_member(*first)&&party_member(*other_lease)); // same stable roster, no order authority
     CHECK(fetch(*first)&&fetch(*other_lease)&&observer_action::same(*fetch(*first),*member)&&observer_action::same(*fetch(*other_lease),(*both)[1]));
     guest.close();CHECK(wait([&]{return !book.lease(first->offer().token);}));
     const auto remaining=sync({*other_lease});CHECK(remaining&&remaining->size()==1&&!fetch(*first)&&fetch(*other_lease)&&group.calls==0);
     const auto returned=pair(guest,*member);CHECK(returned&&!first->same_lifetime(*returned));
     const auto rejoined=sync({*other_lease,*returned});CHECK(rejoined&&rejoined->size()==2&&fetch(*returned)&&fetch(*other_lease)&&!fetch(*first));
+    // Even the same exact member set cannot adopt a changed primary in a
+    // live native borrow. Old inverse remains available for orderly close.
+    const auto swapped_primary=session+player2;
+    CHECK(dropin_local::io::write(root,"guest.member",dropin_local::Bytes(swapped_primary.begin(),swapped_primary.end()),true));
+    CHECK(!party_member(*returned)&&!fetch(*other_lease)&&!sync({*other_lease,*returned}));
     // The exclusive transport owner didn't become tied to the first retired
     // lease; actual stop still closes all its native state exactly once.
     native::stop();CHECK(group.closed&&group.calls==1&&group.ordered&&!group.saw_closed);

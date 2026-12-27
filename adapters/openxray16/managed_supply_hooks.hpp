@@ -102,6 +102,9 @@ void managed_npc_handoff_abort() noexcept;
 // can request a predicate view. It is not a debit, gift or action capability.
 std::optional<personal::State> sample_managed(const guest_story::Scope&) noexcept;
 bool managed_requested() noexcept;
+#define OXRMP_MANAGED_ADMISSION_READY_PRESENT 1
+// Read-only exact local binding / actual stock / durable group staging gate.
+bool managed_admission_ready(const observer_control::Lease&,const personal::Binding&) noexcept;
 std::optional<personal::StarterKit> managed_first_kit() noexcept; // explicit local first mode only
 std::optional<personal::State> acquire_managed(const observer_control::Lease&,const personal::Binding&,lifetime::Mark,const Witness& first_equipment_ready={}) noexcept;
 // Native StockRuck must be completely installed and its independently

@@ -723,6 +723,24 @@ bool managed_first_enrolled(const bootstrap::BaselineId& base,pending_inventory:
     }catch(...){}
     return false;
 }
+bool managed_enrollment_ready(const personal::Binding& member,const observer_control::Lease& lease,bool pristine_first) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    using namespace impl;
+    try{
+        const auto owner=observer_owner();const auto paired=native::observer_action_binding(lease);
+        if(!owner||!paired||!observer_action::same(*paired,member)||!observer_action::matches(member,lease.offer())||
+           !lease.alive()||lease.session()!=owner->epoch||lease.world()!=owner->world_epoch||actions_blocked()||
+           observer_life(g_actor->GetfHealth())!=host_only_rollback::Life::alive||loaded_lineage.kind!=dropin_lineage::Kind::marked||
+           loaded_lineage.id!=member.campaign()||!r.package||r.package->campaign!=loaded_lineage.id||member.manifest()!=r.package->target.manifest)return false;
+        const auto& offer=lease.offer();const auto& target=r.package->target;
+        if(!(offer.base==r.package->base)||offer.campaign!=r.package->campaign||offer.target.game!=target.game||offer.target.protocol!=target.protocol||
+           offer.target.adapter!=target.adapter||offer.target.manifest!=target.manifest||!(r.package->world==owner->world))return false;
+        return r.observer_checkpoint.managed_enrollment_ready(*owner,offer.base,member,pristine_first);
+    }catch(...){return false;}
+#else
+    (void)member;(void)lease;(void)pristine_first;return false;
+#endif
+}
 void managed_presence(const host_only_rollback::ManagedLife& life,const lifetime::Mark& link) noexcept{
     using namespace impl;
     if(!r.managed_frozen&&owner_epoch&&owner_epoch==r.epoch)r.observer_checkpoint.present(life,link,now());
@@ -791,14 +809,15 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
     using namespace impl;
     try{
         const auto owner=observer_owner();
-        if(!owner||!lease.alive()||lease.session()!=owner->epoch||lease.world()!=owner->world_epoch||actions_blocked()||
+        const auto paired=native::observer_action_binding(lease);
+        if(!paired||!observer_action::same(*paired,member)||!observer_action::matches(member,lease.offer())||!owner||!lease.alive()||lease.session()!=owner->epoch||lease.world()!=owner->world_epoch||actions_blocked()||
            observer_life(g_actor->GetfHealth())!=host_only_rollback::Life::alive||loaded_lineage.kind!=dropin_lineage::Kind::marked||
            loaded_lineage.id!=member.campaign()||!r.package||r.package->campaign!=loaded_lineage.id||member.manifest()!=r.package->target.manifest)return false;
         const auto& offer=lease.offer();const auto& target=r.package->target;
         if(!(offer.base==r.package->base)||offer.campaign!=r.package->campaign||offer.target.game!=target.game||offer.target.protocol!=target.protocol||
            offer.target.adapter!=target.adapter||offer.target.manifest!=target.manifest||!(r.package->world==owner->world))return false;
         return r.observer_checkpoint.managed_checkpoint_ready(*owner,offer.base,member)&&
-            managed_guest_attribution::ledger().ready({owner->world,member.campaign()});
+            managed_guest_attribution::ledger().ready({owner->world,member.campaign()},member,lease.body_lifetime());
     }catch(...){return false;}
 #else
     (void)member;(void)lease;return false;

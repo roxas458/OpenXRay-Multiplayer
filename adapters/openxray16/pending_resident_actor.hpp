@@ -38,13 +38,13 @@ class PendingResidents final{
         const auto v=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
         return v&&v->solved.rig&&v->role.alive()?std::optional<observer_control::Presentation>({lease,v->solved.seed.body,v->solved.moving,v->solved.direction,v->solved.rig,v->role}):std::nullopt;
     }
-    bool managed_available(const observer_control::Lease& lease)const{
-        return current(lease)&&managed_.available(lease);
+    bool managed_available(const observer_control::Lease& lease,const managed_guest_party::Roster& roster,const personal::Binding& member){
+        return current(lease)&&managed_.configure_party(active_scope_,roster)&&managed_.available(lease,&member);
     }
-    bool begin_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
-        if(!current(lease))return false;
+    bool begin_managed(const observer_control::Lease& lease,const lifetime::Mark& role,const managed_guest_party::Roster& roster,const personal::Binding& member){
+        if(!managed_available(lease,roster,member))return false;
         const auto now=preparation_time(Clock::now());const auto sample=preparation_.current_sample(active_scope_,lease,now);
-        return sample&&managed_.begin(active_scope_,lease,role,*sample,now);
+        return sample&&managed_.begin(active_scope_,lease,role,*sample,now,&member);
     }
     bool managed_feedback(const observer_control::Lease& lease,const lifetime::Mark& role,const native_guest_seed::Solved& actual){
         if(!current(lease)||!managed_.live(active_scope_,lease,role))return false;

@@ -73,9 +73,9 @@ assert 'CreateHit(' not in active and 'SwitchZoneState(' not in active and 'ente
 bridge=(root/'adapters/openxray16/managed_zone_native.hpp').read_text()
 assert 'managed_zone_stock::entity_matches(zone,*entity)' in bridge and 'story_objects().object(entity->m_story_id,true)!=entity' in bridge
 contact=bridge[bridge.index('static bool observe_active_contact(CCustomZone& zone'):bridge.index('static void capture_pulse(')]
-ordered(contact,'hint_current()','physics_world()->StepsNum()','owned_shape(zone)','visit_managed_attention(',
+ordered(contact,'hints_current()','physics_world()->StepsNum()','owned_shape(zone)','with_managed_zone_member(',
         'same_lifetime(lease)','solved.step!=step','Level().Objects.net_Find(guest.ID())','source->same(*checked)',
-        'managed_zone_stock::contact(zone,target,awaken_hairs,stock_speed)','managed_zone_ready','contact=true','physics_world()->StepsNum()!=step','source->same(*checked)')
+        'managed_zone_stock::contact(*exact,target,awaken_hairs,stock_speed)','managed_zone_ready','contact=true','physics_world()->StepsNum()!=step','source->same(*checked)')
 assert 'record_managed_zone(' not in contact and 'SwitchZoneState(' not in contact
 ordinary=mosquito[mosquito.index('void CMosquitoBald::Affect('):mosquito.index('void CMosquitoBald::UpdateSecondaryHit()')]
 assert 'CreateHit(' in ordinary and 'OXRMP_PrimaryHit(' in ordinary
@@ -118,7 +118,7 @@ assert 'if(*kind==Family::radiation)return !secondary&&zone.OXRMP_ManagedPrimary
 assert 'source.spawned!=Device.dwFrame||row->source.revision==source.revision' in bridge
 assert 'row->source.same_lifetime(source)' in bridge and 'now-row->observed<=.3f' in bridge
 assert 'zone.is_spawned()' in bridge and 'zone.spawn_time()' in bridge and 'zone.Local()' in bridge
-assert 'if(radio&&inspected&&(!current||!contact))forget_radio(zone.ID());' in bridge
+assert 'if(radio&&(!current||!inspected||!contact))forget_radio(source->id,hint.lease);' in bridge
 assert 'radio_contacts)c.reset()' in bridge and 'now-row->observed>.3f' in bridge
 field=bridge.split('if(family&&*family==managed_zone_stock::Family::radiation)')[1].split('Fvector direction{};float power{},impulse{};')[0]
 ordered(field,'managed_zone_stock::contact(*zone','remember_radio(*ready_source','managed_zone_stock::radiation_power','managed_zone_damage::field_plan',

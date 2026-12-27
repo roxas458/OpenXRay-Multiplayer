@@ -65,6 +65,9 @@ void managed_presence(const host_only_rollback::ManagedLife&,const lifetime::Mar
 // Not a general re-arm API: only the immediately sealed first enrollment
 // can confirm a pristine writer reservation in its unchanged native scope.
 bool managed_first_enrolled(const bootstrap::BaselineId&,pending_inventory::FirstEnrollment&) noexcept;
+// Exact pre-body durable gate only; unlike gameplay readiness this does not
+// require a managed role ACK or admit a socket as stock Ready.
+bool managed_enrollment_ready(const personal::Binding&,const observer_control::Lease&,bool pristine_first) noexcept;
 // Local capture/staging interface. Only the metadata leaves this component.
 bool watch_host_baseline() noexcept;
 save_world_witness::Scope host_writer_scope() noexcept;

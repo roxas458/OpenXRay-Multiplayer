@@ -1,0 +1,72 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <optional>
+#include <string_view>
+
+namespace oxrmp::stock_alife_condition {
+// All source ranges are from the exact privately supplied original CoP
+// scripts. They identify whole leaf bodies, including their closing end.
+// Only identifiers/Boolean semantics are authored here, not retail scripts.
+enum class Logic { toolkit, different, not_all, either, neither, medic, scan, no_pending };
+struct Rule {
+    std::string_view callback;
+    unsigned file,begin,end,count;
+    Logic logic;
+    std::array<std::string_view,4> flags;
+};
+inline constexpr std::array<Rule,12> rules{{
+    {"dialogs.quest_dialog_toolkits_precond",0,22050,22315,4,Logic::toolkit,
+        {"zat_a2_mechanic_toolkit_search","zat_b3_task_end","jup_b217_tech_instruments_start","jup_b217_task_end"}},
+    {"dialogs.quest_dialog_military_precond",0,21497,21752,2,Logic::different,
+        {"zat_b28_heli_3_searched","jup_b9_blackbox_decrypted"}},
+    {"dialogs.quest_dialog_squad_precond",0,21822,21977,3,Logic::not_all,
+        {"jup_b218_monolith_hired","jup_b218_soldier_hired","jup_a10_vano_agree_go_und"}},
+    {"dialogs.dolg_can_not_work_for_sci",0,25608,25741,2,Logic::either,
+        {"jup_a6_freedom_leader_bunker_guards_work","jup_a6_freedom_leader_bunker_scan_work"}},
+    {"dialogs.dolg_can_work_for_sci",0,25400,25539,2,Logic::neither,
+        {"jup_a6_freedom_leader_bunker_guards_work","jup_a6_freedom_leader_bunker_scan_work"}},
+    {"dialogs.freedom_can_work_for_sci",0,25809,25942,2,Logic::neither,
+        {"jup_a6_duty_leader_bunker_guards_work","jup_a6_duty_leader_bunker_scan_work"}},
+    {"dialogs.freedom_can_not_work_for_sci",0,26014,26141,2,Logic::either,
+        {"jup_a6_duty_leader_bunker_guards_work","jup_a6_duty_leader_bunker_scan_work"}},
+    {"dialogs_jupiter.jup_b202_medic_dialog_precondition",1,31595,31780,3,Logic::medic,
+        {"jup_b218_gather_squad_complete","jup_b202_polustanok","jup_b52_medic_testimony"}},
+    {"dialogs_jupiter.jup_b6_scientist_nuclear_physicist_scan_anomaly_precond",1,17560,17772,3,Logic::scan,
+        {"jup_b6_b32_quest_active","jup_b6_give_task","jup_b32_task_addon_start"}},
+    {"dialogs_jupiter.jup_b32_task_give_dialog_precond",1,17848,17981,2,Logic::no_pending,
+        {"jup_b32_task_start","jup_b32_task_end"}},
+    {"dialogs_jupiter.jup_b47_actor_can_take_task",1,44088,44293,2,Logic::different,
+        {"jup_b6_task_done","jup_b6_task_fail"}},
+    {"dialogs_zaton.zat_b106_soroka_gone",2,55438,55562,2,Logic::either,
+        {"jup_b25_flint_blame_done_to_duty","jup_b25_flint_blame_done_to_freedom"}}
+}};
+inline const Rule* find(std::string_view name) noexcept {
+    const auto found=std::find_if(rules.begin(),rules.end(),[&](const Rule& rule){return rule.callback==name;});
+    return found==rules.end()?nullptr:&*found;
+}
+// Read EVERY bound canonical flag even where the original Boolean expression
+// would short-circuit. This preserves stale-visit detection when a masked
+// world flag changes and never observes another member's private inventory.
+template<class Read> std::optional<bool> evaluate(const Rule& rule,Read&& read){
+    if(rule.count==0||rule.count>rule.flags.size())return {};
+    std::array<bool,4> f{};
+    for(unsigned i=0;i<rule.count;++i){
+        if(rule.flags[i].empty())return {};
+        const auto value=read(rule.flags[i]);
+        if(!value)return {};
+        f[i]=*value;
+    }
+    switch(rule.logic){
+    case Logic::toolkit: return rule.count==4?std::optional<bool>((f[0]&&!f[1])||(f[2]&&!f[3])):std::nullopt;
+    case Logic::different: return rule.count==2?std::optional<bool>(f[0]!=f[1]):std::nullopt;
+    case Logic::not_all: return rule.count==3?std::optional<bool>(!(f[0]&&f[1]&&f[2])):std::nullopt;
+    case Logic::either: return rule.count==2?std::optional<bool>(f[0]||f[1]):std::nullopt;
+    case Logic::neither: return rule.count==2?std::optional<bool>(!f[0]&&!f[1]):std::nullopt;
+    case Logic::medic: return rule.count==3?std::optional<bool>(f[0]?!f[1]:!f[2]):std::nullopt;
+    case Logic::scan: return rule.count==3?std::optional<bool>(f[0]&&!(f[1]&&f[2])):std::nullopt;
+    case Logic::no_pending: return rule.count==2?std::optional<bool>(!f[0]||f[1]):std::nullopt;
+    }
+    return {};
+}
+}

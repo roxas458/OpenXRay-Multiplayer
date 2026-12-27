@@ -23,7 +23,7 @@ stock=mosq.split('void CMosquitoBald::Affect(SZoneObjectInfo* O)',1)[1].split('v
 assert 'OXRMP_PrimaryHit(*pGameObject' in stock and 'CreateHit(pGameObject->ID()' in stock and 'PlayHitParticles(pGameObject)' in stock
 assert 'm_iPreviousStateTime' in mosq and 'm_dwAffectFrameNum != frame' in mosq and 'm_owner_id != u32(-1)' in mosq
 assert mosq.count('power = Power(dist > 0.f ? dist : 0.f, Radius());')==1
-assert 'visit_managed_attention' in source and 'managed_zone_ready' in source and 'record_managed_zone' in source
+assert 'with_managed_zone_member' in source and 'registry.managed_zone_ready' in source and 'registry.record_managed_zone' in source and 'visit_managed_attention' not in source
 assert 'current_zone->OXRMP_ManagedTouch' in source and 'feel_touch_contact(&target)' in zone
 # Genuine protected actors cannot satisfy ordinary getReady() by design.
 # Check the actual generated private zone gate against the actor provider
@@ -118,4 +118,43 @@ assert 'm_character->GetSavedVelocity(vVelocity);' in movement and 'fActualVeloc
 assert 'oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&target,exact_step)' in source
 assert 'exact_step!=step' in source and 'body->GetSavedVelocity(saved)' in source and 'stock_speed=saved.magnitude()' in source
 assert 'observe_active_contact(zone,true)' in source and 'state!=CCustomZone::eZoneStateIdle' in source
+# Every real stock source still enters its original once-per-frame
+# lane, but the complete owner cohort receives distinct pending receipts.
+assert 'source_capacity=64' in source and 'owner_capacity=bootstrap::max_managed_guests' in source
+assert 'capacity=source_capacity*owner_capacity' in source
+capture=source.split('static void capture_pulse(',1)[1].split('void pulse(',1)[0]
+for token in ('hints_current()','seen_count==source_capacity','const auto owners=hints','step<hint.step',
+              'std::count_if(pending.begin(),pending.end()','owners.size()','proof(zone,secondary)',
+              'seen[i]==source->id','struct Reservation','pending[slots[i]].reset()',
+              'Pulse{*source,hint.actor,hint.lease,hint.epoch,step','reserved[count++]=i','count!=owners.size()',
+              'reservation.committed=true;seen[seen_count++]=source->id','deliver(captured)'):
+    assert token in capture,token
+assert capture.index('count!=owners.size()')<capture.index('seen[seen_count++]=source->id')<capture.index('deliver(captured)')
+refresh=source.split('void refresh_owner_frame()',1)[1]
+for token in ('visit_managed_sensory_party','observed.size()<owner_capacity','pose.body==solved.body',
+              'actor.ID()==pose.id&&entity.ID==pose.id','else malformed=true','current&&!malformed&&!observed.empty()'):
+    assert token in refresh,token
+registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
+member=registry.split('bool visit_managed_zone_member(',1)[1].split('bool visit_managed_sensory_party(',1)[0]
+for token in ('frame_active_','row->lease.same_lifetime(expected)','verified_managed_motion_scope','acknowledged_motion',
+              'solved_body_observation','native_observation(*r)','pose->body==initial->sample.body',
+              'static_cast<const CActor&>','static_cast<const CSE_ALifeCreatureActor&>','after->solved==initial->solved','after->sample==initial->sample'):
+    assert token in member,token
+runtime=(root/'adapters/openxray16/native_guest_host_runtime.hpp').read_text()
+borrow=runtime.split('bool with_managed_zone_member(',1)[1].split('bool managed_zone_ready(',1)[0]
+for token in ('same_lifetime(expected)','exact_live(p.participant.lease,p.participant.member)','owner_.frame',
+              'registry.visit_managed_zone_member(expected','pose.member==member->player()','inspect(registry,actor,entity,lease,pose,solved)',
+              'current&&visited&&exact_live(expected,*member)'):
+    assert token in borrow,token
+assert 'native_guest_host_runtime::managed_zone_ready(' not in source and 'native_guest_host_runtime::record_managed_zone(' not in source
+assert 'with_managed_zone_member(p.lease' in source and 'with_managed_zone_member(hint.lease' in source
+owner_frame=source.split('void begin_owner_frame()',1)[1].split('bool checkpoint_clear()',1)[0]
+assert 'hints.clear()' in owner_frame and 'if(p&&!same_frame(*p))p.reset()' in owner_frame
+assert 'c->epoch!=native::connection_epoch()' in owner_frame and 'c->scene!=addr(g_pGameLevel)' in owner_frame
+assert 'else for(auto& c:radio_contacts)c.reset()' in refresh
+
+assert 'row->source.id==source.id&&row->lease.same_lifetime(lease)' in source
+assert 'r->source.id==id&&r->lease.same_lifetime(owner)' in source
+assert 'forget_radio(p.source.id,p.lease)' in source and 'forget_radio(source->id,hint.lease)' in source
+print('MANAGED_NATIVE_ZONE_PARTY_SOURCE_OK exact once-per-stock-source independent selected-owner delivery and field clocks, bounded all-member capture')
 print('PINNED_MANAGED_HAIRS_SOURCE_OK (actual stock wake speed, original visual anomaly phase/primary calculation, exact native body)')

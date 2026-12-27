@@ -180,3 +180,37 @@ the guest's personal state never substitute. Conditions may occur on a
 member or NPC phrase. A changed canonical phase makes a previous choice
 stale. This is native source compatibility, not a claim that all 61 original
 dialogue sites or a full emission/playthrough have been verified in game.
+
+### Original shared A-Life quest dialogue conditions
+
+Review of the private CoP scripts/configs found 24 active XML references to
+12 stock dialogue predicates that consult only the world's original A-Life
+info registry (toolkit and military quest guidance, squad recruitment,
+scientist guard/scan choices, medic testimony and Soroka). In particular the
+original Jupiter scientist's products dialogue has a real topic gate: exactly
+one of the preceding scan-task success/failure flags must be present. Its
+ordinary terminal member answer gives the existing original start flag; the
+stock Jupiter logic owns the actual later task script. The gate is now
+available to the native dialogue inspector, rather than always rejected.
+
+The new adapter checks the whole effective mounted original _g helper and
+relevant dialogue script pins, compiles only their bounded leaf slices into
+an isolated no-library VM, and compares exact normalized, loaded LuaJIT
+prototypes. It never invokes the live helper or original callback. The
+original _g helper's sole captured variable must identify the current
+native CALifeSimulator. The original C++ has_info binding is captured
+at registration and rooted with its class table, native userdata metatable,
+raw index/tag and closure upvalues. Unknown bindings, overridden methods,
+wrong simulator, nil captures and changed modules deny the condition rather
+than masquerading as absent campaign flags.
+
+The unchanged actor-zero registry is the sole source of all referenced
+flags. Every flag is included in the visit's shared-state witness, even if a
+Boolean branch would have short-circuited. The exact world-only callbacks
+are permitted on either speaker; inventory and arbitrary NPC callbacks
+remain excluded. The Jupiter gate regression distinguishes both outcomes,
+neither/both, and a change of prerequisite flags even if the Boolean result
+stays true. Counted XML sites may still have other unsupported callbacks,
+effects or task scripts. Native Windows compilation and the actual quest
+progression have not yet been tested; no retail script or config is shipped
+by this adapter.

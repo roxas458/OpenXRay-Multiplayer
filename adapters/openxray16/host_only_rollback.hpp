@@ -222,6 +222,18 @@ public:
         return positive_&&owner_&&owner_->same(owner)&&armed_&&row&&row->expected_revision&&armed_->candidate.managed_supplies&&
             armed_->candidate.package.base==base&&armed_->candidate.image&&armed_->candidate.proof.data;
     }
+    // Staging is not a game action or a fresh receipt. Only the exact armed
+    // durable member, or the explicitly pristine reserved PRIMARY, can
+    // start a native managed body. The caller independently attests that
+    // the private namespace is still pristine; an interrupted first write
+    // may not materialize a restored starter and bypass the reservation.
+    bool managed_enrollment_ready(const Owner& owner,const bootstrap::BaselineId& base,
+            const personal::Binding& member,bool pristine_first)const noexcept{
+        if(managed_checkpoint_ready(owner,base,member))return true;
+        return pristine_first&&first_&&!armed_&&positive_&&owner_&&owner_->same(owner)&&
+            first_->candidate.managed_supplies&&first_->candidate.package.base==base&&
+            matching_binding(first_->binding,member);
+    }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
         // A missing ACK invalidates exactly that independently owned lease.

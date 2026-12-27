@@ -35,6 +35,15 @@ int main(){
     const auto too_soon=field_plan(0.f,.099f,.5f,.00001f);assert(too_soon&&too_soon->count==0);
     const auto same=field_plan(0.f,.1f,.5f,.00001f);assert(same&&same->count==0);
     const auto first=field_plan(0.f,.11f,.5f,.00001f);assert(first&&first->count==1&&first->dose==.05f&&first->affected==.1f);
+    // Two actual contacts on one stock field can enter at different times
+    // and receive independent doses; neither borrows the other's age.
+    const auto owner_a=field_plan(0.f,.26f,.5f,.00001f);
+    const auto owner_b=field_plan(.2f,.26f,.7f,.00001f);
+    assert(owner_a&&owner_a->count==2&&owner_b&&owner_b->count==0&&owner_b->affected==.2f);
+    const auto owner_a_next=field_plan(owner_a->affected,.31f,.5f,.00001f);
+    const auto owner_b_next=field_plan(owner_b->affected,.31f,.7f,.00001f);
+    assert(owner_a_next&&owner_b_next&&owner_a_next->count==1&&owner_b_next->count==1&&owner_a_next->dose!=owner_b_next->dose);
+
     const auto capped=field_plan(0.f,1.f,.5f,.00001f);assert(capped&&capped->count>=1&&capped->count<=3&&capped->affected>=.7f);
     const auto below=field_plan(.1f,.25f,0.f,.00001f);assert(below&&below->count==0&&below->affected==.25f);
     assert(!field_plan(2.f,1.f,.5f,.00001f)&&!field_plan(0.f,.2f,std::numeric_limits<float>::quiet_NaN(),.00001f));

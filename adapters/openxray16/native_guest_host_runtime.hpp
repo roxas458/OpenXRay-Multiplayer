@@ -95,6 +95,13 @@ class Runtime final {
         if(!sample||!scope_.same(sample->scope)||!anchor(scope_,host_,true))return {};
         return sample;
     }
+    std::optional<native::PreparedPartyMember> managed_admission_party(const Lease& lease)const{
+        const auto* b=owner_.borrow();if(!b||!anchor(scope_,host_,true))return {};
+        const auto party=native::current_prepared_guest_party(b->ticket,owner_.mark(),lease);
+        if(!party)return {};
+        for(const auto& row:peers_)if(row.participant.lease.same_lifetime(lease)&&observer_action::same(row.participant.member,party->member))return party;
+        return {};
+    }
     bool exact_live(const Lease& lease,const personal::Binding& member)const{
         const auto* b=owner_.borrow();
         if(!b||!anchor(scope_,host_,true))return false;
@@ -244,8 +251,14 @@ class Runtime final {
         if(managed&&!std::strcmp(managed,"1")){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
             Registry::ManagedHooks hooks{
-                [](const Lease& l){return resident::pending_residents().managed_available(l);},
-                [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().begin_managed(l,role);},
+                [this](const Lease& l){
+                    const auto party=managed_admission_party(l);
+                    return party&&resident::pending_residents().managed_available(l,party->roster,party->member);
+                },
+                [this](const Lease& l,const lifetime::Mark& role){
+                    const auto party=managed_admission_party(l); // re-read after actual native preflight
+                    return party&&resident::pending_residents().begin_managed(l,role,party->roster,party->member);
+                },
                 [](const Lease& l,const lifetime::Mark& role){return resident::pending_residents().retire_managed(l,role);},
                 [](const Lease& l,const lifetime::Mark& role,const native_guest_seed::Solved& actual){return resident::pending_residents().managed_feedback(l,role,actual);}
             };
@@ -421,6 +434,29 @@ public:
         (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
 #endif
     }
+    template<class Visitor>bool with_managed_zone_member(const Lease& expected,Visitor&& inspect){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!owner_.owner_thread()||!expected.alive())return false;
+        std::optional<personal::Binding> member;
+        for(const auto& p:peers_)if(p.participant.lease.same_lifetime(expected)){
+            if(member||!exact_live(p.participant.lease,p.participant.member))return false;
+            member=p.participant.member;
+        }
+        if(!member)return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){
+            bool visited=false;
+            const bool current=registry.visit_managed_zone_member(expected,[&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
+                const Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+                if(lease.same_lifetime(expected)&&pose.member==member->player()){
+                    visited=true;inspect(registry,actor,entity,lease,pose,solved);
+                }
+            });
+            return current&&visited&&exact_live(expected,*member);
+        });
+#else
+        (void)expected;(void)inspect;return false;
+#endif
+    }
     bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -494,6 +530,9 @@ inline bool managed_melee_role(const CActor& actor,const native_guest_actor::Obs
 inline bool record_managed_melee(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
     const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir)noexcept{
     try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);}catch(...){return false;}
+}
+template<class Visitor>inline bool with_managed_zone_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
+    try{return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
 }
 inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type)noexcept{
     try{return runtime().managed_zone_ready(actor,pose,step,type);}catch(...){return false;}

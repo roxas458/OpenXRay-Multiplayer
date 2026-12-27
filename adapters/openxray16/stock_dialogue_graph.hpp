@@ -1,5 +1,6 @@
 #pragma once
 #include "typed_stock_quest.hpp"
+#include "stock_alife_condition_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -23,8 +24,11 @@ inline bool world_condition_name(std::string_view callback)noexcept{
 inline bool surge_condition_name(std::string_view callback)noexcept{
     return callback=="dialogs.is_surge_running"||callback=="dialogs.is_surge_not_running";
 }
+inline bool alife_condition_name(std::string_view callback)noexcept{
+    return stock_alife_condition::find(callback)!=nullptr;
+}
 inline bool shared_world_condition_name(std::string_view callback)noexcept{
-    return world_condition_name(callback)||surge_condition_name(callback);
+    return world_condition_name(callback)||surge_condition_name(callback)||alife_condition_name(callback);
 }
 struct PredicateRead{
     std::string shape;bool passed{};

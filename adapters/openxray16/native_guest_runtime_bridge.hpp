@@ -1,5 +1,6 @@
 #pragma once
 #include "native_guest_transport_gate.hpp"
+#include "managed_guest_party.hpp"
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_party_sleep.hpp"
 #include <vector>
@@ -16,6 +17,7 @@ struct PreparedTransportBorrow {
     native_guest_transport::Fence::Ticket ticket;
 };
 struct PreparedParticipant {observer_control::Lease lease;personal::Binding member;};
+struct PreparedPartyMember {managed_guest_party::Roster roster;personal::Binding member;};
 // Nominations come only from actual current native Body feedback and locally
 // provisioned exact member bindings. A single exclusive owner borrows the
 // Endpoint for its protected Registry; no individual lease owns the borrow.
@@ -30,6 +32,11 @@ std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(co
 // independent borrow owner mark must still be live; no stale callbacks.
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,const lifetime::Mark&) noexcept;
 std::optional<personal::Binding> current_prepared_guest_transport(const native_guest_transport::Fence::Ticket&,
+    const lifetime::Mark&,const observer_control::Lease&) noexcept;
+// Exact configured full party plus current paired local member of this
+// protected Registry borrow. This does not claim gameplay/ACK or durable
+// group enrollment; those proof gates remain with Registry and recovery.
+std::optional<PreparedPartyMember> current_prepared_guest_party(const native_guest_transport::Fence::Ticket&,
     const lifetime::Mark&,const observer_control::Lease&) noexcept;
 // Negative-only resolution of the EXACT old sleep ticket. Unlike a new
 // gameplay permission this cannot require a current solved pose or ACK.
