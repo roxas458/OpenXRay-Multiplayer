@@ -32,14 +32,14 @@ ordered(proof,"const auto actual=ready(monster)","*actual!=expected","monster.H_
 for forbidden in ("net_Register(","set_health(","GE_HIT","GE_DIE","HitEntity(","lua_game_object(","CSE_ALifeMonsterBase*>(const_cast"):
     assert forbidden not in proof,forbidden
 ai=read("adapters/openxray16/managed_ai_attention_native.hpp")
-threat=ai.split("bool monster_threat(")[1].split("bool monster_notice(")[0]
-ordered(threat,"const auto species=managed_melee_species_native::ready(monster)","monster_incarnation(monster,*species,*source)","visit_managed_attention(",
+threat=ai.split("select_monster_threat(CBaseMonster& monster)")[1].split("bool monster_threat(")[0]
+ordered(threat,"const auto species=managed_melee_species_native::ready(monster)","monster_incarnation(monster,*species,*source)","select_sensory_candidate(",
         "exact_frame_body(","monster.EnemyMan.is_enemy(&guest)","direct_guest_view(","managed_melee_species_native::engage(",
-        "managed_melee_role(guest,pose,solved.step,role)","const MeleeKey key{frame.epoch,pose.birth,incarnation,role",
-        "monster_incarnation(monster,*species,*source)!=incarnation","out=*target")
+        "with_managed_melee_member(target->lease","registry.managed_melee_role(guest,pose,solved.step,role)","const MeleeKey key{frame.epoch,pose.birth,incarnation,role",
+        "monster_incarnation(monster,*species,*final_source)!=incarnation","return target")
 marker=ai.split("bool stock_melee_marker(")[1]
-ordered(marker,"intent.same(monster.OXRMP_MeleeIntent())","*species!=intent.key.species","monster_threat(monster,current)","current.melee.same(intent.key)",
-        "exact_frame_body(","managed_melee_role(","monster_incarnation(monster,key.species)!=key.incarnation",
+ordered(marker,"intent.same(monster.OXRMP_MeleeIntent())","*species!=intent.key.species","select_monster_threat(monster)","current.melee.same(intent.key)",
+        "with_managed_melee_member(target->lease","exact_frame_body(","managed_melee_role(","monster_incarnation(monster,key.species)!=key.incarnation",
         "delta.magnitude()>params.dist","is_angle_between(","rig->LL_GetBoneRoot()","record_managed_melee(")
 registry=read("adapters/openxray16/managed_projectile_registry.inc")
 queue=registry.split("bool queue_managed_melee(")[1]

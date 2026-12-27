@@ -21,7 +21,7 @@ for fact in ('CHARACTER_COMMUNITY::OXRMP_IndexCount()','GetGoodwill(npc.ID(),gue
     assert fact in att,fact
 assert 'look_current(npc,point,policy::Purpose::hostile_action)' in native
 assert 'look_current(npc,point,policy::Purpose::stock_sight)' in native
-weapon=native[native.index('WeaponGoal weapon_goal'):native.index('bool monster_threat(')]
+weapon=native[native.index('WeaponGoal weapon_goal'):native.index('std::optional<SelectedThreat> select_monster_threat(')]
 assert 'sight_look(' not in weapon and 'Fvector point{};if(!look(npc,point))' in weapon
 assert 'set_goal' not in att and 'u_EventSend' not in att
 exact=native[native.index('bool exact_frame_body('):native.index('std::optional<policy::Vec> attention(')]
@@ -34,7 +34,7 @@ for fact in ('visit_managed_attention','solved.step,g_pGameLevel','exact_frame_b
              'if(current&&observed)hint=std::move(observed)'):
     assert fact in refresh,fact
 assert refresh.index('exact_frame_body(')<refresh.index('form->OXRMP_RefreshManagedProjectile(')<refresh.index('hint=std::move(observed)')
-for beginning,ending in (('bool monster_threat(','bool monster_notice('),('bool monster_notice(','bool stock_melee_marker('),('bool stock_melee_marker(',None)):
+for beginning,ending in (('std::optional<SelectedThreat> select_monster_threat(','bool monster_threat('),('bool monster_notice(','bool stock_melee_marker('),('bool stock_melee_marker(',None)):
     part=native[native.index(beginning):native.index(ending) if ending else len(native)]
     assert 'exact_frame_body(guest,entity,pose,solved,frame)' in part,beginning
 assert 'ccf->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame)' in projectile
@@ -59,7 +59,7 @@ for token in ('endpoint_.native_guest_party_members()','party->size()>bootstrap:
 assert 'native_guest_only_party_member(expected)' in registry
 guard=runtime.split('bool visit_managed_sensory_party(',1)[1].split('bool visit_single_managed_party(',1)[0]
 assert 'owner_.frame(' in guard and 'n==expected.size()&&same_party()' in guard
-selection=native.split('select_sensory_point(CCustomMonster& npc',1)[1].split('bool look_current(',1)[0]
+selection=native.split('select_sensory_candidate(CCustomMonster& npc',1)[1].split('bool look_current(',1)[0]
 for token in ('const auto frames=sensory_hints','visit_managed_sensory_party','exact_frame_body(guest,entity,pose,solved,frames[n])',
               'seen[n]=true','!seen[i]','sensory_hints[i].step!=frames[i].step','form->_RayQuery(ray,hits)',
               'c.rank.member==pose.member','rig->LL_GetBoneVisible(u16(hit.element))','c.blocked=true','policy::better(c.rank,best->rank)',
@@ -71,7 +71,7 @@ assert 'select_sensory_point(monster' in notice and 'monster.EnemyMan.is_enemy(&
 for restricted in ('record_managed_melee','record_managed_projectile','ACT_ATTACK','set_goal(','u_EventSend(','set_target_point'):
     assert restricted not in selection and restricted not in notice,restricted
 assert 'candidate.member<selected.member' in policy and 'candidate.hostile!=selected.hostile' in policy
-print('MANAGED_PARTY_NATIVE_SIGHT_SOURCE_OK full acknowledged native cohort, actual private occlusion and deterministic hostile-first head/look; attack provider remains singular')
+print('MANAGED_PARTY_NATIVE_SIGHT_SOURCE_OK full acknowledged native cohort, actual private occlusion and deterministic hostile-first head/look; ordinary melee has separate exact selected-owner receiver')
 if len(sys.argv)>1:
     engine=Path(sys.argv[1])/'src'
     cf=(engine/'xrEngine/xr_collide_form.cpp').read_text()

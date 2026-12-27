@@ -457,6 +457,13 @@ public:
         (void)expected;(void)inspect;return false;
 #endif
     }
+    // The existing exact-member readback protects the same actual body for
+    // stock zone and melee receipts. Its callback is owner-thread-only;
+    // it does not mint damage authority. Melee still independently checks
+    // its original animation marker and Registry::melee_owner.
+    template<class Visitor>bool with_managed_melee_member(const Lease& expected,Visitor&& inspect){
+        return with_managed_zone_member(expected,std::forward<Visitor>(inspect));
+    }
     bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
@@ -533,6 +540,9 @@ inline bool record_managed_melee(const CActor& actor,const native_guest_actor::O
 }
 template<class Visitor>inline bool with_managed_zone_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
     try{return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
+}
+template<class Visitor>inline bool with_managed_melee_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
+    try{return runtime().with_managed_melee_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
 }
 inline bool managed_zone_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,ALife::EHitType type)noexcept{
     try{return runtime().managed_zone_ready(actor,pose,step,type);}catch(...){return false;}

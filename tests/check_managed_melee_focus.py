@@ -28,12 +28,12 @@ assert 'get_danger_type() == eStrong && !object->HitMemory.is_hit() ? eStatePani
 assert 'threshold<=1.f&&fis_zero(threshold)' in closed and '!monster.Morale.is_despondent()' in closed
 assert 'monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home' in closed
 assert 'monster.m_controlled&&monster.m_controlled->is_under_control()' in closed
-assert 'kind==MeleeSpecies::flesh&&!attack' in native and 'if(!attack&&!retreat)return;' in native
+assert 'kind==MeleeSpecies::flesh&&!attack' in native and 'if(!attack&&!retreat)return {};' in native
 # Both novel exact species flow through the common native source/role/marker
 # proof, never a fake enemy pointer or a guessed danger score.
-for fact in ('monster_incarnation(monster,*species,*source)','monster_incarnation(monster,*species,*source)!=incarnation','managed_relation::monster_matches(guest,*seed)',
+for fact in ('monster_incarnation(monster,*species,*source)','monster_incarnation(monster,*species,*final_source)!=incarnation','managed_relation::monster_matches(guest,*seed)',
              'monster.EnemyMan.is_enemy(&guest)','managed_melee_species_native::engage(monster,kind,guest.Position())',
-             'graph.inside(vertex,guest.Position())','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
+             'graph.inside(vertex,guest.Position())','registry.managed_melee_role(guest,pose,solved.step,role)',
              'current.melee.same(intent.key)','delta.magnitude()>params.dist','!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)'):
     assert fact in native,fact
 assert 'OXRMP_ManagedInitialMin() const noexcept {return m_min_attack_distance;}' in checker.decode()

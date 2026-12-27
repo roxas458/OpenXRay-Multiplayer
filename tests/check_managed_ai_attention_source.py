@@ -90,10 +90,10 @@ assert b'&part!=&m_data.global&&event.event_id==eAnimationHit' in anim and b'm_o
 assert base.index(b'm_oxrmp_selected_melee=m_object->OXRMP_MeleeIntent()')<base.index(b'ctrl_data->global.set_motion(cur_anim);')
 assert b'params.motion==motion&&params.time==time_perc' in base and b'count!=1||!playback.consume(match)' in base
 assert b'playback.intent.same(m_object->OXRMP_MeleeIntent())' in base and b'playback.started!=started' in base
-for fact in ('distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))','native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)',
+for fact in ('distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))','registry.managed_melee_role(guest,pose,solved.step,role)',
              'current.melee.same(intent.key)','monster_incarnation(monster,key.species)!=key.incarnation','delta.magnitude()>params.dist',
              '!is_angle_between(h,hy,ty)||!is_angle_between(p,hp,tp)','rig->LL_GetBoneRoot()',
-             'monster.XFORM().transform_dir(direction,params.impulse_dir)','native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial'):
+             'monster.XFORM().transform_dir(direction,params.impulse_dir)','registry.record_managed_melee(guest,pose,solved.step,++melee_serial'):
     assert fact in new, fact
 assert '->Hit(' not in new and '->Die(' not in new and 'Actor()->' not in new
 native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()

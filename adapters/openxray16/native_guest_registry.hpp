@@ -701,7 +701,7 @@ public:
 #endif
         return false;
     }
-    // Actual stock zone callback only. The Runtime holds its owner borrow
+    // Actual stock effect callback only (zone or ordinary melee). The Runtime holds its owner borrow
     // while this exact selected body is rechecked, and gives the callback
     // the same Registry for its native condition receipt. No arbitrary
     // actor selection by Lua, wire, or a stale first-owner observation.

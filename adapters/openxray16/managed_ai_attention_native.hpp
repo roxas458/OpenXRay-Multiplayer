@@ -316,8 +316,10 @@ void refresh_owner_frame() noexcept{
             observed=frame;
         });
         if(current&&observed)hint=std::move(observed);
-        // Separate full-party sight cache. The singular action hint above
-        // is not replaced, and cannot grant another actor weapon or melee.
+        // Separate full-party sight cache. Ordinary melee may select from
+        // this exact cohort, but only its separately reborrowed stock
+        // marker/condition receiver grants the owning body's receipt.
+        // The singular stock firearm hint is not changed.
         std::vector<Frame> collected;bool malformed=false;
         const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
@@ -352,7 +354,7 @@ bool sensory_near(const CCustomMonster& npc){
     }
     return nearby;
 }
-struct VisualCandidate{policy::SightRank rank;Fvector point;Fvector intersection;bool blocked{};};
+struct VisualCandidate{policy::SightRank rank;Fvector point;Fvector intersection;bool blocked{},focused{};};
 std::optional<VisualCandidate> candidate(const CCustomMonster& npc,const Frame& f,const policy::Vec& intersection,const Fvector& point,bool hostile){
     const auto hit=vector(intersection);
     if(!_valid(hit)||!_valid(point)||!_valid(npc.eye_matrix.c))return {};
@@ -360,7 +362,7 @@ std::optional<VisualCandidate> candidate(const CCustomMonster& npc,const Frame& 
     if(!policy::valid(rank))return {};
     return VisualCandidate{rank,point,hit};
 }
-template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster& npc,Probe&& probe){
+template<class Probe>std::optional<VisualCandidate> select_sensory_candidate(CCustomMonster& npc,Probe&& probe){
     if(!sensory_near(npc)||!_valid(npc.eye_matrix.c))return {};
     const auto frames=sensory_hints;const auto eye=npc.eye_matrix.c;
     const auto same_eye=[&]{return _valid(npc.eye_matrix.c)&&npc.eye_matrix.c.x==eye.x&&npc.eye_matrix.c.y==eye.y&&npc.eye_matrix.c.z==eye.z;};
@@ -370,13 +372,13 @@ template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster&
     auto visit=[&](auto&& examine){
         std::array<bool,bootstrap::max_managed_guests> seen{};bool malformed=false;
         const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             std::size_t n=0;
             while(n<frames.size()&&!native_guest_actor::same_identity(frames[n].actor,pose))++n;
             if(n>=frames.size()||seen[n]||!same_eye()||!sensory_current(frames[n])||
                !exact_frame_body(guest,entity,pose,solved,frames[n])){malformed=true;return;}
             seen[n]=true;
-            if(!examine(guest,entity,pose,solved,frames[n]))malformed=true;
+            if(!examine(guest,entity,lease,pose,solved,frames[n]))malformed=true;
         });
         if(!complete||malformed||!same_eye()||sensory_hints.size()!=frames.size())return false;
         for(std::size_t i=0;i<frames.size();++i)if(!seen[i]||!sensory_current(sensory_hints[i])||
@@ -384,14 +386,14 @@ template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster&
             sensory_hints[i].at!=frames[i].at)return false;
         return true;
     };
-    if(!visit([&](const auto& guest,const auto& entity,const auto& pose,const auto& solved,const Frame& f){
-        const auto actual=probe(guest,entity,pose,solved,f);if(actual)candidates.push_back(*actual);return true;
+    if(!visit([&](const auto& guest,const auto& entity,const auto& lease,const auto& pose,const auto& solved,const Frame& f){
+        const auto actual=probe(guest,entity,lease,pose,solved,f);if(actual)candidates.push_back(*actual);return true;
     })||candidates.empty())return {};
     // The ordinary world RayPick already checked public obstacles. Private
     // actors are deliberately absent from that space, so reject a candidate
     // ray covered by another exact private skeleton, rather than looking
     // through the nearer companion. No new spatial registration or target.
-    if(frames.size()>1&&!visit([&](const CActor& guest,const auto&,const auto& pose,const auto&,const Frame&){
+    if(frames.size()>1&&!visit([&](const CActor& guest,const auto&,const auto&,const auto& pose,const auto&,const Frame&){
         auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());auto* rig=guest.Visual()?guest.Visual()->dcast_PKinematics():nullptr;
         if(!form||!rig||form->Owner()!=static_cast<const IGameObject*>(&guest))return false;
         for(auto& c:candidates){
@@ -411,8 +413,15 @@ template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster&
         return true;
     }))return {};
     const VisualCandidate* best=nullptr;
-    for(const auto& c:candidates)if(!c.blocked&&(!best||policy::better(c.rank,best->rank)))best=&c;
-    return best?std::optional<Fvector>(best->point):std::nullopt;
+    for(const auto& c:candidates)if(!c.blocked&&(!best||
+        (c.focused!=best->focused?c.focused:policy::better(c.rank,best->rank))))best=&c;
+    return best?std::optional<VisualCandidate>(*best):std::nullopt;
+}
+template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster& npc,Probe&& probe){
+    const auto selected=select_sensory_candidate(npc,[&](const auto& guest,const auto& entity,const auto&,const auto& pose,const auto& solved,const Frame& frame){
+        return probe(guest,entity,pose,solved,frame);
+    });
+    return selected?std::optional<Fvector>(selected->point):std::nullopt;
 }
 bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point){
     if(!sensory_near(npc)||!idle(npc))return false;
@@ -518,10 +527,11 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
 std::uint64_t monster_incarnation(CBaseMonster& monster,MeleeSpecies kind,const campaign_native::HostAgentSource& source){
-    return hint?managed_melee_species_native::source_incarnation(monster,kind,source,hint->epoch,native::campaign_level()):0;
+    const auto epoch=native::connection_epoch();
+    return epoch?managed_melee_species_native::source_incarnation(monster,kind,source,epoch,native::campaign_level()):0;
 }
 std::uint64_t monster_incarnation(CBaseMonster& monster,MeleeSpecies kind){
-    if(!hint||!g_actor)return 0;
+    if(!g_actor)return 0;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     return source?monster_incarnation(monster,kind,*source):0;
 }
@@ -535,65 +545,118 @@ std::uint64_t notice_incarnation(CBaseMonster& monster,const campaign_native::Ho
 thread_local std::uint64_t melee_serial{};
 }
 #endif
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace {
+// Transient numeric target + exact transport lease. No retained CActor or
+// NPC pointer; every strike must independently reborrow its own native role.
+struct SelectedThreat {
+    observer_control::Lease lease;
+    native_guest_actor::Observation pose;
+    Frame frame;
+    MonsterThreat threat;
+};
+std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
+    if(!sensory_near(monster))return {};
+    if(!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||monster.H_Parent()||monster.GetScriptControl()||
+       !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||monster.HitMemory.is_hit()||
+       monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return {};
+    const auto state=monster.StateMan->get_state_type();
+    if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return {};
+    const auto species=managed_melee_species_native::ready(monster);if(!species)return {};
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+    const auto incarnation=source?monster_incarnation(monster,*species,*source):0;if(!incarnation)return {};
+    const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
+    if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return {};
+    const auto source_id=monster.ID();
+    std::vector<SelectedThreat> candidates;
+    // A complete read-only native cohort: direct stock view/geometry plus
+    // occlusion by nearer private skeletons. Current exact path focus takes
+    // priority over a nearby competing body, preventing per-frame retargets.
+    const auto selected=select_sensory_candidate(monster,[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,
+        const Frame& frame)->std::optional<VisualCandidate>{
+        if(!exact_frame_body(guest,entity,pose,solved,frame))return {};
+        const auto seed=managed_relation::monster_source(entity);
+        if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return {};
+        if(!_valid(guest.Position()))return {};
+        const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
+        const auto visible=direct_guest_view(monster,guest,facts,8.);if(!visible)return {};
+        const auto kind=*species;const bool attack=managed_melee_species_native::engage(monster,kind,guest.Position());
+        // Preserve the exact flesh retreat fallback; no invented danger score.
+        const bool retreat=kind==MeleeSpecies::flesh&&!attack;
+        if(!attack&&!retreat)return {};
+        const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
+        if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return {};
+        const bool focus=!retreat&&monster.OXRMP_ManagedAttackFocus(frame.epoch,pose.birth);
+        const float distance=monster.Position().distance_to(guest.Position());
+        const float range=focus?monster.MeleeChecker.get_min_distance():monster.MeleeChecker.OXRMP_ManagedInitialMin();
+        const float maximum=focus?monster.MeleeChecker.get_max_distance():monster.MeleeChecker.OXRMP_ManagedInitialMax();
+        if(!std::isfinite(distance)||distance>16.f||!range_valid(range,maximum))return {};
+        auto ranked=candidate(monster,frame,*visible,guest.Position(),true);if(!ranked)return {};
+        ranked->focused=focus;
+        candidates.push_back({lease,pose,frame,{guest.Position(),vertex,retreat,distance<=range||
+            (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth}});
+        return ranked;
+    });
+    if(!selected||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return {};
+    const auto selected_source=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!selected_source||monster_incarnation(monster,*species,*selected_source)!=incarnation)return {};
+    std::optional<SelectedThreat> target;
+    for(const auto& c:candidates)if(c.pose.member==selected->rank.member){if(target)return {};target=c;}
+    if(!target)return {};
+    // End the cohort's read-only owner borrow BEFORE entering the exact
+    // selected receipt lane. No nested owner frame, no first-row fallback.
+    bool resolved=false;
+    const bool current=native_guest_host_runtime::with_managed_melee_member(target->lease,[&](auto& registry,const CActor& guest,
+        const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,const native_guest_actor::Observation& pose,
+        const guest_motion::SolvedBody& solved){
+        const auto& frame=target->frame;
+        if(!lease.same_lifetime(target->lease)||!exact_frame_body(guest,entity,pose,solved,frame)||
+           !native_guest_actor::same_identity(target->pose,pose)||!(target->pose.body==pose.body)||target->pose.pitch!=pose.pitch||
+           !sensory_current(frame)||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return;
+        auto& actual=target->threat;
+        const auto seed=managed_relation::monster_source(entity);
+        const auto& foot=guest.Position();
+        const auto& graph=ai().level_graph();
+        if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest)||
+           !graph.valid_vertex_id(actual.vertex)||actual.vertex!=guest.ai_location().level_vertex_id()||
+           !graph.inside(actual.vertex,foot)||!monster.control().path_builder().accessible(actual.vertex)||
+           !_valid(foot)||foot.x!=actual.foot.x||foot.y!=actual.foot.y||foot.z!=actual.foot.z)return;
+        const bool engage=managed_melee_species_native::engage(monster,*species,foot);
+        const bool retreat_now=*species==MeleeSpecies::flesh&&!engage;
+        if(retreat_now!=actual.retreat||(!engage&&!retreat_now))return;
+        // Same AI vertex stops stock approach, never authorizes a strike.
+        // Initial minimum and original adaptive maximum stay per exact focus.
+        const bool focus=!actual.retreat&&monster.OXRMP_ManagedAttackFocus(frame.epoch,pose.birth);
+        const float distance=monster.Position().distance_to(guest.Position());
+        const float range=focus?monster.MeleeChecker.get_min_distance():monster.MeleeChecker.OXRMP_ManagedInitialMin();
+        const float maximum=focus?monster.MeleeChecker.get_max_distance():monster.MeleeChecker.OXRMP_ManagedInitialMax();
+        if(!std::isfinite(distance)||distance!=actual.distance||!range_valid(range,maximum)||focus!=selected->focused)return;
+        const auto& previous=monster.OXRMP_MeleeIntent();
+        if(!actual.retreat&&distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))){
+            u64 role{};
+            if(registry.managed_melee_role(guest,pose,solved.step,role)){
+                const MeleeKey key{frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),*species};
+                const bool continuing=focus&&previous.active()&&previous.key.same(key);
+                if(key.active()&&strike_reach(distance,range,maximum,continuing)){
+                    actual.melee=key;actual.close=true;
+                }
+            }
+        }
+        resolved=true; // exact selected lease, pose and native solver sample
+    });
+    if(!current||!resolved||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return {};
+    const auto final_source=campaign_native::HostAgentSource::bind(*g_actor);
+    if(!final_source||monster_incarnation(monster,*species,*final_source)!=incarnation)return {};
+    return target;
+}
+}
+#endif
 bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        const auto now=Clock::now();if(!hint||now<hint->at||now-hint->at>=std::chrono::milliseconds(250)||!allowed_world()||
-           hint->epoch!=native::connection_epoch()||hint->level!=g_pGameLevel||hint->settings!=pSettings)return false;
-        if(!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||monster.H_Parent()||monster.GetScriptControl()||
-           !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||monster.HitMemory.is_hit()||
-           monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return false;
-        const auto state=monster.StateMan->get_state_type();
-        if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
-        const auto species=managed_melee_species_native::ready(monster);if(!species)return false;
-        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-        const auto incarnation=source?monster_incarnation(monster,*species,*source):0;if(!incarnation)return false;
-        const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
-        if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return false;
-        const auto frame=*hint;std::optional<MonsterThreat> target;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(!exact_frame_body(guest,entity,pose,solved,frame))return;
-            const auto seed=managed_relation::monster_source(entity);
-            if(!seed||!managed_relation::monster_matches(guest,*seed)||!monster.EnemyMan.is_enemy(&guest))return;
-            if(!_valid(guest.Position()))return;
-            const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
-            const auto visible=direct_guest_view(monster,guest,facts,8.);if(!visible)return;
-            const auto kind=*species;const bool attack=managed_melee_species_native::engage(monster,kind,guest.Position());
-            // Flesh used a conservative retreat before the exact stock weak
-            // decision was supported. Keep that fallback, never infer an
-            // actual danger score from the private guest's numeric ID.
-            const bool retreat=kind==MeleeSpecies::flesh&&!attack;
-            if(!attack&&!retreat)return;
-            const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
-            if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return;
-            const bool focus=!retreat&&monster.OXRMP_ManagedAttackFocus(frame.epoch,pose.birth);
-            const float distance=monster.Position().distance_to(guest.Position());
-            const float range=focus?monster.MeleeChecker.get_min_distance():monster.MeleeChecker.OXRMP_ManagedInitialMin();
-            const float maximum=focus?monster.MeleeChecker.get_max_distance():monster.MeleeChecker.OXRMP_ManagedInitialMax();
-            if(!std::isfinite(distance)||distance>16.f||!range_valid(range,maximum))return;
-            target=MonsterThreat{guest.Position(),vertex,retreat,distance<=range||
-                (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth};
-            // Same AI vertex stops the stock approach but never admits a
-            // strike. The actual configured minimum starts a new attack;
-            // only a current exact armed managed target can continue to the
-            // original adaptive maximum. Marker impact still has its own
-            // actual native range/FOH/wound-owner proof.
-            const auto& previous=monster.OXRMP_MeleeIntent();
-            if(!retreat&&distance>EPS_L&&(distance<range||(focus&&previous.active()&&distance<=maximum))){
-                u64 role{};
-                if(native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)){
-                    const MeleeKey key{frame.epoch,pose.birth,incarnation,role,pose.native_client,pose.id,monster.ID(),kind};
-                    const bool continuing=focus&&previous.active()&&previous.key.same(key);
-                    if(key.active()&&strike_reach(distance,range,maximum,continuing)){
-                        target->melee=key;target->close=true;
-                    }
-                }
-            }
-        });
-        if(!current||!target||!allowed_world()||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
-           monster_incarnation(monster,*species,*source)!=incarnation)return false;
-        out=*target;return true;
+        const auto selected=select_monster_threat(monster);if(!selected)return false;
+        out=selected->threat;return true;
     }catch(...){return false;}
 #else
     (void)monster;(void)out;return false;
@@ -661,15 +724,17 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
            !_valid(params.impulse_dir)||!fsimilar(params.impulse_dir.square_magnitude(),1.f,EPS_L))return false;
         for(const auto a:{params.foh.from_yaw,params.foh.to_yaw,params.foh.from_pitch,params.foh.to_pitch})
             if(!std::isfinite(a)||std::abs(a)>=PI_DIV_2)return false;
-        MonsterThreat current{};
-        if(!monster_threat(monster,current)||!current.melee.same(intent.key)||!hint)return false;
-        const auto frame=*hint;
+        const auto target=select_monster_threat(monster);if(!target)return false;
+        const auto current=target->threat;
+        if(!current.melee.same(intent.key))return false;
+        const auto frame=target->frame;
         bool attempted=false,queued=false;
-        const bool observed=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        const bool observed=native_guest_host_runtime::with_managed_melee_member(target->lease,[&](auto& registry,const CActor& guest,
+            const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,const native_guest_actor::Observation& pose,
+            const guest_motion::SolvedBody& solved){
             const auto& key=intent.key;u64 role{};
-            if(!exact_frame_body(guest,entity,pose,solved,frame)||pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
-               !native_guest_host_runtime::managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
+            if(!lease.same_lifetime(target->lease)||!sensory_current(frame)||!exact_frame_body(guest,entity,pose,solved,frame)||pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
+               !registry.managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
                !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster,key.species)!=key.incarnation||!allowed_world()||
                !managed_melee_species_native::engage(monster,key.species,guest.Position()))return;
             const auto relation=managed_relation::monster_source(entity);
@@ -693,7 +758,7 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
             if(!_valid(direction)||fis_zero(direction.square_magnitude()))return;
             direction.normalize();
             if(melee_serial==UINT64_MAX)return;
-            queued=native_guest_host_runtime::record_managed_melee(guest,pose,solved.step,++melee_serial,monster,intent,bone,
+            queued=registry.record_managed_melee(guest,pose,solved.step,++melee_serial,monster,intent,bone,
                 rig->LL_GetData(bone).game_mtl_idx,params.hit_power,direction);
         });
         if(observed&&attempted){monster.sound().play(MonsterSound::eMonsterSoundAttackHit);monster.MeleeChecker.on_hit_attempt(queued);}
