@@ -92,14 +92,28 @@ inline bool world_verb(Verb v){return v==Verb::drop_medkit||v==Verb::pickup_medk
 enum class Status:std::uint8_t {idle=1,applied,denied,stale,recovery,waiting,pending}; // last two are LOCAL only
 // Exact native inventory readback only: no item ID, requested rounds or
 // simulated weapon state. Unknown and a known empty bag are distinct.
-struct WeaponState {bool known{},present{},hand{};std::uint8_t rounds{};std::uint16_t reserve{};};
-inline bool valid(WeaponState w){return w.known?(w.rounds<=8&&w.reserve<=4096&&(w.present||(!w.hand&&!w.rounds))):
-    !w.present&&!w.hand&&!w.rounds&&!w.reserve;}
+struct WeaponState {
+    bool known{},present{},hand{};std::uint8_t rounds{};std::uint16_t reserve{};
+    native_weapon::Section section{};std::uint8_t capacity{}; // actual generic private native identity; absent is the unchanged legacy PM
+};
+inline unsigned magazine_capacity(WeaponState w){return w.section==native_weapon::Section::none?8u:w.capacity;}
+inline bool valid(WeaponState w){
+    if(w.section!=native_weapon::Section::none){
+        const auto* stock=native_weapon::find(w.section);
+        if(!stock||!w.known||!w.present||!native_weapon::private_supported({w.section,stock->family,native_weapon::Slot::sidearm,
+            native_weapon::Ammo::fmj9x18,w.capacity,0,0,false}))return false;
+    }else if(w.capacity)return false;
+    return w.known?(w.rounds<=magazine_capacity(w)&&w.reserve<=4096&&(w.present||(!w.hand&&!w.rounds))):
+        !w.present&&!w.hand&&!w.rounds&&!w.reserve;
+}
 inline std::optional<WeaponState> weapon_state(const personal::State& state){
     if(!personal::valid(state))return {};
     WeaponState w{true};unsigned reserve=0;
     for(const auto& item:state.items){
-        if(item.kind==personal::Kind::pm){if(w.present)return {};w.present=true;w.hand=item.id==state.hand;w.rounds=item.rounds;}
+        if(personal::weapon_kind(item.kind)){
+            if(w.present)return {};w.present=true;w.hand=item.id==state.hand;w.rounds=item.rounds;
+            if(item.native_weapon){w.section=item.native_weapon->section;w.capacity=item.native_weapon->capacity;}
+        }
         else if(item.kind==personal::Kind::ammo9x18)reserve+=item.count;
     }
     w.reserve=std::uint16_t(reserve);return valid(w)?std::optional<WeaponState>(w):std::nullopt;
@@ -221,7 +235,7 @@ inline bool valid(Outcome o){
 inline bool weapon_available(Verb v,const Outcome& o){
     if(!weapon_verb(v)&&!combat_verb(v))return true;
     if(!valid(o)||!o.inventory_known||!o.weapon.known||!o.weapon.present)return false;
-    return combat_verb(v)?o.weapon.hand&&o.weapon.rounds!=0:v==Verb::reload_pm?o.weapon.rounds<8&&o.weapon.reserve!=0:v==Verb::equip_pm?!o.weapon.hand&&!o.echo_active:o.weapon.hand;
+    return combat_verb(v)?o.weapon.hand&&o.weapon.rounds!=0:v==Verb::reload_pm?o.weapon.rounds<magazine_capacity(o.weapon)&&o.weapon.reserve!=0:v==Verb::equip_pm?!o.weapon.hand&&!o.echo_active:o.weapon.hand;
 }
 inline bool bandage_available(Verb v,const Outcome& o){
     return !bandage_treatment(v)||(valid(o)&&o.inventory_known&&o.bandages_known&&o.bandages>0);
@@ -287,10 +301,11 @@ inline bool weapon_follows(Verb verb,const Outcome& before,const Outcome& after)
     if((!weapon_verb(verb)&&!combat_verb(verb))||after.status!=Status::applied)return true;
     if(!weapon_available(verb,before)||!matches_verb(verb,after))return false;
     const auto& a=before.weapon;const auto& b=after.weapon;
+    if(a.section!=b.section||a.capacity!=b.capacity)return false;
     if(combat_verb(verb))return a.hand&&b.hand&&unsigned(after.weapon.rounds)+1u==before.weapon.rounds&&
         a.reserve==b.reserve&&after.medkits==before.medkits&&(!before.bandages_known||(after.bandages_known&&after.bandages==before.bandages))&&
         after.native_discharge>before.native_discharge;
-    if(verb==Verb::reload_pm){const auto moved=(std::min)(unsigned(8-a.rounds),unsigned(a.reserve));
+    if(verb==Verb::reload_pm){const auto moved=(std::min)(unsigned(magazine_capacity(a)-a.rounds),unsigned(a.reserve));
         return a.hand==b.hand&&b.rounds==a.rounds+moved&&b.reserve+moved==a.reserve;}
     return a.hand!=b.hand&&a.rounds==b.rounds&&a.reserve==b.reserve;
 }
@@ -299,6 +314,7 @@ inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::va
     ((subscription(r.verb)&&!r.ordinal)||((capability(r.verb)||consume_verb(r.verb)||jacket_verb(r.verb)||expanded_box_verb(r.verb)||jacket_drop_verb(r.verb)||echo_verb(r.verb)||echo_drop_verb(r.verb)||echo_active_verb(r.verb)||medusa_verb(r.verb)||jacket_active_verb(r.verb))&&r.ordinal));}
 struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{},flight{},extended{},consumption{},gear{},expanded_boxes{},jacket_drop{},echo{},echo_drop{},echo_active{},medusa{},jacket_active{};};
 inline bool valid(const Receipt& r){
+    if(r.value.weapon.section!=native_weapon::Section::none&&!r.jacket_active)return false;
     if(r.jacket_active&&!r.medusa)return false;
     if(!r.jacket_active&&(r.value.jacket_active||r.value.jacket_activation_available||r.value.native_jacket_activate||r.value.native_jacket_deactivate))return false;
     if(r.medusa&&!r.echo_active)return false;
@@ -552,7 +568,7 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
     const auto ack=read(d,n,1);if(!ack||n!=header+5)return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
 }
-inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
@@ -578,6 +594,9 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};auto b=start(r.jack
     if(r.echo_active)c::put(b,(r.value.echo_active?1u:0u)|(r.value.echo_activation_available?2u:0u)|(r.value.native_echo_activate?4u:0u)|(r.value.native_echo_deactivate?8u:0u),1);
     if(r.medusa)c::put(b,(r.value.medusa_known?1u:0u)|(r.value.medusa_carried?2u:0u)|(r.value.medusa_pickup_available?4u:0u)|(r.value.native_medusa_pickup?8u:0u),1);
     if(r.jacket_active)c::put(b,(r.value.jacket_active?1u:0u)|(r.value.jacket_activation_available?2u:0u)|(r.value.native_jacket_activate?4u:0u)|(r.value.native_jacket_deactivate?8u:0u),1);
+    if(r.value.weapon.section!=native_weapon::Section::none){
+        c::put(b,std::uint16_t(r.value.weapon.section),2);c::put(b,r.value.weapon.capacity,1);
+    }
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false,extended=false,consumption=false,gear=false,expanded_boxes=false,jacket_drop=false,echo=false,echo_drop=false,echo_active=false,medusa=false,jacket_active=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
@@ -595,7 +614,9 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(!ack){ack=read(d,n,15);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=bool(ack);}
     if(!ack){ack=read(d,n,16);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=bool(ack);}
     if(!ack){ack=read(d,n,17);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active))return {};c::Reader r{d+header,n-header};
+    bool generic_weapon=false;
+    if(!ack){ack=read(d,n,18);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
@@ -633,6 +654,10 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(jacket_active){const auto jaflags=r.get(1);if(jaflags>15)return {};
         out.value.jacket_active=bool(jaflags&1u);out.value.jacket_activation_available=bool(jaflags&2u);
         out.value.native_jacket_activate=bool(jaflags&4u);out.value.native_jacket_deactivate=bool(jaflags&8u);}
+    if(generic_weapon){
+        out.value.weapon.section=native_weapon::Section(r.get(2));out.value.weapon.capacity=std::uint8_t(r.get(1));
+        if(out.value.weapon.section==native_weapon::Section::none)return {};
+    }
     return extra_known<=1&&source_flight<=1&&known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
 }
 }

@@ -24,7 +24,7 @@ ordered(c,'consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,tak
         'jacket_receipt_follows','reply.gear','request.ordinal==reply.ordinal','nr::follows(request.ack.scope,reply.ack.scope)','jacket_available(request.verb,before)',
         'expanded_box_receipt_follows','reply.expanded_boxes','request.ordinal==reply.ordinal','nr::follows(request.ack.scope,reply.ack.scope)','expanded_box_available(request.verb,before)',
         'expanded_boxes?59:gear?56:consumption?55:extended?33:flight?25:treatment?24:combat?23:weapon?15:supplies?10:8',
-        'n!=header+5','start(r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8','if(r.gear)c::put','if(r.expanded_boxes){c::put',
+        'n!=header+5','r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8','if(r.gear)c::put','if(r.expanded_boxes){c::put',
         'if(!ack){ack=read(d,n,10)','if(!ack){ack=read(d,n,11)','jflags>15','out.value.jacket_known','out.value.native_jacket_pickup','out.value.native_box_code')
 assert 'struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};' in c
 end=read('net/src/native_guest_action_endpoint.inc');impl=read('net/src/native_guest_action_impl.inc')

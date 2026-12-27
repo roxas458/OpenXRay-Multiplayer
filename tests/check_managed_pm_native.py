@@ -16,7 +16,7 @@ def ordered(s,*tokens):
     start=0
     for token in tokens:start=s.index(token,start)+len(token)
 assert 'class LocalPM final:public CWeaponPM,public LocalUnit' in native and 'friend class oxrmp::managed_supply::LocalPM;' in patch
-assert 'row.kind==personal::Kind::pm' in recipe and 'row.rounds<=magazine_size' in recipe
+assert 'row.kind==personal::Kind::pm' in recipe and 'row.rounds<=capacity_for(row)' in recipe
 cartridge=(root/'adapters/openxray16/managed_stock_cartridge.hpp').read_text()
 ordered(native,'item_script_policy::protected_section', 'CLSID_OBJECT_W_PM','pm_recipe::ammo(', 'cartridge_recipe::read(')
 # The supplied stock CoP registration chooses WP_PM and AMMO_S. Accept a

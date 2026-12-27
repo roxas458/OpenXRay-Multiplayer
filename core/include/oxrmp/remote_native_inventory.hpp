@@ -36,7 +36,7 @@ inline bool available(na::Verb verb,const na::Outcome& o){
 }
 inline bool same_bag(const na::Outcome& a,const na::Outcome& b){
     return a.inventory_known&&b.inventory_known&&a.medkits==b.medkits&&a.bandages_known==b.bandages_known&&a.bandages==b.bandages&&
-        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&a.weapon.reserve==b.weapon.reserve&&
+        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&
         a.extended.known==b.extended.known&&a.extended.counts==b.extended.counts&&
         a.jacket_known==b.jacket_known&&a.jacket_carried==b.jacket_carried&&a.jacket_active==b.jacket_active&&
         a.echo_known==b.echo_known&&a.echo_carried==b.echo_carried&&a.echo_active==b.echo_active&&a.medusa_known==b.medusa_known&&a.medusa_carried==b.medusa_carried;

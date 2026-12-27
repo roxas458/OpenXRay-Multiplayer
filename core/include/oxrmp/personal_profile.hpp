@@ -3,6 +3,7 @@
 #include "oxrmp/managed_wound.hpp"
 #include "oxrmp/managed_metabolism.hpp"
 #include "oxrmp/managed_survival.hpp"
+#include "oxrmp/native_weapon_catalog.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -33,7 +34,7 @@ inline std::optional<Binding> bind_guest(const Profile& profile,Guid campaign,Gu
 // Closed, versioned capacity-limited inventory. IDs are local to THIS profile;
 // they never identify ALife objects or authorize world/inventory transfers.
 // Ammo is counted in cartridges, consumables in complete units.
-enum class Kind:std::uint8_t { medkit=1,bandage,antirad,bread,sausage,tin,pm,ammo9x18,jacket,echo,medusa };
+enum class Kind:std::uint8_t { medkit=1,bandage,antirad,bread,sausage,tin,pm,ammo9x18,jacket,echo,medusa,weapon };
 struct Item {
     std::uint16_t id{};
     Kind kind{};
@@ -42,9 +43,17 @@ struct Item {
     // Actual PM or novice jacket stock wear may change by less than one displayed permille.
     // Legacy V1..V3 values are quantized and never imply exact native bits.
     std::optional<std::uint32_t> condition_bits{};
+    // V10 generic original stock weapon identity. Carrier fields are
+    // observed native data; the old PM row remains byte-for-byte unchanged.
+    std::optional<::oxrmp::native_weapon::Record> native_weapon{};
 };
+inline bool weapon_kind(Kind k)noexcept{return k==Kind::pm||k==Kind::weapon;}
+inline unsigned magazine_capacity(const Item& row)noexcept{
+    return row.kind==Kind::pm?8u:(row.kind==Kind::weapon&&row.native_weapon?row.native_weapon->capacity:0u);
+}
+
 inline bool operator==(const Item& a,const Item& b){
-    return a.id==b.id&&a.kind==b.kind&&a.count==b.count&&a.condition==b.condition&&a.rounds==b.rounds&&a.condition_bits==b.condition_bits;
+    return a.id==b.id&&a.kind==b.kind&&a.count==b.count&&a.condition==b.condition&&a.rounds==b.rounds&&a.condition_bits==b.condition_bits&&a.native_weapon==b.native_weapon;
 }
 inline constexpr std::uint32_t max_condition_bits=0x3f800000u; // canonical binary32 +1.f
 inline std::optional<std::uint32_t> condition_word(float actual) noexcept{
@@ -58,7 +67,7 @@ inline std::optional<std::uint16_t> condition_permille(std::uint32_t word) noexc
 // Exact known value only; absent is not a native observation. Reject a word
 // inconsistent with the existing UI projection or on unsupported gear.
 inline std::optional<float> condition_value(const Item& row) noexcept{
-    if((row.kind!=Kind::pm&&row.kind!=Kind::jacket)||row.count!=1||!row.condition_bits)return {};
+    if((!weapon_kind(row.kind)&&row.kind!=Kind::jacket)||row.count!=1||!row.condition_bits)return {};
     const auto projected=condition_permille(*row.condition_bits);
     if(!projected||*projected!=row.condition)return {};
     return managed_wound::value(*row.condition_bits);
@@ -73,7 +82,7 @@ inline std::optional<float> condition_float(const Item& row) noexcept{
 // Called by a separately verified native PM provider after genuine stock
 // readback; not a durability or mutation permission by itself.
 inline bool exact_pm_condition(Item& row,float actual) noexcept{
-    if(row.kind!=Kind::pm||row.count!=1)return false;
+    if(!weapon_kind(row.kind)||row.count!=1)return false;
     const auto word=condition_word(actual);if(!word)return false;
     const auto projected=condition_permille(*word);if(!projected)return false;
     row.condition=*projected;row.condition_bits=*word;return true;
@@ -145,7 +154,7 @@ inline bool retains_condition_knowledge(const State& before,const State& after) 
     if(before.native_worn&&after.outfit==before.native_worn->logical&&!after.native_worn)return false;
     for(const auto& old:before.items)if(old.condition_bits){
         const auto item=std::find_if(after.items.begin(),after.items.end(),[&](const auto& row){return row.id==old.id;});
-        if(item!=after.items.end()&&(item->kind!=old.kind||!item->condition_bits))return false;
+        if(item!=after.items.end()&&(item->kind!=old.kind||!item->condition_bits||!(item->native_weapon==old.native_weapon)))return false;
     }
     return true; // an actually removed item has no condition to retain
 }
@@ -160,12 +169,13 @@ inline bool valid(const State& s){
     bool hand=!s.hand,outfit=!s.outfit,detector=!s.detector,worn=!s.native_worn;
     unsigned previous=0,total=0;
     for(const auto& i:s.items){
-        if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::medusa||!i.count||i.count>1024||i.condition>1000)return false;
+        if(i.id<=previous||i.kind<Kind::medkit||i.kind>Kind::weapon||!i.count||i.count>1024||i.condition>1000)return false;
         previous=i.id;total+=i.count;if(total>4096)return false;
-        const bool single=i.kind==Kind::pm||i.kind==Kind::jacket||i.kind==Kind::echo||i.kind==Kind::medusa;
-        if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>(i.kind==Kind::pm?8u:0u)||(i.condition_bits&&(!s.money||!condition_value(i))))return false;
+        const bool single=weapon_kind(i.kind)||i.kind==Kind::jacket||i.kind==Kind::echo||i.kind==Kind::medusa;
+        if(bool(i.native_weapon)!=(i.kind==Kind::weapon)||(i.native_weapon&&(!s.money||!i.condition_bits||!native_weapon::valid(*i.native_weapon))))return false;
+        if((single&&i.count!=1)||(!single&&i.condition!=1000)||i.rounds>magazine_capacity(i)||(i.condition_bits&&(!s.money||!condition_value(i))))return false;
         if(i.kind==Kind::medusa&&(!s.money||i.condition!=1000||i.condition_bits))return false;
-        if(i.id==s.hand)hand=i.kind==Kind::pm;
+        if(i.id==s.hand)hand=weapon_kind(i.kind);
         if(i.id==s.outfit){outfit=i.kind==Kind::jacket;
             if(s.native_worn)worn=outfit&&i.condition_bits&&*i.condition_bits==s.native_worn->condition_bits;}
 
@@ -217,9 +227,13 @@ using Bytes=std::vector<std::uint8_t>;
 // original + worn installed model/rig hashes and actual armor table/config
 // hash before the wound block. It requires known V6 physiology, exact jacket
 // wear and exclusive outfit slot. Bit 3 distinguishes optional V8 survival.
+// V10 alone adds a sorted weapon descriptor table before exact condition
+// rows. Each closed section/family/slot/ammo record is value-only, not a
+// native factory grant. Bits 0..4 select wound/metabolism/psy/survival/worn.
+// V1-V9 encoding is unchanged when no generic weapon row is present.
 inline constexpr std::size_t fixed_bytes=8+32+4+8+4,currency_bytes=4,row_bytes=8,
-    condition_header_bytes=1,condition_row_bytes=6,metabolism_bytes=16,psy_health_bytes=4,survival_bytes=1+8+8+4,native_worn_bytes=2+4+5*8,wound_header_bytes=2,wound_row_bytes=1+4*managed_wound::hit_types,
-    max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes+condition_header_bytes+capacity*condition_row_bytes+metabolism_bytes+psy_health_bytes+survival_bytes+native_worn_bytes+wound_header_bytes+managed_wound::max_rows*wound_row_bytes;
+    condition_header_bytes=1,condition_row_bytes=6,metabolism_bytes=16,psy_health_bytes=4,survival_bytes=1+8+8+4,native_worn_bytes=2+4+5*8,weapon_header_bytes=1,weapon_row_bytes=11,wound_header_bytes=2,wound_row_bytes=1+4*managed_wound::hit_types,
+    max_bytes=fixed_bytes+currency_bytes+128+capacity*row_bytes+condition_header_bytes+capacity*condition_row_bytes+weapon_header_bytes+capacity*weapon_row_bytes+metabolism_bytes+psy_health_bytes+survival_bytes+native_worn_bytes+wound_header_bytes+managed_wound::max_rows*wound_row_bytes;
 static_assert(max_bytes<=UINT16_MAX); // immutable group member size is a u16
 namespace detail {
 inline void put(Bytes& b,std::uint64_t x,unsigned n){
@@ -243,8 +257,10 @@ inline Bytes encode(const Binding& key,const Record& r){
     // actual same-bag pre-body witness need not invent V6 condition data.
     // All previous V1-V6 bytes remain identical for all previously valid rows.
     const bool jacket_wear=std::any_of(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.kind==Kind::jacket&&i.condition_bits.has_value();});
-    const auto version=static_cast<std::uint8_t>(r.state.native_worn?9:r.state.survival?8:jacket_wear?7:r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1);
-    const auto flags=static_cast<std::uint8_t>(r.state.native_worn?(7u|(r.state.survival?8u:0u)):r.state.survival?7:jacket_wear?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)):
+    const auto weapons=static_cast<unsigned>(std::count_if(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.native_weapon.has_value();}));
+    const auto version=static_cast<std::uint8_t>(weapons?10:r.state.native_worn?9:r.state.survival?8:jacket_wear?7:r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1);
+    const auto flags=static_cast<std::uint8_t>(weapons?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)|
+        (r.state.survival?8u:0u)|(r.state.native_worn?16u:0u)):r.state.native_worn?(7u|(r.state.survival?8u:0u)):r.state.survival?7:jacket_wear?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)):
         ((precise||r.state.metabolism)&&r.state.wounds?1u:0u));
     Bytes b{'O','P','R','F',version,static_cast<std::uint8_t>(key.manifest().size()),static_cast<std::uint8_t>(r.state.items.size()),flags};
     for(const auto& id:{key.campaign(),key.player()})for(auto v:id)detail::put(b,v,8);
@@ -256,7 +272,14 @@ inline Bytes encode(const Binding& key,const Record& r){
         detail::put(b,i.id,2);detail::put(b,static_cast<unsigned>(i.kind),1);detail::put(b,i.count,2);
         detail::put(b,i.condition,2);detail::put(b,i.rounds,1);
     }
-    if(precise||r.state.metabolism){
+    if(weapons){
+        detail::put(b,weapons,1);
+        for(const auto& i:r.state.items)if(i.native_weapon){const auto& w=*i.native_weapon;
+            detail::put(b,i.id,2);detail::put(b,std::uint16_t(w.section),2);detail::put(b,std::uint8_t(w.family),1);
+            detail::put(b,std::uint8_t(w.slot),1);detail::put(b,std::uint8_t(w.ammo),1);detail::put(b,w.capacity,1);
+            detail::put(b,w.addons,1);detail::put(b,w.fire_mode,1);detail::put(b,w.misfire?1u:0u,1);}
+    }
+    if(weapons||precise||r.state.metabolism){
         detail::put(b,precise,1);
         for(const auto& i:r.state.items)if(i.condition_bits){detail::put(b,i.id,2);detail::put(b,*i.condition_bits,4);}
     }
@@ -286,16 +309,23 @@ inline Bytes encode(const Binding& key,const Record& r){
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6&&b[4]!=7&&b[4]!=8&&b[4]!=9)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||
-       (b[4]<7&&(b[7]>1||(b[4]>=5&&b[7]!=1)))||(b[4]==7&&(b[7]>7||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2))))||(b[4]==8&&b[7]!=7)||(b[4]==9&&b[7]!=7&&b[7]!=15))return {};
-    const bool jacket_version=b[4]==7,worn_version=b[4]==9;
-    const bool survival_version=b[4]==8||(worn_version&&bool(b[7]&8));
-    const bool known=b[4]>=2,metabolism_known=jacket_version?bool(b[7]&2):b[4]>=5,
-        psy_known=b[4]==6||(jacket_version&&bool(b[7]&4))||survival_version||worn_version,precise=b[4]>=4,wound_known=b[4]==3||(precise&&bool(b[7]&1));
+       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6&&b[4]!=7&&b[4]!=8&&b[4]!=9&&b[4]!=10)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||
+       (b[4]<7&&(b[7]>1||(b[4]>=5&&b[7]!=1)))||(b[4]==7&&(b[7]>7||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2))))||(b[4]==8&&b[7]!=7)||(b[4]==9&&b[7]!=7&&b[7]!=15)||
+       (b[4]==10&&(b[7]>31||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2))||
+          ((b[7]&8)&&!(b[7]&4))||((b[7]&16)&&(b[7]&7)!=7))))return {};
+    const bool weapon_version=b[4]==10,jacket_version=b[4]==7,worn_version=b[4]==9||(weapon_version&&bool(b[7]&16));
+    const bool survival_version=b[4]==8||((worn_version||weapon_version)&&bool(b[7]&8));
+    const bool known=b[4]>=2,metabolism_known=(jacket_version||weapon_version)?bool(b[7]&2):b[4]>=5,
+        psy_known=b[4]==6||((jacket_version||weapon_version)&&bool(b[7]&4))||survival_version||worn_version,precise=b[4]>=4,wound_known=b[4]==3||(precise&&bool(b[7]&1));
     std::size_t base_size=fixed_bytes+(known?currency_bytes:0)+b[5]+row_bytes*b[6];
+    if(weapon_version){
+        if(b.size()<base_size+weapon_header_bytes)return {};
+        const auto count=b[base_size-4];if(!count||count>b[6])return {};
+        base_size+=weapon_header_bytes+count*weapon_row_bytes;
+    }
     if(precise){
         if(b.size()<base_size+condition_header_bytes)return {};
-        const auto count=b[base_size-4];if((!count&&!metabolism_known)||count>b[6])return {};
+        const auto count=b[base_size-4];if((!count&&!metabolism_known&&!weapon_version)||count>b[6])return {};
         base_size+=condition_header_bytes+count*condition_row_bytes;
     }
     if(metabolism_known){
@@ -332,18 +362,31 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
         Item entry;entry.id=u16();entry.kind=static_cast<Kind>(detail::get(b,pos,1));entry.count=u16();
         entry.condition=u16();entry.rounds=static_cast<std::uint8_t>(detail::get(b,pos,1));r.state.items.push_back(entry);
     }
+    if(weapon_version){
+        const auto count=detail::get(b,pos,1);std::uint16_t previous=0;
+        for(unsigned n=0;n<count;++n){
+            const auto id=u16();if(id<=previous)return {};
+            const auto item=std::find_if(r.state.items.begin(),r.state.items.end(),[&](const Item& row){return row.id==id;});
+            if(item==r.state.items.end()||item->kind!=Kind::weapon||item->native_weapon)return {};
+            native_weapon::Record w;w.section=native_weapon::Section(u16());w.family=native_weapon::Family(detail::get(b,pos,1));
+            w.slot=native_weapon::Slot(detail::get(b,pos,1));w.ammo=native_weapon::Ammo(detail::get(b,pos,1));
+            w.capacity=std::uint8_t(detail::get(b,pos,1));w.addons=std::uint8_t(detail::get(b,pos,1));
+            w.fire_mode=std::uint8_t(detail::get(b,pos,1));const auto jam=detail::get(b,pos,1);if(jam>1)return {};
+            w.misfire=jam!=0;if(!native_weapon::valid(w))return {};item->native_weapon=w;previous=id;
+        }
+    }
     bool jacket_wear=false;
     if(precise){
         const auto count=static_cast<unsigned>(detail::get(b,pos,1));std::uint16_t previous=0;
         for(unsigned n=0;n<count;++n){
             const auto id=u16();if(id<=previous)return {};
             const auto item=std::find_if(r.state.items.begin(),r.state.items.end(),[&](const Item& row){return row.id==id;});
-            if(item==r.state.items.end()||(item->kind!=Kind::pm&&((!jacket_version&&!survival_version&&!worn_version)||item->kind!=Kind::jacket))||item->condition_bits)return {};
+            if(item==r.state.items.end()||(item->kind!=Kind::pm&&!(weapon_version&&item->kind==Kind::weapon)&&((!jacket_version&&!survival_version&&!worn_version&&!weapon_version)||item->kind!=Kind::jacket))||item->condition_bits)return {};
             if(item->kind==Kind::jacket)jacket_wear=true;
             item->condition_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));previous=id;
         }
     }
-    if((!survival_version&&!worn_version&&jacket_wear!=jacket_version)||(worn_version&&!jacket_wear))return {}; // V7 only for actual jacket wear; V8 may also carry it
+    if((!weapon_version&&!survival_version&&!worn_version&&jacket_wear!=jacket_version)||(worn_version&&!jacket_wear))return {}; // V7 only for actual jacket wear; V8 may also carry it
     if(metabolism_known){
         Metabolism m;
         m.satiety_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));m.radiation_bits=static_cast<std::uint32_t>(detail::get(b,pos,4));

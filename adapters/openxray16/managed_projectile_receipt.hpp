@@ -26,7 +26,7 @@ class GuestDischargeReceipt final {
         :source_(source),transaction_(tx),flight_(flight),receiver_serial_(serial),frame_(frame),wear_before_(before),wear_after_(after),rounds_before_(rounds),source_only_(true){}
     bool claim(const GuestBirth& source,const lifetime::Mark& tx,std::uint32_t frame,
                std::uint32_t before,std::uint32_t after,std::uint8_t rounds) noexcept {
-        if(claimed_||!receiver_serial_||!source_.same(source)||!frame||frame_!=frame||!transaction_.same(tx)||!rounds||rounds>8||rounds_before_!=rounds||
+        if(claimed_||!receiver_serial_||!source_.same(source)||!frame||frame_!=frame||!transaction_.same(tx)||!rounds||rounds>source.magazine_capacity()||rounds_before_!=rounds||
            before>0x3f800000u||after>before||wear_before_!=before||wear_after_!=after)return false;
         if(source_only_){
             // Exactly the manager's actual staged flight birth, distinct

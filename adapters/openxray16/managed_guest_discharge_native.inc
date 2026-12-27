@@ -49,7 +49,7 @@ public:
             std::uint32_t wear_before,std::uint32_t wear_after,std::uint8_t rounds,
             bool allow_flight,const DischargeCurrent& current,const DischargeSettle& settle)noexcept{
         if(!current||!settle||!source.valid()||!tx.alive()||!lease.alive()||lease.session()!=source.epoch||
-           !rounds||rounds>8||wear_before>0x3f800000u||wear_after>wear_before)return {};
+           !rounds||rounds>source.magazine_capacity()||wear_before>0x3f800000u||wear_after>wear_before)return {};
         const auto source_current=[&]{return lease.alive()&&lease.session()==source.epoch&&
             !tx.same(lease.body_lifetime())&&!tx.same(source.role)&&!tx.same(source.child)&&
             guest_transaction_current(source,tx)&&current();};

@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/native_weapon_catalog.hpp"
 #include <cstdint>
 #include <array>
 #include <cmath>
@@ -22,14 +23,21 @@ struct GuestBirth {
     std::uint16_t actor_id{},weapon_id{};
     std::uintptr_t scene{},actor{},weapon{},actor_entity{},weapon_entity{};
     lifetime::Mark role,child;
+    std::optional<native_weapon::Record> weapon_record{};
+    unsigned magazine_capacity()const noexcept{return weapon_record?weapon_record->capacity:8u;}
+    const char* stock_section()const noexcept{
+        if(!weapon_record)return "wpn_pm";
+        const auto* stock=native_weapon::find(weapon_record->section);return stock?stock->name:nullptr;
+    }
     bool valid()const noexcept{
         return epoch&&step&&actor_birth&&native_client&&actor_id&&weapon_id&&actor_id!=UINT16_MAX&&weapon_id!=UINT16_MAX&&actor_id!=weapon_id&&
-            scene&&actor&&weapon&&actor_entity&&weapon_entity&&actor!=weapon&&actor_entity!=weapon_entity&&role.alive()&&child.alive()&&!role.same(child);
+            scene&&actor&&weapon&&actor_entity&&weapon_entity&&actor!=weapon&&actor_entity!=weapon_entity&&role.alive()&&child.alive()&&!role.same(child)&&
+            (!weapon_record||native_weapon::private_supported(*weapon_record));
     }
     bool same(const GuestBirth& x)const noexcept{
         return valid()&&x.valid()&&epoch==x.epoch&&step==x.step&&actor_birth==x.actor_birth&&native_client==x.native_client&&
             actor_id==x.actor_id&&weapon_id==x.weapon_id&&scene==x.scene&&actor==x.actor&&weapon==x.weapon&&actor_entity==x.actor_entity&&
-            weapon_entity==x.weapon_entity&&role.same(x.role)&&child.same(x.child);
+            weapon_entity==x.weapon_entity&&role.same(x.role)&&child.same(x.child)&&weapon_record==x.weapon_record;
     }
 };
 

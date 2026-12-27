@@ -343,7 +343,7 @@ bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Bin
         const managed_projectile::GuestBirth source{scope_.session,baseline->solved.step,pose->birth,pose->native_client,pose->id,e.ID,
             reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
             reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),
-            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
+            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child,weapon.native_identity()};
         if(!source.valid()||weapon.GetConditionMisfireProbability()!=0.f)return false;
         const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
         return draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&
@@ -473,7 +473,7 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
         managed_projectile::GuestBirth value{scope_.session,baseline->solved.step,pose->birth,pose->native_client,pose->id,e.ID,
             reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(actor)),
             reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),
-            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),owner,child};
+            reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),owner,child,weapon.native_identity()};
         if(!value.valid())return false;source=value;return true;
     })||!source||!current_row())return denied;
     const auto proof_before=bag->capture(exact);if(!proof_before||!(*proof_before==before))return denied;

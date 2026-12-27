@@ -4,15 +4,23 @@
 #include <optional>
 #include <string_view>
 namespace oxrmp::managed_supply::pm_recipe {
-// This carrier domain is intentionally closed to the single stock pistol
-// already represented in the durable personal profile. It is not a weapon
-// action, a factory section from a peer, or a grant of any ammunition.
+// Native carrier domain is closed to the independently reviewed stock
+// CWeaponPM family and exact installed FMJ table. A catalogue value alone
+// is not a factory path from a peer or a grant of any ammunition.
 inline constexpr const char* section="wpn_pm";
 inline constexpr const char* cartridge="ammo_9x18_fmj";
 inline constexpr const char* alternate="ammo_9x18_pmm";
-inline constexpr unsigned magazine_size=8;
+inline constexpr unsigned magazine_size=8,max_private_magazine=12;
+inline const char* section_for(const personal::Item& row)noexcept{
+    if(row.kind==personal::Kind::pm&&!row.native_weapon)return section;
+    if(row.kind==personal::Kind::weapon&&row.native_weapon&&native_weapon::private_supported(*row.native_weapon)){
+        const auto* stock=native_weapon::find(row.native_weapon->section);return stock?stock->name:nullptr;
+    }
+    return nullptr;
+}
+inline unsigned capacity_for(const personal::Item& row)noexcept{return section_for(row)?personal::magazine_capacity(row):0;}
 inline bool item(const personal::Item& row)noexcept{
-    return row.id&&row.kind==personal::Kind::pm&&row.count==1&&row.condition<=1000&&row.rounds<=magazine_size&&personal::condition_float(row).has_value();
+    return row.id&&section_for(row)&&row.count==1&&row.condition<=1000&&(!row.native_weapon||row.condition_bits)&&row.rounds<=capacity_for(row)&&personal::condition_float(row).has_value();
 }
 struct AmmoCatalog {
     std::array<std::string_view,2> names{};unsigned size{},fmj_index{};

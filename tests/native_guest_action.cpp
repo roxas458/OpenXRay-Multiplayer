@@ -1,5 +1,6 @@
 #include "managed_action_panel.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
+#include "oxrmp/remote_native_bag.hpp"
 #include <iostream>
 using namespace oxrmp;namespace na=native_guest_action;namespace nr=native_guest_role;
 #define CHECK(x) do{if(!(x)){std::cerr<<"line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
@@ -620,6 +621,23 @@ int main(){
     panel.clear();panel.focus(true);panel.update(armor17_jacket_before,true);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::activate_jacket);
     panel.sent(na::Verb::activate_jacket);panel.update(armor17_worn,true);panel.jacket_active_key(true);CHECK(!panel.take());
     panel.jacket_active_key(false);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::deactivate_jacket);
+    // OP18 carries actual generic supported weapon identity, not a second
+    // legacy PM or client-selected section. Old full OP17 remains canonical.
+    namespace nw=native_weapon;namespace rb=remote_native_bag;
+    auto generic_receipt=armor17_jacket_idle;generic_receipt.value.weapon={true,true,false,11,8,nw::Section::fort,12};
+    const auto generic_bytes=na::wire::encode(generic_receipt);CHECK(generic_bytes.size()==na::wire::encode(armor17_jacket_idle).size()+3&&generic_bytes[3]==18);
+    const auto generic_read=na::wire::receipt(generic_bytes.data(),generic_bytes.size());
+    CHECK(generic_read&&generic_read->value.weapon.section==nw::Section::fort&&generic_read->value.weapon.capacity==12&&generic_read->value.weapon.rounds==11);
+    auto bad_generic=generic_bytes;bad_generic.back()=8;CHECK(!na::wire::receipt(bad_generic.data(),bad_generic.size()));
+    CHECK(!na::wire::receipt(generic_bytes.data(),generic_bytes.size()-1));
+    CHECK(na::wire::encode(armor17_jacket_reply)==armor17_jacket_bytes);
+    personal::State held_generic;held_generic.money=1;held_generic.hand=1;
+    personal::Item gear{1,personal::Kind::weapon,1,1000,11};gear.native_weapon=nw::Record{nw::Section::fort,nw::Family::pistol,nw::Slot::sidearm,nw::Ammo::fmj9x18,12,0,0,false};
+    CHECK(personal::exact_pm_condition(gear,1.f));held_generic.items.push_back(gear);const auto image=rb::project(held_generic,2.f);CHECK(image);
+    rb::Frame snapshot{rb::Op::snapshot,{45,72,3,8},1,2,1,ack,3,0,*image};snapshot.tag.fill(1);
+    const auto bag_bytes=rb::wire::encode(snapshot);CHECK(!bag_bytes.empty()&&bag_bytes[2]==2);
+    const auto bag_read=rb::wire::decode(bag_bytes.data(),bag_bytes.size());CHECK(bag_read&&bag_read->image&&*bag_read->image==*image);
+    auto corrupt_bag=bag_bytes;corrupt_bag[2]=1;CHECK(!rb::wire::decode(corrupt_bag.data(),corrupt_bag.size()));
     // The remote wire accepts only the closed typed signed lane; the tag is
     // a synthetic nonzero parser fixture, not an authenticated grant.
     namespace ri=remote_native_inventory;

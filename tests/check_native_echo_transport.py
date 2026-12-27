@@ -12,7 +12,7 @@ ordered(core,"drop_jacket,subscribe_echo,pickup_echo","echo_verb(Verb v)","echo_
         "o.echo_pickup_available&&(o.echo_carried||extended_units(o)>=personal::capacity)","o.native_echo_pickup&&(o.status!=Status::applied||!o.echo_carried",
         "echo_available(Verb v,const Outcome& o)","echo_verb(v)?echo_available(v,o)","o.native_echo_pickup&&!echo_verb(v)","o.status==Status::applied&&echo_verb(v)",
         "if(r.echo&&!r.jacket_drop)","if(!r.echo&&","echo_candidate(unsigned attempt)","echo_upgrade_candidate","!previous.echo&&next.echo",
-        "echo_receipt_follows","reply.echo","request.ordinal==reply.ordinal","echo_available(request.verb,before)","echo?61:jacket_drop?60","start(r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12",
+        "echo_receipt_follows","reply.echo","request.ordinal==reply.ordinal","echo_available(request.verb,before)","echo?61:jacket_drop?60","r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12",
         "if(r.echo)c::put","if(!ack){ack=read(d,n,13)","eflags>15","native_echo_pickup=bool(eflags&8u)")
 ep=read("net/src/native_guest_action_endpoint.inc")
 impl=read("net/src/native_guest_action_impl.inc")

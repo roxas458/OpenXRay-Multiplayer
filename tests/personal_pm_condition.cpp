@@ -36,6 +36,25 @@ int main(){
     CHECK(p::encode(*fox,*p::decode(*fox,v4w))==v4w&&!p::decode(*fox,v4w)->state.metabolism);
     for(const auto* blob:{&v4,&v4w})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
     auto repair=[](p::Bytes bytes){bytes.resize(bytes.size()-4);p::detail::put(bytes,p::detail::check(bytes,bytes.size()),4);return bytes;};
+    // V10 generic identity is a bounded observed native value; old PM records
+    // remain untouched. Only an independently validated actual owner can
+    // materialize a supported carrier. Named original variants never alias base.
+    namespace nw=native_weapon;
+    auto generic=precise;auto& sidearm=generic.items.front();sidearm.kind=p::Kind::weapon;
+    sidearm.native_weapon=nw::Record{nw::Section::fort,nw::Family::pistol,nw::Slot::sidearm,nw::Ammo::fmj9x18,12,0,0,false};
+    sidearm.rounds=11;
+    CHECK(p::valid(generic)&&pending_inventory::managed_state(generic)&&!pending_inventory::legacy_state(generic));
+    const auto v10=p::encode(*fox,{2,generic});CHECK(v10[4]==10&&v10[7]==0&&p::decode(*fox,v10)->state==generic&&p::encode(*fox,*p::decode(*fox,v10))==v10);
+    CHECK(!p::decode(*raven,v10));for(std::size_t n=0;n<v10.size();++n)CHECK(!p::decode(*fox,{v10.begin(),v10.begin()+n}));
+    auto generic_held=ph::project(generic,true);CHECK(generic_held&&generic_held->hand==sidearm.id);
+    auto unsupported=generic;unsupported.items.front().native_weapon->section=nw::Section::fort_snag;
+    CHECK(p::valid(unsupported)&&!pending_inventory::managed_state(unsupported)&&!p::retains_condition_knowledge(generic,unsupported));
+    auto counterfeit=generic;counterfeit.items.front().native_weapon->section=nw::Section::ak74;
+    CHECK(!p::valid(counterfeit)&&p::encode(*fox,{2,counterfeit}).empty());
+    auto no_exact=generic;no_exact.items.front().condition_bits.reset();CHECK(!p::valid(no_exact));
+    auto wrong_capacity=generic;wrong_capacity.items.front().native_weapon->capacity=11;CHECK(p::valid(wrong_capacity)&&!pending_inventory::managed_state(wrong_capacity));
+    auto bad_rounds=generic;bad_rounds.items.front().rounds=13;CHECK(!p::valid(bad_rounds));
+    auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){
         auto bad=precise;bad.items.front().condition_bits=invalid;CHECK(!p::valid(bad)&&p::encode(*fox,{2,bad}).empty());

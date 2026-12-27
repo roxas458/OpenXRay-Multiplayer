@@ -14,7 +14,7 @@ ordered(core,"echo_active{},echo_activation_available{},native_echo_activate{},n
         "echo_active_available(Verb v,const Outcome& o)","echo_active_verb(v)?echo_active_available(v,o)",
         "o.native_echo_activate&&v!=Verb::activate_echo","o.status==Status::applied&&echo_active_verb(v)")
 ordered(core,"if(r.echo_active&&!r.echo_drop)","if(!r.echo_active&&","echo_active_candidate(unsigned attempt)","echo_active_upgrade_candidate","!previous.echo_active&&next.echo_active",
-        "echo_active_receipt_follows","reply.echo_active","echo_active_available(request.verb,before)","echo_active?63:echo_drop?62:echo?61","start(r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14",
+        "echo_active_receipt_follows","reply.echo_active","echo_active_available(request.verb,before)","echo_active?63:echo_drop?62:echo?61","r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14",
         "if(r.echo_active)c::put","if(!ack){ack=read(d,n,15)","eaflags>15")
 ep=read("net/src/native_guest_action_endpoint.inc");impl=read("net/src/native_guest_action_impl.inc")
 ordered(ep,"set_native_guest_echo_active_host","lease.same_lifetime","echo_active_ready_at={}","native_guest_role_current(lease)","echo_active_ready_at=Clock::now()",

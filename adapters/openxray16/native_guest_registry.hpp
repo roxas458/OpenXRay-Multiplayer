@@ -1505,7 +1505,7 @@ public:
                     const managed_projectile::GuestBirth source{scope_.session,solved.step,pose.birth,pose.native_client,pose.id,e.ID,
                         reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
                         reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),
-                        reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child};
+                        reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child,weapon.native_identity()};
                     if(!source.valid())return false;
                     const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
                     const bool exact_draft=draft&&source.same(draft->source)&&!draft->bullet.flags.allow_sendhit&&draft->bullet.parent_id==pose.id&&draft->bullet.weapon_id==e.ID;

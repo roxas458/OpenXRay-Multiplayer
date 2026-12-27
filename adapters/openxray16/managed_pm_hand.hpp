@@ -7,7 +7,7 @@ using reload::Status;using reload::Outcome;
 inline std::optional<personal::State> project(const personal::State& before,bool equip){
     if(!pending_inventory::managed_state(before))return {};
     const personal::Item* pm=nullptr;
-    for(const auto& row:before.items)if(row.kind==personal::Kind::pm){if(pm)return {};pm=&row;}
+    for(const auto& row:before.items)if(personal::weapon_kind(row.kind)){if(pm)return {};pm=&row;}
     if(!pm||!pm_recipe::item(*pm)||(equip?bool(before.hand):before.hand!=pm->id))return {};
     auto after=before;after.hand=equip?pm->id:0;
     return pending_inventory::managed_state(after)?std::optional<personal::State>(std::move(after)):std::nullopt;

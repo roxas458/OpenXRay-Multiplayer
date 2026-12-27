@@ -8,6 +8,15 @@
 #include "xrUICore/Static/UIStatic.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "xrEngine/xr_level_controller.h"
+#include <charconv>
+#include <string_view>
+// This adapter may be integrated independently of the V10 carrier commit.
+// Enable original generic weapon presentation only when the closed catalog
+// and corresponding personal row schema are actually present.
+#if __has_include("oxrmp/native_weapon_catalog.hpp")
+#include "oxrmp/native_weapon_catalog.hpp"
+#define OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT 1
+#endif
 
 // Presentation-only first native private bag reader. The prepared remote
 // scene does not run CUIActorMenu with a live stock inventory owner. Do NOT
@@ -27,14 +36,89 @@ inline const char* section(personal::Kind kind)noexcept{
     }
     return nullptr;
 }
+inline std::string_view trim(std::string_view text)noexcept{
+    constexpr auto whitespace=" \t\r\n";
+    const auto first=text.find_first_not_of(whitespace);
+    if(first==std::string_view::npos)return {};
+    return text.substr(first,text.find_last_not_of(whitespace)-first+1);
+}
+inline std::optional<std::string_view> installed_value(const char* sect,const char* key){
+    if(!pSettings||!sect||!pSettings->section_exist(sect)||!pSettings->line_exist(sect,key))return {};
+    const auto* raw=pSettings->r_string(sect,key);if(!raw)return {};
+    const auto value=trim(raw);return value.empty()?std::nullopt:std::optional<std::string_view>{value};
+}
+inline std::optional<u32> installed_number(const char* sect,const char* key){
+    const auto text=installed_value(sect,key);if(!text)return {};
+    u32 value{};const auto result=std::from_chars(text->data(),text->data()+text->size(),value);
+    return result.ec==std::errc{}&&result.ptr==text->data()+text->size()?std::optional<u32>{value}:std::nullopt;
+}
+inline bool listed_ammo(std::string_view names,std::string_view wanted)noexcept{
+    for(;;){
+        const auto comma=names.find(',');
+        if(trim(names.substr(0,comma))==wanted)return true;
+        if(comma==std::string_view::npos)return false;
+        names.remove_prefix(comma+1);
+    }
+}
+#if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
+// Original CoP stock LTX factory aliases for the closed value catalog.
+// These are configuration identifiers, not copied balance values or data.
+inline std::string_view stock_family(native_weapon::Family family)noexcept{
+    using F=native_weapon::Family;
+    switch(family){
+    case F::pistol:return "WP_PM";case F::hpsa:return "WP_HPSA";case F::magazined:return "WP_LR300";
+    case F::ak74:return "WP_AK74";case F::groza:return "WP_GROZA";case F::val:return "WP_VAL";
+    case F::bm16:return "WP_BM16";case F::shotgun:return "WP_ASHTG";case F::svd:return "WP_SVD";
+    case F::svu:return "WP_SVU";case F::rg6:return "WP_RG6";case F::rpg7:return "WP_RPG7";
+    default:return {};
+    }
+}
+inline const char* original_weapon_section(const personal::Item& row){
+    namespace nw=native_weapon;
+    if(row.kind!=personal::Kind::weapon||!row.native_weapon||!nw::valid(*row.native_weapon)||
+       !personal::condition_value(row)||row.count!=1||row.rounds>personal::magazine_capacity(row))return nullptr;
+    const auto& actual=*row.native_weapon;const auto* catalog=nw::find(actual.section);
+    const auto* ammo=nw::ammo_section(actual.ammo);
+    if(!catalog||catalog->family!=actual.family||!ammo)return nullptr;
+    // Independently inspect the guest's INSTALLED original weapon config.
+    // Unknown/modded class/slot/cartridge family/capacity never substitutes
+    // a PM icon or uses an untrusted text section. No native object created.
+    const auto cls=installed_value(catalog->name,"class");const auto family=stock_family(actual.family);
+    const auto slot=installed_number(catalog->name,"slot"),capacity=installed_number(catalog->name,"ammo_mag_size");
+    const auto ammo_class=installed_value(catalog->name,"ammo_class");
+    if(!cls||family.empty()||*cls!=family||!slot||*slot!=std::uint8_t(actual.slot)||
+       !capacity||*capacity!=actual.capacity||!ammo_class||!listed_ammo(*ammo_class,ammo))return nullptr;
+    // Preserve exactly observed attachable flags. Integrated/permanent
+    // attachments belong to their original base icon and are not invented
+    // as separate addon objects. If installed addon capability disagrees,
+    // withhold the local icon rather than guessing another attachment.
+    struct Check{std::uint8_t bit;const char* key;};
+    constexpr Check checks[]={{1,"scope_status"},{2,"grenade_launcher_status"},{4,"silencer_status"}};
+    for(const auto& check:checks)if(actual.addons&check.bit){
+        const auto status=installed_number(catalog->name,check.key);
+        if(!status||*status!=2u)return nullptr;
+    }
+    return catalog->name;
+}
+#endif
+inline const char* original_section(const personal::Item& row){
+#if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
+    if(row.kind==personal::Kind::weapon)return original_weapon_section(row);
+#endif
+    return section(row.kind);
+}
+inline unsigned loaded_capacity(const personal::Item& row)noexcept{
+#if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
+    return personal::magazine_capacity(row);
+#else
+    return row.kind==personal::Kind::pm?8u:0u;
+#endif
+}
 inline std::optional<Frect> icon_rect(const char* sect){
-    if(!pSettings||!sect||!pSettings->section_exist(sect))return {};
-    for(const auto* key:{"inv_grid_x","inv_grid_y","inv_grid_width","inv_grid_height"})
-        if(!pSettings->line_exist(sect,key))return {};
-    const auto x=pSettings->r_u32(sect,"inv_grid_x"),y=pSettings->r_u32(sect,"inv_grid_y"),
-        w=pSettings->r_u32(sect,"inv_grid_width"),h=pSettings->r_u32(sect,"inv_grid_height");
-    if(x>=128||y>=128||!w||!h||w>16||h>16||x+w>128||y+h>128)return {};
-    Frect rect;rect.set(50.f*x,50.f*y,50.f*(x+w),50.f*(y+h));return rect; // stock atlas cell size
+    const auto x=installed_number(sect,"inv_grid_x"),y=installed_number(sect,"inv_grid_y"),
+        w=installed_number(sect,"inv_grid_width"),h=installed_number(sect,"inv_grid_height");
+    if(!x||!y||!w||!h||*x>=128||*y>=128||!*w||!*h||*w>16||*h>16||*x+*w>128||*y+*h>128)return {};
+    Frect rect;rect.set(50.f*(*x),50.f*(*y),50.f*(*x+*w),50.f*(*y+*h));return rect; // stock atlas cell size
 }
 class Page final{
     bool shown_{};
@@ -132,7 +216,7 @@ public:
         const auto total=(image.rows.size()+page_size-1)/page_size;
         CUIStatic icon("OXRMP native inventory icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
         for(std::size_t n=page_*page_size,j=0;n<image.rows.size()&&j<page_size;++n,++j){
-            const auto& row=image.rows[n];const auto* sect=section(row.kind);const float y=155.f+65.f*j;
+            const auto& row=image.rows[n];const auto* sect=original_section(row);const float y=155.f+65.f*j;
             const auto rect=icon_rect(sect);
             if(rect){
                 const float scale=(std::min)(104.f/rect->width(),48.f/rect->height());
@@ -145,8 +229,25 @@ public:
                 const auto name=StringTable().translate(pSettings->r_string(sect,"inv_name"));
                 if(name.c_str())font->Out(272.f*sx,(y+2.f)*sy,"%s",name.c_str());
             }else if(sect)font->Out(272.f*sx,(y+2.f)*sy,"%s",sect);
+#if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
+            else if(row.kind==personal::Kind::weapon)line(272.f*sx,(y+2.f)*sy,
+                journal_view::tr(ru,"Weapon (local configuration unavailable)",u8"Оружие (нет локальной конфигурации)"));
+#endif
             std::string details="x"+std::to_string(row.count);
-            if(row.kind==personal::Kind::pm)details+=" | "+std::to_string(row.rounds)+"/8";
+            const auto capacity=loaded_capacity(row);
+            if(capacity)details+=" | "+std::to_string(row.rounds)+"/"+std::to_string(capacity);
+#if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
+            if(row.kind==personal::Kind::weapon&&row.native_weapon&&native_weapon::valid(*row.native_weapon)){
+                const auto& actual=*row.native_weapon;
+                // The exact flags are read-only native values. Never guess
+                // a silencer on another weapon, a scope model, firing mode,
+                // or an ammo magazine capacity from a kind-only default.
+                if(actual.misfire)details+=" | "+std::string(journal_view::tr(ru,"jammed",u8"осечка"));
+                if(actual.addons&1u)details+=" | "+std::string(journal_view::tr(ru,"scope",u8"прицел"));
+                if(actual.addons&2u)details+=" | "+std::string(journal_view::tr(ru,"launcher",u8"гранатомёт"));
+                if(actual.addons&4u)details+=" | "+std::string(journal_view::tr(ru,"suppressor",u8"глушитель"));
+            }
+#endif
             if(row.condition_bits)details+=" | "+std::to_string((row.condition+5u)/10u)+"%";
             if(row.id==image.hand||row.id==image.outfit||row.id==image.detector)
                 details+=" | "+std::string(journal_view::tr(ru,"equipped",u8"экипировано"));

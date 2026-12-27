@@ -9,7 +9,7 @@ assert 'void CShootingObject::LoadFireParams(' in shoot and 'string32 buffer;' i
 assert 'fvHitPower[egdMaster]' in shoot and 'fireDispersionBase = deg2rad(' in shoot
 native=(root/'adapters/openxray16/managed_stock_pm.hpp').read_text()
 assert 'struct FireConfig' in native and 'read_fire_config(' in native, 'private PM has no actual stock firing parameter preload'
-assert 'CShootingObject::LoadFireParams(pm_recipe::section)' in native
+assert 'CShootingObject::LoadFireParams(config_.section.c_str())' in native
 for token in ('item.size()>=32','r_string_wb','m_air_resistance_factor','fOneShotTime','m_pdm.m_fPDM_disp_base','GetConditionMisfireProbability()', 'vLoadedFirePoint','prepare_fire_resources()', 'fire_resources_intact()'):
     assert token in native, token
 muzzle=native[native.index('std::optional<Muzzle> fire_muzzle('):native.index('// StockRuck must prove')]

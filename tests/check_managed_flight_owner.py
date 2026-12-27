@@ -7,7 +7,7 @@ def ordered(s,*tokens):
         start=s.index(token,start)+len(token)
 ruck=(a/'managed_stock_ruck.hpp').read_text()
 fn=ruck[ruck.index('bool flight_pm_current('):ruck.index('// Native only, no presently admitted caller.')]
-ordered(fn,'source.valid()','pending_','shape(se_)','source.actor_id!=se_.ID','source.native_client!=client_.ID.value()','source.actor_entity','stock_layout()','actual(*u.entity)','owned(*u.entity,*u.ticket,u.born.mark())','u.kind!=personal::Kind::pm','u.entity->ID!=source.weapon_id','source.weapon!=','source.weapon_entity!=','source.child.same(u.born.mark())','unit_ok(u,true,false,layout->held==n)','matched==1&&source.valid()&&shape(se_)')
+ordered(fn,'source.valid()','pending_','shape(se_)','source.actor_id!=se_.ID','source.native_client!=client_.ID.value()','source.actor_entity','stock_layout()','actual(*u.entity)','owned(*u.entity,*u.ticket,u.born.mark())','!personal::weapon_kind(u.kind)','u.entity->ID!=source.weapon_id','source.weapon!=','source.weapon_entity!=','source.child.same(u.born.mark())','unit_ok(u,true,false,layout->held==n)','matched==1&&source.valid()&&shape(se_)')
 assert 'rounds' not in fn and 'held_exact' not in fn and 'commit_stock_pop' not in fn
 reg=(a/'native_guest_registry.hpp').read_text()
 fn=reg[reg.index('bool managed_flight_owner_current('):reg.index('bool managed_projectile_ready(')]

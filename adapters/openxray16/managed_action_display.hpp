@@ -87,7 +87,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(!boxes.empty())line(std::move(boxes),top+3.f*spacing);
     if(view->weapon.known&&view->weapon.present){
         std::string weapon=journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
-        weapon+=std::to_string(view->weapon.rounds)+"/8 | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
+        weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
         line(std::move(weapon),top+4.f*spacing);
         std::string keys;
         if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");

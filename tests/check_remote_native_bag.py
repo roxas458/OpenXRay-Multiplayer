@@ -16,7 +16,7 @@ ordered(core,"struct Image","personal::valid(s)","personal::condition_value(row)
         "units[n].born.same(b.units[n].born)","class Editions","last_->same(s)","++id_")
 ordered(core,"enum class Op","subscribe=1,snapshot","checkpoint==f.ack.scope.token","nr::Op::acknowledge",
         "!f.basis&&!f.edition&&!f.source_age_ms&&!f.image","f.image?f.edition","source_age_ms<provider_ttl",
-        "header=4+32","row_size=13","static_assert","Bytes b{'O','H',1","row.condition_bits?1u:0u",
+        "header=4+32","row_size=13","static_assert","Bytes b{'O','H',std::uint8_t(weapons?2:1)","row.condition_bits?1u:0u",
         "row.condition_bits.value_or(0)","n<header+32","count>personal::capacity","r.n!=count*row_size+32",
         "exact>1||(!exact&&bits)","r.n!=32","canonical=payload(f)")
 ordered(core,"class Mirror","packet.serial<=serial_","!follows(role_,packet.ack)","packet.edition<last_->edition",
@@ -57,7 +57,7 @@ ordered(transport,"remote_native_bag::wire::prefix","service_checkpoint_bag","fl
 assert all(token not in impl for token in ("native_guest_action::Accepted","handle(accepted)","receive_stock","dispatch_stock","F_entity_Create"))
 print("REMOTE_PRIVATE_BAG_PROVIDER_SOURCE_OK real private owner complete native child proof, post-action stamp, independent signed read-only channel")
 display=read("adapters/openxray16/remote_private_bag_display.hpp")
-ordered(display,"section(personal::Kind","inv_grid_x","inv_grid_y","50.f*x","class Page","IsBinded(kINVENTORY,key)",
+ordered(display,"section(personal::Kind","inv_grid_x","inv_grid_y","50.f*(*x)","class Page","IsBinded(kINVENTORY,key)",
         "view_.image" if "view_.image" in display else "view_->image","InventoryUtilities::GetEquipmentIconsShader()",
         "icon.SetTextureRect","icon.DrawTexture()","StringTable().translate","row.condition_bits","row.id==image.hand")
 for forbidden in ("F_entity_Create(", "GEG_PLAYER_ITEM", "setID(", "stock inventory()" ,"m_pData =", "CInventoryItem("):

@@ -14,7 +14,7 @@ ordered(core,"pickup_echo,subscribe_echo_drop,drop_echo","echo_drop_verb(Verb v)
         "o.native_echo_drop&&!echo_drop_verb(v)","o.status==Status::applied&&echo_drop_verb(v)",
         "if(r.echo_drop&&!r.echo)","if(!r.echo_drop&&","echo_drop_candidate(unsigned attempt)","echo_drop_upgrade_candidate",
         "!previous.echo_drop&&next.echo_drop","echo_drop_receipt_follows","reply.echo_drop","request.ordinal==reply.ordinal",
-        "echo_drop_available(request.verb,before)","echo_drop?62:echo?61:jacket_drop?60","start(r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13",
+        "echo_drop_available(request.verb,before)","echo_drop?62:echo?61:jacket_drop?60","r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13",
         "if(r.echo_drop)c::put","if(!ack){ack=read(d,n,14)","edflags>3","native_echo_drop=bool(edflags&2u)")
 ep=read("net/src/native_guest_action_endpoint.inc")
 impl=read("net/src/native_guest_action_impl.inc")

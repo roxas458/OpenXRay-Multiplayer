@@ -28,8 +28,11 @@ inline bool valid(const Image& i){
     if(!personal::valid(s))return false;
     // Wear must be the exact observed binary32 native value, not invented
     // from a legacy permille or a guessed item variant.
-    for(const auto& row:i.rows)
-        if((row.kind==personal::Kind::pm||row.kind==personal::Kind::jacket)&&!personal::condition_value(row))return false;
+    unsigned weapons=0;
+    for(const auto& row:i.rows){
+        if((personal::weapon_kind(row.kind)||row.kind==personal::Kind::jacket)&&!personal::condition_value(row))return false;
+        if(row.native_weapon&&++weapons>8)return false; // complete bounded edition, not partial inventory
+    }
     return true;
 }
 inline std::optional<Image> project(const personal::State& s,float weight){
@@ -94,12 +97,13 @@ inline bool follows(const nr::Frame& prior,const nr::Frame& next){
         prior.solved.role==next.solved.role&&prior.solved.step<=next.solved.step;
 }
 namespace wire {
-constexpr std::size_t header=4+32+8+8+8+nr::wire::size+8+2, image_header=15,row_size=13,limit=1100;
-static_assert(header+32+image_header+personal::capacity*row_size<=limit,"A complete private bag must fit one bounded frame");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='H'&&d[2]==1;}
+constexpr std::size_t header=4+32+8+8+8+nr::wire::size+8+2, image_header=15,row_size=13,weapon_row_size=11,max_weapons=8,limit=1199;
+static_assert(header+32+image_header+personal::capacity*row_size+1+max_weapons*weapon_row_size<=limit,"A complete private bag must fit one bounded frame");
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='H'&&(d[2]==1||d[2]==2);}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
-    Bytes b{'O','H',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);
+    const auto weapons=f.image?std::count_if(f.image->rows.begin(),f.image->rows.end(),[](const auto& row){return row.native_weapon.has_value();}):0;
+    Bytes b{'O','H',std::uint8_t(weapons?2:1),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);
     c::put(b,f.request,8);c::put(b,f.serial,8);c::put(b,f.basis,8);
     const auto ack=nr::wire::encode(f.ack);if(ack.size()!=nr::wire::size)return {};
     b.insert(b.end(),ack.begin(),ack.end());c::put(b,f.edition,8);c::put(b,f.source_age_ms,2);
@@ -109,6 +113,13 @@ inline Bytes payload(const Frame& f){
         for(const auto& row:i.rows){
             c::put(b,row.id,2);b.push_back(std::uint8_t(row.kind));c::put(b,row.count,2);c::put(b,row.condition,2);
             b.push_back(row.rounds);b.push_back(row.condition_bits?1u:0u);c::put(b,row.condition_bits.value_or(0),4);
+        }
+        if(weapons){
+            c::put(b,weapons,1);
+            for(const auto& row:i.rows)if(row.native_weapon){const auto& w=*row.native_weapon;
+                c::put(b,row.id,2);c::put(b,std::uint16_t(w.section),2);c::put(b,std::uint8_t(w.family),1);
+                c::put(b,std::uint8_t(w.slot),1);c::put(b,std::uint8_t(w.ammo),1);c::put(b,w.capacity,1);
+                c::put(b,w.addons,1);c::put(b,w.fire_mode,1);c::put(b,w.misfire?1u:0u,1);}
         }
     }
     return b.size()+32<=limit?std::move(b):Bytes{};
@@ -126,13 +137,27 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         if(r.n<image_header+32)return {};
         Image image;image.money=std::uint32_t(r.get(4));image.weight_bits=std::uint32_t(r.get(4));image.hand=std::uint16_t(r.get(2));
         image.outfit=std::uint16_t(r.get(2));image.detector=std::uint16_t(r.get(2));
-        const auto count=r.get(1);if(count>personal::capacity||r.n!=count*row_size+32)return {};
+        const auto count=r.get(1);const bool has_weapons=d[2]==2;
+        if(count>personal::capacity||(!has_weapons?r.n!=count*row_size+32:r.n<count*row_size+33))return {};
         image.rows.reserve(std::size_t(count));
         for(std::size_t k=0;k<count;++k){
             personal::Item row{std::uint16_t(r.get(2)),personal::Kind(r.get(1)),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),std::uint8_t(r.get(1))};
             const auto exact=r.get(1);const auto bits=std::uint32_t(r.get(4));
             if(exact>1||(!exact&&bits))return {};if(exact)row.condition_bits=bits;
             image.rows.push_back(row);
+        }
+        if(has_weapons){
+            const auto weapons=r.get(1);if(!weapons||weapons>max_weapons||r.n!=weapons*weapon_row_size+32)return {};
+            std::uint16_t prior=0;
+            for(unsigned k=0;k<weapons;++k){
+                const auto id=std::uint16_t(r.get(2));if(id<=prior)return {};
+                auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& x){return x.id==id;});
+                if(row==image.rows.end()||row->kind!=personal::Kind::weapon||row->native_weapon)return {};
+                native_weapon::Record w;w.section=native_weapon::Section(r.get(2));w.family=native_weapon::Family(r.get(1));
+                w.slot=native_weapon::Slot(r.get(1));w.ammo=native_weapon::Ammo(r.get(1));w.capacity=std::uint8_t(r.get(1));
+                w.addons=std::uint8_t(r.get(1));w.fire_mode=std::uint8_t(r.get(1));const auto jam=r.get(1);if(jam>1)return {};
+                w.misfire=jam!=0;if(!native_weapon::valid(w))return {};row->native_weapon=w;prior=id;
+            }
         }
         f.image=std::move(image);
     }

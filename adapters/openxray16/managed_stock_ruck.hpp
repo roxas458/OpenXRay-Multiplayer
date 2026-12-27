@@ -123,7 +123,7 @@ private:
     }
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
-        const bool pm=u.kind==personal::Kind::pm,ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
+        const bool pm=personal::weapon_kind(u.kind),ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
         // The immutable installed recipe was checked at construction. On every
         // bag census recheck only live factory/section identity plus actual native state.
         const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
@@ -144,7 +144,7 @@ private:
             // Exact native CWeaponPM and its real slot/magazine/condition
             // must agree with the native CSE, never the source profile alone.
             const auto actual=pm_exact(*u.local,e,u.logical);
-            if(!actual||actual->kind!=personal::Kind::pm||actual->id!=u.logical||actual->count!=1)return false;
+            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||actual->count!=1)return false;
         }else if(ammo){
             const auto actual=ammo_exact(*u.local,e,u.logical);
             if(!actual||actual->kind!=personal::Kind::ammo9x18||actual->id!=u.logical||!actual->count)return false;
@@ -190,7 +190,7 @@ private:
             if(item&&((slot!=slot_id||item!=held)&&(slot!=OUTFIT_SLOT||item!=outfit)))return {};
         }
         for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
-            if(u.local&&&u.local->item()==held){if(layout.held||u.kind!=(pm?personal::Kind::pm:personal::Kind::echo))return {};layout.held=n;}
+            if(u.local&&&u.local->item()==held){if(layout.held||(pm?!personal::weapon_kind(u.kind):u.kind!=personal::Kind::echo))return {};layout.held=n;}
             if(u.local&&&u.local->item()==outfit){if(layout.outfit||u.kind!=personal::Kind::jacket)return {};layout.outfit=n;}}
         if((held&&!layout.held)||(outfit&&!layout.outfit))return {};
         return layout.valid()?std::optional<RuckLayout>(layout):std::nullopt;
@@ -198,7 +198,7 @@ private:
     bool change_native_hand(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
         if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
         auto layout=stock_layout();auto& u=units_[at];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
-        if(!layout||!pm||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=expected.id||!actual(*u.entity)||
+        if(!layout||!pm||!u.ticket||!personal::weapon_kind(u.kind)||u.logical!=expected.id||!actual(*u.entity)||
            (equip?bool(layout->held):(layout->held!=std::optional<std::size_t>(at))))return false;
         const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
         const auto offset=layout->ruck_before(at);
@@ -345,7 +345,7 @@ public:
         for(const auto& row:s.items)n+=pending_inventory::managed_unit_count(row);
         next.reserve(n);inv_.m_ruck.reserve(n);inv_.m_all.reserve(n);se_.children.reserve(n);
         for(const auto& row:s.items){
-            const bool pm=row.kind==personal::Kind::pm,ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo,medusa=row.kind==personal::Kind::medusa;
+            const bool pm=personal::weapon_kind(row.kind),ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo,medusa=row.kind==personal::Kind::medusa;
             const auto r=resident_inventory::NativeSupply::private_recipe(row.kind);
             if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::owned_item(row):echo?!echo_recipe::item(row):medusa?!medusa_recipe::item(row):!r)return false;
             for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
@@ -425,8 +425,8 @@ public:
         }
         money_=*source_.money;se_.m_dwMoney=money_;inv_.CalcTotalWeight();inv_.InvalidateState();attached_=true;
         if(source_.hand){
-            const auto unit=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::pm&&u.logical==source_.hand;});
-            const auto row=std::find_if(source_.items.begin(),source_.items.end(),[&](const personal::Item& i){return i.kind==personal::Kind::pm&&i.id==source_.hand;});
+            const auto unit=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return personal::weapon_kind(u.kind)&&u.logical==source_.hand;});
+            const auto row=std::find_if(source_.items.begin(),source_.items.end(),[&](const personal::Item& i){return personal::weapon_kind(i.kind)&&i.id==source_.hand;});
             bool equipped=false;
             try{equipped=unit!=units_.end()&&row!=source_.items.end()&&change_native_hand(unit-units_.begin(),true,*row,actual);}catch(...){ }
             if(!equipped){
@@ -511,10 +511,10 @@ private:
         const auto layout=stock_layout();if(!layout)return {};
         personal::State s;s.health=*alive;s.money=money_;
         if(layout->held){const auto& held=units_[*layout->held];
-            if(held.kind==personal::Kind::pm)s.hand=held.logical;else if(held.kind==personal::Kind::echo)s.detector=held.logical;else return {};}
+            if(personal::weapon_kind(held.kind))s.hand=held.logical;else if(held.kind==personal::Kind::echo)s.detector=held.logical;else return {};}
         if(layout->outfit){const auto& outfit=units_[*layout->outfit];if(outfit.kind!=personal::Kind::jacket)return {};s.outfit=outfit.logical;}
         for(const auto& u:units_){if(!actual(*u.entity))return {};
-            if(u.kind==personal::Kind::pm){
+            if(personal::weapon_kind(u.kind)){
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual native condition and loaded rounds
@@ -675,8 +675,9 @@ private:
         for(std::size_t n=0;n<units_.size();++n){
             const auto& u=units_[n];if(!u.entity||!u.local||!actual(*u.entity)||!u.ticket||
                 !owned(*u.entity,*u.ticket,u.born.mark()))return false;
-            if(u.kind!=personal::Kind::pm)continue;
-            if(++matched!=1||!dynamic_cast<const LocalPM*>(u.local.get())||u.entity->ID!=source.weapon_id||
+            if(!personal::weapon_kind(u.kind))continue;
+            const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
+            if(++matched!=1||!pm||!(pm->native_identity()==source.weapon_record)||u.entity->ID!=source.weapon_id||
                source.weapon!=reinterpret_cast<std::uintptr_t>(&u.local->object())||
                source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(u.entity.get()))||
                !source.child.same(u.born.mark())||!unit_ok(u,true,false,layout->held==n))return false;
@@ -719,7 +720,7 @@ private:
             auto before=capture(actual);const auto layout=stock_layout();
             if(!before||!before->hand||!layout||!layout->held)return {};
             const auto at=*layout->held;auto& u=units_[at];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
-            if(!pm||!u.entity||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=before->hand||
+            if(!pm||!u.entity||!u.ticket||!personal::weapon_kind(u.kind)||!(pm->native_identity()==source.weapon_record)||u.logical!=before->hand||
                source.weapon_id!=u.entity->ID||source.weapon!=reinterpret_cast<std::uintptr_t>(&u.local->object())||
                source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(u.entity.get()))||
                !source.child.same(u.born.mark())||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
@@ -751,7 +752,7 @@ private:
         try{
             const auto layout=stock_layout();if(!layout||layout->held!=std::optional<std::size_t>(proof.index))return false;
             const auto& u=units_[proof.index];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
-            if(!pm||pm!=proof.native.object||!u.entity||u.entity.get()!=proof.native.entity||u.logical!=proof.before.hand||u.kind!=personal::Kind::pm||
+            if(!pm||pm!=proof.native.object||!u.entity||u.entity.get()!=proof.native.entity||u.logical!=proof.before.hand||!personal::weapon_kind(u.kind)||
                !u.ticket||!u.ticket->same(proof.ticket)||!u.born.mark().same(proof.child)||!actual(*u.entity)||!owned(*u.entity,*u.ticket,proof.child))return false;
             const auto current=capture(actual);
             return current&&*current==(proof.settled?*proof.settled:proof.before)&&proof.owner.alive()&&proof.bag.alive()&&proof.child.alive();
@@ -816,7 +817,7 @@ public:
             const auto before=capture(actual);const auto layout=stock_layout();
             if(!before||!before->hand||!layout||!layout->held)return false;
             const auto at=*layout->held;const auto& u=units_[at];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
-            if(!pm||!u.entity||!u.ticket||u.kind!=personal::Kind::pm||u.logical!=before->hand||
+            if(!pm||!u.entity||!u.ticket||!personal::weapon_kind(u.kind)||u.logical!=before->hand||
                !actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
             const auto row=pm_exact(*u.local,*u.entity,u.logical);
             if(!row||!row->rounds||!pm->held_exact(*u.entity))return false;
@@ -900,7 +901,7 @@ public:
             auto before=capture(actual);if(!before||!(*before==expected))return {};
             const auto projected=before->native_worn?hand::project_worn(*before,equip):hand::project(*before,equip);if(!projected)return {S::denied,std::move(before)};
             const u16 id=equip?projected->hand:before->hand;
-            auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::pm&&u.logical==id;});
+            auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return personal::weapon_kind(u.kind)&&u.logical==id;});
             if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return {};
             const auto row=pm_exact(*it->local,*it->entity,it->logical);if(!row)return {};
             const auto at=static_cast<std::size_t>(it-units_.begin());
@@ -1041,14 +1042,14 @@ public:
         if(!plan)return {S::denied,std::move(before)};
         std::size_t weapon_at=units_.size(),ammo_at=units_.size();
         for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
-            if(u.kind==personal::Kind::pm&&u.logical==plan->pm_before.id)weapon_at=n;
+            if(personal::weapon_kind(u.kind)&&u.logical==plan->pm_before.id)weapon_at=n;
             if(u.kind==personal::Kind::ammo9x18&&u.logical==plan->ammo_before.id)ammo_at=n;}
         if(weapon_at>=units_.size()||ammo_at>=units_.size()||weapon_at==ammo_at)return {};
         auto& weapon=units_[weapon_at];auto& ammo=units_[ammo_at];
         auto* pm=dynamic_cast<LocalPM*>(weapon.local.get());auto* box=dynamic_cast<LocalAmmo*>(ammo.local.get());
         auto* entity=dynamic_cast<CSE_ALifeItemAmmo*>(ammo.entity.get());
         if(!pm||!box||!entity||!weapon.ticket||!ammo.ticket)return {};
-        std::array<CCartridge,pm_recipe::magazine_size> cartridges;
+        std::array<CCartridge,pm_recipe::max_private_magazine> cartridges;
         std::optional<cartridge_recipe::Recipe> recipe;
         u8 fmj_index{};
         const auto pm_before=plan->pm_before,ammo_before=plan->ammo_before,pm_after=plan->pm_after;
@@ -1325,7 +1326,7 @@ public:
         for(const auto& u:units_)if(!exact(*u.entity))return false;
         const auto layout=stock_layout();if(!layout)return false;
         if(layout->held){const auto at=*layout->held;auto& u=units_[at];
-            if(u.kind==personal::Kind::pm){const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_hand(at,false,*row,exact))return false;}
+            if(personal::weapon_kind(u.kind)){const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_hand(at,false,*row,exact))return false;}
             else if(u.kind==personal::Kind::echo){const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_echo(at,false,*row,exact))return false;}
             else return false;}
         if(layout->outfit){const auto at=*layout->outfit;auto& u=units_[at];

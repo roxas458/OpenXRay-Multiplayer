@@ -38,8 +38,8 @@ inline bool managed_state(const personal::State& state) {
     unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){
-        if(item.kind==personal::Kind::pm){
-            if(++pm>1||item.count!=1)return false;
+        if(personal::weapon_kind(item.kind)){
+            if(++pm>1||item.count!=1||(item.native_weapon&&!native_weapon::private_supported(*item.native_weapon)))return false;
             matching_hand=matching_hand||item.id==state.hand;
         }else if(item.kind==personal::Kind::ammo9x18){
             if(++passive_ammo>1||item.count>64)return false;
@@ -74,7 +74,7 @@ inline bool managed_checkpoint_state(const personal::State& state){
 // unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
-    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
+    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind)||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
 }
 using Roster=std::vector<personal::Binding>;
 using Members=std::vector<personal::CheckpointMember>;

@@ -83,10 +83,11 @@ inline bool closed_pm_continuity(const personal::State& prior,const personal::St
     if(echo_expected){
         if(bool(*echo_expected)!=(echo!=audited.items.end())||(*echo_expected&&!(*echo==**echo_expected)))return false;
     }else if(old_echo!=prior.items.end()&&(echo==audited.items.end()||!(*old_echo==*echo)))return false;
-    const auto old_pm=kind(prior,personal::Kind::pm);
+    const auto weapon=[](const personal::State& state){return std::find_if(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind);});};
+    const auto old_pm=weapon(prior);
     if(old_pm==prior.items.end())return true; // no prior PM to retain; not a native grant
-    const auto pm=kind(audited,personal::Kind::pm);
-    if(pm==audited.items.end()||pm->id!=old_pm->id)return false;
+    const auto pm=weapon(audited);
+    if(pm==audited.items.end()||pm->id!=old_pm->id||pm->kind!=old_pm->kind||!(pm->native_weapon==old_pm->native_weapon))return false;
     const auto old_value=personal::condition_float(*old_pm),value=personal::condition_float(*pm);
     if(!old_value||!value||*value>*old_value)return false;
     const auto old_box=kind(prior,personal::Kind::ammo9x18),box=kind(audited,personal::Kind::ammo9x18);
