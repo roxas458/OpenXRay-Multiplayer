@@ -55,7 +55,7 @@ inline bool valid(const Source& a){
     }
     return party_profile::is_campaign(a.profile)&&a.campaign!=personal::Guid{}&&a.member.key.campaign()==a.campaign&&
         a.member.key.manifest()==a.profile.manifest&&a.member.expected_revision&&a.checkpoint.level==campaign_level_id(a.profile.adapter)&&
-        a.checkpoint.receipt&&checkpoint_size::valid_image(a.checkpoint.byte_count)&&pending_inventory::managed_state(a.member.state);
+        a.checkpoint.receipt&&checkpoint_size::valid_image(a.checkpoint.byte_count)&&pending_inventory::managed_checkpoint_state(a.member.state);
 }
 // Within one admitted managed custody window, the currently reviewed
 // PM operations are R/T/Y (and only a future separately admitted spend).
@@ -102,6 +102,7 @@ class Handoff {
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
     std::optional<personal::Item> jacket_expected_,echo_expected_,medusa_expected_;
+    std::optional<personal::NativeWornOutfit> worn_expected_;
     // This local native info owner currently has a restore-only provider.
     // Neither gameplay, a role/socket replacement nor an arbitrary audited
     // capture may alter a known flag/timestamp or promote an old unknown.
@@ -132,7 +133,7 @@ public:
         echo_expected_=echo==next.items.end()?std::nullopt:std::optional<personal::Item>(*echo);
         const auto medusa=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
         medusa_expected_=medusa==next.items.end()?std::nullopt:std::optional<personal::Item>(*medusa);
-        survival_expected_=next.survival;
+        survival_expected_=next.survival;worn_expected_=next.native_worn;
         base_=durable;open_=owner;borrowed_=true;return next;
     }
     bool owns(lifetime::Mark owner)const noexcept {return borrowed_&&open_.same(owner);}
@@ -192,8 +193,8 @@ public:
         return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
             pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;
     }
-    // Actual private worn damage proof only, not profile admission. Preserve
-    // managed_state's strict active-outfit denial on restore/public capture.
+    // Actual private worn damage proof only, not ordinary action admission.
+    // The durable V9 lane independently validates its immutable identity.
     // The projected copies check all the existing ordinary item bounds;
     // personal::valid checks that the actual active ID is the same jacket.
     static bool private_worn_readback(const personal::State& audited){
@@ -202,6 +203,7 @@ public:
         return pending_inventory::managed_state(projected);
     }
     bool jacket_damage_source(lifetime::Mark owner,const personal::State& audited)const{
+        if(!(audited.native_worn==worn_expected_))return false;
         if(!owns(owner)||!jacket_expected_||!private_worn_readback(audited)||audited.outfit!=jacket_expected_->id||
            audited.survival!=survival_expected_)return false;
         const auto jacket=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
@@ -214,6 +216,10 @@ public:
         const auto jacket=std::find_if(expected.items.begin(),expected.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
         if(jacket==expected.items.end()||!(*jacket==receipt.before_))return false;
         *jacket=receipt.after_;
+        if(expected.native_worn){
+            if(!receipt.after_.condition_bits)return false;
+            expected.native_worn->condition_bits=*receipt.after_.condition_bits;
+        }
         // Actual stock FireWound/Wound, Strike and ordinary HP/power zone
         // hits may change health and power; the first two may add one exact
         // native wound. Registry has checked that type-specific result; nothing
@@ -223,7 +229,7 @@ public:
         if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds;
         expected.metabolism->power_bits=audited.metabolism->power_bits;
         if(!(expected==audited))return false;
-        jacket_expected_=receipt.after_;receipt.consumed_=true;return true;
+        jacket_expected_=receipt.after_;worn_expected_=audited.native_worn;receipt.consumed_=true;return true;
     }
     // Actual public source removal plus one exact detached native detector
     // credit. Drop requires a distinct public promotion receipt, never
@@ -273,7 +279,7 @@ public:
         medusa_expected_=*a;return true;
     }
     bool retire(lifetime::Mark owner,const personal::State& audited){
-        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||!medusa_matches(audited)||
+        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_checkpoint_state(audited)||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
@@ -282,7 +288,7 @@ public:
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
-        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_state(audited)||audited.survival!=survival_expected_||!medusa_matches(audited)||
+        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_checkpoint_state(audited)||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};
@@ -348,7 +354,7 @@ inline std::optional<personal_checkpoint_native::Capture> merge_member_images(co
            result.members.size()!=base.group.size()||std::any_of(replaced.begin(),replaced.end(),[&](const auto& k){return resident_inventory::same(k,src.member.key);}))return {};
         for(const auto& old:base.group){
             const auto* row=select_member(result.members,old.key);
-            if(!row||row->expected_revision!=old.expected_revision||!managed_state(row->state)||
+            if(!row||row->expected_revision!=old.expected_revision||!managed_checkpoint_state(row->state)||
                (!resident_inventory::same(old.key,src.member.key)&&!(row->state==old.state)))return {};
         }
         const auto* new_row=select_member(result.members,src.member.key);
@@ -419,7 +425,7 @@ public:
         // overlays only that member's own separately retired Handoff.
         for(const auto& base:durable.group){
             const auto* row=pending_inventory::select_member(actual.members,base.key);
-            if(!row||row->expected_revision!=base.expected_revision||!pending_inventory::managed_state(row->state)||
+            if(!row||row->expected_revision!=base.expected_revision||!pending_inventory::managed_checkpoint_state(row->state)||
                (!resident_inventory::same(base.key,durable.member.key)&&!(row->state==base.state)))return {};
         }
         for(const auto& slot:entries_)if(slot){
@@ -431,7 +437,7 @@ public:
             const auto saved=slot->custody.snapshot(exact);
             const auto* row=saved?pending_inventory::select_member(saved->members,base->key):nullptr;
             if(!row||saved->members.size()!=durable.group.size()||row->expected_revision!=base->expected_revision||
-               !pending_inventory::managed_state(row->state))return {};
+               !pending_inventory::managed_checkpoint_state(row->state))return {};
             // The Handoff is the sole source of this exact audited inactive
             // owner's state. Never copy the selected actor's wallet or gear.
             auto target=std::find_if(actual.members.begin(),actual.members.end(),[&](const auto& candidate){

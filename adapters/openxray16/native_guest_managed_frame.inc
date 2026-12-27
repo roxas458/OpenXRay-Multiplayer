@@ -14,7 +14,7 @@ std::optional<std::optional<managed_wound::Snapshot>> profile_wounds(Row& r){
     if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||!r.managed->ruck||
        !r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
     u64 step{};if(!r.participant->body_native_exact(step))return {};
-    const auto actual=r.participant->capture_wounds(step);if(!actual)return {};
+    const auto actual=r.participant->capture_wounds(step,r.participant->committed_jacket());if(!actual)return {};
     if(r.managed->wound_known){
         if(!r.participant->wound_clock_current(step))return {};
         return std::optional<std::optional<managed_wound::Snapshot>>{std::in_place,*actual};
@@ -29,7 +29,7 @@ std::optional<std::optional<managed_metabolism::Snapshot>> profile_metabolism(Ro
     if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
        !r.managed->ruck||!r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
     u64 step{};if(!r.participant->body_native_exact(step))return {};
-    const auto actual=r.participant->capture_metabolism(step);if(!actual)return {};
+    const auto actual=r.participant->capture_metabolism(step,r.participant->committed_jacket());if(!actual)return {};
     if(r.managed->metabolism_known){
         if(!r.participant->metabolism_clock_bound_||!r.participant->wound_clock_current(step))return {};
         return std::optional<std::optional<managed_metabolism::Snapshot>>{std::in_place,*actual};
@@ -46,7 +46,7 @@ std::optional<std::optional<u32>> profile_psy(Row& r){
     if(managed_clock_change::checkpoint_blocked()||thread_!=std::this_thread::get_id()||!r.managed||!r.managed->wound_bound||r.managed->wound_capture_fault||
        !r.managed->ruck||!r.managed->role_life.mark().alive()||!r.participant||r.participant->ruck_!=r.managed->ruck.get())return {};
     u64 step{};if(!r.participant->body_native_exact(step))return {};
-    const auto actual=r.participant->capture_psy(step);if(!actual)return {};
+    const auto actual=r.participant->capture_psy(step,r.participant->committed_jacket());if(!actual)return {};
     if(r.managed->psy_known){
         if(!r.managed->metabolism_known||!r.participant->psy_clock_bound_||!r.participant->wound_clock_current(step))return {};
         return std::optional<std::optional<u32>>{std::in_place,*actual};
@@ -129,6 +129,44 @@ bool bind_profile_wounds(Row& r,u64 step){
         auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner))return {};
         return profile_survival(*row);
     }))return false;
+    if(!m.ruck->bind_worn_capture([this,h,owner](auto& jacket,const auto& child,u16 logical){
+        auto* row=find(h);
+        if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner)||
+           !row->managed->ruck||!complete_supply_scene(*row))return std::optional<personal::NativeWornOutfit>{};
+        auto& bag=*row->managed->ruck;
+        if(bag.exact_worn_jacket([&](const auto& e){return exact_supply(*row,e);},
+            [&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);})!=&jacket)return std::optional<personal::NativeWornOutfit>{};
+        return row->participant->worn_jacket_identity(jacket,child,logical);
+    }))return false;
+    if(seed.native_worn){
+        if(m.wound_fresh||!pending_inventory::managed_worn_checkpoint_state(seed)||
+           !(expected==seed)||p.wound_medicine_.active()||!p.wound_clock_current(step))return false;
+        // The acquired complete immutable member image supplied the only
+        // permitted V9 identity. Materialize the exact inventory passive,
+        // restore physiology on its original rig, THEN install actual
+        // native outfit skin and slot before any controller grant.
+        auto passive=expected;passive.outfit=0;passive.native_worn.reset();
+        auto& stock=*m.ruck;
+        const auto exact=[&](const auto& e){return exact_supply(r,e);};
+        const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+        const auto before=stock.capture(exact);
+        if(!before||!(*before==passive))return false;
+        bool inverse_fault=false;
+        const bool restored=stock.visit_passive_jacket(exact,owned,[&](auto& jacket,const auto& child,u16 logical,const auto& slot){
+            return p.jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,[&](const personal::NativeWornOutfit& identity){
+                if(!(identity==*seed.native_worn)||!complete_supply_scene(r)||stock.exact_worn_jacket(exact,owned)!=&jacket||
+                   !p.wound_clock_current(step))return false;
+                auto actual=stock.capture_inventory(exact);const auto wounds=p.capture_wounds(step,&jacket);
+                const auto metabolism=p.capture_metabolism(step,&jacket);const auto psyche=p.capture_psy(step,&jacket);
+                const auto survival=profile_survival(r);
+                if(!actual||!wounds||!metabolism||!psyche||!survival)return false;
+                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;
+                // Refusal runs the original physical model/slot inverse.
+                return *actual==seed&&pending_inventory::managed_worn_checkpoint_state(*actual);
+            },true);
+        },true);
+        if(!restored||inverse_fault)return false;
+    }
     // Only AFTER actual body creation + condition resource Load, restore and
     // full wound readback may the entire original personal state be proved.
     const auto readback=complete_supply_scene(r)?m.ruck->capture([&](const auto& e){return exact_supply(r,e);}):std::nullopt;

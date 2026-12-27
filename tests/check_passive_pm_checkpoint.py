@@ -16,7 +16,7 @@ ordered(shape,"personal::valid(state)","!state.health","state.outfit","state.det
         "personal::Kind::pm","++pm>1","item.count!=1","matching_hand=matching_hand||item.id==state.hand","personal::Kind::ammo9x18","++passive_ammo>1","item.count>64","resident_inventory::supplies","matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity")
 legacy=between(provider,"inline bool legacy_state(","using Witness=")
 ordered(legacy,"personal::valid(state)","medkit_count(state)>1","!state.money||std::none_of","row.kind==personal::Kind::pm||row.kind==personal::Kind::ammo9x18",
-        "managed?managed_state(row.state):legacy_state(row.state)")
+        "managed?managed_checkpoint_state(row.state):legacy_state(row.state)")
 assert "||state.outfit" not in legacy # known-money native outfit never falls back to legacy diagnostic
 fixture=read("tests/pending_inventory_actions.cpp")
 ordered(fixture,"equipped_jacket.outfit=8","!pi::legacy_state(equipped_jacket)","old_logical_outfit.money.reset()","pi::legacy_state(old_logical_outfit)","active_outfit_group", "!pi::exact_group(active_outfit_group,*managed,false)","active_outfit_key,*managed,pi::Approval::first")
@@ -35,7 +35,7 @@ assert "exact_group({personal::Status::restored,rows},a->party,managed_requested
 assert "accept_capture(*arrived,managed_requested())" in runtime
 assert "!legacy_state(rows->front().state)" in runtime
 handoff=read(a+"managed_supply_checkpoint.hpp")
-ordered(handoff,"bool retire(","pending_inventory::managed_state(audited)","captured_=audited","snapshot_live(","pending_inventory::managed_state(audited)",
+ordered(handoff,"bool retire(","pending_inventory::managed_checkpoint_state(audited)","captured_=audited","snapshot_live(","pending_inventory::managed_checkpoint_state(audited)",
         "carried(durable,audited)","snapshot(","carried(durable,*captured_)")
 rollback=read(a+"host_only_rollback.hpp")
 assert "pending_inventory::exact_group(group,*roster,c.managed_supplies)" in rollback

@@ -61,7 +61,7 @@ bool install_ruck(Row& initial){
         return trial.prepare(personal::managed_armed_starter()); // no link
     };
     const auto source=pending_inventory::acquire_managed(lease,member,owner,preflight);
-    if(!source)return false;
+    if(!source||!pending_inventory::managed_checkpoint_state(*source))return false;
     struct Cancel {lifetime::Mark m;bool done{};~Cancel(){if(!done)pending_inventory::abandon_managed(m);}} cancel{owner};
     // Current source checks may consult owner hooks. Refetch the row before
     // touching any previously borrowed actor or CSE.
@@ -72,12 +72,12 @@ bool install_ruck(Row& initial){
     r.managed->wound_fresh=pending_inventory::managed_first_pending(owner);
     // Actual native condition is loaded only during body activation. Compare
     // inventory/HP now; never claim an un-restored wound field matches.
-    auto inventory_source=*source;inventory_source.wounds.reset();inventory_source.metabolism.reset();inventory_source.psy_health_bits.reset();inventory_source.survival.reset();
+    auto inventory_source=*source;inventory_source.outfit=0;inventory_source.native_worn.reset();inventory_source.wounds.reset();inventory_source.metabolism.reset();inventory_source.psy_health_bits.reset();inventory_source.survival.reset();
     auto bag=std::make_unique<managed_supply::StockRuck>(*p.actor_,*r.actor,*r.client,p.managed_balance());
     auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);};
     auto remove=[&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);};
     auto exact=[&](const auto& e){return exact_supply(r,e);};
-    if(!bag->prepare(*source)||!bag->link(put,remove,exact))return false;
+    if(!bag->prepare(inventory_source)||!bag->link(put,remove,exact))return false;
     r.managed->ruck=std::move(bag);p.ruck_=r.managed->ruck.get();
     // Only the independently allocated protected pair, before any body is
     // activated. Never restore an unrelated story actor's health or save.
@@ -104,7 +104,9 @@ bool install_ruck(Row& initial){
 #endif
             }
             auto* row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->managed->ruck||!complete_supply_scene(*row))return {};
-            return row->managed->ruck->capture([&](const auto& e){return exact_supply(*row,e);});
+            const auto state=row->managed->ruck->capture([&](const auto& e){return exact_supply(*row,e);});
+            if(expected&&state&&!pending_inventory::managed_state(*state))return {}; // native freeze capture is separate from action predicates
+            return state;
         };
         auto first=read();if(!first)return {};auto second=read();return second&&*first==*second?second:std::nullopt;
     }))return false;
@@ -300,7 +302,7 @@ bool checkpoint_managed_ruck(const Handle& h,const Lease& lease,const personal::
     };
     r=current();if(!r||!complete_supply_scene(*r))return false;
     auto state=bag->capture([&](const auto& e){const auto* row=current();return row&&exact_supply(*row,e);});
-    r=current();if(!r||!state||!complete_supply_scene(*r)||!pending_inventory::managed_state(*state))return false;
+    r=current();if(!r||!state||!complete_supply_scene(*r)||!pending_inventory::managed_checkpoint_state(*state))return false;
     if(!pending_inventory::checkpoint_managed(lease,binding,owner,*state))return false;
     // The local disk/group check does not invoke a native bag or effect
     // callback. Reborrow its actual role and already consumed clock/HP;

@@ -204,7 +204,7 @@ std::optional<lifetime::Mark> HostParticipant::active_body_witness()const noexce
     return active_body_intact()?std::optional<lifetime::Mark>(active_body_life_->mark()):std::nullopt;
 }
 std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const guest_motion::SolvedBody& solved){
-    auto* level=anchor();if(!level||!active_body_intact()||!resources_||resource_busy_||resources_->retained_jacket_skin||!resource_owners_distinct())return {};
+    auto* level=anchor();if(!level||!active_body_intact()||!resources_||resource_busy_||(resources_->retained_jacket_skin&&!committed_jacket())||!resource_owners_distinct())return {};
     auto& a=*actor_;auto* body=resources_->movement->PHCharacter();OXRMPHostBodySample actual{};
     // Motion already consumed this same actual stock solver tick and updated
     // the real CActor root/cache. Verify that result independently; never

@@ -259,7 +259,7 @@ std::optional<std::string> prepare_arrival_rejoin(std::uint32_t generation)noexc
         const auto owner=fresh_owner();const auto loaded=party_rollback::host_loaded_checkpoint();
         if(!owner||!loaded||!run->source())return {};
         const auto& group=run->source()->capture.members;
-        if(group.empty()||!std::all_of(group.begin(),group.end(),[](const auto& member){return pending_inventory::managed_state(member.state);}))return {};
+        if(group.empty()||!std::all_of(group.begin(),group.end(),[](const auto& member){return pending_inventory::managed_checkpoint_state(member.state);}))return {};
         auto next=run->follow_writer(*owner,loaded->key,generation,[&](const pr::Route&,const pr::Owner& wanted){
             const auto now=fresh_owner();const auto actual=party_rollback::host_loaded_checkpoint();
             return now&&actual&&pr::same_owner(*now,wanted)&&pr::same_key(actual->key,loaded->key);

@@ -52,14 +52,17 @@ inline bool managed_state(const personal::State& state) {
     }
     return matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity;
 }
-// Exact durable value shape for the private worn checkpoint audit ONLY.
-// The ordinary managed admission above intentionally still refuses it: a
-// valid decoded descriptor is not an implemented active slot restore.
+// Exact V9 durable value shape; ordinary gameplay actions still use the
+// separate passive predicate. Native restore must independently reproduce
+// the actual original outfit, rig, child ticket and exact condition.
 inline bool managed_worn_checkpoint_state(const personal::State& state){
     if(!state.native_worn||!personal::valid(state)||!state.outfit||state.hand||state.detector||
        !state.wounds||!state.metabolism||!state.psy_health_bits)return false;
     auto passive=state;passive.outfit=0;passive.native_worn.reset();
     return managed_state(passive);
+}
+inline bool managed_checkpoint_state(const personal::State& state){
+    return managed_state(state)||managed_worn_checkpoint_state(state);
 }
 // The legacy diagnostic book has no native equipment provider. Known-money
 // PM/ammo/jacket/Echo rows with known money can represent an actual managed
@@ -99,7 +102,7 @@ inline bool exact_group(const personal::CheckpointResult& result,const Roster& p
        (!managed&&party.size()!=1)||result.members.size()!=party.size())return false;
     Roster durable;durable.reserve(result.members.size());
     for(const auto& row:result.members){
-        if(!row.expected_revision||!(managed?managed_state(row.state):legacy_state(row.state)))return false;
+        if(!row.expected_revision||!(managed?managed_checkpoint_state(row.state):legacy_state(row.state)))return false;
         durable.push_back(row.key);
     }
     return same_roster(party,durable);

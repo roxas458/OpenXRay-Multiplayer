@@ -10,7 +10,7 @@ a="adapters/openxray16/"
 p=read(a+"pending_inventory_activation.hpp")
 order(p,"managed_party_limit=bootstrap::max_managed_guests","bool same_roster(","size()!=b.size()","count_if","count_if","select_member(",
       "if(result)return nullptr","same_members(","row.expected_revision!=r->expected_revision","exact_group(",
-      "result.members.size()!=party.size()","managed?managed_state(row.state):legacy_state(row.state)","same_roster(party,durable)")
+      "result.members.size()!=party.size()","managed?managed_checkpoint_state(row.state):legacy_state(row.state)","same_roster(party,durable)")
 order(p,"const Roster party=configured.empty()","exact_group(group,party,managed)","Approval::first","party.size()>1",
       "symlink_status(store.file_for(member).parent_path()","file_type::not_found","for(const auto& key_member:party)",
       "store.join(key_member,personal::Arrival::first","created.status!=personal::Status::created","store.seal_checkpoint(",

@@ -74,7 +74,7 @@ assert 'ChangeVisual(' not in probe and 'ApplySkinModel(' not in probe and 'SetD
 ordered(ruck,'visit_passive_jacket','before->outfit||before->hand||before->detector','owned(*u.entity,*u.ticket,u.born.mark())',
         'const JacketSlotChange slot=','equip?entered:!entered||left','current.born.mark().same(birth)','current.ticket->same(ticket)',
         'owned(*current.entity,*current.ticket,birth)','change_native_outfit(at,equip,*row,actual)','if(equip)entered=true;else left=true',
-        'visit(*jacket,*entity,logical,slot)','!entered||!left','retained.ticket->same(ticket)','*after==*before')
+        'visit(*jacket,*entity,logical,slot)','!entered||(retain?left:!left)','retained.ticket->same(ticket)','*after==*before')
 reg=read('adapters/openxray16/managed_medkit_registry.inc')
 pre=reg[reg.index('bool managed_jacket_skin_preflight('):reg.index('bool managed_echo_active_ready(')]
 ordered(pre,'managed_action_context()','managed_world_drop_blocked()','projectiles.pending()','melee.pending()','zones.pending()',
@@ -111,11 +111,11 @@ ordered(inverse,'retained_jacket_skin','a.GetOutfit()||!base_dormant()','a.GetDe
         'std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=true',
         'xr_delete(old.form)','candidate_callbacks(*k,*anim,true)','reset_callback()','LL_CloseCycle','model_Delete(old.model)',
         'if(old.model)return false;','r.retained_jacket_skin.reset();return true;')
-assert 'if(r.retained_jacket_skin&&!resource_busy_)return false;' in resources
+assert 'if(r.retained_jacket_skin&&!resource_busy_&&!committed_jacket())return false;' in resources
 refresh=resources[resources.index('bool HostParticipant::refresh_resources()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
-assert 'if(r.retained_jacket_skin)return false;' in refresh
+assert 'if(r.retained_jacket_skin&&!committed_jacket())return false;' in refresh
 observe=body[body.index('HostParticipant::observe_body('):body.index('HostParticipant::private_weapon_accuracy(')]
-assert 'resource_busy_||resources_->retained_jacket_skin' in observe
+assert 'resource_busy_||(resources_->retained_jacket_skin&&!committed_jacket())' in observe
 teardown=resources[resources.index('bool HostParticipant::close_resources()'):]
 ordered(teardown,'if(r.retained_jacket_skin&&!return_original_jacket_skin())return false;',
         'a.SetCForm(nullptr);xr_delete(r.form)','model_Delete(a.renderable.visual)')
@@ -198,7 +198,7 @@ ordered(handoff,'private_worn_readback','!audited.outfit','personal::valid(audit
         'note_jacket_wear','!jacket_damage_source(owner,before)','!receipt.valid()','!receipt.owner_.same(owner)','receipt.before_==*jacket_expected_',
         '!private_worn_readback(audited)','audited.outfit!=receipt.after_.id','*jacket=receipt.after_',
         'expected.health=audited.health','if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds','expected.metabolism->power_bits=audited.metabolism->power_bits',
-        'expected==audited','jacket_expected_=receipt.after_;receipt.consumed_=true')
+        'expected==audited','jacket_expected_=receipt.after_;worn_expected_=audited.native_worn;receipt.consumed_=true')
 assert 'prepare_stock_armor_wear' not in reg and 'finish_stock_armor_wear' not in reg # no equipment/UI action
 projectile=read('adapters/openxray16/managed_projectile_registry.inc')
 ordered(projectile,'worn_condition_readback','exact_worn_jacket(exact,owned)','bag.capture_inventory(exact)','p.capture_wounds(step,jacket)',
@@ -243,6 +243,6 @@ ordered(frame,'consume_managed_damage(*r,current_step,exact_ack)','p.apply_stati
 
 ordered(pending,'bool jacket_damage_source','!capture_pending_&&!route_source_&&!world_busy()',
         'custody_.jacket_damage_source(owner,before)','bool settle_jacket_damage','custody_.note_jacket_wear(owner,before,after,receipt)')
-assert 'if(!inventory||inventory->outfit)return {};' in ruck
+ordered(ruck,'capture(const Exact& actual)','if(!inventory)return {};','if(s.outfit)','!layout||!layout->outfit||!worn_capture_','s.native_worn=worn_capture_','!s.native_worn||!shape(se_)','managed_checkpoint_state(s)')
 assert 'state.outfit||(state.detector&&state.hand)' in policy
 print('MANAGED_STOCK_JACKET_WEAR_RECEIPT_SOURCE_OK exact same-child stock virtual Hit mirror, single-use source/owner/condition receipt, preserves no-Hit branch, exact shared native FireWound/Wound/Strike/ordinary zone receipts wired into owner queue and one stock contact, no live active admission')

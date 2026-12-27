@@ -57,7 +57,7 @@ assert 'BoostRadiationRestore(const float value) { m_change_v.m_fV_Radiation += 
 w=(q/'managed_wound_native.inc').read_text()
 ordered(w,'BoostHpRestore(health_restore)','CEntityCondition::UpdateHealth();','BoostRadiationRestore(radiation_restore);',
         'CEntityCondition::UpdateRadiation();','m_change_v.m_fV_Radiation=rad_base;',
-        'wound_medicine_.advance','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation)')
+        'wound_medicine_.advance','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor)')
 assert 'wound_medicine_.active()||r->managed->medkit_fault)return false' in (q/'native_guest_registry.hpp').read_text()
 if bool(a.configs)!=bool(a.scripts):p.error('supply both private references or neither')
 if a.configs:

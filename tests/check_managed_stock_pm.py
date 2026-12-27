@@ -19,7 +19,7 @@ ordered(link,'put(*u.entity,u.born.mark(),u.ticket)','u.local->object().setID(e.
 layout=ruck[ruck.index('std::optional<RuckLayout> stock_layout()'):ruck.index('bool change_native_hand(')];assert 'inv_.GetActiveSlot()' in layout and 'inv_.ItemFromSlot(slot)' in layout and 'active!=INV_SLOT_2' in layout
 shape=ruck[ruck.index('bool shape('):ruck.index('bool local_shape(')];assert 'layout->all_count()' in shape and 'layout->ruck_count()' in shape and 'unit_ok(u,true,outside,held,worn)' in shape
 capture=ruck[ruck.index('std::optional<personal::State> capture_inventory('):ruck.index('private:',ruck.index('std::optional<personal::State> capture_inventory('))]
-ordered(capture,'shape(se_)','s.money=money_','actual(*u.entity)','pm_exact(*u.local,*u.entity,u.logical)','s.items.push_back(*row)','managed_state_ok(s)')
+ordered(capture,'shape(se_)','s.money=money_','actual(*u.entity)','pm_exact(*u.local,*u.entity,u.logical)','s.items.push_back(*row)','managed_checkpoint_state(s)')
 assert 'source_' not in capture
 for entry,limit in [('std::optional<TransferReceipt> move_unit(', 'public:'),('std::optional<TransferReceipt> transfer_one(', '// A precise inverse'),('std::optional<Withdrawal> begin_withdrawal(', 'bool restore_withdrawal(')]:
     at=ruck.index(entry);assert 'debit::supply(' in ruck[at:ruck.index(limit,at)]

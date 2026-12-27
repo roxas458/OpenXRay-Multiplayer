@@ -62,6 +62,7 @@ public:
     using PsyCapture=std::function<std::optional<std::optional<u32>>() >;
     using SurvivalCapture=std::function<std::optional<std::optional<managed_survival::Snapshot>>() >;
     using Own=std::function<bool(const CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&)>;
+    using WornCapture=std::function<std::optional<personal::NativeWornOutfit>(LocalJacket&,const CSE_ALifeItem&,u16)>;
     using Promote=std::function<std::optional<world_drop::Key>(CSE_ALifeItem&,const Gate::ChildTicket&,const lifetime::Mark&,const lifetime::Mark&,u32)>;
     // A one-shot local receipt only for a native owner-thread transaction.
     // Not a wire ID, a render token, or proof of a world item.
@@ -100,6 +101,7 @@ private:
     MetabolismCapture metabolism_capture_;
     PsyCapture psy_capture_;
     SurvivalCapture survival_capture_;
+    WornCapture worn_capture_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
         if(r.cls==resident_inventory::NativeSupply::cop_food)return std::make_unique<Local<CFoodItem>>(r);
@@ -400,6 +402,10 @@ public:
         if(!attached_||!psy_capture_||survival_capture_||!read)return false;
         survival_capture_=std::move(read);return true;
     }
+    bool bind_worn_capture(WornCapture read){
+        if(!attached_||!survival_capture_||worn_capture_||!read)return false;
+        worn_capture_=std::move(read);return true;
+    }
     bool link(const Assign& put,const Remove& remove,const Exact& actual={}){
         if(!shape_empty()||attached_||!put||!remove||!managed_state_ok(source_)||((source_.hand||source_.detector)&&!actual))return false;
         std::size_t n=0;
@@ -545,8 +551,15 @@ private:
         return jacket;
     }
 public:
+    std::optional<personal::NativeWornOutfit> capture_worn_identity(const Exact& actual)const{
+        if(!actual||!worn_capture_||!shape(se_))return {};
+        const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
+        const auto& u=units_[*layout->outfit];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+        if(!jacket||!u.ticket||!actual(*u.entity))return {};
+        try{return worn_capture_(*jacket,*u.entity,u.logical);}catch(...){return {};}
+    }
     std::optional<personal::State> capture(const Exact& actual) const {
-        auto inventory=capture_inventory(actual);if(!inventory||inventory->outfit)return {};
+        auto inventory=capture_inventory(actual);if(!inventory)return {};
         auto& s=*inventory;
         if(wound_capture_){
             // Native Registry supplies this owner-bound read only after the
@@ -574,7 +587,15 @@ public:
                 s.survival=*survival;
             }catch(...){return {};}
         }
-        return managed_state_ok(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
+        if(s.outfit){
+            const auto layout=stock_layout();
+            if(!layout||!layout->outfit||!worn_capture_)return {};
+            const auto& u=units_[*layout->outfit];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
+            if(!jacket||!actual(*u.entity)||!u.ticket)return {};
+            try{s.native_worn=worn_capture_(*jacket,*u.entity,u.logical);}catch(...){return {};}
+            if(!s.native_worn||!shape(se_))return {};
+        }
+        return pending_inventory::managed_checkpoint_state(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
     }
 private:
     friend class oxrmp::native_guest::Registry;
@@ -927,7 +948,7 @@ public:
     // whole bag and the exact native child again after its synchronous inverse.
     using JacketSlotChange=std::function<bool(bool)>;
     using JacketVisit=std::function<bool(LocalJacket&,const CSE_ALifeItem&,u16,const JacketSlotChange&)>;
-    bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit){
+    bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit,bool retain=false){
         if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
            npc_handoff::journal().blocked()||reload::journal().blocked())return false;
         const auto before=capture(actual);if(!before||before->outfit||before->hand||before->detector)return false;
@@ -951,11 +972,12 @@ public:
             if(equip)entered=true;else left=true;
             return true;
         };
-        if(!visit(*jacket,*entity,logical,slot)||!entered||!left||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
+        if(!visit(*jacket,*entity,logical,slot)||!entered||(retain?left:!left)||!bag.alive()||!birth.alive()||at>=units_.size()||pending_)return false;
         const auto& retained=units_[at];
         if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||retained.logical!=logical||!retained.born.mark().same(birth)||
            !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalJacket*>(retained.local.get())!=jacket||
            !actual(*retained.entity)||!owned(*retained.entity,*retained.ticket,birth))return false;
+        if(retain)return exact_worn_jacket(actual,owned)==jacket&&identity_.mark().same(bag);
         const auto after=capture(actual);return after&&*after==*before&&identity_.mark().same(bag);
     }
     using EchoVisit=std::function<bool(LocalEcho&,const CSE_ALifeItem&,u16)>;

@@ -179,15 +179,15 @@ private:
     bool OXRMP_WoundOwnerReady(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     std::optional<oxrmp::managed_wound::Snapshot> OXRMP_CaptureWounds(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestoreWounds(CActor*,const oxrmp::managed_wound::Snapshot&) noexcept;
-    bool OXRMP_MetabolismClockReady(const CActor*) const noexcept;
+    bool OXRMP_MetabolismClockReady(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     std::optional<oxrmp::managed_metabolism::Snapshot> OXRMP_CaptureMetabolism(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestoreMetabolism(CActor*,const oxrmp::managed_metabolism::Snapshot&) noexcept;
     std::optional<u32> OXRMP_CapturePsyHealth(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
-    bool OXRMP_PsyClockReady(const CActor*) const noexcept;
+    bool OXRMP_PsyClockReady(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
     std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&,float hp_restore=0.f,float rad_restore=0.f) const noexcept;
     bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f,const CCustomOutfit* armor=nullptr) noexcept;
     std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*) noexcept;
     bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore) noexcept;

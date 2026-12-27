@@ -102,6 +102,15 @@ int main(){
     CHECK(!worn_audit.audit_worn_checkpoint(other_owner.mark(),jacket_v6,worn)&&!worn_audit.snapshot_live(passive_source,audit_owner.mark(),worn));
     auto wrong_value=worn;++*wrong_value.money;CHECK(!worn_audit.audit_worn_checkpoint(audit_owner.mark(),jacket_v6,wrong_value));
     CHECK(!worn_audit.retire(audit_owner.mark(),worn)&&worn_audit.retire(audit_owner.mark(),jacket_v6)); // audit never persists active state
+    managed_supply::Handoff worn_resume;const managed_supply::Source worn_source{profile,campaign,worn_key,{*fox,2,worn}};
+    lifetime::Owner worn_owner;
+    CHECK(worn_resume.acquire(worn_source,worn_owner.mark())==worn);
+    CHECK(!worn_resume.snapshot_live(worn_source,other_owner.mark(),worn));
+    CHECK(!worn_resume.snapshot_live(worn_source,worn_owner.mark(),jacket_v6));
+    auto wrong_skin=worn;++wrong_skin.native_worn->skin_rig;
+    CHECK(!worn_resume.snapshot_live(worn_source,worn_owner.mark(),wrong_skin));
+    CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),worn));
+    CHECK(worn_resume.retire(worn_owner.mark(),worn)&&worn_resume.snapshot(worn_source));
     // Same exact owner-carried item: R/T/Y change rounds, reserve or hand,
     // never its condition and never grant a second item on re-enrollment.
     const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));

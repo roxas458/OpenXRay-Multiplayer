@@ -18,7 +18,8 @@ bool managed_action_context()const{
 }
 std::optional<personal::State> managed_medkit_inventory(Row& r){
     if(!r.managed||!r.managed->ruck||!complete_supply_scene(r))return {};
-    return r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
+    const auto state=r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
+    return state&&pending_inventory::managed_state(*state)?state:std::nullopt; // worn restore does not admit ordinary medicine/equipment actions
 }
 static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,native_guest_action::Caps capabilities=0){
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,state);

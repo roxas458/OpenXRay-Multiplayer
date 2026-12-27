@@ -19,7 +19,7 @@ Row* managed_damage_owner(const CActor& target,const Observation& pose,u64 step)
     }
     return nullptr;
 }
-// A worn inventory is deliberately NOT a managed_state/profile admission.
+// A worn inventory is deliberately NOT ordinary managed_state action admission.
 // This private condition reader belongs only to the actual exact owner row
 // with an independently installed stock outfit and the native body clock.
 struct WornConditionReadback {
@@ -44,7 +44,8 @@ std::optional<WornConditionReadback> worn_condition_readback(Row& r,u64 step){
         if(!wounds||!metabolism||!psyche||!survival||!complete_supply_scene(r)||
            bag.exact_worn_jacket(exact,owned)!=jacket)return {};
         state->wounds=*wounds;state->metabolism=*metabolism;state->psy_health_bits=*psyche;state->survival=*survival;
-        if(!managed_supply::Handoff::private_worn_readback(*state))return {};
+        state->native_worn=bag.capture_worn_identity(exact);
+        if(!state->native_worn||!managed_supply::Handoff::private_worn_readback(*state))return {};
         return WornConditionReadback{jacket,std::move(*state)};
     }catch(...){return {};}
 }

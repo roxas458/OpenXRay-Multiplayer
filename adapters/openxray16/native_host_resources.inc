@@ -34,6 +34,8 @@ struct HostParticipant::Resources {
     struct RetainedJacketSkin {
         IRenderVisual* model{};CCF_Skeleton* form{};
         std::string name;shared_str native_name,default_name;bool returned{};
+        const managed_supply::LocalJacket* committed{};
+        std::optional<personal::NativeWornOutfit> identity;
     };
     std::unique_ptr<RetainedJacketSkin> retained_jacket_skin;
     managed_avatar::StockAnimation animation;
@@ -221,8 +223,9 @@ bool HostParticipant::resources_intact()const noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(active_body_bound_){physical=active_body_intact();resource_foot=r.foot;}
         // A failed native outfit inverse is not a new gameplay rig. Only
-        // the synchronous owner transaction may hold this retained pair.
-        if(r.retained_jacket_skin&&!resource_busy_)return false;
+        // a synchronous owner transaction or exact committed restore may
+        // hold this retained pair.
+        if(r.retained_jacket_skin&&!resource_busy_&&!committed_jacket())return false;
 #endif
         if(!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||
            !guest_actor::body_config::current_local(r.config)||!actual_host_foot(*level,resource_foot)||!actual_host_foot(*level,a.Position())||
@@ -255,7 +258,7 @@ bool HostParticipant::refresh_resources(){
     auto* level=anchor();auto& r=*resources_;auto& a=*actor_;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     // Never advance native pose/position after a faulted outfit inverse.
-    if(r.retained_jacket_skin)return false;
+    if(r.retained_jacket_skin&&!committed_jacket())return false;
 #endif
     if(!level||!OXRMP_host_resource_world_exact(r.world,&level->ObjectSpace,&level->Objects)||!a.character_physics_support()||
        !r.location||a.m_ai_location!=r.location||!r.form||a.GetCForm()!=r.form||!r.model||a.Visual()!=r.model||r.renderer!=GEnv.Render||
@@ -281,13 +284,38 @@ bool HostParticipant::refresh_resources(){
 // the stock owner/virtual eligibility check merely to inspect these owned
 // resource pointers. Full native bag/condition capture follows separately.
 bool HostParticipant::checkpoint_resources_clear()const noexcept{
-    if(thread_!=std::this_thread::get_id()||resource_busy_||!resources_||!resources_->complete||resources_->retained_jacket_skin||
+    if(thread_!=std::this_thread::get_id()||resource_busy_||!resources_||!resources_->complete||
        !actor_||actor_==g_actor||g_bRendering||!active_role_.alive())return false;
     auto* level=dynamic_cast<CLevel*>(g_pGameLevel);
     if(!level||level!=scope_.scene||level->Server!=scope_.server)return false;
     const auto& r=*resources_;auto& a=*actor_;
     return r.model&&r.form&&r.renderer==GEnv.Render&&a.Visual()==r.model&&a.GetCForm()==r.form&&
-        a.NameVisual.c_str()&&r.name==a.NameVisual.c_str()&&!a.GetOutfit();
+        a.NameVisual.c_str()&&r.name==a.NameVisual.c_str()&&(r.retained_jacket_skin?bool(committed_jacket()):!a.GetOutfit());
+}
+// This exact native pair can survive a restore only after the actual slot
+// and stock armor identity were reproduced from the immutable V9 record.
+const CCustomOutfit* HostParticipant::committed_jacket()const noexcept{
+    if(!resources_||!resources_->retained_jacket_skin||!actor_)return nullptr;
+    const auto& r=*resources_;const auto& old=*r.retained_jacket_skin;
+    if(!old.committed||!old.identity||old.returned||!old.native_name.c_str()||!old.model||!old.form||old.model==r.model||old.form==r.form||
+       actor_->GetOutfit()!=static_cast<const CCustomOutfit*>(old.committed)||actor_->GetDefaultVisualOutfit()!=old.default_name||
+       actor_->Visual()!=r.model||actor_->GetCForm()!=r.form||old.form->Owner()!=static_cast<IGameObject*>(actor_))return nullptr;
+    return actor_->GetOutfit();
+}
+std::optional<personal::NativeWornOutfit> HostParticipant::worn_jacket_identity(managed_supply::LocalJacket& jacket,
+        const CSE_ALifeItem& child,u16 logical)const noexcept{
+    try{
+        if(committed_jacket()!=static_cast<const CCustomOutfit*>(&jacket)||!jacket.wear_capture_ready())return {};
+        const auto& r=*resources_;const auto& old=*r.retained_jacket_skin;
+        auto* base=old.model->dcast_PKinematics();auto* skin=r.model?r.model->dcast_PKinematics():nullptr;
+        const auto condition=personal::condition_word(jacket.GetCondition());
+        if(!base||!skin||!condition||condition!=personal::condition_word(child.m_fCondition)||!jacket.exact(child,logical)||
+           !jacket.worn_table_||!managed_supply::jacket_native::same_bone_table(jacket.m_boneProtection,*jacket.worn_table_))return {};
+        auto expected=*old.identity;expected.condition_bits=*condition;
+        const personal::NativeWornOutfit actual{logical,*condition,model_id(old.native_name.c_str()),corpse_pose::native_rig::signature(*base),
+            model_id(r.name),corpse_pose::native_rig::signature(*skin),managed_supply::jacket_native::armor_signature(jacket.config_,jacket.m_boneProtection)};
+        return personal::valid(actual)&&actual==expected?std::optional<personal::NativeWornOutfit>{actual}:std::nullopt;
+    }catch(...){return {};}
 }
 // Restore the independently retained original actual skin/form only after
 // the SAME native jacket slot has been removed. The alternate rig can
@@ -349,12 +377,13 @@ bool HostParticipant::return_original_jacket_skin()noexcept{
 // existing protected body. This private scope can now enter the real stock
 // OUTFIT_SLOT using the retained candidate model/CForm, prove GetOutfit and
 // the same native owner, then take the jacket off and restore the old rig.
-// No live action invokes it. No hit, save, animation publication or stock
-// gameplay callback can run while the temporary outfit is equipped.
+// No live equip action invokes it. A returning immutable V9 owner can
+// retain the real outfit only after exact measured postcondition; the
+// ordinary audit always runs the original inverse.
 bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,const CSE_ALifeItem& child,u16 logical,
-        const std::function<bool(bool)>& slot,bool& inverse_fault,const std::function<bool(const personal::NativeWornOutfit&)>& inspect){
+        const std::function<bool(bool)>& slot,bool& inverse_fault,const std::function<bool(const personal::NativeWornOutfit&)>& inspect,bool retain){
     inverse_fault=false;auto* level=anchor();u64 step{};
-    if(!slot||!level||!level->game||!IsGameTypeSingle()||!actor_||actor_==g_actor||!actor_->g_Alive()||resource_busy_||
+    if((retain&&!inspect)||!slot||!level||!level->game||!IsGameTypeSingle()||!actor_||actor_==g_actor||!actor_->g_Alive()||resource_busy_||
        !resources_intact()||!active_body_intact()||!body_native_exact(step)||!ruck_||Device.Paused()||Device.dwPrecacheFrame||g_bRendering||
        !actor_->inventory().m_belt.empty()||actor_->inventory().GetActiveSlot()!=NO_ACTIVE_SLOT||
        actor_->inventory().ItemFromSlot(OUTFIT_SLOT)||actor_->inventory().ItemFromSlot(HELMET_SLOT)||actor_->inventory().ItemFromSlot(DETECTOR_SLOT)||
@@ -457,6 +486,7 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
                 jacket.worn_entity_==&child&&jacket.exact(child,logical)==before&&resources_intact()&&
                 body_native_exact(current)&&current==step;
         }
+        std::optional<personal::NativeWornOutfit> accepted;
         if(wore&&inspect){
             // Measure actual installed original and replacement rigs while
             // the exact private slot is truly occupied and before inverse.
@@ -474,6 +504,12 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
                 jacket.wear_capture_ready()&&personal::valid(observed)&&inspect(observed)&&
                 a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)&&body_native_exact(current)&&current==step&&transform_exact()&&resources_intact()&&
                 jacket.exact(child,logical)==before; // audit itself may not wear or replace the original child
+            if(wore)accepted=observed;
+        }
+        if(retain&&wore&&accepted){
+            auto& old=*r.retained_jacket_skin;old.committed=&jacket;old.identity=*accepted;
+            if(committed_jacket()){r.animation={};return true;}
+            old.committed=nullptr;old.identity.reset();
         }
         inverse_fault=!unwear();return wore&&!inverse_fault;
     }catch(...){inverse_fault=!unwear();return false;}

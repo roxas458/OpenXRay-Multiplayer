@@ -52,7 +52,7 @@ ordered(frame,'profile_survival(Row& r)','role_life.mark().alive()','body_native
         'retire_ruck(r)','m.role_life.retire()','r.participant->close()')
 ruck=read('adapters/openxray16/managed_stock_ruck.hpp')
 ordered(ruck,'SurvivalCapture survival_capture_','bind_survival_capture','!psy_capture_','capture(const Exact& actual)',
-        'survival_capture_()','s.survival=*survival','managed_state_ok(s)')
+        'survival_capture_()','s.survival=*survival','managed_checkpoint_state(s)')
 assert 'inventory_source.survival.reset()' in read('adapters/openxray16/managed_ruck_registry.inc')
 assert 'reset_survival_info()' in read('adapters/openxray16/native_host_body_owner.inc')
 assert 'a.survival==b.survival' in read('adapters/openxray16/typed_stock_quest.hpp')
