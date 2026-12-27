@@ -8,7 +8,15 @@ namespace nr=native_guest_role;namespace ns=native_solved_body;namespace nm=nati
 using Digest=checkpoint_transfer::Digest;
 using Clock=std::chrono::steady_clock;
 constexpr auto source_ttl=std::chrono::milliseconds(750);
-constexpr auto feedback_period=std::chrono::milliseconds(250);
+constexpr auto feedback_period=std::chrono::milliseconds(250); // pending/setup OT publication unchanged
+// The already admitted real native OR lane is independent of the slower
+// setup/role-grant stream. At 100 ms an actual solved sample is available
+// twice as often as 200 ms RTT, without increasing the authority lifetime.
+constexpr auto active_feedback_period=std::chrono::milliseconds(100);
+constexpr std::size_t active_feedback_receipts=10;
+// Even the oldest still-fresh ACK remains in its exact per-role ring when
+// a later packet is issued at the new cadence. No freshness budget added.
+static_assert((active_feedback_receipts-1)*active_feedback_period.count()>=source_ttl.count(),"active OR receipt ring must cover all fresh issued samples");
 constexpr auto wish_period=std::chrono::milliseconds(50);
 constexpr auto subscribe_timeout=std::chrono::seconds(5);
 // Closed typed movement protocol. No arbitrary inner packet, stock packet,

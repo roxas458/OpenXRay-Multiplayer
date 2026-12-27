@@ -102,6 +102,23 @@ int main(int argc,char** argv){
  auto after_fox=store.join(*fox,pp::Arrival::returning),after_raven=store.join(*raven,pp::Arrival::returning);
  CHECK(after_fox.record->revision==before_fox.record->revision&&after_fox.record->state==before_fox.record->state);
  CHECK(after_raven.record->revision==before_raven.record->revision&&after_raven.record->state==before_raven.record->state);
+ // Active captured member advances only a new immutable group. The absent
+ // member's exact record and both independent original profiles are unchanged.
+ const pp::CheckpointKey active{b.level,666,1000};
+ auto audited=closed.members;audited[0].state.health=20;
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,altered,audited).status==pp::Status::conflict);
+ auto omitted=audited;omitted.pop_back();CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,omitted).status==pp::Status::invalid);
+ auto wrong_revision=audited;wrong_revision[0].expected_revision++;
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,wrong_revision).status==pp::Status::conflict);
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,b,approved,closed.members,audited).status==pp::Status::conflict);
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,b,approved,closed.members,closed.members).status==pp::Status::restored);
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,audited).status==pp::Status::created);
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,audited).status==pp::Status::restored);
+ CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,closed.members).status==pp::Status::conflict);
+ const auto current=store.load_closed_checkpoint(profile,campaign,active,approved);
+ CHECK(current.status==pp::Status::restored&&current.members[0].state==audited[0].state&&current.members[1].state==closed.members[1].state);
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).members[0].state==closed.members[0].state);
+ CHECK(store.join(*fox,pp::Arrival::returning).record->state==before_fox.record->state);
  const auto orphan=store.file_for(*fox).parent_path()/"profile.pending";
  {std::ofstream pending_file(orphan);pending_file<<"incomplete local fixture";}
  CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));

@@ -24,7 +24,7 @@ inline std::optional<Plan> plan(const personal::Binding& member,const remote_nat
     }
     if(custody.origin!=Origin::returning_checkpoint||!custody.restored||
        !pending_inventory::same(custody.restored->key,member)||!custody.restored->expected_revision||
-       !pending_inventory::managed_state(custody.restored->state))return {};
+       !pending_inventory::managed_checkpoint_state(custody.restored->state))return {};
     return Plan{member,custody.origin,custody.restored->expected_revision,custody.restored->state};
 }
 // Wound, clock, psyche and script-survival fields must be restored by the
@@ -33,6 +33,9 @@ inline std::optional<Plan> plan(const personal::Binding& member,const remote_nat
 // pre-body inventory-only read or treated as a known freshly cleared state.
 inline personal::State inventory_only(const Plan& plan){
     auto stock=plan.state;
+    // V9 skin/slot witness is retained in Plan and reproduced only on
+    // the actual active body. Never install a held PM on the departing rig.
+    if(stock.native_worn){stock.outfit=0;stock.hand=0;stock.native_worn.reset();}
     stock.wounds.reset();stock.metabolism.reset();stock.psy_health_bits.reset();stock.survival.reset();
     return stock;
 }

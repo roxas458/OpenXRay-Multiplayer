@@ -31,6 +31,21 @@ int main(){
     CHECK(!remote_prepared_ruck::plan(*a,*returning_member));
     const auto returning_a=rs::group_custody(profile,campaign,*a,approved,group,false);
     CHECK(returning_a&&returning_a->restored&&returning_a->restored->state==sa);
+    // Actual private active jacket checkpoint keeps its immutable witness;
+    // only its pre-body projection is passive, then active native restore
+    // must recreate the original rig and PM hand on that rig.
+    auto worn=sa;worn.items.push_back({6,personal::Kind::jacket,1,1000,0});
+    CHECK(personal::exact_jacket_condition(worn.items.back(),.9999f));
+    worn.hand=1;worn.outfit=6;worn.wounds=managed_wound::Snapshot{};
+    worn.metabolism=managed_metabolism::Snapshot{managed_metabolism::one,0,managed_metabolism::one,managed_metabolism::one};
+    worn.psy_health_bits=managed_metabolism::one;
+    worn.native_worn=personal::NativeWornOutfit{6,*worn.items.back().condition_bits,11,22,33,44,55};
+    auto equipped_group=group;equipped_group.members[0].state=worn;
+    const auto equipped=rs::group_custody(profile,campaign,*a,approved,equipped_group,false);CHECK(equipped);
+    const auto equipped_plan=remote_prepared_ruck::plan(*a,*equipped);CHECK(equipped_plan&&equipped_plan->state==worn);
+    const auto passive=remote_prepared_ruck::inventory_only(*equipped_plan);
+    CHECK(pending_inventory::managed_state(passive)&&!passive.outfit&&!passive.hand&&!passive.native_worn&&!passive.wounds&&passive.items==worn.items);
+    CHECK(equipped_plan->state==worn); // pre-body does not mutate durable identity
     // New invitation with old immutable group never silently initializes
     // a third player while existing custody exists.
     CHECK(!rs::group_custody(profile,campaign,*c,approved,group,false));

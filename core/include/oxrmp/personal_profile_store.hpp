@@ -41,6 +41,12 @@ public:
     CheckpointResult copy_closed_checkpoint(const Profile& source_profile,const Profile& destination_profile,Guid,
         CheckpointKey source,CheckpointKey destination,const std::vector<Guid>& approved,
         const std::vector<CheckpointMember>& expected) const noexcept;
+    // Actual independently audited live/retired bag overlays. Verify the complete
+    // previous group and every independent profile under the same store lock;
+    // only a new immutable common checkpoint key may contain the new states.
+    CheckpointResult seal_closed_checkpoint(const Profile&,Guid,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,
+        const std::vector<CheckpointMember>& audited) const noexcept;
     Result join(const Binding& key,Arrival arrival,StarterKit kit=StarterKit::standard) const noexcept{return access(key,arrival,nullptr,0,kit); }
     // Caller presents the revision it actually observed. This API has no reset,
     // undo or "overwrite whatever exists" mode.

@@ -25,7 +25,7 @@ static native_guest_action::Outcome known_supply_outcome(native_guest_action::St
     if(!pending_inventory::managed_checkpoint_state(state))return {native_guest_action::Status::recovery};
     auto counted=state;counted.outfit=0;counted.native_worn.reset(); // read-only counts, never grant passive mutation
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,counted);
-    if(state.outfit)capabilities&=native_guest_action::refresh_weapon_cap;
+    if(state.outfit)capabilities&=native_guest_action::refresh_weapon_cap|native_guest_action::equip_pm_cap|native_guest_action::holster_pm_cap;
     const auto weapon=native_guest_action::weapon_state(state);
     if(!count.inventory_known||!count.bandages_known||!count.antirads_known||!count.foods_known||!count.jacket_known||!count.echo_known||!count.medusa_known||!weapon)return {native_guest_action::Status::recovery};
     native_guest_action::Outcome outcome{status,count.medkits,true,capabilities,count.bandages,true,*weapon};
@@ -639,7 +639,7 @@ static std::optional<IndependentSupplyWorld> private_ground_operation(native_gue
 }
 // Source of ordinary slot activation readiness: a real current owner and
 // complete native custody, independently of another guest's worn state.
-std::optional<personal::State> jacket_activation_state(Row& r,u64 step){
+std::optional<personal::State> jacket_owner_state(Row& r,u64 step){
     if(!r.managed||!r.participant||!r.managed->ruck||!complete_supply_scene(r)||!managed_action_context()||
        pending_inventory::managed_world_drop_blocked()||!r.managed->wound_known||!r.managed->metabolism_known||!r.managed->psy_known||
        r.managed->wound_capture_fault||r.managed->medkit_fault||r.managed->medkit.active()||r.managed->medkit_request||
@@ -648,11 +648,21 @@ std::optional<personal::State> jacket_activation_state(Row& r,u64 step){
     auto& p=*r.participant;u64 current{};const auto* armor=p.committed_jacket();
     if(!p.body_native_exact(current)||current!=step||!p.wound_clock_current(step)||!p.damage_wound_owner(armor))return {};
     auto state=r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
-    if(!state||state->hand||state->detector||!state->wounds||!state->metabolism||!state->psy_health_bits||
+    if(!state||state->detector||!state->wounds||!state->metabolism||!state->psy_health_bits||
        bool(state->native_worn)!=bool(armor)||!managed_supply::world_drop::count_kind(*state,personal::Kind::jacket))return {};
-    const auto owner=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
-    if(!pending_inventory::managed_jacket_activation_source(r.managed->exact,owner,bag,*state,!armor))return {};
     return state;
+}
+std::optional<personal::State> jacket_activation_state(Row& r,u64 step){
+    const auto state=jacket_owner_state(r,step);if(!state||state->hand)return {};
+    const auto owner=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
+    if(!pending_inventory::managed_jacket_activation_source(r.managed->exact,owner,bag,*state,!state->native_worn))return {};
+    return state;
+}
+native_guest_action::Caps worn_pm_caps(Row& r,const personal::State& state){
+    namespace na=native_guest_action;
+    if(!state.native_worn||!r.managed||!r.managed->ruck||
+       !pending_inventory::managed_worn_pm_source(r.managed->exact,r.managed->role_life.mark(),r.managed->ruck->pickup_bag(),state))return 0;
+    return managed_supply::hand::project_worn(state,!state.hand)?(state.hand?na::holster_pm_cap:na::equip_pm_cap):0;
 }
 bool jacket_activation_ready(const Handle& h){
     auto* row=find(h);u64 step{};return row&&row->participant&&row->participant->body_native_exact(step)&&bool(jacket_activation_state(*row,step));
@@ -760,8 +770,9 @@ bool same_jacket_party(const std::vector<Endpoint::NativePartyMember>& a,const s
         native_guest_role::follows(a[0].acknowledged.scope,b[0].acknowledged.scope)&&a[0].acknowledged.sequence<=b[0].acknowledged.sequence&&
         a[0].acknowledged.solved.role==b[0].acknowledged.solved.role&&a[0].acknowledged.solved.step<=b[0].acknowledged.solved.step;
 }
-bool stamp_jacket_only(const Lease& lease,const std::vector<Endpoint::NativePartyMember>& party,bool ready){
-    return endpoint_.set_native_guest_action_host(lease,native_guest_action::refresh_weapon_cap,party.size()>1,party.size()>1)&&
+bool stamp_jacket_only(const Lease& lease,const std::vector<Endpoint::NativePartyMember>& party,bool ready,native_guest_action::Caps pm=0){
+    constexpr auto mask=native_guest_action::equip_pm_cap|native_guest_action::holster_pm_cap;
+    return !(pm&~mask)&&endpoint_.set_native_guest_action_host(lease,native_guest_action::refresh_weapon_cap|pm,party.size()>1,party.size()>1)&&
         endpoint_.set_native_guest_jacket_active_host(lease,ready);
 }
 // Real local owner-serialized slot change. All physiological and inventory
@@ -829,31 +840,81 @@ native_guest_action::Outcome apply_jacket_activation(const Handle& h,const Lease
         if(!actual||!(*actual==*result.state)||!other||!same_independent_equipment_peers(*peers,*other))return recovery();
         if(result.status==gear::Status::denied)return *actual==before?denied:recovery();
         if(result.status!=gear::Status::applied||bool(actual->native_worn)!=equip)return recovery();
-        if(!stamp_jacket_only(lease,*fresh,true))(void)endpoint_.set_native_guest_action_readonly_host(lease);
+        if(!stamp_jacket_only(lease,*fresh,true,worn_pm_caps(*row,*actual)))(void)endpoint_.set_native_guest_action_readonly_host(lease);
         auto reply=known_supply_outcome(na::Status::applied,*actual);
         reply.native_jacket_activate=equip;reply.native_jacket_deactivate=!equip;
         return na::valid(reply)&&na::matches_verb(verb,reply)?reply:recovery();
     }catch(...){return recovery();}
 }
-// A genuinely worn owner cannot enter ordinary item, medicine or quest
-// actions. It still has the exact negotiated ability to take its own coat off.
+// Actual worn private PM idle slot hand/holster. No firing, reload,
+// ammunition, arbitrary equipment, medicine or other member mutation.
+native_guest_action::Outcome apply_worn_pm_hand(const Handle& h,const Lease& lease,const personal::Binding& binding,
+        const StoryScope& exact,u64 step,const personal::State& before,native_guest_action::Verb verb){
+    namespace na=native_guest_action;namespace gear=managed_supply::reload;
+    const bool equip=verb==na::Verb::equip_pm;
+    const auto projected=managed_supply::hand::project_worn(before,equip);
+    const auto denied=known_supply_outcome(na::Status::denied,before);
+    auto* row=find(h);
+    if((!equip&&verb!=na::Verb::holster_pm)||!projected||!row||!row->managed||!row->managed->ruck||
+       !(worn_pm_caps(*row,before)&na::capability(verb)))return denied;
+    const auto owner=row->managed->role_life.mark(),bag=row->managed->ruck->pickup_bag();
+    const auto party=jacket_party(h,lease,binding,exact,step);if(!party)return denied;
+    const auto peers=independent_equipment_peers(lease,*party,step);if(!peers)return denied;
+    row=find(h);const auto live=row?jacket_owner_state(*row,step):std::nullopt;
+    if(!live||!(*live==before)||!row->managed->role_life.mark().same(owner)||!row->managed->ruck->pickup_bag().same(bag))return denied;
+    const auto recovery=[&]()->na::Outcome{
+        (void)pending_inventory::managed_equipment_postcondition_fault(exact,owner);
+        (void)endpoint_.set_native_guest_action_readonly_host(lease);return {na::Status::recovery};
+    };
+    try{
+        const auto result=pending_inventory::activate_managed_worn_pm(exact,owner,bag,before,equip,[&]()->gear::Outcome{
+            auto* r=find(h);if(!r||!r->managed||!r->participant||!r->managed->ruck||!gear::journal().owns(owner)||
+               !r->managed->role_life.mark().same(owner)||!r->managed->ruck->pickup_bag().same(bag)||
+               !r->participant->committed_jacket()||!r->participant->wound_clock_current(step)||!complete_supply_scene(*r))return {gear::Status::recovery,{}};
+            const auto* visual=r->participant->actor_->Visual();const auto* form=r->participant->actor_->GetCForm();
+            auto& stock=*r->managed->ruck;
+            const auto result=stock.set_carried_pm_hand(before,equip,[&](const auto& e){return exact_supply(*r,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);});
+            if(r->participant->actor_->Visual()!=visual||r->participant->actor_->GetCForm()!=form||!complete_supply_scene(*r)||
+               !gear::journal().owns(owner))return {gear::Status::recovery,{}};
+            return result;
+        });
+        row=find(h);const auto fresh=jacket_party(h,lease,binding,exact,step);
+        if(result.status==gear::Status::recovery||!result.state||!row||!row->managed||!row->managed->ruck||
+           !row->managed->role_life.mark().same(owner)||!row->managed->ruck->pickup_bag().same(bag)||!fresh||!same_jacket_party(*party,*fresh))return recovery();
+        const auto after=jacket_owner_state(*row,step);const auto others=independent_equipment_peers(lease,*fresh,step);
+        if(!after||!(*after==*result.state)||!others||!same_independent_equipment_peers(*peers,*others))return recovery();
+        if(result.status==gear::Status::denied)return *after==before?denied:recovery();
+        if(result.status!=gear::Status::applied||!(*after==*projected))return recovery();
+        const auto previous=known_supply_outcome(na::Status::idle,before,na::capability(verb));
+        auto reply=known_supply_outcome(na::Status::applied,*after);
+        if(!na::valid(previous)||!na::weapon_follows(verb,previous,reply)||!na::valid(reply))return recovery();
+        if(!stamp_jacket_only(lease,*fresh,bool(jacket_activation_state(*row,step)),worn_pm_caps(*row,*after)))
+            (void)endpoint_.set_native_guest_action_readonly_host(lease);
+        return reply;
+    }catch(...){return recovery();}
+}
+// A genuinely worn owner can hold/holster its own PM and take the coat off
+// only after holstering. Ordinary item/medicine and firing stay closed.
 void managed_worn_jacket_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;
     auto* row=find(h);u64 step{};
     if(!row||!row->managed||!row->participant||!row->participant->body_native_exact(step))return;
     const auto exact=row->managed->exact;const auto owner=row->managed->role_life.mark();
     const auto party=jacket_party(h,lease,binding,exact,step);
-    if(!party||!jacket_activation_ready(h)||!stamp_jacket_only(lease,*party,true)){
+    const auto state=jacket_owner_state(*row,step);
+    if(!party||!state||!state->native_worn||!stamp_jacket_only(lease,*party,bool(jacket_activation_state(*row,step)),worn_pm_caps(*row,*state))){
         (void)endpoint_.set_native_guest_action_readonly_host(lease);return;
     }
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* current=find(h);
         if(!current||!current->managed||!current->managed->role_life.mark().same(owner)||!accepted.lease().same_lifetime(lease)||
            !accepted.live(managed_action_now())||!acknowledged_motion(h,lease,binding,exact))return {na::Status::stale};
-        const auto before=jacket_activation_state(*current,step);if(!before||!before->native_worn)return {na::Status::denied};
+        const auto before=jacket_owner_state(*current,step);if(!before||!before->native_worn)return {na::Status::denied};
         const auto verb=accepted.request().verb;
         if(na::subscription(verb)||verb==na::Verb::refresh_weapon)return known_supply_outcome(na::subscription(verb)?na::Status::idle:na::Status::applied,*before);
-        return verb==na::Verb::deactivate_jacket?apply_jacket_activation(h,lease,binding,exact,step,*before,verb):na::Outcome{na::Status::denied};
+        if(verb==na::Verb::equip_pm||verb==na::Verb::holster_pm)return apply_worn_pm_hand(h,lease,binding,exact,step,*before,verb);
+        return verb==na::Verb::deactivate_jacket&&jacket_activation_state(*current,step)?apply_jacket_activation(h,lease,binding,exact,step,*before,verb):na::Outcome{na::Status::denied};
     });
 }
 native_guest_action::Outcome apply_independent_equipment(const Handle& h,const Lease& lease,const personal::Binding& binding,

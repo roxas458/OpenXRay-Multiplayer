@@ -177,6 +177,11 @@ inline constexpr std::string_view lookup_before=R"LUA(oxrmp_cop_lookup(self, fun
 inline constexpr std::string_view lookup_after=R"LUA( end))LUA";
 inline constexpr std::string_view event=R"LUA(            oxrmp_cop_event(self,oxrmp_cop_raw,diff_sec,false)
 )LUA";
+// Observed once after the original stock update's phase branches.
+inline constexpr std::string_view phase=R"LUA(        if self==surge_manager and level and type(level.oxrmp_cop_phase_observed)=='function' then
+            pcall(function() level.oxrmp_cop_phase_observed(diff_sec,self.started and not self.finished,self.task_given,self.blowout_sound,self.effector_set,self.second_message_given,self.ui_disabled) end)
+        end
+)LUA";
 inline constexpr std::string_view reset=R"LUA(        oxrmp_episode={manager=self,spent=false}
 )LUA";
 inline constexpr std::string_view end_begin=R"LUA(    oxrmp_cop_end_begin(self)
@@ -191,12 +196,13 @@ inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch the
 )LUA";
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
-constexpr int native_line=226,update_line=358,final_line=675;
-constexpr int loaded_ready_line=208,loaded_lookup_line=674,loaded_end_line=518;
+constexpr int phase_native_line=419;
+constexpr int native_line=226,update_line=358,final_line=678;
+constexpr int loaded_ready_line=208,loaded_lookup_line=677,loaded_end_line=521;
 // Exact appended stock task wrappers, validated against the installed
 // vanilla manager. They are read-only and never enter a surge damage lane.
-constexpr int task_native_line=931,task_descr_line=935,task_target_line=940;
-inline constexpr std::array<Insertion,18> additions{{
+constexpr int task_native_line=934,task_descr_line=938,task_target_line=943;
+inline constexpr std::array<Insertion,19> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},
     {3314,UINT64_C(0x423cedc73531d340),cover_result_first},
@@ -206,6 +212,7 @@ inline constexpr std::array<Insertion,18> additions{{
     {5517,UINT64_C(0x3689849680746d3),lookup_before},
     {5541,UINT64_C(0xb1a838a5e9357139),lookup_after},
     {7067,UINT64_C(0xbd1a2878b45bfb3d),event},
+    {9713,UINT64_C(0x4da56c94479e0585),phase},
     {10494,UINT64_C(0xe430b387bacda26a),reset},
     {11691,UINT64_C(0x20016ec2fa4ecf8a),end_begin},
     {17126,UINT64_C(0x818a8f4d7f7d2cf8),lookup_names},

@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/checkpoint_digest.hpp"
 #include "oxrmp/native_guest_game.hpp"
 #include "oxrmp/native_guest_role.hpp"
 #include "oxrmp/native_solved_body.hpp"
@@ -29,6 +30,34 @@ inline std::optional<Context> decode(const Bytes& bytes){
     if(!actor||!clock)return {};
     Context out{*actor,*clock};
     return valid(out)&&encode(out)==bytes?std::optional<Context>(out):std::nullopt;
+}
+inline Bytes scope_bytes(const nr::Scope& exact){return nr::wire::encode({nr::Op::request,exact,0,{}});}
+inline std::optional<nr::Scope> held_scope(const Bytes& bytes){
+    const auto row=nr::wire::decode(bytes.data(),bytes.size());
+    return row&&row->op==nr::Op::request&&nr::wire::encode(*row)==bytes?std::optional<nr::Scope>(row->scope):std::nullopt;
+}
+struct Refresh{nr::Scope original;std::uint64_t reservation{};checkpoint_digest::Digest nonce{};std::optional<Context> context;};
+inline Bytes refresh_bytes(const Refresh& f){
+    if(!f.reservation||!checkpoint_digest::valid(f.nonce))return {};
+    auto bytes=scope_bytes(f.original);if(bytes.empty())return {};
+    bootstrap::wire::codec::put(bytes,f.reservation,8);bytes.insert(bytes.end(),f.nonce.begin(),f.nonce.end());
+    if(f.context){
+        const auto next=scope(*f.context);
+        if(!next||!nr::follows(f.original,*next)||next->actor_sequence<=f.original.actor_sequence||next->game_sequence<=f.original.game_sequence)return {};
+        const auto encoded=encode(*f.context);if(encoded.empty())return {};
+        bytes.insert(bytes.end(),encoded.begin(),encoded.end());
+    }
+    return bytes;
+}
+inline std::optional<Refresh> refresh(const Bytes& bytes,bool context){
+    constexpr auto header=nr::wire::size+8+32;
+    constexpr auto context_bytes=ng::wire::header+ng::wire::row_size+ng::game_wire::header+ng::game_wire::clock_size;
+    if(bytes.size()!=header+(context?context_bytes:0))return {};
+    const Bytes initial(bytes.begin(),bytes.begin()+nr::wire::size);const auto original=held_scope(initial);if(!original)return {};
+    bootstrap::wire::codec::Reader r{bytes.data()+nr::wire::size,bytes.size()-nr::wire::size};
+    Refresh out{*original,r.get(8)};std::copy(r.d,r.d+32,out.nonce.begin());
+    if(context){out.context=decode(Bytes(bytes.begin()+header,bytes.end()));if(!out.context)return {};}
+    return refresh_bytes(out)==bytes?std::optional<Refresh>(out):std::nullopt;
 }
 inline bool same_solved(const ns::Frame& a,const ns::Frame& b){
     return ns::valid(a)&&ns::valid(b)&&a.op==ns::Op::snapshot&&b.op==ns::Op::snapshot&&

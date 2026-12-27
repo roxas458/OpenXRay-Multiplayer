@@ -592,8 +592,14 @@ bool observer_feedback(const observer_control::Lease& lease,const companion_inpu
     return observer_control_active(lease)&&endpoint->publish_observer_feedback(lease,body,pitch);
 }
 void publish_observer_scene(const std::vector<observer_scene::Observation>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_observer_scene(rows);}
-bool capture_native_npc_perception() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_npc_perception();}
-void publish_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->observe_native_npc_perception(world,rows);}
+bool capture_native_npc_perception() noexcept{return endpoint&&is_host()&&shared_campaign()&&
+    (endpoint->capture_native_npc_perception()||endpoint->capture_checkpoint_native_scene_details());}
+void publish_native_npc_perception(std::uint32_t world,const native_npc_perception::HostRows& rows){
+    if(endpoint&&is_host()&&shared_campaign()){
+        endpoint->observe_native_npc_perception(world,rows);
+        endpoint->observe_checkpoint_native_npc_cycles(world,rows);
+    }
+}
 bool capture_native_combat() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat();}
 void publish_native_managed_combat(const std::vector<native_combat::ManagedSample>& rows){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_native_managed_combat(rows);}
 bool capture_native_combat_shots() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_native_combat_shots();}
@@ -897,7 +903,13 @@ std::vector<RemoteView> visible() {
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
 bool capture_checkpoint_native_scene() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_scene();}
 void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
-    const std::optional<npc_scene::HostActor>& host){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_scene(complete,models,host);}
+    const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
+    const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses){
+    if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_scene(complete,models,host,actions,dying,corpses);}
+bool capture_checkpoint_native_death() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_death();}
+std::vector<corpse_pose::Position> checkpoint_native_death_interests(){return endpoint&&is_host()&&shared_campaign()?endpoint->checkpoint_native_death_interests():std::vector<corpse_pose::Position>{};}
+bool capture_checkpoint_native_scene_details() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_scene_details();}
+std::vector<corpse_pose::Position> checkpoint_native_scene_interests(){return endpoint&&is_host()&&shared_campaign()?endpoint->checkpoint_native_scene_interests():std::vector<corpse_pose::Position>{};}
 bool capture_npc_models() noexcept{return endpoint&&endpoint->capture_npc_models();}
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){if(endpoint)endpoint->observe_npc_models(models);}
 void publish_npc_camera(std::optional<npc_scene::Camera> shot){if(endpoint)endpoint->observe_npc_camera(std::move(shot));}

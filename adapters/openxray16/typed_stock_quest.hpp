@@ -577,7 +577,11 @@ struct Bag{
     // Absent means personal custody is unknown. A present empty, matched
     // native snapshot is the only evidence for a negative item predicate.
     std::optional<personal::State> custody{};
-    bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody);}
+    // Owner-local exact snapshot provenance. The remote native Handoff
+    // is readable for conditions but must not be used by a personal
+    // payment/reward provider. This flag is never decoded from an input.
+    bool read_only_custody{};
+    bool operator==(const Bag& b)const{return std::tie(inventory,actor,money,modify_frame,items,custody,read_only_custody)==std::tie(b.inventory,b.actor,b.money,b.modify_frame,b.items,b.custody,b.read_only_custody);}
 };
 inline bool verified_supply_bag(const Bag& b){
     // Full native custody already audited CActor/CSE child identity and
@@ -585,7 +589,7 @@ inline bool verified_supply_bag(const Bag& b){
     // its exact passive or active PM slot and cartridge-counted ammo box.
     // A native sample must prove that slot; the value predicate alone is
     // never an equipment grant.
-    return b.custody&&pending_inventory::managed_state(*b.custody)&&b.custody->money&&*b.custody->money==b.money&&
+    return b.custody&&(b.read_only_custody?pending_inventory::managed_checkpoint_state(*b.custody):pending_inventory::managed_state(*b.custody))&&b.custody->money&&*b.custody->money==b.money&&
         pending_inventory::managed_carry_units(*b.custody)==b.items.size();
 }
 inline std::optional<std::set<personal::Kind>> verified_supply_kinds(const Bag& b){
@@ -612,7 +616,8 @@ struct BagStamp{Bag guest,host;std::optional<NpcBalance> counterparty{};
 
 inline bool valid(const BagStamp& b,const Scope& s){
     if(!b.guest.inventory||!b.host.inventory||b.guest.inventory==b.host.inventory||b.guest.actor!=s.actor||b.host.actor||b.guest.items.size()>512||b.host.items.size()>512)return false;
-    if(b.host.custody||(b.guest.custody&&(!s.managed||!verified_supply_bag(b.guest))))return false;
+    if(b.host.custody||b.host.read_only_custody||(b.guest.read_only_custody&&!b.guest.custody)||
+       (b.guest.custody&&(!s.managed||!verified_supply_bag(b.guest))))return false;
     if(b.counterparty){
         const auto& npc=*b.counterparty;
         if(!s.managed||npc.native_id!=s.npc||npc.story!=s.story||npc.agent!=s.agent||npc.object!=s.contact||!npc.entity||
@@ -625,7 +630,7 @@ inline bool valid(const BagStamp& b,const Scope& s){
 // Two disjoint projections: physical NPC delivery (wallet unchanged), then
 // one original credit. Never overwrite the paid wallet with the debit plan.
 inline std::optional<BagStamp> projected_item_delivery(const Definition& d,const Scope& s,const BagStamp& before){
-    if(!valid(d)||!d.item_payment||!valid(before,s))return {};
+    if(!valid(d)||!d.item_payment||!valid(before,s)||before.guest.read_only_custody)return {};
     const auto& p=*d.item_payment;const auto& unit=p.plan.units.front();
     if(!s.managed||!verified_supply_bag(before.guest)||!before.guest.custody||!(*before.guest.custody==p.plan.before)||
        p.npc_entity==s.contact||p.npc_entity==s.actor_object||p.npc_entity==s.native_owner||
@@ -638,7 +643,7 @@ inline std::optional<BagStamp> projected_item_delivery(const Definition& d,const
     return valid(after,s)?std::optional<BagStamp>(std::move(after)):std::nullopt;
 }
 inline std::optional<BagStamp> projected_reward(const MintReward& reward,const Scope& s,const BagStamp& before){
-    if(!valid(before,s)||!s.managed||!verified_supply_bag(before.guest)||!reward.amount||reward.amount>20000u||
+    if(!valid(before,s)||before.guest.read_only_custody||!s.managed||!verified_supply_bag(before.guest)||!reward.amount||reward.amount>20000u||
        (reward.from_contact&&reward.to_contact))return {};
     auto after=before;const auto amount=reward.amount;
     if(reward.to_contact){
@@ -678,8 +683,10 @@ inline bool matches_delivery(const ItemPayment& p,const Scope& s,const Delivery&
 // These clocks are not part of any supported typed dialogue predicate.
 // Never let this cross-frame comparison authorize an unknown/new provider,
 // different asset, equipped slot, item wear, currency or dead actor.
-inline bool same_visit_assets(const personal::State& a,const personal::State& b){
-    return pending_inventory::managed_state(a)&&pending_inventory::managed_state(b)&&
+inline bool same_visit_assets(const personal::State& a,const personal::State& b,bool read_only=false){
+    const bool known=read_only?(pending_inventory::managed_checkpoint_state(a)&&pending_inventory::managed_checkpoint_state(b)):
+        (pending_inventory::managed_state(a)&&pending_inventory::managed_state(b));
+    return known&&a.native_worn==b.native_worn&&
         a.items==b.items&&a.money==b.money&&a.hand==b.hand&&a.outfit==b.outfit&&a.detector==b.detector&&
         a.wounds.has_value()==b.wounds.has_value()&&a.metabolism.has_value()==b.metabolism.has_value()&&
         a.psy_health_bits.has_value()==b.psy_health_bits.has_value()&&a.survival==b.survival;
@@ -709,7 +716,8 @@ inline bool same_visit_bags(const BagStamp& a,const BagStamp& b,const Scope& s){
     return s.managed&&a.host==b.host&&a.counterparty==b.counterparty&&
         a.guest.inventory==b.guest.inventory&&a.guest.actor==b.guest.actor&&a.guest.money==b.guest.money&&
         a.guest.modify_frame==b.guest.modify_frame&&a.guest.items==b.guest.items&&
-        a.guest.custody&&b.guest.custody&&same_visit_assets(*a.guest.custody,*b.guest.custody);
+        a.guest.read_only_custody==b.guest.read_only_custody&&a.guest.custody&&b.guest.custody&&
+        same_visit_assets(*a.guest.custody,*b.guest.custody,a.guest.read_only_custody);
 }
 inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& before,const BagStamp& current){
     auto expected=projected_item_delivery(d,s,before);

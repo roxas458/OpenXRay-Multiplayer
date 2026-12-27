@@ -4,6 +4,8 @@
 #include "Actor.h"
 #include "runtime_api.hpp"
 #include "environment_transport.hpp"
+#include "cop_surge_presentation.hpp"
+#include "private_route_hooks.hpp"
 #include "environment_assets.hpp"
 #include "native_zone_observation.hpp"
 #include "ground_loot_transport.hpp"
@@ -84,7 +86,10 @@ inline void update(){
     }
     if(party)s.shelter=read_shelter();
     if(cache.accepted&&now-cache.last<400&&!environment_phase_edge(*cache.accepted,s))return;
-    if(valid_environment(s)&&native::observe_environment(s)){
+    const managed_scripted_emission::World source{epoch,level,native::ground_generation(),
+        private_route_native::scene_serial(g_pGameLevel),managed_scripted_emission::native_load_serial()};
+    const auto extras=party?cop_surge_presentation::current(source,s.effect=="fx_surge_day_3"):remote_live_weather::HostExtras{};
+    if(valid_environment(s)&&native::observe_environment(s,extras)){
         cache.last=now;cache.accepted=s;++cache.revision;
         // Optional observation failure cannot break the actual host's game.
         try{if(party&&native::capture_native_atmosphere())if(const auto world=native::ground_generation()){

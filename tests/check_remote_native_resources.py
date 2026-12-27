@@ -28,3 +28,8 @@ o=(A/'remote_native_registry_owner.hpp').read_text()
 assert 'native_guest_game_host::capture_authenticated' in o
 assert 'OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT' in s and 'endpoint_.publish_guest_actor(*proof)' in s
 print('REMOTE_NATIVE_RESOURCES_SOURCE_OK real stock participant resources, excluded private returning/transient first bag and exact native clock/actor evidence, no role or durable mint')
+
+assert 'managed_checkpoint_state(custody.restored->state)' in p
+assert 'if(stock.native_worn){stock.outfit=0;stock.hand=0;stock.native_worn.reset();}' in p
+assert 'bag->prepare(remote_prepared_ruck::inventory_only(prepared->plan))' in n
+assert 'equipped_plan->state==worn' in (r/'tests/remote_native_owner_startup.cpp').read_text()

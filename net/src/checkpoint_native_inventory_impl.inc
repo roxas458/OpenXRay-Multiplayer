@@ -78,6 +78,7 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
     // A valid signed but stale request is only a definite no-effect outcome.
     // The local native provider is never invoked by this receive function.
     if(!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
+       (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&checkpoint_dialogue_blocks_inventory(row,now))||
        (req.ordinal&&(!inv.published||packet.basis!=inv.sent||!ri::available(req.verb,*inv.published)||
           !ri::available(req.verb,inv.stamp->value)||(req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(*inv.published,inv.stamp->value))))){
         inv.response=CheckpointInventoryPeer::Completed{std::move(p),na::Outcome{inv.recovery?na::Status::recovery:na::Status::denied}};

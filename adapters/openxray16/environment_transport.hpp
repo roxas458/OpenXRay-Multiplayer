@@ -1,8 +1,9 @@
 #pragma once
 #include "oxrmp/environment.hpp"
+#include "oxrmp/remote_live_weather.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 namespace oxrmp::native {
-bool observe_environment(const EnvironmentState&);
+bool observe_environment(const EnvironmentState&,const remote_live_weather::HostExtras& extra={});
 bool capture_native_atmosphere();
 bool publish_native_atmosphere(std::uint32_t world,const native_atmosphere::Sample&);
 void clear_native_shelter_contacts() noexcept;

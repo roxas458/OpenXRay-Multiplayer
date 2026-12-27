@@ -78,5 +78,26 @@ inline std::optional<native_guest_actor::GameClock> capture_authenticated(const 
     };
     return capture_checked(n,exact);
 }
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+inline std::optional<native_guest_actor::GameClock> capture_authenticated_held(const native_guest_seed::Nomination& n,
+    const Endpoint& endpoint,const personal::Binding& member,const lifetime::Mark& writer){
+    const auto exact=[&](const observer_control::Lease& lease){
+        const auto authority=native::companion_authority();
+        const auto bound=endpoint.checkpoint_native_member_binding(lease,writer);
+        return authority.open()&&authority.endpoint==&endpoint&&bound&&observer_action::same(*bound,member)&&
+            endpoint.checkpoint_native_context_hold_current(lease,writer);
+    };
+    return capture_checked(n,exact);
+}
+#endif
+inline std::optional<native_guest_actor::GameClock> capture_authenticated_active(const native_guest_seed::Nomination& n,
+    const Endpoint& endpoint,const personal::Binding& member,const lifetime::Mark& writer,const lifetime::Mark& role){
+    const auto exact=[&](const observer_control::Lease& lease){
+        const auto authority=native::companion_authority();
+        const auto bound=endpoint.checkpoint_native_member_binding(lease,writer);
+        return authority.open()&&authority.endpoint==&endpoint&&role.alive()&&bound&&observer_action::same(*bound,member);
+    };
+    return capture_checked(n,exact);
+}
 #endif
 }

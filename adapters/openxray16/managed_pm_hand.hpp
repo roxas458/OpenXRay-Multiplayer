@@ -12,4 +12,14 @@ inline std::optional<personal::State> project(const personal::State& before,bool
     auto after=before;after.hand=equip?pm->id:0;
     return pending_inventory::managed_state(after)?std::optional<personal::State>(std::move(after)):std::nullopt;
 }
+// A known native armor descriptor and the independent actual PM slot may
+// coexist. This permits exactly idle hand/holster, not reload, fire, detector
+// activation or replacement of any previously owned item.
+inline std::optional<personal::State> project_worn(const personal::State& before,bool equip){
+    if(!pending_inventory::managed_worn_checkpoint_state(before)||before.detector)return {};
+    auto passive=before;passive.outfit=0;passive.native_worn.reset();
+    const auto hand=project(passive,equip);if(!hand)return {};
+    auto after=before;after.hand=hand->hand;
+    return pending_inventory::managed_worn_checkpoint_state(after)?std::optional<personal::State>{after}:std::nullopt;
+}
 }

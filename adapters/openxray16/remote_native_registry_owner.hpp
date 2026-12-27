@@ -17,11 +17,13 @@ class Owner final {
     using Registry=native_guest::Registry;
     using Lease=observer_control::Lease;
     using Body=resident::AuthenticatedPendingBodies::LocalBody;
+    using Active=resident::AuthenticatedPendingBodies::ActiveBody;
     native_guest_host_owner::Slot<Registry,Borrow> owner_;
     observer_control::Scope scope_{};
     lifetime::Mark listener_,writer_;
     const IClient* host_{};
     std::vector<Body> bodies_;
+    std::vector<Active> active_;
     std::uint32_t frame_{};
     struct Anchor {xrServer* server{};CSE_ALifeCreatureActor* story{};xrClientData* host{};};
     std::optional<Anchor> anchor()const{
@@ -46,11 +48,33 @@ class Owner final {
                 if(body.lease.same_lifetime(lease)&&scope_.same(body.scope)&&observer_action::same(body.member,*member)&&
                    borrow->endpoint->checkpoint_native_pending_feedback_current(body.request,body.lease,writer_,body.seed.body,body.seed.pitch))out=body;
             });
-            return actual?out:std::nullopt;
+            if(actual&&out)return out;
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+            // Already owned real descriptor only: continue actual local
+            // Game/actor readback while old stationary ACK is suppressed.
+            if(borrow->endpoint->checkpoint_native_context_hold_current(lease,writer_)&&
+               resident::pending_residents().visit_authenticated_held_body(*borrow->endpoint,listener_,writer_,lease,[&](const Body& body){
+                   if(body.lease.same_lifetime(lease)&&scope_.same(body.scope)&&observer_action::same(body.member,*member))out=body;
+               }))return out;
+#endif
+            return {};
         }
         return {};
     }
-    bool current()const{for(const auto& row:bodies_)if(current_body(row.lease))return true;return false;}
+    std::optional<Active> current_active(const Lease& lease)const{
+        const auto* borrow=owner_.borrow();if(!borrow||!borrow->endpoint||frame_!=Device.dwFrame||
+           !listener_.alive()||!writer_.alive()||!anchor()||Device.Paused())return {};
+        const auto member=native::current_prepared_guest_transport(borrow->ticket,owner_.mark(),lease);
+        if(!member)return {};
+        for(const auto& body:resident::pending_residents().authenticated_active_bodies(*borrow->endpoint,listener_,writer_))
+            if(body.lease.same_lifetime(lease)&&body.role.alive()&&scope_.same(body.scope)&&observer_action::same(body.member,*member))return body;
+        return {};
+    }
+    bool current()const{
+        for(const auto& row:bodies_)if(current_body(row.lease)||current_active(row.lease))return true;
+        for(const auto& row:active_)if(current_active(row.lease))return true;
+        return false;
+    }
     bool excluded(u16 id,const CSE_Abstract* entity)const{
         const auto actual=anchor();
         if(!actual||!entity||entity==static_cast<CSE_Abstract*>(actual->story)||id==UINT16_MAX||id==actual->story->ID)return false;
@@ -68,12 +92,20 @@ public:
             if(!owner_.close(!owner_.needs_anchor()||bool(anchor()),[](const Borrow& b,const lifetime::Mark& mark){
                 return native::release_prepared_guest_transport(b.ticket,mark);
             }))return false;
-            scope_={};listener_={};writer_={};host_=nullptr;bodies_.clear();frame_=0;return true;
+            scope_={};listener_={};writer_={};host_=nullptr;bodies_.clear();active_.clear();frame_=0;return true;
         }catch(...){return false;}
     }
     bool checkpoint_clear()noexcept{
         return owner_.idle()||owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();});
     }
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    std::optional<remote_live_group_save::Images> capture_checkpoint(const remote_live_group_save::Source& source)noexcept{
+        if(!owner_.owner_thread())return {};
+        auto images=Registry::detached_remote_checkpoint(source);if(!images)return {};
+        if(!owner_.idle()&&!owner_.frame([&](Registry& registry,const Borrow&){return registry.capture_remote_checkpoint(source,*images);}))return {};
+        return images;
+    }
+#endif
     bool update(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
                 const remote_native_owner_startup::Bank& bank,const checkpoint_transfer::Digest& content){
         try{
@@ -88,11 +120,24 @@ public:
                         actual.push_back(body);
                 });
             }
-            if(actual.empty()||actual.size()>bootstrap::max_managed_guests)return close();
-            for(const auto& body:actual)if(!actual.front().scope.same(body.scope))return close();
-            if(!owner_.idle()&&(!scope_.same(actual.front().scope)||!listener_.same(listener)||!writer_.same(writer)))return close();
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+            if(!owner_.idle())for(const auto& old:bodies_){
+                if(!endpoint.checkpoint_native_context_hold_current(old.lease,writer)||
+                   std::any_of(actual.begin(),actual.end(),[&](const Body& body){return body.lease.same_lifetime(old.lease);}))continue;
+                (void)resident::pending_residents().visit_authenticated_held_body(endpoint,listener,writer,old.lease,[&](const Body& body){
+                    if(body.lease.same_lifetime(old.lease)&&observer_action::same(body.member,old.member))actual.push_back(body);
+                });
+            }
+#endif
+            auto active=resident::pending_residents().authenticated_active_bodies(endpoint,listener,writer);
+            if(actual.size()+active.size()>bootstrap::max_managed_guests||(actual.empty()&&active.empty()))return close();
+            const auto& observed_scope=actual.empty()?active.front().scope:actual.front().scope;
+            for(const auto& body:actual)if(!observed_scope.same(body.scope))return close();
+            for(const auto& body:active)if(!observed_scope.same(body.scope))return close();
+            if(!owner_.idle()&&(!scope_.same(observed_scope)||!listener_.same(listener)||!writer_.same(writer)))return close();
             if(owner_.idle()){
-                scope_=actual.front().scope;
+                if(actual.empty()||!active.empty())return close(); // active owner is never rebuilt from an old lease
+                scope_=observed_scope;
                 const auto a=anchor();if(!a||a->server->GetClientsCount()!=1||!psNET_direct_connect||!OnServer()||
                     !Level().IsServer()||!Level().bReady||!Level().pLevel||!g_actor||g_actor->getDestroy()||
                     !g_actor->getReady()||!g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor)return close();
@@ -115,8 +160,19 @@ public:
                         const auto body=current_body(lease);return body?std::optional<Registry::Seed>{{body->seed.body,body->seed.pitch}}:std::nullopt;
                     },
                     [this](const Lease& lease)->std::optional<native_guest_actor::GameClock>{
-                        const auto body=current_body(lease);const auto* borrow=owner_.borrow();
-                        if(!body||!borrow||!borrow->endpoint)return {};
+                        const auto* borrow=owner_.borrow();if(!borrow||!borrow->endpoint)return {};
+                        if(const auto active=current_active(lease);active&&active->solved){
+                            return native_guest_game_host::capture_authenticated_active(
+                                {active->lease,active->scope,active->solved->seed,active->sampled_ms},
+                                *borrow->endpoint,active->member,writer_,active->role);
+                        }
+                        const auto body=current_body(lease);if(!body)return {};
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+                        if(borrow->endpoint->checkpoint_native_context_hold_current(lease,writer_)){
+                            return native_guest_game_host::capture_authenticated_held(
+                                {body->lease,body->scope,body->seed,body->sampled_ms},*borrow->endpoint,body->member,writer_);
+                        }
+#endif
                         // current_body already required the actual signed
                         // receipt for this same local collision/Book sample.
                         return native_guest_game_host::capture_authenticated(
@@ -132,19 +188,28 @@ public:
             }
             const auto* borrow=owner_.borrow();if(!borrow||borrow->endpoint!=&endpoint)return close();
             std::vector<Lease> leases;for(const auto& body:actual)leases.push_back(body.lease);
+            for(const auto& body:active)leases.push_back(body.lease);
             const auto members=native::sync_prepared_guest_transport(borrow->ticket,owner_.mark(),leases);
             if(!members||members->empty())return close();
             std::vector<Registry::AuthenticatedFrameMember> desired;
-            bodies_.clear();
-            for(const auto& member:*members)for(const auto& body:actual)if(member.lease.same_lifetime(body.lease)&&observer_action::same(member.member,body.member)){
-                bodies_.push_back(body);desired.push_back({body.request,body.lease});
+            bodies_.clear();active_.clear();
+            for(const auto& member:*members){
+                for(const auto& body:actual)if(member.lease.same_lifetime(body.lease)&&observer_action::same(member.member,body.member)){
+                    bodies_.push_back(body);desired.push_back({body.request,body.lease});
+                }
+                for(const auto& body:active)if(member.lease.same_lifetime(body.lease)&&observer_action::same(member.member,body.member))
+                    active_.push_back(body); // no expired NativeRequest is used here
             }
             frame_=Device.dwFrame;
-            if(desired.empty()||!current())return close();
+            if((desired.empty()&&active_.empty())||!current())return close();
             // The real stock xrClientData/CSE row is created and excluded
             // under the independently verified common writer and body proof.
             // No legacy actor publication, managed ruck or native role ACK.
-            if(!owner_.frame([&](Registry& registry,const Borrow&){return registry.frame_authenticated_pending(desired,content);}))return close();
+            if(!owner_.frame([&](Registry& registry,const Borrow&){
+                // The native stock owner frame must unwind before the
+                // strict durable receipt verifier accepts a real role.
+                return registry.frame_authenticated_pending(desired,content)&&registry.finish_authenticated_frame();
+            }))return close();
             return true;
         }catch(...){return close();}
     }

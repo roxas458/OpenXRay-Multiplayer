@@ -18,6 +18,11 @@ bool checkpoint_blocked()noexcept;
 // Read-only actual admitted member's finite wallet; no current/peer-supplied
 // amount, no actor0 substitution, no write or transaction authority.
 std::optional<std::uint32_t> managed_wallet(const Ticket&,const Proof&,const guest_story::Scope&,const personal::State&)noexcept;
+// Remote-only readback provided by a synchronous exact Registry owner. It
+// is not registered as a money mint/transfer/debit provider.
+using WalletRead=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
+std::optional<std::uint32_t> managed_wallet_observed(const Ticket&,const Proof&,const guest_story::Scope&,
+    const personal::State&,const WalletRead&)noexcept;
 // Restricted host-only direct mint for a currently managed member. Unlike
 // Owner's old stock-role ledger, there is no stock ingress or GE_MONEY.
 // Typed quest caller verifies canonical stock completion before the write.

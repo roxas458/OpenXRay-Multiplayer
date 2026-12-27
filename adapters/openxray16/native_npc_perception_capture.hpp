@@ -110,6 +110,12 @@ inline void update(CActor& actor)noexcept{
         if(!current){managed.clear();sight_interests.clear();current=native_guest_host_runtime::visit_managed_solved(collect);}
         if(current)known.insert(managed.begin(),managed.end());else sight_interests.clear();
 #endif
+        // The authenticated LAN lane supplies only independently solved
+        // physical body interests. It does not expose a remote target pointer.
+        for(const auto& center:native::checkpoint_native_scene_interests())
+            if(sight_interests.size()<bootstrap::max_managed_guests&&
+               std::find(sight_interests.begin(),sight_interests.end(),center)==sight_interests.end())
+                sight_interests.push_back(center);
         // The visitor may retire its native role. Only after it returns
         // borrow the current stock game/pointers for the read-only census.
         const auto world=native::ground_generation();const auto& scan=campaign_native::state();

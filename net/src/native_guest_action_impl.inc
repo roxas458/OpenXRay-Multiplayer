@@ -366,7 +366,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
         if(!a.medusa_protocol){value.medusa_known=value.medusa_carried=value.medusa_pickup_available=value.native_medusa_pickup=false;}
         value.jacket_activation_available=value.jacket_known&&value.jacket_carried&&!value.weapon.hand&&!value.echo_active&&value.status!=na::Status::recovery&&action_jacket_active_current(peer,p,now);
         if(value.jacket_active){
-            value.capabilities&=na::refresh_weapon_cap;value.extended_mask=value.consume_mask=value.box_mask=0;
+            value.capabilities&=(na::refresh_weapon_cap|na::equip_pm_cap|na::holster_pm_cap);value.extended_mask=value.consume_mask=value.box_mask=0;
             value.jacket_drop_available=value.echo_pickup_available=value.echo_drop_available=value.echo_activation_available=value.medusa_pickup_available=false;
         }
         if(!a.jacket_active_protocol){

@@ -29,8 +29,16 @@ public:
         observer_control::Scope scope;native_guest_seed::Seed seed;
         std::uint64_t sampled_ms{};
     };
+    struct ActiveBody {
+        Lease lease;personal::Binding member;observer_control::Scope scope;lifetime::Mark role;
+        std::optional<native_guest_seed::Solved> solved;std::uint64_t sampled_ms{};
+    };
 private:
-    struct Row {Request request;Lease lease;bool armed{};};
+    struct Row {
+        Request request;Lease lease;bool armed{};
+        lifetime::Mark role;bool withdrawn{};
+        std::optional<native_guest_seed::Solved> solved;std::uint64_t sampled_ms{};
+    };
     observer_control::Book<Body> book_;
     std::array<std::optional<Row>,bootstrap::max_managed_guests> rows_{};
     observer_control::Scope scope_{};
@@ -71,8 +79,20 @@ private:
             if(except&&link.offer.token==*except)continue;
             if(const auto lease=book_.lease(link.offer.token)){
                 const auto local=book_.local_link(*lease);
-                if(!local||!observer_control::same(*local,link)||
-                   !book_.observe(*lease,[&](Body& b){return out.add(b.reserved_position());})){out.invalidate();break;}
+                if(!local||!observer_control::same(*local,link)){out.invalidate();break;}
+                if(auto* held=row(*lease);held&&held->role.alive()){
+                    // Never reserve an obsolete pending CDB position after
+                    // the actual native solver took this same Book lease.
+                    const auto now=now_ms();
+                    if(held->withdrawn||!held->solved||!held->solved->step||
+                       !held->sampled_ms||now<held->sampled_ms||now-held->sampled_ms>=150){
+                        out.invalidate();break;
+                    }
+                    const auto& p=held->solved->seed.body.position;
+                    if(!out.add(Fvector().set(p[0]*.01f,p[1]*.01f,p[2]*.01f))){out.invalidate();break;}
+                    continue;
+                }
+                if(!book_.observe(*lease,[&](Body& b){return out.add(b.reserved_position());})){out.invalidate();break;}
             }
         }
         return out;
@@ -87,7 +107,14 @@ public:
         // owned by this Book. Retiring the actual local body mark immediately
         // revokes the exact pending control arm; attached Endpoint owns its
         // own socket/source inverse independently.
-        frame_live_=false;for(auto& row:rows_)row.reset();book_.clear();scope_={};listener_={};writer_={};frame_=0;owner_thread_={};
+        frame_live_=false;for(auto& row:rows_)if(row){
+            // Preserve only the exact old role inverse tombstone until its
+            // actual Registry has detached its solver/actor. A still-alive
+            // role cannot fall back to the pending Book or another source.
+            if(row->role.alive()){row->withdrawn=true;row->armed=false;row->solved.reset();}
+            else row.reset();
+        }
+        book_.clear();scope_={};listener_={};writer_={};frame_=0;owner_thread_={};
     }
     // Called only synchronously through the owner's real native host bridge
     // and after the authoritative checkpoint Bank has finished its sweep.
@@ -147,6 +174,40 @@ public:
             std::array<const Request*,bootstrap::max_managed_guests> selected{};
             for(std::size_t n=0;n<links.size;++n){
                 const auto& link=links.members[n];
+                // NativeRequest is one-shot. Once the actual solver owns
+                // this Book Lease, retain it by persistent authenticated
+                // native member/link/role, without reopening that request.
+                Row* held=nullptr;
+                for(auto& row:rows_)if(row&&row->role.alive()&&!row->withdrawn&&row->lease.alive()&&
+                    row->lease.control_lifetime().same(link.socket)&&bootstrap::same(row->lease.offer(),link.offer)){
+                    const auto member=endpoint.checkpoint_native_member_binding(row->lease,writer);
+                    if(!member||!observer_action::same(*member,row->request.member())||held){clear();return false;}
+                    held=&*row;
+                }
+                if(held){
+                    if(!observer_control::matching(scope,link)){clear();return false;}
+                    for(std::size_t i=0;i<verified.size;++i)if(verified.members[i].socket.same(link.socket)||
+                        verified.members[i].offer.token.peer==link.offer.token.peer){clear();return false;}
+                    verified.members[verified.size++]=link;continue;
+                }
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+                // A real already-bound dormant descriptor can retain its
+                // exact Book body during the signed setup hold, despite
+                // intentionally expired stationary ACK/NativeRequest. No
+                // new Body/lease can be created from this proof.
+                Row* setup=nullptr;
+                for(auto& row:rows_)if(row&&row->armed&&!row->withdrawn&&!row->role.alive()&&row->lease.alive()&&
+                    row->lease.control_lifetime().same(link.socket)&&bootstrap::same(row->lease.offer(),link.offer)&&
+                    endpoint.checkpoint_native_context_hold_current(row->lease,writer)){
+                    if(setup){clear();return false;}setup=&*row;
+                }
+                if(setup){
+                    if(!observer_control::matching(scope,link)){clear();return false;}
+                    for(std::size_t i=0;i<verified.size;++i)if(verified.members[i].socket.same(link.socket)||
+                        verified.members[i].offer.token.peer==link.offer.token.peer){clear();return false;}
+                    verified.members[verified.size++]=link;continue;
+                }
+#endif
                 const Request* match=nullptr;
                 for(const auto& request:requests){
                     const auto* source=bank.source(request);
@@ -156,7 +217,7 @@ public:
                 if(!match)continue;
                 for(std::size_t i=0;i<verified.size;++i)if(verified.members[i].socket.same(link.socket)||
                     verified.members[i].offer.token.peer==link.offer.token.peer||
-                    observer_action::same(selected[i]->member(),match->member())){clear();return false;}
+                    (selected[i]&&observer_action::same(selected[i]->member(),match->member()))){clear();return false;}
                 selected[verified.size]=match;verified.members[verified.size++]=link;
             }
             auto reserved=occupied(verified);
@@ -184,15 +245,29 @@ public:
             (void)book_.sync(scope,verified,create,reserved.complete());
             for(auto& row:rows_)if(row){
                 const auto lease=book_.lease(row->lease.offer().token);
-                if(!lease||!lease->same_lifetime(row->lease))row.reset();
+                if(!lease||!lease->same_lifetime(row->lease)){
+                    if(row->role.alive()){row->withdrawn=true;row->armed=false;row->solved.reset();}
+                    else row.reset();
+                }
             }
             // Only Book mints this real control Lease from the actual
             // matching host-created Body and source-link weak lifetimes.
             for(std::size_t n=0;n<verified.size;++n){
                 const auto& link=verified.members[n];const auto* request=selected[n];
                 const auto lease=book_.lease(link.offer.token);
-                if(!lease||!request||!lease->alive()||!lease->control_lifetime().same(request->link_lifetime()))continue;
+                if(!lease||!lease->alive())continue;
+                if(auto* held=row(*lease);held&&(held->role.alive()||held->withdrawn))continue; // actual solver owns the lease
                 auto* old=row(*lease);
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+                // The signed context recheck does not refresh the old
+                // stationary ACK. Only the already armed, retained native
+                // body may issue a new real collision sample while the
+                // exact context reservation is awaiting that receipt.
+                // Never provide this request to selected[] or create().
+                if(!request&&old&&old->armed&&!old->withdrawn&&!old->role.alive()&&
+                   endpoint.checkpoint_native_context_feedback_due(*lease,writer))request=&old->request;
+#endif
+                if(!request||!lease->control_lifetime().same(request->link_lifetime()))continue;
                 if(!old){
                     for(auto& cell:rows_)if(!cell){
                         cell=Row{*request,*lease,endpoint.arm_checkpoint_native_pending_control(*request,*lease,writer,true)};old=&*cell;break;
@@ -228,7 +303,7 @@ public:
     template<class Visitor>bool visit(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
                                       const Request& expected,Visitor&& inspect){
         if(!frame_current(endpoint,listener,writer))return false;
-        for(auto& row:rows_)if(row&&row->armed&&remote_native_owner_startup::same_request(row->request,expected)){
+        for(auto& row:rows_)if(row&&row->armed&&!row->role.alive()&&!row->withdrawn&&remote_native_owner_startup::same_request(row->request,expected)){
             const auto lease=book_.lease(row->lease.offer().token);
             if(!lease||!lease->same_lifetime(row->lease)||!endpoint.checkpoint_native_pending_control_current(expected,*lease,writer))return false;
             bool visited=false;
@@ -240,6 +315,70 @@ public:
             return visited&&frame_current(endpoint,listener,writer)&&endpoint.checkpoint_native_pending_control_current(expected,*lease,writer);
         }
         return false;
+    }
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+    template<class Visitor>bool visit_held(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
+                                        const Lease& expected,Visitor&& inspect){
+        if(!frame_current(endpoint,listener,writer)||!endpoint.checkpoint_native_context_hold_current(expected,writer))return false;
+        auto* current=row(expected);const auto lease=book_.lease(expected.offer().token);
+        const auto member=endpoint.checkpoint_native_member_binding(expected,writer);
+        if(!current||!current->armed||current->role.alive()||current->withdrawn||!lease||!lease->same_lifetime(expected)||
+           !member||!observer_action::same(*member,current->request.member()))return false;
+        bool visited=false;
+        book_.observe(*lease,[&](Body& b){
+            const auto pose=b.walk_pose();if(!pose||!native_guest_seed::valid({*pose,b.walk_pitch()}))return false;
+            inspect(LocalBody{current->request,*lease,*member,scope_,{*pose,b.walk_pitch()},now_ms()});
+            visited=true;return true;
+        });
+        return visited&&frame_current(endpoint,listener,writer)&&endpoint.checkpoint_native_context_hold_current(expected,writer);
+    }
+#endif
+    // Called only by the actual native Registry just before transferring
+    // this existing pending Body's input ownership to real stock physics.
+    bool hold(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
+        const Request& expected,const Lease& lease,const lifetime::Mark& role)noexcept{
+        try{
+            if(!frame_current(endpoint,listener,writer)||!role.alive()||role.same(lease.body_lifetime())||
+               role.same(lease.control_lifetime())||role.same(listener)||role.same(writer))return false;
+            auto* exact=row(lease);const auto actual=book_.lease(lease.offer().token);
+            const auto member=endpoint.checkpoint_native_member_binding(lease,writer);
+            if(!exact||!actual||!actual->same_lifetime(lease)||!exact->armed||exact->withdrawn||exact->role.alive()||
+               !remote_native_owner_startup::same_request(exact->request,expected)||!member||
+               !observer_action::same(*member,expected.member())||
+               !endpoint.checkpoint_native_pending_control_current(expected,lease,writer))return false;
+            exact->role=role;exact->solved.reset();exact->sampled_ms=0;
+            return true;
+        }catch(...){return false;}
+    }
+    bool retire(const Lease& lease,const lifetime::Mark& role)noexcept{
+        for(auto& row:rows_)if(row&&row->lease.same_retirement_lifetime(lease)&&row->role.same_retirement_origin(role)){
+            row->role={};row->withdrawn=true;row->armed=false;row->solved.reset();return true;
+        }
+        return false;
+    }
+    std::vector<ActiveBody> active(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
+        std::vector<ActiveBody> out;
+        if(!frame_current(endpoint,listener,writer))return out;
+        for(const auto& row:rows_)if(row&&row->role.alive()&&!row->withdrawn){
+            const auto lease=book_.lease(row->lease.offer().token);
+            if(!lease||!lease->same_lifetime(row->lease))continue;
+            const auto member=endpoint.checkpoint_native_member_binding(*lease,writer);
+            if(!member||!observer_action::same(*member,row->request.member()))continue;
+            out.push_back({*lease,*member,scope_,row->role,row->solved,row->sampled_ms});
+        }
+        return out;
+    }
+    bool record_active(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
+        const Lease& lease,const lifetime::Mark& role,const native_guest_seed::Solved& solved)noexcept{
+        try{
+            if(!frame_current(endpoint,listener,writer)||!native_guest_seed::valid(solved.seed)||!solved.step||!solved.rig)return false;
+            auto* actual=row(lease);
+            const auto member=endpoint.checkpoint_native_member_binding(lease,writer);
+            if(!actual||actual->withdrawn||!actual->role.same(role)||!member||
+               !observer_action::same(*member,actual->request.member())||
+               (actual->solved&&solved.step<=actual->solved->step))return false;
+            actual->solved=solved;actual->sampled_ms=now_ms();return true;
+        }catch(...){return false;}
     }
 };
 }

@@ -31,9 +31,9 @@ for token in ('LL_GetRootMotion','root->GetLength()','actual->total_ms!=cycle->t
     assert token in play,token
 for token in ('m_data.global','CControlAnimation','notify(','check_events(','GE_HIT','SetActor','net_Spawn'):
     assert token not in play,token
-assert 'native_npc_perception_cycle_view(verified,&cycle_age_ms)' in renderer and 'native_npc_perception::match(creature_cycles,r.id,r.model)' in renderer
+assert 'native_npc_perception_cycle_view(verified,&cycle_age_ms)' in renderer and 'native_npc_perception::match(row_cycles,r.id,r.model)' in renderer
 assert 'monster_model_&&!cycle->part&&!overlay' in renderer and 'retired_native' in renderer and 'if(!native_full&&!death' in renderer
-assert renderer.index('if(!current_life(r.id,LifePhase::living))continue;')<renderer.index('native_npc_perception::match(creature_cycles,r.id,r.model)')
+assert renderer.index('if(!current_life(r.id,LifePhase::living))continue;')<renderer.index('native_npc_perception::match(row_cycles,r.id,r.model)')
 if len(sys.argv)>1:
     engine=Path(sys.argv[1])/'src'
     control=(engine/'xrGame/ai/monsters/control_animation.cpp').read_text()

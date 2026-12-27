@@ -17,7 +17,7 @@ using Clock=std::chrono::steady_clock;
 constexpr std::uint32_t capability=0x4f435031u; // dedicated checkpoint-only connect
 constexpr std::size_t chunk_bytes=4096,packet_limit=chunk_bytes+128;
 constexpr auto idle_timeout=std::chrono::seconds(15);
-constexpr auto hard_timeout=std::chrono::minutes(20); // largest bounded image over a high-latency private LAN
+constexpr auto hard_timeout=std::chrono::minutes(20); // bounded image + pre-role setup; verified active native role is separate
 constexpr std::uint64_t proof_ms=2500;
 inline std::uint64_t now_ms()noexcept{return static_cast<std::uint64_t>(
     std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());}
@@ -114,6 +114,39 @@ public:
             serial_==other.serial_&&link_.same(other.link_)&&owner_.same(other.owner_)&&reservation_.same(other.reservation_)&&deadline_==other.deadline_;
     }
 };
+// Pre-role local frontend setup is a second explicitly reserved, bounded
+// lifetime. The immutable descriptor is setup evidence ONLY; its old
+// ordinary freshness must never authorize a role during or after the hold.
+constexpr auto native_context_timeout=std::chrono::seconds(60);
+class ContextReservation final{
+    friend class ::oxrmp::Endpoint;
+    Selection checkpoint_;bootstrap::Offer live_;personal::Binding member_;checkpoint_native_role_wire::Context setup_;
+    std::uint64_t serial_{};lifetime::Mark scene_,link_,reservation_;Clock::time_point deadline_{};
+    ContextReservation(Selection checkpoint,bootstrap::Offer live,personal::Binding member,checkpoint_native_role_wire::Context setup,
+        std::uint64_t serial,lifetime::Mark scene,lifetime::Mark link,lifetime::Mark reservation,Clock::time_point deadline)
+        :checkpoint_(std::move(checkpoint)),live_(std::move(live)),member_(std::move(member)),setup_(std::move(setup)),serial_(serial),
+        scene_(std::move(scene)),link_(std::move(link)),reservation_(std::move(reservation)),deadline_(deadline){}
+public:
+    const bootstrap::Offer& offer()const noexcept{return checkpoint_.offer;}
+    const bootstrap::Offer& live_offer()const noexcept{return live_;}
+    const personal::Binding& member()const noexcept{return member_;}
+    native_guest_actor::View actor()const{return checkpoint_native_role_wire::actor(setup_);}
+    native_guest_actor::GameView game()const{return checkpoint_native_role_wire::game(setup_);}
+    lifetime::Mark scene_lifetime()const noexcept{return scene_;}
+    lifetime::Mark link_lifetime()const noexcept{return link_;}
+    std::uint64_t reservation_serial()const noexcept{return serial_;}
+    bool live()const noexcept{
+        const auto now=Clock::now();
+        return serial_&&scene_.alive()&&link_.alive()&&reservation_.alive()&&now<deadline_&&deadline_-now<=native_context_timeout;
+    }
+    bool same(const ContextReservation& other)const noexcept{
+        try{return live()&&other.live()&&checkpoint_transfer::same(checkpoint_,other.checkpoint_)&&bootstrap::same(live_,other.live_)&&
+            member_.manifest()==other.member_.manifest()&&member_.campaign()==other.member_.campaign()&&member_.player()==other.member_.player()&&
+            checkpoint_native_role_wire::encode(setup_)==checkpoint_native_role_wire::encode(other.setup_)&&serial_==other.serial_&&
+            scene_.same(other.scene_)&&link_.same(other.link_)&&reservation_.same(other.reservation_)&&deadline_==other.deadline_;
+        }catch(...){return false;}
+    }
+};
 struct LoadChallenge{std::uint64_t reservation{};Digest nonce{};};
 inline Bytes challenge_bytes(const LoadChallenge& c){
     if(!c.reservation||!checkpoint_digest::valid(c.nonce))return {};
@@ -206,14 +239,19 @@ enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed
     load_reserve,load_granted,load_started,load_resume,load_rechecked,load_recheck_ack,
     native_link_offer,native_link_piece,native_link_ack,native_link_confirmed,
     native_pending_feedback,native_pending_feedback_ack,
-    native_actor_context,native_role_interest,native_solved_context,native_role_grant,native_role_seen};
+    native_actor_context,native_role_interest,native_solved_context,native_role_grant,native_role_seen,
+    native_context_reserve,native_context_reserved,native_context_started,native_context_resume,native_context_rechecked,native_context_seen};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::native_role_seen||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::native_context_seen||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
     if(f.op==Op::load_resume||f.op==Op::load_rechecked||f.op==Op::load_recheck_ack)return bool(load_challenge(f.bytes));
     if(f.op==Op::native_pending_feedback||f.op==Op::native_pending_feedback_ack)return bool(pending_feedback(f.bytes));
     if(f.op==Op::native_actor_context)return bool(checkpoint_native_role_wire::decode(f.bytes));
+    if(f.op==Op::native_context_reserve||f.op==Op::native_context_reserved||f.op==Op::native_context_started)
+        return bool(checkpoint_native_role_wire::held_scope(f.bytes));
+    if(f.op==Op::native_context_resume||f.op==Op::native_context_rechecked||f.op==Op::native_context_seen)
+        return bool(checkpoint_native_role_wire::refresh(f.bytes,f.op!=Op::native_context_resume));
     if(f.op==Op::native_solved_context){
         const auto row=native_solved_body::wire::decode(f.bytes.data(),f.bytes.size());
         return row&&row->op==native_solved_body::Op::snapshot&&native_solved_body::wire::encode(*row)==f.bytes;
@@ -276,7 +314,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_role_seen))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_context_seen))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

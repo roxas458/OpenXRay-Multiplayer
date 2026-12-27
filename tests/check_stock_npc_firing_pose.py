@@ -42,7 +42,7 @@ for forbidden in ('effect.Update','effect.Shot','effect.Relax','GetLastDelta','C
 r=(ROOT/'adapters/openxray16/remote_npc_display.hpp').read_text()
 s=r.split('(void)sight_.update(*bones,',1)[1].split('bones->CalculateBones();',1)[0]
 assert '(!overlay||overlay->kind!=visual_overlay::Kind::death)?sight:nullptr' in s and 'Kind::fire' not in s
-assert 'native_npc_perception::match(creature_cycles,r.id,r.model)' in r
+assert 'native_npc_perception::match(row_cycles,r.id,r.model)' in r
 # mulA_43(A) multiplies the actual A after the current B; all
 # translations are discarded at the guest callback, exactly as on host.
 mat=(src/'xrCore/_matrix.h').read_text()

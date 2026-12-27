@@ -26,14 +26,21 @@ bool prepare_remote_member(const Handle& h,const Lease& lease,const personal::Bi
     auto* r=find(h);if(!r||r->managed||r->remote_prepared||!r->participant||!r->participant->actor_||r->participant->ruck_||
        !r->participant->actor_witness()||!r->participant->controller_resource_witness()||
        !r->participant->resources_intact()||!r->row_ticket)return false;
-    const auto plan=remote_prepared_ruck::plan(member,custody.custody());
-    if(!plan)return false; // no V9 active outfit downgrade or missing returning inventory
+    auto plan=remote_prepared_ruck::plan(member,custody.custody());
+    if(!plan)return false; // no unsupported/downgraded returning inventory
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(plan->returning()){
+        const auto retained=remote_resume_state(custody);
+        if(!retained||!pending_inventory::managed_checkpoint_state(*retained))return false;
+        plan->state=*retained; // exact prior actual retired independent Handoff, never starter/reset
+    }
+#endif
     auto prepared=std::make_unique<RemotePrepared>(*plan);
     auto& p=*r->participant;
     auto bag=std::make_unique<managed_supply::StockRuck>(*p.actor_,*r->actor,*r->client,p.managed_balance());
     // Existing actual stock inventory constructors cover the supported
     // private ordinary gear. No Store write or script action occurs.
-    if(!bag->prepare(prepared->plan.state)||!gate_ready()||!verify(h,lease,member))return false;
+    if(!bag->prepare(remote_prepared_ruck::inventory_only(prepared->plan))||!gate_ready()||!verify(h,lease,member))return false;
     r=find(h);if(!r||r->managed||r->remote_prepared||r->participant.get()!=&p||!r->row_ticket||p.ruck_)return false;
     auto put=[&](auto& e,const auto& birth,auto& ticket){return assign_supply(*r,e,birth,ticket);};
     auto remove=[&](auto& e,const auto& ticket){return remove_supply(*r,e,ticket);};

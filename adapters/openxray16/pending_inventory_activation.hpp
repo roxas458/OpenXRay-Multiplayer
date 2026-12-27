@@ -57,7 +57,7 @@ inline bool managed_state(const personal::State& state) {
 // separate passive predicate. Native restore must independently reproduce
 // the actual original outfit, rig, child ticket and exact condition.
 inline bool managed_worn_checkpoint_state(const personal::State& state){
-    if(!state.native_worn||!personal::valid(state)||!state.outfit||state.hand||state.detector||
+    if(!state.native_worn||!personal::valid(state)||!state.outfit||state.detector||
        !state.wounds||!state.metabolism||!state.psy_health_bits)return false;
     auto passive=state;passive.outfit=0;passive.native_worn.reset();
     return managed_state(passive);

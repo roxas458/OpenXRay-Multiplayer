@@ -392,7 +392,8 @@ bool HostParticipant::jacket_skin_remove(managed_supply::LocalJacket& jacket,con
     inverse_fault=false;u64 step{};auto* level=anchor();
     const auto identity=worn_jacket_identity(jacket,child,logical);
     if(!identity||!slot||!inspect||!level||resource_busy_||g_bRendering||Device.Paused()||Device.dwPrecacheFrame||
-       !resources_intact()||!body_native_exact(step)||!wound_clock_current(step))return false;
+       !resources_intact()||!body_native_exact(step)||!wound_clock_current(step)||actor_->inventory().GetActiveSlot()!=NO_ACTIVE_SLOT||
+       actor_->inventory().ItemFromSlot(DETECTOR_SLOT))return false;
     auto& a=*actor_;auto& r=*resources_;const Fmatrix transform=a.XFORM();const auto item=jacket.exact(child,logical);
     const auto current=[&]{
         u64 actual{};const auto& m=a.XFORM();

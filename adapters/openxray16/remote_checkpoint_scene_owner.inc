@@ -109,7 +109,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     // the local Viewer, with this real static scene's install lifetime.
     PersistentFrontend persistent_;
     remote_npc_display::Scene camera_scene_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+    environment_render::Resources remote_weather_;
+    std::string weather_status_="OXRMP: HOST ATMOSPHERE UNAVAILABLE (LOCAL SKY)";
+    std::string surge_status_;
+#endif
     ManagedViewInput input_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+    managed_dialogue_panel::Panel dialogue_;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
 #endif
@@ -319,12 +327,27 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             motion_ack_=*exact;motion_progress_=now;
         }else if(now<motion_progress_||now-motion_progress_>=remote_native_motion::source_ttl)return false;
         if(!persistent_.remote_acknowledged(exact->grant,exact->body))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        // Existing managed panel consumes only the exact currently
+        // installed role + actual signed acknowledgement, never the
+        // checkpoint's cached original task list or unpainted options.
+        (void)source_.socket->subscribe_checkpoint_native_dialogue(*approval,*own);
+        dialogue_.update(*own,exact->grant,source_.socket->checkpoint_native_dialogue_view(*approval,*own),
+            source_.socket->take_checkpoint_native_dialogue_events(*approval,*own),native_guest_motion::millis(now));
+        if(input_active_)if(const auto intent=dialogue_.take())
+            (void)source_.socket->submit_checkpoint_native_dialogue(*approval,*own,intent->verb,intent->token,intent->row);
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         // The signed OR feedback has really been installed and its actual
         // local owner ACK sent. Inventory has its own typed exact channel.
         (void)source_.socket->subscribe_checkpoint_native_inventory(*own);
         const auto inventory=source_.socket->checkpoint_native_inventory_view(*own);
-        inventory_actions_.focus(input_active_);inventory_actions_.update(inventory,bool(inventory)&&input_active_);
+        const bool inventory_focus=input_active_
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+            &&!dialogue_.active()
+#endif
+            ;
+        inventory_actions_.focus(inventory_focus);inventory_actions_.update(inventory,bool(inventory)&&inventory_focus);
         if(const auto verb=inventory_actions_.take())
             if(source_.socket->submit_checkpoint_native_inventory(*own,*verb))inventory_actions_.sent(*verb);
 #endif
@@ -356,15 +379,77 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         g_pGamePersistent->SpatialSpace.update();g_pGamePersistent->SpatialSpacePhysic.update();
         auto& weather=g_pGamePersistent->Environment();
         if(!weather.CurrentWeather||weather.CurrentWeather->size()<2||!weather.eff_Rain||!weather.eff_LensFlare||!weather.eff_Thunderbolt)return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+        // Subscribe only after exact installed scene, private body and current
+        // solved-role ACK above. No generic packets or local game clock.
+        weather_status_="OXRMP: HOST ATMOSPHERE UNAVAILABLE (LOCAL SKY)";
+        (void)source_.socket->request_checkpoint_native_weather(*own);
+        const auto sky=source_.socket->checkpoint_native_weather_view(*own);
+        // Current installed authoritative private body sample, not the host
+        // story actor's health or predicted radiation. Phase and receipt age
+        // are independent of this visual sky projection.
+        surge_status_.clear();
+        if(exact->body.sample){const auto hp=unsigned(exact->body.sample->body.health);
+            surge_status_="HP "+std::to_string(hp/10)+"."+std::to_string(hp%10)+"%";
+        }
+        if(const auto psy=persistent_.verified_psy(now)){const auto p=unsigned(std::lround(managed_wound::value(*psy)*1000.f));
+            surge_status_+=" | PSY "+std::to_string(p/10)+"."+std::to_string(p%10)+"%";
+        }
+        if(sky&&sky->state.level==campaign_level_id(live_offer_->target.adapter)){
+            if(sky->stage){const auto& e=*sky->stage;
+                surge_status_+=" | HOST SURGE "+std::to_string(e.phase)+"s";
+                if(e.flags&16)surge_status_+=" FINAL";
+                else if(e.flags&8)surge_status_+=" EARTHQUAKE";
+                else if(e.flags&4)surge_status_+=" SHOCK";
+                else if(e.flags&2)surge_status_+=" RUMBLE";
+                else if(e.flags&1)surge_status_+=" WARNING";
+            }
+            if(sky->outcome){using K=remote_live_weather::OutcomeKind;
+                surge_status_+=sky->outcome->kind==K::covered?" | LAST PULSE: COVERED":
+                    sky->outcome->kind==K::exposed_final?" | LAST FINAL: PERSONAL EFFECT SETTLED":" | LAST PULSE: PERSONAL EFFECT SETTLED";
+            }
+        }
+        bool projected=false;
+        if(sky&&sky->state.level==campaign_level_id(live_offer_->target.adapter)&&
+           environment_visual_current(sky->state,sky->timing)){
+            // Same native installed descriptor projection as the local Viewer.
+            // Only temporary renderer-owned descriptors/time; original
+            // local selectors restored before any subsequent game code.
+            environment_render::Frame frame(weather,sky->state,sky->timing,remote_weather_);
+            if(frame.active()){
+                weather.OnFrame();projected=true;
+                weather_status_="HOST SKY | "+std::to_string(sky->timing.clock_ms/3600000)+":"+
+                    (sky->timing.clock_ms/60000%60<10?"0":"")+std::to_string(sky->timing.clock_ms/60000%60);
+                if(!sky->state.effect.empty())weather_status_+=" | WFX: "+sky->state.effect;
+                if(sky->state.shelter.phase==ShelterPhase::target||sky->state.shelter.phase==ShelterPhase::unlocated)
+                    weather_status_+=" | HOST SHELTER OBJECTIVE";
+            }
+        }
+        if(!projected){environment_render::release(remote_weather_);weather.OnFrame();}
+#else
         weather.OnFrame();
+#endif
         render_frame_=Device.dwFrame;
         return true;
     }
     void keyboard(int key,bool down)noexcept{
         using K=ManagedViewInput;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())dialogue_.blur();
+        else{
+            const auto frame=managed_dialogue_display::input_frame();
+            if(key==SDL_SCANCODE_E){dialogue_.key(0,down,frame);return;}
+            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down,frame);return;}
+            if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down,frame);return;}
+        }
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         namespace na=native_guest_action;
-        if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())inventory_actions_.update({},false);
+        if(!motion_accepted_||!input_active_||!persistent_.motion_receipt()
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+           ||dialogue_.active()
+#endif
+           )inventory_actions_.update({},false);
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
         const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
             key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
@@ -494,6 +579,9 @@ public:
             if(!remote_movement_frame(approved,now)){close();return;}
             if(render_frame_!=Device.dwFrame){
                 input_.suspend(false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+                dialogue_.clear(); // no cached offer/keypress/speech during a lost native role source
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
                 inventory_actions_.update({},false);
 #endif
@@ -526,12 +614,20 @@ public:
                     u8"Удалённое движение | WASD и мышь | ESC: меню");
                 const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
                 font->Out(20,25,"%s",bytes.c_str());
+#if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+                font->Out(20,75,"%s",weather_status_.c_str());
+                if(!surge_status_.empty())font->Out(20,95,"%s",surge_status_.c_str());
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
                 camera_scene_.draw_census_status(font);
+                camera_scene_.draw_npc_name(font);
 #else
                 font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");
 #endif
                 font->SetColor(old);
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+                managed_dialogue_display::draw(dialogue_);
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
                 managed_action_display::draw(inventory_actions_,font);
 #endif
@@ -559,7 +655,14 @@ public:
         }
     }
     void IR_OnKeyboardPress(int key)override{
-        if(key==SDL_SCANCODE_ESCAPE){close();return;}
+        if(key==SDL_SCANCODE_ESCAPE){
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+            if(!closing_&&motion_accepted_&&input_active_&&persistent_.motion_receipt()&&dialogue_.active()){
+                dialogue_.key(9,true,managed_dialogue_display::input_frame());return;
+            }
+#endif
+            close();return;
+        }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
         if(!closing_)keyboard(key,true);
 #endif
@@ -569,6 +672,9 @@ public:
     void IR_OnMouseMove(int x,int y)override{if(!closing_)input_.mouse(x,y);}
     void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_);}
     void IR_OnDeactivate()override{input_active_=false;input_.focus(false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        dialogue_.blur();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         inventory_actions_.focus(false);
 #endif
@@ -582,10 +688,16 @@ public:
         if(captured_){if(pInput)IR_Release();captured_=false;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
         input_.focus(false);persistent_.retire();
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        dialogue_.clear();
+#endif
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
 #endif
         if(acquired_&&!renderer_.finish_render())std::abort();
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+        environment_render::release(remote_weather_); // renderer drained, before environment teardown
+#endif
         camera_scene_.clear();persistent_.clear(); // renderer drained; actor first, Game then private world
 #endif
         source_.socket.reset(); // exact authenticated link retired before map destruction

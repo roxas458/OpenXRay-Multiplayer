@@ -157,6 +157,7 @@ bool Endpoint::publish_checkpoint_native_pending_feedback(const checkpoint_trans
             auto& pending=*peer.pending_link;const auto* grant=p_->checkpoint_host_grant(peer);
             if(!grant||!p_->checkpoint_pending_link_open(peer,now)||!request.live()||
                !pending.writer.same(writer)||pending.sequence==UINT32_MAX)return false;
+            if(peer.context_hold.held())return true; // no stale stationary ACK or queued stream during frontend setup
             if(pending.sequence&&now-pending.feedback_at<rm::feedback_period)return true; // no ACK implied
             const ct::PendingFeedback sample{pending.offer.token,request.request_serial(),pending.sequence+1,body,pitch};
             bool sent=false;
@@ -179,7 +180,8 @@ bool Endpoint::checkpoint_native_pending_feedback_current(const checkpoint_trans
             const auto& row=item.second;
             if(!row.pending_link||!row.pending_link->armed||!row.pending_link->armed->same_lifetime(lease))continue;
             const auto& pending=*row.pending_link;
-            if(!p_->checkpoint_pending_link_open(row,now)||!pending.acknowledged||
+            if(row.context_hold.held()||row.context_hold.phase==Impl::CheckpointContextPhase::awaiting_feedback||
+               !p_->checkpoint_pending_link_open(row,now)||!pending.acknowledged||
                !pending.writer.same(writer)||now<pending.ack_at||now-pending.ack_at>=rm::source_ttl||
                now<pending.acknowledged->at||now-pending.acknowledged->at>=rm::source_ttl)return false;
             const auto& actual=pending.acknowledged->frame;
@@ -192,7 +194,8 @@ bool Endpoint::checkpoint_native_pending_feedback_current(const checkpoint_trans
 std::optional<checkpoint_transfer::PendingFeedback> Endpoint::checkpoint_native_pending_feedback_view()const{
     try{
         const auto live=checkpoint_native_live_offer();const auto now=Clock::now();
-        if(!live||p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::requested||
+        if(!live||p_->checkpoint_context_hold.held()||(p_->checkpoint_context_hold.serial&&!p_->checkpoint_context_hold.feedback_seen)||
+           p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::requested||
            !p_->checkpoint_guest_link||!p_->checkpoint_guest_link->feedback||
            now<p_->checkpoint_guest_link->feedback_at||now-p_->checkpoint_guest_link->feedback_at>=remote_native_motion::source_ttl)return {};
         return p_->checkpoint_guest_link->feedback;

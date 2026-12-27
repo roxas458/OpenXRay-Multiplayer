@@ -505,6 +505,24 @@ public:
             const personal::State& before,bool equip)const{
         return medicine_custody_current(exact,owner,bag)&&custody_.jacket_activation_source(owner,before,equip);
     }
+    bool worn_pm_source(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,const personal::State& before)const{
+        return medicine_custody_current(exact,owner,bag)&&custody_.worn_pm_source(owner,before);
+    }
+    HandOutcome activate_worn_pm(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,
+            const personal::State& before,bool equip,const JacketApply& apply){
+        const auto projected=managed_supply::hand::project_worn(before,equip);
+        if(!apply||!projected||!worn_pm_source(exact,owner,bag,before)||!rl::journal().begin(owner))return {ph::Status::denied,before};
+        try{
+            const auto result=apply();
+            if(!rl::journal().owns(owner)||!custody_.owns(owner)||!view_life_.same(owner)||!bag_life_.same(bag)||
+               !view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!result.state||
+               !custody_.worn_pm_source(owner,*result.state))return reload_fault();
+            if(result.status==ph::Status::applied){if(!(*result.state==*projected))return reload_fault();}
+            else if(result.status!=ph::Status::denied||!(*result.state==before))return reload_fault();
+            if(!rl::journal().finish(owner)||!medicine_custody_current(exact,owner,bag))return reload_fault();
+            return result;
+        }catch(...){return reload_fault();}
+    }
     HandOutcome activate_jacket(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,
             const personal::State& before,bool equip,const JacketApply& apply){
         if(!apply||!jacket_activation_source(exact,owner,bag,before,equip)||!rl::journal().begin(owner))return {ph::Status::denied,before};
@@ -1567,6 +1585,12 @@ bool audit_managed_worn_checkpoint(const guest_story::Scope& exact,lifetime::Mar
 }
 bool managed_jacket_activation_source(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,const personal::State& before,bool equip)noexcept{
     try{if(auto* lane=for_scope(exact))return lane->jacket_activation_source(exact,owner,bag,before,equip);return false;}catch(...){return false;}
+}
+bool managed_worn_pm_source(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,const personal::State& before)noexcept{
+    try{if(auto* lane=for_scope(exact))return lane->worn_pm_source(exact,owner,bag,before);return false;}catch(...){return false;}
+}
+HandOutcome activate_managed_worn_pm(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,const personal::State& before,bool equip,const JacketApply& apply)noexcept{
+    try{if(auto* lane=for_scope(exact))return lane->activate_worn_pm(exact,owner,bag,before,equip,apply);return {ph::Status::denied,before};}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
 }
 HandOutcome activate_managed_jacket(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,const personal::State& before,bool equip,const JacketApply& apply)noexcept{
     try{if(auto* lane=for_scope(exact))return lane->activate_jacket(exact,owner,bag,before,equip,apply);return {ph::Status::denied,before};}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}

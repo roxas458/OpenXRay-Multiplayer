@@ -287,9 +287,63 @@ int main(){
           primary.publish_guest_actor(actual_registry.descriptor(*lease,*member,restored)));
     CHECK(attached_wait([&]{return reader.checkpoint_native_actor_view()&&reader.checkpoint_native_game_view();}));
     CHECK(reader.checkpoint_native_actor_view()->body.health==876&&!primary.native_guest_role_current(*lease));
+    // The local frontend resource factory may take longer than either
+    // normal proof TTL. Reserve ONLY this exact actual native context,
+    // retire its ordinary proofs and demand a new owner-frame nonce reply.
+    CHECK(!reader.reserve_checkpoint_native_context({},true)&&
+          !reader.reserve_checkpoint_native_context(attached_install.mark(),false)&&
+          reader.reserve_checkpoint_native_context(attached_install.mark(),true));
+    auto publish_descriptor=[&]{return primary.publish_guest_actor(actual_registry.descriptor(*lease,*member,restored));};
+    CHECK(attached_wait([&]{(void)publish_descriptor();return reader.checkpoint_native_context_reservation().has_value();}));
+    const auto context_res=reader.checkpoint_native_context_reservation();
+    CHECK(context_res&&context_res->live()&&context_res->scene_lifetime().same(attached_install.mark())&&
+          context_res->actor().body.health==876&&bootstrap::same(context_res->live_offer(),*live)&&
+          reader.checkpoint_native_actor_view()&&!reader.begin_checkpoint_native_context(*context_res,false));
+    CHECK(reader.begin_checkpoint_native_context(*context_res,true)&&!reader.received_checkpoint_transfer()&&
+          !reader.checkpoint_native_actor_view()&&!reader.checkpoint_native_game_view()&&!attached_complete->live()&&
+          !reader.request_checkpoint_native_role({}));
+    const auto slow_frontend=std::chrono::steady_clock::now()+std::chrono::milliseconds(ct::proof_ms+500);
+    while(std::chrono::steady_clock::now()<slow_frontend){
+        CHECK(primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark()));
+        (void)publish_descriptor();std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    const auto held_context=reader.checkpoint_native_context_reservation();
+    CHECK(held_context&&held_context->same(*context_res)&&reader.checkpoint_native_live_offer()&&
+          !reader.received_checkpoint_transfer()&&!reader.checkpoint_native_actor_view()&&context_res->live()&&
+          primary.checkpoint_native_context_hold_current(*lease,attached_source.mark())&&
+          !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0));
+    CHECK(!reader.resume_checkpoint_native_context(*context_res,false)&&
+          reader.resume_checkpoint_native_context(*context_res,true)&&!reader.received_checkpoint_transfer());
+    // ENet polling alone cannot mint the post-load actor pair.
+    primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark());reader.poll();
+    CHECK(!reader.checkpoint_native_actor_view()&&!reader.received_checkpoint_transfer());
+    CHECK(attached_wait([&]{(void)publish_descriptor();return reader.received_checkpoint_transfer()&&reader.checkpoint_native_actor_view()&&reader.checkpoint_native_game_view();}));
+    const auto fresh_context=reader.checkpoint_native_actor_view();const auto fresh_clock=reader.checkpoint_native_game_view();
+    const auto refreshed_complete=reader.received_checkpoint_transfer();
+    CHECK(fresh_context&&fresh_clock&&fresh_context->sequence>context_res->actor().sequence&&
+          fresh_clock->sequence>context_res->game().sequence&&!context_res->live()&&!attached_complete->live()&&
+          !reader.checkpoint_native_context_reservation()&&refreshed_complete&&refreshed_complete->live()&&
+          primary.checkpoint_native_context_hold_current(*lease,attached_source.mark()));
     lifetime::Owner local_actor,local_game;
     const native_guest_role::LocalSource source_local{attached_install.mark(),local_actor.mark(),local_game.mark(),reader.checkpoint_native_live_link_lifetime()};
-    CHECK(source_local.alive()&&!reader.request_checkpoint_native_role({})&&reader.request_checkpoint_native_role(source_local));
+    CHECK(source_local.alive()&&!reader.request_checkpoint_native_role({})&&!reader.request_checkpoint_native_role(source_local));
+    // The genuine new descriptor proof is not a new stationary Book ACK.
+    // Keep the existing actual owner through a delayed local collision
+    // witness; neither stale ACK nor early role request may release it.
+    CHECK(attached_wait([&]{(void)publish_descriptor();return primary.checkpoint_native_context_feedback_due(*lease,attached_source.mark());}));
+    const auto delayed_stationary=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
+    while(std::chrono::steady_clock::now()<delayed_stationary){
+        CHECK(primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark()));reader.poll();
+        (void)publish_descriptor();CHECK(primary.checkpoint_native_context_hold_current(*lease,attached_source.mark())&&
+            !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&
+            !reader.checkpoint_native_pending_feedback_view()&&!reader.request_checkpoint_native_role(source_local));
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(primary.publish_checkpoint_native_pending_feedback(attached_request,*lease,attached_source.mark(),stationary,0));
+    CHECK(attached_wait([&]{(void)publish_descriptor();return reader.checkpoint_native_pending_feedback_view()&&
+        primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&
+        !primary.checkpoint_native_context_hold_current(*lease,attached_source.mark());}));
+    CHECK(!primary.checkpoint_native_context_feedback_due(*lease,attached_source.mark())&&reader.request_checkpoint_native_role(source_local));
     CHECK(attached_wait([&]{return primary.native_guest_role_request(*lease).has_value();}));
     const auto role_request=primary.native_guest_role_request(*lease);
     CHECK(role_request&&primary.publish_native_solved_body(actual_registry.solved(*lease,*member,restored))&&
@@ -336,9 +390,66 @@ int main(){
     CHECK(accepted&&accepted->lease().same_lifetime(*lease)&&accepted->sample().frame.wish==walk&&
           native_guest_motion::exact_ack(accepted->sample().frame,first_or->grant));
 
+    // Exercise a delayed signed install ACK on the actual faster OR lane.
+    // While the guest does not service its ENet socket for 200ms, the real
+    // host fixture keeps publishing newer exact solver samples. The older
+    // valid ACK remains retained, never refreshed or replaced by a newer ID.
+    CHECK(attached_wait([&]{native_tick();const auto next=reader.checkpoint_native_motion_view(source_local);
+        return next&&next->grant.sequence>first_or->grant.sequence;}));
+    const auto delayed_or=reader.checkpoint_native_motion_view(source_local);
+    CHECK(delayed_or&&reader.acknowledge_checkpoint_native_motion(source_local,*delayed_or));
+    const auto ack_delay=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
+    while(std::chrono::steady_clock::now()<ack_delay){
+        CHECK(primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark()));
+        native_tick();std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(attached_wait([&]{native_tick();const auto ack=primary.native_guest_role_current(*lease);
+        const auto next=reader.checkpoint_native_motion_view(source_local);
+        return ack&&next&&ack->sequence==delayed_or->grant.sequence&&
+            native_guest_motion::exact_scope(ack->scope,delayed_or->grant.scope)&&ack->solved==delayed_or->grant.solved&&
+            next->grant.sequence>delayed_or->grant.sequence;}));
+    const auto continued_or=reader.checkpoint_native_motion_view(source_local);
+    CHECK(continued_or&&reader.acknowledge_checkpoint_native_motion(source_local,*continued_or)&&
+          attached_receipt.live()&&primary.active()&&reader.active());
+
+    // Actual attached native owner proof, separate authenticated typed OL
+    // dialogue. Fixture provider is deterministic, not a retail CoP quest.
+    namespace nd=native_guest_dialogue;
+    std::uint32_t installed=continued_or->grant.sequence;unsigned calls=0;
+    const nd::Contact guide{53,61,72,"Fixture guide"};
+    auto dialogue_tick=[&]{native_tick();if(const auto feedback=reader.checkpoint_native_motion_view(source_local)){
+        if(feedback->grant.sequence>installed&&reader.acknowledge_checkpoint_native_motion(source_local,*feedback))installed=feedback->grant.sequence;
+    }(void)primary.enable_checkpoint_native_dialogue_host(attached_receipt,*lease);};
+    CHECK(!reader.subscribe_checkpoint_native_dialogue(attached_receipt,source_local)&&
+          !primary.enable_checkpoint_native_dialogue_host(attached_receipt,*wrong_lease));
+    CHECK(attached_wait([&]{dialogue_tick();return reader.subscribe_checkpoint_native_dialogue(*approval,source_local);}));
+    CHECK(attached_wait([&]{dialogue_tick();const auto value=reader.checkpoint_native_dialogue_view(*approval,source_local);
+        return value&&value->status==nd::Status::idle;}));
+    CHECK(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0)&&
+          !reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::begin,0,0));
+    CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
+        ++calls;if(intent.lease().same_lifetime(*lease)&&intent.request().verb==nd::Verb::begin)
+            return nd::Outcome{nd::Status::offered,guide,765,{"Fixture choice"}};
+        return nd::Outcome{nd::Status::denied};
+    });const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&view->status==nd::Status::offered;}));
+    CHECK(calls==1&&!reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0)&&
+          reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,765,0));
+    CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
+        ++calls;if(intent.lease().same_lifetime(*lease)&&intent.request().verb==nd::Verb::choose&&intent.request().token==765&&intent.request().row==0)
+            return nd::Outcome{nd::Status::committed,guide,0,{},"Fixture choice","Fixture response"};
+        return nd::Outcome{nd::Status::denied};
+    });const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&view->status==nd::Status::committed;}));
+    const auto host_dialogue=primary.checkpoint_native_dialogue_current(attached_receipt,*lease);
+    CHECK(calls==2&&host_dialogue&&host_dialogue->status==nd::Status::committed);
+    const auto host_speech=primary.take_checkpoint_native_dialogue_host_events();
+    CHECK(host_speech.size()==1&&host_speech.front().speaker==lease->peer()&&host_speech.front().committed);
+    CHECK(attached_wait([&]{dialogue_tick();const auto lines=reader.take_checkpoint_native_dialogue_events(*approval,source_local);
+        return lines.size()==1&&lines.front().contact==guide&&lines.front().selected=="Fixture choice";}));
+    CHECK(!primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted&){++calls;return nd::Outcome{nd::Status::recovery};})&&calls==2);
+
     attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&
           primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
-    CHECK(primary_wait([&]{return !reader.active()||!attached_complete->live();}));
+    CHECK(primary_wait([&]{return !reader.active()||!refreshed_complete->live();}));
     lifetime::Owner replacement_owner;
     CHECK(primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,907,"127.0.0.1",
           {host_credential},replacement_owner.mark(),true)&&

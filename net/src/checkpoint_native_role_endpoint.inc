@@ -45,15 +45,27 @@ bool Endpoint::publish_checkpoint_native_actor(const native_guest_actor::Evidenc
             stage.source=proof.source_;stage.grant=++p_->observer_serial; // unique descriptor identity, NOT a control permit
         }
         const auto now=Clock::now();stage.actual=*actual;stage.clock=*clock;stage.verified_at=now;
+        auto& hold=row->context_hold;
+        if(hold.phase==Impl::CheckpointContextPhase::holding||hold.phase==Impl::CheckpointContextPhase::awaiting_ack)return true;
+        const bool refreshing=hold.phase==Impl::CheckpointContextPhase::resuming;
         const auto interval=stage.requested?std::chrono::milliseconds(50):rm::feedback_period;
-        if(stage.context&&now-stage.sent_at<interval)return true;
+        if(!refreshing&&stage.context&&now-stage.sent_at<interval)return true;
         const auto sequence=stage.context?stage.context->frame.actor.sequence:0;
         if(sequence==UINT32_MAX){stage.retired=true;return false;}
         const ng::Frame actor{proof.lease_.offer().token,stage.grant,proof.lease_.world(),sequence+1,*actual};
         const ng::GameFrame game{ng::GameOp::context,actor.token,actor.grant,actor.world,actor.sequence,actor.sequence,ng::game_identity(*actual),*clock};
-        const rw::Context context{actor,game};const auto payload=rw::encode(context);
+        const rw::Context context{actor,game};auto payload=rw::encode(context);
+        auto op=ct::Op::native_actor_context;
+        if(refreshing){
+            auto challenge=rw::refresh(hold.challenge,false);
+            if(!challenge||!hold.current(now,false)||hold.response.size()||stage.requested)return false;
+            challenge->context=context;payload=rw::refresh_bytes(*challenge);op=ct::Op::native_context_rechecked;
+            // Nonce reply is minted ONLY here, after the next actual owner
+            // Evidence read, never by ENet polling or a cached context.
+        }
         const auto* grant=p_->checkpoint_host_grant(*row);bool sent=false;
-        if(!grant||payload.empty()||!p_->checkpoint_signed_send(peer,*row,*grant,ct::Op::native_actor_context,payload,sent)||!sent)return false;
+        if(!grant||payload.empty()||!p_->checkpoint_signed_send(peer,*row,*grant,op,payload,sent)||!sent)return false;
+        if(refreshing){hold.response=std::move(payload);hold.phase=Impl::CheckpointContextPhase::awaiting_ack;}
         stage.context=Impl::CheckpointTimedActorContext{context,now};stage.sent_at=now;
         stage.contexts[actor.sequence%stage.contexts.size()]=stage.context;
         return true;
@@ -214,11 +226,11 @@ lifetime::Mark Endpoint::checkpoint_native_live_link_lifetime()const noexcept{
     try{return checkpoint_native_live_offer()&&p_->checkpoint_link?p_->checkpoint_link->mark():lifetime::Mark{};}catch(...){return {};}
 }
 std::optional<native_guest_actor::View> Endpoint::checkpoint_native_actor_view()const{
-    if(!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.context)return {};
+    if(p_->checkpoint_context_hold.held()||!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.context)return {};
     return checkpoint_native_role_wire::actor(p_->checkpoint_guest_actor.context->frame);
 }
 std::optional<native_guest_actor::GameView> Endpoint::checkpoint_native_game_view()const{
-    if(!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.context)return {};
+    if(p_->checkpoint_context_hold.held()||!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.context)return {};
     return checkpoint_native_role_wire::game(p_->checkpoint_guest_actor.context->frame);
 }
 std::optional<native_guest_actor::View> Endpoint::checkpoint_native_actor_view(const native_guest_role::Scope& exact)const{
@@ -235,7 +247,8 @@ bool Endpoint::request_checkpoint_native_role(const native_guest_role::LocalSour
     namespace nr=native_guest_role;namespace ct=checkpoint_transfer;
     try{
         const auto native=checkpoint_native_live_offer();const auto* grant=p_->checkpoint_guest_grant();
-        if(!native||!grant||!owner.alive()||!p_->checkpoint_link||!owner.socket.same(p_->checkpoint_link->mark())||
+        if(!native||!grant||p_->checkpoint_context_hold.reserved()||(p_->checkpoint_context_hold.serial&&!p_->checkpoint_context_hold.feedback_seen)||
+           !owner.alive()||!p_->checkpoint_link||!owner.socket.same(p_->checkpoint_link->mark())||
            !owner.scene.same(p_->checkpoint_native.owner)||p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::requested||
            !p_->checkpoint_guest_actor.context)return false;
         auto& local=p_->checkpoint_guest_actor;

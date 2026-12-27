@@ -1,0 +1,95 @@
+#pragma once
+#include "managed_supply_checkpoint.hpp"
+#include "menu_host_loaded_group.hpp"
+
+namespace oxrmp::remote_live_group_save {
+using Images=std::vector<managed_supply::MemberImage>;
+struct Source {
+    managed_supply::TransportWorld world;
+    personal::CheckpointKey key;
+    pending_inventory::Members original;
+};
+inline bool same(const Source& source,const managed_supply::Source& exact){
+    const auto* member=pending_inventory::select_member(source.original,exact.member.key);
+    return source.world.valid()&&managed_supply::valid(exact)&&managed_supply::same_profile(source.world.profile,exact.profile)&&
+        source.world.campaign==exact.campaign&&resident_inventory::same_checkpoint(source.key,exact.checkpoint)&&
+        member&&member->expected_revision==exact.member.expected_revision&&member->state==exact.member.state&&
+        (source.original.size()==1?exact.group.empty():pending_inventory::same_members(source.original,exact.group));
+}
+// Start from the complete immutable roster. Each actual native Handoff can
+// replace only its own stable row. An enrolled but absent player without a
+// changed retained Handoff stays exactly as in the previous shared save.
+inline std::optional<pending_inventory::Members> merge(const Source& source,const Images& images){
+    using namespace pending_inventory;
+    Roster roster;for(const auto& row:source.original)roster.push_back(row.key);
+    if(!source.world.valid()||images.size()>bootstrap::max_managed_guests||
+       !exact_group({personal::Status::restored,source.original},roster,true))return {};
+    auto group=source.original;Roster seen;
+    for(const auto& image:images){
+        const auto& durable=image.durable;const auto& cap=image.capture;
+        if(!same(source,durable)||!managed_supply::same_stock_world(source.world,image.world)||source.world.epoch!=image.world.epoch||
+           cap.state!=personal_checkpoint_native::CaptureState::captured||!managed_supply::same_profile(cap.profile,durable.profile)||
+           cap.campaign!=durable.campaign||cap.members.size()!=group.size()||
+           std::any_of(seen.begin(),seen.end(),[&](const auto& key){return pending_inventory::same(key,durable.member.key);}))return {};
+        for(const auto& original:source.original){
+            const auto* row=select_member(cap.members,original.key);
+            if(!row||row->expected_revision!=original.expected_revision||!managed_checkpoint_state(row->state)||
+               (!pending_inventory::same(original.key,durable.member.key)&&!(row->state==original.state)))return {};
+        }
+        const auto* owned=select_member(cap.members,durable.member.key);
+        auto dest=std::find_if(group.begin(),group.end(),[&](const auto& row){return pending_inventory::same(row.key,durable.member.key);});
+        if(!owned||dest==group.end())return {};
+        dest->state=owned->state;seen.push_back(durable.member.key);
+    }
+    return group;
+}
+inline bool same_images(const Source& source,const Images& a,const Images& b){
+    if(a.size()!=b.size()||!merge(source,a)||!merge(source,b))return false;
+    for(const auto& image:a){
+        const auto it=std::find_if(b.begin(),b.end(),[&](const auto& x){return managed_supply::same(image.durable,x.durable);});
+        if(it==b.end()||!pending_inventory::same_members(image.capture.members,it->capture.members))return false;
+    }
+    return true;
+}
+class Capture final {
+    std::thread::id thread_=std::this_thread::get_id();
+    Source source_;
+    save_world_witness::Scope owner_;
+    std::filesystem::path transfer_;
+    std::vector<personal::Guid> approved_;
+    Images images_;
+    pending_inventory::Members merged_;
+    bool attempted_{};
+    Capture(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,std::vector<personal::Guid> approved,
+        Images images,pending_inventory::Members merged):source_(std::move(source)),owner_(std::move(owner)),transfer_(std::move(transfer)),
+        approved_(std::move(approved)),images_(std::move(images)),merged_(std::move(merged)){}
+public:
+    static std::optional<Capture> begin(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,
+        std::vector<personal::Guid> approved,Images images){
+        if(!owner.valid()||owner.members.size()!=1||owner.actor!=0||owner.epoch!=source.world.epoch||owner.level!=source.key.level||
+           !(owner.world==source.world.world)||transfer.parent_path()!=source.world.root)return {};
+        auto merged=merge(source,images);if(!merged)return {};
+        return Capture(std::move(source),std::move(owner),std::move(transfer),std::move(approved),std::move(images),std::move(*merged));
+    }
+    const Source& source()const noexcept{return source_;}
+    const Images& images()const noexcept{return images_;}
+    bool current(const save_world_witness::Scope& owner,const std::filesystem::path& transfer,const Images& retired)const{
+        if(thread_!=std::this_thread::get_id()||!(owner==owner_)||transfer!=transfer_||!same_images(source_,images_,retired))return false;
+        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,source_.world.profile,source_.world.campaign,true);
+        const auto group=personal::Store(source_.world.root).load_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,approved_);
+        return approved&&*approved==approved_&&group.status==personal::Status::restored&&pending_inventory::same_members(group.members,source_.original);
+    }
+    bool seal(const save_world_witness::Scope& owner,const std::filesystem::path& transfer,const Images& retired,
+        personal::CheckpointKey destination,const save_world_witness::Proof& proof){
+        if(attempted_)return false;attempted_=true;
+        if(!current(owner,transfer,retired)||!proof.data||!(proof.data->party==owner_)||proof.campaign!=source_.world.campaign||
+           proof.base.epoch!=owner.epoch||proof.base.level!=owner.level||proof.base.level!=destination.level||proof.base.receipt!=destination.receipt||
+           proof.base.byte_count!=destination.byte_count||!proof.base.generation||!proof.data->object_digest||!proof.data->journal.digest)return false;
+        const personal::Store store(source_.world.root);
+        const auto result=store.seal_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,destination,approved_,source_.original,merged_);
+        if((result.status!=personal::Status::created&&result.status!=personal::Status::restored)||!pending_inventory::same_members(result.members,merged_))return false;
+        const auto read=store.load_closed_checkpoint(source_.world.profile,source_.world.campaign,destination,approved_);
+        return read.status==personal::Status::restored&&pending_inventory::same_members(read.members,merged_)&&current(owner,transfer,retired);
+    }
+};
+}

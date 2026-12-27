@@ -23,6 +23,7 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
         // Recheck actual owner-frame readiness. No repeated begin, even
         // when the role or inventory stamp changed since packet arrival.
         if(!p_->checkpoint_inventory_stamp_current(*row,now)||now<pending.at||
+           (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&p_->checkpoint_dialogue_blocks_inventory(*row,now))||
            now-pending.at>=std::chrono::milliseconds(na::request_ttl_ms(req.verb))||
            (req.ordinal&&(!ri::available(req.verb,inv.stamp->value)||
             (req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(pending.before,inv.stamp->value))))){
@@ -98,6 +99,7 @@ bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::Local
         auto& inv=p_->checkpoint_motion_guest->inventory;const auto now=Clock::now();
         const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||inv.pending||!inv.reply||!inv.received||inv.sent==UINT64_MAX||inv.ordinal==UINT32_MAX||
+           (verb!=na::Verb::refresh_weapon&&p_->checkpoint_dialogue_blocks_inventory_guest(now))||
            (inv.ordinal&&(now<inv.sent_at||now-inv.sent_at<std::chrono::milliseconds(150))))return false;
         ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,inv.received};
         packet.intent=na::Request{*ack,verb,inv.ordinal+1};bool sent=false;

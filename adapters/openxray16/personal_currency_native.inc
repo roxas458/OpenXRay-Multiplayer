@@ -65,13 +65,14 @@ public:
     // actor/CSE, current motion ACK and actual complete durable ruck must all
     // resolve on this owner frame. No stock lookup of the hidden actor.
     static std::optional<guest_story::native::HostActorView> managed_source(
-        const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,const personal::State& expected){
+        const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,const personal::State& expected,
+        const native::WalletRead* read=nullptr){
         const auto first=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
         if(!first||!guest_story::same_owner_scope(first->scope,exact)||!expected.money||!personal::valid(expected)||
            !first->actor||!first->entity||!first->inventory_owner||!first->client||!first->level||first->actor==g_actor||
            exact.role!=guest_story::Role::managed_host_participant||
            first->inventory_owner!=exact.info_owner||first->actor!=exact.actor||first->entity->ID!=exact.native_actor)return {};
-        const auto sampled=pending_inventory::sample_managed(exact);
+        const auto sampled=read?(*read)(exact):pending_inventory::sample_managed(exact);
         if(!sampled||!(*sampled==expected))return {};
         const auto fresh=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
         if(!fresh||!guest_story::same_owner_scope(fresh->scope,exact)||fresh->actor!=first->actor||fresh->entity!=first->entity||
@@ -204,6 +205,15 @@ std::optional<std::uint32_t> managed_wallet(const Ticket& ticket,const Proof& pr
     }catch(...){return {};}
 #else
     (void)ticket;(void)proof;(void)exact;(void)expected;return {};
+#endif
+}
+
+std::optional<std::uint32_t> managed_wallet_observed(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,
+    const personal::State& expected,const WalletRead& read)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{return read&&NativeFields::managed_source(ticket,proof,exact,expected,&read)?expected.money:std::nullopt;}catch(...){return {};}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)expected;(void)read;return {};
 #endif
 }
 

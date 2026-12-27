@@ -1,6 +1,9 @@
+#include "oxrmp/remote_live_weather.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/remote_native_motion.hpp"
 #include "oxrmp/remote_native_scene.hpp"
+#include "oxrmp/remote_native_scene_detail.hpp"
+#include "oxrmp/remote_native_scene_death.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace nr=native_guest_role;namespace nm=native_guest_motion;
@@ -83,6 +86,19 @@ int main(){
     CHECK(got&&got->frame.ordinal==stale.ordinal&&got->received_at==200&&got->jump_at==200);
     CHECK(!wake.take(252)&&!wake.push(next,260));
     namespace rm=remote_native_motion;namespace ns=native_solved_body;
+    // Deterministic receipt retention budget at the active send cadence:
+    // a 200ms RTT overlaps later grants; every issued sample still inside
+    // the unchanged 750ms source TTL must survive modulo ring wrap.
+    std::array<unsigned,rm::active_feedback_receipts> receipts{};
+    for(unsigned sequence=1;sequence<=4*receipts.size();++sequence){
+        receipts[sequence%receipts.size()]=sequence;
+        for(unsigned prior=sequence;prior>=1;--prior){
+            if((sequence-prior)*rm::active_feedback_period>=rm::source_ttl)break;
+            CHECK(receipts[prior%receipts.size()]==prior);
+        }
+        if(sequence>2)CHECK(receipts[(sequence-2)%receipts.size()]==sequence-2);
+    }
+    CHECK(rm::active_feedback_period==std::chrono::milliseconds(100)&&rm::feedback_period==std::chrono::milliseconds(250));
     const bootstrap::Token checkpoint{90,71,3,7};
     ns::Sample solved{{{120,0,350},0,1000},0,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,
         ns::Stance::standing,false,false,true,false,true};
@@ -130,6 +146,105 @@ int main(){
     CHECK(scene_mirror.apply(scene,42,receive)&&!scene_mirror.apply(scene,42,receive+milliseconds(50)));
     auto initial=scene_mirror.fresh(receive);CHECK(initial&&initial->received==receive&&initial->living->sequence==initial->roster->sequence);
     CHECK(scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-38))&&!scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-37)));
+    namespace rd=remote_live_scene::detail;namespace ni=native_npc_identity;
+    namespace nc=native_combat;namespace np=native_npc_perception;namespace vo=visual_overlay;
+    rd::Frame detail_request{rd::Op::subscribe,checkpoint,2,1,1,grant};detail_request.tag.fill(0x5a);
+    const auto detail_request_bytes=rd::wire::encode(detail_request);
+    CHECK(rd::wire::decode(detail_request_bytes.data(),detail_request_bytes.size())&&rd::channel(detail_request.op)==0);
+    rd::Frame detail{rd::Op::snapshot,checkpoint,2,1,1,grant};detail.host_model=23;detail.tag.fill(0x5a);
+    detail.identity=ni::Page{ni::Op::snapshot,rs::scope(grant.scope),1,1,0,{{1,19,29,AgentKind::stalker,UINT32_MAX,"Actual name"}}};
+    nc::Row host_gear{nc::Domain::host,0,0,0,0,23,65,{vo::Kind::idle,0,77,1000,false},3,{1,2,3},0};
+    nc::Row npc_gear{nc::Domain::npc,1,0,0,0,19,65,{vo::Kind::reload,81,77,1000,false},2,{1,2,3},0};
+    npc_gear.stock.reload_phase=vo::ReloadPhase{100,1000,1000,1};
+    npc_gear.stock.weapon_mount=vo::WeaponMount{22,33,1,2,true};
+    detail.gear=nc::Frame{nc::Op::weapon_mount_snapshot,rs::scope(grant.scope),1,{host_gear,npc_gear},{0,0}};
+    detail.motion=np::Frame{np::Op::sight_snapshot,rs::scope(grant.scope),1,80,
+        {{1,19,np::Engagement::unknown,false,np::CreatureCycle{81,100,1000,1000,false,1,false},{},{}}}};
+    CHECK(rd::valid(detail));
+    const auto detail_bytes=rd::wire::encode(detail);
+    const auto decoded_detail=rd::wire::decode(detail_bytes.data(),detail_bytes.size());
+    CHECK(decoded_detail&&decoded_detail->identity->rows==detail.identity->rows&&decoded_detail->gear->rows==detail.gear->rows&&
+        decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op)==2);
+    CHECK(!rd::wire::decode(detail_bytes.data(),detail_bytes.size()-1));
+    auto wrong_detail=detail;wrong_detail.identity->rows[0].kind=AgentKind::mutant;CHECK(!rd::valid(wrong_detail));
+    wrong_detail=detail;wrong_detail.motion->rows[0].engagement=np::Engagement::self;CHECK(!rd::valid(wrong_detail));
+    wrong_detail=detail;wrong_detail.gear->rows[1].model++;CHECK(!rd::valid(wrong_detail));
+    rd::Mirror details;CHECK(details.apply(detail,*initial,receive));
+    CHECK(!details.apply(detail,*initial,receive+milliseconds(50)));
+    auto projection=details.fresh(*initial,receive+milliseconds(100));
+    CHECK(projection&&projection->names->rows[0].name=="Actual name"&&projection->combat.count(0)&&projection->combat.count(1)&&
+        projection->cycles.at(1).age_ms==180);
+    const auto gear=projection->combat.at(1);const auto* row=nc::match(gear,nc::Domain::npc,1,19);
+    CHECK(row&&row->addons==2&&row->stock.held_model==77&&nc::reload_phase_age(gear,row)==100);
+    auto late=details.fresh(*initial,receive+milliseconds(500));
+    CHECK(late&&late->combat.empty()&&late->cycles.empty()&&late->names->rows.size()==1);
+    // A detail packet on the independent channel may arrive before its OY
+    // parent. Do not display it or restart its age when the parent arrives.
+    auto scene_after=scene;scene_after.serial=2;scene_after.roster->sequence=2;
+    rs::Mirror parents;CHECK(parents.apply(scene,42,receive));
+    rd::Mirror crossed;
+    detail.serial=2;detail.scene=2;detail.identity->sequence=detail.gear->sequence=detail.motion->sequence=2;
+    CHECK(crossed.receive(detail,parents.fresh(receive),1,receive+milliseconds(100)));
+    auto not_yet=crossed.fresh(*initial,receive+milliseconds(100));CHECK(not_yet&&not_yet->names->rows.empty());
+    CHECK(parents.apply(scene_after,42,receive+milliseconds(200)));
+    auto parent=parents.fresh(receive+milliseconds(200));CHECK(parent&&crossed.on_scene(parent,2,receive+milliseconds(200)));
+    projection=crossed.fresh(*parent,receive+milliseconds(220));
+    CHECK(projection&&projection->cycles.at(1).age_ms==200);
+    wrong_detail=detail;wrong_detail.serial=3;wrong_detail.identity->sequence=wrong_detail.gear->sequence=wrong_detail.motion->sequence=3;
+    wrong_detail.gear->rows[1].cm[0]++;CHECK(!crossed.apply(wrong_detail,*parent,receive+milliseconds(230)));
+    detail.serial=3;detail.identity->sequence=detail.gear->sequence=detail.motion->sequence=3;
+    detail.gear->rows.clear();detail.gear->source_age_ms.clear();detail.motion->rows.clear();detail.motion->source_age_ms=0;
+    CHECK(crossed.apply(detail,*parent,receive+milliseconds(240)));
+    projection=crossed.fresh(*parent,receive+milliseconds(240));
+    CHECK(projection&&projection->combat.empty()&&projection->cycles.empty()&&!projection->names->rows.empty());
+    CHECK(crossed.on_scene({},3,receive+milliseconds(250)));
+    projection=crossed.fresh(*parent,receive+milliseconds(250));CHECK(projection&&projection->names->rows.empty());
+    namespace dd=remote_live_scene::death;namespace cp=corpse_pose;
+    // The actual finite native death clip cannot be displayed until the
+    // complete authoritative roster of that exact incarnation is dead.
+    auto dead_scene=scene_after;dead_scene.serial=3;dead_scene.roster->sequence=3;
+    dead_scene.roster->rows[0].second=AgentLife::dead;dead_scene.living.erase(dead_scene.living.begin());
+    rs::Mirror death_parent;CHECK(death_parent.apply(scene_after,42,receive));
+    dd::Frame death_request{dd::Op::subscribe,checkpoint,2,1,2,grant};death_request.tag.fill(0x5a);
+    const auto death_request_bytes=dd::wire::encode(death_request);
+    CHECK(dd::wire::decode(death_request_bytes.data(),death_request_bytes.size())&&dd::channel(death_request.op)==0);
+    const auto death_clip=vo::clip_id("stand_death_0",vo::Kind::death);CHECK(death_clip);
+    const nc::Row dying_row{nc::Domain::npc,1,0,0,0,19,0,{vo::Kind::death,death_clip,0,0,false},0,{1,2,3},0};
+    dd::Frame death_frame{dd::Op::snapshot,checkpoint,2,1,3,grant};death_frame.tag.fill(0x5a);
+    death_frame.dying=nc::Frame{nc::Op::timed_snapshot,rs::scope(grant.scope),1,{dying_row},{20}};
+    death_frame.phases.push_back({np::CreatureCycle{death_clip,100,1000,1000,true,0,false},1});
+    CHECK(dd::valid(death_frame));
+    const auto death_bytes=dd::wire::encode(death_frame);const auto parsed_death=dd::wire::decode(death_bytes.data(),death_bytes.size());
+    CHECK(parsed_death&&parsed_death->dying->rows==death_frame.dying->rows&&parsed_death->phases==death_frame.phases&&dd::channel(death_frame.op)==2);
+    CHECK(!dd::wire::decode(death_bytes.data(),death_bytes.size()-1));
+    auto bad_death=death_frame;bad_death.phases[0].cycle.stop=false;CHECK(dd::wire::encode(bad_death).empty());
+    bad_death=death_frame;bad_death.phases[0].cycle.clip++;CHECK(dd::wire::encode(bad_death).empty());
+    dd::Mirror death_mirror;CHECK(death_mirror.receive(death_frame,death_parent.fresh(receive),2,receive+milliseconds(100)));
+    CHECK(!death_mirror.fresh(*death_parent.fresh(receive),receive+milliseconds(100)));
+    CHECK(death_parent.apply(dead_scene,42,receive+milliseconds(200)));
+    auto death_image=death_parent.fresh(receive+milliseconds(200));
+    CHECK(death_image&&death_mirror.on_scene(death_image,3,receive+milliseconds(200)));
+    auto death_projection=death_mirror.fresh(*death_image,receive+milliseconds(220));
+    CHECK(death_projection&&death_projection->dying->rows.size()==1&&death_projection->phases.at(1).age_ms==140);
+    auto stale_death=death_mirror.fresh(*death_image,receive+milliseconds(580));
+    CHECK(stale_death&&stale_death->dying->rows.empty());
+    // An actual settled physical rig replaces the finite animation forever
+    // for this incarnation, even if a later signed old clip is observed.
+    const cp::Q identity_q{0,0,0,32767};
+    const cp::Snapshot corpse{1,19,31,1,{1,2,3},identity_q,1,0,{{{0,0,0},identity_q}}};
+    CHECK(cp::valid(corpse));
+    bad_death=death_frame;bad_death.corpses={corpse};CHECK(!dd::valid(bad_death));
+    auto corpse_frame=death_frame;corpse_frame.serial=2;corpse_frame.dying->sequence=2;
+    corpse_frame.dying->rows.clear();corpse_frame.dying->source_age_ms.clear();corpse_frame.phases.clear();corpse_frame.corpses={corpse};
+    const auto corpse_bytes=dd::wire::encode(corpse_frame);const auto parsed_corpse=dd::wire::decode(corpse_bytes.data(),corpse_bytes.size());
+    CHECK(parsed_corpse&&parsed_corpse->corpses==corpse_frame.corpses&&death_mirror.receive(corpse_frame,death_image,3,receive+milliseconds(300)));
+    death_projection=death_mirror.fresh(*death_image,receive+milliseconds(300));
+    CHECK(death_projection&&death_projection->corpses->rows==corpse_frame.corpses&&death_projection->dying->rows.empty());
+    death_frame.serial=3;death_frame.dying->sequence=3;
+    CHECK(death_mirror.receive(death_frame,death_image,3,receive+milliseconds(350)));
+    death_projection=death_mirror.fresh(*death_image,receive+milliseconds(350));
+    CHECK(death_projection&&death_projection->dying->rows.empty()&&death_projection->corpses->rows.empty());
+    CHECK(death_mirror.on_scene({},4,receive+milliseconds(400))&&!death_mirror.fresh(*death_image,receive+milliseconds(400)));
     const auto full=*scene.roster;
     // Withdraw immediately without forgetting any used lifetime.
     scene.serial=2;scene.roster->sequence=2;scene.roster->complete=false;scene.roster->source_age_ms=0;
@@ -144,5 +259,44 @@ int main(){
     auto replaced=scene;replaced.roster->rows.erase(replaced.roster->rows.begin());
     replaced.roster->rows.emplace_back(1+max_campaign_agents,AgentLife::alive);
     CHECK(scene_mirror.apply(replaced,42,receive+milliseconds(300)));
+    namespace rw=remote_live_weather;
+    rw::Frame env_request{rw::Op::subscribe,checkpoint,2,1,grant};env_request.tag.fill(0x5a);
+    const auto env_request_bytes=rw::wire::encode(env_request);
+    CHECK(rw::wire::decode(env_request_bytes.data(),env_request_bytes.size())&&rw::channel(env_request.op)==0);
+    EnvironmentState sky;sky.level=42;sky.revision=7;sky.sky_ms=environment_day-100;sky.clock_ms=environment_day-150;
+    sky.factor_milli=2500;sky.clock_factor_milli=3000;sky.remaining_ms=600;sky.frame_key={1,2};sky.frame_ms={environment_day-200,400};
+    sky.cycle="clear";sky.effect="fx_surge_day_3";
+    rw::Frame env_sample{rw::Op::snapshot,checkpoint,2,1,grant,sky,40};env_sample.tag.fill(0x5a);
+    auto env_bytes=rw::wire::encode(env_sample);const auto loaded_sky=rw::wire::decode(env_bytes.data(),env_bytes.size());
+    CHECK(loaded_sky&&loaded_sky->sky&&*loaded_sky->sky==sky&&rw::channel(env_sample.op)==1);
+    CHECK(!rw::wire::decode(env_bytes.data(),env_bytes.size()-1));
+    auto invalid_env=env_request;invalid_env.sky=sky;CHECK(rw::wire::encode(invalid_env).empty());
+    invalid_env=env_sample;invalid_env.source_age=rw::max_source_age+1;CHECK(rw::wire::encode(invalid_env).empty());
+    rw::Mirror env_mirror;CHECK(!env_mirror.apply(env_sample,41,receive));
+    CHECK(env_mirror.apply(env_sample,42,receive)&&!env_mirror.apply(env_sample,42,receive+milliseconds(10)));
+    auto projected=env_mirror.fresh(receive+milliseconds(40));
+    CHECK(projected&&projected->timing.sky_ms==100&&projected->timing.clock_ms==90&&projected->timing.remaining_ms==400);
+    CHECK(!environment_visual_current(sky,env_mirror.fresh(receive+milliseconds(300))->timing));
+    CHECK(!env_mirror.fresh(receive+rw::ttl-milliseconds(40)));
+    ++env_sample.serial;CHECK(!env_mirror.apply(env_sample,42,receive+milliseconds(500))); // duplicate host source not fresh
+    ++env_sample.sky->revision;env_sample.sky->effect.clear();env_sample.sky->remaining_ms=0;
+    CHECK(env_mirror.apply(env_sample,42,receive+milliseconds(500))&&env_mirror.fresh(receive+milliseconds(500)));
+    // Legacy v1 remains byte-identical; v2 adds only exact stock phase and
+    // recipient-specific settled outcome. Expiry never extends from sky renewal.
+    env_request.stage_protocol=true;auto phase_req=rw::wire::encode(env_request);
+    CHECK(phase_req[2]==2&&rw::wire::decode(phase_req.data(),phase_req.size())->stage_protocol);
+    auto phase_frame=env_sample;phase_frame.stage_protocol=true;phase_frame.sky=sky;phase_frame.sky->revision=11;phase_frame.serial=11;
+    phase_frame.stage=rw::Stage{147,200,15};phase_frame.outcome=rw::Outcome{22,grant.solved.step,rw::OutcomeKind::covered,1650};
+    const auto phase_bytes=rw::wire::encode(phase_frame);auto decoded_phase=rw::wire::decode(phase_bytes.data(),phase_bytes.size());
+    CHECK(decoded_phase&&decoded_phase->stage&&decoded_phase->stage->phase==147&&decoded_phase->outcome&&decoded_phase->outcome->kind==rw::OutcomeKind::covered);
+    auto invalid_phase=phase_frame;invalid_phase.stage_protocol=false;CHECK(rw::wire::encode(invalid_phase).empty());
+    invalid_phase=phase_frame;invalid_phase.outcome->step++;CHECK(rw::wire::encode(invalid_phase).empty());
+    invalid_phase=phase_frame;invalid_phase.stage->phase=190;CHECK(rw::wire::encode(invalid_phase).empty());
+    rw::HostExtras extras;const auto& ownid=grant.scope.identity;
+    extras.outcomes[0]=rw::HostOutcome{ownid.member,ownid.birth,ownid.native_client,ownid.id,*phase_frame.outcome};
+    CHECK(rw::personal(extras,grant));auto wrong_owner=grant;wrong_owner.scope.identity.birth++;CHECK(!rw::personal(extras,wrong_owner));
+    rw::Mirror phase_mirror;CHECK(phase_mirror.apply(phase_frame,42,receive));
+    CHECK(phase_mirror.fresh(receive)->outcome&&phase_mirror.fresh(receive)->stage);
+    CHECK(!phase_mirror.fresh(receive+milliseconds(100))->outcome&&phase_mirror.fresh(receive+milliseconds(100))->stage);
     std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
 }

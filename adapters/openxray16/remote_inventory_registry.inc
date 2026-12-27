@@ -1,0 +1,307 @@
+// Actual authenticated remote inventory provider. This path does not use
+// the loopback fixture's Runtime, environment opt-in or an observer bag.
+// Every admitted action resolves the same live NativeReceipt, managed
+// CActor, exact StockRuck child tickets and owner's immutable Handoff.
+std::optional<checkpoint_transfer::NativeReceipt> remote_inventory_receipt(Row& r){
+    if(!r.managed||!r.managed->remote_active||!remote_receipt_current(handle(r),r.lease,r.member,r.managed->exact))return {};
+    const auto role=r.managed->role_life.mark();const auto& pending=r.managed->remote_active->pending;
+    std::optional<checkpoint_transfer::NativeReceipt> found;
+    for(const auto& receipt:endpoint_.checkpoint_native_host_receipts())if(receipt.live()&&
+        receipt.side()==checkpoint_transfer::NativeSide::host&&receipt.link_lifetime().same(r.lease.control_lifetime())&&
+        receipt.owner_lifetime().same(role)&&observer_action::same(receipt.member(),r.member)&&
+        receipt.request_serial()==pending.request_serial()&&bootstrap::same(receipt.offer(),pending.offer())&&
+        receipt.digest()==pending.digest()&&receipt.content_digest()==pending.content_digest()){
+        if(found)return {};found=receipt;
+    }
+    return found;
+}
+bool remote_inventory_world(Row& r)const{
+    if(!remote_pending_mode_||!frame_active_||thread_!=std::this_thread::get_id()||!gate_ready()||
+       !g_pGameLevel||&Level()!=scope_.scene||Level().Server!=&server_||!r.managed||!r.managed->remote_active||
+       r.managed->closing||!r.participant||!r.managed->ruck||r.participant->ruck_!=r.managed->ruck.get())return false;
+    const auto& active=*r.managed->remote_active;const auto writer=party_rollback::host_writer_scope();
+    const auto authority=native::companion_authority();const auto load=managed_scripted_emission::native_load_serial();
+    return active.world.valid()&&active.custody.owns(r.managed->role_life.mark())&&
+        observer_action::same(active.durable.member.key,r.member)&&
+        writer.valid()&&writer.epoch==active.world.epoch&&writer.actor==active.world.actor&&
+        writer.level==active.durable.checkpoint.level&&writer.world==active.world.world&&
+        authority.open()&&authority.endpoint==&endpoint_&&authority.session==scope_.session&&authority.world==scope_.world&&
+        private_route_native::scene_serial(&Level())==active.world.scene_birth&&load==active.world.stock_load&&
+        (!remote_fault_load_||load>remote_fault_load_);
+}
+bool remote_inventory_context()const{
+    return !Device.Paused()&&!g_bRendering&&!Device.dwPrecacheFrame&&!staging_&&prepared_clients_exact()&&
+        !managed_sleep::busy()&&!managed_clock_change::checkpoint_blocked()&&!party_rollback::actions_blocked()&&
+        !pending_inventory::managed_checkpoint_faulted()&&!pending_inventory::managed_world_drop_blocked()&&party_rollback::native_custody_clear()
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        &&!typed_stock_quest::native::transaction_active()
+#endif
+        ;
+}
+std::optional<personal::State> remote_inventory_capture(Row& r,u64 step){
+    if(!remote_inventory_world(r)||!remote_inventory_receipt(r)||!r.managed->started||!r.managed->held||
+       !r.managed->story||r.managed->wound_capture_fault||r.managed->medkit_fault||!r.participant->checkpoint_resources_clear()||
+       !r.participant->actor_||r.participant->actor_==g_actor||!r.participant->actor_->g_Alive()||!complete_supply_scene(r))return {};
+    u64 physical{};if(!r.participant->body_native_exact(physical)||physical!=step||
+       (r.managed->wound_known&&!r.participant->wound_clock_current(step)))return {};
+    const auto state=r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
+    auto& active=*r.managed->remote_active;
+    if(!state||!pending_inventory::managed_checkpoint_state(*state)||
+       !active.custody.snapshot_live(active.durable,r.managed->role_life.mark(),*state))return {};
+    return state;
+}
+bool remote_inventory_ack(Row& r,const native_guest_action::Accepted& accepted,u64 step,bool solved){
+    namespace nr=native_guest_role;
+    if(!remote_inventory_world(r)||!remote_inventory_receipt(r)||!r.managed->exact.managed||!r.managed->solved||
+       !accepted.lease().same_lifetime(r.lease)||!accepted.live(managed_action_now()))return false;
+    const auto ack=endpoint_.native_guest_role_current(r.lease);const auto& req=accepted.request().ack;
+    const auto& m=*r.managed;const auto& scope=*m.exact.managed;
+    if(!ack||!nr::follows(req.scope,ack->scope)||req.sequence>ack->sequence||req.solved.role!=ack->solved.role||
+       req.solved.step>ack->solved.step||ack->scope.identity.id!=m.exact.native_actor||
+       ack->scope.identity.native_client!=m.exact.native_client||ack->scope.identity.birth!=scope.birth||
+       ack->scope.identity.member!=r.member.player()||ack->scope.grant!=scope.grant||ack->scope.world!=m.exact.generation||
+       !(ack->scope.token==r.lease.offer().token)||ack->solved.role!=scope.role||ack->solved.step>m.solved->step)return false;
+    if(solved)return m.solved->step==step&&acknowledged_motion(handle(r),r.lease,r.member,m.exact);
+    // On the next physical step the previous private solved ACK remains the
+    // exact admission input; do not mint a new role before sampling HP.
+    return m.solved->step==m.applied_step&&step>m.applied_step;
+}
+// Raw native inventories of other physical owners are independently read
+// without advancing their physiology before their own frame. The exclusive
+// transaction may not alter their real bags, resource identity or slots.
+std::optional<std::vector<IndependentEquipmentPeer>> remote_inventory_peers(const Row& selected,u64 step){
+    std::vector<IndependentEquipmentPeer> peers;peers.reserve(bootstrap::max_managed_guests);
+    std::size_t active_count=0;
+    for(auto& row:rows_)if(row){
+        if(!row->managed||!row->managed->remote_active||!row->participant||!remote_inventory_world(*row)||
+           !remote_inventory_receipt(*row)||!complete_supply_scene(*row)||!row->managed->ruck||
+           row->managed->wound_capture_fault||row->managed->medkit_fault)return {};
+        ++active_count;if(&*row==&selected)continue;
+        const auto mark=row->managed->role_life.mark(),bag=row->managed->ruck->pickup_bag();
+        u64 physical{};if(!row->participant->body_native_exact(physical)||physical!=step||!row->participant->checkpoint_resources_clear()||
+           row->managed->remote_active->inventory_medkit||row->managed->remote_active->inventory_pickup||row->managed->remote_active->inventory_receipt)return {};
+        const auto exact=[&](const auto& e){return exact_supply(*row,e);};
+        auto state=row->managed->ruck->capture_inventory(exact);
+        if(state&&state->outfit)state->native_worn=row->managed->ruck->capture_worn_identity(exact);
+        if(!state||(!state->outfit&&!pending_inventory::managed_state(*state))||
+           (state->outfit&&(!state->native_worn||state->native_worn->logical!=state->outfit))||
+           !row->managed->role_life.mark().same(mark)||!row->managed->ruck->pickup_bag().same(bag))return {};
+        peers.push_back({row->lease,mark,bag,*state,row->participant->actor_->Visual(),row->participant->actor_->GetCForm()});
+    }
+    return active_count==peers.size()+1u&&active_count<=bootstrap::max_managed_guests?
+        std::optional<std::vector<IndependentEquipmentPeer>>{std::move(peers)}:std::nullopt;
+}
+bool remote_inventory_mutation_ready(Row& r,const personal::State& state,u64 step){
+    const auto& m=*r.managed;auto& p=*r.participant;
+    return remote_inventory_context()&&m.wound_known&&m.metabolism_known&&m.psy_known&&state.wounds&&state.metabolism&&state.psy_health_bits&&
+        !state.detector&&!m.medkit.active()&&!m.medkit_request&&!m.drop_pending&&!m.independent_ground&&
+        !m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending()&&!m.controller.zone_pull_pending()&&
+        p.wound_clock_current(step)&&p.damage_wound_owner(p.committed_jacket())&&bool(state.native_worn)==bool(p.committed_jacket());
+}
+native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::State& actual,u64 step,native_guest_action::Status status){
+    namespace na=native_guest_action;
+    auto value=known_supply_outcome(status,actual,na::refresh_weapon_cap);
+    if(!remote_inventory_mutation_ready(r,actual,step)||!remote_inventory_peers(r,step))return value;
+    const auto role=r.managed->role_life.mark();auto& active=*r.managed->remote_active;auto& p=*r.participant;
+    const bool worn=actual.native_worn.has_value();
+    if(!p.wound_medicine_.active()){
+        if((!worn||active.custody.worn_pm_source(role,actual))&&
+           (worn?managed_supply::hand::project_worn(actual,!actual.hand):managed_supply::hand::project(actual,!actual.hand)))
+            value.capabilities|=actual.hand?na::holster_pm_cap:na::equip_pm_cap;
+        value.jacket_activation_available=active.custody.jacket_activation_source(role,actual,!worn);
+    }
+    if(!worn&&medkit_count(actual)){
+        const auto recipe=managed_medkit::installed_recipe(personal::Kind::medkit,true);
+        if(recipe&&p.medkit_treatment_ready(*recipe)&&managed_medkit::can_use(*recipe,p.actor_->GetfHealth(),
+           p.actor_->conditions().GetMaxHealth(),!actual.wounds->rows.empty()))value.capabilities|=na::use_medkit_cap;
+    }
+    // Cheap capacity and original interaction-origin proof at each stamp;
+    // exact detached native unit trial, eye ray and CSE removal on request.
+    if(!worn&&resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit)&&
+       managed_supply::world_pickup::project(actual,personal::Kind::medkit)&&managed_pickup_origin(r))value.capabilities|=na::pickup_medkit_cap;
+    return na::valid(value)?value:na::Outcome{na::Status::recovery};
+}
+native_guest_action::Outcome remote_inventory_fault(Row& r){
+    namespace na=native_guest_action;
+    if(r.managed){
+        (void)managed_supply::reload::journal().fault_after(r.managed->role_life.mark());
+        r.managed->medkit_fault=true;r.managed->wound_capture_fault=true;
+        const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;
+        party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),r.managed->exact.world);
+    }
+    return {na::Status::recovery};
+}
+// Reuse the same native stock jacket slot/retained original skin inverse
+// and complete readback as the local provider. The remote Handoff is the
+// owner, never the loopback pending_inventory Runtime.
+managed_supply::reload::Outcome remote_jacket_slot(Row& r,const personal::State& before,bool equip,u64 step){
+    namespace gear=managed_supply::reload;
+    auto& m=*r.managed;auto& p=*r.participant;auto& stock=*m.ruck;const auto role=m.role_life.mark();
+    if(!gear::journal().owns(role)||!m.remote_active->custody.jacket_activation_source(role,before,equip))return {gear::Status::denied,before};
+    const auto source=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto prior=stock.capture(source);if(!prior||!(*prior==before)||!p.wound_clock_current(step))return {gear::Status::recovery,{}};
+    auto projected=before;bool inverse_fault=false,applied=false;
+    if(equip){
+        applied=stock.visit_passive_jacket(source,owned,[&](auto& jacket,const auto& child,u16 logical,const auto& slot){
+            return p.jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,[&](const personal::NativeWornOutfit& identity){
+                if(!gear::journal().owns(role)||!complete_supply_scene(r)||stock.exact_worn_jacket(source,owned)!=&jacket||!p.wound_clock_current(step))return false;
+                auto actual=stock.capture_inventory(source);const auto wounds=p.capture_wounds(step,&jacket);
+                const auto metabolism=p.capture_metabolism(step,&jacket);const auto psyche=p.capture_psy(step,&jacket);const auto survival=profile_survival(r);
+                auto item=std::find_if(projected.items.begin(),projected.items.end(),[&](const auto& i){return i.id==logical&&i.kind==personal::Kind::jacket;});
+                if(!actual||!wounds||!metabolism||!psyche||!survival||item==projected.items.end()||
+                   personal::condition_word(jacket.GetCondition())!=identity.condition_bits||!personal::exact_jacket_condition(*item,jacket.GetCondition()))return false;
+                projected.outfit=logical;projected.native_worn=identity;
+                auto native=std::find_if(actual->items.begin(),actual->items.end(),[&](const auto& i){return i.id==logical&&i.kind==personal::Kind::jacket;});
+                if(native==actual->items.end()||!personal::exact_jacket_condition(*native,jacket.GetCondition()))return false;
+                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;
+                return *actual==projected&&pending_inventory::managed_worn_checkpoint_state(*actual);
+            },true);
+        },true,role);
+    }else{
+        projected.outfit=0;projected.native_worn.reset();
+        applied=stock.visit_worn_jacket(source,owned,[&](auto& jacket,const auto& child,u16 logical,const auto& slot){
+            return p.jacket_skin_remove(jacket,child,logical,slot,inverse_fault,[&]{
+                const auto actual=stock.capture(source);return actual&&*actual==projected&&complete_supply_scene(r)&&gear::journal().owns(role);
+            });
+        },role);
+    }
+    const auto after=stock.capture(source);
+    if(inverse_fault||!after||!complete_supply_scene(r)||!gear::journal().owns(role))return {gear::Status::recovery,{}};
+    if(!applied)return *after==before?gear::Outcome{gear::Status::denied,after}:gear::Outcome{gear::Status::recovery,{}};
+    if(!(*after==projected)||!m.remote_active->custody.note_jacket_activation(role,before,*after,equip))return {gear::Status::recovery,{}};
+    return {gear::Status::applied,after};
+}
+native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State& before,u64 step,native_guest_action::Verb verb){
+    namespace na=native_guest_action;namespace gear=managed_supply::reload;
+    auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
+    if(!remote_native_inventory::available(verb,denied)||!remote_inventory_mutation_ready(r,before,step))return denied;
+    const auto peers=remote_inventory_peers(r,step);if(!peers)return denied;
+    const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
+    const bool jacket=na::jacket_active_verb(verb),equip=verb==na::Verb::activate_jacket||verb==na::Verb::equip_pm;
+    if(!jacket&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
+    const auto prior=remote_inventory_capture(r,step);if(!prior||!(*prior==before)||!gear::journal().begin(role))return denied;
+    try{
+        auto& stock=*r.managed->ruck;auto* visual=r.participant->actor_->Visual();auto* form=r.participant->actor_->GetCForm();
+        const auto result=jacket?remote_jacket_slot(r,before,equip,step):stock.set_carried_pm_hand(before,equip,
+            [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+        if(result.status==gear::Status::recovery||!result.state||!gear::journal().owns(role)||!r.managed->role_life.mark().same(role)||
+           !r.managed->ruck->pickup_bag().same(bag)||(!jacket&&(r.participant->actor_->Visual()!=visual||r.participant->actor_->GetCForm()!=form)))return remote_inventory_fault(r);
+        const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
+        if(!after||!(*after==*result.state)||!others||!same_independent_equipment_peers(*peers,*others)||
+           (result.status==gear::Status::denied&&!(*after==before))||!gear::journal().finish(role))return remote_inventory_fault(r);
+        if(result.status==gear::Status::denied)return remote_inventory_outcome(r,*after,step,na::Status::denied);
+        auto reply=remote_inventory_outcome(r,*after,step,na::Status::applied);
+        if(jacket){reply.native_jacket_activate=equip;reply.native_jacket_deactivate=!equip;}
+        else if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);
+        return na::matches_verb(verb,reply)?reply:remote_inventory_fault(r);
+    }catch(...){return remote_inventory_fault(r);}
+}
+// F removes one actual verified ordinary public medkit, including the
+// original pristine CoP S_FOOD alias through the stock DestroyObject path.
+// A private unit is credited only after exact public CSE and local net_Destroy
+// witnesses; no peer supplies the item ID, world location or private metadata.
+native_guest_action::Outcome remote_inventory_pickup_begin(Row& r,const personal::State& before,u64 step){
+    namespace na=native_guest_action;namespace wp=managed_supply::world_pickup;
+    const auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
+    if(!remote_native_inventory::available(na::Verb::pickup_medkit,denied)||!remote_inventory_mutation_ready(r,before,step)||
+       !managed_pickup_origin(r)||!remote_inventory_peers(r,step))return denied;
+    auto& active=*r.managed->remote_active;auto& bag=*r.managed->ruck;const auto mark=bag.pickup_bag();
+    if(active.inventory_pickup||!bag.can_pickup(before,[&](const auto& e){return exact_supply(r,e);},personal::Kind::medkit))return denied;
+    try{
+        const auto key=ground_native::begin_pickup(*r.participant->actor_,mark,personal::Kind::medkit);
+        if(!key){if(!wp::journal().blocked())return denied;wp::journal().fail();return remote_inventory_fault(r);}
+        if(key->kind!=personal::Kind::medkit||key->box||!key->bag.same(mark)||!wp::journal().blocked()){
+            wp::journal().fail();return remote_inventory_fault(r);
+        }
+        active.inventory_pickup.emplace(RemoteActive::InventoryPickup{*key,before});return {na::Status::pending};
+    }catch(...){if(!wp::journal().blocked())return denied;wp::journal().fail();return remote_inventory_fault(r);}
+}
+bool remote_inventory_pickup_step(Row& r,u64 step){
+    namespace na=native_guest_action;namespace wp=managed_supply::world_pickup;using S=managed_supply::world_drop::Status;
+    auto& active=*r.managed->remote_active;if(!active.inventory_pickup)return true;
+    const auto& key=active.inventory_pickup->key;const auto& before=active.inventory_pickup->before;
+    const auto fault=[&](){wp::journal().fail();active.inventory_receipt=remote_inventory_fault(r);return false;};
+    const auto& mark=r.managed->role_life.mark();
+    if(wp::journal().state(key,wp::Clock::now())!=S::pending||!r.managed->ruck->pickup_bag().same(key.bag)||
+       !active.custody.owns(mark))return fault();
+    // An ordinary pending removal must not close the live role: the global
+    // journal blocks a NEW mutation/save, not exact already-paid settlement.
+    const auto current=remote_inventory_capture(r,step);const auto peers=remote_inventory_peers(r,step);
+    if(!current||!peers)return true; // bounded wait until same exact bag/body proof, never borrow another guest
+    if(current->items!=before.items||current->money!=before.money||current->hand!=before.hand||
+       current->outfit!=before.outfit||current->detector!=before.detector||current->native_worn!=before.native_worn)return fault();
+    const auto expected=wp::project(*current,key.kind);if(!expected)return fault();
+    try{
+        const auto result=ground_native::poll_pickup(key);
+        if(result==S::pending)return true;
+        if(result!=S::applied)return fault();
+        auto& bag=*r.managed->ruck;
+        if(!bag.grant_removed_supply(key,*current,[&](const auto& e){return exact_supply(r,e);},
+           [&](auto& e,const auto& birth,auto& ticket){return assign_supply(r,e,birth,ticket);},
+           [&](auto& e,const auto& ticket){return remove_supply(r,e,ticket);})||!complete_supply_scene(r))return fault();
+        const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
+        if(!after||!(*after==*expected)||!others||!same_independent_equipment_peers(*peers,*others)||
+           !wp::journal().credited(key,wp::Clock::now()))return fault();
+        active.inventory_pickup.reset();
+        active.inventory_receipt=remote_inventory_outcome(r,*after,step,na::Status::applied);return true;
+    }catch(...){return fault();}
+}
+// Stage H on the actual owner frame and debit on the NEXT real solved step,
+// after all queued terminal damage and before new physical HP publication.
+// No stale ACK can spend a medkit, and no paid request can be executed twice.
+bool remote_inventory_step(Row& r,u64 step){
+    namespace na=native_guest_action;namespace gear=managed_supply::reload;
+    auto& active=*r.managed->remote_active;
+    if(active.inventory_pickup)return remote_inventory_pickup_step(r,step);
+    if(!active.inventory_medkit)return true;
+    auto pending=std::move(*active.inventory_medkit);active.inventory_medkit.reset();
+    active.inventory_receipt=na::Outcome{na::Status::stale};
+    if(step<=pending.step||!remote_inventory_ack(r,pending.accepted,step,false)||!remote_inventory_context())return true;
+    const auto before=remote_inventory_capture(r,step);if(!before||!remote_inventory_mutation_ready(r,*before,step)||before->native_worn)return true;
+    const auto current=remote_inventory_outcome(r,*before,step,na::Status::idle);
+    const auto peers=remote_inventory_peers(r,step);const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
+    if(!peers||!remote_native_inventory::same_bag(pending.before,current)||!remote_native_inventory::available(na::Verb::use_medkit,current)||
+       !gear::journal().begin(role))return true;
+    try{
+        auto result=consume_managed_medkit(r,personal::Kind::medkit); // actual verified CSE debit and stock condition
+        const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
+        const bool applied=result.status==na::Status::applied;
+        if(!after||!others||!same_independent_equipment_peers(*peers,*others)||!r.managed->ruck->pickup_bag().same(bag)||
+           !gear::journal().owns(role)||(!applied&&(result.status!=na::Status::denied||!(*after==*before)))||
+           (applied&&medkit_count(*after)+1u!=medkit_count(*before))||!gear::journal().finish(role)){
+            active.inventory_receipt=remote_inventory_fault(r);return false;
+        }
+        active.inventory_receipt=remote_inventory_outcome(r,*after,step,result.status);return true;
+    }catch(...){active.inventory_receipt=remote_inventory_fault(r);return false;}
+}
+void remote_inventory_frame(Row& r,u64 step){
+    namespace na=native_guest_action;
+    auto receipt=remote_inventory_receipt(r);if(!receipt)return;
+    auto& active=*r.managed->remote_active;
+    const auto before=remote_inventory_context()?remote_inventory_capture(r,step):std::nullopt;
+    if(!before||!acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact)){
+        // Revoke the old provider stamp, not an already completed outcome.
+        (void)endpoint_.stamp_checkpoint_native_inventory_host(*receipt,r.lease,{na::Status::denied});return;
+    }
+    const auto readiness=remote_inventory_outcome(r,*before,step,na::Status::idle);
+    if(!endpoint_.stamp_checkpoint_native_inventory_host(*receipt,r.lease,readiness))return;
+    if(active.inventory_receipt){
+        if(endpoint_.complete_checkpoint_native_inventory(*receipt,r.lease,*active.inventory_receipt))active.inventory_receipt.reset();
+        return;
+    }
+    if(active.inventory_medkit||active.inventory_pickup)return;
+    const auto role=r.managed->role_life.mark();
+    (void)endpoint_.handle_checkpoint_native_inventory(*receipt,r.lease,[&](const na::Accepted& accepted)->na::Outcome{
+        if(!r.managed->role_life.mark().same(role)||!remote_inventory_ack(r,accepted,step,true)||!remote_inventory_context())return {na::Status::stale};
+        const auto now=remote_inventory_capture(r,step);if(!now||!(*now==*before))return {na::Status::stale};
+        const auto verb=accepted.request().verb;
+        if(verb==na::Verb::subscribe)return readiness;
+        if(verb==na::Verb::refresh_weapon)return remote_inventory_outcome(r,*now,step,na::Status::applied);
+        if(!remote_native_inventory::available(verb,readiness))return remote_inventory_outcome(r,*now,step,na::Status::denied);
+        if(verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||na::jacket_active_verb(verb))return remote_inventory_gear(r,*now,step,verb);
+        if(verb==na::Verb::pickup_medkit)return remote_inventory_pickup_begin(r,*now,step);
+        if(verb==na::Verb::use_medkit){active.inventory_medkit.emplace(RemoteActive::InventoryMedication{accepted,readiness,step});return {na::Status::pending};}
+        return {na::Status::denied};
+    });
+}

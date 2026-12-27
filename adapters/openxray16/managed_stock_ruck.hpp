@@ -897,7 +897,7 @@ public:
         if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
         try{
             auto before=capture(actual);if(!before||!(*before==expected))return {};
-            const auto projected=hand::project(*before,equip);if(!projected)return {S::denied,std::move(before)};
+            const auto projected=before->native_worn?hand::project_worn(*before,equip):hand::project(*before,equip);if(!projected)return {S::denied,std::move(before)};
             const u16 id=equip?projected->hand:before->hand;
             auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.kind==personal::Kind::pm&&u.logical==id;});
             if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return {};

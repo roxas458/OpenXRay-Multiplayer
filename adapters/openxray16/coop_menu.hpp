@@ -141,12 +141,14 @@ class Dialog final: public CUIDialogWnd {
             invite_button_->Enable(!remote_load_wait_&&!remote_flow_.busy());
         }else if(panel==2){
             const auto state=remote_join_menu::host_transfer().state();
-            const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering;
+            const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume;
             const bool ready=bool(party_rollback::host_local_package());
             world_assets_->SetText(ready?remote_join_menu::host_hint(ru_):remote_join_menu::host_save_required(ru_));
             remote_button_->Enable(active||ready);
             remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
-            invite_button_->SetText(remote_join_menu::copy_label(ru_,remote_join_menu::host_transfer().invitation_index()));invite_button_->Enable(state==remote_join_menu::HostState::offering);
+            const auto& transfer=remote_join_menu::host_transfer();
+            invite_button_->SetText(remote_join_menu::copy_label(ru_,transfer.invitation_index(),transfer.offered_invites()).c_str());
+            invite_button_->Enable(state==remote_join_menu::HostState::offering&&transfer.offered_invites()!=0);
         }
     }
     void paste_remote_invitation(){
@@ -197,7 +199,7 @@ class Dialog final: public CUIDialogWnd {
     void remote_host_button(){
         auto& host=remote_join_menu::host_transfer();
         const auto state=host.state();
-        if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering){host.stop();return;}
+        if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume){host.stop();return;}
         menu_session::Settings cfg;
         if(!remote_endpoint(cfg)||!host.start(cfg.address,cfg.port)){
             remote_status(remote_join_menu::text(remote_join_menu::HostState::refused,ru_));host_shown_=remote_join_menu::HostState::refused;return;
@@ -335,7 +337,9 @@ class Dialog final: public CUIDialogWnd {
         if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}
         if(role==Role::client&&remote_panel_==2)return;
         stop_remote_guest();
-        if(role==Role::solo)remote_join_menu::host_transfer().stop();
+        // Explicit role selection cancels an earlier host's automatic
+        // continuation. A real stock Level retirement is handled separately.
+        remote_join_menu::host_transfer().stop();
 #endif
         if(role==Role::client&&probe_controls_){start_probe();return;} // do not downgrade to ordinary Join in the opt-in lab
         stop_probe();

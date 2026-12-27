@@ -396,9 +396,14 @@ struct Endpoint::Impl {
 #include "checkpoint_transfer_endpoint.inc"
 #include "checkpoint_native_motion_endpoint.inc"
 #include "checkpoint_native_scene_endpoint.inc"
+#include "checkpoint_native_scene_detail_endpoint.inc"
+#include "checkpoint_native_scene_death_endpoint.inc"
 #include "checkpoint_native_inventory_endpoint.inc"
+#include "checkpoint_native_dialogue_endpoint.inc"
+#include "checkpoint_native_weather_endpoint.inc"
 #include "checkpoint_native_pending_endpoint.inc"
 #include "checkpoint_native_role_endpoint.inc"
+#include "checkpoint_native_context_endpoint.inc"
 #include "companion_endpoint.inc"
 #include "companion_input_endpoint.inc"
 #include "agent_roster_endpoint.inc"
@@ -567,13 +572,14 @@ std::optional<EnvironmentState> Endpoint::environment()const {
  if(!is_ready()||!p_->sky||Clock::now()-p_->sky_at>std::chrono::milliseconds(environment_ttl))return {};
  return p_->sky;
 }
-bool Endpoint::observe_environment(const EnvironmentState& v){
+bool Endpoint::observe_environment(const EnvironmentState& v,const remote_live_weather::HostExtras& extra){
  if(!is_ready()||!p_->server||v.level!=p_->level()||!valid_environment(v))return false;
  const auto now=Clock::now();
  if(p_->sky && (v.revision<=p_->sky->revision||now-p_->sky_at<std::chrono::milliseconds(200)))return false;
  // One replaceable unsent observation per peer. Never append a backlog of
  // weather clocks behind a stalled connection's reliable control queue.
  p_->sky=v;p_->sky_at=now;
+ p_->publish_checkpoint_native_weather(v,now,extra);
  return true;
 }
 LinkStats Endpoint::link_stats()const{

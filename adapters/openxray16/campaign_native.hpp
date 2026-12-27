@@ -4,6 +4,7 @@
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "visual_overlay_native.hpp"
 #include "corpse_capture_native.hpp"
+#include "native_death_capture.hpp"
 #include "native_world_props_capture.hpp"
 #include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
@@ -100,9 +101,14 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     const bool render_scan=legacy_render_scan||remote_scene;
     std::optional<npc_scene::HostActor> remote_host;
     std::map<std::uint64_t,std::uint64_t> models;
-    const bool animation_scan=host&&shared&&native::capture_visual_overlay();
+    const bool legacy_animation_scan=host&&shared&&native::capture_visual_overlay();
+    const bool animation_scan=legacy_animation_scan||(remote_scene&&native::capture_checkpoint_native_scene_details());
     std::vector<visual_overlay::Row> observed_actions;
-    const bool corpse_scan=host&&shared&&native::capture_corpse_scene();
+    const bool remote_death=remote_scene&&native::capture_checkpoint_native_death();
+    const bool legacy_corpse_scan=host&&shared&&native::capture_corpse_scene();
+    const bool corpse_scan=legacy_corpse_scan||remote_death;
+    remote_live_scene::NativeDeathSamples observed_death;
+    corpse_pose::Rows settled_corpses;
     struct CorpseCandidate{std::uint16_t local{};CGameObject* object{};std::uint64_t model{};corpse_pose::Position root{};};
     std::map<std::uint64_t,CorpseCandidate> corpse_candidates;
     if(!corpse_scan)s.corpse_settled.clear();
@@ -153,6 +159,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
                     if(const auto row=visual_overlay::observe(*obj,{a.id,id,0,0,a.position,a.yaw},a.life==AgentLife::alive))
                         observed_actions.push_back(*row);
                 }
+                if(id&&remote_death&&a.life==AgentLife::dead)
+                    if(auto sample=remote_live_scene::native_death::observe(*obj,a,id))observed_death.push_back(std::move(*sample));
                 if(id&&corpse_scan&&a.life==AgentLife::dead&&corpse_pose::sleeping_shell(*obj))
                     corpse_candidates.emplace(a.id,CorpseCandidate{obj->ID(),obj,id,a.position});
             }
@@ -207,25 +215,19 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         Msg("OXRMP: same-image provenance preflight: %u non-story agents, no AI/transform/health write",unsigned(origin_matches));
     }
     s.local_scan_complete=complete;
-    if(host&&shared){
-        const bool published=native::publish_agent_scan(complete,std::move(roster));
-        if(legacy_render_scan)native::publish_npc_models(models);
-        if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host);
-    }
-    if(animation_scan){
-        // This is a bounded actual local census (not a packet). The endpoint
-        // keeps the legacy 16-row projection but retains exact OV9 source
-        // rows for each native recipient's own visible neighborhood.
-        native::publish_visual_overlay(std::move(observed_actions));
-    }
+    const bool published=host&&shared&&native::publish_agent_scan(complete,std::move(roster));
+    if(legacy_render_scan)native::publish_npc_models(models);
     if(corpse_scan){
-        if(!complete){s.corpse_settled.clear();native::publish_corpse_scene({});}
+        if(!complete){s.corpse_settled.clear();if(legacy_corpse_scan)native::publish_corpse_scene({});}
         else{
             // The complete bidirectional census proved the exact native
             // identities above. Rank cheap eligible roots for EACH current
             // actual recipient, then reborrow only that bounded union for
             // the expensive exact sleeping skeletal/physics pose readback.
-            const auto interests=native::corpse_scene_interests();
+            auto interests=native::corpse_scene_interests();
+            if(remote_death)for(const auto& center:native::checkpoint_native_death_interests())
+                if(interests.size()<bootstrap::max_guests&&std::find(interests.begin(),interests.end(),center)==interests.end())
+                    interests.push_back(center);
             std::vector<corpse_pose::SourceCandidate> candidates;candidates.reserve(corpse_candidates.size());
             for(const auto& [id,c]:corpse_candidates)candidates.push_back({id,c.root});
             corpse_pose::Rows observed_corpses;
@@ -239,10 +241,17 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
                 if(model!=candidate.model)continue;
                 if(auto row=corpse_pose::observe(*obj,id,model,candidate.root))observed_corpses.push_back(std::move(*row));
             }
-            native::publish_corpse_scene(s.corpse_settled.observe(std::move(observed_corpses),Clock::now()));
+            settled_corpses=s.corpse_settled.observe(std::move(observed_corpses),Clock::now());
+            if(legacy_corpse_scan)native::publish_corpse_scene(settled_corpses);
         }
     }
-
+    // Same exact census/pose generation for OY and finite OF death rows;
+    // no stale corpse prefix is sampled after the canonical roster changes.
+    if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses);
+    if(legacy_animation_scan){
+        // The old native OV9 path keeps its existing bounded projection.
+        native::publish_visual_overlay(std::move(observed_actions));
+    }
 }
 inline void collect_tasks(State& s,bool host) {
     auto& manager=Level().GameTaskManager(); // constructed for a loaded non-dedicated CLevel

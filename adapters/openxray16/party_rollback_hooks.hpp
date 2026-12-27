@@ -77,6 +77,10 @@ bool arrival_owner_frame() noexcept;
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;
+// One actual local stock packet save stack: audit all remote native private
+// owners before retirement and retain the independent group until publication.
+bool prepare_remote_host_save() noexcept;
+void finish_remote_host_save() noexcept;
 void host_save_started() noexcept;
 void host_save_failed() noexcept;
 bool enter_rejoin_writer(const char* local_slot) noexcept;

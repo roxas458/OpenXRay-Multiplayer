@@ -108,6 +108,7 @@ int party_restrictor_status(double id) noexcept { return managed_shelter_native:
 int cop_surge_event(const char* roster,double serial,double phase,bool final) noexcept {return managed_shelter_native::cop_surge_event(roster,serial,phase,final);}
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int cop_loaded_final_ready() noexcept {return managed_shelter_native::cop_loaded_final_ready();}
+void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final) noexcept {managed_shelter_native::cop_phase_observed(phase,active,task,rumble,shock,quake,final);}
 int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
 int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept { return managed_shelter_native::original_surge_telepatic_pulse(manifest,serial,power); }
 bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept{return managed_shelter_native::original_first_wave_birth(serial,tick,origin,prior,phase);}
@@ -184,7 +185,7 @@ void route_level_birth(const void* scene) noexcept{
 }
 void shutdown(const void* scene,bool retiring) noexcept {
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-    remote_join_menu::host_transfer().stop();
+    remote_join_menu::host_transfer().scene_lost();
 #endif
     party_rollback::manual_cross_scene_teardown(private_route_native::scene_serial(scene),retiring);
     native::clear_native_shelter_contacts();

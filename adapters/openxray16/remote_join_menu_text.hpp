@@ -6,9 +6,7 @@ namespace oxrmp::remote_join_menu {
 #define OXRMP_REMOTE_TEXT(fn,r,e) inline const char* fn(bool ru){static constexpr auto msg=menu_text::russian(u##r);return ru?msg.data():e;}
 OXRMP_REMOTE_TEXT(check_label,"Проверить нативного хоста","Check native host")
 OXRMP_REMOTE_TEXT(paste_label,"Вставить приглашение","Paste invitation")
-OXRMP_REMOTE_TEXT(copy_first,"Копир. код 1/3","Copy code 1/3")
-OXRMP_REMOTE_TEXT(copy_second,"Копир. код 2/3","Copy code 2/3")
-OXRMP_REMOTE_TEXT(copy_third,"Копир. код 3/3","Copy code 3/3")
+OXRMP_REMOTE_TEXT(copy_base,"Копир. код","Copy code")
 OXRMP_REMOTE_TEXT(remember_label,"Сохранить профиль","Remember member")
 OXRMP_REMOTE_TEXT(host_label,"Открыть проверку для 3 гостей","Open preflight for 3 guests")
 OXRMP_REMOTE_TEXT(cancel_label,"Отменить проверку","Cancel preflight")
@@ -32,7 +30,7 @@ OXRMP_REMOTE_TEXT(copy_failed,"Код ещё недоступен.","Invitation 
 OXRMP_REMOTE_TEXT(remembered,"Профиль сохранён для этого хоста.","Member saved for this host.")
 OXRMP_REMOTE_TEXT(remember_failed,"Профиль не сохранён. Проверь подтверждение.","Member not saved. Check the current proof.")
 #undef OXRMP_REMOTE_TEXT
-inline const char* copy_label(bool ru,unsigned n=0){return n==1?copy_second(ru):n==2?copy_third(ru):copy_first(ru);}
+inline std::string copy_label(bool ru,unsigned n,unsigned count){return count?std::string(copy_base(ru))+" "+std::to_string(n+1)+"/"+std::to_string(count):std::string(copy_base(ru));}
 inline const char* text(Result r,bool ru){
 #define OXRMP_REMOTE_LINE(code,rus,en) case Result::code:{static constexpr auto msg=menu_text::russian(u##rus);return ru?msg.data():en;}
     switch(r){
@@ -62,7 +60,8 @@ inline const char* text(HostState s,bool ru){
     switch(s){
     OXRMP_HOST_LINE(off,"Проверка для команды не открыта.","Party preflight not open.")
     OXRMP_HOST_LINE(checking,"Проверяем сохранение и ресурсы хоста...","Checking host checkpoint and resources...")
-    OXRMP_HOST_LINE(offering,"3 приглашения готовы. Нативная игра ещё закрыта.","3 invitations ready. Native gameplay remains closed.")
+    OXRMP_HOST_LINE(offering,"Приглашения готовы. Ожидаем подтверждение гостей.","Invitations ready. Waiting for verified guests.")
+    OXRMP_HOST_LINE(waiting_resume,"Ждём новое общее сохранение для переподключения.","Waiting for a new common checkpoint to reconnect.")
     OXRMP_HOST_LINE(refused,"Нет точного общего снимка или адрес недоступен.","No exact shared checkpoint or address unavailable.")
     }
 #undef OXRMP_HOST_LINE

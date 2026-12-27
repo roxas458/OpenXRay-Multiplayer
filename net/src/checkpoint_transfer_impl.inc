@@ -72,7 +72,7 @@ struct CheckpointMotionHostLane{
     native_solved_body::Sample sample;
     Clock::time_point verified_at{},step_at{},sent_at{},ack_at{};
     struct Issued{native_guest_role::Frame frame;Clock::time_point at;};
-    std::array<std::optional<Issued>,3> issued{};
+    std::array<std::optional<Issued>,remote_native_motion::active_feedback_receipts> issued{};
     std::optional<Issued> acknowledged;
     std::uint32_t feedback_sequence{};std::uint64_t continuity_step{};
     std::optional<native_guest_role::Scope> continuity_scope;
@@ -84,12 +84,19 @@ struct CheckpointMotionHostLane{
     }
 };
 #include "checkpoint_native_inventory_state.inc"
+#include "checkpoint_native_dialogue_state.inc"
 struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
     std::optional<CheckpointMotionHostLane> lane;
     std::optional<native_guest_role::Frame> scene_subscription;
+    std::optional<native_guest_role::Frame> weather_subscription;
+    std::uint64_t weather_sequence{},weather_request_serial{};std::uint32_t weather_revision{};bool weather_stage_protocol{};
     std::uint32_t scene_sequence{};std::uint64_t scene_request_serial{};Clock::time_point scene_sent{};bool scene_complete{};
+    std::optional<native_guest_role::Frame> detail_subscription;
+    std::uint64_t detail_request_serial{};std::uint32_t detail_sequence{};
+    std::optional<native_guest_role::Frame> death_subscription;
+    std::uint64_t death_request_serial{};std::uint32_t death_sequence{};
 };
 struct CheckpointMotionGuest{
     bootstrap::Offer admitted;native_guest_role::LocalSource owner;native_guest_role::Scope local_scope;
@@ -99,13 +106,48 @@ struct CheckpointMotionGuest{
     std::optional<remote_native_motion::Feedback> feedback,acknowledged;
     native_solved_body::Mirror mirror;
     std::optional<native_guest_role::Frame> scene_subscription;remote_live_scene::Mirror scene_mirror;
+    std::optional<native_guest_role::Frame> weather_subscription;remote_live_weather::Mirror weather_mirror;
+    std::uint64_t weather_request_serial{};Clock::time_point weather_requested_at{};
     std::uint64_t scene_request_serial{};Clock::time_point scene_requested_at{};
-    CheckpointInventoryGuest inventory;
+    std::optional<native_guest_role::Frame> detail_subscription;
+    std::uint64_t detail_request_serial{};Clock::time_point detail_requested_at{};
+    remote_live_scene::detail::Mirror detail_mirror;
+    std::optional<native_guest_role::Frame> death_subscription;
+    std::uint64_t death_request_serial{};Clock::time_point death_requested_at{};
+    remote_live_scene::death::Mirror death_mirror;
+    CheckpointInventoryGuest inventory;CheckpointDialogueGuest dialogue;
     bool current(Clock::time_point now)const noexcept{
         if(!owner.alive()||now<started)return false;
         return feedback?now>=received&&now-received<remote_native_motion::source_ttl:now-started<remote_native_motion::subscribe_timeout;
     }
 };
+enum class CheckpointContextPhase{idle,requested,grant_pending,reserved,holding,resuming,awaiting_ack,awaiting_feedback,finished};
+struct CheckpointContextHold{
+    CheckpointContextPhase phase=CheckpointContextPhase::idle;
+    std::optional<native_guest_role::Scope> original;
+    std::optional<checkpoint_native_role_wire::Context> setup;
+    std::uint64_t serial{};std::uint32_t discarded_actor{},discarded_game{},discarded_pending{},feedback_floor{};bool feedback_seen{};
+    lifetime::Mark scene;std::optional<lifetime::Owner> reservation;
+    Clock::time_point deadline{},challenge_deadline{};Bytes challenge,response;
+    bool held()const noexcept{return phase==CheckpointContextPhase::holding||phase==CheckpointContextPhase::resuming||phase==CheckpointContextPhase::awaiting_ack;}
+    bool reserved()const noexcept{return phase!=CheckpointContextPhase::idle&&phase!=CheckpointContextPhase::finished;}
+    bool exposed()const noexcept{return phase==CheckpointContextPhase::reserved||held();}
+    bool retaining()const noexcept{return exposed()||phase==CheckpointContextPhase::awaiting_feedback;}
+    bool current(Clock::time_point now,bool guest)const noexcept{
+        namespace ct=checkpoint_transfer;
+        if(!reserved())return true;
+        if(!serial||!original||now>=deadline||deadline-now>ct::native_context_timeout||
+           (guest&&(!scene.alive()||!reservation||!setup)))return false;
+        return (phase!=CheckpointContextPhase::resuming&&phase!=CheckpointContextPhase::awaiting_ack&&
+                phase!=CheckpointContextPhase::awaiting_feedback)||(challenge_deadline!=Clock::time_point{}&&now<challenge_deadline);
+    }
+};
+static void checkpoint_context_timeout(ENetPeer* peer,bool reserved)noexcept{
+    if(!peer)return;
+    const auto ms=static_cast<enet_uint32>(std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::native_context_timeout).count());
+    if(reserved)enet_peer_timeout(peer,ENET_PEER_TIMEOUT_LIMIT,ms,ms);
+    else enet_peer_timeout(peer,0,0,0);
+}
 struct CheckpointTimedActorContext{checkpoint_native_role_wire::Context frame;Clock::time_point at;};
 struct CheckpointTimedSolved{native_solved_body::Frame frame;Clock::time_point at;};
 struct CheckpointTimedRole{native_guest_role::Frame frame;Clock::time_point at;};
@@ -163,10 +205,18 @@ struct CheckpointPeer{
     std::optional<checkpoint_transfer::Selection> selected;
     std::unique_ptr<remote_member_auth::Host> auth;
     std::uint64_t serial{},offset{},received_serial{};bool confirmed{};
-    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;
+    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;CheckpointDialoguePeer dialogue;CheckpointContextHold context_hold;
     std::optional<CheckpointPendingLink> pending_link;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
+std::uint32_t checkpoint_dialogue_event_sequence{};std::deque<native_guest_dialogue::Event> checkpoint_dialogue_host_events;
+// Actual native census + animation source from the current host owner frame.
+struct CheckpointSceneCycles {
+    std::uint32_t world{};Clock::time_point at{};native_npc_perception::HostRows rows;
+};
+CheckpointSceneCycles checkpoint_scene_cycles;
+std::map<std::uint64_t,std::uint64_t> checkpoint_scene_models;
+std::uint32_t checkpoint_scene_model_world{};Clock::time_point checkpoint_scene_model_at{};
 checkpoint_transfer::ClientHello checkpoint_local;
 std::optional<checkpoint_transfer::Selection> checkpoint_selected;
 std::unique_ptr<remote_member_auth::Guest> checkpoint_guest_auth;
@@ -175,7 +225,7 @@ std::optional<lifetime::Owner> checkpoint_link;
 checkpoint_transfer::Phase checkpoint_phase=checkpoint_transfer::Phase::waiting;
 Clock::time_point checkpoint_activity{};
 std::uint64_t checkpoint_received_serial{},checkpoint_received_bytes{},checkpoint_sent_serial{};
-CheckpointNativeOwner checkpoint_native;CheckpointLoadOwner checkpoint_load;
+CheckpointNativeOwner checkpoint_native;CheckpointLoadOwner checkpoint_load;CheckpointContextHold checkpoint_context_hold;
 std::optional<CheckpointMotionGuest> checkpoint_motion_guest;
 std::optional<CheckpointGuestLink> checkpoint_guest_link;
 CheckpointGuestActor checkpoint_guest_actor;
@@ -207,7 +257,9 @@ bool checkpoint_source_current()const noexcept{
 }
 void checkpoint_revoke()noexcept{
     for(auto& row:checkpoint_peers)enet_peer_disconnect_now(row.first,0);
-    checkpoint_peers.clear();checkpoint_source.reset();
+    checkpoint_peers.clear();checkpoint_source.reset();checkpoint_dialogue_host_events.clear();checkpoint_dialogue_event_sequence=0;
+    checkpoint_scene_cycles={};checkpoint_scene_models.clear();
+    checkpoint_scene_model_world=0;checkpoint_scene_model_at={};
 }
 void checkpoint_stop_attached()noexcept{
     if(!checkpoint_listener)return;
@@ -219,14 +271,16 @@ void checkpoint_drop(ENetPeer* peer){
 }
 bool checkpoint_client_current(Clock::time_point now)const noexcept{
     namespace ct=checkpoint_transfer;
-    if(server||!checkpoint_link||!checkpoint_link->mark().alive()||now<started||now-started>=ct::hard_timeout||
+    if(server||!checkpoint_link||!checkpoint_link->mark().alive()||now<started||
+       (now-started>=ct::hard_timeout&&!checkpoint_native_guest_continuation(now))||
        checkpoint_activity==Clock::time_point{}||now<checkpoint_activity||
-       !checkpoint_native.current(now)||!checkpoint_load.current(now,true)||!checkpoint_motion_guest_open(now)||!checkpoint_guest_actor_open(now)||
+       !checkpoint_native.current(now)||!checkpoint_load.current(now,true)||!checkpoint_context_hold.current(now,true)||!checkpoint_motion_guest_open(now)||!checkpoint_guest_actor_open(now)||
        (checkpoint_native.phase!=CheckpointNativePhase::idle&&!checkpoint_native.owner.alive()))return false;
     if(checkpoint_phase==ct::Phase::complete){
         // A held loading reservation is NOT a fresh Completed. It only
         // keeps this dedicated transport around for the exact post-load proof.
         if(checkpoint_load.held())return checkpoint_load.reservation&&checkpoint_load.reservation->mark().alive();
+        if(checkpoint_context_hold.held())return checkpoint_context_hold.reservation&&checkpoint_context_hold.reservation->mark().alive();
         return checkpoint_live&&checkpoint_live->live();
     }
     const auto age=now-checkpoint_activity;
@@ -254,6 +308,32 @@ bool checkpoint_motion_guest_open(Clock::time_point now)const noexcept{
         checkpoint_motion_guest->owner.scene.same(checkpoint_native.owner)&&
         checkpoint_native.phase==CheckpointNativePhase::active);
 }
+// The generic 20-minute limit bounds checkpoint readers and pending native
+// setup, not an already admitted real long-running campaign. Only the exact
+// independently installed, currently acknowledged native movement role on the
+// original authenticated immutable checkpoint link qualifies. This is purely
+// a time-budget exception: receipt, local resource marks, OR/actor freshness,
+// credential, source and socket fences continue to run on every poll.
+bool checkpoint_native_guest_continuation(Clock::time_point now)const noexcept{
+    namespace ct=checkpoint_transfer;namespace rm=remote_native_motion;namespace nr=native_guest_role;
+    try{
+        const auto& native=checkpoint_native;const auto& actor=checkpoint_guest_actor;
+        if(!checkpoint_only||server||!remote||remote->host!=host||remote->state!=ENET_PEER_STATE_CONNECTED||
+           checkpoint_phase!=ct::Phase::complete||native.phase!=CheckpointNativePhase::active||!native.current(now)||
+           !checkpoint_selected||!checkpoint_guest_link||!checkpoint_guest_link->confirmed||!checkpoint_link||
+           !checkpoint_live||!checkpoint_live->live()||!checkpoint_motion_guest||!checkpoint_motion_guest_open(now)||
+           !checkpoint_guest_actor_open(now)||!actor.local||!actor.ack_role||!actor.ack_body)return false;
+        const auto* grant=checkpoint_guest_grant();const auto& control=*checkpoint_motion_guest;
+        if(!grant||!control.owner.same(*actor.local)||!bootstrap::same(control.admitted,checkpoint_guest_link->offer)||
+           !rm::matched_offer(checkpoint_selected->offer,control.admitted)||!control.acknowledged||!control.feedback||
+           now<control.ack_at||now-control.ack_at>=rm::source_ttl)return false;
+        const auto& ack=*control.acknowledged;const auto& live=*control.feedback;
+        return rm::valid(ack)&&rm::valid(live)&&nr::follows(actor.ack_role->scope,ack.grant.scope)&&
+            nr::follows(ack.grant.scope,live.grant.scope)&&ack.grant.scope.identity.member==grant->binding().player()&&
+            ack.grant.solved.role==actor.ack_role->solved.role&&ack.grant.solved.role==live.grant.solved.role&&
+            ack.grant.sequence<=live.grant.sequence&&ack.grant.solved.step<=live.grant.solved.step;
+    }catch(...){return false;}
+}
 bool checkpoint_pending_link_open(const CheckpointPeer& row,Clock::time_point now)const noexcept{
     if(!row.pending_link)return true;
     const auto& pending=*row.pending_link;
@@ -267,6 +347,8 @@ bool checkpoint_pending_link_open(const CheckpointPeer& row,Clock::time_point no
 }
 bool checkpoint_guest_actor_open(Clock::time_point now)const noexcept{
     const auto& guest=checkpoint_guest_actor;
+    if(checkpoint_context_hold.held())return checkpoint_context_hold.current(now,true)&&!guest.local&&!guest.requested&&
+        checkpoint_native.phase==CheckpointNativePhase::requested&&checkpoint_context_hold.scene.same(checkpoint_native.owner);
     const auto fresh=[&](Clock::time_point at){return now>=at&&now-at<remote_native_motion::source_ttl;};
     if(guest.context&&(!fresh(guest.context->at)||!checkpoint_native.owner.alive()))return false;
     if(guest.local&&(!guest.local->alive()||!checkpoint_link||!guest.local->socket.same(checkpoint_link->mark())||
@@ -323,7 +405,7 @@ std::optional<native_guest_role::Scope> checkpoint_actor_scope(const CheckpointP
 }
 const CheckpointTimedActorContext* checkpoint_guest_context(const native_guest_role::Scope& expected,Clock::time_point now)const{
     namespace nm=native_guest_motion;
-    if(!checkpoint_guest_actor_open(now))return nullptr;
+    if(checkpoint_context_hold.held()||!checkpoint_guest_actor_open(now))return nullptr;
     for(const auto& candidate:checkpoint_guest_actor.contexts)if(candidate&&now>=candidate->at&&now-candidate->at<remote_native_motion::source_ttl){
         const auto scope=checkpoint_native_role_wire::scope(candidate->frame);
         if(scope&&nm::exact_scope(*scope,expected))return &*candidate;
@@ -339,6 +421,26 @@ bool checkpoint_motion_host_open(const CheckpointPeer& row,Clock::time_point now
         lane.lease.world()==ground_generation&&row.selected&&remote_native_motion::matched_offer(row.selected->offer,lane.lease.offer());
 }
 #include "checkpoint_native_inventory_impl.inc"
+#include "checkpoint_native_dialogue_impl.inc"
+bool checkpoint_native_host_continuation(const ENetPeer* peer,const CheckpointPeer& row,Clock::time_point now)const noexcept{
+    namespace ct=checkpoint_transfer;namespace rm=remote_native_motion;namespace nr=native_guest_role;
+    try{
+        if(!peer||peer->host!=checkpoint_listener||peer->state!=ENET_PEER_STATE_CONNECTED||
+           row.phase!=ct::Phase::complete||!row.confirmed||row.native.phase!=CheckpointNativePhase::active||
+           !row.pending_link||!row.pending_link->armed||!row.control.lane||!row.control.subscribed||
+           !checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||!checkpoint_actor_row_open(row,now))return false;
+        const auto& lane=*row.control.lane;const auto& lease=*row.pending_link->armed;const auto& actor=row.pending_link->actor;
+        if(!lane.lease.same_lifetime(lease)||!(*row.control.subscribed==lease.offer().token)||
+           !checkpoint_actor_eligible(row,lease,&lane.member,now)||!actor.role_source||!actor.solved_source||!actor.role_sample||
+           !actor.role_source->same(lane.role)||!actor.solved_source->same(lane.body)||
+           !lane.acknowledged||now<lane.ack_at||now-lane.ack_at>=rm::source_ttl||
+           now<lane.acknowledged->at||now-lane.acknowledged->at>=rm::source_ttl)return false;
+        const auto current=checkpoint_actor_scope(row,now);const auto& ack=lane.acknowledged->frame;
+        return current&&nr::valid(ack)&&nr::follows(ack.scope,*current)&&nr::follows(ack.scope,lane.scope)&&
+            ack.solved.role==lane.solved.role&&ack.solved.role==actor.role_sample->role&&ack.solved.step<=lane.solved.step&&
+            ack.solved.step<=actor.role_sample->step;
+    }catch(...){return false;}
+}
 bool checkpoint_motion_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_native_motion::Frame frame){
     namespace rm=remote_native_motion;namespace ra=remote_member_auth;
     if(!peer)return false;
@@ -400,7 +502,7 @@ bool checkpoint_motion_publish_verified(ENetPeer* peer,CheckpointPeer& row,const
     auto& lane=*transport.lane;
     if(!checkpoint_motion_host_open(row,now))return false;
     if(native_party_sleep_ticket){lane.motion.suspend_through(lane.feedback_sequence);return true;}
-    if(lane.sent_at!=Clock::time_point{}&&now-lane.sent_at<rm::feedback_period)return true;
+    if(lane.sent_at!=Clock::time_point{}&&now-lane.sent_at<rm::active_feedback_period)return true;
     if(lane.sent_at!=Clock::time_point{}){
         const auto& last=lane.issued[lane.feedback_sequence%lane.issued.size()];
         if(!last||last->frame.solved.step>=lane.solved.step)return true;
@@ -539,7 +641,7 @@ bool checkpoint_select(ENetPeer* peer,CheckpointPeer& row,const checkpoint_trans
 }
 bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t* d,std::size_t n){
     namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;const auto now=ct::now_ms();
-    if(!checkpoint_source_current()||!row.native.current(Clock::now())||!row.load.current(Clock::now(),false)||
+    if(!checkpoint_source_current()||!row.native.current(Clock::now())||!row.load.current(Clock::now(),false)||!row.context_hold.current(Clock::now(),false)||
        !checkpoint_pending_link_open(row,Clock::now())||!checkpoint_actor_row_open(row,Clock::now()))return false;
     if(auto hello=ct::wire::hello(d,n))return checkpoint_select(peer,row,*hello);
     if(!row.selected)return false;
@@ -619,16 +721,62 @@ bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t
             pending.seen_ack=ack->sequence;
             // Delayed signed receipts after actual role transition are
             // consumed, never renewed or interpreted as native input.
-            if(native.phase==CheckpointNativePhase::requested){
+            auto& setup=row.context_hold;
+            if(native.phase==CheckpointNativePhase::requested&&!setup.held()){
                 for(const auto& issued:pending.feedback)if(issued&&ct::same(issued->frame,*ack)&&
                     at>=issued->at&&at-issued->at<remote_native_motion::source_ttl){
-                    pending.acknowledged=*issued;pending.ack_at=at;break;
+                    // A resumed setup retains the real already-bound owner
+                    // until a NEW stationary collision witness is observed.
+                    // An old ACK cannot end retention or renew anything.
+                    if(setup.phase==CheckpointContextPhase::awaiting_feedback&&ack->sequence<=setup.feedback_floor)break;
+                    pending.acknowledged=*issued;pending.ack_at=at;
+                    if(setup.phase==CheckpointContextPhase::awaiting_feedback)setup.phase=CheckpointContextPhase::finished;
+                    break;
                 }
+            }
+        }else if(frame->op==ct::Op::native_context_reserve||frame->op==ct::Op::native_context_started||
+                  frame->op==ct::Op::native_context_resume||frame->op==ct::Op::native_context_seen){
+            namespace rw=checkpoint_native_role_wire;namespace nm=native_guest_motion;
+            auto& hold=row.context_hold;
+            if(native.phase!=CheckpointNativePhase::requested||!row.pending_link||!row.pending_link->armed||
+               !checkpoint_actor_eligible(row,*row.pending_link->armed,nullptr,at)||row.pending_link->actor.requested)return false;
+            auto& actor=row.pending_link->actor;
+            if(frame->op==ct::Op::native_context_reserve){
+                const auto original=rw::held_scope(frame->bytes);
+                if(!original||hold.phase!=CheckpointContextPhase::idle||!actor.source)return false;
+                bool issued=false;
+                for(const auto& context:actor.contexts)if(context&&at>=context->at&&at-context->at<remote_native_motion::source_ttl){
+                    const auto scope=rw::scope(context->frame);if(scope&&nm::exact_scope(*scope,*original)){issued=true;break;}
+                }
+                if(!issued)return false;
+                hold.original=*original;hold.serial=frame->serial;
+                hold.deadline=std::min(at+ct::native_context_timeout,native.changed+ct::native_request_timeout);
+                hold.phase=CheckpointContextPhase::grant_pending;
+            }else if(frame->op==ct::Op::native_context_started){
+                const auto original=rw::held_scope(frame->bytes);
+                if(!original||hold.phase!=CheckpointContextPhase::reserved||!hold.original||!nm::exact_scope(*hold.original,*original))return false;
+                hold.phase=CheckpointContextPhase::holding;
+            }else if(frame->op==ct::Op::native_context_resume){
+                const auto resumed=rw::refresh(frame->bytes,false);
+                if(!resumed||hold.phase!=CheckpointContextPhase::holding||!hold.original||!hold.challenge.empty()||
+                   resumed->reservation!=hold.serial||!nm::exact_scope(*hold.original,resumed->original))return false;
+                hold.challenge=frame->bytes;hold.challenge_deadline=std::min(hold.deadline,at+ct::native_load_challenge_timeout);
+                hold.phase=CheckpointContextPhase::resuming;
+            }else{
+                if(hold.phase!=CheckpointContextPhase::awaiting_ack||hold.response.empty()||frame->bytes!=hold.response||
+                   row.pending_link->sequence==UINT32_MAX)return false;
+                // The actual new descriptor pair is now acknowledged. Its
+                // dormant native owner still needs a newly observed local
+                // stationary Book collision receipt before normal role
+                // preparation. Do NOT fall back to the expired pre-hold ACK.
+                auto& pending=*row.pending_link;hold.feedback_floor=pending.sequence;
+                pending.acknowledged.reset();pending.ack_at={};
+                hold.phase=CheckpointContextPhase::awaiting_feedback;hold.challenge.clear();hold.response.clear();checkpoint_context_timeout(peer,false);
             }
         }else if(frame->op==ct::Op::native_role_interest){
             namespace nr=native_guest_role;namespace nm=native_guest_motion;
             const auto interested=nr::wire::decode(frame->bytes.data(),frame->bytes.size());
-            if(!interested||native.phase!=CheckpointNativePhase::requested||!row.pending_link||!row.pending_link->armed||
+            if(!interested||native.phase!=CheckpointNativePhase::requested||row.context_hold.reserved()||!row.pending_link||!row.pending_link->armed||
                !checkpoint_actor_eligible(row,*row.pending_link->armed,nullptr,at))return false;
             auto& stage=row.pending_link->actor;
             if(stage.requested||!stage.source)return false;
@@ -737,10 +885,10 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         checkpoint_phase=ct::Phase::complete;
     }else if(frame->op==ct::Op::pulse){
         if(checkpoint_phase!=ct::Phase::complete||frame->offset!=total)return false;
-        if(checkpoint_load.held()){
+        if(checkpoint_load.held()||checkpoint_context_hold.held()){
             // A valid ordered pre-stall pulse can cross the start request.
             // Consume its signed sequence for continuity, NEVER its age.
-            if(!checkpoint_load.current(Clock::now(),true)||checkpoint_live)return false;
+            if(!checkpoint_load.current(Clock::now(),true)||!checkpoint_context_hold.current(Clock::now(),true)||checkpoint_live)return false;
         }else{
             if(!checkpoint_live||!checkpoint_live->live())return false;
             if(checkpoint_native.phase==CheckpointNativePhase::active){
@@ -796,23 +944,74 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         }
     }else if(frame->op==ct::Op::native_pending_feedback){
         const auto feedback=ct::pending_feedback(frame->bytes);
-        if(!feedback||checkpoint_phase!=ct::Phase::complete||!checkpoint_live||!checkpoint_live->live()||
+        if(!feedback||checkpoint_phase!=ct::Phase::complete||
            checkpoint_native.phase!=CheckpointNativePhase::requested||!checkpoint_native.owner.alive()||
            !checkpoint_guest_link||!checkpoint_guest_link->confirmed||!checkpoint_guest_link->observer.complete()||
            !(feedback->live==checkpoint_guest_link->offer.token)||feedback->request!=checkpoint_native.request_serial||
            (checkpoint_guest_link->feedback&&feedback->sequence<=checkpoint_guest_link->feedback->sequence)||frame->offset!=total)return false;
-        // Exact signed observation ACK; no body creation, CLevel mutation,
-        // native install or input permission. Only echo the host's sample.
-        if(!checkpoint_guest_signed_send(ct::Op::native_pending_feedback_ack,*grant,frame->bytes))return false;
-        checkpoint_guest_link->feedback=*feedback;checkpoint_guest_link->feedback_at=Clock::now();
+        if(checkpoint_context_hold.held()){
+            // A signed stationary pre-stall sample can cross the begin.
+            // Consume only its ordinal; do not ACK or refresh that receipt.
+            if(checkpoint_live||feedback->sequence<=checkpoint_context_hold.discarded_pending)return false;
+            checkpoint_context_hold.discarded_pending=feedback->sequence;
+        }else{
+            if(!checkpoint_live||!checkpoint_live->live()||feedback->sequence<=checkpoint_context_hold.discarded_pending)return false;
+            // Exact signed observation ACK; no body creation, CLevel mutation,
+            // native install or input permission. Only echo the host's sample.
+            if(!checkpoint_guest_signed_send(ct::Op::native_pending_feedback_ack,*grant,frame->bytes))return false;
+            checkpoint_guest_link->feedback=*feedback;checkpoint_guest_link->feedback_at=Clock::now();
+            // The post-nonce packet is strictly newer than every discarded
+            // pre-hold stationary sample. Its signed ACK is queued before
+            // any subsequent role intent on this same reliable channel.
+            if(checkpoint_context_hold.phase==CheckpointContextPhase::finished&&checkpoint_context_hold.serial)
+                checkpoint_context_hold.feedback_seen=true;
+        }
+    }else if(frame->op==ct::Op::native_context_reserved||frame->op==ct::Op::native_context_rechecked){
+        namespace rw=checkpoint_native_role_wire;namespace nm=native_guest_motion;namespace ng=native_guest_actor;
+        auto& hold=checkpoint_context_hold;auto& local=checkpoint_guest_actor;const auto at=Clock::now();
+        if(checkpoint_phase!=ct::Phase::complete||checkpoint_native.phase!=CheckpointNativePhase::requested||
+           !checkpoint_native.owner.alive()||!checkpoint_guest_link||!checkpoint_guest_link->confirmed||
+           !hold.current(at,true)||!hold.original||!hold.setup||local.local||local.requested||frame->offset!=total)return false;
+        if(frame->op==ct::Op::native_context_reserved){
+            const auto original=rw::held_scope(frame->bytes);
+            if(!original||hold.phase!=CheckpointContextPhase::requested||!checkpoint_live||!checkpoint_live->live()||
+               !checkpoint_guest_actor_open(at)||!nm::exact_scope(*hold.original,*original))return false;
+            hold.phase=CheckpointContextPhase::reserved;checkpoint_context_timeout(remote,true);
+        }else{
+            const auto refreshed=rw::refresh(frame->bytes,true);const auto original=rw::refresh(hold.challenge,false);
+            if(!refreshed||!original||!refreshed->context||hold.phase!=CheckpointContextPhase::resuming||checkpoint_live||
+               refreshed->reservation!=hold.serial||refreshed->nonce!=original->nonce||
+               !nm::exact_scope(refreshed->original,*hold.original)||
+               refreshed->context->actor.sequence<=hold.discarded_actor||refreshed->context->game.sequence<=hold.discarded_game||
+               !ng::same_identity(*hold.setup->actor.row,*refreshed->context->actor.row)||
+               !ng::follows(*hold.setup->game.clock,*refreshed->context->game.clock))return false;
+            if(!checkpoint_guest_signed_send(ct::Op::native_context_seen,*grant,frame->bytes))return false;
+            // Only a freshly challenged ACTUAL native owner pair can
+            // restart generic and descriptor freshness. Old copied proofs
+            // and discarded pre-stall actor frames remain invalid.
+            checkpoint_live=std::make_shared<ct::LiveProof>();checkpoint_live->at.store(now,std::memory_order_release);
+            local.contexts={};local.context=CheckpointTimedActorContext{*refreshed->context,at};
+            local.contexts[refreshed->context->actor.sequence%local.contexts.size()]=local.context;
+            hold.phase=CheckpointContextPhase::finished;hold.reservation.reset();hold.setup.reset();hold.challenge.clear();
+            checkpoint_context_timeout(remote,false);
+        }
     }else if(frame->op==ct::Op::native_actor_context||frame->op==ct::Op::native_solved_context||frame->op==ct::Op::native_role_grant){
         namespace ng=native_guest_actor;namespace nr=native_guest_role;namespace ns=native_solved_body;
         namespace nm=native_guest_motion;namespace rw=checkpoint_native_role_wire;
         auto& local=checkpoint_guest_actor;const auto at=Clock::now();
-        if(checkpoint_phase!=ct::Phase::complete||!checkpoint_live||!checkpoint_live->live()||
-           checkpoint_native.phase==CheckpointNativePhase::idle||!checkpoint_native.owner.alive()||
+        if(checkpoint_phase!=ct::Phase::complete||checkpoint_native.phase==CheckpointNativePhase::idle||!checkpoint_native.owner.alive()||
            !checkpoint_guest_link||!checkpoint_guest_link->confirmed||!checkpoint_guest_actor_open(at)||frame->offset!=total)return false;
-        if(frame->op==ct::Op::native_actor_context){
+        if(checkpoint_context_hold.held()){
+            auto& hold=checkpoint_context_hold;
+            const auto discarded=rw::decode(frame->bytes);
+            if(frame->op!=ct::Op::native_actor_context||!discarded||checkpoint_live||!hold.setup||
+               !ng::same_identity(*hold.setup->actor.row,*discarded->actor.row)||hold.setup->actor.grant!=discarded->actor.grant||
+               discarded->actor.sequence<=hold.discarded_actor||discarded->game.sequence<=hold.discarded_game)return false;
+            hold.discarded_actor=discarded->actor.sequence;hold.discarded_game=discarded->game.sequence;
+            // These are ordered authenticated PRE-stall observations. No
+            // ordinary actor/clock timestamp or setup pair is refreshed.
+        }else if(!checkpoint_live||!checkpoint_live->live())return false;
+        else if(frame->op==ct::Op::native_actor_context){
             const auto context=rw::decode(frame->bytes);
             if(!context||!(context->actor.token==checkpoint_guest_link->offer.token)||
                context->actor.row->member!=grant->binding().player())return false;
@@ -865,6 +1064,9 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
     checkpoint_received_serial=frame->serial;checkpoint_activity=Clock::now();return true;
 }
 #include "checkpoint_native_scene_impl.inc"
+#include "checkpoint_native_weather_impl.inc"
+#include "checkpoint_native_scene_detail_impl.inc"
+#include "checkpoint_native_scene_death_impl.inc"
 bool service_checkpoint_transfer(const ENetEvent& e){
     namespace ct=checkpoint_transfer;
     try{
@@ -900,8 +1102,24 @@ bool service_checkpoint_transfer(const ENetEvent& e){
             if(service_checkpoint_native_scene(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
+        if(remote_live_scene::detail::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_native_scene_detail(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_live_scene::death::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_native_scene_death(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
         if(remote_native_inventory::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_inventory(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_native_dialogue::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_dialogue(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_live_weather::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_native_weather(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
         if(e.channelID!=0){if(server){checkpoint_drop(e.peer);return true;}return false;}
@@ -942,8 +1160,9 @@ void flush_checkpoint_transfer(Clock::time_point now){
         auto current=it++;auto* peer=current->first;auto& row=current->second;
         try{
             const auto allowed=row.phase==ct::Phase::selected&&!row.auth?std::chrono::seconds(120):ct::idle_timeout;
-            if(now<row.started||now-row.started>=ct::hard_timeout||now<row.activity||
-               (!row.load.reserved()&&now-row.activity>=allowed)||!row.load.current(now,false)||
+            if(now<row.started||(now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now))||now<row.activity||
+               (!row.load.reserved()&&!row.context_hold.reserved()&&now-row.activity>=allowed)||!row.load.current(now,false)||
+               !row.context_hold.current(now,false)||
                !row.native.current(now)||!checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||
                !checkpoint_actor_row_open(row,now)||peer->state!=ENET_PEER_STATE_CONNECTED){checkpoint_drop(peer);continue;}
             if(row.phase==ct::Phase::waiting||row.phase==ct::Phase::selected)continue;
@@ -971,7 +1190,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
                     if(sent)row.phase=ct::Phase::verified;
                 }
             }
-            if(row.phase==ct::Phase::complete&&!row.load.held()&&(!row.confirmed||now>=row.pulse+std::chrono::milliseconds(500))){
+            if(row.phase==ct::Phase::complete&&!row.load.held()&&!row.context_hold.held()&&(!row.confirmed||now>=row.pulse+std::chrono::milliseconds(500))){
                 if(!checkpoint_signed_send(peer,row,*grant,row.confirmed?ct::Op::pulse:ct::Op::confirmed,{},sent)){checkpoint_drop(peer);continue;}
                 if(sent){row.confirmed=true;row.pulse=Clock::now();}
             }
@@ -979,6 +1198,13 @@ void flush_checkpoint_transfer(Clock::time_point now){
             if(row.phase==ct::Phase::complete&&row.confirmed){
                 if(!flush_checkpoint_pending_link(peer,row,*grant)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_inventory(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
+                if(!flush_checkpoint_dialogue(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
+                auto& hold=row.context_hold;
+                if(hold.phase==CheckpointContextPhase::grant_pending){
+                    if(!hold.original||!checkpoint_signed_send(peer,row,*grant,ct::Op::native_context_reserved,
+                        checkpoint_native_role_wire::scope_bytes(*hold.original),sent)){checkpoint_drop(peer);continue;}
+                    if(sent){hold.phase=CheckpointContextPhase::reserved;checkpoint_context_timeout(peer,true);}
+                }
                 auto& load=row.load;
                 if(load.phase==CheckpointLoadPhase::grant_pending){
                     if(!checkpoint_signed_send(peer,row,*grant,ct::Op::load_granted,{},sent)){checkpoint_drop(peer);continue;}

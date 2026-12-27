@@ -155,7 +155,7 @@ inline bool valid(const State& s){
        (s.metabolism&&(!s.money||!s.wounds||!valid(*s.metabolism)))||
        (s.psy_health_bits&&(!s.metabolism||!managed_metabolism::valid_psy(*s.psy_health_bits)))||
        (s.survival&&(!s.psy_health_bits||!managed_survival::valid(*s.survival))))return false;
-    if(s.native_worn&&(!valid(*s.native_worn)||!s.health||s.outfit!=s.native_worn->logical||s.hand||s.detector||
+    if(s.native_worn&&(!valid(*s.native_worn)||!s.health||s.outfit!=s.native_worn->logical||s.detector||
        !s.money||!s.wounds||!s.metabolism||!s.psy_health_bits))return false;
     bool hand=!s.hand,outfit=!s.outfit,detector=!s.detector,worn=!s.native_worn;
     unsigned previous=0,total=0;

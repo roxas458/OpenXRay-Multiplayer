@@ -5,6 +5,9 @@
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/remote_native_motion.hpp"
 #include "oxrmp/remote_native_scene.hpp"
+#include "oxrmp/remote_live_weather.hpp"
+#include "oxrmp/remote_native_scene_detail.hpp"
+#include "oxrmp/remote_native_scene_death.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
@@ -17,6 +20,8 @@
 #include "oxrmp/native_solved_body.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
+#include "oxrmp/remote_native_dialogue.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/native_npc_identity.hpp"
@@ -120,6 +125,13 @@ public:
         const lifetime::Mark& writer_source,const companion_input::BodyPose&,std::int16_t pitch)const noexcept;
     std::optional<checkpoint_transfer::PendingFeedback> checkpoint_native_pending_feedback_view()const;
 #define OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT 1
+#define OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT 1
+    bool reserve_checkpoint_native_context(const lifetime::Mark& scene,bool consent);
+    std::optional<checkpoint_transfer::ContextReservation> checkpoint_native_context_reservation()const;
+    bool begin_checkpoint_native_context(const checkpoint_transfer::ContextReservation&,bool consent);
+    bool resume_checkpoint_native_context(const checkpoint_transfer::ContextReservation&,bool consent);
+    bool checkpoint_native_context_hold_current(const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
+    bool checkpoint_native_context_feedback_due(const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
     lifetime::Mark checkpoint_native_live_link_lifetime()const noexcept;
     std::optional<native_guest_actor::View> checkpoint_native_actor_view()const;
     std::optional<native_guest_actor::GameView> checkpoint_native_game_view()const;
@@ -144,6 +156,16 @@ public:
     bool handle_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
         const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>&);
     bool complete_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome&);
+    bool enable_checkpoint_native_dialogue_host(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&);
+    std::optional<native_guest_dialogue::Outcome> checkpoint_native_dialogue_current(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
+    bool handle_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
+        const std::function<native_guest_dialogue::Outcome(const native_guest_dialogue::Accepted&)>&);
+    bool subscribe_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&);
+    std::optional<native_guest_dialogue::Outcome> checkpoint_native_dialogue_view(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&)const;
+    bool submit_checkpoint_native_dialogue(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&,
+        native_guest_dialogue::Verb,std::uint64_t token,std::uint8_t row);
+    std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_events(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&);
+    std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_host_events();
     bool subscribe_checkpoint_native_inventory(const native_guest_role::LocalSource&);
     std::optional<native_guest_action::Outcome> checkpoint_native_inventory_view(const native_guest_role::LocalSource&)const;
     bool submit_checkpoint_native_inventory(const native_guest_role::LocalSource&,native_guest_action::Verb);
@@ -152,9 +174,21 @@ public:
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT 1
     bool capture_checkpoint_native_scene()const noexcept;
     void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
-        const std::optional<npc_scene::HostActor>& host);
+        const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions={},
+        const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={});
+#define OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT 1
+    bool capture_checkpoint_native_death()const noexcept;
+    std::vector<corpse_pose::Position> checkpoint_native_death_interests()const;
+#define OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT 1
+    bool capture_checkpoint_native_scene_details()const noexcept;
+    std::vector<corpse_pose::Position> checkpoint_native_scene_interests()const;
+    void observe_checkpoint_native_npc_cycles(std::uint32_t world,const native_npc_perception::HostRows&);
+
     bool request_checkpoint_native_scene(const native_guest_role::LocalSource&);
     std::optional<remote_live_scene::Presentation> checkpoint_native_scene_view(const native_guest_role::LocalSource&)const;
+#define OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT 1
+    bool request_checkpoint_native_weather(const native_guest_role::LocalSource&);
+    std::optional<remote_live_weather::Presentation> checkpoint_native_weather_view(const native_guest_role::LocalSource&)const;
 
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
@@ -406,7 +440,7 @@ public:
     std::uint32_t ground_generation() const;
     bool ground_publish(const ground_loot::List&);
     std::vector<ground_loot::OwnedDrop> ground_peers() const;
-    bool observe_environment(const EnvironmentState&);
+    bool observe_environment(const EnvironmentState&,const remote_live_weather::HostExtras& extra={});
     std::optional<EnvironmentState> environment() const; // absent if stale, unready, or disconnected
     LinkStats link_stats() const; // Worst ready peer on host; direct server link on guest.
     bool publish(const Pose&);

@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""The immutable transfer deadline must not terminate an admitted moving party."""
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+wire=(root/'net/src/checkpoint_transfer_impl.inc').read_text()
+core=(root/'core/include/oxrmp/checkpoint_transfer.hpp').read_text()
+
+def section(start,end):
+    return wire[wire.index(start):wire.index(end,wire.index(start))]
+
+def require(src,*items):
+    for item in items:
+        assert item in src,item
+
+# The transfer and native pending/reservation budgets remain bounded.
+require(core,'hard_timeout=std::chrono::minutes(20)','native_request_timeout=std::chrono::seconds(120)','proof_ms=2500')
+client=section('bool checkpoint_client_current(','static remote_member_auth::Scope')
+require(client,'now-started>=ct::hard_timeout&&!checkpoint_native_guest_continuation(now)',
+        '!checkpoint_native.current(now)','!checkpoint_load.current(now,true)','!checkpoint_context_hold.current(now,true)',
+        '!checkpoint_motion_guest_open(now)','!checkpoint_guest_actor_open(now)','checkpoint_live&&checkpoint_live->live()')
+host=section('void flush_checkpoint_transfer(','bool service_checkpoint_transfer(') if wire.find('bool service_checkpoint_transfer(')>wire.find('void flush_checkpoint_transfer(') else wire[wire.index('void flush_checkpoint_transfer('):]
+require(host,'now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now)',
+        'checkpoint_source_current()','checkpoint_revoke()','!row.native.current(now)','!checkpoint_motion_host_open(row,now)',
+        '!checkpoint_pending_link_open(row,now)','!checkpoint_actor_row_open(row,now)','!row.context_hold.current(now,false)',
+        'peer->state!=ENET_PEER_STATE_CONNECTED','checkpoint_drop(peer)')
+# The only deadline exception is a live installed real role on the same socket
+# and immutable selection, with exact current signed ACK/native source proof.
+guest=section('bool checkpoint_native_guest_continuation(','bool checkpoint_pending_link_open(')
+require(guest,'remote->host!=host','remote->state!=ENET_PEER_STATE_CONNECTED','checkpoint_phase!=ct::Phase::complete',
+        'native.phase!=CheckpointNativePhase::active','!native.current(now)','!checkpoint_live->live()',
+        '!checkpoint_motion_guest_open(now)','!checkpoint_guest_actor_open(now)','checkpoint_guest_grant()',
+        'control.owner.same(*actor.local)','bootstrap::same(control.admitted,checkpoint_guest_link->offer)',
+        'rm::matched_offer(checkpoint_selected->offer,control.admitted)','!control.acknowledged',
+        'now-control.ack_at>=rm::source_ttl','nr::follows(actor.ack_role->scope,ack.grant.scope)',
+        'nr::follows(ack.grant.scope,live.grant.scope)','ack.grant.scope.identity.member==grant->binding().player()')
+host_gate=section('bool checkpoint_native_host_continuation(','bool checkpoint_motion_send(')
+require(host_gate,'peer->host!=checkpoint_listener','peer->state!=ENET_PEER_STATE_CONNECTED',
+        'row.native.phase!=CheckpointNativePhase::active','!row.pending_link->armed','!row.control.lane',
+        '!checkpoint_motion_host_open(row,now)','!checkpoint_pending_link_open(row,now)','!checkpoint_actor_row_open(row,now)',
+        '!lane.lease.same_lifetime(lease)','!checkpoint_actor_eligible(row,lease,&lane.member,now)',
+        'actor.role_source->same(lane.role)','actor.solved_source->same(lane.body)',
+        'now-lane.ack_at>=rm::source_ttl','now-lane.acknowledged->at>=rm::source_ttl',
+        'nr::follows(ack.scope,*current)','ack.solved.role==lane.solved.role')
+for src in (guest,host_gate):
+    assert 'at.store' not in src and 'changed=' not in src and 'heartbeat=' not in src
+assert wire.count('ct::hard_timeout')==2
+print('CHECKPOINT_NATIVE_ENDURANCE_SOURCE_OK long active native role only; exact socket/credential/receipt/role/ACK fences retained; pending deadlines unchanged')

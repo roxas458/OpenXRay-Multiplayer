@@ -9,7 +9,8 @@ bool Endpoint::capture_checkpoint_native_scene()const noexcept{
     }catch(...){return false;}
 }
 void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
-        const std::optional<npc_scene::HostActor>& host){
+        const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
+        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses){
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
     try{
         if(!capture_checkpoint_native_scene())return;
@@ -30,6 +31,26 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                 npc_scene::Row row{id,model,a->position,a->yaw};
                 if(!npc_scene::valid(row)){complete=false;break;}actual.push_back(row);
             }
+        }
+        p_->checkpoint_scene_models=complete?models:std::map<std::uint64_t,std::uint64_t>{};
+        p_->checkpoint_scene_model_world=complete?p_->ground_generation:0;
+        p_->checkpoint_scene_model_at=complete?now:Clock::time_point{};
+        if(!complete)p_->checkpoint_scene_cycles={};
+        std::map<std::uint64_t,native_combat::Row> stock;
+        if(complete&&actions.size()<=visual_overlay::max_source_rows){
+            bool unique=true;
+            for(const auto& action:actions){
+                const auto observed=native_combat::from_world(action);if(!observed||observed->stock.kind==visual_overlay::Kind::death)continue;
+                if(observed->domain==native_combat::Domain::host){
+                    if(!host||observed->model!=host->model||observed->cm!=host->cm||observed->yaw!=host->yaw)continue;
+                }else{
+                    const auto a=p_->campaign.agent(observed->id);const auto model=models.find(observed->id);
+                    if(!a||model==models.end()||observed->model!=model->second||observed->cm!=a->position||
+                       observed->yaw!=a->yaw||observed->stock.health!=a->health||a->life!=AgentLife::alive)continue;
+                }
+                if(!stock.emplace(observed->id,*observed).second){unique=false;break;}
+            }
+            if(!unique)stock.clear();
         }
         for(auto& item:p_->checkpoint_peers){
             auto& row=item.second;auto& state=row.control;
@@ -57,8 +78,10 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                 std::sort(nearest.begin(),nearest.end(),[](const auto& a,const auto& b){return a.id<b.id;});
                 frame.living=std::move(nearest);frame.host=host;
             }
-            if(p_->checkpoint_scene_send(item.first,*grant,std::move(frame))){
+            if(p_->checkpoint_scene_send(item.first,*grant,frame)){
                 ++state.scene_sequence;state.scene_sent=now;state.scene_complete=complete;
+                p_->checkpoint_scene_death_publish(item.first,row,*grant,frame,dying,corpses,now);
+                p_->checkpoint_scene_detail_publish(item.first,row,*grant,frame,stock,now);
             }
         }
     }catch(...){/* Optional read-only display never retires the native owner. */}
@@ -69,8 +92,39 @@ bool Endpoint::request_checkpoint_native_scene(const native_guest_role::LocalSou
         const auto now=Clock::now();const auto receipt=checkpoint_native_guest_receipt();
         if(!receipt||!p_->checkpoint_scene_guest_open(now)||!p_->checkpoint_motion_guest->owner.same(owner))return false;
         auto& local=*p_->checkpoint_motion_guest;
-        if(local.scene_subscription&&(local.scene_mirror.fresh(now)||
-            (now>=local.scene_requested_at&&now-local.scene_requested_at<std::chrono::seconds(1))))return true;
+        const auto current=local.scene_mirror.fresh(now);
+        if(local.scene_subscription&&current){
+            namespace rd=remote_live_scene::detail;
+            // Do not request metadata before an actual signed complete OY
+            // image. Retry this independent read intent when no OD arrives.
+            if(!local.detail_subscription||(!local.detail_mirror.sequence()&&
+               now>=local.detail_requested_at&&now-local.detail_requested_at>=std::chrono::seconds(1))){
+                const auto* grant=p_->checkpoint_guest_grant();
+                if(grant&&local.detail_request_serial!=UINT64_MAX){
+                    rd::Frame request{rd::Op::subscribe,receipt->offer().token,receipt->request_serial(),
+                        local.detail_request_serial+1,current->roster->sequence,local.acknowledged->grant};
+                    if(p_->checkpoint_scene_detail_send(p_->remote,*grant,std::move(request))){
+                        if(!local.detail_subscription)local.detail_subscription=local.acknowledged->grant;
+                        ++local.detail_request_serial;local.detail_requested_at=now;
+                    }
+                }
+            }
+            namespace death=remote_live_scene::death;
+            if(!local.death_subscription||(!local.death_mirror.sequence()&&
+               now>=local.death_requested_at&&now-local.death_requested_at>=std::chrono::seconds(1))){
+                const auto* grant=p_->checkpoint_guest_grant();
+                if(grant&&local.death_request_serial!=UINT64_MAX){
+                    death::Frame request{death::Op::subscribe,receipt->offer().token,receipt->request_serial(),
+                        local.death_request_serial+1,current->roster->sequence,local.acknowledged->grant};
+                    if(p_->checkpoint_scene_death_send(p_->remote,*grant,std::move(request))){
+                        if(!local.death_subscription)local.death_subscription=local.acknowledged->grant;
+                        ++local.death_request_serial;local.death_requested_at=now;
+                    }
+                }
+            }
+            return true;
+        }
+        if(local.scene_subscription&&now>=local.scene_requested_at&&now-local.scene_requested_at<std::chrono::seconds(1))return true;
         if(local.scene_request_serial==UINT64_MAX)return false;
         const auto* grant=p_->checkpoint_guest_grant();if(!grant)return false;
         rs::Frame frame{rs::Op::subscribe,receipt->offer().token,receipt->request_serial(),
@@ -84,5 +138,9 @@ std::optional<remote_live_scene::Presentation> Endpoint::checkpoint_native_scene
     const auto now=Clock::now();
     if(!checkpoint_native_guest_receipt()||!p_->checkpoint_scene_guest_open(now)||
        !p_->checkpoint_motion_guest->owner.same(owner)||!p_->checkpoint_motion_guest->scene_subscription)return {};
-    return p_->checkpoint_motion_guest->scene_mirror.fresh(now);
+    auto& local=*p_->checkpoint_motion_guest;
+    auto scene=local.scene_mirror.fresh(now);
+    if(scene&&local.detail_subscription)scene->detail=local.detail_mirror.fresh(*scene,now);
+    if(scene&&local.death_subscription)scene->death=local.death_mirror.fresh(*scene,now);
+    return scene;
 }

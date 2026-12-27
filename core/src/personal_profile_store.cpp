@@ -344,6 +344,43 @@ CheckpointResult Store::load_closed_checkpoint(const Profile& profile,Guid campa
         return {Status::restored,std::move(*rows)};
     }catch(...){return {Status::unavailable};}
 }
+CheckpointResult Store::seal_closed_checkpoint(const Profile& profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,const std::vector<CheckpointMember>& audited) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,source)||!checkpoint_key(profile,campaign,destination))return {Status::invalid};
+        const bool same_key=source.level==destination.level&&source.receipt==destination.receipt&&source.byte_count==destination.byte_count;
+        auto base=expected,merged=audited;
+        if(!canonical_members(profile,campaign,base)||!canonical_members(profile,campaign,merged)||base.size()!=merged.size())return {Status::invalid};
+        for(std::size_t n=0;n<base.size();++n){
+            const auto& a=base[n];const auto& b=merged[n];
+            if(a.key.player()!=b.key.player()||a.expected_revision!=b.expected_revision||
+               (a.state.money&&!b.state.money)||!retains_wound_knowledge(a.state,b.state)||
+               !retains_condition_knowledge(a.state,b.state)||!retains_metabolism_knowledge(a.state,b.state))return {Status::conflict};
+        }
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto old=checkpoint_file(profile,campaign,source),final=checkpoint_file(profile,campaign,destination),dir=old.parent_path();
+        if(!plain(dir,true)||!fs::exists(fs::symlink_status(old)))return {Status::missing};
+        const auto actual=read_group(old,profile,campaign,source);
+        if(!actual||!same_set(*actual,base)||!closed_members(root,campaign,approved,*actual)||
+           !closed_members(root,campaign,approved,merged))return {Status::conflict};
+        // Repeated byte-identical stock saves may reuse exactly the old
+        // immutable group, but a different guest state can never overwrite it.
+        if(same_key)return same_set(*actual,merged)?CheckpointResult{Status::restored,*actual}:CheckpointResult{Status::conflict};
+        if(fs::exists(fs::symlink_status(final))){
+            auto prior=read_group(final,profile,campaign,destination);if(!prior)return {Status::unreadable};
+            return same_set(*prior,merged)?CheckpointResult{Status::restored,std::move(*prior)}:CheckpointResult{Status::conflict};
+        }
+        std::size_t entries=0,files=0;for(const auto& entry:fs::directory_iterator(dir)){
+            if(++entries>checkpoint_limit+1)return {Status::full};
+            if(entry.path().extension()==".opcg"&&++files>=checkpoint_limit)return {Status::full};
+        }
+        if(!publish_group(final,profile,campaign,destination,merged))return {Status::unavailable};
+        const auto verified=read_group(final,profile,campaign,destination);
+        return verified&&same_set(*verified,merged)?CheckpointResult{Status::created,*verified}:CheckpointResult{Status::unavailable};
+    }catch(...){return {Status::unavailable};}
+}
 CheckpointResult Store::copy_closed_checkpoint(const Profile& profile,const Profile& target_profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
         const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected) const noexcept{
     try{

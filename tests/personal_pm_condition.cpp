@@ -93,7 +93,11 @@ int main(){
     for(const auto* blob:{&v9,&v9s})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
     auto no_witness=worn;no_witness.native_worn.reset();CHECK(p::encode(*fox,{2,no_witness})[4]==7&&!pending_inventory::managed_worn_checkpoint_state(no_witness)&&!p::retains_condition_knowledge(worn,no_witness));
     auto wrong_slot=worn;wrong_slot.outfit=0;CHECK(!p::valid(wrong_slot)&&p::encode(*fox,{2,wrong_slot}).empty());
-    wrong_slot=worn;wrong_slot.hand=1;CHECK(!p::valid(wrong_slot));
+    wrong_slot=worn;wrong_slot.hand=6;CHECK(!p::valid(wrong_slot));
+    const auto worn_held=ph::project_worn(worn,true);CHECK(worn_held&&worn_held->hand==1&&worn_held->items==worn.items&&worn_held->native_worn==worn.native_worn);
+    CHECK(pending_inventory::managed_worn_checkpoint_state(*worn_held)&&!pending_inventory::managed_state(*worn_held)&&!ph::project(*worn_held,false));
+    const auto worn_held_v9=p::encode(*fox,{2,*worn_held});CHECK(worn_held_v9[4]==9&&p::decode(*fox,worn_held_v9)->state==*worn_held);
+    CHECK(ph::project_worn(*worn_held,false)==worn&&!ph::project_worn(*worn_held,true));
     auto unknown=worn;unknown.psy_health_bits.reset();CHECK(!p::valid(unknown));
     const p::CheckpointKey worn_key{campaign_level_id(profile.adapter),166,500};
     managed_supply::Handoff worn_audit;const managed_supply::Source passive_source{profile,campaign,worn_key,{*fox,2,jacket_v6}};
@@ -110,6 +114,9 @@ int main(){
     auto wrong_skin=worn;++wrong_skin.native_worn->skin_rig;
     CHECK(!worn_resume.snapshot_live(worn_source,worn_owner.mark(),wrong_skin));
     CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),worn));
+    CHECK(worn_resume.worn_pm_source(worn_owner.mark(),*worn_held)&&!worn_resume.worn_pm_source(other_owner.mark(),*worn_held));
+    CHECK(!worn_resume.jacket_activation_source(worn_owner.mark(),*worn_held,false));
+    CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),*worn_held));
     CHECK(worn_resume.retire(worn_owner.mark(),worn)&&worn_resume.snapshot(worn_source));
     managed_supply::Handoff jacket_slot; lifetime::Owner jacket_owner;
     CHECK(jacket_slot.acquire(passive_source,jacket_owner.mark())==jacket_v6);

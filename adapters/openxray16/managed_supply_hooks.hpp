@@ -46,6 +46,8 @@ bool audit_managed_worn_checkpoint(const guest_story::Scope&,lifetime::Mark owne
     const personal::State& passive,const personal::State& worn) noexcept;
 bool managed_jacket_activation_source(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&,bool equip) noexcept;
 using JacketApply=std::function<HandOutcome()>;
+bool managed_worn_pm_source(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&) noexcept;
+HandOutcome activate_managed_worn_pm(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&,bool equip,const JacketApply&) noexcept;
 HandOutcome activate_managed_jacket(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&,bool equip,const JacketApply&) noexcept;
 // Actual one-shot owned stock ConditionHit receipt on a worn native child.
 bool managed_jacket_damage_source(const guest_story::Scope&,lifetime::Mark,const personal::State&) noexcept;

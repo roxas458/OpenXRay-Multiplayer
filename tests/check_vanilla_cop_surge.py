@@ -220,7 +220,7 @@ if args.scripts or args.configs:
     chunks=dict(re.findall(r'inline constexpr std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S))
     wrapper=re.search(r'inline constexpr std::string_view wrappers=R"LUA\((.*?)\)LUA";',old,re.S).group(1).encode()
     inserts=[(int(o),int(h,16),k) for o,h,k in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)\}',adapter)]
-    assert len(inserts)==18 and sorted(inserts)==inserts
+    assert len(inserts)==19 and sorted(inserts)==inserts
     new=b'';last=0;segments=[]
     for o,h,k in inserts:
         assert o>=last and fnv(src[o-16:o+16])==h
@@ -234,6 +234,10 @@ if args.scripts or args.configs:
     assert 'level.oxrmp_cop_surge_event(roster' in lines[native_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,diff_sec,false)' in lines[update_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,0,true)' in lines[final_line-1]
+    phase_native=int(re.search(r'phase_native_line=(\d+)',adapter)[1])
+    assert 'level.oxrmp_cop_phase_observed(diff_sec,self.started and not self.finished' in lines[phase_native-1]
+    assert 'self.task_given = true' in '\n'.join(lines[phase_native-8:phase_native-1])
+
     loaded_ready,loaded_lookup,loaded_end=map(int,re.search(r'loaded_ready_line=(\d+),loaded_lookup_line=(\d+),loaded_end_line=(\d+)',adapter).groups())
     assert 'level.oxrmp_cop_loaded_final_ready()~=1' in lines[loaded_ready-1]
     assert 'oxrmp_cop_lookup(self, function() return self:get_nearest_cover() end)' in lines[loaded_lookup-1]

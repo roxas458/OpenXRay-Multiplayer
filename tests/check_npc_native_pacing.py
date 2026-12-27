@@ -24,7 +24,7 @@ assert 'distance_sq' in track and 'milliseconds(650)' in track and 'milliseconds
 assert 'count_>1' in track and 'angular_delta(' in track and 'return Sample{legs_[count_-1].to,false' in track
 living=scene.split('void update_living(',1)[1].split('bool present_camera_basis(',1)[0]
 ordered(living,'if(!rows){pool_.clear();return;}','current_life(r.id,LifePhase::living)','pool_.erase','e=LivingEntry{}','e.pose.accept(rows->sequence,r,received,now)','e.pose.sample(now)','e.mesh->place','shown->moving','shown->direction')
-assert 'native_npc_perception::match(creature_cycles,r.id,r.model)' in living
+assert 'auto row_cycles=creature_cycles;' in living and 'native_npc_perception::match(row_cycles,r.id,r.model)' in living
 update=scene.split('void update(const Endpoint& peer',1)[1]
 ordered(update,'peer.npc_scene_presentation(verified)','timed->view','observe_lifecycle(rows','update_living(rows,received')
 assert 'return PhaseCorrection{(std::max)(local,desired)' in perception or 'return PhaseCorrection{local,false}' in perception

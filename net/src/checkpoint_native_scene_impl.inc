@@ -68,5 +68,7 @@ bool service_checkpoint_native_scene(const ENetEvent& event,const std::uint8_t* 
     if(!rs::follows_grant(*local.scene_subscription,frame->role)||
        !rs::follows_grant(frame->role,local.acknowledged->grant)||
        frame->role.scope.identity.member!=grant->binding().player())return false;
-    return local.scene_mirror.apply(*frame,campaign_level_id(local.admitted.target.adapter),now);
+    if(!local.scene_mirror.apply(*frame,campaign_level_id(local.admitted.target.adapter),now))return false;
+    const auto fresh=local.scene_mirror.fresh(now);const auto serial=std::uint32_t(local.scene_mirror.sequence());
+    return local.detail_mirror.on_scene(fresh,serial,now)&&local.death_mirror.on_scene(fresh,serial,now);
 }

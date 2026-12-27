@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 #include "managed_scripted_emission.hpp"
+#include "cop_surge_presentation.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
 #include "original_surge_shelter_roster.hpp"
@@ -481,6 +482,25 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
     (void)manifest;(void)serial;(void)power;return unavailable;
 #endif
 }
+// Read-only stock phase flags after the actual update callback. The native
+// stack identifies both the inserted closure and the enclosing stock frame.
+inline void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        namespace se=managed_scripted_emission;namespace cp=cop_surge_presentation;
+        constexpr auto call=original_surge_task::cop::phase_native_line;
+        if(!original_surge_task::enabled()||!exact_original_surge_callsite(call,call)||!original_surge_host_ready())return;
+        const se::World world{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
+            private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
+        if(!world.valid())return;
+        if(!active||!std::isfinite(phase)||std::floor(phase)!=phase||phase<0.||phase>=190.){cp::observe_phase(world,{});return;}
+        const auto flags=static_cast<std::uint8_t>((task?1:0)|(rumble?2:0)|(shock?4:0)|(quake?8:0)|(final?16:0));
+        cp::observe_phase(world,remote_live_weather::Stage{static_cast<std::uint16_t>(phase),0,flags});
+    }catch(...){}
+#else
+    (void)phase;(void)active;(void)task;(void)rumble;(void)shock;(void)quake;(void)final;
+#endif
+}
 // Vanilla only: one exact installed manager callback observes the entire
 // original cover roster for every actually acknowledged guest.
 inline int observe_cop_surge_party(const char* manifest,const managed_scripted_emission::World& world,u32 serial,double phase,bool final,bool restored)noexcept{
@@ -567,7 +587,19 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
             return source_current();
         };
         if(!roster_current())return unavailable;
-        return static_cast<int>(native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current));
+        const auto result=native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current);
+        // Only a fully settled actual group may publish personal outcomes.
+        // A terminal rollback or partial/unknown result has no fake survival.
+        if(result==se::Result::sheltered||result==se::Result::applied){
+            namespace rw=remote_live_weather;
+            std::array<std::optional<rw::HostOutcome>,bootstrap::max_managed_guests> actual{};
+            for(std::size_t n=0;n<targets.size();++n){const auto& t=targets[n];
+                actual[n]=rw::HostOutcome{t.pose.member,t.pose.birth,t.pose.native_client,t.pose.id,
+                    {pulse.serial,t.step,t.sheltered?rw::OutcomeKind::covered:final?rw::OutcomeKind::exposed_final:rw::OutcomeKind::exposed_repeat,0}};
+            }
+            cop_surge_presentation::observe_outcomes(world,pulse.serial,actual);
+        }
+        return static_cast<int>(result);
     }catch(...){return unavailable;}
 #else
     (void)manifest;(void)world;(void)serial;(void)phase;(void)final;(void)restored;return unavailable;
@@ -596,6 +628,7 @@ inline int cop_surge_event(const char* manifest,double serial,double phase,bool 
                 private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
         };
         const auto initial=scope();if(!initial.valid())return unavailable;
+        cop_surge_presentation::begin_outcome(initial,static_cast<std::uint32_t>(serial));
         const int observation=observe_cop_surge_party(manifest,initial,static_cast<u32>(serial),phase,final,restored);
         if(!final||observation!=unavailable||!(scope()==initial))return observation;
         // An unavailable or malformed final cover list is NOT a survival

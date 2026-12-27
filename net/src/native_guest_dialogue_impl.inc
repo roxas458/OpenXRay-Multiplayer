@@ -105,6 +105,7 @@ void publish_completed_dialogue_speech(const observer_control::Lease& lease,cons
 // request, replayed callback, native UI or quest mutation is introduced.
 void publish_native_host_dialogue_speech(const native_guest_dialogue::Contact& contact,const std::string& line,Clock::time_point now)noexcept{
     namespace nd=native_guest_dialogue;
+    publish_checkpoint_native_host_dialogue_speech(contact,line,now); // same successful original UI observation, separate signed OL lane
     if(!native_guest_dialogue_enabled||native_guest_dialogue_host_seq==UINT32_MAX||!nd::valid(contact)||!valid_dialogue_label(line,dialogue_observed_text_max))return;
     try{
         if(!dialogue_contact(contact,now))return;

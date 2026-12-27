@@ -3,6 +3,7 @@
 #include "remote_host_campaign.hpp"
 #include "menu_host_route.hpp"
 #include "menu_host_loaded_group.hpp"
+#include "remote_live_group_save.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -44,6 +45,9 @@
 namespace oxrmp::native_guest_host_runtime {
 inline bool checkpoint_clear() noexcept;
 inline bool retire_for_recovery() noexcept;
+inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source&)noexcept;
+inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source&)noexcept;
+inline bool finish_remote_checkpoint(const remote_live_group_save::Capture&)noexcept;
 }
 namespace oxrmp::party_rollback {
 namespace impl {
@@ -76,6 +80,9 @@ struct Runtime {
     std::optional<dropin_local::Manifest> package;
     std::optional<save_world_witness::Proof> proof;
     std::unique_ptr<menu_host_loaded_group::Capture> menu_loaded_group;
+    std::optional<remote_live_group_save::Capture> remote_save;
+    bool remote_packet_owner{}; // actual native local stock packet save stack only
+
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
 } r;
@@ -311,7 +318,7 @@ void command(const RescueFrame& f){
     }
 }
 }
-static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
+static bool native_checkpoint_inputs_blocked(bool sleep_preflight,bool remote_capture=false) noexcept {
     // An actual script clock discontinuity with unsettled private native
     // condition state remains fenced even across transient transport loss.
     if(menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked())return true;
@@ -351,7 +358,9 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight) noexcept {
     // A committed private route already completed this check while its old
     // authority was open. It must not try to sample revoked leases again.
     if(checkpoints::travel_active()||native::ordinary_host_pending())return false;
-    return !native_guest_host_runtime::checkpoint_clear();
+    // The local packet-specific caller immediately performs the independent
+    // exact remote owner/Handoff preflight instead of the legacy registry.
+    return !remote_capture&&!native_guest_host_runtime::checkpoint_clear();
 }
 bool native_write_blocked() noexcept{return native_checkpoint_inputs_blocked(false);}
 bool native_sleep_preflight_blocked() noexcept{return native_checkpoint_inputs_blocked(true);}
@@ -412,6 +421,50 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travel
     }catch(...){return {};}
 }
 }
+// Reached only at the actual local stock NET_Packet save entry, BEFORE
+// the existing lifecycle callback retires native private bodies. Ordinary
+// exclusive recovery writers, travel and sleep cannot enter this lane.
+bool prepare_remote_host_save() noexcept{
+    using namespace impl;
+    if(r.remote_packet_owner)return false;
+    r.remote_save.reset();
+    if(!menu_host_package_requested()||dropin_local::opt_in()||!r.package)return true;
+    try{
+        const auto transfer=host_package_directory();
+        if(transfer.empty())return false;
+        if(menu_host_route::no_private_members(transfer))return true; // new pristine host only
+        r.remote_packet_owner=true;
+        struct EndPreparation{bool keep{};~EndPreparation(){if(!keep)finish_remote_host_save();}} end;
+        if(native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||pending_inventory::managed_requested()||
+           pending_inventory::route_enabled()||!native::session_ready()||!native::sync_members().empty())return false;
+        const auto package=host_local_package();const auto proof=host_world_proof();const auto owner=host_writer_scope();
+        const auto history=native_reader_world();
+        if(!package||!proof||!proof->data||!(proof->data->party==owner)||!owner.valid()||owner.members.size()!=1||owner.actor!=0||
+           package->base.epoch!=owner.epoch||package->base.level!=owner.level||!history.scene||!history.load||
+           !dropin_local::io::separate(transfer,directory()))return false;
+        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package->target,package->campaign,true);
+        if(!approved)return false;
+        const personal::CheckpointKey key{package->base.level,package->base.receipt,package->base.byte_count};
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(package->target,package->campaign,key,*approved);
+        if(group.status!=personal::Status::restored||group.members.empty())return false;
+        remote_live_group_save::Source source{{package->target,package->world,package->campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
+        auto images=native_guest_host_runtime::capture_remote_checkpoint(source);if(!images)return false;
+        auto capture=remote_live_group_save::Capture::begin(source,owner,transfer,*approved,std::move(*images));if(!capture)return false;
+        if(!(host_writer_scope()==owner)||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return false;
+        // Synchronous existing inverse while the exact live leases/custody
+        // still exist. The listener and old role are retired only after all
+        // native bags and complete absent members have been captured.
+        native::fence_dropin_base();
+        const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
+        if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(host_writer_scope(),transfer,*retired))return false;
+        r.remote_save.emplace(std::move(*capture));end.keep=true;return true;
+    }catch(...){return false;}
+}
+void finish_remote_host_save() noexcept{
+    // Failed/early stock writer exit discards only this one-use candidate.
+    // Audited detached bags and the previous immutable group remain intact.
+    impl::r.remote_save.reset();impl::r.remote_packet_owner=false;
+}
 void host_save_started() noexcept {
     using namespace impl;
     r.menu_loaded_group.reset(); // a previous failed writer cannot lend its one-use capture
@@ -428,7 +481,7 @@ void host_save_started() noexcept {
         // Exact dormant recovery only after the actual source reader and
         // owner have been established. A normal live provider retains its
         // own capture and can never be replaced by this saved-group lane.
-        if(menu_host_package_requested()&&personal_checkpoint_native::unused_for_closed_group()){
+        if(menu_host_package_requested()&&!r.remote_save&&personal_checkpoint_native::unused_for_closed_group()){
             try{if(const auto scope=menu_loaded_group_scope())
                 if(!menu_host_route::no_private_members(scope->transfer)){
                     auto capture=menu_host_loaded_group::Capture::begin(*scope);
@@ -735,7 +788,8 @@ bool publish_local()noexcept{
         if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
             loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return false;
         const bool closed_group=menu_host_package_requested()&&!menu_host_route::no_private_members(dir);
-        if(menu_host_package_requested()&&(closed_group!=bool(r.menu_loaded_group)))return false;
+        if(menu_host_package_requested()&&(closed_group!=(bool(r.menu_loaded_group)||bool(r.remote_save))||
+           (r.menu_loaded_group&&r.remote_save)))return false;
         const auto ctx=host_context();if(!ctx.valid())return false;
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
         return r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
@@ -764,7 +818,13 @@ bool publish_local()noexcept{
             // live capture provider, exact current loaded owner and complete
             // private roster. The old immutable group remains untouched.
             if(!pending_inventory::checkpoint_capture_current())return false;
-            if(closed_group){
+            if(r.remote_save){
+                const auto retired=native_guest_host_runtime::detached_remote_checkpoint(r.remote_save->source());
+                const auto history=native_reader_world();const auto& source=r.remote_save->source().world;
+                if(!r.remote_packet_owner||history.scene!=source.scene_birth||history.load!=source.stock_load||
+                   !private_owner_retired()||!retired||!personal_checkpoint_native::unused_for_closed_group()||
+                   !r.remote_save->seal(host_writer_scope(),dir,*retired,{b.level,b.receipt,b.byte_count},*r.proof))return false;
+            }else if(closed_group){
                 const auto scope=menu_loaded_group_scope();
                 if(!scope||!r.menu_loaded_group||!personal_checkpoint_native::unused_for_closed_group()||
                    !r.menu_loaded_group->seal(*scope,{b.level,b.receipt,b.byte_count},*r.proof))return false;
@@ -782,6 +842,7 @@ bool publish_local()noexcept{
                 else Msg("! OXRMP: host package not published (reason %u); guest join fenced",static_cast<unsigned>(why));
                 return false;
             }
+            if(r.remote_save&&!native_guest_host_runtime::finish_remote_checkpoint(*r.remote_save))return false;
             r.package=*m;
             private_loaded.clear(); // never fall back to an older native load after a new group/package
             // Keep a local eligibility witness only after the actual native

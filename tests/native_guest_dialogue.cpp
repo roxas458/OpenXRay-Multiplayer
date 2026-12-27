@@ -1,4 +1,5 @@
 #include "oxrmp/native_guest_dialogue.hpp"
+#include "oxrmp/remote_native_dialogue.hpp"
 #include <iostream>
 #include <new>
 using namespace oxrmp;namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
@@ -65,5 +66,24 @@ int main(){
     host_speech.speaker=3;CHECK(!nd::valid(host_speech)); // old guest bound unchanged
     host_speech.speaker=1;host_speech.committed=true;CHECK(!nd::valid(host_speech));
     host_speech.committed=false;host_speech.npc_reply="Invented";CHECK(!nd::valid(host_speech));
+    namespace rd=remote_native_dialogue;
+    const bootstrap::Token checkpoint{90,2,4,8};
+    rd::Frame typed{rd::Op::intent,checkpoint,ack.scope.token,44,3,2};typed.intent=req;typed.tag.fill(0x5a);
+    const auto signed_intent=rd::wire::encode(typed);const auto typed_read=rd::wire::decode(signed_intent.data(),signed_intent.size());
+    CHECK(typed_read&&typed_read->intent&&nd::same_request(*typed_read->intent,req)&&typed_read->basis==2&&!rd::host_to_guest(typed_read->op));
+    for(std::size_t n=0;n<signed_intent.size();++n)CHECK(!rd::wire::decode(signed_intent.data(),n));
+    auto wrong=typed;wrong.native=checkpoint;CHECK(rd::wire::encode(wrong).empty());
+    wrong=typed;wrong.basis=0;CHECK(rd::wire::encode(wrong).empty());
+    wrong=typed;wrong.intent=nd::Request{ack,nd::Verb::subscribe_host_speech,0,0,0};CHECK(rd::wire::encode(wrong).empty());
+    wrong=typed;wrong.receipt=reply;CHECK(rd::wire::encode(wrong).empty());
+    rd::Frame final{rd::Op::receipt,checkpoint,ack.scope.token,44,5,typed.serial};final.receipt=nd::Reply{newer,1,req.ordinal,original_final};final.tag.fill(0x5a);
+    const auto final_bytes=rd::wire::encode(final);const auto final_read=rd::wire::decode(final_bytes.data(),final_bytes.size());
+    CHECK(final_read&&rd::follows(req,before,*final_read->receipt)&&rd::host_to_guest(final_read->op));
+    auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
+    mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));
+    rd::Frame speech{rd::Op::event,checkpoint,ack.scope.token,44,6,0};speech.event=event;speech.tag.fill(0x5a);
+    const auto speech_bytes=rd::wire::encode(speech);const auto speech_read=rd::wire::decode(speech_bytes.data(),speech_bytes.size());
+    CHECK(speech_read&&speech_read->event&&speech_read->event->speaker==3);
+    speech.basis=3;CHECK(rd::wire::encode(speech).empty());
     std::cout<<"OV7_CODEC_OK exact role ACK, bounded choices, host-only outcome/feed types\n";
 }

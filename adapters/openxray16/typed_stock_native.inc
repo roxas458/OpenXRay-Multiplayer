@@ -57,6 +57,16 @@ namespace gs=guest_story::native;
 namespace geom=resident::reach_geometry;
 std::atomic_bool corrupt{false};
 Gate& gate(){static Gate g;return g;}
+// Synchronous exact native owner-frame readback. This is intentionally not
+// installed in pending_inventory's legacy local fixture provider. It must
+// not escape this checked remote dialogue call or authorize personal writes.
+thread_local const RemoteBagReader* remote_bag_read=nullptr;
+struct RemoteBagWindow{
+    const RemoteBagReader* previous;
+    explicit RemoteBagWindow(const RemoteBagReader& read):previous(remote_bag_read){remote_bag_read=&read;}
+    ~RemoteBagWindow(){remote_bag_read=previous;}
+};
+
 struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};};
 struct Inspection{Snapshot proof;CActor* story{};CGameTask* root{};std::optional<std::string> member_community{};};
 struct RestoreXmlRoot{CUIXml& xml;XML_NODE saved;~RestoreXmlRoot(){xml.SetLocalRoot(saved);}};
@@ -175,7 +185,10 @@ std::optional<Bag> bag(CActor& a,const Scope* s=nullptr){
     if(managed){
         if(!s->managed||!guest_story::live(*s)||s->actor!=&a||s->inventory!=&inv||s->info_owner!=owner||a.ID()!=s->native_actor)return {};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(pending_inventory::managed_requested()){
+        if(remote_bag_read){
+            b.custody=(*remote_bag_read)(*s);if(!b.custody)return {};
+            b.read_only_custody=true; // native per-owner Handoff read, not personal mutation provider
+        }else if(pending_inventory::managed_requested()){
             b.custody=pending_inventory::sample_managed(*s);if(!b.custody)return {};
         }
 #endif
@@ -1073,6 +1086,13 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
 // Only exact native managed member and stock NPC, idle as native talk owners:
 // neither can be in a separate host dialogue. Verify the menu pointer even
 // when hidden since the stock StopTalk method reads it unconditionally in SP.
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+std::optional<std::uint32_t> read_managed_wallet(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,
+    const Scope& scope,const personal::State& state){
+    return remote_bag_read?personal_currency::native::managed_wallet_observed(ticket,witness,scope,state,*remote_bag_read):
+        personal_currency::native::managed_wallet(ticket,witness,scope,state);
+}
+#endif
 bool stock_close_idle(CActor& actor,const Contact& c){
     auto* ui=smart_cast<CUIGameSP*>(CurrentGameUI());
     return g_actor&&g_actor!=&actor&&c.object&&c.object!=g_actor&&typeid(actor)==typeid(CActor)&&
@@ -1097,7 +1117,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(s->managed){
         npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*s,proof);
-        if(gb->custody)wallet=personal_currency::native::managed_wallet(ticket,witness,*s,*gb->custody);
+        if(gb->custody)wallet=read_managed_wallet(ticket,witness,*s,*gb->custody);
     }
 #endif
     std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs;std::set<std::string> seen;
@@ -1180,7 +1200,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // uses the same real native money gate as reviewed XML
                     // info and closed item-then-credit recipes.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
+                    // The remote readback proves ownership, not native
+                    // money settlement or delivery. Exclude these choices
+                    // before offering them; never partially grant a reward.
+                    if(remote_bag_read||!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
                     if(shape->debit){
                         // Exactly original direct transfer_item for the six
@@ -1250,7 +1273,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(s->managed){
         if(!(npc_cash==personal_currency::native::managed_npc_balance(ticket,witness,check->scope,proof)))return {};
-        const auto fresh_wallet=fresh_bag->custody?personal_currency::native::managed_wallet(ticket,witness,check->scope,*fresh_bag->custody):std::nullopt;
+        const auto fresh_wallet=fresh_bag->custody?read_managed_wallet(ticket,witness,check->scope,*fresh_bag->custody):std::nullopt;
         if(wallet!=fresh_wallet)return {};
     }
 #endif
@@ -2035,6 +2058,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
+        if(remote_bag_read&&(terminal.proof.definition.reward||terminal.proof.definition.item_payment))
+            return {Status::personal_effect_unavailable,{},{},{},{}}; // before any canonical claim or delivery
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
         receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!receipt)return {Status::stale,{},{},{},{}};
         if(terminal.proof.definition.item_payment){
@@ -2361,7 +2386,7 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
     // A native callback may synchronously enter another owner frame. Never
     // borrow a different visit slot while this one is evaluating or writing.
     static thread_local bool active=false;
-    if(active)return false;
+    if(active||remote_bag_read)return false;
     struct UpdateWindow{bool& active;explicit UpdateWindow(bool& v):active(v){active=true;}~UpdateWindow(){active=false;}} update(active);
     try{
         const auto scope=gs::verified_managed_motion_scope(ticket,witness);
@@ -2437,5 +2462,55 @@ void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
 #endif
     managed_conversations().cancel(lease);
 }
+
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
+    const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const RemoteBagReader& read)noexcept{
+    // No reentrant borrowed reader or parallel legacy effect window. The
+    // same PartySessions and canonical Gate remain the only story owner.
+    if(remote_bag_read||!read||!witness||transaction_active()||!receipt.live()||receipt.side()!=checkpoint_transfer::NativeSide::host||
+       !receipt.link_lifetime().same(lease.control_lifetime()))return false;
+    try{
+        const auto exact_receipt=[&](const Scope& s){
+            return receipt.live()&&observer_action::same(receipt.member(),s.member)&&
+                receipt.link_lifetime().same(lease.control_lifetime())&&witness(s)&&managed_exact(endpoint,lease,s);
+        };
+        const auto scope=gs::verified_managed_motion_scope(ticket,exact_receipt);
+        if(!scope){conversation_cancel_managed(lease);return false;}
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(handoff())return false; // never consume another visit during retained original effect
+#endif
+        if(!endpoint.enable_checkpoint_native_dialogue_host(receipt,lease))return false;
+        RemoteBagWindow custody(read);
+        const auto wire=endpoint.checkpoint_native_dialogue_current(receipt,lease);
+        if(auto* visit=managed_conversations().find(lease,Clock::now());visit&&
+            (!conversation_owned(*scope,*visit)||!wire||!nd::has_offer(wire->status)))managed_conversations().cancel(lease);
+        (void)endpoint.handle_checkpoint_native_dialogue(receipt,lease,[&](const nd::Accepted& intent)->nd::Outcome{
+            if(!intent.lease().same_lifetime(lease)||!intent.live(native_guest_motion::millis()))return {};
+            const guest_story::Book::Witness live=[&](const Scope& s){return exact_receipt(s)&&intent.live(native_guest_motion::millis());};
+            const auto admitted=gs::verified_managed_dialogue_contact(ticket,live);if(!admitted)return {};
+            const auto& req=intent.request();
+            if(req.verb==nd::Verb::begin){
+                auto* visit=managed_conversations().acquire(lease,Clock::now());
+                return visit?outcome(begin_checked(ticket,live,gs::verified_managed_dialogue_contact,true,visit)):nd::Outcome{};
+            }
+            auto* visit=managed_conversations().find(lease,Clock::now());
+            if(!visit||!conversation_owned(admitted->scope,*visit))return {nd::Status::stale,{},{},{},{},{}};
+            if(req.verb==nd::Verb::cancel){
+                const auto offer=visit->offer();if(!offer||offer->token!=req.token)return {nd::Status::stale,{},{},{},{},{}};
+                managed_conversations().cancel(lease);return {nd::Status::cancelled,{},{},{},{},{}};
+            }
+            if(req.verb==nd::Verb::choose)return outcome(choose_checked(ticket,live,req.token,req.row,gs::verified_managed_dialogue_contact,&intent,visit));
+            return {};
+        });
+        for(auto& line:endpoint.take_checkpoint_native_dialogue_host_events()){
+            auto speaker=endpoint.dialogue_speaker_name(line);
+            if(speaker.empty())speaker="P"+std::to_string(line.speaker);
+            dialogue_hud::say(dialogue_feed::make(speaker,line.contact.npc,line.selected,false,line.npc_reply));
+        }
+        return true;
+    }catch(...){conversation_cancel_managed(lease);return false;}
+}
+#endif
 
 }

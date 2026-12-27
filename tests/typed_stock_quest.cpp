@@ -445,6 +445,26 @@ int main(){
     auto equipped=armed;equipped.custody->hand=1;
     CHECK(tq::verified_supply_bag(equipped)&&tq::verified_supply_kinds(equipped)==supplies&&!(equipped==armed));
     CHECK(tq::verified_money_at_least(equipped,200,200)==true);
+    // Actual V9 provenance is a read-only owner-local bag marker. The
+    // pure fixture exercises the value rules without pretending to wear.
+    int jacket_native=0;
+    auto worn=equipped;worn.custody->items.push_back({6,personal::Kind::jacket,1,1000,0});
+    CHECK(personal::exact_jacket_condition(worn.custody->items.back(),.9f));
+    worn.items.push_back({44,&jacket_native,.9f});worn.custody->outfit=6;
+    worn.custody->wounds=managed_wound::Snapshot{};
+    worn.custody->metabolism=managed_metabolism::capture(.9f,.01f,.75f,.9f);
+    worn.custody->psy_health_bits=managed_metabolism::capture_psy(.8f);
+    worn.custody->native_worn=personal::NativeWornOutfit{6,*worn.custody->items.back().condition_bits,11,22,33,44,55};
+    CHECK(pending_inventory::managed_checkpoint_state(*worn.custody)&&!tq::verified_supply_bag(worn));
+    worn.read_only_custody=true;
+    CHECK(tq::verified_supply_bag(worn)&&tq::verified_supply_kinds(worn)==supplies);
+    CHECK(tq::verified_money_at_least(worn,200,200)==true);
+    auto worn_ticked=worn;worn_ticked.custody->health=997;
+    CHECK(tq::same_visit_assets(*worn.custody,*worn_ticked.custody,true));
+    CHECK(!tq::same_visit_assets(*worn.custody,*worn_ticked.custody));
+    ++worn_ticked.custody->native_worn->skin_rig;
+    CHECK(!tq::same_visit_assets(*worn.custody,*worn_ticked.custody,true));
+
     auto non_pm=equipped;non_pm.custody->hand=3;CHECK(!tq::verified_supply_bag(non_pm));
     auto missing_pm=equipped;missing_pm.custody->items.erase(missing_pm.custody->items.begin());CHECK(!tq::verified_supply_bag(missing_pm));
     auto doubled=armed;doubled.custody->items.push_back({4,personal::Kind::pm,1,1000,0});CHECK(!tq::verified_supply_bag(doubled));
@@ -1128,6 +1148,11 @@ int main(){
     compound_plan.before=observed_before;
     const auto compound_debit=debit::project(compound_plan.before,compound_plan.kind,1);CHECK(compound_debit);
     compound_plan.after=*compound_debit;CHECK(tq::valid(compound));
+    auto read_only=compound.bags;read_only.guest.read_only_custody=true;
+    CHECK(tq::valid(read_only,compound.scope)&&!tq::projected_item_delivery(compound.definition,compound.scope,read_only));
+    CHECK(!tq::projected_reward(*compound.definition.reward,compound.scope,read_only));
+    CHECK(!tq::same_visit_bags(read_only,compound.bags,compound.scope));
+
     // A displayed original handoff definition may be re-read after native
     // health/condition evolution; the actual one-shot plan remains fresh
     // and exact. No unit identity, source or amount is allowed to change.

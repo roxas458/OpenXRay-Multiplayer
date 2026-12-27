@@ -597,6 +597,16 @@ int main(){
     const auto armor17_jacket_decoded=na::wire::receipt(armor17_jacket_bytes.data(),armor17_jacket_bytes.size());
     CHECK(armor17_jacket_decoded&&na::jacket_active_receipt_follows(armor17_jacket_on,*armor17_jacket_decoded,armor17_jacket_before)&&na::jacket_active_available(na::Verb::deactivate_jacket,armor17_worn));
     CHECK(!na::jacket_active_available(na::Verb::activate_jacket,armor17_worn)&&!na::action_available(na::Verb::equip_pm,armor17_worn));
+    auto worn_pm_ready=armor17_worn;worn_pm_ready.native_jacket_activate=false;worn_pm_ready.status=na::Status::idle;
+    worn_pm_ready.weapon={true,true,false,3,7};worn_pm_ready.capabilities=na::equip_pm_cap;
+    auto worn_pm_held=worn_pm_ready;worn_pm_held.status=na::Status::applied;worn_pm_held.weapon.hand=true;
+    worn_pm_held.capabilities=na::holster_pm_cap;worn_pm_held.jacket_activation_available=false;
+    CHECK(na::valid(worn_pm_ready)&&na::valid(worn_pm_held)&&na::weapon_follows(na::Verb::equip_pm,worn_pm_ready,worn_pm_held));
+    CHECK(!na::jacket_active_available(na::Verb::deactivate_jacket,worn_pm_held)&&!na::action_available(na::Verb::fire_pm,worn_pm_held));
+    auto worn_pm_again=worn_pm_ready;worn_pm_again.status=na::Status::applied;
+    CHECK(na::weapon_follows(na::Verb::holster_pm,worn_pm_held,worn_pm_again));
+    auto worn_pm_receipt=armor17_jacket_reply;worn_pm_receipt.value=worn_pm_held;
+    const auto worn_pm_wire=na::wire::encode(worn_pm_receipt);CHECK(!worn_pm_wire.empty()&&na::wire::receipt(worn_pm_wire.data(),worn_pm_wire.size())->value.weapon.hand);
     auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.native_jacket_deactivate=true;CHECK(!na::valid(armor17_bad_jacket));

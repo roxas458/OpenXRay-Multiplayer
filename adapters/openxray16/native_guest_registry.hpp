@@ -14,6 +14,12 @@
 #define OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT 1
 #include "remote_prepared_ruck.hpp"
 #endif
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#define OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT 1
+#include "remote_live_group_save.hpp"
+#include "pending_resident_actor.hpp"
+#include "managed_pstor_source.hpp"
+#endif
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_factory.h"
@@ -160,6 +166,25 @@ private:
     struct ClientDelete {void operator()(xrClientData* client)const noexcept{xr_delete(client);}};
     using ClientOwner=std::unique_ptr<xrClientData,ClientDelete>;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    struct RemoteActive {
+        managed_supply::Source durable;
+        managed_supply::TransportWorld world;
+        managed_supply::Handoff custody;
+        checkpoint_transfer::NativeRequest pending;
+        bool approval_sent{};
+        struct InventoryMedication{native_guest_action::Accepted accepted;native_guest_action::Outcome before;u64 step;};
+        std::optional<InventoryMedication> inventory_medkit;
+        struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;};
+        std::optional<InventoryPickup> inventory_pickup;
+        std::optional<native_guest_action::Outcome> inventory_receipt;
+        RemoteActive(managed_supply::Source base,managed_supply::TransportWorld live,checkpoint_transfer::NativeRequest request)
+            :durable(std::move(base)),world(std::move(live)),pending(std::move(request)){}
+    };
+    struct RemoteRetired {managed_supply::Handoff custody;managed_supply::TransportWorld world;};
+    static inline std::array<std::optional<RemoteRetired>,bootstrap::max_managed_guests> remote_retired_{};
+    static inline std::uint64_t remote_fault_load_{};
+#endif
     struct ManagedState{
         guest_story::Scope exact;lifetime::Owner role_life;
         std::optional<guest_story::Book::Ticket> story;
@@ -204,6 +229,9 @@ private:
         u64 applied_step{},damage_after{};
         bool damage_armed=false;
         bool held{},started{},closing{};
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        std::unique_ptr<RemoteActive> remote_active;
+#endif
         explicit ManagedState(guest_story::Scope scope):exact(std::move(scope)){}
     };
     ManagedHooks managed_hooks_;bool managed_motion_{};
@@ -315,6 +343,25 @@ private:
         if(remote_pending_mode_){
             if(!remote_listener_.alive()||!remote_writer_.alive()||
                !endpoint_.attached_checkpoint_transfer_listener(remote_listener_))return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+            // Actual active solver ownership survives consumption/expiry
+            // of the one-shot signed pending request, never via that old
+            // request. Current() checks the held actual Book owner.
+            for(const auto& row:rows_)if(row&&row->lease.same_lifetime(l)&&row->managed&&row->managed->remote_active&&
+                row->managed->role_life.mark().alive()&&!row->managed->closing&&observer_action::same(row->member,b)){
+                    const auto verified=endpoint_.checkpoint_native_member_binding(l,remote_writer_);
+                    return verified&&observer_action::same(*verified,b);
+                }
+#endif
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+            // Already created real stock descriptor only. Held setup
+            // does not nominate, allocate, arm or activate any member.
+            for(const auto& row:rows_)if(row&&row->lease.same_lifetime(l)&&!row->managed&&row->remote_prepared&&
+                observer_action::same(row->member,b)&&endpoint_.checkpoint_native_context_hold_current(l,remote_writer_)){
+                    const auto verified=endpoint_.checkpoint_native_member_binding(l,remote_writer_);
+                    return verified&&observer_action::same(*verified,b);
+                }
+#endif
             for(const auto& row:remote_pending_)if(row&&row->lease.same_lifetime(l)&&
                 observer_action::same(row->request.member(),b)&&
                 endpoint_.checkpoint_native_pending_control_current(row->request,l,remote_writer_)){
@@ -572,6 +619,9 @@ private:
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
 #include "remote_first_enrollment_registry.inc"
 #endif
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+#include "remote_active_role_registry.inc"
+#endif
 #endif
     bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding,bool allow_managed=true){
         try{
@@ -645,6 +695,12 @@ private:
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(thread_!=std::this_thread::get_id()||frame_active_||staging_)return false;
         for(const auto& row:rows_)if(row&&row->managed){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+            // The common live remote writer must independently capture
+            // this Handoff before opening the stock save/route boundary.
+            // No legacy fixture capture may publish a partial group.
+            if(row->managed->remote_active)return false;
+#endif
             // verify() may synchronously invalidate a borrowed row. Copy
             // its exact identity first and resolve it again before reading.
             const auto h=handle(*row);const auto lease=row->lease;const auto binding=row->member;
@@ -733,6 +789,25 @@ public:
     }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
     bool checkpoint_clear()noexcept{try{return managed_checkpoint_clear();}catch(...){return false;}}
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    bool capture_remote_checkpoint(const remote_live_group_save::Source& source,remote_live_group_save::Images& images)noexcept{
+        try{return remote_live_checkpoint_images(source,images);}catch(...){return false;}
+    }
+    static std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source& source)noexcept{
+        try{return remote_detached_checkpoint_images(source);}catch(...){return {};}
+    }
+    static bool finish_remote_checkpoint(const remote_live_group_save::Capture& capture)noexcept{
+        try{
+            const auto actual=remote_detached_checkpoint_images(capture.source());
+            if(!actual||!remote_live_group_save::same_images(capture.source(),capture.images(),*actual))return false;
+            // New immutable group is already published by the actual writer.
+            // Only precisely captured value slots may disappear from memory.
+            for(auto& slot:remote_retired_)if(slot&&managed_supply::same_stock_world(slot->world,capture.source().world))slot.reset();
+            return true;
+        }catch(...){return false;}
+    }
+#endif
+
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
     // Separate actual native constructor path for a signed pending role.
     // The local owner supplied the real lifecycle gate and exclusive bridge
@@ -746,6 +821,18 @@ public:
         remote_listener_=listener;remote_writer_=writer;remote_pending_mode_=true;return true;
     }
     struct AuthenticatedFrameMember {checkpoint_transfer::NativeRequest request;Lease lease;};
+    bool finish_authenticated_frame(){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(!finish_authenticated_admissions())return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        drive_authenticated_dialogues();
+#endif
+        return gate_ready();
+#else
+        return !frame_active_&&gate_ready();
+#endif
+    }
+
     bool frame_authenticated_pending(const std::vector<AuthenticatedFrameMember>& desired,
         const checkpoint_transfer::Digest& installed_content){
         if(!remote_pending_mode_||thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||
@@ -754,9 +841,21 @@ public:
         struct End{bool& flag;~End(){flag=false;}} end{frame_active_};frame_active_=true;
         try{
             std::array<std::optional<AuthenticatedPending>,bootstrap::max_managed_guests> next{};
-            unsigned count=0;
+            unsigned count=0;[[maybe_unused]] bool setup_held=false;
             for(const auto& item:desired){
                 const auto& request=item.request;const auto& lease=item.lease;
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+                if(endpoint_.checkpoint_native_context_hold_current(lease,remote_writer_)){
+                    bool retained=false;
+                    for(const auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&!row->managed&&row->remote_prepared&&
+                        observer_action::same(row->member,request.member()))retained=true;
+                    const auto binding=endpoint_.checkpoint_native_member_binding(lease,remote_writer_);
+                    if(!retained||!binding||!observer_action::same(*binding,request.member()))return false;
+                    for(unsigned i=0;i<count;++i)if(next[i]->lease.same_lifetime(lease)||next[i]->lease.peer()==lease.peer()||
+                        observer_action::same(next[i]->request.member(),request.member()))return false;
+                    next[count++]=AuthenticatedPending{request,lease};setup_held=true;continue;
+                }
+#endif
                 if(!request.live()||!lease.alive()||!request.link_lifetime().same(lease.control_lifetime())||
                    !endpoint_.checkpoint_native_pending_control_current(request,lease,remote_writer_)||
                    request.content_digest()!=installed_content)return false;
@@ -771,6 +870,14 @@ public:
             // Retire actual excluded stock rows whose exact native pending
             // control has gone away before allocating any successor IDs.
             for(auto& row:rows_)if(row&&row->owned_client){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+                if(row->managed&&row->managed->remote_active){
+                    const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
+                    if(verify(h,lease,member))continue; // actual held native role, not pending Request
+                    if(!erase_prepared(h))return false;
+                    continue;
+                }
+#endif
                 bool keep=false;for(unsigned i=0;i<count;++i)if(next[i]->lease.same_lifetime(row->lease)&&
                     observer_action::same(next[i]->request.member(),row->member))keep=true;
                 if(!keep){const auto h=handle(*row);if(!erase_prepared(h))return false;}
@@ -778,10 +885,34 @@ public:
             }
             remote_pending_=std::move(next);
             bool kept=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+            for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active){
+                const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
+                if(!frame_authenticated_managed(h,lease,member)){
+                    if(!gate_ready()||!erase_prepared(h))return false;
+                    continue;
+                }
+                kept=true;
+            }
+#endif
             for(const auto& item:remote_pending_)if(item){
                 const auto request=item->request;const auto lease=item->lease;const auto& member=request.member();
                 std::optional<Handle> h;
                 for(const auto& row:rows_)if(row&&row->owned_client&&row->lease.same_lifetime(lease)){h=handle(*row);break;}
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+                if(h)if(const auto* already=find(*h);already&&already->managed&&already->managed->remote_active)continue;
+#endif
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+                if(endpoint_.checkpoint_native_context_hold_current(lease,remote_writer_)){
+                    if(!h||!remote_stock_ready(*h,lease,member))return false;
+                    // Continue genuine live stock actor/Game Evidence so
+                    // fresh authenticated resume challenge can complete.
+                    // No new row, first profile, role or input from hold.
+                    if(const auto proof=evidence(*h,lease,member))(void)endpoint_.publish_guest_actor(*proof);
+                    if(!gate_ready()||!verify(*h,lease,member))return false;
+                    kept=true;continue;
+                }
+#endif
                 if(!h){
                     // Fresh actual private member custody and common writer
                     // bytes at the irreversible stock row boundary. Pristine
@@ -814,12 +945,20 @@ public:
                 // Endpoint selects only the signed same-link remote lane.
                 if(const auto proof=evidence(*h,lease,member))(void)endpoint_.publish_guest_actor(*proof);
                 if(!gate_ready()||!verify(*h,lease,member))return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+                if(const auto role=endpoint_.native_guest_role_request(lease)){
+                    if(!begin_authenticated_managed(*h,lease,member,request,*role,installed_content)){
+                        if(!gate_ready()||!erase_prepared(*h))return false;
+                        continue;
+                    }
+                }
+#endif
 #endif
 #endif
                 kept=true;
             }
 #if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
-            if(kept&&!enroll_remote_first(installed_content))return false;
+            if(kept&&!setup_held&&!enroll_remote_first(installed_content))return false;
 #endif
             // Keep the exact empty/dormant owner while an authenticated
             // request is pending, rather than reopening the same Registry

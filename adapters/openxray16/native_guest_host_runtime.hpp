@@ -1,4 +1,5 @@
 #pragma once
+#include "remote_live_group_save.hpp"
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE)
 #if !defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 #error "Native host owner requires the matched stock lifecycle fixture"
@@ -542,6 +543,30 @@ inline bool checkpoint_clear()noexcept{
 #endif
     return runtime().checkpoint_clear();
 }
+// Only the explicitly scoped local stock packet writer uses this read-only
+// capture. The ordinary route/sleep/generic save preflight remains strict.
+inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source& source)noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(!runtime().idle()||!runtime().checkpoint_clear()||!managed_zone_native::checkpoint_clear())return {};
+    return remote_pending::native_owner().capture_checkpoint(source);
+#else
+    (void)source;return {};
+#endif
+}
+inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source& source)noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    return native_guest::Registry::detached_remote_checkpoint(source);
+#else
+    (void)source;return {};
+#endif
+}
+inline bool finish_remote_checkpoint(const remote_live_group_save::Capture& capture)noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    return native_guest::Registry::finish_remote_checkpoint(capture);
+#else
+    (void)capture;return false;
+#endif
+}
 inline bool retire_for_recovery()noexcept{
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
     if(!remote_pending::native_owner().close())return false;
@@ -611,6 +636,10 @@ inline void close()noexcept{}
 inline void update()noexcept{}
 inline bool checkpoint_clear()noexcept{return true;}
 inline bool retire_for_recovery()noexcept{return true;}
+inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}
+inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}
+inline bool finish_remote_checkpoint(const remote_live_group_save::Capture&)noexcept{return false;}
+
 template<class Visitor>bool visit_managed_solved(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_attention(Visitor&&){return false;}
 template<class Visitor>bool visit_managed_sensory_party(Visitor&&){return false;}

@@ -18,6 +18,7 @@
 #include "oxrmp/native_combat.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/corpse_pose.hpp"
+#include "oxrmp/remote_native_scene.hpp"
 namespace oxrmp::native {
 using Logger=void(*)(const char*);
 void tick(Logger,const char* level,const float* position,const float* look,float body_x,float body_z,Motion motion,Direction direction,bool moving,const char* model,const Equipment& equipment,float health,const LoadoutDetail& detail={},const party_profile::World& world={}) noexcept;
@@ -82,7 +83,12 @@ std::uint64_t campaign_level() noexcept;
 bool publish_agent_scan(bool complete,agent_roster::List rows);
 bool capture_checkpoint_native_scene() noexcept;
 void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
-    const std::optional<npc_scene::HostActor>& host);
+    const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions={},
+    const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={});
+bool capture_checkpoint_native_death() noexcept;
+std::vector<corpse_pose::Position> checkpoint_native_death_interests();
+bool capture_checkpoint_native_scene_details() noexcept;
+std::vector<corpse_pose::Position> checkpoint_native_scene_interests();
 bool capture_npc_models() noexcept;
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models);
 void publish_npc_camera(std::optional<npc_scene::Camera>);

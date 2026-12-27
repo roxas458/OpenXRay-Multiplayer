@@ -48,7 +48,8 @@ def main():
     assert 'bounded_info_id(value)' in classifier and 'predicate.info_test=InfoTest{id,method}' in classifier
     assert 'campaign_info_flags' in md and 'canonical!=installed' in md
     assert 'identity="money_at_least="+std::to_string' in predicate and 'wallet!=fresh_wallet' in native
-    assert native.count('personal_currency::native::managed_wallet(')==3
+    assert native.count('personal_currency::native::managed_wallet(')==2
+    assert native.count('read_managed_wallet(')==3 and 'personal_currency::native::managed_wallet_observed(' in native
 
     commit=native[native.index('Status execute('):native.index('bool poisoned()')]
     ordered(commit,'story->TransferInfo','const auto immediate=canonical()','metadata::loaded_task(*v->root,*current_xml,d.map)','UpdateState()','Level().GameTaskManager().SetTaskState','gate().finish','stock_quest::refresh_canonical_journal()')

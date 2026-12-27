@@ -15,15 +15,23 @@ assert 'if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}' 
 assert 'SDL_GetClipboardText()' in menu and 'void paste_remote_invitation()' in menu
 assert 'SDL_SetClipboardText(code->c_str())' in menu
 assert 'remote_probe_.remember_member(true)' in menu
-assert 'remote_join_menu::host_transfer().stop()' in runtime
+assert 'remote_join_menu::host_transfer().scene_lost()' in runtime
+assert 'remote_join_menu::host_transfer().stop()' in menu
 assert 'remote_join_menu::host_transfer().tick()' in runtime
 assert 'party_rollback::host_world_proof()' in host
+source=host.split('bool source_current()const noexcept',1)[1].split('bool new_admission_current()',1)[0]
+assert 'native_custody_clear()' not in source
+assert 'return source_current()&&party_rollback::native_custody_clear()' in host
 assert 'dropin_local::same(*actual,*source_)' in host
 assert 'native::attach_remote_checkpoint_listener(' in host and 'native::publish_remote_checkpoint_listener(' in host
 assert 'std::make_unique<Endpoint>()' not in host
 assert 'remote_checkpoint_attachment->same(listener)' in bridge
 assert 'void fence_dropin_base() noexcept {\n    retire_remote_checkpoint_attachment();' in bridge
 assert 'source.same(listener)' in bridge
+assert 'bootstrap::newer(actual->base,prior.base)' in host
+assert 'admitted=resume_->approved' in host and 'offered_count_=resuming_?' in host
+assert 'void stop()noexcept{resume_.reset()' in host
+assert 'current' in host and 'HostState::waiting_resume' in host
 assert 'remote_checkpoint_source->same(writer_source)' in bridge
 assert 'native::visit_remote_native_owner(connection_,listener,writer' in host
 assert 'native::pump_remote_checkpoint_listener(' in host
@@ -41,8 +49,8 @@ assert 'remote_member_auth::recover_host_invitation(' in host
 assert 'party_rollback::host_package_directory()' in host
 assert 'ids->size()!=1' in probe and 'ra::Role::guest' in probe
 assert 'host.invitation_copied(index,ok)' in menu
-assert 'next_invite_=(index+1)%invitation_count' in host
-assert 'copy_label(ru_,remote_join_menu::host_transfer().invitation_index())' in menu
+assert 'next_invite_=(index+1)%offered_count_' in host
+assert 'copy_label(ru_,transfer.invitation_index(),transfer.offered_invites())' in menu
 assert 'cp::stage(' in probe and 'connect_checkpoint_transfer(' in probe
 assert 'mounted_->witness().digest==selected.content' in probe
 assert 'socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest' in probe

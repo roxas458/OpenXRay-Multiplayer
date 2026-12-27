@@ -3,6 +3,8 @@
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/npc_scene.hpp"
+#include "oxrmp/native_combat.hpp"
+#include "oxrmp/native_npc_perception.hpp"
 
 namespace oxrmp::remote_live_scene {
 // Closed host-authored display stream, separate from ordinary ON/OV ingress
@@ -13,9 +15,37 @@ using Digest=checkpoint_transfer::Digest;
 constexpr auto period=std::chrono::milliseconds(200);
 constexpr std::size_t max_living=40;
 enum class Op:std::uint8_t {subscribe=1,snapshot=2};
+struct CyclePresentation {native_npc_perception::View view;std::uint16_t age_ms{};};
+struct DetailProjection {
+    native_npc_identity::View names;
+    std::map<std::uint64_t,native_combat::View> combat; // 0 is exact observed host
+    std::map<std::uint64_t,CyclePresentation> cycles;
+    std::uint64_t serial{};
+};
+// Only an actual finite stock death blend on the complete authored body
+// may be presented before a true settled native corpse. No gameplay Die.
+struct DeathPhase {
+    native_npc_perception::CreatureCycle cycle;visual_overlay::PartMask parts{};
+    bool operator==(const DeathPhase& x)const{return cycle==x.cycle&&parts==x.parts;}
+};
+inline bool valid(const DeathPhase& p){return native_npc_perception::valid(p.cycle)&&p.cycle.stop&&
+    !p.cycle.part&&!p.cycle.grouped&&p.parts&&(p.parts&~visual_overlay::all_parts)==0;}
+struct NativeDeathSample {native_combat::Row row;DeathPhase phase;Clock::time_point observed{};};
+using NativeDeathSamples=std::vector<NativeDeathSample>;
+inline bool valid(const NativeDeathSample& s){return native_combat::valid(s.row)&&s.row.domain==native_combat::Domain::npc&&
+    s.row.stock.kind==visual_overlay::Kind::death&&valid(s.phase)&&s.phase.cycle.clip==s.row.stock.clip;}
+struct DeathPresentation {DeathPhase phase;std::uint32_t sequence{};std::uint16_t age_ms{};};
+struct DeathProjection {
+    std::shared_ptr<const corpse_pose::Received> corpses;
+    std::optional<visual_overlay::Frame> dying; // real native finite clips only
+    std::map<std::uint64_t,DeathPresentation> phases;
+    std::uint64_t serial{};
+};
 struct Presentation {
     npc_scene::View living;Clock::time_point received;census::View roster;
     std::optional<npc_scene::HostImage> host;
+    std::shared_ptr<const DetailProjection> detail;
+    std::shared_ptr<const DeathProjection> death;
 };
 inline census::Scope scope(const nr::Scope& role){return {role.token,role.grant,role.world,role.actor_sequence,role.identity};}
 inline bool same_grant(const nr::Frame& a,const nr::Frame& b){

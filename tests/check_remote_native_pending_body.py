@@ -25,3 +25,14 @@ runtime=(r/'adapters/openxray16/runtime_impl.hpp').read_text()
 assert 'host_transfer().visit_native_owner' in runtime and 'pending_residents().prepare_authenticated' in runtime
 assert 'if(!prepared)' in runtime and 'clear_authenticated_pending();' in runtime
 print('REMOTE_NATIVE_PENDING_BODY_SOURCE_OK real host stock collision and Book-issued exact pending lease, no role/feedback bypass')
+
+# A post-context recheck must keep the actual already-owned Body while
+# issuing a newer stationary collision sample. Never allocate from hold.
+creation=src[src.index('auto create='):src.index('(void)book_.sync')]
+assert 'checkpoint_native_context_feedback_due' not in creation
+second=src[src.index('// Only Book mints'):src.index('frame_=Device.dwFrame;frame_live_=true')]
+assert 'if(!request&&old&&old->armed&&!old->withdrawn&&!old->role.alive()&&' in second
+assert 'endpoint.checkpoint_native_context_feedback_due(*lease,writer))request=&old->request;' in second
+assert second.index('auto* old=row(*lease)')<second.index('checkpoint_native_context_feedback_due')<second.index('if(!old){')
+assert second.index('checkpoint_native_pending_control_current')<second.index('book_.observe(*lease')<second.index('publish_checkpoint_native_pending_feedback')
+print('REMOTE_NATIVE_CONTEXT_RESAMPLE_SOURCE_OK retained exact prior Body only, actual fresh collision and signed ACK')

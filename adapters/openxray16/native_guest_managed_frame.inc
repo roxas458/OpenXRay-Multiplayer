@@ -109,6 +109,11 @@ bool bind_profile_wounds(Row& r,u64 step){
     if(!p.bind_survival_info(step,seed.survival,m.wound_fresh))return false;
     const auto survival=p.capture_survival_info(step);
     if(!survival||survival->has_value()!=(seed.survival.has_value()||m.wound_fresh))return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(m.remote_active){
+        if(!m.remote_active->custody.survival_matches(m.role_life.mark(),*survival))return false;
+    }else
+#endif
     if(!pending_inventory::managed_survival_bound(m.role_life.mark(),*survival))return false;
     m.survival_known=survival->has_value();expected.survival=*survival;
     if(m.survival_known&&!psy_known)return false;
@@ -145,7 +150,8 @@ bool bind_profile_wounds(Row& r,u64 step){
         // permitted V9 identity. Materialize the exact inventory passive,
         // restore physiology on its original rig, THEN install actual
         // native outfit skin and slot before any controller grant.
-        auto passive=expected;passive.outfit=0;passive.native_worn.reset();
+        auto worn_without_hand=seed;worn_without_hand.hand=0;
+        auto passive=worn_without_hand;passive.outfit=0;passive.native_worn.reset();
         auto& stock=*m.ruck;
         const auto exact=[&](const auto& e){return exact_supply(r,e);};
         const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
@@ -162,10 +168,16 @@ bool bind_profile_wounds(Row& r,u64 step){
                 if(!actual||!wounds||!metabolism||!psyche||!survival)return false;
                 actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;
                 // Refusal runs the original physical model/slot inverse.
-                return *actual==seed&&pending_inventory::managed_worn_checkpoint_state(*actual);
+                return *actual==worn_without_hand&&pending_inventory::managed_worn_checkpoint_state(*actual);
             },true);
         },true);
         if(!restored||inverse_fault)return false;
+        if(seed.hand){
+            // The body and actual weapon use independently verified native
+            // slots. Never restore PM on a soon-to-be-discarded old rig.
+            const auto equipped=stock.set_carried_pm_hand(worn_without_hand,true,exact,owned);
+            if(equipped.status!=managed_supply::hand::Status::applied||!equipped.state||!(*equipped.state==seed))return false;
+        }
     }
     // Only AFTER actual body creation + condition resource Load, restore and
     // full wound readback may the entire original personal state be proved.
@@ -216,7 +228,11 @@ StoryWitness controller_witness(const Handle& h,const Lease& lease,const persona
 // this exact paired body. Polling, a bootstrap pose or a current world clock
 // cannot establish it. Do not equate moving apart with loss of collision.
 std::optional<native_guest_role::Solved> movement_grant_sample(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
-    if(!managed_motion_||!exact.managed||!managed_body_current(h,lease,binding,exact))return {};
+    bool motion=managed_motion_;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(const auto* row=find(h);row&&row->managed&&row->managed->remote_active)motion=true;
+#endif
+    if(!motion||!exact.managed||!managed_body_current(h,lease,binding,exact))return {};
     const auto sent=endpoint_.native_solved_body_published(lease);
     const auto request=endpoint_.native_guest_role_request(lease);
     auto* r=find(h);if(!sent||!sent->sample||!request||!r||!r->managed||!r->managed->solved||!r->participant||
@@ -234,7 +250,11 @@ bool acknowledged_motion(const Handle& h,const Lease& lease,const personal::Bind
 }
 void publish_movement_grant(const Handle& h,const Lease& lease,const personal::Binding& binding){
     const auto req=endpoint_.native_guest_role_request(lease);
-    auto* r=find(h);if(!managed_motion_||!req||!r||!r->managed||!r->participant)return;
+    auto* r=find(h);bool motion=managed_motion_;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(r&&r->managed&&r->managed->remote_active)motion=true;
+#endif
+    if(!motion||!req||!r||!r->managed||!r->participant)return;
     const auto exact=r->managed->exact;
     if(!movement_grant_sample(h,lease,binding,exact))return;
     r=find(h);if(!r||!r->managed||!r->participant)return;
@@ -624,6 +644,9 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
 }
 bool close_managed_participant(Row& r){
     if(!r.managed)return true;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(r.managed->remote_active)return close_authenticated_managed(r);
+#endif
     auto& m=*r.managed;if(m.closing)return false;
     // Preserve the last actual body wound state on an ordinary retirement,
     // before native role/body/rig marks disappear. A refused/terminal sample

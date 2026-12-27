@@ -198,7 +198,7 @@ public:
     // condition, including the first precise measurement of a pristine coat.
     bool jacket_activation_source(lifetime::Mark owner,const personal::State& before,bool equip)const{
         if(!owns(owner)||!jacket_expected_||!(worn_expected_==before.native_worn))return false;
-        if(!equip)return pending_inventory::managed_worn_checkpoint_state(before)&&jacket_damage_source(owner,before);
+        if(!equip)return !before.hand&&pending_inventory::managed_worn_checkpoint_state(before)&&jacket_damage_source(owner,before);
         if(worn_expected_||!base_||!pending_inventory::managed_state(before)||before.hand||before.detector||
            !before.wounds||!before.metabolism||!before.psy_health_bits||before.survival!=survival_expected_||!medusa_matches(before)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,before,&jacket_expected_,&echo_expected_)||
@@ -206,12 +206,18 @@ public:
            !personal::retains_metabolism_knowledge(base_->member.state,before))return false;
         return true;
     }
+    bool worn_pm_source(lifetime::Mark owner,const personal::State& before)const{
+        return owns(owner)&&base_&&pending_inventory::managed_worn_checkpoint_state(before)&&
+            jacket_damage_source(owner,before)&&medusa_matches(before)&&
+            closed_pm_continuity(captured_?*captured_:base_->member.state,before,&jacket_expected_,&echo_expected_)&&
+            personal::retains_condition_knowledge(base_->member.state,before)&&personal::retains_metabolism_knowledge(base_->member.state,before);
+    }
     bool note_jacket_activation(lifetime::Mark owner,const personal::State& before,const personal::State& after,bool equip){
         if(!owns(owner)||!(before.native_worn==worn_expected_)||!jacket_expected_)return false;
         if(equip){
             if(worn_expected_||!audit_worn_checkpoint(owner,before,after))return false;
         }else{
-            if(!worn_expected_||!pending_inventory::managed_worn_checkpoint_state(before)||
+            if(!worn_expected_||before.hand||!pending_inventory::managed_worn_checkpoint_state(before)||
                !pending_inventory::managed_state(after)||!jacket_damage_source(owner,before))return false;
             auto projected=before;projected.outfit=0;projected.native_worn.reset();
             if(!(projected==after))return false;
