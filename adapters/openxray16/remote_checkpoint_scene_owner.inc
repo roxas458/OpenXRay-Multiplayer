@@ -1,7 +1,8 @@
 // Included only inside static_surface's private native Level_start owner.
 // This consumes the authenticated import as precondition for a *local*
-// serverless static map acquisition. It never hands the peer checkpoint to
-// the stock save loader, starts a local simulation or claims gameplay Ready.
+// serverless static map acquisition. The exact authenticated native owner
+// may subsequently reuse the prepared guest frontend; no remote checkpoint
+// enters the stock save loader, no local simulation or stock Ready.
 constexpr char remote_route[]="oxrmp-remote-verified-map-v1"; // fixed local lifecycle sentinel
 struct RemotePending final {
     std::unique_ptr<Endpoint> socket;
@@ -75,8 +76,8 @@ struct RemotePending final {
         try{return exact(done)&&imported.receipt_bytes_current(done)&&imported.isolated_from(saves())&&done.live();}
         catch(...){return false;}
     }
-    bool map_current(CLevel& level)const noexcept{
-        if(!owner()||g_pGameLevel!=&level||!level.OXRMP_PreparedGuestFrontend()||!cold(level)||!level.pLevel||
+    bool geometry_current(CLevel& level)const noexcept{
+        if(!owner()||g_pGameLevel!=&level||!level.OXRMP_PreparedGuestFrontend()||!level.pLevel||
             !level.ObjectSpace.GetStaticModel()||!level.ObjectSpace.GetStaticModel()->get_tris_count()||
             !FS.path_exist("$level$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
         try{
@@ -86,26 +87,193 @@ struct RemotePending final {
             return remote_entry::same_component(folder,this->level());
         }catch(...){return false;}
     }
-    bool installed_map(CLevel& level)const noexcept{
+    bool map_current(CLevel& level)const noexcept{return cold(level)&&geometry_current(level);}
+    bool installed_geometry(CLevel& level)const noexcept{
         try{
             const auto actual=level.name();
-            return map_current(level)&&actual.c_str()&&remote_entry::same_component(actual.c_str(),this->level());
+            return geometry_current(level)&&actual.c_str()&&remote_entry::same_component(actual.c_str(),this->level());
         }catch(...){return false;}
+    }
+    bool installed_map(CLevel& level)const noexcept{
+        return (cold(level)||guest_frontend::native_context(&level))&&installed_geometry(level);
     }
 };
 std::optional<RemotePending> remote_pending;
-// One native map owner, one install lifetime. The owner itself never
-// creates a stock actor, receives a spawn packet, or exposes a gameplay ID.
+// One native map owner, one install lifetime. It may borrow the existing
+// Prepared frontend only from exact authenticated live actor/Game evidence;
+// no stock spawn packet, story actor or stock Ready.
 class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;RemotePending source_;RendererLease renderer_;lifetime::Owner install_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+    // Exactly the same existing Prepared CActor/Game/body owner used by
+    // the local Viewer, with this real static scene's install lifetime.
+    PersistentFrontend persistent_;
+    remote_npc_display::Scene camera_scene_;
+    ManagedViewInput input_;
+    std::optional<bootstrap::Offer> live_offer_;
+    std::optional<native_guest_role::Frame> initial_ack_;
+    std::optional<remote_native_motion::Feedback> motion_ack_;
+    bool native_mount_checked_{},role_requested_{},motion_bound_{},motion_accepted_{},grab_saved_{},old_grab_{},input_active_{};
+    u32 render_frame_=u32(-1);
+    Clock::time_point next_input_{},hard_deadline_{},motion_progress_{};
+    unsigned stage_{};
+    bool progress(unsigned next,Clock::time_point now)noexcept{
+        if(next>stage_){stage_=next;deadline_=std::min(hard_deadline_,now+std::chrono::seconds(30));return true;}
+        return false;
+    }
+    bool live_offer_current()const noexcept{
+        try{
+            if(!live_offer_||!source_.scope_current()||!install_.mark().alive()||!source_.installed_geometry(level_)||
+               !source_.reservation.link_lifetime().alive())return false;
+            const auto actual=source_.socket->checkpoint_native_live_offer();
+            return actual&&bootstrap::same(*actual,*live_offer_)&&remote_native_motion::matched_offer(source_.imported.offer(),*actual);
+        }catch(...){return false;}
+    }
+    std::optional<PersistentFrontend::Receipt> native_receipt(const std::optional<remote_native_motion::Feedback>& solved={}){
+        if(!live_offer_current()||!source_.current_receipt())return {};
+        const auto host=solved?source_.socket->checkpoint_native_actor_view(solved->grant.scope):source_.socket->checkpoint_native_actor_view();
+        const auto game=solved?source_.socket->checkpoint_native_game_view(solved->grant.scope):source_.socket->checkpoint_native_game_view();
+        if(!host||!game||!host->id||!host->body.health||game->clock.paused||
+           !(host->offer==live_offer_->token)||host->member!=source_.imported.member().player())return {};
+        PersistentFrontend::Scope scope{*live_offer_,source_.imported.manifest().world,source_.level(),source_.imported.member(),
+            source_.reservation.link_lifetime(),install_.mark(),&level_,host->grant,*host};
+        if(!guest_game::binding::capture(scope,*game))return {};
+        if(solved&&(!remote_native_motion::valid(*solved)||!native_solved_body::matches(*host,*game,solved->body)||
+           host->sequence!=solved->grant.scope.actor_sequence||game->sequence!=solved->grant.scope.game_sequence))return {};
+        return PersistentFrontend::Receipt{std::move(scope),*game,solved?std::optional<native_solved_body::Frame>(solved->body):std::nullopt};
+    }
+    bool remote_movement_frame(const std::optional<checkpoint_transfer::NativeReceipt>& approval,Clock::time_point now){
+        persistent_.remote_suspend();render_frame_=u32(-1);
+        const auto offered=source_.socket->checkpoint_native_live_offer();
+        if(!offered)return !live_offer_; // exact prior admitted scope lost, not a new wait
+        if(!remote_native_motion::matched_offer(source_.imported.offer(),*offered)||
+           (live_offer_&&!bootstrap::same(*live_offer_,*offered)))return false;
+        live_offer_=*offered;(void)progress(1,now);
+        // Actual signed stationary host body feedback is progress only.
+        // Never install a character or acknowledge a role from that pose.
+        if(const auto pending=source_.socket->checkpoint_native_pending_feedback_view()){
+            if(!checkpoint_transfer::valid(*pending)||!(pending->live==live_offer_->token))return false;
+            (void)progress(2,now);
+        }
+        if(!persistent_.active()){
+            // No local actor is constructed from a pending pose or a
+            // checkpoint acknowledgement. Only the authenticated native
+            // descriptor AND authoritative Game sample may enter the
+            // existing real local CActor/Game resources.
+            if(!native_receipt())return true;
+            if(!native_mount_checked_){
+                if(!source_.mounted.current_serverless(&level_)||!source_.imported.isolated_from(RemotePending::saves()))return false;
+                native_mount_checked_=true;assets_at_=Clock::now()+std::chrono::seconds(2);
+                // The independent descriptor census may outlast the short
+                // actor/Game context TTL. Do not retry the expensive pass
+                // on every frame or use the pre-census actor sample. Poll
+                // fresh signed contexts next owner frame, under same Offer.
+                return true;
+            }
+            if(!persistent_.remote_frame([&]{return native_receipt();},now))return false;
+            if(!persistent_.active())return true;
+            (void)progress(3,now);
+        }
+        const auto own=persistent_.remote_source();
+        if(!own||!own->scene.same(install_.mark())||!own->socket.same(source_.reservation.link_lifetime()))return false;
+        if(!role_requested_){
+            if(!source_.socket->request_checkpoint_native_role(*own))return true;
+            role_requested_=true;(void)progress(4,now);
+        }
+        if(!approval){
+            if(motion_bound_||motion_accepted_)return false;
+            const auto role=source_.socket->checkpoint_native_role_view(*own);
+            const auto body=source_.socket->checkpoint_native_solved_body_view(*own);
+            if(!role||!body)return true;
+            remote_native_motion::Feedback exact{*role,*body};
+            if(!remote_native_motion::valid(exact))return false;
+            if(!native_receipt(exact))return true; // bounded stream skew; do not install standing fallback
+            if(!persistent_.remote_frame([&]{return native_receipt(exact);},now)||!persistent_.remote_exact_feedback(*role,*body))return false;
+            if(source_.socket->acknowledge_checkpoint_native_role(*own,*role,*body)){
+                initial_ack_=*role;(void)progress(5,now);
+            }
+            return true; // ACK queued; NOT native handoff or input
+        }
+        if(!initial_ack_)return false; // no receipt can skip the actual local inverse/ACK
+        if(!motion_bound_){
+            if(!source_.socket->bind_checkpoint_native_motion_guest(*approval,*live_offer_,*own,initial_ack_->scope))return false;
+            motion_bound_=true;motion_progress_=now;(void)progress(6,now);
+        }
+        const auto exact=source_.socket->checkpoint_native_motion_view(*own);
+        const auto age_limit=motion_accepted_?remote_native_motion::source_ttl:
+            std::chrono::duration_cast<std::chrono::milliseconds>(remote_native_motion::subscribe_timeout);
+        if(!exact||!native_receipt(*exact)){
+            // Never replay keys or render a stale native pose. The same
+            // post-handoff feedback stream has its own strict freshness.
+            return now>=motion_progress_&&now-motion_progress_<age_limit;
+        }
+        if(!persistent_.remote_frame([&]{return native_receipt(*exact);},now)||
+           !persistent_.remote_exact_feedback(exact->grant,exact->body))return false;
+        // Endpoint deliberately refuses duplicate ACKs. Retain the exact
+        // locally installed/previously queued feedback between new samples;
+        // never re-arm a different or expired view from that cached ACK.
+        if(!motion_ack_||!remote_native_motion::same(*motion_ack_,*exact)){
+            if(!source_.socket->acknowledge_checkpoint_native_motion(*own,*exact))return now>=motion_progress_&&now-motion_progress_<age_limit;
+            motion_ack_=*exact;motion_progress_=now;
+        }else if(now<motion_progress_||now-motion_progress_>=remote_native_motion::source_ttl)return false;
+        if(!persistent_.remote_acknowledged(exact->grant,exact->body))return false;
+        if(!motion_accepted_){
+            motion_accepted_=true;
+            old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);input_.focus(input_active_);
+            Msg("OXRMP: exact remote native movement installed and acknowledged on local prepared CActor (not stock Ready)");
+        }
+        const auto actual=persistent_.camera();const auto installed=persistent_.motion_receipt();
+        if(!actual||!installed||!input_.activate(*installed)||
+           !camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual)||
+           !renderer_.camera_ready(true))return false;
+        if(now>=next_input_){
+            next_input_=now+remote_native_motion::wish_period;
+            const auto intent=input_.sample();
+            const auto neutral=native_guest_motion::Wish{persistent_.neutral_observer_wish()};
+            (void)source_.socket->submit_checkpoint_native_motion(*own,intent.value_or(neutral));
+        }
+        // View + local sky/renderer only. No local story/ticks/AI scheduler,
+        // never infer missing NPC/world/action streams from the checkpoint.
+        g_pGamePersistent->SpatialSpace.update();g_pGamePersistent->SpatialSpacePhysic.update();
+        auto& weather=g_pGamePersistent->Environment();
+        if(!weather.CurrentWeather||weather.CurrentWeather->size()<2||!weather.eff_Rain||!weather.eff_LensFlare||!weather.eff_Thunderbolt)return false;
+        weather.OnFrame();
+        render_frame_=Device.dwFrame;
+        return true;
+    }
+    void keyboard(int key,bool down)noexcept{
+        using K=ManagedViewInput;
+        switch(key){
+        case SDL_SCANCODE_W:input_.key(K::forward,down);break;
+        case SDL_SCANCODE_S:input_.key(K::back,down);break;
+        case SDL_SCANCODE_A:input_.key(K::left,down);break;
+        case SDL_SCANCODE_D:input_.key(K::right,down);break;
+        case SDL_SCANCODE_LSHIFT:input_.key(K::run_left,down);break;
+        case SDL_SCANCODE_RSHIFT:input_.key(K::run_right,down);break;
+        case SDL_SCANCODE_LCTRL:input_.key(K::crouch_left,down);break;
+        case SDL_SCANCODE_RCTRL:input_.key(K::crouch_right,down);break;
+        case SDL_SCANCODE_SPACE:input_.key(K::jump,down);break;
+        case SDL_SCANCODE_X:input_.key(K::sprint,down);break;
+        default:break;
+        }
+    }
+#endif
     bool acquired_{},registered_{},captured_{},closing_{},resuming_{},requested_{},accepted_{};
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
     void close()noexcept{
         if(closing_)return;
-        closing_=true;install_.retire();source_.reservation_owner.retire();request_disconnect();
+        closing_=true;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
+#endif
+        install_.retire();source_.reservation_owner.retire();request_disconnect();
     }
 public:
-    RemoteScene(CLevel& level,RemotePending&& pending):level_(level),source_(std::move(pending)){}
+    RemoteScene(CLevel& level,RemotePending&& pending):level_(level),source_(std::move(pending))
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        ,persistent_(level,install_.mark())
+#endif
+        {}
     RemoteScene(const RemoteScene&)=delete;
     ~RemoteScene(){clear();}
     bool open(){
@@ -136,7 +304,14 @@ public:
         try{
             const auto now=std::chrono::steady_clock::now();
             if(!resuming_||!install_.mark().alive()||!source_.installed_map(level_)||!renderer_.live()||
-                !Device.b_is_Ready||Device.dwPrecacheFrame||(!accepted_&&now>=deadline_)||!source_.poll_link()){close();return;}
+                !Device.b_is_Ready||Device.dwPrecacheFrame||!pInput||pInput->CurrentIR()!=this||
+                Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")||
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                (!motion_accepted_&&now>=deadline_)||
+#else
+                (!accepted_&&now>=deadline_)||
+#endif
+                !source_.poll_link()){close();return;}
             // Old in-flight signed pulses cannot create Completed while the
             // challenge is pending. No peer packet or elapsed local time
             // alone can reopen the native prepare path.
@@ -146,6 +321,9 @@ public:
                 if(!source_.installed_receipt(*done)||!source_.installed_map(level_)||
                     !source_.socket->prepare_checkpoint_native_guest(*done,install_.mark(),true)){close();return;}
                 requested_=true;deadline_=now+std::chrono::seconds(30);
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                hard_deadline_=now+checkpoint_transfer::native_request_timeout;
+#endif
                 Msg("OXRMP: fresh post-load authenticated receipt verified; checkpoint-native handoff requested");
             }else if(!done){close();return;}
             if(now>=assets_at_){
@@ -160,7 +338,7 @@ public:
             const auto approved=source_.socket->checkpoint_native_guest_receipt();
             if(approved){
                 if(approved->side()!=checkpoint_transfer::NativeSide::guest||!approved->live()||!install_.mark().same(approved->install_lifetime())||
-                   !bootstrap::same(approved->offer(),source_.imported.offer())||
+                   !approved->link_lifetime().same(source_.reservation.link_lifetime())||!bootstrap::same(approved->offer(),source_.imported.offer())||
                    !remote_checkpoint::same_member(approved->member(),source_.imported.member())||
                    approved->digest()!=source_.imported.digest()||approved->content_digest()!=source_.imported.content_digest()){
                     close();return;
@@ -173,17 +351,44 @@ public:
                     Msg("OXRMP: exact authenticated remote native handoff receipt retained; gameplay bridge not admitted");
                 }
             }else if(accepted_){close();return;}
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+            if(!remote_movement_frame(approved,now)){close();return;}
+            if(render_frame_!=Device.dwFrame){
+                input_.suspend(false);
+                if(!renderer_.camera_ready(false)){close();return;}
+            }
+#endif
 #endif
         }catch(...){close();}
     }
     void OnRender()override{
         if(closing_||!renderer_.live())return;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        if(motion_accepted_&&render_frame_==Device.dwFrame){
+            GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
+            if(!renderer_.finish_render()){close();return;}
+            if(auto* font=UI().Font().pFontLetterica18Russian){
+                const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
+                const auto ru=observer_action_display::russian();
+                const auto label=journal_view::tr(ru,"Remote native movement | WASD + mouse | ESC: menu",
+                    u8"Удалённое движение | WASD и мышь | ESC: меню");
+                const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
+                font->Out(20,25,"%s",bytes.c_str());font->SetColor(old);UI().RenderFont();
+            }
+            return;
+        }
+#endif
         // This is a waiting panel, not a local freecam/spectator. Do not send
         // input wishes or run CLevel::OnRender / stock actor or camera tasks.
         const bool old=psDeviceFlags.test(rsClearBB);psDeviceFlags.set(rsClearBB,true);Device.Clear();psDeviceFlags.set(rsClearBB,old);
         if(auto* font=UI().Font().pFontLetterica18Russian){
             const auto ru=observer_action_display::russian();
-            const auto label=accepted_?journal_view::tr(ru,"Map and handoff verified; gameplay not connected. ESC: menu",
+            const auto label=
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                motion_bound_?journal_view::tr(ru,"Waiting for fresh host movement. ESC: menu",u8"Ожидаем свежую синхронизацию движения. ESC: меню"):
+                stage_>=3?journal_view::tr(ru,"Native character prepared; waiting for host role. ESC: menu",u8"Персонаж подготовлен; ожидаем роль хоста. ESC: меню"):
+#endif
+                accepted_?journal_view::tr(ru,"Map and handoff verified; gameplay not connected. ESC: menu",
                 u8"Карта и передача подтверждены; игра ещё не подключена. ESC: меню"):
                 requested_?journal_view::tr(ru,"Map verified; waiting for host handoff. ESC: menu",u8"Карта проверена; ожидаем подтверждение хоста. ESC: меню"):
                 journal_view::tr(ru,"Map loaded; rechecking secure host link. ESC: menu",u8"Карта загружена; проверяем защищённое соединение. ESC: меню");
@@ -191,13 +396,34 @@ public:
             const auto old_color=font->GetColor();font->SetColor(0xffe6d9ba);font->Out(20,25,"%s",bytes.c_str());font->SetColor(old_color);UI().RenderFont();
         }
     }
-    void IR_OnKeyboardPress(int key)override{if(key==SDL_SCANCODE_ESCAPE)close();}
+    void IR_OnKeyboardPress(int key)override{
+        if(key==SDL_SCANCODE_ESCAPE){close();return;}
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        if(!closing_)keyboard(key,true);
+#endif
+    }
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+    void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
+    void IR_OnMouseMove(int x,int y)override{if(!closing_)input_.mouse(x,y);}
+    void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_);}
+    void IR_OnDeactivate()override{input_active_=false;input_.focus(false);IInputReceiver::IR_OnDeactivate();}
+    void IR_OnMousePress(int key)override{if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);}
+    void IR_OnMouseRelease(int key)override{if(key==MOUSE_2)input_.key(ManagedViewInput::precision,false);}
+#endif
     void clear()noexcept{
         install_.retire();source_.reservation_owner.retire();if(g_bRendering)std::abort();
         if(registered_){Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;}
         if(captured_){if(pInput)IR_Release();captured_=false;}
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        input_.focus(false);persistent_.retire();
+        if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
+#endif
+        if(acquired_&&!renderer_.finish_render())std::abort();
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+        camera_scene_.clear();persistent_.clear(); // renderer drained; actor first, Game then private world
+#endif
         source_.socket.reset(); // exact authenticated link retired before map destruction
-        if(acquired_){if(!renderer_.finish_render())std::abort();renderer_.clear();acquired_=false;}
+        if(acquired_){renderer_.clear();acquired_=false;}
         if(g_pGamePersistent)g_pGamePersistent->ShowLoadingScreen(false);
     }
 };

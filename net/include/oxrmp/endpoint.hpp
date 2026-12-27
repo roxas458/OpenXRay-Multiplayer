@@ -117,6 +117,16 @@ public:
     bool checkpoint_native_pending_feedback_current(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
         const lifetime::Mark& writer_source,const companion_input::BodyPose&,std::int16_t pitch)const noexcept;
     std::optional<checkpoint_transfer::PendingFeedback> checkpoint_native_pending_feedback_view()const;
+#define OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT 1
+    lifetime::Mark checkpoint_native_live_link_lifetime()const noexcept;
+    std::optional<native_guest_actor::View> checkpoint_native_actor_view()const;
+    std::optional<native_guest_actor::GameView> checkpoint_native_game_view()const;
+    std::optional<native_guest_actor::View> checkpoint_native_actor_view(const native_guest_role::Scope&)const;
+    std::optional<native_guest_actor::GameView> checkpoint_native_game_view(const native_guest_role::Scope&)const;
+    bool request_checkpoint_native_role(const native_guest_role::LocalSource&);
+    std::optional<native_guest_role::Frame> checkpoint_native_role_view(const native_guest_role::LocalSource&)const;
+    std::optional<native_solved_body::Frame> checkpoint_native_solved_body_view(const native_guest_role::LocalSource&)const;
+    bool acknowledge_checkpoint_native_role(const native_guest_role::LocalSource&,const native_guest_role::Frame&,const native_solved_body::Frame&);
 #define OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT 1
     bool publish_checkpoint_native_motion(const checkpoint_transfer::NativeReceipt&,const native_guest_role::HostEvidence&,
         const native_solved_body::HostEvidence&);
@@ -456,6 +466,15 @@ public:
     bool active() const;
     bool is_ready() const;
 private:
+    bool is_checkpoint_native_lease(const observer_control::Lease&)const noexcept;
+    std::optional<personal::Binding> checkpoint_native_actor_binding(const observer_control::Lease&)const;
+    bool publish_checkpoint_native_actor(const native_guest_actor::Evidence&);
+    std::optional<native_guest_role::Scope> checkpoint_native_role_request(const observer_control::Lease&)const;
+    bool publish_checkpoint_native_solved(const native_solved_body::HostEvidence&);
+    std::optional<native_solved_body::Frame> checkpoint_native_solved_published(const observer_control::Lease&)const;
+    bool publish_checkpoint_native_role(const native_guest_role::HostEvidence&);
+    std::optional<native_guest_role::Frame> checkpoint_native_role_current(const observer_control::Lease&)const;
+    void retire_checkpoint_native_role(const observer_control::Lease&)noexcept;
     bool publish_checkpoint_transfer_impl(const Profile&,party_profile::Guid,const bootstrap::BaselineId&,
         const checkpoint_transfer::Digest&,std::shared_ptr<const Bytes>,lifetime::Mark,const lifetime::Mark*);
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);

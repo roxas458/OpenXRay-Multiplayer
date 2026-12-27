@@ -1,6 +1,7 @@
 #pragma once
 #include "native_guest_seed_gate.hpp"
 #include "oxrmp/native_guest_clock.hpp"
+#include "oxrmp/endpoint.hpp"
 #include "bridge.hpp"
 #include "game_cl_single.h"
 #include "game_sv_single.h"
@@ -17,7 +18,8 @@ namespace oxrmp::native_guest_game_host {
 // the native owner thread, using PendingResidents' current collision-verified
 // Nomination and Registry's exact paired native owner callback. No default
 // local Game context, stock packet, save reload or guest time claim is used.
-inline std::optional<native_guest_actor::GameClock> capture(const native_guest_seed::Nomination& n){
+template<class CurrentControl>
+inline std::optional<native_guest_actor::GameClock> capture_checked(const native_guest_seed::Nomination& n,CurrentControl&& control){
     using native_guest_actor::GameClock;
     static_assert(eGameIDSingle==1&&GAME_PHASE_INPROGRESS==1&&egdNovice==0&&egdMaster==3);
     try{
@@ -25,7 +27,7 @@ inline std::optional<native_guest_actor::GameClock> capture(const native_guest_s
         auto current=[&](){
             if(Device.dwFrame!=frame||!n.scope.active()||!native_guest_seed::valid(n.seed)||!n.lease.alive()||
                n.lease.session()!=n.scope.session||n.lease.world()!=n.scope.world||n.lease.offer().base.level!=n.scope.level||
-               !native::is_host()||!native::shared_campaign()||!native::observer_control_active(n.lease)||
+               !native::is_host()||!native::shared_campaign()||!control(n.lease)||
                !g_pGameLevel||&Level()!=n.scope.scene||!Level().Server||Level().Server!=n.scope.server||!Level().game||
                !Level().bReady||!Level().pLevel||!g_actor||g_actor->getDestroy()||!g_actor->getReady()||!g_actor->g_Alive()||
                Level().CurrentControlEntity()!=g_actor||!g_ai_space||!g_ai_space->get_alife()||!g_ai_space->get_alife()->initialized())return false;
@@ -59,4 +61,22 @@ inline std::optional<native_guest_actor::GameClock> capture(const native_guest_s
         return sample;
     }catch(...){return {};}
 }
+inline std::optional<native_guest_actor::GameClock> capture(const native_guest_seed::Nomination& n){
+    return capture_checked(n,[](const observer_control::Lease& lease){return native::observer_control_active(lease);});
+}
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+inline std::optional<native_guest_actor::GameClock> capture_authenticated(const native_guest_seed::Nomination& n,
+    const Endpoint& endpoint,const checkpoint_transfer::NativeRequest& request,const lifetime::Mark& writer){
+    // A real signed pending body receipt, current on the exact authenticated
+    // link, substitutes ONLY the control proof. The actual original host
+    // Game/ALife/time/difficulty reads and all rechecks remain shared.
+    const auto exact=[&](const observer_control::Lease& lease){
+        const auto authority=native::companion_authority();
+        return authority.open()&&authority.endpoint==&endpoint&&request.live()&&request.link_lifetime().same(lease.control_lifetime())&&
+            endpoint.checkpoint_native_pending_control_current(request,lease,writer)&&
+            endpoint.checkpoint_native_pending_feedback_current(request,lease,writer,n.seed.body,n.seed.pitch);
+    };
+    return capture_checked(n,exact);
+}
+#endif
 }

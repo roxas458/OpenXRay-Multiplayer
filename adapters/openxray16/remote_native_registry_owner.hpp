@@ -113,6 +113,14 @@ public:
                     [this](u16 id,const CSE_Abstract* entity){return excluded(id,entity);},
                     [this](const Lease& lease)->std::optional<Registry::Seed>{
                         const auto body=current_body(lease);return body?std::optional<Registry::Seed>{{body->seed.body,body->seed.pitch}}:std::nullopt;
+                    },
+                    [this](const Lease& lease)->std::optional<native_guest_actor::GameClock>{
+                        const auto body=current_body(lease);const auto* borrow=owner_.borrow();
+                        if(!body||!borrow||!borrow->endpoint)return {};
+                        // current_body already required the actual signed
+                        // receipt for this same local collision/Book sample.
+                        return native_guest_game_host::capture_authenticated(
+                            {body->lease,body->scope,body->seed,body->sampled_ms},*borrow->endpoint,body->request,writer_);
                     });
                 const native_guest_lifecycle::Scope gate_scope{a->server,static_cast<IPureServer*>(a->server),
                     &Level(),static_cast<IClient*>(a->host),static_cast<CSE_Abstract*>(a->story),a->story->ID};

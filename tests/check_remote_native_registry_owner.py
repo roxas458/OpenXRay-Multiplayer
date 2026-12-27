@@ -14,14 +14,15 @@ for expected in ['OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT','Slot<Regist
   'server->ID_to_entity(story->ID)!=story','sim.objects().object(story->ID,true)!=story']:
     assert expected in o,expected
 assert o.index('checkpoint_native_pending_feedback_current')<o.index('acquire_remote_prepared_guest_transport')
-n=s.split('bool frame_authenticated_pending(',1)[1].split('#endif',1)[0]
+n=s.split('bool frame_authenticated_pending(',1)[1].split('return (kept||count)',1)[0]
 for expected in ['request.link_lifetime().same(lease.control_lifetime())','checkpoint_native_member_binding',
   'checkpoint_native_pending_feedback_current','remote_native_owner_startup::inspect',
   'custody->current(request)','stage_prepared(lease,member)','verify(*h,lease,member)']:
     assert expected in n,expected
 assert n.index('remote_native_owner_startup::inspect')<n.index('h=stage_prepared')
-for forbidden in ['endpoint_.publish_guest_actor','enable_native_guest_role_host','begin_managed(', 'sync_participant(']:
+for forbidden in ['enable_native_guest_role_host','begin_managed(', 'sync_participant(']:
     assert forbidden not in n,forbidden
+assert 'OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT' in n and 'remote_stock_ready' in n
 assert 'publish_checkpoint_native_pending_feedback(*request,*lease,writer,*pose,b.walk_pitch())' in p
 assert 'remote_pending::native_owner().update(endpoint,listener,writer,bank,content)' in runtime
 assert 'remote_pending::native_owner().close()' in (A/'native_guest_host_runtime.hpp').read_text()

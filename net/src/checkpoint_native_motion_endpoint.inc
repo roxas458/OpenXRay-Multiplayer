@@ -37,6 +37,16 @@ bool Endpoint::publish_checkpoint_native_motion(const checkpoint_transfer::Nativ
            !role.lease_.alive()||!role.source_.alive()||!body.source_.alive()||target()!=peer)return false;
         auto found=p_->checkpoint_peers.find(peer);if(found==p_->checkpoint_peers.end())return false;
         auto& row=found->second;auto& transport=row.control;const auto now=Clock::now();
+        const auto& pre=row.pending_link->actor;
+        if(!pre.source||!pre.role_source||!pre.role_source->same(role.source_)||!pre.solved_sent||
+           !pre.role_sent||!pre.acknowledged||now<pre.solved_sent->at||now-pre.solved_sent->at>=rm::source_ttl||
+           !(*actual_role==pre.solved_sent->frame.solved)||!nr::follows(role.owner_,pre.solved_sent->frame.scope)||
+           !pre.solved_sent->frame.sample)return false;
+        // The actual pre-role solved publication names the current sent
+        // actor/game context, rather than the old initial role request.
+        const auto actual_scope=pre.solved_sent->frame.scope;
+        auto sample=actual_body->sample;if(!sample.path_distance)sample.psy_health_bits.reset();
+        if(!(sample==*pre.solved_sent->frame.sample))return false;
         // A remote role is not a second alias of an already active local
         // loopback Probe/body, nor another authenticated peer's controller.
         for(const auto& local:p_->probes)if(local.second.control){
@@ -53,27 +63,32 @@ bool Endpoint::publish_checkpoint_native_motion(const checkpoint_transfer::Nativ
         }
         if(!transport.lane){
             transport.lane.emplace(Impl::CheckpointMotionHostLane{role.lease_,role.member_,role.source_,body.source_,
-                role.owner_,*actual_role,actual_body->sample,now,now});
+                actual_scope,*actual_role,actual_body->sample,now,now});
+            auto& lane=*transport.lane;
+            lane.feedback_sequence=(std::max)({pre.role_sent->frame.sequence,pre.solved_sent->frame.sequence,pre.acknowledged->frame.sequence});
+            lane.continuity_step=pre.role_sent->frame.solved.step;lane.continuity_scope=pre.role_sent->frame.scope;
         }else{
             auto& lane=*transport.lane;
             if(!lane.lease.same_lifetime(role.lease_)||!lane.role.same(role.source_)||!lane.body.same(body.source_)||
-               !nr::follows(lane.scope,role.owner_)||actual_role->role!=lane.solved.role||actual_role->step<lane.solved.step||
+               !nr::follows(lane.scope,actual_scope)||actual_role->role!=lane.solved.role||actual_role->step<lane.solved.step||
                (actual_role->step==lane.solved.step&&!(lane.sample==actual_body->sample))||
                (actual_role->step>lane.solved.step&&(actual_body->sample.body_step<lane.sample.body_step||
                  actual_body->sample.elapsed_seconds<=lane.sample.elapsed_seconds||!ns::follows_path(lane.sample,actual_body->sample)))){
                 lane.retired=true;lane.motion.retire();return false;
             }
             if(actual_role->step>lane.solved.step)lane.step_at=now;
-            lane.scope=role.owner_;lane.solved=*actual_role;lane.sample=actual_body->sample;lane.verified_at=now;
+            lane.scope=actual_scope;lane.solved=*actual_role;lane.sample=actual_body->sample;lane.verified_at=now;
         }
         auto& lane=*transport.lane;
         if(!p_->checkpoint_motion_host_open(row,now)||!receipt.live())return false;
         if(p_->native_party_sleep_ticket){lane.motion.suspend_through(lane.feedback_sequence);return true;}
-        if(lane.feedback_sequence&&now-lane.sent_at<rm::feedback_period)return true;
-        if(lane.feedback_sequence){
+        if(lane.sent_at!=Clock::time_point{}&&now-lane.sent_at<rm::feedback_period)return true;
+        if(lane.sent_at!=Clock::time_point{}){
             const auto& last=lane.issued[lane.feedback_sequence%lane.issued.size()];
             if(!last||last->frame.solved.step>=lane.solved.step)return true;
-        }
+        }else if(!lane.continuity_scope||lane.solved.step<=lane.continuity_step||
+                 lane.scope.actor_sequence<=lane.continuity_scope->actor_sequence||
+                 !nr::follows(*lane.continuity_scope,lane.scope))return true;
         if(lane.feedback_sequence==UINT32_MAX||transport.sent_reliable==UINT64_MAX)return false;
         const nr::Frame grant_frame{nr::Op::grant,lane.scope,lane.feedback_sequence+1,lane.solved};
         ns::Frame solved_frame{ns::Op::snapshot,lane.scope,grant_frame.sequence,lane.solved,lane.sample};
@@ -100,8 +115,15 @@ bool Endpoint::bind_checkpoint_native_motion_guest(const checkpoint_transfer::Na
            !owner.alive()||!owner.scene.same(receipt.install_lifetime())||!owner.socket.same(receipt.link_lifetime())||
            !nr::valid(local_role)||!(local_role.token==admitted.token)||local_role.identity.member!=receipt.member().player()||
            p_->checkpoint_motion_guest)return false;
+        const auto& pre=p_->checkpoint_guest_actor;
+        if(!pre.local||!pre.local->same(owner)||!pre.ack_role||!pre.ack_body||
+           !native_guest_motion::exact_scope(pre.ack_role->scope,local_role)||pre.ack_role->solved.role!=pre.ack_body->solved.role||
+           !(pre.ack_role->solved==pre.ack_body->solved))return false;
         const auto* grant=p_->checkpoint_guest_grant();if(!grant)return false;
         Impl::CheckpointMotionGuest local{admitted,owner,local_role,now};
+        local.continuity_sequence=(std::max)(pre.ack_role->sequence,pre.ack_body->sequence);
+        local.continuity_role=pre.ack_role->solved.role;local.continuity_step=pre.ack_role->solved.step;
+        if(!local.mirror.apply(pre.ack_body->scope,*pre.ack_body))return false;
         rm::Frame packet{rm::Op::subscribe,receipt.offer().token,admitted.token,receipt.request_serial(),1};
         if(!p_->checkpoint_motion_send(p_->remote,*grant,std::move(packet)))return false;
         local.sent_reliable=1;p_->checkpoint_motion_guest.emplace(std::move(local));enet_host_flush(p_->host);return true;

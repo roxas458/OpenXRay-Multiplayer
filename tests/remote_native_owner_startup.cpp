@@ -1,4 +1,5 @@
 #include "remote_native_owner_group.hpp"
+#include "remote_prepared_ruck.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace rs=remote_native_owner_startup;
@@ -13,6 +14,10 @@ int main(){
     const personal::CheckpointResult missing{personal::Status::missing,{}};
     const auto new_pristine=rs::group_custody(profile,campaign,*a,approved,missing,true);
     CHECK(new_pristine&&new_pristine->origin==rs::Origin::pristine_first&&!new_pristine->restored);
+    const auto transient=remote_prepared_ruck::plan(*a,*new_pristine);
+    CHECK(transient&&!transient->returning()&&!transient->expected_revision&&transient->state==personal::managed_armed_starter());
+    // Plain pristine condition remains in the source; real first durability
+    // is never inferred from this excluded stock trial's state.
     const auto missing_existing=rs::group_custody(profile,campaign,*a,approved,missing,false);
     CHECK(!missing_existing);
     auto sa=personal::managed_armed_starter(),sb=personal::managed_starter();
@@ -21,6 +26,9 @@ int main(){
     const auto returning_member=rs::group_custody(profile,campaign,*b,approved,group,false);
     CHECK(returning_member&&returning_member->origin==rs::Origin::returning_checkpoint&&returning_member->restored&&
         returning_member->restored->expected_revision==7&&returning_member->restored->state==sb);
+    const auto actual_plan=remote_prepared_ruck::plan(*b,*returning_member);
+    CHECK(actual_plan&&actual_plan->returning()&&actual_plan->expected_revision==7&&actual_plan->state==sb);
+    CHECK(!remote_prepared_ruck::plan(*a,*returning_member));
     const auto returning_a=rs::group_custody(profile,campaign,*a,approved,group,false);
     CHECK(returning_a&&returning_a->restored&&returning_a->restored->state==sa);
     // New invitation with old immutable group never silently initializes

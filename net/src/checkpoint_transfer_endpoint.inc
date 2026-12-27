@@ -334,7 +334,9 @@ bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::Native
             const auto* grant=p_->checkpoint_host_grant(row);
             if(!grant||!observer_action::same(grant->binding(),request.member_))return false;
             if(p_->checkpoint_listener&&(!row.pending_link||!row.pending_link->armed||!row.pending_link->confirmed||
-               !p_->checkpoint_pending_link_open(row,now)))return false; // attached route requires an actual Book body receipt
+               !p_->checkpoint_pending_link_open(row,now)||!row.pending_link->actor.role_source||
+               !row.pending_link->actor.role_source->role_lifetime_matches(owner)||
+               !checkpoint_native_role_current(*row.pending_link->armed)))return false; // actual native role/source and independently installed ACK
             target=&row;
         }
         if(!target||!owner.alive()||!request.live())return false;

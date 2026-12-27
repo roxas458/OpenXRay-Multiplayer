@@ -10,6 +10,10 @@
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
 #include "remote_native_owner_startup.hpp"
 #endif
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+#define OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT 1
+#include "remote_prepared_ruck.hpp"
+#endif
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_factory.h"
@@ -205,6 +209,15 @@ private:
     ManagedHooks managed_hooks_;bool managed_motion_{};
     static inline std::uint64_t managed_generation_=0;
 #endif
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+    // Actual pre-admission stock resources and excluded private bag. Its
+    // immutable plan has no role grant, persistent first receipt or input.
+    struct RemotePrepared{
+        remote_prepared_ruck::Plan plan;
+        std::unique_ptr<managed_supply::StockRuck> bag;
+        explicit RemotePrepared(remote_prepared_ruck::Plan p):plan(std::move(p)){}
+    };
+#endif
     struct Row{
         Lease lease;personal::Binding member;xrClientData* client;ClientID client_id;lifetime::Mark client_lifetime;
         std::unique_ptr<Actor> actor; lifetime::Owner mark;
@@ -212,6 +225,9 @@ private:
         std::unique_ptr<HostParticipant> participant;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         std::unique_ptr<ManagedState> managed;
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+        std::unique_ptr<RemotePrepared> remote_prepared;
+#endif
 #endif
 #endif
         // Managed only by the explicit closed owner-frame adapter below. The
@@ -320,6 +336,10 @@ private:
     }
     bool exact_actor_shape(const Row& r)const{
         if(!r.actor)return false;
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+        if(r.remote_prepared&&r.remote_prepared->bag)return remote_pending_mode_&&!r.managed&&r.participant&&
+            r.participant->ruck_==r.remote_prepared->bag.get()&&r.remote_prepared->bag->shape(*r.actor)&&r.actor->clean(true);
+#endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(r.managed&&r.managed->ruck)return r.participant&&r.participant->ruck_==r.managed->ruck.get()&&
             r.managed->ruck->shape(*r.actor)&&r.actor->clean(true);
@@ -393,6 +413,9 @@ private:
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(r.managed&&!close_managed_participant(r))return false;
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+        if(r.remote_prepared&&!retire_remote_prepared(r))return false;
+#endif
 #endif
         if(r.participant){if(!r.participant->close())return false;r.participant.reset();}
 #endif
@@ -505,8 +528,22 @@ private:
         const auto actual=row.actor->observed();if(!actual)return {};
         return Observation{row.id,row.client_id.value(),actual->body,actual->pitch,row.birth,row.lease.offer().token,row.member.player(),scope_.world};
     }
+    bool host_participant_requested()const noexcept{
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+        if(remote_pending_mode_)return true;
+#endif
+        return host_participant_fixture_;
+    }
+#if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
+    bool host_resources_requested()const noexcept{
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+        if(remote_pending_mode_)return true;
+#endif
+        return host_resources_fixture_;
+    }
+#endif
     bool sync_participant(const Handle& h){
-        if(!host_participant_fixture_)return true;
+        if(!host_participant_requested())return true;
         auto* row=find(h);if(!row||!row->owned_client||!gate_ready()||!enrolled_native(*row))return false;
         auto observation=native_observation(*row);if(!observation)return false;
         if(!row->participant){
@@ -517,7 +554,7 @@ private:
                 life_.mark(),row->mark.mark(),row->client_lifetime,*observation);
             if(!row->participant||!row->participant->attach())return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
-            if(host_resources_fixture_&&!row->participant->prepare_resources())return false;
+            if(host_resources_requested()&&!row->participant->prepare_resources())return false;
 #endif
         }
         return row->participant->refresh(*observation)&&row->participant->linked();
@@ -525,6 +562,9 @@ private:
 #endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "native_guest_managed_frame.inc"
+#endif
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+#include "remote_prepared_ruck_registry.inc"
 #endif
     bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding,bool allow_managed=true){
         try{
@@ -689,8 +729,9 @@ public:
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
     // Separate actual native constructor path for a signed pending role.
     // The local owner supplied the real lifecycle gate and exclusive bridge
-    // borrow. We deliberately do not enable legacy actor/action transports,
-    // a HostParticipant, managed gameplay role, physical ruck, or Ready.
+    // borrow. We deliberately do not enable the legacy actor/action
+    // transports or gameplay role/Ready. Real dormant stock resources and
+    // excluded ruck have their own explicit per-member preparation below.
     bool enable_authenticated_pending(const lifetime::Mark& listener,const lifetime::Mark& writer)noexcept{
         if(remote_pending_mode_||has_prepared_native_state()||!story_anchor()||!gate_ready()||
            !listener.alive()||!writer.alive()||listener.same(writer)||
@@ -747,11 +788,27 @@ public:
                        !paired(lease,member))continue;
                     h=stage_prepared(lease,member); // actual xrClientData/CSE stock constructors and exact ID/Gate registration
                     if(!h){if(fault_||!gate_ready())return false;continue;}
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+                    if(!prepare_remote_member(*h,lease,member,request,*custody)){
+                        if(!gate_ready()||!erase_prepared(*h))return false;continue;
+                    }
+#endif
                 }
-                // Do not call refresh_prepared(): that legacy path sends a
-                // different native actor proof and could create an unrelated
-                // participant or role. The row stays dormant/childless.
+                // Never call legacy refresh_prepared: it refreshes a pending
+                // pose over actual private HP and enters a different role
+                // admission policy. Only the exact authenticated current
+                // actor/resource/private bag is readable on this lane.
                 if(!verify(*h,lease,member)||!gate_ready())return false;
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
+                if(!remote_stock_ready(*h,lease,member))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+                // Existing Evidence yields the actual stock CSE, local
+                // participant and independent guarded real game clock.
+                // Endpoint selects only the signed same-link remote lane.
+                if(const auto proof=evidence(*h,lease,member))(void)endpoint_.publish_guest_actor(*proof);
+                if(!gate_ready()||!verify(*h,lease,member))return false;
+#endif
+#endif
                 kept=true;
             }
             // Keep the exact empty/dormant owner while an authenticated
@@ -1391,7 +1448,7 @@ public:
         auto actual=r->actor->observed();if(!actual)return {};
         Observation value{r->id,r->client->ID.value(),actual->body,actual->pitch,r->birth,r->lease.offer().token,r->member.player(),scope_.world};
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
-        if(host_participant_fixture_&&(!r->participant||!r->participant->linked()||!r->participant->matches(value)))return {};
+        if(host_participant_requested()&&(!r->participant||!r->participant->linked()||!r->participant->matches(value)))return {};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(r->managed&&(!r->managed->solved||!(r->managed->solved->body==value.body)||r->managed->solved->pitch!=value.pitch))return {};
 #endif

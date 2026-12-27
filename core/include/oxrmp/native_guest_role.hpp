@@ -76,6 +76,7 @@ public:
     bool native(const native_guest_actor::Source& s)const noexcept{return alive()&&native_.same(s);}
     const native_guest_actor::Source& native_source()const noexcept{return native_;}
     bool role_lifetime_matches(const lifetime::Mark& mark)const noexcept{return alive()&&role_.same(mark);}
+    lifetime::Mark role_lifetime()const noexcept{return role_;}
     bool overlaps_native_role(const HostSource& s)const noexcept{
         return native_.overlaps_native_owner(s.native_)||role_.same(s.role_)||role_.same(s.controller_)||
             controller_.same(s.role_)||controller_.same(s.controller_);

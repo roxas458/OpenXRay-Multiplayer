@@ -10,6 +10,7 @@ void Endpoint::disable_native_guest_actor_host(){
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->native_guest.source)x.second.control->native_guest.retired=true;
 }
 std::optional<personal::Binding> Endpoint::native_guest_actor_binding(const observer_control::Lease& lease)const{
+    if(is_checkpoint_native_lease(lease))return checkpoint_native_actor_binding(lease);
     if(!p_->native_guest_actor_host_enabled||!p_->server||!p_->dropin||!p_->local_control_address||!lease.alive())return {};
     const auto now=Clock::now();
     for(const auto& x:p_->probes){const auto& peer=x.second;
@@ -22,6 +23,7 @@ std::optional<personal::Binding> Endpoint::native_guest_actor_binding(const obse
     return {};
 }
 bool Endpoint::publish_guest_actor(const native_guest_actor::Evidence& proof){
+    if(is_checkpoint_native_lease(proof.lease_))return publish_checkpoint_native_actor(proof);
     using namespace native_guest_actor;
     if(!p_->native_guest_actor_host_enabled||!p_->server||!p_->dropin)return false;
     auto eligible=[&](ENetPeer* peer,Impl::Probe& m,Clock::time_point now){

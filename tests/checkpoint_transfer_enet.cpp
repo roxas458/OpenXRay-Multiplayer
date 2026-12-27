@@ -6,6 +6,35 @@
 using namespace oxrmp;
 namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;
 #define CHECK(x) do{if(!(x)){std::cerr<<"checkpoint transport line "<<__LINE__<<"\n";return 1;}}while(false)
+namespace oxrmp::native_guest {
+class Registry{
+    lifetime::Owner registry_,actor_,client_,role_,body_;
+public:
+    lifetime::Mark role_lifetime()const{return role_.mark();}
+    native_guest_actor::Observation observation(const observer_control::Lease& lease,const personal::Binding& member,companion_input::BodyPose pose)const{
+        return {17,91,pose,0,3,lease.offer().token,member.player(),lease.world()};
+    }
+    native_guest_actor::Evidence descriptor(const observer_control::Lease& lease,const personal::Binding& member,companion_input::BodyPose pose){
+        namespace ng=native_guest_actor;const auto row=observation(lease,member,pose);
+        return ng::Evidence(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),lease,member,row,[row]{return std::optional<ng::Observation>(row);},[]{
+            return std::optional<ng::GameClock>({86400000ULL*1300,86400000ULL*1300+456789,86400000ULL*1500+12,9.125f,.00027f,56000,-1,1,1,2,false});});
+    }
+    native_solved_body::HostEvidence solved(const observer_control::Lease& lease,const personal::Binding& member,companion_input::BodyPose pose){
+        namespace ng=native_guest_actor;namespace ns=native_solved_body;
+        const auto row=observation(lease,member,pose);
+        const ns::NativeSample sample{{77,12},ns::Sample{row.body,row.pitch,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,
+            ns::Stance::standing,false,false,true,false,true}};
+        return ns::HostEvidence(ns::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),body_.mark()),
+            lease,member,row,77,[sample]{return std::optional<ns::NativeSample>(sample);});
+    }
+    native_guest_role::HostEvidence role(const observer_control::Lease& lease,const personal::Binding& member,const native_guest_role::Scope& exact){
+        namespace ng=native_guest_actor;namespace nr=native_guest_role;
+        return nr::HostEvidence(nr::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),body_.mark()),
+            lease,member,exact,[]{return std::optional<nr::Solved>({77,12});});
+    }
+};
+}
+
 int main(){
 #ifndef _WIN32
     return 0; // the authenticated preflight has no portable insecure fallback
@@ -250,7 +279,32 @@ int main(){
           !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,1));
     CHECK(member&&observer_action::same(*member,attached_request.member())&&
           !primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)&&
-          primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true)&&
+          !primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true));
+    // Actual private Registry Evidence, in a source fixture only. Pending
+    // seed HP is not the restored independent actor HP.
+    native_guest::Registry actual_registry;auto restored=stationary;restored.health=876;
+    CHECK(primary.native_guest_actor_binding(*lease)&&
+          primary.publish_guest_actor(actual_registry.descriptor(*lease,*member,restored)));
+    CHECK(attached_wait([&]{return reader.checkpoint_native_actor_view()&&reader.checkpoint_native_game_view();}));
+    CHECK(reader.checkpoint_native_actor_view()->body.health==876&&!primary.native_guest_role_current(*lease));
+    lifetime::Owner local_actor,local_game;
+    const native_guest_role::LocalSource source_local{attached_install.mark(),local_actor.mark(),local_game.mark(),reader.checkpoint_native_live_link_lifetime()};
+    CHECK(source_local.alive()&&!reader.request_checkpoint_native_role({})&&reader.request_checkpoint_native_role(source_local));
+    CHECK(attached_wait([&]{return primary.native_guest_role_request(*lease).has_value();}));
+    const auto role_request=primary.native_guest_role_request(*lease);
+    CHECK(role_request&&primary.publish_native_solved_body(actual_registry.solved(*lease,*member,restored))&&
+          primary.native_solved_body_published(*lease)&&primary.publish_native_guest_role(actual_registry.role(*lease,*member,*role_request)));
+    CHECK(attached_wait([&]{return reader.checkpoint_native_role_view(source_local)&&reader.checkpoint_native_solved_body_view(source_local);}));
+    const auto initial_role=reader.checkpoint_native_role_view(source_local);
+    const auto initial_solved=reader.checkpoint_native_solved_body_view(source_local);
+    CHECK(initial_role&&initial_solved&&reader.checkpoint_native_actor_view(initial_role->scope)&&reader.checkpoint_native_game_view(initial_role->scope)&&
+          !primary.native_guest_role_current(*lease)&&!primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true));
+    auto wrong_solved=*initial_solved;wrong_solved.sample->pitch=1;
+    CHECK(!reader.acknowledge_checkpoint_native_role(source_local,*initial_role,wrong_solved)&&
+          reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved));
+    CHECK(attached_wait([&]{return primary.native_guest_role_current(*lease).has_value();}));
+    CHECK(!primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true)&&
+          primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true)&&
           attached_wait([&]{return primary.checkpoint_native_host_receipts().size()==1&&reader.checkpoint_native_guest_receipt();}));
     CHECK(!attached_request.live()&&!primary.checkpoint_native_pending_control_current(attached_request,*lease,attached_source.mark())&&
           !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&

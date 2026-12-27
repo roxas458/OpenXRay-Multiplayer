@@ -4,6 +4,7 @@
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/companion_input.hpp"
+#include "oxrmp/checkpoint_native_role_wire.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -204,13 +205,25 @@ enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed
     native_request,native_approved,native_ack,native_confirmed,native_keepalive,
     load_reserve,load_granted,load_started,load_resume,load_rechecked,load_recheck_ack,
     native_link_offer,native_link_piece,native_link_ack,native_link_confirmed,
-    native_pending_feedback,native_pending_feedback_ack};
+    native_pending_feedback,native_pending_feedback_ack,
+    native_actor_context,native_role_interest,native_solved_context,native_role_grant,native_role_seen};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::native_pending_feedback_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::native_role_seen||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
     if(f.op==Op::load_resume||f.op==Op::load_rechecked||f.op==Op::load_recheck_ack)return bool(load_challenge(f.bytes));
     if(f.op==Op::native_pending_feedback||f.op==Op::native_pending_feedback_ack)return bool(pending_feedback(f.bytes));
+    if(f.op==Op::native_actor_context)return bool(checkpoint_native_role_wire::decode(f.bytes));
+    if(f.op==Op::native_solved_context){
+        const auto row=native_solved_body::wire::decode(f.bytes.data(),f.bytes.size());
+        return row&&row->op==native_solved_body::Op::snapshot&&native_solved_body::wire::encode(*row)==f.bytes;
+    }
+    if(f.op==Op::native_role_interest||f.op==Op::native_role_grant||f.op==Op::native_role_seen){
+        const auto row=native_guest_role::wire::decode(f.bytes.data(),f.bytes.size());
+        const auto expected=f.op==Op::native_role_interest?native_guest_role::Op::request:
+            f.op==Op::native_role_grant?native_guest_role::Op::grant:native_guest_role::Op::acknowledge;
+        return row&&row->op==expected&&native_guest_role::wire::encode(*row)==f.bytes;
+    }
     if(f.op>=Op::native_link_offer&&f.op<=Op::native_link_confirmed){
         if(f.bytes.empty()||f.bytes.size()>chunk_bytes)return false;
         const auto typed=bootstrap::wire::unpack(f.bytes.data(),f.bytes.size());if(!typed)return false;
@@ -263,7 +276,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_pending_feedback_ack))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_role_seen))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

@@ -707,6 +707,20 @@ public:
         const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){withdraw_view();return false;}
         return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov); // stock no-item first-eye local FOV
     }
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+    // The authenticated remote endpoint is not a legacy dropin Ticket.
+    // Reuse the same actual native camera basis/projection, without
+    // granting the unsigned legacy NPC scene streams to the remote link.
+    bool apply_remote_prepared_camera(const Endpoint& peer,const bootstrap::Offer& verified,
+        const lifetime::Mark& link,const guest_actor::view_contract::CameraFrame& frame){
+        const auto live=peer.checkpoint_native_live_offer();const auto admitted=peer.checkpoint_native_guest_receipt();
+        if(!native_safe()||!g_pGameLevel||!Level().game||!link.alive()||!live||!bootstrap::same(*live,verified)||
+           !admitted||!admitted->live()||!admitted->link_lifetime().same(link))return false;
+        const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
+        const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){withdraw_view();return false;}
+        return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov);
+    }
+#endif
     // Called after Scene::update, before admitting the next native body
     // proof. The actual engine tree still needs exact local validation; this
     // is an inventory of our own current instances, not blanket permission.

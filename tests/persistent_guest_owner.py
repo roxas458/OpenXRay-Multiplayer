@@ -12,6 +12,8 @@ fixture=r'''
 #include "prepared_guest_game_binding.hpp"
 #include "oxrmp/native_guest_role.hpp"
 #include "oxrmp/native_solved_body.hpp"
+#include "oxrmp/remote_native_motion.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT 1
 #include "prepared_guest_view_contract.hpp"
 #include "prepared_guest_pose.hpp"
 #include "observer_action_panel.hpp"
@@ -233,6 +235,36 @@ int main()try{
         p.link->solved_available=false;
         CHECK(!owner.frame(p,16,PairingPhase::paired,now+std::chrono::milliseconds(751))&&!owner.context(&level));
         owner.clear();verify_closed();managed_mode=false;
+    }
+    {
+        // The remote owner spends the actual static scene and exact socket
+        // marks, reuses the same Prepared resource factory, and cannot arm
+        // native movement on a descriptor or on a merely decoded role.
+        Pending p;p.link->available=true;lifetime::Owner install;
+        const auto actors=guest_actor::Prepared::alloc,games=guest_game::Prepared::alloc;
+        PersistentFrontend owner(level,install.mark());
+        std::optional<native_solved_body::Frame> body;
+        auto read=[&]()->std::optional<PersistentFrontend::Receipt>{
+            return PersistentFrontend::Receipt{ga::Scope{offer,world,"zaton",local,p.link->socket.mark(),install.mark(),&level,16,p.link->host},p.link->view,body};
+        };
+        CHECK(owner.remote_frame(read,now)&&owner.context(&level)&&!owner.motion_receipt());
+        CHECK(owner.remote_source()&&owner.remote_source()->scene.same(install.mark())&&owner.remote_source()->socket.same(p.link->socket.mark()));
+        CHECK(guest_actor::Prepared::alloc==actors+1&&guest_game::Prepared::alloc==games+1);
+        const auto source=*owner.remote_source();
+        CHECK(p.link->request_native_role(16,source));
+        p.link->role_available=p.link->solved_available=true;
+        const auto role=p.link->native_role_view(16,source);
+        body=p.link->solved_body_view(16,source,local,p.link->host,p.link->view);
+        CHECK(role&&body&&!owner.remote_exact_feedback(*role,*body));
+        CHECK(owner.remote_frame(read,now)&&owner.remote_exact_feedback(*role,*body)&&!owner.motion_receipt());
+        auto mismatched=*role;++mismatched.scope.actor_sequence;
+        CHECK(!owner.remote_exact_feedback(mismatched,*body));
+        CHECK(owner.remote_acknowledged(*role,*body)&&owner.motion_receipt());
+        owner.remote_suspend();CHECK(!owner.motion_receipt());
+        CHECK(owner.remote_frame(read,now)&&owner.remote_acknowledged(*role,*body));
+        CHECK(guest_actor::Prepared::alloc==actors+1&&guest_game::Prepared::alloc==games+1);
+        install.retire();CHECK(!owner.remote_source()&&!owner.remote_frame(read,now)&&!owner.context(&level));
+        owner.clear();verify_closed();
     }
     std::cout<<"actual PersistentFrontend orchestration: unique owner/clock, repeated+advanced pose, stale/failure paths and scene→view→row→body→actor→Game→world inverse (native owner spies)\n";
     return 0;

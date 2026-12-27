@@ -18,11 +18,12 @@ enum class Op:std::uint8_t {subscribe=1,feedback,ack,wish};
 struct Feedback{nr::Frame grant;ns::Frame body;};
 inline bool valid(const Feedback& f){
     return nr::valid(f.grant)&&f.grant.op==nr::Op::grant&&ns::valid(f.body)&&f.body.op==ns::Op::snapshot&&
-        nm::exact_scope(f.grant.scope,f.body.scope)&&f.grant.solved==f.body.solved&&f.grant.sequence==f.body.sequence;
+        nm::exact_scope(f.grant.scope,f.body.scope)&&f.grant.solved==f.body.solved; // pre-role solved and grant streams have independent ordinals
 }
 inline bool same(const Feedback& a,const Feedback& b){
     return valid(a)&&valid(b)&&nm::exact_scope(a.grant.scope,b.grant.scope)&&a.grant.sequence==b.grant.sequence&&
-        a.grant.solved==b.grant.solved&&a.body.psyche_protocol==b.body.psyche_protocol&&a.body.sample==b.body.sample;
+        a.grant.solved==b.grant.solved&&a.body.sequence==b.body.sequence&&
+        a.body.psyche_protocol==b.body.psyche_protocol&&a.body.sample==b.body.sample;
 }
 inline bool matched_offer(const bootstrap::Offer& selected,const bootstrap::Offer& admitted){
     return checkpoint_transfer::offer_ok(selected)&&bootstrap::wire::codec::offer_ok(admitted)&&
@@ -39,7 +40,8 @@ inline bool valid(const Frame& f){
        f.checkpoint==f.native||!f.request||!f.serial)return false;
     switch(f.op){
     case Op::subscribe:return !f.feedback&&!f.ack&&!f.wish;
-    case Op::feedback:return f.feedback&&valid(*f.feedback)&&f.feedback->grant.scope.token==f.native&&!f.ack&&!f.wish;
+    case Op::feedback:return f.feedback&&valid(*f.feedback)&&f.feedback->grant.sequence==f.feedback->body.sequence&&
+        f.feedback->grant.scope.token==f.native&&!f.ack&&!f.wish;
     case Op::ack:return !f.feedback&&f.ack&&nr::valid(*f.ack)&&f.ack->op==nr::Op::acknowledge&&f.ack->scope.token==f.native&&!f.wish;
     case Op::wish:return !f.feedback&&!f.ack&&f.wish&&nm::valid(*f.wish)&&f.wish->scope.token==f.native;
     }

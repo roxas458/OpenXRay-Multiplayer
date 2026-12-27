@@ -113,9 +113,6 @@ void request_disconnect(bool same_event_batch=false) {
     if(same_event_batch&&!Engine.Event.Peek("KERNEL:quit"))
         Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
 }
-#if defined(OXRMP_REMOTE_STATIC_SCENE)
-#include "remote_checkpoint_scene_owner.inc"
-#endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "prepared_guest_game_owner.inc"
@@ -211,6 +208,10 @@ public:
 #include "persistent_guest_owner.inc"
 void arm_auto_rejoin(managed_rejoin::Origin);
 #endif
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+#include "remote_checkpoint_scene_owner.inc"
+#endif
+
 class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     CLevel& level_;Pending source_;RendererLease renderer_;
     remote_npc_display::Scene scene_;

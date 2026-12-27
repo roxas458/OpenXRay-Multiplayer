@@ -9,6 +9,7 @@ void Endpoint::disable_native_guest_role_host(){
     }
 }
 void Endpoint::retire_native_guest_role(const observer_control::Lease& lease) noexcept{
+    retire_checkpoint_native_role(lease);
     for(auto& item:p_->checkpoint_peers)if(item.second.control.lane&&
         item.second.control.lane->lease.same_retirement_lifetime(lease)){
         item.second.control.lane->retired=true;item.second.control.lane->motion.retire();return;
@@ -18,6 +19,7 @@ void Endpoint::retire_native_guest_role(const observer_control::Lease& lease) no
     }
 }
 std::optional<native_guest_role::Scope> Endpoint::native_guest_role_request(const observer_control::Lease& lease)const{
+    if(is_checkpoint_native_lease(lease))return checkpoint_native_role_request(lease);
     if(!lease.alive())return {};
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
         const auto now=Clock::now();const auto current=p_->host_role_scope(x.first,x.second,now);const auto& r=x.second.control->native_guest.role;
@@ -25,6 +27,7 @@ std::optional<native_guest_role::Scope> Endpoint::native_guest_role_request(cons
     }return {};
 }
 bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& proof){
+    if(is_checkpoint_native_lease(proof.lease_))return publish_checkpoint_native_role(proof);
     namespace nr=native_guest_role;
     auto eligible=[&](ENetPeer* peer,Impl::Probe& p,Clock::time_point now){
         if(!p.control||!p.control->lease.same_lifetime(proof.lease_))return false;
@@ -81,6 +84,7 @@ bool Endpoint::publish_native_guest_role(const native_guest_role::HostEvidence& 
     }return false;
 }
 std::optional<native_guest_role::Frame> Endpoint::native_guest_role_current(const observer_control::Lease& lease)const{
+    if(is_checkpoint_native_lease(lease))return checkpoint_native_role_current(lease);
     if(!lease.alive())return {};
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
         const auto now=Clock::now();const auto& r=x.second.control->native_guest.role;

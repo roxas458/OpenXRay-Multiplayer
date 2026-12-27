@@ -34,6 +34,7 @@ bool Endpoint::request_native_solved_body(const bootstrap::Offer& verified,const
     return true;
 }
 bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence& proof){
+    if(is_checkpoint_native_lease(proof.lease_))return publish_checkpoint_native_solved(proof);
     namespace ns=native_solved_body;namespace nr=native_guest_role;namespace ng=native_guest_actor;
     auto eligible=[&](ENetPeer* peer,Impl::Probe& p,Clock::time_point now){
         if(!p.control||!p.control->lease.same_lifetime(proof.lease_))return false;
@@ -69,6 +70,7 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
     }return false;
 }
 std::optional<native_solved_body::Frame> Endpoint::native_solved_body_published(const observer_control::Lease& lease)const{
+    if(is_checkpoint_native_lease(lease))return checkpoint_native_solved_published(lease);
     if(!lease.alive())return {};
     const auto now=Clock::now();
     for(const auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
