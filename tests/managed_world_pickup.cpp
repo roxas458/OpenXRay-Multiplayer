@@ -131,6 +131,18 @@ int main(){
         CHECK(!j.claim(wrong_kind,bag.mark(),now)&&j.claim(*receipt,bag.mark(),now));
         CHECK(j.credited(*receipt,now)&&!j.credited(*receipt,now));
     }
+    // Separate actual corpse owner identity, not actor0 and not an
+    // inventory_box. Ordinary source cannot claim it as a different parent.
+    auto corpse=host;corpse.parent=103;corpse.graph=19;
+    auto corpse_source=host_source;corpse_source.host_ruck=std::make_shared<const p::HostRuck>(corpse);
+    CHECK(!j.begin_host_ruck(corpse_source,now)&&!j.begin_corpse_ruck(host_source,now)&&!j.begin_box(corpse_source,now));
+    auto corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key&&j.corpse_locked(&scene,103,&host_go));
+    CHECK(!j.corpse_locked(&scene,104,&host_go)&&!j.corpse_locked(&scene,103,&object));
+    j.removing(&registry,103);CHECK(j.state(*corpse_key,now)==p::Status::recovery);j.reset_world();
+    corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key);j.removing(&registry,73);CHECK(j.server_returned(*corpse_key,true,now));
+    CHECK(j.host_detach(*corpse_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*corpse_key,true,now)&&j.claim(*corpse_key,bag.mark(),now)&&j.credited(*corpse_key,now));
+    CHECK(!j.corpse_locked(&scene,103,&host_go));
     auto host_with_selected=host;host_with_selected.remaining[0].id=73;
     fake_host=host_source;fake_host.host_ruck=std::make_shared<const p::HostRuck>(host_with_selected);CHECK(!j.begin_host_ruck(fake_host,now));
     auto host_key=j.begin_host_ruck(host_source,now);CHECK(host_key&&j.blocked()&&j.pending_host_ruck(&scene,73));

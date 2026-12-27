@@ -177,7 +177,7 @@ inline bool valid(const Box& b)noexcept{
 inline bool retained(const Box& b,std::uint16_t id)noexcept{
     for(std::size_t n=0;n<b.remaining_count&&n<b.remaining.size();++n)if(b.remaining[n].id==id)return true;return false;
 }
-// A stock actor0 inventory handoff retains the complete original carried
+// A stock inventory-owner removal retains the complete original carried
 // roster except for the single selected unit. The raw addresses are only
 // identity witnesses; never dereferenced without independent registry read.
 struct HostChild {
@@ -188,12 +188,14 @@ struct HostChild {
 struct HostRuck {
     const void* object{};const void* entity{};std::uint32_t spawned{},money{},server_money{};
     std::vector<HostChild> remaining;
+    std::uint16_t parent{};std::uint32_t graph{}; // actor0 or independently proved ordinary corpse owner
 };
+inline bool same_host_ruck(const HostRuck& a,const HostRuck& b){return a.object==b.object&&a.entity==b.entity&&a.spawned==b.spawned&&a.money==b.money&&a.server_money==b.server_money&&a.parent==b.parent&&a.graph==b.graph&&a.remaining==b.remaining;}
 inline bool valid_host_ruck(const HostRuck& host)noexcept{
-    if(!host.object||!host.entity||host.object==host.entity||host.remaining.size()>1024)return false;
+    if(!host.object||!host.entity||host.object==host.entity||host.parent==UINT16_MAX||host.remaining.size()>1024)return false;
     std::uint16_t previous{};
     for(const auto& item:host.remaining){
-        if(!item.id||item.id==UINT16_MAX||item.id<=previous||!item.object||!item.entity||item.object==item.entity||
+        if(!item.id||item.id==UINT16_MAX||item.id==host.parent||item.id<=previous||!item.object||!item.entity||item.object==item.entity||
            item.object==host.object||item.entity==host.entity)return false;
         previous=item.id;
     }
@@ -288,10 +290,22 @@ public:
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||!valid_host_ruck(*k.host_ruck)||
+            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}
+    }
+    std::optional<Key> begin_corpse_ruck(Key k,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);
+            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||!k.host_ruck->parent||
+               !valid_host_ruck(*k.host_ruck)||k.id==k.host_ruck->parent||retained(*k.host_ruck,k.id)||
+               k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
+            return start(k,t);
+        }catch(...){return {};}
+    }
+    bool corpse_locked(const void* scene,std::uint16_t id,const void* object)const noexcept{
+        try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle&&key_.host_ruck&&key_.host_ruck->parent&&
+            key_.scene==scene&&key_.host_ruck->parent==id&&key_.host_ruck->object==object;}catch(...){return true;}
     }
     std::optional<Key> pending_host_ruck(const void* scene,std::uint16_t id)const noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.host_ruck&&key_.scene==scene&&key_.id==id)return key_;return {};}catch(...){return {};}
@@ -313,18 +327,18 @@ public:
     }
     void removing(const void* registry,std::uint16_t id)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.registry!=registry)return;
-            if((key_.host_ruck&&retained(*key_.host_ruck,id))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if((key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if(phase_!=Phase::requesting||registry_removed_)phase_=Phase::fault;else registry_removed_=true;}catch(...){}
     }
     // Called at the real CGameObject::net_Destroy edge, not its request.
     void destroying(const void* scene,std::uint16_t id,const void* object)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.scene!=scene)return;
-            if((key_.host_ruck&&retained(*key_.host_ruck,id))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if((key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_||(key_.host_ruck&&!host_detached_)||(key_.box&&!box_detached_))phase_=Phase::fault;
             else local_destroyed_=true;}catch(...){}
     }
     void parent_changing(const void* scene,std::uint16_t id,const void* from_box=nullptr,const void* to_box=nullptr)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.host_ruck&&retained(*key_.host_ruck,id))||(key_.box&&
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&
             (key_.box->id==id||retained(*key_.box,id)||key_.box->object==from_box||key_.box->object==to_box))))phase_=Phase::fault;}catch(...){}
     }
     // Only the native stock just-before-destroy reject, after exact server

@@ -44,6 +44,8 @@ CSE_Abstract* CALifeSimulator__spawn_item2(CALifeSimulator*,LPCSTR,const Fvector
 #include "alife_level_registry.h"
 #include "alife_object_registry.h"
 #include "ai/stalker/ai_stalker.h"
+#include "UIGameCustom.h"
+#include "ui/UIActorMenu.h"
 extern float cammera_into_collision_shift;
 #include <chrono>
 #include <vector>
@@ -605,6 +607,7 @@ bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem&
     return cop_supply::ordinary(entity);
 }
 #include "host_ruck_transfer_source.inc"
+#include "corpse_ruck_source.inc"
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const std::function<bool(const personal::Item&)>& weapon_preflight,std::optional<personal::OutfitSection> outfit) noexcept{
     try{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa,weapon=kind==personal::Kind::weapon,ammo=kind==personal::Kind::ammo;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
@@ -861,9 +864,9 @@ bool box_roster_after(const pickup::Key& k,CInventoryBox& box,CSE_ALifeInventory
     return alife_children==expected;
 }
 }
-std::optional<BoxOffer> box_offer(CActor& actor) noexcept{
+std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
     try{
-        if(!resident_inventory::NativeSupply::box_class()||
+        if((!include_corpses&&!resident_inventory::NativeSupply::box_class())||
            !native::is_host()||!sync_context()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||managed_supply::npc_handoff::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock())return {};
@@ -878,15 +881,31 @@ std::optional<BoxOffer> box_offer(CActor& actor) noexcept{
         const float len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
         const auto* mesh=Level().ObjectSpace.GetStaticModel();if(!mesh)return {};
         auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return {};
-        CInventoryBox* selected=nullptr;CSE_ALifeInventoryBox* container=nullptr;
+        CInventoryBox* selected=nullptr;CSE_ALifeInventoryBox* container=nullptr;std::optional<BoxOffer> corpse;
         for(u32 n=0;n<count;++n){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            if(include_corpses){
+                auto* npc=smart_cast<CAI_Stalker*>(list.o_get_by_iterator(n));
+                if(npc&&geom::in_range(eye,npc->Position())){
+                    auto* native=corpse_ruck_anchor(*npc);
+                    if(!native)continue; // do not touch an unproved body rig/center
+                    Fvector center;npc->Center(center);
+                    if(geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,npc->Position(),center,
+                        [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=npc&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);})){
+                        const auto found=corpse_loot_offer(*npc,*native);
+                        if(found){if(corpse||selected)return {};corpse=found;}
+                    }
+                }
+            }
+#endif
             auto* box=smart_cast<CInventoryBox*>(list.o_get_by_iterator(n));if(!box||!geom::in_range(eye,box->Position()))continue;
             auto* e=ordinary_box(*box);if(!e)continue;
             Fvector center;box->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,box->Position(),center,
                 [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=box&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);}))continue;
-            if(selected)return {};selected=box;container=e;
+            if(selected||corpse)return {};selected=box;container=e;
         }
+        if(corpse)return corpse;
         if(!selected||!container||selected->m_items.empty()||selected->m_items.size()>personal::capacity||selected->m_items.size()!=container->children.size())return {};
         // Complete unordered roster in both native domains. Do not select any
         // item from a box which contains an unknown or protected child.
@@ -918,14 +937,17 @@ std::optional<BoxOffer> box_offer(CActor& actor) noexcept{
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
     try{
         if(!managed_supply::world_drop::box_supported(kind)||!bag.alive())return {};
-        const auto offer=box_offer(actor);if(!offer||(prior&&!offer->same(*prior)))return {};
+        const auto offer=box_offer(actor,prior!=nullptr);if(!offer||(prior&&!offer->same(*prior)))return {};
         const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind](const auto& row){return row.kind==kind;});
         if(selected==offer->children.end())return {};
         auto* item=smart_cast<CGameObject*>(Level().Objects.net_Find(selected->id));
         auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(selected->id));
         if(!item||static_cast<CGameObject*>(item)!=selected->object||item->spawn_time()!=selected->spawned||!entity||
            static_cast<const CSE_Abstract*>(entity)!=selected->entity||entity!=ai().alife().objects().object(selected->id,true)||
-           entity->ID_Parent!=offer->box.id)return {};
+           entity->ID_Parent!=(offer->corpse?offer->corpse->parent:offer->box.id))return {};
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(offer->corpse)return begin_corpse_loot(*offer,*selected,*item,*entity,bag);
+#endif
         pickup::Key source{offer->scene,offer->server,offer->registry,item,static_cast<const CSE_Abstract*>(entity),item->ID(),entity->m_tGraphID,bag,0,kind};
         source.box=offer->box;
         const auto& children=offer->children;
@@ -942,9 +964,13 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
     }catch(...){pickup::journal().fail();return {};}
 }
 #else
-std::optional<BoxOffer> box_offer(CActor&) noexcept{return {};}
+std::optional<BoxOffer> box_offer(CActor&,bool) noexcept{return {};}
 std::optional<pickup::Key> begin_box_pickup(CActor&,lifetime::Mark,personal::Kind,const BoxOffer*) noexcept{return {};}
 #endif
+bool managed_corpse_locked(const CInventoryOwner* owner) noexcept{
+    const auto* npc=owner?smart_cast<const CAI_Stalker*>(owner):nullptr;
+    return npc&&g_pGameLevel&&pickup::journal().corpse_locked(g_pGameLevel,npc->ID(),static_cast<const CGameObject*>(npc));
+}
 bool managed_box_locked(const CInventoryBox* box) noexcept{
     return box&&g_pGameLevel&&pickup::journal().box_locked(g_pGameLevel,box->ID(),box);
 }
@@ -957,9 +983,11 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         const IGameObject* expected_parent=nullptr;
         if(k.host_ruck){
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-            if(!host_ruck_after_server(k)){pickup::journal().fail();return S::recovery;}
+            IGameObject* source=k.host_ruck->parent?static_cast<IGameObject*>(corpse_ruck_after_server(k)):
+                (host_ruck_after_server(k)?static_cast<IGameObject*>(g_actor):nullptr);
+            if(!source){pickup::journal().fail();return S::recovery;}
             const bool detached=pickup::journal().host_detached(k);
-            if(!detached){if(!current){pickup::journal().fail();return S::recovery;}expected_parent=g_actor;}
+            if(!detached){if(!current){pickup::journal().fail();return S::recovery;}expected_parent=source;}
 #else
             pickup::journal().fail();return S::recovery;
 #endif
@@ -1167,10 +1195,13 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(auto k=pickup::journal().pending_host_ruck(g_pGameLevel,obj.ID())){
             auto* item=smart_cast<CInventoryItem*>(&obj);
-            const bool exact=host_ruck_after_server(*k)&&item&&k->object==&obj&&obj.H_Parent()==g_actor&&!target&&just_before_destroy&&obj.object_removed()&&
+            IGameObject* source=k->host_ruck->parent?static_cast<IGameObject*>(corpse_ruck_after_server(*k)):
+                (host_ruck_after_server(*k)?static_cast<IGameObject*>(g_actor):nullptr);
+            auto* owner=source?smart_cast<CInventoryOwner*>(source):nullptr;
+            const bool exact=source&&owner&&item&&k->object==&obj&&obj.H_Parent()==source&&!target&&just_before_destroy&&obj.object_removed()&&
                 Level().Objects.net_Find(obj.ID())==&obj&&!item->m_pInventory&&
-                std::count(g_actor->inventory().m_all.begin(),g_actor->inventory().m_all.end(),item)==0&&
-                std::count(g_actor->inventory().m_ruck.begin(),g_actor->inventory().m_ruck.end(),item)==0;
+                std::count(owner->inventory().m_all.begin(),owner->inventory().m_all.end(),item)==0&&
+                std::count(owner->inventory().m_ruck.begin(),owner->inventory().m_ruck.end(),item)==0;
             pickup::journal().host_detach(*k,exact,pickup::Clock::now());
         }else
 #endif

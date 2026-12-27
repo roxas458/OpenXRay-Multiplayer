@@ -583,8 +583,32 @@ int main(int argc,char** argv){
         return state&&state->target==historical&&state->phase==rv::Phase::unanimous;}));
     CHECK(primary.commit_checkpoint_native_load_vote(3)&&!primary.commit_checkpoint_native_load_vote(3));
     CHECK(primary.cancel_checkpoint_native_load_vote(3)&&primary.begin_checkpoint_native_load_vote(base,4,load_pin.mark()));
+    CHECK(!primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),other_host_credential,true)); // frozen vote roster
     load_pin.retire();const auto cancelled_pin=primary.checkpoint_native_load_vote_state(4);
     CHECK(cancelled_pin&&cancelled_pin->phase==rv::Phase::cancelled&&!primary.commit_checkpoint_native_load_vote(4));
+    // Explicit late approval appends one unused stable slot without replacing
+    // the same actual existing attachment/source/role/socket.
+    std::optional<std::uint8_t> original_slot;
+    CHECK(attached_wait([&]{dialogue_tick();original_slot=primary.checkpoint_native_member_slot(*lease,host_credential->binding());
+        return original_slot&&*original_slot==2;}));
+    CHECK(!primary.append_attached_checkpoint_member(wrong_owner.mark(),attached_source.mark(),other_host_credential,true)&&
+          !primary.append_attached_checkpoint_member(attachment_owner.mark(),wrong_owner.mark(),other_host_credential,true)&&
+          !primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),other_host_credential,false)&&
+          !primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),host_credential,true));
+    CHECK(attached_wait([&]{dialogue_tick();return primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),other_host_credential,true);}));
+    CHECK(!primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),other_host_credential,true)&&
+          primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot&&attached_receipt.live()&&
+          primary.ground_generation()==primary_world&&primary.attached_checkpoint_transfer_listener(attachment_owner.mark()));
+    Endpoint late_reader;
+    CHECK(late_reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    CHECK(attached_wait([&]{dialogue_tick();late_reader.poll();return late_reader.checkpoint_transfer_selection().has_value();}));
+    const auto late_offer=late_reader.checkpoint_transfer_selection();
+    CHECK(late_offer&&late_offer->offer.base==base&&late_reader.authorize_checkpoint_transfer(*late_offer,content,other_guest_credential,true));
+    CHECK(attached_wait([&]{dialogue_tick();late_reader.poll();return late_reader.received_checkpoint_transfer().has_value();}));
+    CHECK(late_reader.received_checkpoint_transfer()->live()&&!late_reader.is_ready()&&attached_receipt.live()&&
+          primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot);
+    late_reader.close();
+    CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
     CHECK(normal.connect(primary_port,profile)&&primary_wait([&]{dialogue_tick();return normal.is_ready()&&primary.sync_members().size()==1;}));
     const auto normal_after_vote=normal.id();
 

@@ -491,6 +491,18 @@ bool publish_remote_checkpoint_listener(std::uint64_t expected,const lifetime::M
     (void)expected;(void)listener;(void)target;(void)campaign;(void)base;(void)content;(void)image;(void)source;return false;
 #endif
 }
+bool append_remote_checkpoint_member(std::uint64_t expected,const lifetime::Mark& listener,const lifetime::Mark& writer_source,
+        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        return consent&&remote_checkpoint_listener_current(expected,listener)&&remote_checkpoint_source&&
+            writer_source.alive()&&writer_source.same(*remote_checkpoint_source)&&
+            endpoint->append_attached_checkpoint_member(listener,writer_source,approved,true);
+    }catch(...){return false;}
+#else
+    (void)expected;(void)listener;(void)writer_source;(void)approved;(void)consent;return false;
+#endif
+}
 bool pump_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     return remote_checkpoint_listener_current(expected,listener)&&endpoint->pump_attached_checkpoint_transfer_listener(listener);

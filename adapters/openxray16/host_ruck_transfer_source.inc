@@ -91,7 +91,7 @@ CSE_ALifeItem* host_ruck_supply(CInventoryItem& item,CSE_ALifeCreatureActor& act
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
 bool host_ruck_after_server(const pickup::Key& key){
-    if(!key.host_ruck||!pickup_server_absent(key))return false;
+    if(!key.host_ruck||key.host_ruck->parent||!pickup_server_absent(key))return false;
     auto* actor=host_ruck_anchor();const auto& source=*key.host_ruck;
     if(!actor||source.object!=g_actor||source.entity!=actor||g_actor->spawn_time()!=source.spawned)return false;
     const auto current=host_ruck_roster(*actor,key.id,key.object,true);

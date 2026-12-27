@@ -8,6 +8,23 @@ bool Endpoint::capture_checkpoint_native_party()const noexcept{
         return false;
     }catch(...){return false;}
 }
+std::optional<std::uint8_t> Endpoint::checkpoint_native_member_slot(const observer_control::Lease& lease,const personal::Binding& member)const noexcept{
+    try{
+        if(!active()||!p_->checkpoint_attached_current()||!p_->checkpoint_source_current())return {};
+        const auto* row=p_->checkpoint_remote_peer(lease);
+        if(!row||!p_->checkpoint_scene_host_open(*row,Clock::now())||!row->control.lane||
+           !observer_action::same(row->control.lane->member,member))return {};
+        std::optional<std::uint8_t> slot;
+        for(std::size_t n=0;n<p_->checkpoint_approved.size();++n){
+            const auto& credential=p_->checkpoint_approved[n];
+            if(!credential||n>=bootstrap::max_managed_guests)return {};
+            if(observer_action::same(credential->binding(),member)){
+                if(slot)return {};slot=std::uint8_t(n+2);
+            }
+        }
+        return slot;
+    }catch(...){return {};}
+}
 void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>& actual,
         std::uint64_t actual_host_model,const std::string& actual_host_name){
     namespace rp=remote_live_scene::party;namespace rs=remote_live_scene;
@@ -23,7 +40,8 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
             if(std::find(approved.begin(),approved.end(),stable)!=approved.end()){complete=false;break;}
             approved.push_back(stable);
         }else{complete=false;break;}
-        std::sort(approved.begin(),approved.end());
+        // The attached listener assigned its original sorted stable slots
+        // when it was published. A later local approval only appends.
         if(approved.empty()||approved.size()>bootstrap::max_managed_guests||actual.size()>bootstrap::max_managed_guests||
            !valid_nickname(actual_host_name))complete=false;
         struct Row {
@@ -41,11 +59,10 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                !(lane.scope.identity==native_guest_actor::game_identity(source.actor))||
                source.solved.solved.role!=lane.solved.role||source.solved.solved.step<lane.solved.step||
                (source.solved.solved.step==lane.solved.step&&!(source.solved.sample.body==lane.sample.body)))continue;
-            const auto stable=std::lower_bound(approved.begin(),approved.end(),source.member.player());
-            if(stable==approved.end()||*stable!=source.member.player()){complete=false;break;}
-            const auto slot=std::uint8_t(2+std::distance(approved.begin(),stable));
+            const auto slot=checkpoint_native_member_slot(source.lease,source.member);
+            if(!slot){complete=false;break;}
             Row visual{source.lease,os::Row{proof.scope.grant,source.model,source.actor.body.position,source.actor.body.yaw,
-                source.solved.sample.moving,source.direction},rp::Stamp{slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action},
+                source.solved.sample.moving,source.direction},rp::Stamp{*slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action},
                 {},{},std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-source.at).count())};
             // Each other member's name was supplied on their own exact
             // authenticated OR role, never by the viewing guest.
@@ -61,7 +78,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                 if(nc::valid(gear))visual.gear=std::move(gear); // unavailable actual gear never leaves old gun visible
             }
             if(!visual.gear)visual.stamp.action={};
-            for(const auto& old:rows)if(old.pose.visual==visual.pose.visual||old.stamp.slot==slot||
+            for(const auto& old:rows)if(old.pose.visual==visual.pose.visual||old.stamp.slot==*slot||
                old.stamp.birth==visual.stamp.birth||old.stamp.role==visual.stamp.role||old.lease.same_lifetime(source.lease)){complete=false;break;}
             if(!complete)break;
             rows.push_back(std::move(visual));

@@ -186,7 +186,7 @@ void remote_box_readiness(Row& r,const personal::State& actual,native_guest_acti
     }
     const auto now=managed_action_now(); // bounded full native/Lua readback per role
     if(!active.box_probe_at||now<active.box_probe_at||now-active.box_probe_at>=200){
-        const auto observed=ground_native::box_offer(*r.participant->actor_);
+        const auto observed=ground_native::box_offer(*r.participant->actor_,true);
         if(!observed||!active.box_offer||!active.box_offer->same(*observed)){
             active.box_offer.reset();
             if(observed&&active.box_edition!=UINT64_MAX){++active.box_edition;active.box_offer=*observed;}
@@ -451,7 +451,7 @@ native_guest_action::Outcome remote_inventory_pickup_begin(Row& r,const personal
             return bag.can_pickup(before,[&](const auto& e){return exact_supply(r,e);},kind,weapon?std::optional<personal::Item>(actual):std::nullopt,{},ammo?std::optional<personal::Item>(actual):std::nullopt);
         }):box?ground_native::begin_box_pickup(*r.participant->actor_,mark,kind,&*offered):ground_native::begin_pickup(*r.participant->actor_,mark,kind,{},outfit);
         if(!key){if(!wp::journal().blocked())return denied;wp::journal().fail();return remote_inventory_fault(r);}
-        if(key->kind!=kind||bool(key->weapon)!=weapon||bool(key->ammo)!=ammo||key->outfit!=outfit||bool(key->box)!=box||!key->bag.same(mark)||!wp::journal().blocked()){
+        if(key->kind!=kind||bool(key->weapon)!=weapon||bool(key->ammo)!=ammo||key->outfit!=outfit||(bool(key->box)||bool(key->host_ruck&&key->host_ruck->parent))!=box||!key->bag.same(mark)||!wp::journal().blocked()){
             wp::journal().fail();return remote_inventory_fault(r);
         }
         active.inventory_pickup.emplace(RemoteActive::InventoryPickup{*key,before});return {na::Status::pending};
@@ -462,7 +462,7 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
     auto& active=*r.managed->remote_active;if(!active.inventory_pickup)return true;
     const auto key=active.inventory_pickup->key;const auto& before=active.inventory_pickup->before;
     const auto fault=[&](){wp::journal().fail();
-        if(key.host_ruck){remote_host_transfer_fault_notice(active.inventory_pickup->russian);(void)remote_inventory_fault(r);}
+        if(key.host_ruck&&!key.host_ruck->parent){remote_host_transfer_fault_notice(active.inventory_pickup->russian);(void)remote_inventory_fault(r);}
         else active.inventory_receipt=remote_inventory_fault(r);
         return false;
     };
@@ -525,11 +525,11 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
         const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
         if(!after||!(*after==*expected)||!others||!same_independent_equipment_peers(*peers,*others)||
            !wp::journal().credited(key,wp::Clock::now()))return fault();
-        const bool host_menu=bool(key.host_ruck);const bool ru=active.inventory_pickup->russian;
+        const bool host_menu=key.host_ruck&&!key.host_ruck->parent;const bool ru=active.inventory_pickup->russian;
         if(host_menu){active.inventory_pickup.reset();remote_host_transfer_notice(ru,true);} // actual completed host debit + private credit, not a consent-only event
         else{
             auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
-            if(key.box){
+            if(key.box||(key.host_ruck&&key.host_ruck->parent)){
                 for(unsigned n=0;n<na::extended_kinds.size();++n)if(na::extended_kinds[n]==key.kind){
                     value.native_box_code=na::expanded_box_code(na::expanded_box_action(n));
                     value.native_box_before=std::uint8_t(managed_supply::world_drop::count_kind(*current,key.kind));

@@ -4,7 +4,7 @@
 #include <optional>
 #include <functional>
 #include "oxrmp/local_lifetime.hpp"
-class CGameObject;class CSE_Abstract;class IGameObject;class CActor;class CInventoryBox;class CInventoryItem;
+class CGameObject;class CSE_Abstract;class IGameObject;class CActor;class CInventoryBox;class CInventoryItem;class CInventoryOwner;
 #include "managed_world_drop.hpp"
 #include "host_medkit_credit.hpp"
 namespace oxrmp::ground_native {
@@ -45,16 +45,19 @@ struct BoxOffer{
     const void* scene{};const void* server{};const void* registry{};
     managed_supply::world_pickup::Box box;
     std::vector<managed_supply::world_pickup::BoxChild> children;
+    std::optional<managed_supply::world_pickup::HostRuck> corpse;
     bool same(const BoxOffer& other)const noexcept{return scene==other.scene&&server==other.server&&registry==other.registry&&
-        managed_supply::world_pickup::same(box,other.box)&&children==other.children;}
+        managed_supply::world_pickup::same(box,other.box)&&children==other.children&&bool(corpse)==bool(other.corpse)&&
+        (!corpse||managed_supply::world_pickup::same_host_ruck(*corpse,*other.corpse));}
 };
 // Actual eye ray and complete original native box roster. No peer can
 // choose a stock object/box ID or manufacture this local witness.
-std::optional<BoxOffer> box_offer(CActor&) noexcept;
+std::optional<BoxOffer> box_offer(CActor&,bool include_corpses=false) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior=nullptr) noexcept;
 // Exact ordinary host box stays unavailable to host loot UI while a guest's
 // own queued detach/destruction is in flight. All unrelated boxes unchanged.
 bool managed_box_locked(const CInventoryBox*) noexcept;
+bool managed_corpse_locked(const CInventoryOwner*) noexcept;
 managed_supply::world_drop::Status poll_pickup(const managed_supply::world_pickup::Key&) noexcept;
 // Exact native original NPC handoff. No independently addressed peer target.
 std::optional<managed_supply::npc_handoff::Receiver> npc_receiver(CGameObject&,CActor&,personal::Kind kind,bool require_capacity=false) noexcept;

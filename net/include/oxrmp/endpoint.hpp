@@ -91,6 +91,12 @@ public:
         const bootstrap::BaselineId& exact_native_base,std::uint64_t session,const char* ip,
         const std::vector<remote_member_auth::CredentialPtr>& approved,lifetime::Mark host_owner,bool consent);
     bool attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)const noexcept;
+    // Explicit owner-local approval of one additional free stable member.
+    // Does not renew an offer, rotate a credential, touch a live role or
+    // alter a Session. The current native writer/attached listener own it.
+    bool append_attached_checkpoint_member(const lifetime::Mark& host_owner,const lifetime::Mark& native_source,
+        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept;
+
     bool pump_attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)noexcept; // secondary only; safe same-thread paused menu
     std::size_t attached_checkpoint_transfer_peer_count(const lifetime::Mark& host_owner)const noexcept; // authenticated readers, not players
     bool publish_attached_checkpoint_transfer(const lifetime::Mark& host_owner,const Profile& target,
@@ -231,6 +237,10 @@ public:
 
 #define OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT 1
     bool capture_checkpoint_native_party()const noexcept;
+    // Read-only actual current attached member's stable party display slot.
+    // Includes durable absent slot reservations; never compact live peers.
+    std::optional<std::uint8_t> checkpoint_native_member_slot(const observer_control::Lease&,const personal::Binding&)const noexcept;
+
     void publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>&,
         std::uint64_t actual_host_model,const std::string& actual_host_name);
     bool request_checkpoint_native_party(const native_guest_role::LocalSource&,const std::string& nickname);

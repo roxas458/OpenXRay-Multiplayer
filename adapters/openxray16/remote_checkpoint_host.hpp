@@ -299,6 +299,66 @@ public:
         return 0;
 #endif
     }
+    bool can_add_invitation()const noexcept{
+        return state_==HostState::offering&&source_&&listener_life_&&source_life_&&
+            listener_life_->mark().alive()&&source_life_->mark().alive()&&offered_count_<invitation_count&&
+            approved_.size()==offered_count_;
+    }
+    // Only the explicit host-side "New invitation" menu click enters here.
+    // No automatic approval on resume. Existing active/detached members and
+    // all local secrets stay untouched; the actual late-first stock trial
+    // will independently establish and persist the new member's real bag.
+    bool add_invitation(bool consent)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+        try{
+            namespace ra=remote_member_auth;
+            if(!consent||!can_add_invitation()||!new_admission_current()||!mounted_||!mounted_->current(scene_))return false;
+            const auto package=*source_;const auto slot=offered_count_;
+            // A free displayed slot is not proof of free durable custody.
+            // Compare the entire existing approved vault roster with the
+            // actual attached roster, including previously absent players.
+            std::vector<personal::Guid> old;old.reserve(invitation_count);
+            approved_.reserve(invitation_count);
+            for(unsigned n=0;n<offered_count_;++n){
+                if(!invites_[n]||!approved_[n]||!approved_[n]->durable()||approved_[n]->role()!=ra::Role::host||
+                   approved_[n]->binding().player()!=invites_[n]->member||approved_[n]->binding().campaign()!=package.campaign||
+                   approved_[n]->binding().manifest()!=package.target.manifest)return false;
+                old.push_back(invites_[n]->member);
+            }
+            std::sort(old.begin(),old.end());
+            const auto actual=ra::members(ra::Role::host,package.target,package.campaign,true);
+            if(!actual||*actual!=old||std::adjacent_find(old.begin(),old.end())!=old.end()||invites_[slot])return false;
+            const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
+            const bool pristine=remote_native_owner_startup::detail::pristine_namespace(root_);
+            if(!pristine){
+                const auto closed=personal::Store(root_.parent_path()).load_closed_checkpoint(package.target,package.campaign,key,old);
+                if(closed.status!=personal::Status::restored||closed.members.size()>=invitation_count)return false;
+            }
+            auto fresh=ra::enroll_host(package.target,package.campaign,true);if(!fresh)return false;
+            if(std::binary_search(old.begin(),old.end(),fresh->member))return false; // never revoke a preexisting identity
+            struct Undo {
+                const Profile& profile;personal::Guid campaign,member;bool keep{};
+                ~Undo(){if(!keep)(void)remote_member_auth::revoke(remote_member_auth::Role::host,profile,campaign,member,true);}
+            } undo{package.target,package.campaign,fresh->member};
+            old.insert(std::lower_bound(old.begin(),old.end(),fresh->member),fresh->member);
+            const auto exact_roster=ra::members(ra::Role::host,package.target,package.campaign,true);
+            const auto credential=ra::load(ra::Role::host,package.target,package.campaign,fresh->member,true);
+            if(!exact_roster||*exact_roster!=old||!credential||!credential->durable()||
+               credential->binding().player()!=fresh->member||!source_current()||!source_||!dropin_local::same(*source_,package)||
+               !new_admission_current())return false;
+            // Publish the one additional approval to the existing native
+            // listener. No stop/start, source change, old role or socket is
+            // permitted. Move-only invitation and reserved vector have a
+            // nonallocating commit after success.
+            if(!native::append_remote_checkpoint_member(connection_,listener_life_->mark(),source_life_->mark(),credential,true))return false;
+            undo.keep=true;invites_[slot].emplace(std::move(*fresh));approved_.push_back(credential);
+            fresh_[slot]=true;copied_[slot]=false;next_invite_=slot;++offered_count_;
+            return true; // clipboard success separately authorizes export/continuation
+        }catch(...){return false;}
+#else
+        (void)consent;return false;
+#endif
+    }
     unsigned invitation_index()const noexcept{return next_invite_;}
     unsigned offered_invites()const noexcept{return offered_count_;}
     static constexpr unsigned guest_slots()noexcept{return invitation_count;}

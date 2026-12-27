@@ -40,7 +40,7 @@ ordered(reg,"remote_gift_party(bool ready)","remote_inventory_receipt(r)","ackno
         "remote_inventory_capture(r,step,false)","private_bag_edition(*state","owned_supply(r,e,t,b)",
         "same_stock_world","same_checkpoint","same_members","remote_gift_reach","managed_pickup_origin(from)",
         "managed_pickup_origin(to)","reach::visible","remote_gift_moved_units","unit.born.same(moved)",
-        "remote_gift_transfer","accepted.before.valid()","remote_gift_party(true)","std::sort(approved.begin(),approved.end())","slot==t.slot",
+        "remote_gift_transfer","accepted.before.valid()","remote_gift_party(true)","checkpoint_native_member_slot(row.lease,row.member)","slot==t.slot",
         "exact->birth==t.birth","exact->role==t.role","a.source.same(accepted.before)","remote_gift_reach(sender,receiver)",
         "checkpoint_native_gift_target_clear","logical=accepted.request.choice.logical","wp::project(b.state",
         "unit->born","gear::journal().begin(role)","TransferScope forward","gear::journal().owns(role)",

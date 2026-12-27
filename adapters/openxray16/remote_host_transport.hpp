@@ -11,6 +11,9 @@ bool attach_remote_checkpoint_listener(std::uint64_t epoch,std::uint16_t port,co
     party_profile::Guid campaign,const bootstrap::BaselineId& exact_native_base,std::uint64_t session,const char* ip,
     const std::vector<remote_member_auth::CredentialPtr>& approved,const lifetime::Mark& listener,bool consent)noexcept;
 bool remote_checkpoint_listener_current(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
+bool append_remote_checkpoint_member(std::uint64_t epoch,const lifetime::Mark& listener,const lifetime::Mark& writer_source,
+    const remote_member_auth::CredentialPtr& approved,bool consent)noexcept;
+
 bool publish_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener,const Profile& target,
     party_profile::Guid campaign,const bootstrap::BaselineId& base,const checkpoint_transfer::Digest& content,
     std::shared_ptr<const Bytes> image,const lifetime::Mark& source)noexcept;

@@ -54,6 +54,12 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
         }
         Impl::CheckpointAttachment attached{owner,target,base,campaign,p_->ground_generation,std::this_thread::get_id()};
         auto roster=approved;
+        // Fix display slots for this attachment once. An explicitly added
+        // new member appends a previously unused slot, never relabels a live
+        // stable member. A later real writer/attachment is a new lifetime.
+        std::sort(roster.begin(),roster.end(),[](const auto& a,const auto& b){
+            return a->binding().player()<b->binding().player();
+        });
         ENetAddress address{};address.port=port;
         if(enet_address_set_host_ip(&address,ip)!=0)return false;
         std::unique_ptr<ENetHost,decltype(&enet_host_destroy)> listener(
@@ -79,6 +85,41 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
 }
 bool Endpoint::attached_checkpoint_transfer_listener(const lifetime::Mark& owner)const noexcept{
     return active()&&p_->checkpoint_attached_current()&&p_->checkpoint_attachment->owner.same(owner);
+}
+bool Endpoint::append_attached_checkpoint_member(const lifetime::Mark& owner,const lifetime::Mark& source,
+        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept{
+    namespace ra=remote_member_auth;
+    try{
+        const auto now=Clock::now();
+        if(!consent||!attached_checkpoint_transfer_listener(owner)||p_->dropin||!p_->checkpoint_source_current()||
+           !source.alive()||!p_->checkpoint_source->native.same(source)||source.same(owner)||
+           !approved||approved->role()!=ra::Role::host||!approved->durable()||
+           p_->checkpoint_approved.empty()||p_->checkpoint_approved.size()>=bootstrap::max_managed_guests||
+           checkpoint_native_load_vote_active()||p_->checkpoint_sleep_active()||
+           !p_->checkpoint_load_vote_controls_clear(now)||!p_->members.empty()||!p_->probes.empty())return false;
+        // Every connected native reader must be a complete already-active
+        // actual role; never alter approval during a pending trial, load,
+        // rejoin, sleep, or another partially established member.
+        if(!p_->checkpoint_peers.empty()){
+            const auto current=p_->checkpoint_load_vote_cohort(now);
+            if(!current||current->size()!=p_->checkpoint_peers.size())return false;
+        }else for(std::size_t i=0;i<p_->checkpoint_listener->peerCount;++i)
+            if(p_->checkpoint_listener->peers[i].state!=ENET_PEER_STATE_DISCONNECTED)return false;
+        for(std::size_t i=0;i<p_->host->peerCount;++i)if(p_->host->peers[i].state!=ENET_PEER_STATE_DISCONNECTED)return false;
+        const auto& binding=approved->binding();
+        const auto& published=*p_->checkpoint_source;
+        if(binding.campaign()!=published.campaign||binding.manifest()!=published.target.manifest||binding.player()==personal::Guid{}||
+           binding.player()==binding.campaign())return false;
+        for(const auto& old:p_->checkpoint_approved)
+            if(!old||old->binding().player()==binding.player())return false; // no replacement/rotation
+        // Re-read the exact protected local vault row, not a peer's name,
+        // an untrusted ID, or an old Credential whose local record vanished.
+        const auto fresh=ra::load(ra::Role::host,published.target,published.campaign,binding.player(),true);
+        if(!fresh||!fresh->durable()||!observer_action::same(fresh->binding(),binding))return false;
+        if(!attached_checkpoint_transfer_listener(owner)||!p_->checkpoint_source_current()||!source.same(p_->checkpoint_source->native))return false;
+        p_->checkpoint_approved.push_back(fresh); // value-only append; no old offer/peer/role/source change
+        return true;
+    }catch(...){return false;}
 }
 bool Endpoint::pump_attached_checkpoint_transfer_listener(const lifetime::Mark& owner)noexcept{
     if(!p_->checkpoint_listener||!p_->checkpoint_attachment||

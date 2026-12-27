@@ -1,0 +1,145 @@
+// Only actual dead ordinary canonical CAI_Stalker inventory; no living
+// trade/NPC action, actor0 credit, arbitrary story body or copied corpse.
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace {
+CSE_ALifeHumanStalker* corpse_ruck_anchor(CAI_Stalker& npc){
+    if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!Level().Server||!g_actor||
+       typeid(npc)!=typeid(CAI_Stalker)||!npc.ID()||npc.ID()==UINT16_MAX||npc.g_Alive()||!npc.Local()||!npc.is_spawned()||
+       !npc.getReady()||npc.getDestroy()||npc.object_removed()||npc.H_Parent()||!npc.Visual()||!npc.Visual()->dcast_PKinematics()||!npc.character_physics_support()||!npc.GetCForm()||
+       npc.story_id()!=INVALID_STORY_ID||npc.IsTalking()||npc.IsTrading()||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
+       Level().Objects.net_Find(npc.ID())!=&npc||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph())return nullptr;
+    if(auto* ui=CurrentGameUI()){
+        auto& menu=ui->GetActorMenu();if(menu.IsShown()&&menu.GetMenuMode()==mmDeadBodySearch&&menu.GetPartner()==static_cast<CInventoryOwner*>(&npc))return nullptr;
+    }
+    auto& host=*Level().Server;auto* local=host.GetServerClient();auto* actor=dynamic_cast<CSE_ALifeHumanStalker*>(host.ID_to_entity(npc.ID()));
+    const auto& sim=ai().alife();
+    if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||local->ID.value()!=1||
+       !actor||actor->g_Alive()||actor->m_alife_simulator!=&sim||!actor->m_bALifeControl||!actor->m_bOnline||
+       actor->m_story_id!=INVALID_STORY_ID||actor->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+       !campaign_native::host_world_row(actor,local,sim.objects().object(npc.ID(),true),ai().game_graph(),npc.ID(),npc.cNameSect().c_str(),INVALID_STORY_ID,Level().name().c_str())||
+       sim.graph().level().object(npc.ID(),true)!=actor||!cop_box::no_story_or_treasure(npc.ID()))return nullptr;
+    return actor;
+}
+std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHumanStalker& actor,u16 selected,const void* selected_object,bool server_removed){
+    const bool full=!selected&&!selected_object&&server_removed;
+    if((!full&&(!selected||selected==UINT16_MAX||!selected_object))||corpse_ruck_anchor(npc)!=&actor)return {};
+    auto& inv=npc.inventory();auto& list=Level().Objects;const auto& sim=ai().alife();
+    if(inv.m_all.size()>1025||actor.children.size()>1025||inv.GetOwner()!=static_cast<CInventoryOwner*>(&npc))return {};
+    pickup::HostRuck roster{static_cast<const CGameObject*>(&npc),static_cast<const CSE_Abstract*>(&actor),npc.spawn_time(),npc.get_money(),actor.m_dwMoney,{},actor.ID,actor.m_tGraphID};
+    roster.remaining.reserve(inv.m_all.size());std::set<u16> ids;unsigned local_selected=0;
+    for(auto* item:inv.m_all){
+        if(!item)return {};auto& obj=item->object();const auto id=obj.ID();
+        if(id==selected){if(++local_selected!=1||static_cast<const CGameObject*>(&obj)!=selected_object||
+           list.net_Find(id)!=&obj||obj.H_Parent()!=&npc||item->m_pInventory!=&inv)return {};continue;}
+        if(!id||id==UINT16_MAX||!ids.insert(id).second||list.net_Find(id)!=&obj||obj.H_Parent()!=&npc||
+           !obj.getReady()||obj.getDestroy()||!obj.is_spawned()||item->m_pInventory!=&inv)return {};
+        auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+        if(!entity||entity!=sim.objects().object(id,true)||entity->ID!=id||entity->ID_Parent!=actor.ID||entity->owner!=actor.owner||
+           !entity->m_bALifeControl||!entity->m_bOnline||std::count(actor.children.begin(),actor.children.end(),id)!=1)return {};
+        const auto place=item->CurrPlace();const auto slot=item->CurrSlot();
+        if(place==eItemPlaceRuck){if(std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)!=1||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
+        else if(place==eItemPlaceBelt){if(std::count(inv.m_belt.begin(),inv.m_belt.end(),item)!=1||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item))return {};}
+        else if(place==eItemPlaceSlot){if(slot>inv.LastSlot()||inv.ItemFromSlot(slot)!=item||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)||std::count(inv.m_belt.begin(),inv.m_belt.end(),item))return {};}
+        else return {};
+        const auto condition=personal::condition_word(item->GetCondition()),native_condition=personal::condition_word(entity->m_fCondition);
+        if(!condition||!native_condition)return {};
+        roster.remaining.push_back({static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot});
+    }
+    if(!server_removed&&local_selected!=1)return {};
+    const auto expect=server_removed?0:1;
+    if(std::count(actor.children.begin(),actor.children.end(),selected)!=expect||actor.children.size()!=ids.size()+expect)return {};
+    for(const auto id:actor.children)if(id!=selected&&!ids.count(id))return {};
+    // Independently check all native parent references. A hidden or duplicated
+    // item absent from one of the source inventories invalidates the offer.
+    std::set<u16> alife_children;unsigned alife_selected=0;
+    const auto& all=sim.objects().objects();if(all.size()>UINT16_MAX)return {};
+    for(const auto& row:all){const auto* e=row.second;if(!e||e->ID!=row.first)return {};
+        if(e->ID_Parent!=actor.ID)continue;
+        if(e->ID==selected){if(++alife_selected>1||server_removed||Level().Server->ID_to_entity(e->ID)!=e)return {};continue;}
+        if(!ids.count(e->ID)||Level().Server->ID_to_entity(e->ID)!=e||!alife_children.insert(e->ID).second)return {};
+    }
+    if(alife_children!=ids||alife_selected!=expect)return {};
+    std::set<u16> local_children;unsigned attached_selected=0;const auto n=list.o_count();if(n>8192)return {};
+    for(u32 i=0;i<n;++i){const auto* obj=list.o_get_by_iterator(i);if(!obj)return {};
+        if(obj->H_Parent()!=&npc)continue;
+        if(obj->ID()==selected){if(++attached_selected!=1||smart_cast<const CGameObject*>(obj)!=selected_object||list.net_Find(selected)!=obj)return {};continue;}
+        if(!ids.count(obj->ID())||list.net_Find(obj->ID())!=obj||!local_children.insert(obj->ID()).second)return {};
+    }
+    if(local_children!=ids||(!server_removed&&attached_selected!=1))return {};
+    std::sort(roster.remaining.begin(),roster.remaining.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    return pickup::valid_host_ruck(roster)?std::optional<pickup::HostRuck>{std::move(roster)}:std::nullopt;
+}
+CSE_ALifeItem* corpse_ruck_supply(CAI_Stalker& npc,CInventoryItem& item,CSE_ALifeHumanStalker& actor,personal::Kind kind){
+    const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);auto* eat=item.cast_eatable_item();
+    if(!managed_supply::world_drop::supported(kind)||!recipe||!eat||eat->GetRemainingUses()!=1||eat->GetMaxUses()!=1||
+       !item.CanTake()||!item.CanTrade()||item.GetCondition()!=1.f||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||npc.g_Alive()||actor.g_Alive()||npc.ID()!=actor.ID)return nullptr;
+    auto& obj=item.object();auto& inv=npc.inventory();const auto id=obj.ID();
+    if(!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=&npc||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),recipe->section)||
+       item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||
+       std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||item.GetDropManual()||npc.attached(&item)||
+       ordinary_metadata(obj,item)!=section_id(recipe->section)||
+       obj.GetClassId()!=recipe->cls||Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+    const bool cop=recipe->cls==resident_inventory::NativeSupply::cop_food;
+    if(!e||((typeid(*e)!=typeid(CSE_ALifeItem))!=cop)||!server_custody(*e,*actor.owner,sim.objects().object(id,true),&actor,id,recipe->section,actor.ID)||
+       !e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+       e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||e->RespawnTime||!e->children.empty()||e->m_ini_string.size()||
+       !e->client_data.empty()||!e->m_upgrades.empty()||e->m_fCondition!=1.f||e->m_tClassID!=recipe->cls||
+       (e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||!e->name_replace()||!handoff::generated_name(recipe->section,e->name_replace(),id)||
+       e->m_fMass!=item.Weight()||e->m_dwCost!=item.Cost()||sim.graph().level().object(id,true)||pSettings->line_exist(recipe->section,"story_id"))return nullptr;
+    if(cop){if(typeid(obj)!=typeid(CFoodItem)||!cop_supply::ordinary(*e)||!cop_box::no_treasure(id))return nullptr;}
+    else if(kind==personal::Kind::antirad){if(!exact_antirad(obj,item,*e))return nullptr;}
+    else if(managed_supply::world_drop::food(kind)){if(!exact_food(obj,item,*e,*recipe))return nullptr;}
+    else if(typeid(obj)!=typeid(CMedkit)||!resident_inventory::NativeSupply::config(kind))return nullptr;
+    const auto& points=sim.graph().objects();
+    return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
+}
+CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
+    if(!k.host_ruck||!k.host_ruck->parent||!pickup_server_absent(k))return nullptr;
+    auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(k.host_ruck->parent));
+    if(!npc||static_cast<CGameObject*>(npc)!=k.host_ruck->object)return nullptr;
+    auto* native=corpse_ruck_anchor(*npc);if(!native||static_cast<const CSE_Abstract*>(native)!=k.host_ruck->entity||native->m_tGraphID!=k.host_ruck->graph)return nullptr;
+    const auto actual=corpse_ruck_roster(*npc,*native,k.id,k.object,true);
+    return actual&&pickup::same_host_ruck(*actual,*k.host_ruck)?npc:nullptr;
+}
+std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker& entity){
+    const auto roster=corpse_ruck_roster(npc,entity,0,nullptr,true);if(!roster)return {};
+    std::vector<pickup::BoxChild> children;
+    for(auto* item:npc.inventory().m_ruck){
+        if(!item) return {};
+        auto& obj=item->object();const auto* section=obj.cNameSect().c_str();if(!section)continue;
+        for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
+            auto* native=corpse_ruck_supply(npc,*item,entity,row.kind);if(!native)break;
+            children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),row.kind});
+            if(children.size()>personal::capacity)return {};
+            break;
+        }
+    }
+    if(children.empty())return {};
+    std::sort(children.begin(),children.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    return BoxOffer{g_pGameLevel,Level().Server,&ai().alife().objects(),{},std::move(children),*roster};
+}
+std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup::BoxChild& chosen,CGameObject& item,CSE_ALifeItem& entity,lifetime::Mark bag){
+    if(!offer.corpse||!offer.corpse->parent)return {};
+    auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer.corpse->parent));
+    auto* native=npc?corpse_ruck_anchor(*npc):nullptr;auto* supply=smart_cast<CInventoryItem*>(&item);
+    if(!npc||!native||static_cast<CGameObject*>(npc)!=offer.corpse->object||static_cast<const CSE_Abstract*>(native)!=offer.corpse->entity||!supply||
+       corpse_ruck_supply(*npc,*supply,*native,chosen.kind)!=&entity)return {};
+    auto before=corpse_ruck_roster(*npc,*native,item.ID(),&item,false);if(!before)return {};
+    auto expected=*offer.corpse;
+    const auto row=std::find_if(expected.remaining.begin(),expected.remaining.end(),[&](const auto& r){return r.id==item.ID();});
+    if(row==expected.remaining.end()||row->object!=&item||row->entity!=static_cast<const CSE_Abstract*>(&entity))return {};
+    expected.remaining.erase(row);
+    if(!pickup::same_host_ruck(expected,*before))return {};
+    pickup::Key source{offer.scene,offer.server,offer.registry,&item,static_cast<const CSE_Abstract*>(&entity),item.ID(),entity.m_tGraphID,bag,0,chosen.kind};
+    source.host_ruck=std::make_shared<const pickup::HostRuck>(std::move(*before));
+    const auto key=pickup::journal().begin_corpse_ruck(source,pickup::Clock::now());if(!key)return {};
+    // Original stock server reject -> dead CAI_Stalker DropItem -> actual
+    // planner/OnItemDrop -> local net_Destroy. Never copy a corpse CSE.
+    item.DestroyObject();
+    if(!pickup::journal().server_returned(*key,corpse_ruck_after_server(*key)!=nullptr,pickup::Clock::now()))return {};
+    return key;
+}
+}
+#endif

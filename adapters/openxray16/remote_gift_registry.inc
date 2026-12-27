@@ -189,21 +189,17 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
        !rg::selectable_for(accepted.before.image,accepted.request.choice.logical,accepted.request.choice.target))return S::denied;
     auto before=remote_gift_party(true);if(!before)return S::denied;
     if(accepted.request.choice.target.slot==1)return remote_host_gift_begin(sender,accepted,*before);
-    // Party display slots are GUID-sorted actual active members, not ENet
-    // lease peer numbers. Reconstruct the same stable signed party ordering.
-    std::vector<personal::Guid> approved;approved.reserve(before->size());
-    for(const auto& member:*before)approved.push_back(member.row->member.player());
-    std::sort(approved.begin(),approved.end());
-    if(std::adjacent_find(approved.begin(),approved.end())!=approved.end())return S::denied;
+    // Use the very same actual attached stable slot as the signed party
+    // renderer. An absent approved member still reserves its own slot; a
+    // new invitation may append but never shift current player identities.
     std::size_t src=before->size(),dst=before->size();
     for(std::size_t i=0;i<before->size();++i){
         auto& row=*(*before)[i].row;
         if(&row==&sender)src=i;
         const auto& t=accepted.request.choice.target;const auto& exact=row.managed->exact.managed;
-        const auto stable=std::lower_bound(approved.begin(),approved.end(),row.member.player());
-        if(stable==approved.end()||*stable!=row.member.player())return S::denied;
-        const auto slot=std::uint8_t(2+std::distance(approved.begin(),stable));
-        if(slot==t.slot&&exact&&exact->birth==t.birth&&exact->role==t.role)dst=i;
+        const auto slot=endpoint_.checkpoint_native_member_slot(row.lease,row.member);
+        if(!slot)return S::denied;
+        if(*slot==t.slot&&exact&&exact->birth==t.birth&&exact->role==t.role){if(dst!=before->size())return S::denied;dst=i;}
     }
     if(src>=before->size()||dst>=before->size()||src==dst)return S::denied;
     const auto& a=(*before)[src];const auto& b=(*before)[dst];auto& receiver=*b.row;

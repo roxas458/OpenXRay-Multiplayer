@@ -49,6 +49,7 @@
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/controller/controller.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/bloodsucker/bloodsucker_state_manager.h"
 #include "ai/monsters/pseudodog/psy_dog.h"
 
 #include "memory_manager.h"
@@ -803,6 +804,71 @@ bool gigant_stomp_target(CPseudoGigant& giant,const MeleeKey* expected,StompTarg
     }catch(...){out={};return false;}
 #else
     (void)giant;(void)expected;out={};return false;
+#endif
+}
+
+// The previous visible-only notice proof cannot be reused here: a genuine
+// stock partial/invisible bloodsucker remains a living canonical AI source.
+// Its exact original model is replicated by the complete native OY census;
+// no local guessed transparency or visibility timer is introduced.
+bool bloodsucker_visibility_distance(CAI_Bloodsucker& blood,float& distance) noexcept {
+    distance=0.f;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!sensory_near(blood))return false;
+        const auto epoch=native::connection_epoch();const auto id=blood.ID();
+        const auto origin=[&]()->u64{
+            if(!allowed_world()||typeid(blood)!=typeid(CAI_Bloodsucker)||!blood.g_Alive()||!blood.getReady()||blood.getDestroy()||
+               blood.H_Parent()||blood.GetScriptControl()||blood.is_controlling()||blood.is_drag_anim_jump()||blood.is_animated()||blood.is_collision_off()||
+               !blood.StateMan||typeid(*blood.StateMan)!=typeid(CStateManagerBloodsucker)||blood.EnemyMan.get_enemy()||blood.memory().enemy().selected()||
+               blood.HitMemory.is_hit()||blood.hear_dangerous_sound||blood.hear_interesting_sound||blood.PPhysicsShell()||!blood.Visual()||!blood.GetCForm()||
+               blood.control().is_captured_pure()||blood.com_man().ta_is_active()||blood.com_man().is_jumping()||
+               blood.anim().has_override_animation()||blood.animation_movement_controlled()||Level().Objects.net_Find(id)!=&blood)return 0;
+            const auto state=blood.StateMan->get_state_type();
+            if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return 0;
+            const auto host=campaign_native::HostAgentSource::bind(*g_actor);
+            if(!host||epoch!=native::connection_epoch())return 0;
+            const auto* cse=dynamic_cast<const CSE_ALifeMonsterBase*>(host->host.ID_to_entity(id));
+            const auto cls=blood.GetClassId();
+            if(!cse||!cse->m_bALifeControl||!cse->m_bOnline||!cse->g_Alive()||cse->m_tClassID!=cls)return 0;
+            if(cls==CLSID_AI_BLOODSUCKER){
+                if(!host->owns(blood,false)||!campaign_native::HostAgentSource::stock_entity(*cse,AgentKind::mutant))return 0;
+            }else if(cls==xray::make_clsid("SM_BLOOD")){
+                if(!managed_npc_fire_stock::script_pair(blood,cls,"CAI_Bloodsucker","se_monster.se_monster","bloodsucker_s")||
+                   !campaign_native::HostAgentSource::census_entity(*cse,AgentKind::mutant))return 0;
+            }else return 0;
+            auto* support=blood.character_physics_support();auto* body=support&&support->movement()?support->movement()->PHCharacter():nullptr;
+            if(!body||body->PhysicsRefObject()!=&blood||!body->CastAICharacter()||!body->b_exist||!body->get_body()||!body->dSpace()||body->IsFreezed()||
+               body->RestrictionType()!=rtMonsterMedium)return 0;
+            const auto& spatial=body->GetSpatialData();
+            if(spatial.space!=&g_pGamePersistent->SpatialSpacePhysic||!spatial.node_ptr||
+               (spatial.type&~u32(STYPEFLAG_INVALIDSECTOR))!=STYPE_PHYSIC)return 0;
+            return canonical_incarnation(blood,false,*host,epoch); // no getVisible()/can_be_seen() gate
+        };
+        const auto birth=origin();if(!birth)return false;
+        const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
+        if(!count||!blood.monster_community||blood.monster_community->index()<0||std::size_t(blood.monster_community->index())>=count)return false;
+        const auto selected=select_sensory_candidate(blood,[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,const observer_control::Lease&,
+            const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,const Frame& frame)->std::optional<VisualCandidate>{
+            if(!exact_frame_body(guest,entity,pose,solved,frame))return {};
+            const auto relation=managed_relation::monster_source(entity);
+            if(!relation||!managed_relation::monster_matches(guest,*relation)||!blood.EnemyMan.is_enemy(&guest)||!_valid(guest.Position()))return {};
+            const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
+            const auto visible=direct_guest_view(blood,guest,facts,26.);if(!visible)return {};
+            auto ranked=candidate(blood,frame,*visible,guest.Position(),true);if(!ranked)return {};
+            // All guests see one canonical stock predator state; use the
+            // nearest actually visible hostile body by the same native foot
+            // distance the original selected enemy uses (not eye-to-bone).
+            ranked->rank.squared=double(blood.Position().distance_to_sqr(guest.Position()));
+            return policy::valid(ranked->rank)?ranked:std::nullopt;
+        });
+        if(!selected||!allowed_world()||epoch!=native::connection_epoch()||origin()!=birth)return false;
+        const float actual=blood.Position().distance_to(selected->point);
+        if(!std::isfinite(actual)||actual<0.f||actual>26.f)return false;
+        distance=actual;return true;
+    }catch(...){distance=0.f;return false;}
+#else
+    (void)blood;return false;
 #endif
 }
 

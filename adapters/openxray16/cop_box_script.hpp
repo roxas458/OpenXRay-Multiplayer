@@ -100,7 +100,7 @@ inline bool inert_storage(lua_State* vm,int userdata,u16 id,const CScriptGameObj
     }
     return true;
 }
-struct Query{u16 id{};CGameObject* box{};const CSE_ALifeInventoryBox* entity{};const Original* expected{};bool ok{};};
+struct Query{u16 id{};CGameObject* box{};const CSE_ALifeInventoryBox* entity{};const Original* expected{};bool ok{},story_required{};};
 inline int inspect(lua_State* vm){
     auto* out=static_cast<Query*>(lua_touserdata(vm,1));
     if(!out||!out->expected||!out->id||out->id==UINT16_MAX||!lua_checkstack(vm,96))return 0;
@@ -119,15 +119,16 @@ inline int inspect(lua_State* vm){
         lua_settop(vm,1);
         if(!cop_medusa::story_absent(vm,out->id,out->expected->registry))return 0;
     }
+    if(out->story_required){lua_settop(vm,1);if(!cop_medusa::story_absent(vm,out->id,out->expected->registry))return 0;}
     lua_settop(vm,1);if(!cop_medusa::treasure_absent(vm,out->id,out->expected->registry))return 0;
     out->ok=true;return 0;
 }
-inline bool query(u16 id,CGameObject* box,const CSE_ALifeInventoryBox* entity)noexcept{
+inline bool query(u16 id,CGameObject* box,const CSE_ALifeInventoryBox* entity,bool story_required=false)noexcept{
     try{
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const auto expected=installed();if(!expected)return false;
-        Query out{id,box,entity,&*expected,false};const int top=lua_gettop(vm);
+        Query out{id,box,entity,&*expected,false,story_required};const int top=lua_gettop(vm);
         const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
         lua_gc(vm,LUA_GCSTOP,0);const auto result=lua_cpcall(vm,inspect,&out);
         lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
@@ -136,4 +137,5 @@ inline bool query(u16 id,CGameObject* box,const CSE_ALifeInventoryBox* entity)no
 }
 inline bool ordinary(CGameObject& box,const CSE_ALifeInventoryBox& entity)noexcept{return query(box.ID(),&box,&entity);}
 inline bool no_treasure(u16 id)noexcept{return query(id,nullptr,nullptr);}
+inline bool no_story_or_treasure(u16 id)noexcept{return query(id,nullptr,nullptr,true);}
 }

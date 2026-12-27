@@ -30,6 +30,9 @@ OXRMP_REMOTE_TEXT(profiles_prepared,"; профили: ","; profiles: ")
 OXRMP_REMOTE_TEXT(host_save_required,"Ожидаем общую точку. При необходимости сохрани игру.","Waiting for a shared checkpoint. Save the game if needed.")
 OXRMP_REMOTE_TEXT(copied,"Код скопирован. Один отдельный код на игрока.","Code copied. One distinct invitation per player.")
 OXRMP_REMOTE_TEXT(copy_failed,"Код ещё недоступен.","Invitation not available yet.")
+OXRMP_REMOTE_TEXT(new_invitation,"Новое приглашение","New invitation")
+OXRMP_REMOTE_TEXT(new_invitation_refused,"Нет свободной подтверждённой ячейки или операция ещё идёт.","No verified free slot, or a party operation is still pending.")
+
 OXRMP_REMOTE_TEXT(remembered,"Профиль сохранён для этого хоста.","Member saved for this host.")
 OXRMP_REMOTE_TEXT(remember_failed,"Профиль не сохранён. Проверь подтверждение.","Member not saved. Check the current proof.")
 #undef OXRMP_REMOTE_TEXT

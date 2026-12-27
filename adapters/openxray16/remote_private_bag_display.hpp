@@ -300,7 +300,7 @@ inline void draw_box_menu(const static_surface::ManagedActionPanel& panel,CGameF
     const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
     const float sx=float(Device.dwWidth)/UI_BASE_WIDTH,sy=float(Device.dwHeight)/UI_BASE_HEIGHT;
     auto line=[&](float x,float y,const std::string& value){const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(x*sx,y*sy,"%s",bytes.c_str());};
-    line(360.f,120.f,journal_view::tr(ru,"Nearby container: available items",u8"Контейнер рядом: доступные предметы"));
+    line(360.f,120.f,journal_view::tr(ru,"Nearby loot: available items",u8"Доступный лут рядом"));
     CUIStatic icon("OXRMP native loot icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
     unsigned shown=0;
     for(unsigned n=0;n<6;++n){

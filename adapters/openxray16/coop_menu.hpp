@@ -158,6 +158,7 @@ class Dialog final: public CUIDialogWnd {
         const bool saved_available=panel==1&&!remote_load_wait_&&!remote_flow_.busy()&&!remote_flow_.verified_only();
         saved_member_button_->Show(saved_available);saved_member_button_->Enable(saved_available);
         if(panel==1){
+            saved_member_button_->SetText(remote_join_menu::saved_label(ru_));
             if(saved_available)map_assets_->SetText("");
             const bool verified=remote_flow_.verified_only();
             remote_button_->SetText(remote_load_wait_?remote_join_menu::cancel_label(ru_):
@@ -184,6 +185,11 @@ class Dialog final: public CUIDialogWnd {
             remote_button_->Enable(active||ready);
             remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
             const auto& transfer=remote_join_menu::host_transfer();
+            // The same native host modal reuses the guest's hidden profile
+            // button as an explicit free-slot invitation action.
+            const bool add=transfer.can_add_invitation();
+            saved_member_button_->SetText(remote_join_menu::new_invitation(ru_));
+            saved_member_button_->Show(add);saved_member_button_->Enable(add);
             invite_button_->SetText(remote_join_menu::copy_label(ru_,transfer.invitation_index(),transfer.offered_invites()).c_str());
             invite_button_->Enable(state==remote_join_menu::HostState::offering&&transfer.offered_invites()!=0);
         }
@@ -258,6 +264,12 @@ class Dialog final: public CUIDialogWnd {
         volatile char* wipe=code->data();for(std::size_t i=0;i<code->size();++i)wipe[i]=0;code->clear();
         host.invitation_copied(index,ok);
         remote_status(ok?remote_join_menu::copied(ru_):remote_join_menu::copy_failed(ru_));
+    }
+    void add_remote_invitation(){
+        auto& host=remote_join_menu::host_transfer();
+        if(!host.add_invitation(true)){remote_status(remote_join_menu::new_invitation_refused(ru_));return;}
+        copy_remote_invitation(); // only this explicit local click exports the freshly created code
+        remote_controls();
     }
     void tick_remote(){
         remote_controls();
@@ -572,6 +584,7 @@ public:
                 return;
             }
             if(remote_panel_==1&&from==saved_member_button_){start_remote_guest(true);return;}
+            if(remote_panel_==2&&from==saved_member_button_){add_remote_invitation();return;}
             if((remote_panel_==1||remote_panel_==2)&&from==remote_button_){if(remote_panel_==1)start_remote_guest();else remote_host_button();return;}
             if((remote_panel_==1||remote_panel_==2)&&from==invite_button_){if(remote_panel_==1)paste_remote_invitation();else copy_remote_invitation();return;}
 #endif

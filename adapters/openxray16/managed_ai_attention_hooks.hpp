@@ -5,6 +5,7 @@
 class CAI_Stalker;
 class CBaseMonster;
 class CPseudoGigant;
+class CAI_Bloodsucker;
 class CInventoryItem;
 class CWeaponMagazined;
 struct SAAParam;
@@ -42,6 +43,9 @@ bool stock_melee_marker(CBaseMonster&,const MeleeIntent&,const SAAParam&) noexce
 // A continuing marker reborrows the SAME source/role, never a new guest.
 struct StompTarget {MeleeKey key{};Fvector foot{};};
 bool gigant_stomp_target(CPseudoGigant&,const MeleeKey* expected,StompTarget&) noexcept;
+// Exact native hostile guest distance for the original visibility branch.
+// Observation only: never inserts an enemy, writes a visual, or sets damage.
+bool bloodsucker_visibility_distance(CAI_Bloodsucker&,float&) noexcept;
 bool monster_threat(CBaseMonster&,MonsterThreat&) noexcept;
 // Native rest/look action only, for other exact ordinary host monster
 // classes (or an unsupported attack decision). A numeric point is consumed

@@ -32,8 +32,10 @@ def box_ui(ENGINE, prior):
     nl=b"\r\n" if b"\r\n" in data else b"\n"
     include=b'#include "UIGameSP.h"'
     method=b'void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryBox* pBox) // Deadbody search'+nl+b'{'
-    if data.count(include)!=1 or data.count(method)!=1:
+    corpse=b'void CUIGameSP::StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner) // Deadbody search'+nl+b'{'
+    if data.count(include)!=1 or data.count(method)!=1 or data.count(corpse)!=1:
         raise SystemExit('Unexpected stock box UI context')
     data=data.replace(include,include+nl+b'#include "ground_loot_hooks.hpp"',1)
     data=data.replace(method,method+nl+b'    if (oxrmp::ground_native::managed_box_locked(pBox)) return;',1)
+    data=data.replace(corpse,corpse+nl+b'    if (oxrmp::ground_native::managed_corpse_locked(pOtherOwner)) return;',1)
     return {file:data}

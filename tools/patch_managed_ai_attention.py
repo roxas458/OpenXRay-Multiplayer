@@ -701,4 +701,40 @@ bool CPseudoGigant::OXRMP_ManagedStompCanStart(const Fvector& point)
     // numeric point instead of inventing an EnemyMan entry.
     return OXRMP_ManagedStompCooldownReady()&&OXRMP_ManagedStompRange(point);
 }''')])
+    # Feed the exact independently visible hostile guest's native foot
+    # distance into the ORIGINAL no-ordinary-enemy visibility decision.
+    # The stock setter owns model transition, sound, particles and cooldown;
+    # actual CSE birth and stock predator mesh remain the renderer authority.
+    edit('ai/monsters/bloodsucker/bloodsucker.cpp',[
+        (b'#include "StdAfx.h"',b'#include "StdAfx.h"\n#include "managed_ai_attention_hooks.hpp"\n#include <cmath>'),
+        (b'''    else
+    {
+        set_visibility_state(full_visibility);
+    }
+}
+
+void CAI_Bloodsucker::UpdateCL()''',b'''    else
+    {
+        float oxrmp_distance{};
+        // Never reinterpret explicit script/manual visibility, actual
+        // ordinary enemy, death, or runaway behavior as a guest decision.
+        if(m_force_visibility_state==unset&&m_vis_state==0&&
+           oxrmp::managed_ai_attention_native::bloodsucker_visibility_distance(*this,oxrmp_distance))
+        {
+            const float full=get_full_visibility_radius(),partial=get_partial_visibility_radius();
+            if(std::isfinite(full)&&std::isfinite(partial)&&full>=0.f&&partial>=full)
+            {
+                // Same stock visibility thresholds; the original setter
+                // performs the actual transition and its minimum delay.
+                if(oxrmp_distance<=full)set_visibility_state(full_visibility);
+                else if(oxrmp_distance<=partial)set_visibility_state(partial_visibility);
+                else set_visibility_state(no_visibility);
+                return;
+            }
+        }
+        set_visibility_state(full_visibility);
+    }
+}
+
+void CAI_Bloodsucker::UpdateCL()''')])
     return out
