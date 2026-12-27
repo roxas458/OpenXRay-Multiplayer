@@ -262,6 +262,7 @@ public:
             }
 #endif
             if(row.condition_bits)details+=" | "+std::to_string((row.condition+5u)/10u)+"%";
+            if(row.id==image.belt)details+=" | "+std::string(journal_view::tr(ru,"on belt",u8"на поясе"));
             if(row.id==image.hand||row.id==image.outfit||row.id==image.detector)
                 details+=" | "+std::string(journal_view::tr(ru,"equipped",u8"экипировано"));
             line(272.f*sx,(y+29.f)*sy,details);

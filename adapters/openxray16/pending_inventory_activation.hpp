@@ -62,9 +62,9 @@ inline bool managed_state(const personal::State& state) {
 // separate passive predicate. Native restore must independently reproduce
 // the actual original outfit, rig, child ticket and exact condition.
 inline bool managed_worn_checkpoint_state(const personal::State& state){
-    if(!state.native_worn||!personal::valid(state)||!state.outfit||state.detector||
+    if(!state.native_worn||!personal::valid(state)||!state.outfit||state.detector||(state.belt&&!state.medusa_clock)||
        !state.wounds||!state.metabolism||!state.psy_health_bits)return false;
-    auto passive=state;passive.outfit=0;passive.native_worn.reset();
+    auto passive=state;passive.outfit=0;passive.native_worn.reset();passive.belt=0;
     return managed_state(passive);
 }
 inline bool managed_checkpoint_state(const personal::State& state){
@@ -77,7 +77,7 @@ inline bool managed_checkpoint_state(const personal::State& state){
 // outfit flag is NOT permission to downgrade that group. Historical
 // unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
-    if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
+    if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||state.belt||state.medusa_clock||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
     return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind)||personal::ammo_kind(row.kind)||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
 }
 using Roster=std::vector<personal::Binding>;
@@ -163,6 +163,17 @@ class FirstEnrollment final{
     FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false):key_(key),member_(std::move(member)),secondary_(secondary){}
     friend class oxrmp::managed_supply::Handoff;
     friend class oxrmp::remote_live_group_save::Capture;
+    // Forward an existing, still-unused actual trial receipt only after the
+    // same exact immutable row has been independently carried by a native
+    // checkpoint writer/reader. This is not a second FirstEnrollment.
+    bool matches_unspent(personal::CheckpointKey key,const personal::CheckpointMember& member)const noexcept{
+        return !spent_&&!confirmed_&&secondary_&&resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
+            member_.expected_revision==member.expected_revision&&member_.state==member.state;
+    }
+    bool relocate_unspent(personal::CheckpointKey source,personal::CheckpointKey destination,const personal::CheckpointMember& member)noexcept{
+        if(!matches_unspent(source,member))return false;
+        key_=destination;return true;
+    }
     // The successful original checkpoint arm can additionally authorize
     // exactly one fresh native survival readback. A failed or unconsumed
     // FirstEnrollment receipt is not evidence that an older unknown owner

@@ -36,7 +36,7 @@ inline personal::State inventory_only(const Plan& plan){
     // V9 skin/slot witness is retained in Plan and reproduced only on
     // the actual active body. Never install a held PM on the departing rig.
     if(stock.native_worn){stock.outfit=0;stock.hand=0;stock.native_worn.reset();}
-    stock.wounds.reset();stock.metabolism.reset();stock.psy_health_bits.reset();stock.survival.reset();
+    stock.wounds.reset();stock.metabolism.reset();stock.psy_health_bits.reset();stock.survival.reset();stock.belt=0;stock.medusa_clock.reset();
     return stock;
 }
 }

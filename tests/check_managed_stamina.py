@@ -18,7 +18,7 @@ ordered(frame,'controller.observe(', 'publish_solved_body_observation(', 'contro
 ordered(condition,'OXRMP_MotionConditionLoaded(', 'SetConditionDeltaTime(seconds)', 'ConditionWalk(', 'ConditionStand(', 'SetPower(GetPower())', 'SetConditionDeltaTime(0.f)')
 ordered(condition,'owner->GetOutfit()','ItemFromSlot(OUTFIT_SLOT)!=outfit','outfit->object().H_Parent()!=owner',
         'section!=shared_str("novice_outfit")&&section!=shared_str("stalker_outfit")','GetPowerLoss()',
-        '!owner->inventory().m_belt.empty()')
+        '!oxrmp::managed_supply::private_medusa_belt_rate(owner)')
 assert 'owner==g_actor' in condition and 'owner->g_Alive()' in condition
 assert 'UpdateCondition(' not in '\n'.join(line.split('//',1)[0] for line in condition.splitlines())
 print('managed stamina actual stock local walk/stand and exact solved/ack clock, no global condition update')

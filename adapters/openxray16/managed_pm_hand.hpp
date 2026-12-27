@@ -31,7 +31,7 @@ inline std::optional<personal::State> project_cycle(const personal::State& befor
 // activation or replacement of any previously owned item.
 inline std::optional<personal::State> project_worn(const personal::State& before,bool equip){
     if(!pending_inventory::managed_worn_checkpoint_state(before)||before.detector)return {};
-    auto passive=before;passive.outfit=0;passive.native_worn.reset();
+    auto passive=before;passive.outfit=0;passive.native_worn.reset();passive.belt=0;
     const auto hand=project(passive,equip);if(!hand)return {};
     auto after=before;after.hand=hand->hand;
     return pending_inventory::managed_worn_checkpoint_state(after)?std::optional<personal::State>{after}:std::nullopt;

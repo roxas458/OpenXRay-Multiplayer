@@ -31,7 +31,7 @@ script=read(A+'cop_equipment_world_script.hpp');assert '{personal::Kind::weapon,
 ordered(script,'variant(personal::Kind kind,bool wgl=false)','row.wgl==wgl','exact_unregister','story_absent','treasure_absent','variant(kind,wgl)')
 g=read(A+'ground_loot_native.inc');ordered(g,'ordinary_weapon_source','entity_family(*e,spec->family,!cop)','cop_equipment::ordinary(personal::Kind::weapon,*e,spec->family==native_weapon::Family::ak74)','LocalPM::loose_record','cop_equipment::removed(k.kind,k.id,cfg->family==native_weapon::Family::ak74)')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
-ordered(wire,'primary_extension=r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
+ordered(wire,'primary_extension=belt||r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(belt?23:primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
         'r.value.weapon.reserves[3],2','r.value.weapon.fire_mode,1','ack=read(d,n,22)','primary_extension?4:0','for(unsigned n=0;n<3;++n)out.value.weapon.reserves[n]',
         'out.value.weapon.reserves[3]','out.value.weapon.fire_mode')
 assert 'case A::fmj545:return native_weapon::ammo_section(A::ap545)' in read(A+'managed_pm_recipe.hpp')

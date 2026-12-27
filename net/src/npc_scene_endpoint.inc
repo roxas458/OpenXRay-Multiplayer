@@ -90,7 +90,7 @@ bool Endpoint::observe_npc_host(std::optional<npc_scene::HostActor> actor){
        p_->host_preview_sequence==UINT32_MAX||(actor&&!npc_scene::valid_host(*actor)))actor.reset();
     if(!actor&&!p_->host_preview_actor)return false;
     const auto now=Clock::now();
-    if(actor&&p_->host_preview_actor&&actor->model==p_->host_preview_actor->model&&now-p_->host_preview_sampled<std::chrono::milliseconds(70))return true;
+    if(actor&&p_->host_preview_actor&&actor->model==p_->host_preview_actor->model&&now-p_->host_preview_sampled<npc_scene::host_preview_period)return true;
     if(p_->host_preview_sequence==UINT32_MAX){p_->host_preview_actor.reset();p_->host_preview_sampled={};return false;}
     ++p_->host_preview_sequence;p_->host_preview_actor=actor;p_->host_preview_sampled=now;return true;
 }

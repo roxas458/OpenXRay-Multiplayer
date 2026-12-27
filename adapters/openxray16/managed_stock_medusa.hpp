@@ -4,6 +4,10 @@
 #include "managed_stock_jacket.hpp"
 #include "ElectricBall.h"
 #include "GraviArtifact.h"
+#include "Level.h"
+#include "xrServer.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
+#include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include <type_traits>
 #include <cstdio>
 
@@ -99,6 +103,19 @@ inline bool native_entity(const CSE_ALifeItem& base,const Config& c){
         !std::strcmp(e->s_name.c_str(),medusa_recipe::section)&&e->m_fCondition==1.f&&e->m_fAnomalyValue==100.f&&
         e->m_fMass==c.weight&&e->m_dwCost==c.cost&&e->get_visual()&&normalize_model(e->get_visual())==c.model&&e->m_upgrades.empty();
 }
+// Only the original pristine CoP Jellyfish has the reviewed one-effect
+// belt lane. Its other condition restore values and carried weight bonus
+// must be neutral. PhysicStrike remains outside the supported damage lane;
+// the original optional coefficient is not silently normalized to zero.
+inline bool belt_recipe(const Config& c)noexcept{
+    if(c.class_id!=cop_class||c.extra!=0.f||c.spawn_zone||
+       c.restore[0]!=0.f||c.restore[1]!=-.002f||c.restore[2]!=0.f||
+       c.restore[3]!=0.f||c.restore[4]!=0.f)return false;
+    for(const auto hit:{ALife::eHitTypeBurn,ALife::eHitTypeStrike,ALife::eHitTypeShock,ALife::eHitTypeWound,
+        ALife::eHitTypeRadiation,ALife::eHitTypeTelepatic,ALife::eHitTypeChemicalBurn,ALife::eHitTypeExplosion,
+        ALife::eHitTypeFireWound,ALife::eHitTypeLightBurn})if(c.protection[hit]!=0.f)return false;
+    return true;
+}
 inline bool numeric_exact(CArtefact& a,const Config& c){
     auto& item=static_cast<CInventoryItem&>(a);
     if(a.GetClassId()!=c.class_id)return false;
@@ -118,7 +135,7 @@ inline bool numeric_exact(CArtefact& a,const Config& c){
 template<class Base> class LocalMedusa final:public Base,public LocalUnit {
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
-    medusa_native::Config config_;IRender* renderer_{};IRenderVisual* model_{};
+    medusa_native::Config config_;IRender* renderer_{};IRenderVisual* model_{};bool belted_{};u16 belted_logical_{};
     explicit LocalMedusa(medusa_native::Config c):config_(std::move(c)){}
     bool context()const noexcept{return settings_==pSettings&&persistent_==g_pGamePersistent&&thread_==std::this_thread::get_id()&&jacket_native::context();}
     u16 flags()const noexcept{return u16(this->FCanTake|this->FCanTrade|this->Fbelt|this->Fruck|(config_.using_condition?this->FUsingCondition:0)|
@@ -153,7 +170,7 @@ template<class Base> class LocalMedusa final:public Base,public LocalUnit {
     }
 public:
     ~LocalMedusa()override{
-        if(this->m_pInventory||this->H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled()||this->m_activationObj||this->m_detectorObj||this->m_pTrailLight)std::terminate();
+        if(belted_||belted_logical_||this->m_pInventory||this->H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled()||this->m_activationObj||this->m_detectorObj||this->m_pTrailLight)std::terminate();
         if(model_){if(!context()||renderer_!=GEnv.Render||this->Visual()!=model_||this->cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_))std::terminate();
             renderer_->model_Delete(this->renderable.visual);if(this->renderable.visual)std::terminate();this->NameVisual=nullptr;model_=nullptr;}
     }
@@ -171,19 +188,97 @@ public:
         auto item=std::unique_ptr<LocalMedusa>(new LocalMedusa(*c));
         return item->prepare()?std::unique_ptr<LocalUnit>(std::move(item)):nullptr;
     }
+    bool belt_owner(CActor& owner)const{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        auto* outfit=owner.GetOutfit();const auto config=jacket_native::config(personal::OutfitSection::sunrise);
+        return std::is_same_v<Base,CGraviArtefact>&&medusa_native::belt_recipe(config_)&&
+            &owner!=g_actor&&this->H_Parent()==&owner&&this->m_pInventory==&owner.inventory()&&
+            !owner.attached(static_cast<const CInventoryItem*>(this))&& !owner.GetScriptBinderObject()&&
+            owner.OXRMP_NoBoundCallback(GameObject::eItemToBelt)&&owner.OXRMP_NoBoundCallback(GameObject::eItemToRuck)&&
+            config&&outfit&&outfit->cNameSect().c_str()&&!std::strcmp(outfit->cNameSect().c_str(),jacket_recipe::sunrise_section)&&
+            outfit->GetClassId()==config->class_id&&outfit->get_artefact_count()==config->artefacts&&owner.inventory().BeltWidth()==2&&owner.inventory().IsBeltUseful();
+#else
+        (void)owner;return false;
+#endif
+    }
+    // Same exact protected native child/owner, actual stock space check
+    // and both complete inventory offsets. Do not call CInventory::Belt:
+    // stock callbacks/UI and processing activation target ordinary online
+    // objects, whereas this actual owner is a detached private CActor.
+    bool set_private_belt(CInventory& inv,const CSE_ALifeItem& entity,const personal::Item& row,bool equip,
+            std::size_t all,std::size_t ruck){
+        auto* owner=dynamic_cast<CActor*>(this->H_Parent());auto* self=static_cast<CInventoryItem*>(this);
+        if(!owner||(equip&&!owner->g_Alive())||!belt_owner(*owner)||this->m_pInventory!=&inv||belted_==equip||
+           !medusa_recipe::item(row)||!(exact(entity,row.id)==std::optional<personal::Item>{row})||
+           all>=inv.m_all.size()||inv.m_all[all]!=self)return false;
+        if(equip){
+            const medusa_native::Reader recipe;const auto* section=medusa_recipe::section;
+            // Pinned FreeRoom_inBelt temporarily appends the actual item
+            // and uses its actual installed grid. Prove the stock bounded
+            // dimensions and reserve first; no guessed occupancy.
+            if(!recipe.natural(section,"inv_grid_width",1,2)||!recipe.natural(section,"inv_grid_height",1,1)||
+               !recipe.natural(section,"inv_grid_x",0,4096)||!recipe.natural(section,"inv_grid_y",0,4096)||
+               !inv.m_belt.empty()||ruck>=inv.m_ruck.size()||inv.m_ruck[ruck]!=self)return false;
+            inv.m_belt.reserve(1);
+            if(!inv.CanPutInBelt(self)||!inv.m_belt.empty())return false;
+        }else if(inv.m_belt.size()!=1||inv.m_belt.front()!=self||ruck>inv.m_ruck.size()||
+            inv.m_ruck.capacity()<inv.m_all.size()||!inv.CanPutInRuck(self))return false;
+        const float weight=inv.TotalWeight();if(!std::isfinite(weight)||weight<0.f)return false;
+        const auto change=[&](bool on){
+            if(on){inv.m_ruck.erase(inv.m_ruck.begin()+ruck);inv.m_belt.push_back(self);}
+            else{inv.m_belt.clear();inv.m_ruck.insert(inv.m_ruck.begin()+ruck,self);}
+            this->m_ItemCurrPlace.type=on?eItemPlaceBelt:eItemPlaceRuck;
+            this->m_ItemCurrPlace.slot_id=NO_ACTIVE_SLOT;belted_=on;belted_logical_=on?row.id:0;
+            inv.CalcTotalWeight();inv.InvalidateState();
+        };
+        change(equip);
+        try{if(exact(entity,row.id)==std::optional<personal::Item>{row}&&inv.TotalWeight()==weight)return true;}catch(...){}
+        try{change(!equip);if(!(exact(entity,row.id)==std::optional<personal::Item>{row})||inv.TotalWeight()!=weight)std::terminate();}
+        catch(...){std::terminate();}
+        return false;
+    }
+    u16 belt_logical()const noexcept{return belted_logical_;}
+    std::optional<float> private_belt_radiation(const CSE_ALifeItem& entity,u16 logical){
+        if(!belted_||logical!=belted_logical_||!exact(entity,logical)||!medusa_native::belt_recipe(config_)||this->GetRadiationPower()!=config_.restore[1])return {};
+        return this->GetRadiationPower()*this->GetCondition();
+    }
     std::optional<personal::Item> exact(const CSE_ALifeItem& e,u16 logical){
         if(!logical||!context()||!resources_exact()||!model_||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||
            this->cNameVisual()!=config_.model.c_str()||!jacket_native::model_intact(*model_)||!medusa_native::native_entity(e,config_)||this->ID()!=e.ID||
            this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||this->CurrSlot()!=NO_ACTIVE_SLOT)return {};
         if(this->m_pInventory){
-            const auto* owner=dynamic_cast<const CActor*>(this->H_Parent());
-            if(!owner||owner==g_actor||&owner->inventory()!=this->m_pInventory||this->CurrPlace()!=eItemPlaceRuck||
-               std::count(this->m_pInventory->m_ruck.begin(),this->m_pInventory->m_ruck.end(),static_cast<CInventoryItem*>(this))!=1||
-               std::count(this->m_pInventory->m_belt.begin(),this->m_pInventory->m_belt.end(),static_cast<CInventoryItem*>(this)))return {};
-        }else if(this->H_Parent()||this->CurrPlace()!=eItemPlaceUndefined)return {};
+            auto* owner=dynamic_cast<CActor*>(this->H_Parent());const auto* self=static_cast<CInventoryItem*>(this);
+            if(!owner||owner==g_actor||&owner->inventory()!=this->m_pInventory||!e.owner||e.ID_Parent!=owner->ID()||
+               std::count(this->m_pInventory->m_all.begin(),this->m_pInventory->m_all.end(),self)!=1||
+               std::count(this->m_pInventory->m_ruck.begin(),this->m_pInventory->m_ruck.end(),self)!=(belted_?0:1)||
+               std::count(this->m_pInventory->m_belt.begin(),this->m_pInventory->m_belt.end(),self)!=(belted_?1:0))return {};
+            if(belted_){
+                if(logical!=belted_logical_||!belt_owner(*owner)||this->m_pInventory->m_belt.size()!=1||this->CurrPlace()!=eItemPlaceBelt)return {};
+            }else if(this->CurrPlace()!=eItemPlaceRuck)return {};
+        }else if(belted_||this->H_Parent()||this->CurrPlace()!=eItemPlaceUndefined)return {};
         return personal::Item{logical,personal::Kind::medusa,1,1000,0};
     }
 };
+// Current independent native proof used by stock condition/stance paths.
+// This is not a request, a claimed profile, or authority to add any item.
+// The private slot marker is obtainable only from the actual same-unit
+// stock transaction; reborrow its actual server CSE on every native tick.
+inline std::optional<float> private_medusa_belt_rate(const CActor* owner)noexcept{
+    try{
+    if(!owner||owner==g_actor)return {};
+    const auto& inv=owner->inventory();
+    if(inv.m_belt.empty())return 0.f;
+    if(inv.m_belt.size()!=1||!inv.m_belt.front()||!g_pGameLevel||!Level().Server)return {};
+    auto* item=inv.m_belt.front();auto* local=dynamic_cast<LocalMedusa<CGraviArtefact>*>(&item->object());
+    if(!local||&local->item()!=item||!local->belt_logical()||owner->ID()==0||owner->ID()==UINT16_MAX)return {};
+    const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(Level().Server->ID_to_entity(owner->ID()));
+    const auto* entity=dynamic_cast<const CSE_ALifeItemArtefact*>(Level().Server->ID_to_entity(local->ID()));
+    if(!actor||!actor->owner||actor->ID!=owner->ID()||!entity||entity->ID!=local->ID()||
+       entity->owner!=actor->owner||entity->ID_Parent!=actor->ID||entity->m_bALifeControl||
+       std::count(actor->children.begin(),actor->children.end(),entity->ID)!=1)return {};
+    return local->private_belt_radiation(*entity,local->belt_logical());
+    }catch(...){return {};}
+}
 inline std::unique_ptr<LocalUnit> create_medusa_local(const personal::Item& row){
     const auto c=medusa_native::config();if(!c)return {};
     return c->class_id==medusa_native::cop_class?LocalMedusa<CGraviArtefact>::create(row):LocalMedusa<CElectricBall>::create(row);

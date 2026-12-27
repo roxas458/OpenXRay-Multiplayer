@@ -1,4 +1,5 @@
 #include "CustomOutfit.h"
+#include "managed_stock_medusa.hpp"
 // Actual stock per-movement local power operation, no UpdateCondition (it
 // touches story tutorials, satiety, camera effects, damage callbacks, etc.).
 bool CActorCondition::OXRMP_ManagedStamina(CActor* owner,float seconds,float weight) noexcept{
@@ -16,7 +17,7 @@ bool CActorCondition::OXRMP_ManagedStamina(CActor* owner,float seconds,float wei
            outfit->object().H_Parent()!=owner||
            (section!=shared_str("novice_outfit")&&section!=shared_str("stalker_outfit"))||
            !std::isfinite(outfit->GetPowerLoss())||outfit->GetPowerLoss()<0.f||outfit->GetPowerLoss()>1000.f||
-           !owner->inventory().m_belt.empty()||owner->inventory().ItemFromSlot(HELMET_SLOT))return false;
+           !oxrmp::managed_supply::private_medusa_belt_rate(owner)||owner->inventory().ItemFromSlot(HELMET_SLOT))return false;
     }else if(owner->inventory().ItemFromSlot(OUTFIT_SLOT))return false;
     for(auto v:{m_fStandPower,m_fWalkPower,m_fWalkWeightPower,m_fOverweightWalkK,m_fAccelK,m_fSprintK})
         if(!std::isfinite(v)||std::abs(v)>1000.f)return false;

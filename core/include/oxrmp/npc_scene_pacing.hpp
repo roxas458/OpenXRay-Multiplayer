@@ -3,25 +3,39 @@
 #include <array>
 #include <chrono>
 #include <optional>
+#include <type_traits>
 
 namespace oxrmp::npc_scene::presentation {
 struct Sample {Pose pose;bool moving{};Direction direction=Direction::forward;};
-// One visual-only track per exact canonical living NPC incarnation/model.
+// One visual-only track per exact canonical living NPC incarnation/model
+// or the separate singleton native host model.
 // ON is a complete paged image with a real first-receipt clock; its source
 // captures are at least 120 ms apart during continuous movement, and a
 // recipient normally starts each new cursor 180 ms apart. Page completion,
 // packet bursts and unchanged heartbeats are not new trajectory time.
-class Track final {
+template<class Source>class BasicTrack final {
+    static constexpr bool host_body=std::is_same_v<Source,HostActor>;
+    static_assert(host_body||std::is_same_v<Source,Row>,"Only real host or canonical NPC presentation bodies");
     struct Leg{Pose from,to;Clock::time_point begin,end;};
     static constexpr std::size_t max_legs=3;
     static constexpr auto max_playout=std::chrono::milliseconds(380);
     static constexpr auto max_leg=std::chrono::milliseconds(260);
-    static constexpr auto minimum_leg=std::chrono::milliseconds(120);
+    static constexpr auto minimum_leg=host_body?host_preview_period:std::chrono::milliseconds(120);
+    static constexpr auto source_ttl=host_body?std::chrono::milliseconds(750):std::chrono::milliseconds(1400);
     std::array<Leg,max_legs> legs_{};std::size_t count_{};
-    Pose settled_{},latest_{};Row latest_row_{};
+    Pose settled_{},latest_{};Source latest_row_{};
     std::uint32_t sequence_{};Clock::time_point received_{},render_at_{};
     float cadence_=.120f;
-    static Pose canonical(const Row& row)noexcept{
+    std::chrono::milliseconds nominal_{};
+    static bool valid_source(const Source& row)noexcept{
+        if constexpr(host_body)return npc_scene::valid_host(row);
+        else return npc_scene::valid(row);
+    }
+    static bool same_source(const Source& a,const Source& b)noexcept{
+        if constexpr(host_body)return a.model==b.model;
+        else return a.id==b.id&&a.model==b.model;
+    }
+    static Pose canonical(const Source& row)noexcept{
         auto p=npc_scene::pose(row);
         if(row.yaw==18000||row.yaw==-18000)p.yaw=tau*.5f;
         return p;
@@ -30,7 +44,7 @@ class Track final {
         while(count_&&now>=legs_[0].end){settled_=legs_[0].to;
             for(std::size_t n=1;n<count_;++n)legs_[n-1]=legs_[n];--count_;}
     }
-    void commit(std::uint32_t seq,const Row& row,const Pose& next,Clock::time_point first,Clock::time_point now)noexcept{
+    void commit(std::uint32_t seq,const Source& row,const Pose& next,Clock::time_point first,Clock::time_point now)noexcept{
         sequence_=seq;latest_row_=row;latest_=next;received_=first;render_at_=now;
     }
     static Sample sample_leg(const Leg& leg,Clock::time_point now)noexcept{
@@ -53,15 +67,18 @@ class Track final {
     }
 public:
     std::optional<Sample> sample(Clock::time_point now)const noexcept{
-        if(!sequence_||now<received_||now-received_>=std::chrono::milliseconds(1400))return {};
+        if(!sequence_||now<received_||now-received_>=source_ttl)return {};
         for(std::size_t n=0;n<count_;++n)if(now<legs_[n].end)return sample_leg(legs_[n],now);
         if(count_)return Sample{legs_[count_-1].to,false,Direction::forward};
         return Sample{settled_,false,Direction::forward};
     }
-    bool accept(std::uint32_t seq,const Row& row,Clock::time_point first,Clock::time_point now)noexcept{
+    bool accept(std::uint32_t seq,const Source& row,Clock::time_point first,Clock::time_point now,
+                std::chrono::milliseconds nominal=std::chrono::milliseconds(120))noexcept{
         const auto next=canonical(row);
-        if(!seq||!npc_scene::valid(row)||!finite_pose(next)||first==Clock::time_point{}||now<first||now-first>=std::chrono::milliseconds(1400)||
-           (sequence_&&(seq<sequence_||first<received_||now<render_at_||row.id!=latest_row_.id||row.model!=latest_row_.model)))return false;
+        if(!seq||!valid_source(row)||!finite_pose(next)||first==Clock::time_point{}||now<first||now-first>=source_ttl||
+           nominal<minimum_leg||nominal>std::chrono::milliseconds(220)||
+           (!host_body&&nominal!=std::chrono::milliseconds(120))||
+           (sequence_&&(seq<sequence_||first<received_||now<render_at_||!same_source(row,latest_row_)||nominal!=nominal_)))return false;
         if(seq==sequence_)return first==received_&&latest_row_==row;
         const auto shown=sample(now);
         const bool continuous=sequence_&&shown&&first-received_<std::chrono::milliseconds(650)&&now-first<max_playout&&
@@ -69,7 +86,7 @@ public:
         // A late final fragment still owns only its original first arrival.
         // Do not play an additional interpolation backlog for already old ON
         // rows or cross a real native discontinuity; snap the exact endpoint.
-        if(!continuous){count_=0;settled_=next;cadence_=.120f;commit(seq,row,next,first,now);return true;}
+        if(!continuous){count_=0;settled_=next;nominal_=nominal;cadence_=std::chrono::duration<float>(nominal).count();commit(seq,row,next,first,now);return true;}
         drain(now);
         const auto gap=seq-sequence_;
         if(same_pose(latest_,next)){
@@ -77,10 +94,13 @@ public:
             commit(seq,row,next,first,now);return true;
         }
         const auto spacing=std::chrono::duration<float>(first-received_).count()/float(gap);
-        if(spacing>=.06f&&spacing<=.35f)cadence_+=.15f*(std::clamp(spacing,.120f,.220f)-cadence_);
-        const auto nominal=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(std::clamp(
-            cadence_*float(std::min<std::uint32_t>(gap,3)),.120f,.260f)));
-        auto duration=(std::max)(nominal,std::chrono::duration_cast<Clock::duration>(minimum_leg));
+        // Do not learn a sub-capture cadence from a congested host burst:
+        // the actual OY/preview publisher has an explicit local pacing floor.
+        const auto min_seconds=std::chrono::duration<float>(host_body?nominal_:minimum_leg).count();
+        if(spacing>=(host_body?.04f:.06f)&&spacing<=.35f)cadence_+=.15f*(std::clamp(spacing,min_seconds,.220f)-cadence_);
+        const auto planned=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(std::clamp(
+            cadence_*float(std::min<std::uint32_t>(gap,3)),min_seconds,.260f)));
+        auto duration=(std::max)(planned,std::chrono::duration_cast<Clock::duration>(minimum_leg));
         auto begin=count_?legs_[count_-1].end:now;
         const auto horizon=now+max_playout;
         if(count_==max_legs||begin+duration>horizon){
@@ -99,4 +119,6 @@ public:
         commit(seq,row,next,first,now);return true;
     }
 };
+using Track=BasicTrack<Row>;
+using HostTrack=BasicTrack<HostActor>;
 }

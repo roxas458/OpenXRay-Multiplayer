@@ -162,6 +162,15 @@ bool remote_echo_ready(Row& r,const personal::State& state,u64 step,bool equip){
         (!equip||managed_supply::echo_scan::provider_ready())&&r.managed->ruck->can_change_echo(state,equip,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
 }
+bool remote_medusa_belt_ready(Row& r,const personal::State& state,u64 step,bool equip){
+    if(!remote_inventory_mutation_ready(r,state,step)||!state.native_worn||!r.managed||!r.managed->remote_active||!r.managed->ruck||
+       !r.participant||!r.participant->committed_jacket()||r.participant->wound_medicine_.active()||GodMode())return false;
+    const auto& active=*r.managed->remote_active;
+    if(active.host_menu_transfer||active.host_credit||active.inventory_medkit||active.inventory_pickup||active.inventory_receipt)return false;
+    const auto role=r.managed->role_life.mark();
+    return active.custody.medusa_belt_source(role,state,equip)&&r.managed->ruck->can_change_medusa_belt(state,equip,
+        [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+}
 // Passive ordinary Echo/Jellyfish pickup uses the stock installed recipe
 // and actual native actor origin. A working Echo is retained unchanged
 // during the Jellyfish credit; unrelated active gear is still fenced.
@@ -217,6 +226,7 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
     if(remote_inventory_peers(r,step)){
         value.echo_pickup_available=remote_artifact_pickup_ready(r,actual,step,personal::Kind::echo);
         value.medusa_pickup_available=remote_artifact_pickup_ready(r,actual,step,personal::Kind::medusa);
+        value.medusa_belt_available=remote_medusa_belt_ready(r,actual,step,!actual.belt);
     }
     if(!remote_inventory_mutation_ready(r,actual,step)||!remote_inventory_peers(r,step))return na::valid(value)?value:na::Outcome{na::Status::recovery};
     const auto role=r.managed->role_life.mark();auto& active=*r.managed->remote_active;auto& p=*r.participant;
@@ -231,7 +241,7 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
         if(!worn&&managed_supply::reload::project(actual))value.capabilities|=na::reload_pm_cap;
         if(!worn&&managed_combat_ready(handle(r),r.lease,r.member,true,true))value.capabilities|=na::flight_pm_cap;
     }
-    if(!worn&&medkit_count(actual)){
+    if(!worn&&!r.managed->ruck->medusa_delta_pending()&&medkit_count(actual)){
         const auto recipe=managed_medkit::installed_recipe(personal::Kind::medkit,true);
         if(recipe&&p.medkit_treatment_ready(*recipe)&&managed_medkit::can_use(*recipe,p.actor_->GetfHealth(),
            p.actor_->conditions().GetMaxHealth(),!actual.wounds->rows.empty()))value.capabilities|=na::use_medkit_cap;
@@ -278,14 +288,14 @@ managed_supply::reload::Outcome remote_jacket_slot(Row& r,const personal::State&
             return p.jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,[&](const personal::NativeWornOutfit& identity){
                 if(!gear::journal().owns(role)||!complete_supply_scene(r)||stock.exact_worn_jacket(source,owned)!=&jacket||!p.wound_clock_current(step))return false;
                 auto actual=stock.capture_inventory(source);const auto wounds=p.capture_wounds(step,&jacket);
-                const auto metabolism=p.capture_metabolism(step,&jacket);const auto psyche=p.capture_psy(step,&jacket);const auto survival=profile_survival(r);
+                const auto metabolism=p.capture_metabolism(step,&jacket);const auto psyche=p.capture_psy(step,&jacket);const auto survival=profile_survival(r);const auto clock=stock.capture_medusa_clock();
                 auto item=std::find_if(projected.items.begin(),projected.items.end(),[&](const auto& i){return i.id==logical&&i.kind==personal::Kind::jacket;});
-                if(!actual||!wounds||!metabolism||!psyche||!survival||item==projected.items.end()||
+                if(!actual||!wounds||!metabolism||!psyche||!survival||!clock||item==projected.items.end()||
                    personal::condition_word(jacket.GetCondition())!=identity.condition_bits||!personal::exact_jacket_condition(*item,jacket.GetCondition()))return false;
                 projected.outfit=logical;projected.native_worn=identity;
                 auto native=std::find_if(actual->items.begin(),actual->items.end(),[&](const auto& i){return i.id==logical&&i.kind==personal::Kind::jacket;});
                 if(native==actual->items.end()||!personal::exact_jacket_condition(*native,jacket.GetCondition()))return false;
-                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;
+                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;actual->medusa_clock=*clock;
                 return *actual==projected&&pending_inventory::managed_worn_checkpoint_state(*actual);
             },true);
         },true,role);
@@ -326,22 +336,38 @@ managed_supply::reload::Outcome remote_echo_slot(Row& r,const personal::State& b
     if(result.status==gear::Status::denied&&!(*result.state==before))return {gear::Status::recovery,{}};
     return result;
 }
+managed_supply::reload::Outcome remote_medusa_belt_slot(Row& r,const personal::State& before,bool equip,u64 step){
+    namespace gear=managed_supply::reload;
+    auto& m=*r.managed;auto& active=*m.remote_active;const auto role=m.role_life.mark();
+    const auto actual=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    if(!gear::journal().owns(role)||!active.custody.medusa_belt_source(role,before,equip)||
+       !complete_supply_scene(r)||!r.participant->wound_clock_current(step)||
+       !m.ruck->can_change_medusa_belt(before,equip,actual,owned))return {gear::Status::denied,before};
+    const auto result=m.ruck->set_medusa_belt(before,equip,actual,owned);
+    if(!gear::journal().owns(role)||!m.role_life.mark().same(role)||!complete_supply_scene(r)||
+       !result.state||result.status==gear::Status::recovery)return {gear::Status::recovery,{}};
+    if(result.status==gear::Status::applied&&!active.custody.note_medusa_belt(role,before,*result.state,equip))return {gear::Status::recovery,{}};
+    if(result.status==gear::Status::denied&&!(*result.state==before))return {gear::Status::recovery,{}};
+    return result;
+}
 native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State& before,u64 step,native_guest_action::Verb verb){
     namespace na=native_guest_action;namespace gear=managed_supply::reload;
     auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
     const bool echo=na::echo_active_verb(verb),echo_equip=verb==na::Verb::activate_echo;
+    const bool belt=na::medusa_belt_verb(verb),belt_equip=verb==na::Verb::belt_medusa;
     if(!remote_native_inventory::available(verb,denied)||
-       (echo?!remote_echo_ready(r,before,step,echo_equip):!remote_inventory_mutation_ready(r,before,step)))return denied;
+       (belt?!remote_medusa_belt_ready(r,before,step,belt_equip):echo?!remote_echo_ready(r,before,step,echo_equip):!remote_inventory_mutation_ready(r,before,step)))return denied;
     const auto peers=remote_inventory_peers(r,step);if(!peers)return denied;
     const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
     const bool jacket=na::jacket_active_verb(verb),equip=verb==na::Verb::activate_jacket||verb==na::Verb::equip_pm;
     const bool reload=verb==na::Verb::reload_pm,cycle=verb==na::Verb::cycle_weapon;
-    if(!echo&&!jacket&&!reload&&!cycle&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
+    if(!belt&&!echo&&!jacket&&!reload&&!cycle&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
     if((reload||cycle)&&before.native_worn)return denied;
     const auto prior=remote_inventory_capture(r,step);if(!prior||!(*prior==before)||!gear::journal().begin(role))return denied;
     try{
         auto& stock=*r.managed->ruck;auto* visual=r.participant->actor_->Visual();auto* form=r.participant->actor_->GetCForm();
-        const auto result=echo?remote_echo_slot(r,before,echo_equip,step):jacket?remote_jacket_slot(r,before,equip,step):cycle?stock.cycle_carried_weapon(before,
+        const auto result=belt?remote_medusa_belt_slot(r,before,belt_equip,step):echo?remote_echo_slot(r,before,echo_equip,step):jacket?remote_jacket_slot(r,before,equip,step):cycle?stock.cycle_carried_weapon(before,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);}):reload?stock.reload_carried_pm(before,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);},
             [&](auto& e,const auto& t){return remove_supply(r,e,t);}):stock.set_carried_pm_hand(before,equip,
@@ -354,6 +380,7 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
         if(result.status==gear::Status::denied)return remote_inventory_outcome(r,*after,step,na::Status::denied);
         auto reply=remote_inventory_outcome(r,*after,step,na::Status::applied);
         if(jacket){reply.native_jacket_activate=equip;reply.native_jacket_deactivate=!equip;}
+        else if(belt){reply.native_medusa_belt=belt_equip;reply.native_medusa_unbelt=!belt_equip;}
         else if(echo){reply.native_echo_activate=echo_equip;reply.native_echo_deactivate=!echo_equip;}
         else{if(cycle)reply.native_weapon_cycle=true;if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);}
         if(!na::matches_verb(verb,reply))return remote_inventory_fault(r);
@@ -608,7 +635,7 @@ void remote_inventory_frame(Row& r,u64 step){
         if(verb==na::Verb::refresh_weapon)return remote_inventory_outcome(r,*now,step,na::Status::applied);
         if(!remote_native_inventory::available(verb,readiness))return remote_inventory_outcome(r,*now,step,na::Status::denied);
         if(verb==na::Verb::fire_pm_flight)return remote_pm_discharge(r,*now,step,accepted);
-        if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::jacket_active_verb(verb)||na::echo_active_verb(verb))return remote_inventory_gear(r,*now,step,verb);
+        if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::jacket_active_verb(verb)||na::echo_active_verb(verb)||na::medusa_belt_verb(verb))return remote_inventory_gear(r,*now,step,verb);
         if(verb==na::Verb::pickup_medkit)return remote_inventory_pickup_begin(r,*now,step);
         if(verb==na::Verb::pickup_weapon||verb==na::Verb::pickup_ammo)return remote_inventory_pickup_begin(r,*now,step,verb);
         if(na::echo_verb(verb)||na::medusa_verb(verb)||remote_native_inventory::box_action(verb))return remote_inventory_pickup_begin(r,*now,step,verb);

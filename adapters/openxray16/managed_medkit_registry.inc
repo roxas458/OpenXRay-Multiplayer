@@ -23,7 +23,7 @@ std::optional<personal::State> managed_medkit_inventory(Row& r){
 }
 static native_guest_action::Outcome known_supply_outcome(native_guest_action::Status status,const personal::State& state,native_guest_action::Caps capabilities=0){
     if(!pending_inventory::managed_checkpoint_state(state))return {native_guest_action::Status::recovery};
-    auto counted=state;counted.outfit=0;counted.native_worn.reset(); // read-only counts, never grant passive mutation
+    auto counted=state;counted.outfit=0;counted.native_worn.reset();counted.belt=0; // read-only counts, never grant passive mutation
     const auto count=managed_supply::world_drop::actual_receipt(managed_supply::world_drop::Status::applied,counted);
     if(state.outfit)capabilities&=native_guest_action::refresh_weapon_cap|native_guest_action::equip_pm_cap|native_guest_action::holster_pm_cap;
     const auto weapon=native_guest_action::weapon_state(state);
@@ -33,7 +33,7 @@ static native_guest_action::Outcome known_supply_outcome(native_guest_action::St
     outcome.jacket_known=true;outcome.jacket_carried=count.jacket_carried;outcome.jacket_active=bool(state.native_worn); // exact native V9 slot readback
     outcome.echo_known=true;outcome.echo_carried=count.echo_carried;
     outcome.echo_active=state.detector!=0; // actual protected DETECTOR_SLOT/working state from StockRuck
-    outcome.medusa_known=true;outcome.medusa_carried=count.medusa_carried; // exact one passive original CElectricBall, no belt/effect
+    outcome.medusa_known=true;outcome.medusa_carried=count.medusa_carried;outcome.medusa_belt_active=state.belt!=0; // exact actual native slot
     if(state.metabolism){outcome.metabolism=state.metabolism;outcome.metabolic_health=state.health;}return outcome;
 }
 // Stable participant membership, independently read from current actual

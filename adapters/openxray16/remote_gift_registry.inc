@@ -132,7 +132,7 @@ static bool remote_host_gift_removed(const RemoteActive::HostCredit& escrow,cons
     if(escrow.born.alive()||!escrow.bag.same(after.bag)||escrow.before.units.size()!=after.units.size()+1||
        after.image.rows!=escrow.expected||after.image.money!=escrow.before.image.money||
        after.image.hand!=escrow.before.image.hand||after.image.outfit!=escrow.before.image.outfit||
-       after.image.detector!=escrow.before.image.detector)return false;
+       after.image.detector!=escrow.before.image.detector||after.image.belt!=escrow.before.image.belt)return false;
     std::size_t n=0;bool removed=false;
     for(const auto& unit:escrow.before.units){
         if(unit.born.same_retirement_origin(escrow.born)){

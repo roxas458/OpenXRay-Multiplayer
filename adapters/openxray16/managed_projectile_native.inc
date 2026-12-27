@@ -1,3 +1,4 @@
+#include "managed_stock_medusa.hpp"
 // Damage scales come from the actual local stock actor damage profile and
 // actual managed skeleton. No weapon/health values are provided by a client.
 #include "managed_projectile.hpp"
@@ -51,7 +52,7 @@ std::optional<ProjectileRecipe> damage_recipe(IKinematics& k){
 }
 bool HostParticipant::prepare_damage_bones(const CCustomOutfit* armor){
     auto* level=anchor();if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!active_body_intact()||!resources_||
-       !actor_||(wound_clock_bound_&&!damage_wound_owner(armor))||!actor_->conditions().OXRMP_ProjectileDamageReady(actor_,wound_clock_bound_,false,armor)||!actor_->inventory().m_belt.empty()||actor_->GetOutfit()!=armor||
+       !actor_||(wound_clock_bound_&&!damage_wound_owner(armor))||!actor_->conditions().OXRMP_ProjectileDamageReady(actor_,wound_clock_bound_,false,armor)||!managed_supply::private_medusa_belt_rate(actor_)||actor_->GetOutfit()!=armor||
        actor_->inventory().ItemFromSlot(HELMET_SLOT)||!prepare_damage_difficulty())return false;
     auto* k=actor_->Visual()?actor_->Visual()->dcast_PKinematics():nullptr;
     if(!k||!k->LL_BoneCount()||k->LL_BoneCount()>64)return false;
@@ -94,7 +95,7 @@ bool HostParticipant::apply_projectile_damage(const managed_projectile::Impact& 
 // CWound owner. No stale hitter pointer is retained.
 bool CActorCondition::OXRMP_ProjectileDamageReady(const CActor* owner,bool durable_wounds,bool melee,const CCustomOutfit* armor)const noexcept{
     return owner&&owner==m_object&&owner!=g_actor&&owner->g_Alive()&&OXRMP_MotionConditionLoaded(owner)&&
-       owner->inventory().GetOwner()==static_cast<const CInventoryOwner*>(owner)&&owner->inventory().m_belt.empty()&&
+       owner->inventory().GetOwner()==static_cast<const CInventoryOwner*>(owner)&&oxrmp::managed_supply::private_medusa_belt_rate(owner)&&
        owner->GetOutfit()==armor&&(armor?durable_wounds:!owner->inventory().ItemFromSlot(OUTFIT_SLOT))&&!owner->inventory().ItemFromSlot(HELMET_SLOT)&&
        (durable_wounds?OXRMP_CaptureWounds(owner,armor).has_value():m_WoundVector.empty()&&!m_bIsBleeding)&&m_booster_influences.empty()&&m_fBoostFireWoundImmunity==0.f&&(!melee||m_fBoostWoundImmunity==0.f)&&
        m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f&&

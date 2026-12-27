@@ -17,7 +17,7 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
 constexpr bool supported(na::Verb op)noexcept{
     return op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||
-        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
+        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
@@ -50,7 +50,7 @@ inline bool same_bag(const na::Outcome& a,const na::Outcome& b){
         a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&na::same_reserves(a.weapon,b.weapon)&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&a.weapon.owned==b.weapon.owned&&a.weapon.selected==b.weapon.selected&&a.weapon.fire_mode==b.weapon.fire_mode&&
         a.extended.known==b.extended.known&&a.extended.counts==b.extended.counts&&
         a.jacket_known==b.jacket_known&&a.jacket_carried==b.jacket_carried&&a.jacket_active==b.jacket_active&&
-        a.echo_known==b.echo_known&&a.echo_carried==b.echo_carried&&a.echo_active==b.echo_active&&a.medusa_known==b.medusa_known&&a.medusa_carried==b.medusa_carried;
+        a.echo_known==b.echo_known&&a.echo_carried==b.echo_carried&&a.echo_active==b.echo_active&&a.medusa_known==b.medusa_known&&a.medusa_carried==b.medusa_carried&&a.medusa_belt_active==b.medusa_belt_active;
 }
 inline na::Receipt receipt(nr::Frame ack,std::uint32_t ordinal,na::Outcome value){
     // One explicit current typed receipt version, never arbitrary OV traffic.
@@ -108,6 +108,9 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         if(!na::echo_receipt_follows(req,reply,before))return false;projected.echo_carried=reply.value.echo_carried;
     }else if(na::medusa_verb(req.verb)){
         if(!na::medusa_receipt_follows(req,reply,before))return false;projected.medusa_carried=reply.value.medusa_carried;
+    }else if(na::medusa_belt_verb(req.verb)){
+        if(reply.value.medusa_belt_active!=(req.verb==na::Verb::belt_medusa))return false;
+        projected.medusa_belt_active=reply.value.medusa_belt_active;
     }else if(na::echo_active_verb(req.verb)){
         if(!na::echo_active_receipt_follows(req,reply,before))return false;projected.echo_active=reply.value.echo_active;
     }else if(req.verb==na::Verb::refresh_weapon)return true; // actual new readback, not a local mutation

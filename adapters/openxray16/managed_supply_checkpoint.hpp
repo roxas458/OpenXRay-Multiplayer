@@ -126,7 +126,7 @@ class Handoff {
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
     std::optional<personal::Item> jacket_expected_,echo_expected_,medusa_expected_;
-    std::uint16_t detector_expected_{}; // actual native detector slot, not mere possession
+    std::uint16_t detector_expected_{},belt_expected_{}; // exact native separate slots
     std::optional<personal::NativeWornOutfit> worn_expected_;
     // This local native info owner currently has a restore-only provider.
     // Neither gameplay, a role/socket replacement nor an arbitrary audited
@@ -190,7 +190,7 @@ public:
         jacket_expected_=jacket==next.items.end()?std::nullopt:std::optional<personal::Item>(*jacket);
         const auto echo=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});
         echo_expected_=echo==next.items.end()?std::nullopt:std::optional<personal::Item>(*echo);
-        detector_expected_=next.detector;
+        detector_expected_=next.detector;belt_expected_=next.belt;
         const auto medusa=std::find_if(next.items.begin(),next.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
         medusa_expected_=medusa==next.items.end()?std::nullopt:std::optional<personal::Item>(*medusa);
         survival_expected_=next.survival;worn_expected_=next.native_worn;
@@ -261,7 +261,7 @@ public:
         if(!(expected==worn))return false; // every other item/slot/condition/currency unchanged
         const auto& member=base_->member;
         const auto bytes=personal::encode(member.key,{member.expected_revision,worn});
-        if(bytes.size()<8||(bytes[4]!=9&&((bytes[4]!=10&&bytes[4]!=11&&bytes[4]!=12)||!(bytes[7]&16))))return false;
+        if(bytes.size()<8||(bytes[4]!=9&&((bytes[4]!=10&&bytes[4]!=11&&bytes[4]!=12&&bytes[4]!=13)||!(bytes[7]&16))))return false;
         const auto decoded=personal::decode(member.key,bytes);
         return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
             pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;
@@ -270,7 +270,7 @@ public:
     // worn descriptor. Preserve every other logical row and exact native
     // condition, including the first precise measurement of a pristine coat.
     bool jacket_activation_source(lifetime::Mark owner,const personal::State& before,bool equip)const{
-        if(!owns(owner)||!jacket_expected_||!(worn_expected_==before.native_worn))return false;
+        if(!owns(owner)||!jacket_expected_||before.belt||!(worn_expected_==before.native_worn))return false;
         if(!equip)return !before.hand&&pending_inventory::managed_worn_checkpoint_state(before)&&jacket_damage_source(owner,before);
         if(worn_expected_||!base_||!pending_inventory::managed_state(before)||before.hand||before.detector||
            !before.wounds||!before.metabolism||!before.psy_health_bits||before.survival!=survival_expected_||!medusa_matches(before)||
@@ -305,11 +305,11 @@ public:
     // personal::valid checks that the actual active ID is the same jacket.
     static bool private_worn_readback(const personal::State& audited){
         if(!audited.outfit||!audited.wounds||!audited.metabolism||!audited.psy_health_bits||!personal::valid(audited))return false;
-        auto projected=audited;projected.outfit=0;projected.native_worn.reset();
+        auto projected=audited;projected.outfit=0;projected.native_worn.reset();projected.belt=0;
         return pending_inventory::managed_state(projected);
     }
     bool jacket_damage_source(lifetime::Mark owner,const personal::State& audited)const{
-        if(!(audited.native_worn==worn_expected_))return false;
+        if(audited.belt!=belt_expected_||!(audited.native_worn==worn_expected_))return false;
         if(!owns(owner)||!jacket_expected_||!private_worn_readback(audited)||audited.outfit!=jacket_expected_->id||
            audited.survival!=survival_expected_)return false;
         const auto jacket=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
@@ -391,6 +391,20 @@ public:
            world_drop::count_kind(audited,personal::Kind::echo))return false;
         echo_expected_.reset();return true;
     }
+    bool medusa_belt_source(lifetime::Mark owner,const personal::State& before,bool equip)const{
+        if(!owns(owner)||!base_||!medusa_expected_||!worn_expected_||!jacket_expected_||
+           jacket_expected_->native_outfit!=personal::OutfitSection::sunrise||before.belt!=belt_expected_||
+           !pending_inventory::managed_worn_checkpoint_state(before)||!medusa_matches(before)||
+           !jacket_damage_source(owner,before)||before.detector||before.survival!=survival_expected_)return false;
+        return equip?!before.belt:before.belt==medusa_expected_->id;
+    }
+    bool note_medusa_belt(lifetime::Mark owner,const personal::State& before,const personal::State& after,bool equip){
+        if(!medusa_belt_source(owner,before,equip))return false;
+        auto projected=before;projected.belt=equip?medusa_expected_->id:0;
+        if(equip&&!projected.medusa_clock)projected.medusa_clock=managed_medusa_belt::Clock{};
+        if(!(projected==after)||!pending_inventory::managed_worn_checkpoint_state(after))return false;
+        belt_expected_=after.belt;captured_=after;return true;
+    }
     bool medusa_matches(const personal::State& audited)const{
         const auto a=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::medusa;});
         return bool(medusa_expected_)==(a!=audited.items.end())&&(!medusa_expected_||*a==*medusa_expected_);
@@ -426,7 +440,7 @@ public:
         captured_=audited;return true;
     }
     bool retire(lifetime::Mark owner,const personal::State& audited){
-        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_checkpoint_state(audited)||audited.detector!=detector_expected_||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
+        if(!borrowed_||!open_.same(owner)||!base_||!pending_inventory::managed_checkpoint_state(audited)||audited.detector!=detector_expected_||audited.belt!=belt_expected_||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return false;
@@ -435,7 +449,7 @@ public:
     std::optional<personal_checkpoint_native::Capture> snapshot_live(const Source& durable,lifetime::Mark owner,
             const personal::State& audited) const{
         using namespace personal_checkpoint_native;
-        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_checkpoint_state(audited)||audited.detector!=detector_expected_||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
+        if(!owns(owner)||!base_||!valid(durable)||!same(*base_,durable)||!pending_inventory::managed_checkpoint_state(audited)||audited.detector!=detector_expected_||audited.belt!=belt_expected_||!(audited.native_worn==worn_expected_)||audited.survival!=survival_expected_||!medusa_matches(audited)||
            !personal::retains_wound_knowledge(base_->member.state,audited)||!personal::retains_condition_knowledge(base_->member.state,audited)||!personal::retains_metabolism_knowledge(base_->member.state,audited)||
            !closed_pm_continuity(captured_?*captured_:base_->member.state,audited,&jacket_expected_,&echo_expected_)||
            (captured_&&(!personal::retains_wound_knowledge(*captured_,audited)||!personal::retains_condition_knowledge(*captured_,audited)||!personal::retains_metabolism_knowledge(*captured_,audited))))return {};

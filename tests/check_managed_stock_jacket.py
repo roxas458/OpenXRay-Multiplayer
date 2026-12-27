@@ -166,7 +166,7 @@ layout=read('adapters/openxray16/managed_ruck_layout.hpp')
 assert 'held,escrow,outfit' in layout and '(outfit&&*outfit<n?1u:0u)' in layout and '*outfit!=*escrow' in layout and '*outfit!=*held' in layout
 ordered(ruck,'stock_layout()const','ItemFromSlot(OUTFIT_SLOT)','layout.outfit=n','change_native_outfit(','layout->all_before(at)','layout->ruck_before(at)',
         'jacket->set_outfit_slot','shape(se_)','jacket->set_outfit_slot(inv_,*u.entity,expected,!equip,all,offset)',
-        'unit_ok(u,true,outside,held,worn)','!held&&!worn&&inv_.m_ruck[r]','layout->held==n||layout->outfit==n','s.outfit=outfit.logical',
+        'unit_ok(u,true,outside,held,worn,belted)','!held&&!worn&&!belted&&inv_.m_ruck[r]','layout->held==n||layout->outfit==n','s.outfit=outfit.logical',
         'bool unlink(','change_native_outfit(at,false,*row,exact)','inv_.m_all.clear()')
 assert 'state.outfit||(state.detector&&state.hand)' in policy
 assert 'change_native_outfit(' not in reg

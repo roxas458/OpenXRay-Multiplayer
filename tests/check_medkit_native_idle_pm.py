@@ -34,7 +34,7 @@ ordered(body,'HostParticipant::body_native_exact','base_dormant()','oxrmp_host_p
 host=read('native_host_participant.inc')
 assert 'ruck_?!ruck_->shape(*cse)' in host and 'ruck_?ruck_->local_shape(a)' in host
 bag=read('managed_stock_ruck.hpp')
-ordered(bag,'std::optional<RuckLayout> stock_layout()','GetNextActiveSlot()!=active','INV_SLOT_2','bool shape(const CSE_ALifeCreatureActor& row)','unit_ok(u,true,outside,held,worn)','se_.children[k]!=u.entity->ID')
+ordered(bag,'std::optional<RuckLayout> stock_layout()','GetNextActiveSlot()!=active','INV_SLOT_2','bool shape(const CSE_ALifeCreatureActor& row)','unit_ok(u,true,outside,held,worn,belted)','se_.children[k]!=u.entity->ID')
 provider=read('managed_medkit_registry.inc').split('native_guest_action::Outcome consume_managed_medkit',1)[1].split('struct MetabolismSupplyResult',1)[0]
 ordered(provider,'managed_medkit_inventory(r)','medkit_condition(known)','damage_wound_owner()','bag.debit_plan','selected_medicine','medkit_treatment_ready','bag.commit_debit','apply_medkit_treatment','*after==expected')
 assert 'SetActiveSlot(' not in code and 'UseBy(' not in code

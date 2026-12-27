@@ -1,5 +1,6 @@
 #pragma once
 #include "managed_stock_local.hpp"
+#include "managed_stock_medusa.hpp"
 #include "managed_stock_cartridge.hpp"
 #include "stock_weapon_animation.hpp"
 #include "oxrmp/appearance.hpp"
@@ -453,7 +454,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         const auto* actor=dynamic_cast<const CActor*>(this->H_Parent());
         if(!actor||actor==g_actor||actor->ID()==0||actor->ID()==UINT16_MAX||&actor->inventory()!=inv||
            inv->GetOwner()!=static_cast<const CInventoryOwner*>(actor)||inv->m_slots.empty()||
-           inv->m_slots.size()!=std::size_t(inv->LastSlot())+1u||!inv->m_belt.empty()||!inv->m_activ_last_items.empty()||
+           inv->m_slots.size()!=std::size_t(inv->LastSlot())+1u||!private_medusa_belt_rate(actor)||!inv->m_activ_last_items.empty()||
            inv->GetPrevActiveSlot()!=NO_ACTIVE_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),self)!=1)return false;
         const auto target=equipped_?config_.native_slot:NO_ACTIVE_SLOT;
         const auto active=inv->GetActiveSlot();

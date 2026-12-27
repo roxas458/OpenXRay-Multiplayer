@@ -42,6 +42,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         text=journal_view::tr(ru,"Echo activated (host native detector)",u8"Отклик активирован (нативный детектор хоста)");
     else if(verb==na::Verb::deactivate_echo&&view->status==na::Status::applied&&view->native_echo_deactivate)
         text=journal_view::tr(ru,"Echo put away (carried)",u8"Отклик убран в рюкзак");
+    else if(verb==na::Verb::belt_medusa&&view->status==na::Status::applied&&view->native_medusa_belt)
+        text=journal_view::tr(ru,"Jellyfish placed on actual native belt",u8"Медуза закреплена на поясе");
+    else if(verb==na::Verb::unbelt_medusa&&view->status==na::Status::applied&&view->native_medusa_unbelt)
+        text=journal_view::tr(ru,"Jellyfish returned to backpack",u8"Медуза возвращена в рюкзак");
     else if(verb==na::Verb::pickup_medusa&&view->status==na::Status::applied&&view->native_medusa_pickup)
         text=journal_view::tr(ru,"Jellyfish picked up (actual private custody)",u8"Медуза подобрана (личный рюкзак подтверждён)");
     else if(verb==na::Verb::drop_echo&&view->status==na::Status::applied&&view->native_echo_drop)
@@ -159,9 +163,12 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         line(std::move(echo),top+11.f*spacing);
     }
     if(view->medusa_known){
-        std::string medusa=view->medusa_carried?journal_view::tr(ru,"Jellyfish: 1 (carried only)",u8"Медуза: 1 (только в рюкзаке)"):
+        std::string medusa=view->medusa_belt_active?journal_view::tr(ru,"Jellyfish: on host native belt",u8"Медуза: на поясе игрока"):
+            view->medusa_carried?journal_view::tr(ru,"Jellyfish: 1 (carried only)",u8"Медуза: 1 (только в рюкзаке)"):
             journal_view::tr(ru,"Jellyfish: 0",u8"Медуза: 0");
         if(na::medusa_available(na::Verb::pickup_medusa,*view))medusa+=" | "+std::string(journal_view::tr(ru,";: pick up visible nearby Jellyfish",u8";: подобрать видимую Медузу рядом"));
+        if(na::medusa_belt_available(view->medusa_belt_active?na::Verb::unbelt_medusa:na::Verb::belt_medusa,*view))
+            medusa+=" | "+std::string(view->medusa_belt_active?journal_view::tr(ru,"[: return to backpack",u8"[: убрать в рюкзак"):journal_view::tr(ru,"[: put on belt",u8"[: закрепить на поясе"));
         line(std::move(medusa),top+12.f*spacing);
     }
     font->SetColor(old);

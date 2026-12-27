@@ -36,6 +36,7 @@
 #include <variant>
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_life_edge.hpp"
+#include "Actor_Flags.h"
 #include "party_rollback_hooks.hpp"
 #include "native_guest_motion_native.hpp"
 #include "managed_supply_hooks.hpp"

@@ -183,9 +183,11 @@ int main(int argc,char** argv){
         npc_scene::host_preview_capable(npc_scene::controlled_host_capability));
     npc_scene::HostFrame hf{t,1,host_visual};const auto hb=npc_scene::wire::host_encode(hf);
     CHECK(hb.size()==63&&npc_scene::wire::host_decode(hb.data(),hb.size())&&!npc_scene::wire::host_decode(hb.data(),hb.size()-1));
-    npc_scene::HostMirror hm;CHECK(hm.apply(t,hf)&&hm.view()->actor==*host_visual&&!hm.apply(t,hf));
-    auto foreign=hf;foreign.sequence=2;foreign.token.serial++;CHECK(!hm.apply(t,foreign));
-    hf.sequence=2;hf.actor.reset();CHECK(hm.apply(t,hf)&&!hm.view());
+    npc_scene::HostMirror hm;const auto received=std::chrono::steady_clock::time_point{}+std::chrono::seconds(5);
+    CHECK(hm.apply(t,hf,received)&&hm.view()->actor==*host_visual&&hm.view()->received==received&&
+          hm.view()->nominal==npc_scene::host_preview_period&&!hm.apply(t,hf,received+std::chrono::milliseconds(20)));
+    auto foreign=hf;foreign.sequence=2;foreign.token.serial++;CHECK(!hm.apply(t,foreign,received));
+    hf.sequence=2;hf.actor.reset();CHECK(hm.apply(t,hf,received+std::chrono::milliseconds(100))&&!hm.view());
     auto foot=npc_scene::pose(*host_visual);
     CHECK(!npc_scene::host_body_visible(foot,{0.f,2.55f,4.f}));
     CHECK(npc_scene::host_body_visible(foot,{1.f,2.55f,4.f}));

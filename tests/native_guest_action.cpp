@@ -686,6 +686,15 @@ int main(){
     auto wrong_outfit=sunrise_bag;wrong_outfit.image->rows.back().native_outfit=personal::OutfitSection(2);
     CHECK(rb::wire::encode(wrong_outfit).empty());
 
+    auto belted_bag=sunrise_bag;belted_bag.image->outfit=50;
+    belted_bag.image->rows.push_back({53,personal::Kind::medusa,1,1000,0});belted_bag.image->belt=53;
+    const auto oh5=rb::wire::encode(belted_bag);CHECK(!oh5.empty()&&oh5[2]==5);
+    const auto read_oh5=rb::wire::decode(oh5.data(),oh5.size());CHECK(read_oh5&&read_oh5->image&&*read_oh5->image==*belted_bag.image);
+    for(std::size_t n=0;n<oh5.size();++n)CHECK(!rb::wire::decode(oh5.data(),n));
+    auto fake_belt=belted_bag;fake_belt.image->belt=50;CHECK(rb::wire::encode(fake_belt).empty());
+    fake_belt=belted_bag;fake_belt.image->outfit=0;CHECK(rb::wire::encode(fake_belt).empty());
+    CHECK(rb::wire::encode(sunrise_bag)==outfit_bytes);
+
     auto ammo_bag=sunrise_bag;personal::Item original_ammo{51,personal::Kind::ammo,15,1000,0};original_ammo.native_ammo=nw::Ammo::fmj9x19;
     ammo_bag.image->rows.push_back(original_ammo);
     const auto oh4=rb::wire::encode(ammo_bag);CHECK(!oh4.empty()&&oh4[2]==4);
@@ -790,6 +799,29 @@ int main(){
     CHECK(!ri::follows(medusa_request,forged_medusa,*signed_medusa_before));
     forged_medusa=signed_medusa;++forged_medusa.value.medkits;
     CHECK(!ri::follows(medusa_request,forged_medusa,*signed_medusa_before));
+    auto belt_ready=armor17_worn;belt_ready.status=na::Status::idle;belt_ready.native_jacket_activate=false;
+    belt_ready.medusa_known=belt_ready.medusa_carried=belt_ready.medusa_belt_available=true;
+    belt_ready.weapon.reserves_known=true;belt_ready.weapon.reserves=na::reserve_counts(belt_ready.weapon);
+    belt_ready.weapon.reserves[3]=11;belt_ready.weapon.reserve=belt_ready.weapon.reserves[na::reserve_channel(belt_ready.weapon)];
+    CHECK(ri::available(na::Verb::belt_medusa,belt_ready)&&!ri::available(na::Verb::unbelt_medusa,belt_ready));
+    const na::Request belt_request{ack,na::Verb::belt_medusa,199};
+    auto belt_receipt=ri::receipt(ack,199,belt_ready);belt_receipt.value.status=na::Status::applied;
+    belt_receipt.value.jacket_activation_available=false;
+    belt_receipt.value.medusa_belt_active=belt_receipt.value.native_medusa_belt=true;
+    const auto ov23=na::wire::encode(belt_receipt);CHECK(!ov23.empty()&&ov23[3]==23);
+    const auto decoded_ov23=na::wire::receipt(ov23.data(),ov23.size());
+    CHECK(decoded_ov23&&decoded_ov23->value.weapon.reserves[3]==11&&ri::follows(belt_request,*decoded_ov23,belt_ready));
+    auto dishonest_belt=belt_receipt;dishonest_belt.value.native_medusa_belt=false;CHECK(!ri::follows(belt_request,dishonest_belt,belt_ready));
+    dishonest_belt=belt_receipt;++dishonest_belt.value.medkits;CHECK(!ri::follows(belt_request,dishonest_belt,belt_ready));
+    CHECK(!ri::available(na::Verb::deactivate_jacket,belt_receipt.value));
+    auto after_belt=belt_receipt.value;after_belt.status=na::Status::idle;after_belt.native_medusa_belt=false;
+    panel.clear();panel.focus(true);panel.update(belt_ready,true);panel.medusa_belt_key(true);CHECK(panel.take()==na::Verb::belt_medusa);
+    panel.sent(na::Verb::belt_medusa);panel.update(after_belt,true);panel.medusa_belt_key(true);CHECK(!panel.take());
+    panel.medusa_belt_key(false);panel.medusa_belt_key(true);CHECK(panel.take()==na::Verb::unbelt_medusa);
+    const na::Request unbelt_request{ack,na::Verb::unbelt_medusa,200};
+    auto unbelt_receipt=ri::receipt(ack,200,after_belt);unbelt_receipt.value.status=na::Status::applied;
+    unbelt_receipt.value.medusa_belt_active=false;unbelt_receipt.value.native_medusa_unbelt=true;
+    CHECK(ri::follows(unbelt_request,unbelt_receipt,after_belt));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

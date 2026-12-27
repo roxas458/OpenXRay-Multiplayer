@@ -171,7 +171,7 @@ public:
         }
         Presentation fresh{std::make_shared<const npc_scene::Image>(npc_scene::Image{std::uint32_t(f.serial),f.living}),now,
             std::make_shared<const census::Frame>(*f.roster),{}};
-        if(f.host)fresh.host=npc_scene::HostImage{std::uint32_t(f.serial),*f.host};
+        if(f.host)fresh.host=npc_scene::HostImage{std::uint32_t(f.serial),*f.host,now,period};
         slots_=next;role_=f.role;shown_=std::move(fresh);sequence_=f.serial;return true;
     }
     std::optional<Presentation> fresh(Clock::time_point now)const{

@@ -27,12 +27,12 @@ ordered(core,"na::echo_verb(op)||na::medusa_verb(op)","restricted","!o.native_ec
         "na::echo_receipt_follows","projected.echo_carried","na::medusa_receipt_follows",
         "projected.medusa_carried","same_bag(projected,reply.value)")
 net=read("net/src/checkpoint_native_inventory_impl.inc")
-ordered(net,"value.capabilities=0","value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false",
+ordered(net,"value.capabilities=0","value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false",
         "checkpoint_inventory_stamp_current","ri::same_bag","value.echo_pickup_available=inv.stamp->value.echo_pickup_available",
         "value.medusa_pickup_available=inv.stamp->value.medusa_pickup_available")
 guest=read("net/src/checkpoint_native_inventory_endpoint.inc")
-ordered(guest,"value.status=na::Status::idle","value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false",
-        "value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=false")
+ordered(guest,"value.status=na::Status::idle","value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false",
+        "value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=value.native_medusa_belt=value.native_medusa_unbelt=false")
 assert "inventory_actions_.echo_key(down)" in read(a+"remote_checkpoint_scene_owner.inc")
 assert "inventory_actions_.medusa_key(down)" in read(a+"remote_checkpoint_scene_owner.inc")
 fixture=read("tests/native_guest_action.cpp")

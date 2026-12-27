@@ -340,7 +340,7 @@ bool service_probe(const ENetEvent& e){
     if(npc_scene::wire::host_header(d,n)){
         if(!host_preview_requested||!live_confirmed||!remote_offer||!probe_guest||!probe_guest->complete())return false;
         const auto f=npc_scene::wire::host_decode(d,n);
-        if(!f||!host_preview_mirror.apply(remote_offer->token,*f))return false;
+        if(!f||!host_preview_mirror.apply(remote_offer->token,*f,now))return false;
         host_preview_received=now;return true;
     }
     if(observer_journal::wire::prefix(d,n)){

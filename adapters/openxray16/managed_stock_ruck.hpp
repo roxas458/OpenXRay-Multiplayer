@@ -104,6 +104,7 @@ private:
     PsyCapture psy_capture_;
     SurvivalCapture survival_capture_;
     WornCapture worn_capture_;
+    bool medusa_clock_bound_{};std::optional<managed_medusa_belt::Clock> medusa_clock_;
     const CInifile* settings_{pSettings};
     static std::unique_ptr<LocalUnit> create_local(const resident_inventory::SupplyRecipe& r){
         if(r.cls==resident_inventory::NativeSupply::cop_food)return std::make_unique<Local<CFoodItem>>(r);
@@ -122,12 +123,12 @@ private:
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot)if(inv_.ItemFromSlot(slot))return false;
         return true;
     }
-    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false) const {
+    bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false,bool belted=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
         const bool pm=personal::weapon_kind(u.kind),ammo=personal::ammo_kind(u.kind),jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
         // The immutable installed recipe was checked at construction. On every
         // bag census recheck only live factory/section identity plus actual native state.
-        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
+        const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held))||(belted&&(!medusa||!linked||in_escrow||held||worn)))return false;
         constexpr u32 stripped=CSE_ALifeObject::flCanSave|CSE_ALifeObject::flInteractive|CSE_ALifeObject::flUsefulForAI|CSE_ALifeObject::flVisibleForAI;
         if(u.entity->m_flags.get()!=(u.world_flags&~stripped))return false;
         // Same complete real private object/CSE ownership proof for every
@@ -173,7 +174,7 @@ private:
         const auto held_slot=actual_weapon?actual_weapon->native_weapon_slot():DETECTOR_SLOT;
         return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&
             (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==held_slot&&inv_.GetActiveSlot()==(pm?held_slot:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):
-             worn?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==OUTFIT_SLOT&&inv_.ItemFromSlot(OUTFIT_SLOT)==&i):i.CurrPlace()==eItemPlaceRuck);
+             worn?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==OUTFIT_SLOT&&inv_.ItemFromSlot(OUTFIT_SLOT)==&i):belted?(i.CurrPlace()==eItemPlaceBelt&&inv_.m_belt.size()==1&&inv_.m_belt.front()==&i):i.CurrPlace()==eItemPlaceRuck);
     }
     // Derive independently the real held/offhand unit and outfit from the
     // native slots, not the serialized profile. No unknown slot or local
@@ -191,14 +192,18 @@ private:
         auto* held=pm?pm:echo;const auto slot_id=pm?active:echo?DETECTOR_SLOT:NO_ACTIVE_SLOT;
         const auto* outfit=inv_.LastSlot()>=OUTFIT_SLOT?inv_.ItemFromSlot(OUTFIT_SLOT):nullptr;
         if(held&&outfit==held)return {};
+        if(inv_.m_belt.size()>1)return {};
+        const auto* belt=inv_.m_belt.empty()?nullptr:inv_.m_belt.front();
+        if(belt&&(!outfit||belt==held||belt==outfit||!private_medusa_belt_rate(&actor_)))return {};
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){
             const auto* item=inv_.ItemFromSlot(slot);
             if(item&&((slot!=slot_id||item!=held)&&(slot!=OUTFIT_SLOT||item!=outfit)))return {};
         }
         for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
             if(u.local&&&u.local->item()==held){if(layout.held||(pm?!personal::weapon_kind(u.kind):u.kind!=personal::Kind::echo))return {};layout.held=n;}
-            if(u.local&&&u.local->item()==outfit){if(layout.outfit||u.kind!=personal::Kind::jacket)return {};layout.outfit=n;}}
-        if((held&&!layout.held)||(outfit&&!layout.outfit))return {};
+            if(u.local&&&u.local->item()==outfit){if(layout.outfit||u.kind!=personal::Kind::jacket)return {};layout.outfit=n;}
+            if(u.local&&&u.local->item()==belt){if(layout.belt||u.kind!=personal::Kind::medusa)return {};layout.belt=n;}}
+        if((held&&!layout.held)||(outfit&&!layout.outfit)||(belt&&!layout.belt))return {};
         return layout.valid()?std::optional<RuckLayout>(layout):std::nullopt;
     }
     bool change_native_hand(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
@@ -233,13 +238,26 @@ private:
         catch(...){std::terminate();}
         return false;
     }
+    bool change_native_medusa_belt(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
+        if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
+        const auto layout=stock_layout();auto& u=units_[at];auto* medusa=dynamic_cast<LocalMedusa<CGraviArtefact>*>(u.local.get());
+        if(!layout||!layout->outfit||!medusa||!u.ticket||u.kind!=personal::Kind::medusa||
+           u.logical!=expected.id||!actual(*u.entity)||(equip?bool(layout->belt):(layout->belt!=std::optional<std::size_t>(at))))return false;
+        const auto row=medusa_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
+        const auto all=layout->all_before(at),ruck=layout->ruck_before(at);
+        if(!medusa->set_private_belt(inv_,*u.entity,*row,equip,all,ruck))return false;
+        try{if(shape(se_)&&actual(*u.entity))return true;}catch(...){}
+        try{if(!medusa->set_private_belt(inv_,*u.entity,*row,!equip,all,ruck)||!shape(se_))std::terminate();}
+        catch(...){std::terminate();}
+        return false;
+    }
     // Native slot primitive only; the verified skin transaction and complete
     // condition/wear owner must still precede any live invocation. It does
     // not permit an active outfit to enter managed_state or a public receipt.
     bool change_native_outfit(std::size_t at,bool equip,const personal::Item& expected,const Exact& actual){
         if(!actual||pending_||!shape(se_)||at>=units_.size())return false;
         const auto layout=stock_layout();auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
-        if(!layout||!jacket||!u.ticket||u.kind!=personal::Kind::jacket||u.logical!=expected.id||!actual(*u.entity)||
+        if(!layout||layout->belt||!jacket||!u.ticket||u.kind!=personal::Kind::jacket||u.logical!=expected.id||!actual(*u.entity)||
            (equip?bool(layout->outfit):(layout->outfit!=std::optional<std::size_t>(at))))return false;
         const auto row=jacket_exact(*u.local,*u.entity,u.logical);if(!row||!(*row==expected))return false;
         const auto all=layout->all_before(at),offset=layout->ruck_before(at);
@@ -301,7 +319,7 @@ private:
         catch(...){return {};}
         if(!scope.owner.alive()||!shape(se_)||!target.shape(target.se_)||!exact(*candidate.entity))return {};
         const auto source_layout=stock_layout(),target_layout=target.stock_layout();
-        if(!source_layout||!target_layout||source_layout->held==n||source_layout->outfit==n||source_layout->escrow==n)return {};
+        if(!source_layout||!target_layout||source_layout->held==n||source_layout->outfit==n||source_layout->belt==n||source_layout->escrow==n)return {};
         const auto source_ruck=source_layout->ruck_before(n),target_ruck=target_layout->ruck_before(at);
         const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
         auto ticket=scope.gate.move_child(scope.owner,
@@ -411,6 +429,72 @@ public:
         if(!attached_||!psy_capture_||survival_capture_||!read)return false;
         survival_capture_=std::move(read);return true;
     }
+    bool bind_medusa_clock(const std::optional<managed_medusa_belt::Clock>& restored){
+        if(!attached_||medusa_clock_bound_||(restored&&!managed_medusa_belt::valid(*restored))||!shape(se_))return false;
+        medusa_clock_=restored;medusa_clock_bound_=true;return true;
+    }
+    struct MedusaTick {
+        std::optional<managed_medusa_belt::Clock> before,next;
+        std::uint16_t belt{};float due{};
+    };
+    // This exact stock bag/custody owns the only per-role radiation pulse.
+    // Preview changes neither the real local slot nor the saved clock.
+    std::optional<MedusaTick> plan_medusa_tick(float seconds)const{
+        if(!medusa_clock_bound_||!shape(se_))return {};
+        const auto layout=stock_layout();if(!layout)return {};
+        const auto belt=layout->belt?units_[*layout->belt].logical:0u;
+        if(!medusa_clock_)return belt?std::nullopt:std::optional<MedusaTick>{MedusaTick{}};
+        const auto rate=private_medusa_belt_rate(&actor_);if(!rate)return {};
+        const auto tick=managed_medusa_belt::advance(*medusa_clock_,seconds,*rate);if(!tick)return {};
+        return MedusaTick{medusa_clock_,tick->next,u16(belt),tick->due};
+    }
+    bool commit_medusa_tick(const MedusaTick& tick){
+        if(!medusa_clock_bound_||medusa_clock_!=tick.before||!shape(se_)||(tick.next&&!managed_medusa_belt::valid(*tick.next)))return false;
+        const auto layout=stock_layout();if(!layout||(layout->belt?units_[*layout->belt].logical:0u)!=tick.belt)return false;
+        medusa_clock_=tick.next;return true;
+    }
+    bool medusa_clock_known()const noexcept{return medusa_clock_.has_value();}
+    std::optional<std::optional<managed_medusa_belt::Clock>> capture_medusa_clock()const{
+        if(!medusa_clock_bound_||!shape(se_)||(medusa_clock_&&!managed_medusa_belt::valid(*medusa_clock_)))return {};
+        return std::optional<std::optional<managed_medusa_belt::Clock>>(std::in_place,medusa_clock_);
+    }
+    bool medusa_delta_pending()const noexcept{return medusa_clock_&&medusa_clock_->pending_bits!=0;}
+    // Readiness from this exact installed private child, not section or
+    // possession alone. The real bounded stock grid is rechecked at commit.
+    bool can_change_medusa_belt(const personal::State& before,bool equip,const Exact& actual,const Own& owned){
+        if(!actual||!owned||!medusa_clock_bound_||!before.native_worn||!before.wounds||!before.metabolism||
+           !before.psy_health_bits||before.detector||!pending_inventory::managed_worn_checkpoint_state(before)||
+           !shape(se_)||(equip?before.belt!=0:before.belt==0)||pending_)return false;
+        const auto current=capture(actual);if(!current||!(*current==before))return false;
+        const auto row=std::find_if(before.items.begin(),before.items.end(),[](const auto& item){return item.kind==personal::Kind::medusa;});
+        if(row==before.items.end()||(!equip&&before.belt!=row->id))return false;
+        const auto it=std::find_if(units_.begin(),units_.end(),[&](const auto& unit){return unit.logical==row->id&&unit.kind==personal::Kind::medusa;});
+        if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark())||!actual(*it->entity))return false;
+        auto* local=dynamic_cast<LocalMedusa<CGraviArtefact>*>(it->local.get());
+        return local&&local->belt_owner(actor_)&&local->belt_logical()==before.belt&&
+            local->exact(*it->entity,row->id)==std::optional<personal::Item>(*row);
+    }
+    managed_supply::reload::Outcome set_medusa_belt(const personal::State& before,bool equip,const Exact& actual,const Own& owned){
+        using S=managed_supply::reload::Status;
+        if(!actual||!owned||!medusa_clock_bound_||!before.native_worn||!before.wounds||!before.metabolism||
+           !before.psy_health_bits||before.detector||!pending_inventory::managed_worn_checkpoint_state(before)||
+           !shape(se_)||(equip?before.belt!=0:before.belt==0))return {S::denied,before};
+        const auto current=capture(actual);if(!current||!(*current==before))return {S::denied,before};
+        const auto row=std::find_if(before.items.begin(),before.items.end(),[](const auto& item){return item.kind==personal::Kind::medusa;});
+        if(row==before.items.end()||(!equip&&before.belt!=row->id))return {S::denied,before};
+        const auto it=std::find_if(units_.begin(),units_.end(),[&](const auto& unit){return unit.logical==row->id&&unit.kind==personal::Kind::medusa;});
+        if(it==units_.end()||!it->ticket||!owned(*it->entity,*it->ticket,it->born.mark()))return {S::denied,before};
+        const auto at=std::size_t(it-units_.begin());const auto prior=medusa_clock_;
+        if(!change_native_medusa_belt(at,equip,*row,actual))return {S::denied,before};
+        if(equip&&!medusa_clock_)medusa_clock_=managed_medusa_belt::Clock{};
+        auto expected=before;expected.belt=equip?row->id:0;expected.medusa_clock=medusa_clock_;
+        const auto after=capture(actual);
+        if(after&&*after==expected&&owned(*it->entity,*it->ticket,it->born.mark()))return {S::applied,after};
+        medusa_clock_=prior;
+        if(!change_native_medusa_belt(at,!equip,*row,actual)||!(capture(actual)==std::optional<personal::State>(before)))return {S::recovery,{}};
+        return {S::denied,before};
+    }
+
     bool bind_worn_capture(WornCapture read){
         if(!attached_||!survival_capture_||worn_capture_||!read)return false;
         worn_capture_=std::move(read);return true;
@@ -457,13 +541,13 @@ public:
         const auto layout=stock_layout();if(!layout)return false;
         if(!attached_||&row!=&se_||settings_!=pSettings||row.owner!=&client_||client_.owner!=&row||se_.m_dwMoney!=money_||
            actor_.get_money()!=money_||inv_.GetOwner()!=static_cast<const CInventoryOwner*>(&actor_)||actor_.ID()!=se_.ID||
-           inv_.m_all.size()!=layout->all_count()||inv_.m_ruck.size()!=layout->ruck_count()||row.children.size()!=layout->all_count()||!inv_.m_belt.empty()||!inv_.m_activ_last_items.empty())return false;
+           inv_.m_all.size()!=layout->all_count()||inv_.m_ruck.size()!=layout->ruck_count()||row.children.size()!=layout->all_count()||inv_.m_belt.size()!=unsigned(bool(layout->belt))||!inv_.m_activ_last_items.empty())return false;
         for(std::size_t n=0;n<units_.size();++n){
-            const auto& u=units_[n];const bool outside=layout->escrow&&*layout->escrow==n,held=layout->held&&*layout->held==n,worn=layout->outfit&&*layout->outfit==n;
-            if(!unit_ok(u,true,outside,held,worn))return false;
+            const auto& u=units_[n];const bool outside=layout->escrow&&*layout->escrow==n,held=layout->held&&*layout->held==n,worn=layout->outfit&&*layout->outfit==n,belted=layout->belt&&*layout->belt==n;
+            if(!unit_ok(u,true,outside,held,worn,belted))return false;
             if(outside)continue;
             const auto k=layout->all_before(n),r=layout->ruck_before(n);
-            if(inv_.m_all[k]!=&u.local->item()||se_.children[k]!=u.entity->ID||(!held&&!worn&&inv_.m_ruck[r]!=&u.local->item()))return false;
+            if(inv_.m_all[k]!=&u.local->item()||se_.children[k]!=u.entity->ID||(!held&&!worn&&!belted&&inv_.m_ruck[r]!=&u.local->item()))return false;
         }
         return true;
     }
@@ -477,7 +561,7 @@ private:
         const auto found=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         if(found==units_.end()||!actual(*found->entity))return {};
         const auto n=std::size_t(found-units_.begin());auto& item=found->local->item();
-        const auto layout=stock_layout();if(!layout||layout->held==n||layout->outfit==n)return {};const auto ruck_at=layout->ruck_before(n);
+        const auto layout=stock_layout();if(!layout||layout->held==n||layout->outfit==n||layout->belt==n)return {};const auto ruck_at=layout->ruck_before(n);
         pending_.emplace(Pending{n,{}}); // allocate the new one-shot generation before relinquishing custody
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+ruck_at);se_.children.erase(se_.children.begin()+n);
         found->local->parent(nullptr);item.m_pInventory=nullptr;item.m_ItemCurrPlace.type=eItemPlaceUndefined;found->entity->ID_Parent=UINT16_MAX;
@@ -546,6 +630,7 @@ private:
         if(layout->held){const auto& held=units_[*layout->held];
             if(personal::weapon_kind(held.kind))s.hand=held.logical;else if(held.kind==personal::Kind::echo)s.detector=held.logical;else return {};}
         if(layout->outfit){const auto& outfit=units_[*layout->outfit];if(outfit.kind!=personal::Kind::jacket)return {};s.outfit=outfit.logical;}
+        if(layout->belt){const auto& medusa=units_[*layout->belt];if(medusa.kind!=personal::Kind::medusa)return {};s.belt=medusa.logical;}
         for(const auto& u:units_){if(!actual(*u.entity))return {};
             if(personal::weapon_kind(u.kind)){
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
@@ -629,6 +714,8 @@ public:
             try{s.native_worn=worn_capture_(*jacket,*u.entity,u.logical);}catch(...){return {};}
             if(!s.native_worn||!shape(se_))return {};
         }
+        if(medusa_clock_){if(!medusa_clock_bound_||!s.metabolism||!s.psy_health_bits||!shape(se_))return {};s.medusa_clock=medusa_clock_;}
+        if(s.belt&&!s.medusa_clock)return {};
         return pending_inventory::managed_checkpoint_state(s)?std::optional<personal::State>{std::move(s)}:std::nullopt;
     }
 private:
@@ -1055,7 +1142,7 @@ public:
         if(!visit||!reload::journal().owns(transaction)||pending_||world_drop::journal().blocked()||
            world_pickup::journal().blocked()||npc_handoff::journal().blocked())return false;
         const auto before=capture(actual);auto* jacket=exact_worn_jacket(actual,owned);
-        const auto layout=stock_layout();if(!before||!before->native_worn||!jacket||!layout||!layout->outfit)return false;
+        const auto layout=stock_layout();if(!before||!before->native_worn||before->belt||!jacket||!layout||!layout->outfit||layout->belt)return false;
         const auto at=*layout->outfit;auto& u=units_[at];const auto* entity=u.entity.get();
         const auto logical=u.logical, id=entity->ID;const auto birth=u.born.mark(),bag=identity_.mark();const auto ticket=*u.ticket;
         const auto row=jacket_exact(*u.local,*entity,logical);if(!row)return false;
@@ -1410,6 +1497,8 @@ public:
         if(!remove||!exact||!cancel_pending(exact)||!shape(se_))return false;
         for(const auto& u:units_)if(!exact(*u.entity))return false;
         const auto layout=stock_layout();if(!layout)return false;
+        if(layout->belt){const auto at=*layout->belt;auto& u=units_[at];const auto row=medusa_exact(*u.local,*u.entity,u.logical);
+            if(!row||!change_native_medusa_belt(at,false,*row,exact))return false;}
         if(layout->held){const auto at=*layout->held;auto& u=units_[at];
             if(personal::weapon_kind(u.kind)){const auto row=pm_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_hand(at,false,*row,exact))return false;}
             else if(u.kind==personal::Kind::echo){const auto row=echo_exact(*u.local,*u.entity,u.logical);if(!row||!change_native_echo(at,false,*row,exact))return false;}

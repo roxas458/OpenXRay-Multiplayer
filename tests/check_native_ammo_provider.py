@@ -11,7 +11,7 @@ p=read('core/include/oxrmp/personal_profile.hpp')
 ordered(p,'native_outfit{}','native_ammo{}','bool ammo_kind','Ammo ammo_type','a.native_ammo==b.native_ammo',
         'bool(i.native_ammo)!=(i.kind==Kind::ammo)','native_weapon::private_cartridge_index(*i.native_ammo)',
         'ammo?12:outfits?11:weapons?10','detail::put(b,weapons,1)','detail::put(b,outfits,1)','detail::put(b,ammo,1)',
-        'std::uint8_t(*item.native_ammo)','if(ammo||outfits||weapons||precise','ammo_version=b[4]==12',
+        'std::uint8_t(*item.native_ammo)','if(belt_clock||ammo||outfits||weapons||precise','ammo_version=b[4]==12',
         'if(outfit_version)','outfit_header_bytes+count*outfit_row_bytes','if(ammo_version)','ammo_header_bytes+count*ammo_row_bytes',
         'if(outfit_version)','row->native_outfit=section','if(ammo_version)','row->kind!=Kind::ammo','row->native_ammo=section','!valid(r.state)')
 r=read(a+'managed_pm_reload.hpp');ordered(r,'pm_recipe::item(*pm)','personal::ammo_kind(row.kind)&&personal::ammo_type(row)==pm_recipe::loaded_ammo(*pm)',
@@ -46,13 +46,13 @@ ordered(reg,'value.weapon.reserves=na::reserve_counts','value.ammo_pickup_availa
         'grant_removed_supply','bag.capture','same_independent_equipment_peers','wp::journal().credited','note_ammo_pickup','native_ammo_pickup=personal::ammo_type(*key.ammo)')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
 ordered(wire,'pickup_weapon,cycle_weapon,pickup_ammo','reserves_known{}','reserve_counts','reserve_boxes','o.ammo_pickup_available&&','native_ammo_count',
-        'expected==reserve_counts(b)','start(primary_extension?22:ammo?21','if(ammo){c::put','ack=read(d,n,21)','native_ammo?11:0','known_reserves>1||(!known_reserves&&!primary_extension)','out.value.native_ammo_count')
+        'expected==reserve_counts(b)','start(belt?23:primary_extension?22:ammo?21','if(ammo){c::put','ack=read(d,n,21)','native_ammo?11:0','known_reserves>1||(!known_reserves&&!primary_extension)','out.value.native_ammo_count')
 ri=read('core/include/oxrmp/remote_native_inventory.hpp')
 ordered(ri,'op==na::Verb::pickup_ammo','deferred','op==na::Verb::pickup_ammo','na::same_reserves(a.weapon,b.weapon)','req.verb==na::Verb::pickup_ammo',
         'if(expected[*idx])return false','expected[*idx]=reply.value.native_ammo_count','expected!=na::reserve_counts(reply.value.weapon)','return same_bag')
 bag=read('core/include/oxrmp/remote_native_bag.hpp')
 ordered(bag,'personal::ammo_kind(row.kind)','ammo[*idx]','personal::ammo_kind(row.kind)?1u','max_ammo=native_weapon::private_cartridges.size()',
-        'std::uint8_t(ammo?4:outfits?3:weapons?2:1)','row.native_ammo','has_ammo=d[2]==4','ammo*ammo_row_size+32','row->native_ammo=section','canonical=payload(f)')
+        'std::uint8_t(belt?5:ammo?4:outfits?3:weapons?2:1)','row.native_ammo','has_ammo=d[2]==4','ammo*ammo_row_size+32','row->native_ammo=section','canonical=payload(f)')
 assert 'inventory_actions_.ammo_pickup_key(down)' in read(a+'remote_checkpoint_scene_owner.inc')
 assert 'native_weapon::ammo_section(*row.native_ammo)' in read(a+'remote_private_bag_display.hpp')
 assert 'auto cross=exact_refill->after' in read('tests/personal_pm_condition.cpp') and 'counterfeit_ammo' in read('tests/native_guest_action.cpp')

@@ -1091,11 +1091,11 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
            !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||ai().alife().objects().object(0,true)!=story)return {};
-        // An existing unconsumed fresh starter provenance cannot be silently
-        // converted into an old returning profile by changing native scene.
-        auto& fresh=remote_live_group_save::first_bank();
-        if(fresh.receipt&&history.load>fresh.load)fresh.receipt.reset();
-        if(fresh.receipt)return {};
+        // An absent newly enrolled player may keep the already issued
+        // unused first trial through travel, but only Capture's exact
+        // immutable unchanged row and the real destination reader can
+        // forward it. Never synthesize one from a restored starter row.
+        remote_live_group_save::first_bank().discard_older(history.load);
         const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,true);
         const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
         if(!approved)return {};
@@ -1484,7 +1484,13 @@ bool publish_local()noexcept{
                 const personal::CheckpointKey key{b.level,b.receipt,b.byte_count};
                 auto receipt=r.remote_save->take_first_receipt(key);if(!receipt)return false;
                 remote_live_group_save::first_bank().remember(key,native_reader_world().load,std::move(*receipt));
-            }else if(r.remote_save)r.remote_save->carry_first_receipt({b.level,b.receipt,b.byte_count});
+            }else if(r.remote_save){
+                if(!r.remote_save->carry_first_receipt({b.level,b.receipt,b.byte_count}))return false;
+            }else if(r.menu_loaded_group){
+                const auto scope=menu_loaded_group_scope();
+                if(!scope||!remote_live_group_save::Capture::carry_closed_first(*r.menu_loaded_group,*scope,
+                        {b.level,b.receipt,b.byte_count}))return false;
+            }
             r.package=*m;
             if(r.remote_save)remote_save_retry.reset(); // new native export/group and old owner retirement verified
             private_loaded.clear(); // never fall back to an older native load after a new group/package

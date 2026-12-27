@@ -51,6 +51,30 @@ int main(){
     CHECK(p::exact_jacket_condition(outfit,.9375f)&&p::valid(sunrise)&&pending_inventory::managed_state(sunrise));
     const auto v11=p::encode(*fox,{2,sunrise});CHECK(v11[4]==11&&p::decode(*fox,v11)->state==sunrise&&p::encode(*fox,*p::decode(*fox,v11))==v11);
     CHECK(!p::decode(*raven,v11));for(std::size_t n=0;n<v11.size();++n)CHECK(!p::decode(*fox,{v11.begin(),v11.begin()+n}));
+    // V13 exact independent continuation for a genuine installed native belt.
+    // These are codec/owner-value fixtures, not a local native activation.
+    auto active_belt=sunrise;active_belt.items.push_back({7,p::Kind::medusa,1,1000,0});
+    active_belt.outfit=6;active_belt.belt=7;active_belt.wounds=managed_wound::Snapshot{};
+    active_belt.metabolism=managed_metabolism::capture(.55f,.5f,.75f,.8f);
+    active_belt.psy_health_bits=managed_metabolism::one;
+    active_belt.native_worn=p::NativeWornOutfit{6,*active_belt.items[active_belt.items.size()-2].condition_bits,1,2,3,4,5};
+    namespace ab=managed_medusa_belt;
+    auto ticking=ab::advance(ab::Clock{},.05f,ab::stock_rate);CHECK(ticking&&ticking->due==0.f);
+    auto second_tick=ab::advance(ticking->next,.05f,ab::stock_rate);CHECK(second_tick&&second_tick->due==0.f);
+    auto pulse=ab::advance(second_tick->next,.03f,ab::stock_rate);CHECK(pulse&&pulse->due==0.f&&pulse->next.elapsed_bits==0&&pulse->next.pending_bits!=0);
+    auto due_after_inverse=ab::advance(pulse->next,.02f,0.f);CHECK(due_after_inverse&&due_after_inverse->due==ab::stock_rate*.1f&&!due_after_inverse->next.pending_bits);
+    CHECK(!ab::advance(pulse->next,.02f,.001f));
+    active_belt.medusa_clock=pulse->next;
+    CHECK(pending_inventory::managed_worn_checkpoint_state(active_belt)&&!pending_inventory::managed_state(active_belt));
+    const auto belted_hand=ph::project_worn(active_belt,true);CHECK(belted_hand&&belted_hand->belt==active_belt.belt&&belted_hand->medusa_clock==active_belt.medusa_clock);
+    CHECK(ph::project_worn(*belted_hand,false)==std::optional<p::State>(active_belt));
+    const auto v13=p::encode(*fox,{2,active_belt});CHECK(!v13.empty()&&v13[4]==13&&p::decode(*fox,v13)->state==active_belt&&p::encode(*fox,*p::decode(*fox,v13))==v13);
+    CHECK(!p::decode(*raven,v13));for(std::size_t n=0;n<v13.size();++n)CHECK(!p::decode(*fox,{v13.begin(),v13.begin()+n}));
+    auto inactive_belt=active_belt;inactive_belt.belt=0;CHECK(p::decode(*fox,p::encode(*fox,{2,inactive_belt}))->state==inactive_belt);
+    auto unknown_belt=active_belt;unknown_belt.medusa_clock.reset();CHECK(p::encode(*fox,{2,unknown_belt}).empty());
+    auto foreign_belt=active_belt;foreign_belt.belt=6;CHECK(!p::valid(foreign_belt));
+    auto positive_delta=active_belt;positive_delta.medusa_clock->pending_bits=managed_wound::bits(.1f);CHECK(!p::valid(positive_delta));
+    CHECK(p::encode(*fox,{2,sunrise})==v11); // old bytes unchanged
     auto no_generic_weapon=sunrise;no_generic_weapon.items.erase(no_generic_weapon.items.begin());
     const auto v11_empty_weapons=p::encode(*fox,{2,no_generic_weapon});
     CHECK(v11_empty_weapons[4]==11&&p::decode(*fox,v11_empty_weapons)->state==no_generic_weapon);

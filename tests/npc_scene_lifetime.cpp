@@ -173,6 +173,36 @@ int main() {
     Row moved_far=n2;moved_far.cm={1200,0,0};
     CHECK(npc_burst.accept(5,moved_far,t+milliseconds(400),t+milliseconds(400)));
     CHECK(!npc_burst.sample(t+milliseconds(400))->moving&&npc_burst.sample(t+milliseconds(400))->pose.metres[0]==12.f);
+    // Actual host body: independent singleton identity and immutable local
+    // receive clock. The OY 200ms cadence is not shortened by delivery bursts
+    // or hidden renderer updates. The original host-preview 70ms path keeps
+    // its own receipt cadence and never acquires an NPC incarnation ID.
+    using HostTrack=npc_scene::presentation::HostTrack;
+    const HostActor host0{2,{0,0,0},17900},host1{2,{100,0,0},-17900},host2{2,{200,0,0},-17800};
+    HostTrack host_burst;
+    CHECK(host_burst.accept(1,host0,t,t,milliseconds(200)));
+    CHECK(host_burst.accept(2,host1,t+milliseconds(200),t+milliseconds(200),milliseconds(200)));
+    const auto host_mid=host_burst.sample(t+milliseconds(250));
+    CHECK(host_mid&&host_mid->moving&&std::abs(host_mid->pose.metres[0]-.25f)<.001f&&std::abs(host_mid->pose.yaw)>3.f);
+    CHECK(host_burst.accept(3,host2,t+milliseconds(202),t+milliseconds(250),milliseconds(200)));
+    CHECK(host_burst.sample(t+milliseconds(250))->pose.metres==host_mid->pose.metres);
+    CHECK(host_burst.accept(3,host2,t+milliseconds(202),t+milliseconds(260),milliseconds(200)));
+    CHECK(!host_burst.accept(3,host2,t+milliseconds(260),t+milliseconds(260),milliseconds(200)));
+    CHECK(!host_burst.accept(2,host1,t+milliseconds(260),t+milliseconds(260),milliseconds(200)));
+    CHECK(std::abs(host_burst.sample(t+milliseconds(500))->pose.metres[0]-1.5f)<.001f);
+    CHECK(!host_burst.sample(t+milliseconds(601))->moving&&host_burst.sample(t+milliseconds(601))->pose.metres[0]==2.f);
+    CHECK(!host_burst.sample(t+milliseconds(952))); // same receipt's 750ms lifetime, not repeated getters
+    auto other_host=host2;other_host.model=19;
+    CHECK(!host_burst.accept(4,other_host,t+milliseconds(1000),t+milliseconds(1000),milliseconds(200)));
+    HostTrack host_late;
+    CHECK(host_late.accept(1,host0,t,t,milliseconds(200)));
+    CHECK(host_late.accept(2,host1,t+milliseconds(200),t+milliseconds(650),milliseconds(200)));
+    CHECK(!host_late.sample(t+milliseconds(650))->moving&&host_late.sample(t+milliseconds(650))->pose.metres[0]==1.f);
+    HostTrack host_preview;
+    CHECK(host_preview.accept(1,host0,t,t,host_preview_period));
+    CHECK(host_preview.accept(2,host1,t+milliseconds(70),t+milliseconds(70),host_preview_period));
+    CHECK(std::abs(host_preview.sample(t+milliseconds(105))->pose.metres[0]-.5f)<.001f);
+    CHECK(!host_preview.accept(3,host2,t+milliseconds(140),t+milliseconds(140),milliseconds(200))); // source route did not change
     // Actual independent companion presentation: received packets can arrive
     // in the same native render frame after jitter; play the active real leg
     // and pace later endpoints instead of restarting or accelerating it.

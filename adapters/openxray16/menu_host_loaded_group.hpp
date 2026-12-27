@@ -50,6 +50,7 @@ class Capture final {
     pending_inventory::Members members_;
     const std::thread::id thread_=std::this_thread::get_id();
     bool attempted_{};
+    std::optional<personal::CheckpointKey> sealed_;
     Capture(Scope source,std::vector<personal::Guid> ids,pending_inventory::Members members):
         source_(std::move(source)),approved_(std::move(ids)),members_(std::move(members)){}
 public:
@@ -86,8 +87,17 @@ public:
                !pending_inventory::same_members(copied.members,members_))return false;
             const auto actual=store.load_closed_checkpoint(fresh.profile,fresh.reader.campaign,destination,approved_);
             const auto after=remote_member_auth::members(remote_member_auth::Role::host,fresh.profile,fresh.reader.campaign,true);
-            return after&&*after==approved_&&managed_group(actual,fresh,approved_)&&pending_inventory::same_members(actual.members,members_);
+            if(!after||*after!=approved_||!managed_group(actual,fresh,approved_)||!pending_inventory::same_members(actual.members,members_))return false;
+            sealed_=destination;return true;
         }catch(...){return false;}
+    }
+    // Only the actual completed checked writer can provide this unchanged
+    // row for carrying already-existing process-local first provenance.
+    const personal::CheckpointMember* verified_member(const Scope& fresh,personal::CheckpointKey destination,
+            const personal::Binding& exact)const noexcept{
+        if(thread_!=std::this_thread::get_id()||!sealed_||!same(source_,fresh)||
+           !resident_inventory::same_checkpoint(*sealed_,destination))return nullptr;
+        return pending_inventory::select_member(members_,exact);
     }
 };
 // Dormant members neither exist in the source stock scene nor own a pending
@@ -169,6 +179,16 @@ public:
             const auto actual=store.load_closed_checkpoint(target_,source_.reader.campaign,arrival,approved_);
             return actual.status==personal::Status::restored&&pending_inventory::same_members(actual.members,members_)&&same_credentials();
         }catch(...){return false;}
+    }
+    const pending_inventory::LoadedCheckpoint& source_reader()const noexcept{return source_.reader;}
+    const personal::CheckpointMember* verified_arrival_member(const pending_inventory::LoadedCheckpoint& actual,
+            const personal::Binding& exact)const noexcept{
+        try{
+            if(!(actual.world==source_.reader.world)||actual.campaign!=source_.reader.campaign||actual.actor!=source_.reader.actor||
+               actual.reader.scene==source_.reader.reader.scene||!actual.reader.scene||source_.reader.reader.load==UINT64_MAX||
+               actual.reader.load!=source_.reader.reader.load+1||!current(source_.transfer,actual.key))return nullptr;
+            return pending_inventory::select_member(members_,exact);
+        }catch(...){return nullptr;}
     }
 };
 

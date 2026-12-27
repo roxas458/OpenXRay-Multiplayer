@@ -397,13 +397,14 @@ public:
 };
 class Scene final {
     struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
+    struct HostEntry {std::uint64_t model{};npc_scene::presentation::HostTrack pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     struct LivingEntry {std::uint64_t model{};npc_scene::presentation::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     struct CompanionEntry {std::uint64_t model{};observer_scene::presentation::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     // Counter's lifetime strictly encloses all mesh references.
     std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
     struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;Clock::time_point retry_at{};};
     std::map<std::uint64_t,CorpseEntry> corpses_;
-    std::map<std::uint64_t,LivingEntry> pool_;std::map<std::uint64_t,Entry> deaths_;std::map<std::uint64_t,CompanionEntry> companions_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    std::map<std::uint64_t,LivingEntry> pool_;std::map<std::uint64_t,Entry> deaths_;std::map<std::uint64_t,CompanionEntry> companions_;HostEntry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
     npc_scene::LifeFence npc_life_;npc_scene::RenderSchedule render_schedule_;
     bool roster_required_=false;native_agent_roster::View roster_;u32 roster_frame_=u32(-1);
@@ -597,13 +598,15 @@ class Scene final {
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
         if(!bounds.contains(position(target))){host_={};return;}
         if(host_.model!=h.model&&host_.model)host_={};
-        host_.pose.accept(shot->sequence,target,now);
-        const auto p=host_.pose.sample(now);
-        const auto& eye=Device.vCameraPosition;const std::array<float,3> camera{eye.x,eye.y,eye.z};
-        if(!bounds.contains(position(p))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(p,camera)){
+        if(host_.model!=h.model)host_.model=h.model;
+        if(!host_.pose.accept(shot->sequence,h,shot->received,now,shot->nominal)){
             if(host_.mesh)host_.mesh->hide();return;
         }
-        if(host_.model!=h.model)host_.model=h.model;
+        const auto shown=host_.pose.sample(now);
+        const auto& eye=Device.vCameraPosition;const std::array<float,3> camera{eye.x,eye.y,eye.z};
+        if(!shown||!bounds.contains(position(shown->pose))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(shown->pose,camera)){
+            if(host_.mesh)host_.mesh->hide();return;
+        }
         if(!host_.mesh&&created<2&&now>=host_.retry_at){
             host_.retry_at=now+std::chrono::seconds(2);
             // Host player needs a local ACTOR mesh. No monsters/props and no
@@ -615,7 +618,7 @@ class Scene final {
         const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
         if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
-        if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
+        if(host_.mesh)host_.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,overlay,native_combat::matching_shot(actual,shots));
     }
     void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,
                      const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
@@ -995,7 +998,8 @@ private:
            image.roster->scope.world!=role.world||!(image.roster->scope.identity==role.identity)||
            now<image.received||now-image.received+std::chrono::milliseconds(image.roster->source_age_ms)>=
                std::chrono::milliseconds(native_agent_roster::ttl_ms)||image.living->rows.size()>remote_live_scene::max_living||
-           (image.host&&(image.host->sequence!=image.roster->sequence||!npc_scene::valid_host(image.host->actor))))return false;
+           (image.host&&(image.host->sequence!=image.roster->sequence||image.host->received!=image.received||
+             image.host->nominal!=remote_live_scene::period||!npc_scene::valid_host(image.host->actor))))return false;
         // A sparse living pose is allowed only for a member of this complete
         // actual canonical lifetime census. Nonrenderable alive rows are
         // not missing NPCs; a dead/retired row can never be made to stand up.

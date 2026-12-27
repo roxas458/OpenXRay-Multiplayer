@@ -10,8 +10,8 @@ def ordered(s,*tokens):
 p=read("core/include/oxrmp/personal_profile.hpp")
 ordered(p,"enum class OutfitSection","sunrise=1","native_outfit","a.native_outfit==b.native_outfit",
         "retains_condition_knowledge","item->native_outfit==old.native_outfit","i.native_outfit&&(i.kind!=Kind::jacket",
-        "outfit_header_bytes=1,outfit_row_bytes=3","outfits?11:weapons?10","if(ammo||outfits||weapons)",
-        "if(ammo||outfits)","item.native_outfit","if(ammo||outfits||weapons||precise","outfit_version=b[4]==11",
+        "outfit_header_bytes=1,outfit_row_bytes=3","outfits?11:weapons?10","if(belt_clock||ammo||outfits||weapons)",
+        "if(belt_clock||ammo||outfits)","item.native_outfit","if(belt_clock||ammo||outfits||weapons||precise","outfit_version=b[4]==11",
         "weapon_version=b[4]==10||outfit_version","!count&&!outfit_version","if(outfit_version)",
         "outfit_header_bytes+count*outfit_row_bytes","if(outfit_version)","section!=OutfitSection::sunrise",
         "row->native_outfit=section")
@@ -49,4 +49,4 @@ assert 'inventory_actions_.jacket_key(down)' in read(a+"remote_checkpoint_scene_
 assert '"stalker_outfit":nullptr' in read(a+"remote_private_bag_display.hpp")
 assert "v11_empty_weapons" in read("tests/personal_pm_condition.cpp")
 assert "wrong_outfit.image->rows.back().native_outfit" in read("tests/native_guest_action.cpp")
-print("NATIVE_SUNRISE_OUTFIT_SOURCE_OK exact V11 closed original stock stalker_outfit identity, native stock CSE acquisition, actual private owner/equip and original 2-slot witness; belt remains closed")
+print("NATIVE_SUNRISE_OUTFIT_SOURCE_OK exact V11 closed original stock stalker_outfit identity, native stock CSE acquisition, actual private owner/equip and original 2-slot witness; native belt still requires separate exact Medusa proof")

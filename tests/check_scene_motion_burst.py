@@ -13,7 +13,7 @@ assert 'at_=now' not in repeat and 'moving_=' not in repeat and 'blend_=' not in
 assert 'cadence_' in accept and 'spacing>=.04f' in accept and 'spacing<=.32f' in accept
 assert 'distance_sq(prev,next)' in accept and 'next.metres[0]-from_.metres[0]' in accept
 assert 'row.moving&&e.pose.moving(now)' not in view
-assert 'host_.pose.moving(now),host_.pose.direction(now)' in view and 'shown->moving,shown->direction' in view
+assert 'host_.pose.accept(shot->sequence,h,shot->received,now,shot->nominal)' in view and 'shown->moving,shown->direction' in view
 assert 'camera_track_={}' in view and 'companions_.clear()' in view and 'link_.same(live)' in view
 assert 'if(!shot){host_={};return;}' in view and 'if(!image){companions_.clear();return;}' in view
 fixture=(r/'tests/npc_scene_lifetime.cpp').read_text()

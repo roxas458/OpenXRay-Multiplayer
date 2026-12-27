@@ -143,6 +143,7 @@ bool bind_profile_wounds(Row& r,u64 step){
             [&](const auto& e,const auto& t,const auto& b){return owned_supply(*row,e,t,b);})!=&jacket)return std::optional<personal::NativeWornOutfit>{};
         return row->participant->worn_jacket_identity(jacket,child,logical);
     }))return false;
+    if(!m.ruck->bind_medusa_clock(seed.medusa_clock))return false;
     if(seed.native_worn){
         if(m.wound_fresh||!pending_inventory::managed_worn_checkpoint_state(seed)||
            !(expected==seed)||p.wound_medicine_.active()||!p.wound_clock_current(step))return false;
@@ -151,7 +152,8 @@ bool bind_profile_wounds(Row& r,u64 step){
         // restore physiology on its original rig, THEN install actual
         // native outfit skin and slot before any controller grant.
         auto worn_without_hand=seed;worn_without_hand.hand=0;
-        auto passive=worn_without_hand;passive.outfit=0;passive.native_worn.reset();
+        auto worn_without_belt=worn_without_hand;worn_without_belt.belt=0;
+        auto passive=worn_without_belt;passive.outfit=0;passive.native_worn.reset();
         auto& stock=*m.ruck;
         const auto exact=[&](const auto& e){return exact_supply(r,e);};
         const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
@@ -164,14 +166,18 @@ bool bind_profile_wounds(Row& r,u64 step){
                    !p.wound_clock_current(step))return false;
                 auto actual=stock.capture_inventory(exact);const auto wounds=p.capture_wounds(step,&jacket);
                 const auto metabolism=p.capture_metabolism(step,&jacket);const auto psyche=p.capture_psy(step,&jacket);
-                const auto survival=profile_survival(r);
-                if(!actual||!wounds||!metabolism||!psyche||!survival)return false;
-                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;
+                const auto survival=profile_survival(r);const auto clock=stock.capture_medusa_clock();
+                if(!actual||!wounds||!metabolism||!psyche||!survival||!clock)return false;
+                actual->native_worn=identity;actual->wounds=*wounds;actual->metabolism=*metabolism;actual->psy_health_bits=*psyche;actual->survival=*survival;actual->medusa_clock=*clock;
                 // Refusal runs the original physical model/slot inverse.
-                return *actual==worn_without_hand&&pending_inventory::managed_worn_checkpoint_state(*actual);
+                return *actual==worn_without_belt&&pending_inventory::managed_worn_checkpoint_state(*actual);
             },true);
         },true);
         if(!restored||inverse_fault)return false;
+        if(seed.belt){
+            const auto belt=stock.set_medusa_belt(worn_without_belt,true,exact,owned);
+            if(belt.status!=managed_supply::reload::Status::applied||!belt.state||!(*belt.state==worn_without_hand))return false;
+        }
         if(seed.hand){
             // The body and actual weapon use independently verified native
             // slots. Never restore PM on a soon-to-be-discarded old rig.

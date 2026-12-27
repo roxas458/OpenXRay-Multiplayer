@@ -61,14 +61,19 @@ inline std::optional<HostActor> capture_host(std::string_view name,const std::ar
     HostActor h{model_id(model),pose->cm,pose->yaw};return valid_host(h)?std::optional<HostActor>(h):std::nullopt;
 }
 struct HostFrame {bootstrap::Token token;std::uint32_t sequence{};std::optional<HostActor> actor;};
-struct HostImage {std::uint32_t sequence{};HostActor actor;};
+constexpr auto host_preview_period=std::chrono::milliseconds(70);
+// Local presentation metadata only. Wire remains the exact original
+// singleton host body, with no fabricated canonical agent ID or clock.
+struct HostImage {std::uint32_t sequence{};HostActor actor;
+    std::chrono::steady_clock::time_point received{};std::chrono::milliseconds nominal=host_preview_period;};
 class HostMirror {
     std::uint32_t sequence_{};std::optional<HostImage> view_;
 public:
-    bool apply(const bootstrap::Token& bound,const HostFrame& f){
+    bool apply(const bootstrap::Token& bound,const HostFrame& f,std::chrono::steady_clock::time_point now){
         if(!(bound==f.token)||!bootstrap::wire::codec::token_ok(f.token)||!f.sequence||f.sequence<=sequence_||
+           now==std::chrono::steady_clock::time_point{}||(view_&&now<view_->received)||
            (f.actor&&!valid_host(*f.actor)))return false;
-        sequence_=f.sequence;view_.reset();if(f.actor)view_=HostImage{f.sequence,*f.actor};return true;
+        sequence_=f.sequence;view_.reset();if(f.actor)view_=HostImage{f.sequence,*f.actor,now,host_preview_period};return true;
     }
     const std::optional<HostImage>& view()const{return view_;}
 };

@@ -96,6 +96,11 @@ public:
     bool loaded(const pending_inventory::LoadedCheckpoint& f,std::uint32_t graph,std::uint32_t node,std::uint64_t now)noexcept{
         if(!owner())return false;
         if(expired(now)||phase_!=Phase::read||!same_loaded(f)||graph!=proof_.target.graph||node!=proof_.target.node||!group_current())return fail();
+        // Forward only the original unspent first trial (if one exists)
+        // through this actual completed verified arrival. Ordinary restored
+        // groups do not create a receipt. A failed departure never moves it.
+        if(remote_&&!remote_->loaded_first(transfer_,f))return fail();
+        if(group_&&!remote_live_group_save::Capture::carry_dormant_arrival_first(*group_,f))return fail();
         loaded_=f;phase_=Phase::loaded;return true;
     }
     bool waiting()const noexcept{return owner()&&phase_==Phase::loaded;}

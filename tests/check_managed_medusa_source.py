@@ -32,7 +32,7 @@ ordered(native,'native_class=xray::make_clsid("SCRPTART")','bool load_table','st
         'bool prepare()','CHudItemObject::_construct()','m_ItemCurrPlace.base_slot_id','CHitImmunity::LoadImmunities',
         'OXRMP_LoadPassiveArtefactParameters','mesh_exists(config_)','renderer->model_Create','model_intact','renderable.invisible=true',
         '~LocalMedusa()','renderer_->model_Delete','ActivateItem()override{return false;}','Action(u16,u32)override{return false;}',
-        'medusa_recipe::item(row)','std::optional<personal::Item> exact','native_entity(e,config_)','CurrPlace()!=eItemPlaceRuck','m_belt',
+        'medusa_recipe::item(row)','std::optional<personal::Item> exact','native_entity(e,config_)','m_belt.begin()','belted_?1:0','CurrPlace()!=eItemPlaceBelt','CurrPlace()!=eItemPlaceRuck',
         'personal::Kind::medusa,1,1000,0','create_medusa_entity','xr_new<CSE_ALifeItemArtefact>','e->init()','medusa_exact')
 assert all(x not in native for x in ('net_Spawn(', 'ActivateArtefact(', 'SetParent(', 'OnH_A_Chield(', 'SwitchVisibility(', 'GiveItem('))
 ground=read('adapters/openxray16/ground_loot_native.inc')
@@ -62,9 +62,9 @@ ordered(handoff,'medusa_expected_','medusa_expected_=medusa==next.items.end()','
 runtime=read('adapters/openxray16/pending_inventory_native.inc')
 ordered(runtime,'medusa_available','medusa_native::config()','medusa_native::mesh_exists','kind==personal::Kind::medusa&&(box||!medusa_available(exact))',
         'custody_.medusa_pickup_source','poll_pickup','!(*after==*expected)','journal().credited(key','custody_.note_medusa_pickup')
-assert 'Kind::medusa' not in read('core/include/oxrmp/native_guest_action.hpp') # no old action/wire reinterpretation
+assert 'medusa_belt_verb' in read('core/include/oxrmp/native_guest_action.hpp') # distinct belt action, no reinterpretation of pickup
 fixture=read('tests/pending_inventory_actions.cpp')
 assert all(x in fixture for x in ('medusa_custody.medusa_pickup_source','!medusa_custody.snapshot_live(jacket_source,born.mark(),*medusa)',
     'medusa_receipt.medusa_known','!wd::promotion_supported(personal::Kind::medusa)','medusa_custody.note_medusa_pickup',
     '!medusa_custody.retire(other.mark(),jacket)','medusa_decoded->state==*medusa'))
-print('MANAGED_NATIVE_MEDUSA_SOURCE_OK actual exact visible ordinary artifact, private direct CGraviArtefact or legacy CElectricBall/CSE and one-use native removal/readback, passive custody only; no new wire or belt/effect/drop')
+print('MANAGED_NATIVE_MEDUSA_SOURCE_OK actual exact visible ordinary artifact, private direct CGraviArtefact or legacy CElectricBall/CSE and one-use native removal/readback, passive pickup remains distinct from explicit native belt receipt; no public drop promotion')
