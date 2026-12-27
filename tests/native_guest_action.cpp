@@ -823,6 +823,25 @@ int main(){
     CHECK(remote_decoded&&ri::follows(armor17_jacket_on,*remote_decoded->result,*remote_before));
     remote_bad=remote_result;++remote_bad.result->value.medkits;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
     remote_bad=remote_result;++remote_bad.result->ack.scope.identity.birth;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
+    // Closed ordinary ground supply receipts: exact one-unit debit/credit,
+    // no other carried unit or stale source count may silently change.
+    auto ground_before=*remote_before;ground_before.status=na::Status::idle;
+    ground_before.capabilities=na::drop_medkit_cap|na::pickup_medkit_cap|na::drop_bandage_cap|na::pickup_bandage_cap|na::drop_extended_cap|na::pickup_extended_cap;
+    ground_before.medkits=2;ground_before.bandages_known=true;ground_before.bandages=2;
+    ground_before.extended={true,{1,2,1,1}};ground_before.extended_mask=15;
+    CHECK(ri::restricted(ground_before));
+    CHECK(ri::deferred(na::Verb::drop_medkit)&&ri::deferred(na::Verb::drop_bandage)&&ri::deferred(na::Verb::drop_bread)&&ri::deferred(na::Verb::pickup_bread));
+    CHECK(!ri::supported(na::Verb::drop_jacket)&&!ri::supported(na::Verb::drop_echo));
+    auto ground_after=ground_before;ground_after.status=na::Status::applied;--ground_after.medkits;
+    CHECK(ri::follows({ack,na::Verb::drop_medkit,201},ri::receipt(ack,201,ground_after),ground_before));
+    --ground_after.bandages;CHECK(!ri::follows({ack,na::Verb::drop_medkit,201},ri::receipt(ack,201,ground_after),ground_before));
+    ground_after=ground_before;ground_after.status=na::Status::applied;--ground_after.extended.counts[1];
+    ground_after.native_extended_code=na::extended_code(na::Verb::drop_bread);ground_after.native_extended_before=2;
+    CHECK(ri::follows({ack,na::Verb::drop_bread,202},ri::receipt(ack,202,ground_after),ground_before));
+    ground_after.native_extended_before=3;CHECK(!ri::follows({ack,na::Verb::drop_bread,202},ri::receipt(ack,202,ground_after),ground_before));
+    ground_after=ground_before;ground_after.status=na::Status::applied;++ground_after.extended.counts[1];
+    ground_after.native_extended_code=na::extended_code(na::Verb::pickup_bread);ground_after.native_extended_before=2;
+    CHECK(ri::follows({ack,na::Verb::pickup_bread,203},ri::receipt(ack,203,ground_after),ground_before));
     // Signed authenticated stock PM source lane. One real native shot
     // serial and exactly one magazine decrement; no invented ammo or hit.
     auto remote_pm_before=ri::project(flight_before),remote_pm_after=ri::project(actual_flight);

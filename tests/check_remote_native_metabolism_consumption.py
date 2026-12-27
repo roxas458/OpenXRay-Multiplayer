@@ -12,7 +12,7 @@ def ordered(s,*tokens):
 A='adapters/openxray16/'
 ri=read('core/include/oxrmp/remote_native_inventory.hpp')
 assert 'na::consume_verb(op)' in ri,'signed OI does not admit real stock consumption'
-ordered(ri,'supported(na::Verb op)','na::consume_verb(op)','deferred(na::Verb op)','na::consume_verb(op)','restricted(const na::Outcome&','project(na::Outcome o)','o.extended_mask=0','follows(const na::Request&','na::consume_verb(req.verb)','na::consumption_receipt_follows','reply.value.native_consumed_before!=before.extended.counts[n]','--projected.extended.counts[n]')
+ordered(ri,'supported(na::Verb op)','na::consume_verb(op)','deferred(na::Verb op)','na::consume_verb(op)','restricted(const na::Outcome&','project(na::Outcome o)','o.capabilities&=supported_caps','follows(const na::Request&','na::consume_verb(req.verb)','na::consumption_receipt_follows','reply.value.native_consumed_before!=before.extended.counts[n]','--projected.extended.counts[n]')
 g=read(A+'remote_inventory_registry.inc')
 ordered(g,'remote_consumption_ready','remote_inventory_mutation_ready','medusa_delta_pending','managed_consumable::installed_recipe','preview_metabolism_supply','remote_inventory_outcome','remote_consumption_ready','value.consume_mask','consume_remote_metabolism_supply','reload::journal().owns(role)','remote_inventory_capture','bag.debit_plan','managed_consumable::selected_recipe','preview_metabolism_supply','bag.commit_debit','apply_metabolism_supply','remote_inventory_capture','*after==expected','native_consumed_code','native_consumed_before')
 payment=g.split('native_guest_action::Outcome consume_remote_metabolism_supply',1)[1].split('bool remote_inventory_step',1)[0]

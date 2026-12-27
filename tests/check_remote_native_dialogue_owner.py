@@ -52,7 +52,7 @@ print('REMOTE_NATIVE_DIALOGUE_WORN_SOURCE_OK exact V9 read-only predicates, no d
 # reader. A money-only stock recipe must be authorized before canonical
 # mutation, then its already-claimed unique reward reaches the actual two
 # or four native money fields exactly once, with exact Handoff re-read.
-ordered(read,'RemoteWalletReader wallet','prepared_clients_exact()','managed_world_drop_blocked()','checkpoint_resources_clear()','inventory_medkit||a.inventory_pickup||a.inventory_receipt','host_writer_scope()','active.custody.owns(role)','body_native_exact(step)','const auto actual=read(expected)','actual->money&&stable()','conversation_update_remote(endpoint,*receipt,selected,story,live,read,wallet,quest)')
+ordered(read,'RemoteWalletReader wallet','prepared_clients_exact()','managed_world_drop_blocked()','checkpoint_resources_clear()','inventory_medkit||a.inventory_pickup||a.inventory_drop||a.inventory_receipt','host_writer_scope()','active.custody.owns(role)','body_native_exact(step)','const auto actual=read(expected)','actual->money&&stable()','conversation_update_remote(endpoint,*receipt,selected,story,live,read,wallet,quest)')
 execute=provider[provider.index('Status execute('):provider.index('bool poisoned()')]
 ordered(execute,'managed_observed_wallet_available','EffectWindow effect','story->TransferInfo','gate().claim_reward','managed_observed_wallet_reward','gate().finish','stock_quest::refresh_canonical_journal')
 for phrase in ('(!d.item_payment||(item_ready&&remote_handoff&&bags->guest.handoff_settlement))&&remote_wallet_read&&bags->guest.wallet_settlement','(!d.item_payment||(item_ready&&remote_handoff&&gb->handoff_settlement))&&remote_wallet_read&&gb->wallet_settlement'):

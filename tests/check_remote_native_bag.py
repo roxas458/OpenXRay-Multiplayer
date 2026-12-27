@@ -30,7 +30,7 @@ ordered(stock,"private_bag_edition(", "pending_||!shape(se_)","reread=capture(ac
         "remote_native_bag::project(expected,weight)","source.valid()")
 reg=read("adapters/openxray16/remote_inventory_registry.inc")
 ordered(reg,"void remote_inventory_bag_stamp", "remote_inventory_receipt(r)","stamp_checkpoint_native_bag_host(*receipt,r.lease,{})",
-        "checkpoint_native_bag_read_pending","active.inventory_medkit||active.inventory_pickup||active.inventory_receipt",
+        "checkpoint_native_bag_read_pending","active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt",
         "remote_inventory_context()","acknowledged_motion","remote_inventory_capture(r,step)",
         "private_bag_edition(*actual","exact_supply(r,e)","owned_supply(r,e,t,b)","stamp_checkpoint_native_bag_host(*receipt,r.lease,source)")
 ordered(read("adapters/openxray16/remote_active_role_registry.inc"),"remote_inventory_frame(*r,step);","remote_inventory_bag_stamp(*r,step);")

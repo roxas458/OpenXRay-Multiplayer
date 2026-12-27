@@ -8,7 +8,13 @@ using Digest=checkpoint_transfer::Digest;
 using Clock=std::chrono::steady_clock;
 constexpr auto provider_ttl=std::chrono::milliseconds(250);
 constexpr auto subscription_period=std::chrono::milliseconds(750);
-constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::use_medkit_cap|na::use_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
+constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::pickup_bandage_cap|na::drop_extended_cap|na::pickup_extended_cap|na::use_medkit_cap|na::use_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
+constexpr bool drop_supply(na::Verb op)noexcept{return op==na::Verb::drop_medkit||op==na::Verb::drop_bandage||(na::extended_verb(op)&&na::extended_drop(op));}
+constexpr bool pickup_supply(na::Verb op)noexcept{return op==na::Verb::pickup_medkit||op==na::Verb::pickup_bandage||(na::extended_verb(op)&&!na::extended_drop(op));}
+constexpr personal::Kind supply_kind(na::Verb op)noexcept{
+    return op==na::Verb::drop_medkit||op==na::Verb::pickup_medkit?personal::Kind::medkit:op==na::Verb::drop_bandage||op==na::Verb::pickup_bandage?personal::Kind::bandage:
+        na::extended_verb(op)?na::extended_kinds[na::extended_index(op)]:personal::Kind{};
+}
 constexpr bool box_action(na::Verb op)noexcept{return op==na::Verb::take_box_medkit||op==na::Verb::take_box_bandage||na::expanded_box_verb(op)||na::corpse_echo_verb(op)||na::corpse_sunrise_verb(op)||na::corpse_medusa_verb(op);}
 constexpr personal::Kind box_kind(na::Verb op)noexcept{
     return na::corpse_medusa_verb(op)?personal::Kind::medusa:na::corpse_sunrise_verb(op)?personal::Kind::jacket:na::corpse_echo_verb(op)?personal::Kind::echo:op==na::Verb::take_box_medkit?personal::Kind::medkit:op==na::Verb::take_box_bandage?personal::Kind::bandage:
@@ -16,13 +22,13 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 }
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
 constexpr bool supported(na::Verb op)noexcept{
-    return na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
+    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
         op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::weapon_mode_verb(op)||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
 constexpr bool deferred(na::Verb op)noexcept{
-    return na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
+    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
         na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
@@ -30,20 +36,22 @@ constexpr bool deferred(na::Verb op)noexcept{
 // never stripped into a plausible success.
 inline bool restricted(const na::Outcome& o){
     return na::valid(o)&&!(o.capabilities&~supported_caps)&&(!o.native_discharge||o.status==na::Status::applied)&&
-        !o.extended_mask&&!o.native_extended_code&&!o.native_extended_before&&
+        (!o.native_extended_code||na::extended_verb(na::extended_from_code(o.native_extended_code)))&&
         !o.jacket_drop_available&&!o.native_jacket_drop&&
         !o.echo_drop_available&&!o.native_echo_drop;
 }
 inline std::optional<na::Outcome> project(na::Outcome o){
     if(!na::valid(o))return {};
-    o.capabilities&=supported_caps;o.extended_mask=0;
+    o.capabilities&=supported_caps;
     o.jacket_drop_available=o.echo_drop_available=false;
     return restricted(o)?std::optional<na::Outcome>{o}:std::nullopt;
 }
 inline bool available(na::Verb verb,const na::Outcome& o){
     return supported(verb)&&restricted(o)&&o.status!=na::Status::recovery&&
         (verb==na::Verb::subscribe||(na::action_available(verb,o)&&na::weapon_available(verb,o)&&
-        (verb!=na::Verb::use_medkit||o.medkits>0)&&na::bandage_available(verb,o)&&((verb!=na::Verb::pickup_medkit&&!box_action(verb))||na::extended_units(o)<personal::capacity)));
+        ((verb!=na::Verb::use_medkit&&verb!=na::Verb::drop_medkit)||o.medkits>0)&&
+        (verb!=na::Verb::drop_bandage||(o.bandages_known&&o.bandages>0))&&na::bandage_available(verb,o)&&
+        ((!pickup_supply(verb)&&!box_action(verb))||na::extended_units(o)<personal::capacity)));
 }
 inline bool same_bag(const na::Outcome& a,const na::Outcome& b){
     return a.inventory_known&&b.inventory_known&&a.medkits==b.medkits&&a.bandages_known==b.bandages_known&&a.bandages==b.bandages&&
@@ -91,6 +99,15 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         auto expected=na::reserve_counts(before.weapon);if(expected[*idx])return false;
         expected[*idx]=reply.value.native_ammo_count;if(expected!=na::reserve_counts(reply.value.weapon))return false;
         projected.weapon.reserves_known=true;projected.weapon.reserves=expected;projected.weapon.reserve=expected[na::reserve_channel(projected.weapon)];
+    }
+    else if(req.verb==na::Verb::drop_medkit){if(!before.medkits)return false;--projected.medkits;}
+    else if(req.verb==na::Verb::drop_bandage){if(!before.bandages_known||!before.bandages)return false;--projected.bandages;}
+    else if(req.verb==na::Verb::pickup_bandage){if(!before.bandages_known||before.bandages>=personal::capacity)return false;++projected.bandages;}
+    else if(na::extended_verb(req.verb)){
+        const auto n=na::extended_index(req.verb);
+        if(!na::extended_receipt_follows(req,reply,before)||reply.value.native_extended_before!=before.extended.counts[n])return false;
+        if(na::extended_drop(req.verb)){if(!projected.extended.counts[n])return false;--projected.extended.counts[n];}
+        else{if(projected.extended.counts[n]>=personal::capacity)return false;++projected.extended.counts[n];}
     }
     else if(req.verb==na::Verb::pickup_medkit||req.verb==na::Verb::take_box_medkit){if(before.medkits>=personal::capacity)return false;++projected.medkits;}
     else if(req.verb==na::Verb::take_box_bandage){if(!before.bandages_known||before.bandages>=personal::capacity)return false;++projected.bandages;}

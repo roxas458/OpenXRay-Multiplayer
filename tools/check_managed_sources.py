@@ -395,6 +395,7 @@ CHECKS = (
     ("check_remote_belt_food.py", "flag"),
     ("check_remote_belt_antirad.py", "flag"),
     ("check_remote_belt_medicine.py", "flag"),
+    ("check_remote_cop_public_drop.py", "flag"),
     ("check_remote_native_echo_source.py", ""),
     ("check_remote_artifact_projection.py", ""),
     ("check_remote_native_artifact_pickup.py", ""),

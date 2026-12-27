@@ -10,6 +10,8 @@
 #include "RadioactiveZone.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "xrServerEntities/clsid_game.h"
+#include "xrScriptEngine/script_engine.hpp"
+#include <lua.hpp>
 #include <optional>
 #include <cstring>
 #include <typeinfo>
@@ -40,6 +42,17 @@ inline bool cop_field_section(const char* name,ALife::EHitType type){
         !std::strcmp(name,"zone_field_thermal_average")||!std::strcmp(name,"zone_field_thermal_strong");
     default:return false;
     }
+}
+// Original CoP has no global CActor before-hit override. A verified
+// private field receipt never silently skips a known modded replacement.
+inline bool psychic_field_hit_hook_absent()noexcept{
+    if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+    auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||!lua_checkstack(vm,4))return false;
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    lua_pushliteral(vm,"_G");lua_rawget(vm,globals);
+    if(!lua_rawequal(vm,globals,-1))return false;
+    lua_pushliteral(vm,"CActor__BeforeHitCallback");lua_rawget(vm,globals);return lua_isnil(vm,-1);
 }
 inline std::optional<Family> family(CCustomZone& zone){
     // Exact supplied original recipes, including their two inherited CoP

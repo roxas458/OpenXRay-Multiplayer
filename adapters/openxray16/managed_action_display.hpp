@@ -11,7 +11,7 @@ inline std::string extended_label(bool ru,unsigned index){
     default:return {};
     }
 }
-inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font,float journal_bottom=139.f){
+inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font,float journal_bottom=139.f,bool remote_native=false){
     namespace na=native_guest_action;
     const auto& view=panel.view();if(!font||!view||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
@@ -84,14 +84,14 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     line(std::move(text),top);
     std::string help;
     if(view->capabilities&na::use_medkit_cap)help=journal_view::tr(ru,"H: use medkit",u8"H: использовать аптечку");
-    if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
+    if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=remote_native?journal_view::tr(ru,"Del: drop medkit",u8"Del: выбросить аптечку"):journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
     if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
     if(view->ammo_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: pick up visible ammo box",u8"G: подобрать видимую коробку патронов");}
     if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);
     if(!help.empty())line(std::move(help),top+spacing);
     std::string supplies;
-    if(view->capabilities&na::drop_bandage_cap)supplies=journal_view::tr(ru,"B: drop bandage",u8"B: выбросить бинт");
+    if(view->capabilities&na::drop_bandage_cap)supplies=remote_native?journal_view::tr(ru,"Ins: drop bandage",u8"Ins: выбросить бинт"):journal_view::tr(ru,"B: drop bandage",u8"B: выбросить бинт");
     if(view->capabilities&na::pickup_bandage_cap){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"N: pick up nearby bandage",u8"N: подобрать бинт рядом");}
     if((view->capabilities&na::use_bandage_cap)&&na::bandage_available(na::Verb::use_bandage,*view)){if(!supplies.empty())supplies+=" | ";supplies+=journal_view::tr(ru,"K: treat wounds",u8"K: перевязать раны");}
     if(!supplies.empty())line(std::move(supplies),top+2.f*spacing);

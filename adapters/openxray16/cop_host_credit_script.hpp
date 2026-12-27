@@ -151,7 +151,9 @@ inline int probe(lua_State* vm){
     if(!exact(vm,registration_fn,exp,registration,"se_item")||!resolve(vm,registration_fn,"cse_alife_item")||
        lua_touserdata(vm,-1)!=native||!same_module(vm,registration_fn,"story_objects")||
        !same_module(vm,registration_fn,"treasure_manager")||!native_or_inherited(vm,*cls,"on_spawn")||
-       !native_or_inherited(vm,*cls,"on_before_register"))return 0;
+       !native_or_inherited(vm,*cls,"on_before_register")||!native_or_inherited(vm,*cls,"spawn_supplies")||
+       !native_or_inherited(vm,*cls,"can_save")||!native_or_inherited(vm,*cls,"can_switch_online")||
+       !native_or_inherited(vm,*cls,"used_ai_locations")||!native_or_inherited(vm,*cls,"redundant"))return 0;
     lua_settop(vm,1);native->get_table(vm);
     if(!raw_member(vm,lua_gettop(vm),"on_register")||!lua_iscfunction(vm,-1)||!luabind::detail::is_luabind_function(vm,-1))return 0;
     lua_settop(vm,1);

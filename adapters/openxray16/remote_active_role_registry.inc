@@ -349,7 +349,7 @@ void drive_authenticated_dialogues(){
                 // about to commit a finite named NPC's personal balance.
                 for(const auto& other:rows_)if(other&&other->managed&&other->managed->remote_active){
                     const auto& a=*other->managed->remote_active;
-                    if(a.inventory_medkit||a.inventory_pickup||a.inventory_receipt||a.host_menu_transfer||a.host_credit)return false;
+                    if(a.inventory_medkit||a.inventory_pickup||a.inventory_drop||a.inventory_receipt||a.host_menu_transfer||a.host_credit)return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
                     if(a.quest_handoff&&(&*other!=r||!own_delivery))return false;
 #endif
@@ -443,7 +443,7 @@ bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,
         auto& m=*r->managed;auto& active=*m.remote_active;
         if(!checkpoint_clock_clear(*r,step)||m.wound_capture_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
            m.controller.zone_pull_pending()||m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_fault||
-           active.inventory_medkit||active.inventory_receipt||active.inventory_pickup||active.host_menu_transfer||active.host_credit||
+           active.inventory_medkit||active.inventory_receipt||active.inventory_pickup||active.inventory_drop||active.host_menu_transfer||active.host_credit||
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
            active.quest_handoff||
 #endif
@@ -549,6 +549,14 @@ bool close_authenticated_managed(Row& r){
         (void)remote_quest_fault(handle(r),role);
     }
 #endif
+    if(active.inventory_drop){
+        // Actual public spawn plus a retained private escrow must never
+        // write a new checkpoint or a healthy retired member image.
+        managed_supply::world_drop::journal().fail();managed_supply::reload::journal().fail();
+        m.wound_capture_fault=true;m.medkit_fault=true;
+        const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;
+        party_rollback::managed_condition_fault(r.lease.offer().base.epoch,r.lease.offer().base.level,scope_.world,r.member.campaign(),m.exact.world);
+    }
     if(active.host_credit){
         // A possibly paid real public actor0 item with private escrow is
         // never a captured new common save. Retire only into the previous

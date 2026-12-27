@@ -344,12 +344,12 @@ public:
         // Actual stock FireWound/Wound, Strike and ordinary HP/power zone
         // hits may change health and power; the first two may add one exact
         // native wound. Only the separately proved original scripted
-        // Telepatic receipt may reduce the actual durable psychic health.
+        // Telepatic receipt or original psychic field dose may reduce the actual durable psychic health.
         // No other native item, wound, dose, clock, satiety or survival row
         // may change within this one local transaction.
         expected.health=audited.health;
         if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds;
-        if(receipt.kind_==armor_wear::Kind::scripted_telepatic){
+        if(receipt.kind_==armor_wear::Kind::scripted_telepatic||receipt.kind_==armor_wear::Kind::psychic_field){
             if(!expected.psy_health_bits||!audited.psy_health_bits||
                managed_wound::value(*audited.psy_health_bits)>managed_wound::value(*expected.psy_health_bits))return false;
             expected.psy_health_bits=audited.psy_health_bits;

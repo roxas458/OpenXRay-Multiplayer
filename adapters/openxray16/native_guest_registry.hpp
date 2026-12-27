@@ -202,6 +202,14 @@ private:
             lifetime::Mark role,bag,born;u16 logical{};const void* visual{};const void* form{};
         };
         std::optional<HostCredit> host_credit;
+        struct InventoryDropPeer{Lease lease;lifetime::Mark role,bag;personal::State inventory;const void* visual{};const void* form{};};
+        struct InventoryDrop{
+            managed_supply::world_drop::Key key;managed_supply::StockRuck::Withdrawal withdrawal;
+            remote_native_bag::Source before;std::vector<personal::Item> expected;std::vector<InventoryDropPeer> others;
+            lifetime::Mark role,bag,born;u16 logical{};const void* visual{};const void* form{};
+            native_guest_action::Verb verb{};
+        };
+        std::optional<InventoryDrop> inventory_drop;
         std::optional<native_guest_action::Outcome> inventory_receipt;
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
         // Actual promoted stock item and exact NPC recipient. This is not

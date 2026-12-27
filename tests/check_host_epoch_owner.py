@@ -17,4 +17,11 @@ order(p,'bool publish_local()','host_epoch_current','dropin_local::publish')
 run=(a/'runtime_impl.hpp').read_text()
 order(run,'void shutdown(', 'native::stop();','release_menu_host_epoch()','void frame(', 'prepare_menu_host_epoch','native::tick(diagnostic, level')
 assert 'host_epoch_owner.hpp' in (r/'tools/patch_openxray.py').read_text()
+# The first durable issue is part of the one-use lineage claim itself.
+# Neither an interrupted immutable-record write nor failed exclusive owner
+# acquisition may convert an unmarked playable world into an unusable
+# marked campaign with no actual native epoch or completed loaded reader.
+order(p,'remote_host_campaign::create','std::unique_ptr<host_epoch::Owner> provisional','dropin_lineage::bind(loaded_lineage,allocated->campaign,true','if(!dropin_local::claim','host_epoch::Owner::acquire','issue_initial','witness_initial_host_connection_epoch','return true;','if(!id)return {}','host_epoch_owner=std::move(provisional)','host_package_directory()!=allocated->transfer','dropin_lineage::encode(*id)')
+lineage=(a/'dropin_lineage.hpp').read_text()
+order(lineage,'template<class Claim>','!enroll||!claim())return {}','loaded={Kind::marked,configured}')
 print('HOST_EPOCH_OWNER_SOURCE_OK actual protected campaign, exclusive owner and durable monotone local native epoch, no replay floor weakening')

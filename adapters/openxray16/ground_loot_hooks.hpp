@@ -23,6 +23,11 @@ bool managed_gone(std::uint32_t token,const lifetime::Mark& independent_world_bi
 bool ready_promoted(std::uint16_t local,personal::Kind kind=personal::Kind::medkit) noexcept;
 std::optional<std::uint32_t> confirm_promoted(std::uint16_t local,const void* registry,const void* exact_cse,
     const lifetime::Mark& birth,const std::array<std::int32_t,3>& origin,personal::Kind kind=personal::Kind::medkit) noexcept;
+// Separate original public se_eatable factory path. The source remains
+// unusuable private escrow until the real unparented stock object exists.
+struct CopDropBegin{managed_supply::world_drop::Status status=managed_supply::world_drop::Status::denied;std::optional<managed_supply::world_drop::Key> key;};
+CopDropBegin begin_cop_drop(CActor&,lifetime::Mark bag,lifetime::Mark source,personal::Kind,std::uint32_t node,std::uint32_t graph)noexcept;
+managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_drop::Key&)noexcept;
 // Actual jacket promotion has its own existing native physical pose identity,
 // never a token forged in the six-supply OV5 ground catalogue.
 bool confirm_promoted_jacket(std::uint16_t local,const void* registry,const void* exact_cse,

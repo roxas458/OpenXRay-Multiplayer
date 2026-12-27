@@ -1,0 +1,25 @@
+"""Original CoP S_FOOD public factory spawn, exact physical escrow and signed pickup/drop."""
+from pathlib import Path
+import argparse
+p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);a=p.parse_args()
+r=Path(__file__).resolve().parents[1]; A='adapters/openxray16/'
+def read(n):return (r/n).read_text()
+def ordered(s,*tokens):
+    n=0
+    for token in tokens:
+        i=s.find(token,n); assert i>=0,token
+        n=i+len(token)
+b=read(A+'ground_loot_native.inc').split('CopDropBegin begin_cop_drop',1)[1]
+ordered(b,'NativeSupply::cop_food','wd::journal().blocked()','OXRMP_OriginalMedkitTakeCallback(recipe->cls)','map.vertex_id(point)!=node','cross.vertex(node).game_vertex_id()!=graph','invoked=true','CALifeSimulator__spawn_item2(&sim,recipe->section,point,node,GameGraph::_GRAPH_ID(graph),UINT16_MAX)','item->ID_Parent!=UINT16_MAX','registry.object(item->ID,true)!=item','cop_supply::ordinary(*item)','cop_box::no_treasure(item->ID)','ready_promoted(id,kind)','wd::Key key','wd::journal().begin','wd::journal().adopted','poll_cop_drop','journal.pending','registry.object(key.id,true)','item->ID_Parent!=UINT16_MAX','if(!item->m_bOnline)','public_server(*obj)!=item','exact_cop_food','actual(key.id,section,at)','stock_admit(key.id)','actual_visual','remember_promoted(key.id)','return S::applied')
+proof=read(A+'cop_host_credit_script.hpp');ordered(proof,'__init','on_register','on_spawn','on_before_register','spawn_supplies','can_save','can_switch_online','used_ai_locations','redundant','no_stale_story','no_stale_treasure')
+g=read(A+'remote_inventory_registry.inc');ordered(g,'remote_inventory_drop_begin','drop_supply(verb)','managed_drop_site(r)','private_bag_edition(before,exact,owned)','gear::journal().begin(role)','bag.begin_withdrawal','host_supply_escrow_matches','begin_cop_drop','restore_withdrawal','source->same(*proof)','active.inventory_drop.emplace','remote_inventory_drop_step','host_supply_escrow_matches','poll_cop_drop','wd::journal().visible','commit_host_supply_escrow','private_bag_edition(*after,exact,owned)','pending.born.alive()','same_retirement_origin','old.role.same(now.role)','gear::journal().finish','value.native_extended_code','active.inventory_receipt=value','remote_inventory_step','remote_inventory_drop_step','remote_inventory_frame','drop_supply(verb)','remote_inventory_drop_begin','pickup_supply(verb)','remote_inventory_pickup_begin')
+assert 'active.inventory_drop||' in read(A+'remote_active_role_registry.inc') and 'if(active.inventory_drop)' in read(A+'remote_active_role_registry.inc')
+wire=read('core/include/oxrmp/remote_native_inventory.hpp');ordered(wire,'na::drop_medkit_cap','na::drop_bandage_cap','na::pickup_bandage_cap','na::drop_extended_cap','na::pickup_extended_cap','drop_supply','pickup_supply','supported(na::Verb op)','drop_supply(op)','deferred(na::Verb op)','drop_supply(op)','follows(const na::Request&','--projected.medkits','--projected.bandages','++projected.bandages','extended_receipt_follows','--projected.extended.counts','++projected.extended.counts','same_bag(projected,reply.value)')
+net=read('net/src/checkpoint_native_inventory_impl.inc');ordered(net,'value.capabilities=0','value.extended_mask=0','ri::same_bag(value,inv.stamp->value)','value.extended_mask=inv.stamp->value.extended_mask')
+guestnet=read('net/src/checkpoint_native_inventory_endpoint.inc');assert 'value.extended_mask=value.native_extended_code=value.native_extended_before=0;' in guestnet
+ui=read(A+'remote_checkpoint_scene_owner.inc');assert 'SDL_SCANCODE_Z||key==SDL_SCANCODE_L' in ui and 'SDL_SCANCODE_DELETE?na::Verb::drop_medkit' in ui and 'SDL_SCANCODE_INSERT?na::Verb::drop_bandage' in ui and 'SDL_SCANCODE_N?na::Verb::pickup_bandage' in ui
+stock=a.engine/'src/xrGame';ss=(stock/'alife_simulator_script.cpp').read_text();base=(stock/'alife_simulator_base.cpp').read_text();reg=(stock/'alife_simulator_base2.cpp').read_text()
+ordered(ss,'CALifeSimulator__spawn_item2','id_parent == ALife::_OBJECT_ID(-1)','return (self->spawn_item(section, position, level_vertex_id, game_vertex_id, id_parent))')
+ordered(base,'CALifeSimulatorBase::spawn_item','F_entity_Create(section)','abstract->ID_Parent = parent_id','dynamic_object->m_tNodeID = level_vertex_id','register_object(dynamic_object, true)','dynamic_object->spawn_supplies()','dynamic_object->on_spawn()')
+ordered(reg,'CALifeSimulatorBase::register_object','on_before_register()','objects().add(object)','graph().update(object)','setup_simulator(object)','object->on_register()')
+print('REMOTE_COP_PUBLIC_DROP_SOURCE_OK actual original unparented stock spawn, private source escrow, exact live world receipt and signed six-supply custody')

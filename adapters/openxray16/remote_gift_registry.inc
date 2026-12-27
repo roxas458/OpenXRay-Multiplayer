@@ -15,7 +15,7 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
         if(!r.managed||!r.managed->remote_active||!r.participant||!r.managed->ruck||!r.row_ticket||
            !remote_inventory_receipt(r)||!acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return {};
         const auto& active=*r.managed->remote_active;
-        if(active.inventory_medkit||active.inventory_pickup||active.inventory_receipt||active.host_menu_transfer||
+        if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt||active.host_menu_transfer||
            (ready&&active.host_credit)||r.managed->wound_capture_fault||r.managed->medkit_fault)return {};
         u64 step{};if(!r.participant->body_native_exact(step)||step!=r.managed->applied_step)return {};
         const auto state=remote_inventory_capture(r,step,false);

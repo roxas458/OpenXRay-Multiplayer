@@ -835,6 +835,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
            )inventory_actions_.update({},false);
         if(key==SDL_SCANCODE_C){inventory_actions_.cycle_extended(down);return;}
+        if(key==SDL_SCANCODE_Z||key==SDL_SCANCODE_L){inventory_actions_.extended_key(key==SDL_SCANCODE_Z,down);return;}
         if(key==SDL_SCANCODE_O){inventory_actions_.consume_key(down);return;}
         if(key==SDL_SCANCODE_Q){inventory_actions_.expanded_box_key(down);return;}
         if(key==SDL_SCANCODE_V){inventory_actions_.key(na::Verb::take_box_medkit,down);return;}
@@ -850,6 +851,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_SEMICOLON){inventory_actions_.medusa_key(down);return;}
         if(key==SDL_SCANCODE_LEFTBRACKET){inventory_actions_.medusa_belt_key(down);return;}
         const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_K?na::Verb::use_bandage:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
+            key==SDL_SCANCODE_DELETE?na::Verb::drop_medkit:key==SDL_SCANCODE_INSERT?na::Verb::drop_bandage:key==SDL_SCANCODE_N?na::Verb::pickup_bandage:
             key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}
 #endif
@@ -1153,9 +1155,9 @@ public:
                 else
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
-                managed_action_display::draw(inventory_actions_,font,journal_bottom);
+                managed_action_display::draw(inventory_actions_,font,journal_bottom,true);
 #else
-                managed_action_display::draw(inventory_actions_,font);
+                managed_action_display::draw(inventory_actions_,font,139.f,true);
 #endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)

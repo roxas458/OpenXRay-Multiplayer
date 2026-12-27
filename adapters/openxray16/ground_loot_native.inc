@@ -613,6 +613,85 @@ bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem&
 }
 #include "host_ruck_transfer_source.inc"
 #include "corpse_ruck_source.inc"
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// Exact original registration, not a private base CSE masquerading as
+// Lua se_eatable. All ordinary source checks run before stock creation.
+CopDropBegin begin_cop_drop(CActor& actor,lifetime::Mark bag,lifetime::Mark source,personal::Kind kind,u32 node,u32 graph)noexcept{
+    namespace wd=managed_supply::world_drop;using S=wd::Status;
+    bool invoked=false;
+    try{
+        const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
+        if(!wd::supported(kind)||!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||!bag.alive()||!source.alive()||bag.same(source)||
+           &actor==g_actor||!actor.g_Alive()||!g_actor||!g_actor->g_Alive()||!native::is_host()||!sync_context()||!reconcile_stock()||
+           !psNET_direct_connect||!OnServer()||wd::journal().blocked()||pickup::journal().blocked()||managed_supply::npc_handoff::journal().blocked()||
+           !g_ai_space||!g_ai_space->get_alife()||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table()||
+           pSettings->line_exist(recipe->section,"story_id")||pSettings->line_exist(recipe->section,"spawn_ini")||
+           !host_ruck_anchor()||!g_actor->OXRMP_OriginalMedkitTakeCallback(recipe->cls))return {};
+        auto& sim=ai().alife();const auto& map=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
+        const auto point=actor.Position();const auto* canonical=sim.graph().actor();
+        if(!canonical||!sim.initialized()||!sim.can_register_objects()||!std::isfinite(sim.online_distance())||
+           canonical->o_Position.distance_to_sqr(g_actor->Position())>1.f||point.distance_to(canonical->o_Position)+1.f>=sim.online_distance()||
+           !Level().ObjectSpace.GetBoundingVolume().contains(point)||!map.valid_vertex_position(point)||
+           !map.valid_vertex_id(node)||node>=cross.header().level_vertex_count()||map.vertex_id(point)!=node||!map.inside(node,point)||
+           cross.vertex(node).game_vertex_id()!=graph||!game.valid_vertex_id(graph)||game.vertex(graph)->level_id()!=map.level_id()||sim.graph().level().level_id()!=map.level_id())return {};
+        for(const auto f:{point.x,point.y,point.z})if(!std::isfinite(f)||std::abs(f)>100000.f)return {};
+        // Pinned stock alife():create with parent -1 calls stock spawn_item
+        // and original on_register/on_spawn; native switch manager owns
+        // subsequent actual local object creation and public physics.
+        invoked=true;
+        auto* raw=CALifeSimulator__spawn_item2(&sim,recipe->section,point,node,GameGraph::_GRAPH_ID(graph),UINT16_MAX);
+        auto* item=dynamic_cast<CSE_ALifeItem*>(raw);auto& registry=sim.objects();
+        if(!item||!item->ID||item->ID==UINT16_MAX||typeid(*item)==typeid(CSE_ALifeItem)||item->ID_Parent!=UINT16_MAX||
+           item->attached()||!item->children.empty()||item->m_tClassID!=recipe->cls||!item->m_bALifeControl||!item->m_bDirectControl||
+           item->m_alife_simulator!=&sim||item->m_tSpawnID!=ALife::_SPAWN_ID(-1)||item->m_story_id!=INVALID_STORY_ID||
+           item->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||item->m_fCondition!=1.f||!item->s_name.c_str()||std::strcmp(item->s_name.c_str(),recipe->section)||
+           registry.object(item->ID,true)!=item||item->m_tGraphID!=graph||sim.graph().level().object(item->ID,true)!=item||
+           item->redundant()||!item->can_save()||!item->can_switch_online()||!item->used_ai_locations()||!cop_supply::ordinary(*item)||!cop_box::no_treasure(item->ID))return {S::recovery,{}};
+        const auto id=item->ID;const auto& points=sim.graph().objects();
+        if(graph>=points.size()||item->m_bOnline||item->owner||Level().Server->ID_to_entity(id)||Level().Objects.net_Find(id)||
+           points[graph].objects().objects().find(id)==points[graph].objects().objects().end()||
+           points[graph].objects().objects().at(id)!=item||!ready_promoted(id,kind))return {S::recovery,{}};
+        const wd::Key key{&registry,static_cast<const CSE_Abstract*>(item),id,source,bag,
+            {static_cast<std::int32_t>(std::lround(point.x*100.f)),static_cast<std::int32_t>(std::lround(point.y*100.f)),static_cast<std::int32_t>(std::lround(point.z*100.f))},kind};
+        if(!wd::journal().begin(key,wd::Clock::now())||!wd::journal().adopted(key))return {S::recovery,{}};
+        return {S::pending,key};
+    }catch(...){return {invoked?S::recovery:S::denied,{}};}
+}
+managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_drop::Key& key)noexcept{
+    namespace wd=managed_supply::world_drop;using S=wd::Status;
+    try{
+        auto& journal=wd::journal();const auto pending=journal.pending(key,wd::Clock::now());if(pending!=S::pending)return pending;
+        const auto recipe=resident_inventory::NativeSupply::private_recipe(key.kind);
+        if(!recipe||recipe->cls!=resident_inventory::NativeSupply::cop_food||!native::is_host()||!sync_context()||
+           !g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!Level().Server)return S::recovery;
+        auto& sim=ai().alife();auto& registry=sim.objects();if(&registry!=key.registry)return S::recovery;
+        auto* item=dynamic_cast<CSE_ALifeItem*>(registry.object(key.id,true));
+        if(!item||static_cast<const CSE_Abstract*>(item)!=key.entity||item->ID_Parent!=UINT16_MAX||item->attached()||
+           item->m_alife_simulator!=&sim||item->m_tClassID!=recipe->cls||item->m_fCondition!=1.f||item->m_story_id!=INVALID_STORY_ID||
+           !item->s_name.c_str()||std::strcmp(item->s_name.c_str(),recipe->section)||!item->children.empty()||!item->m_bALifeControl||
+           item->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||sim.graph().level().object(key.id,true)!=item)return S::recovery;
+        const auto* server_row=Level().Server->ID_to_entity(key.id);auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(key.id));
+        if(!item->m_bOnline)return !server_row&&!obj?S::pending:S::recovery;
+        if(server_row!=item)return S::recovery;
+        if(!obj||!obj->getReady()||!obj->is_spawned())return S::pending;
+        auto* supply=smart_cast<CInventoryItem*>(obj);
+        std::uint64_t section{};std::array<std::int32_t,3> at{};
+        if(!supply||public_server(*obj)!=item||!exact_cop_food(*obj,*supply,*item,*recipe)||!cop_box::no_treasure(key.id)||
+           !actual(key.id,section,at)||section!=section_id(recipe->section)||!ground_loot::within_cm(key.origin,at,300))return S::recovery;
+        // Temporary visual/projection pressure must not abandon the same
+        // actual public object; the exact birth journal still owns this
+        // pending escrow and its bounded original deadline.
+        if(!make_projection_room(key.id)||!stock_admit(key.id)||!actual_visual(key.id,section,at)||!remember_promoted(key.id))return S::pending;
+        // This is a true independent public stock birth and scene token.
+        // The private escrow is still alive until the exact caller consumes
+        // this confirmed public receipt and retires the original child.
+        return S::applied;
+    }catch(...){return S::recovery;}
+}
+#else
+CopDropBegin begin_cop_drop(CActor&,lifetime::Mark,lifetime::Mark,personal::Kind,u32,u32)noexcept{return {};}
+managed_supply::world_drop::Status poll_cop_drop(const managed_supply::world_drop::Key&)noexcept{return managed_supply::world_drop::Status::recovery;}
+#endif
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const std::function<bool(const personal::Item&)>& weapon_preflight,std::optional<personal::OutfitSection> outfit) noexcept{
     try{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa,weapon=kind==personal::Kind::weapon,ammo=kind==personal::Kind::ammo;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);

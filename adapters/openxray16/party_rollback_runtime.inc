@@ -1081,15 +1081,24 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
             if(!label||!party_profile::label_ok(label)||native::campaign_manifest()!=party_profile::manifest(world,label))return {};
             const auto allocated=remote_host_campaign::create(directory(),world,label);
             if(!allocated)return {};
+            // The marker becomes the current native lineage only when
+            // BOTH the actual fresh private namespace claim AND its exact
+            // running first host epoch have committed. A failed provisional
+            // reservation must not strand the playable unmarked world.
+            std::unique_ptr<host_epoch::Owner> provisional;
             const auto id=dropin_lineage::bind(loaded_lineage,allocated->campaign,true,[&]{
-                return dropin_local::claim(allocated->transfer,allocated->campaign);
+                if(!dropin_local::claim(allocated->transfer,allocated->campaign))return false;
+                provisional=host_epoch::Owner::acquire({allocated->transfer,allocated->campaign,world,native::campaign_manifest()});
+                if(!provisional||!provisional->issue_initial(native::connection_epoch())||
+                   !native::witness_initial_host_connection_epoch(native::connection_epoch()))return false;
+                return true;
             });
-            if(!id||host_package_directory()!=allocated->transfer)return {};
-            // Brand-new namespace has no earlier issued host epoch. Bind
-            // the already running exact native first writer, never retag it.
-            host_epoch_owner=host_epoch::Owner::acquire({allocated->transfer,*id,world,native::campaign_manifest()});
-            if(!host_epoch_owner||!host_epoch_owner->issue_initial(native::connection_epoch())||
-               !native::witness_initial_host_connection_epoch(native::connection_epoch()))return {};
+            if(!id)return {}; // no active lineage was changed; provisional unpublished namespace may remain inert
+            // Keep the issued exclusive owner immediately after successful
+            // binding; any subsequent stock write failure can retry the same
+            // actual marked world instead of requiring a nonexistent reader.
+            host_epoch_owner=std::move(provisional);
+            if(host_package_directory()!=allocated->transfer)return {};
             return dropin_lineage::encode(*id);
         }
         const auto dir=dropin_local::configured();

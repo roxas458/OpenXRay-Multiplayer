@@ -129,14 +129,14 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
 
     // At delivery advertise only a fresh provider stamp on this same
     // role. An uncertain/older native result is never a new capability.
-    value.capabilities=0;value.box_mask=0;value.consume_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
+    value.capabilities=0;value.box_mask=0;value.consume_mask=0;value.extended_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
     std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
     value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=value.weapon_mode_available=false;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
         value.capabilities=inv.stamp->value.capabilities&na::refresh_weapon_cap;
         if(ri::same_bag(value,inv.stamp->value)){
-            value.capabilities=inv.stamp->value.capabilities;value.box_mask=inv.stamp->value.box_mask;box_edition=inv.stamp->box_edition;value.jacket_activation_available=inv.stamp->value.jacket_activation_available;
+            value.capabilities=inv.stamp->value.capabilities;value.box_mask=inv.stamp->value.box_mask;value.extended_mask=inv.stamp->value.extended_mask;box_edition=inv.stamp->box_edition;value.jacket_activation_available=inv.stamp->value.jacket_activation_available;
             value.jacket_pickup_available=inv.stamp->value.jacket_pickup_available;
             value.echo_activation_available=inv.stamp->value.echo_activation_available;
             value.echo_pickup_available=inv.stamp->value.echo_pickup_available;

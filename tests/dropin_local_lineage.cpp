@@ -13,6 +13,12 @@ int main(){
     auto plain=inspect(naked.data(),naked.size());CHECK(plain.kind==Kind::unmarked);
     bool claimed=false;auto claim=[&]{if(claimed)return false;claimed=true;return true;};
     CHECK(!bind(plain,a,false,claim)&&!claimed);
+    // Actual fresh namespace may have been provisionally allocated while its
+    // durable host epoch failed. The original unmarked state remains intact;
+    // a later successful commit is still permitted, not already enrolled.
+    auto deferred=inspect(naked.data(),naked.size());unsigned attempts=0;
+    CHECK(!bind(deferred,a,true,[&]{++attempts;return false;})&&attempts==1&&deferred.kind==Kind::unmarked&&deferred.id==Guid{});
+    CHECK(bind(deferred,b,true,[&]{++attempts;return true;})==b&&attempts==2&&deferred.kind==Kind::marked&&deferred.id==b);
     CHECK(bind(plain,a,true,claim)==a&&claimed);CHECK(bind(plain,a,false,claim)==a);
     CHECK(!bind(plain,b,true,claim));auto other_world=inspect(naked.data(),naked.size());
     CHECK(!bind(other_world,a,true,claim)); // same install, even same map, different unmarked save

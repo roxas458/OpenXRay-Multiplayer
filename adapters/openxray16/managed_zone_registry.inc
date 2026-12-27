@@ -4,7 +4,7 @@
 // This second verification binds the exact live managed actor and stock zone.
 Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-    if(remote_pending_mode_)return remote_zone_owner(target,pose,step,type);
+    if(remote_pending_mode_)return remote_zone_owner(target,pose,step,type,field);
 #endif
     auto* r=managed_damage_owner(target,pose,step);
     if(!r||!r->managed->zones.ready())return nullptr;
@@ -83,6 +83,13 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
         // stock phase callback. Admit the entire batch or absolutely none.
         const auto raw=managed_zone_stock::radiation_power(*zone,target,*geometry);
         if(!raw||!std::isfinite(*raw)||*raw<EPS||power!=*raw*.1f)return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(remote_pending_mode_&&target.GetOutfit()){
+            if(type!=ALife::eHitTypeTelepatic||!managed_zone_stock::cop_field_section(zone->cNameSect().c_str(),type))return false;
+            const auto before=remote_worn_psy_state(*r,step);
+            if(!before||!remote_worn_psy_ready(*r,step,*before,power))return false;
+        }
+#endif
         // One genuine callback group is one ordered receipt. The native
         // receiver commits each actual equal stock dose separately.
     }
@@ -168,7 +175,11 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
                 (wound_custody_checked||complete_supply_scene(r)));
             if((rad||psyche||strike||hit.field)&&custody)wound_custody_checked=true;
             bool applied=false;
-            if(hit.order<=last||!custody||(hit.field&&p.actor_->GetOutfit())){
+            bool unsupported_worn_field=hit.field&&p.actor_->GetOutfit();
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            if(r.managed->remote_active&&hit.type==managed_zone_damage::Kind::telepatic)unsupported_worn_field=false;
+#endif
+            if(hit.order<=last||!custody||unsupported_worn_field){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)

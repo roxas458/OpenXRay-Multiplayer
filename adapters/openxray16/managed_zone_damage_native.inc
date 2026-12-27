@@ -1,15 +1,24 @@
 #include "managed_zone_damage_native.hpp"
 #include "managed_projectile.hpp"
 namespace oxrmp::native_guest {
-bool HostParticipant::prepare_zone_damage(ALife::EHitType type,const CCustomOutfit* armor){
-    if(armor&&(!managed_zone_damage::worn_condition_type(type)||!wound_clock_bound_||!metabolism_clock_bound_||!psy_clock_bound_))return false;
+bool HostParticipant::prepare_zone_damage(ALife::EHitType type,const CCustomOutfit* armor,bool psychic_field){
+    const bool worn_psychic=psychic_field&&armor&&type==ALife::eHitTypeTelepatic;
+    if(psychic_field&&!worn_psychic)return false;
+    if(armor&&((!managed_zone_damage::worn_condition_type(type)&&!worn_psychic)||!wound_clock_bound_||!metabolism_clock_bound_||!psy_clock_bound_))return false;
     if(!actor_||!g_actor||(wound_clock_bound_&&!damage_wound_owner(armor))||!prepare_damage_bones(armor)||
-       !actor_->conditions().OXRMP_ZoneDamageReady(actor_,type,wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,armor))return false;
+       !actor_->conditions().OXRMP_ZoneDamageReady(actor_,type,wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,armor,false,worn_psychic))return false;
+    if(worn_psychic){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(GodMode()||armor!=committed_jacket()||!actor_->OXRMP_NoCombatCallbacks())return false;
+#else
+        return false;
+#endif
+    }
     if(type==ALife::eHitTypeRadiation||type==ALife::eHitTypeTelepatic){
         u64 step{};
-        if(!metabolism_clock_bound_||!damage_wound_owner()||!body_native_exact(step)||!capture_metabolism(step)||
+        if(!metabolism_clock_bound_||!damage_wound_owner(armor)||!body_native_exact(step)||!capture_metabolism(step,armor)||
            actor_->conditions().GetHitImmunity(type)!=g_actor->conditions().GetHitImmunity(type)||
-           (type==ALife::eHitTypeTelepatic&&(!psy_clock_bound_||!capture_psy(step))))return false;
+           (type==ALife::eHitTypeTelepatic&&(!psy_clock_bound_||!capture_psy(step,armor))))return false;
         return true;
     }
     if(type==ALife::eHitTypeStrike)
@@ -22,8 +31,9 @@ bool HostParticipant::prepare_zone_damage(ALife::EHitType type,const CCustomOutf
 }
 bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit,const managed_projectile::ArmorImpact* armor,bool* attempted){
     if(attempted)*attempted=false;
-    if(!managed_zone_damage::valid(hit)||(armor&&(!armor->outfit||!attempted||hit.field||hit.count!=1)))return false;
-    const auto type=managed_zone_damage::stock_type(hit.type);if(!type||!prepare_zone_damage(*type,armor?armor->outfit:nullptr)||!projectile_bones_)return false;
+    const bool worn_psychic=armor&&hit.field&&hit.type==managed_zone_damage::Kind::telepatic;
+    if(!managed_zone_damage::valid(hit)||(armor&&(!armor->outfit||!attempted||(hit.field&&!worn_psychic)||hit.count!=1)))return false;
+    const auto type=managed_zone_damage::stock_type(hit.type);if(!type||!prepare_zone_damage(*type,armor?armor->outfit:nullptr,worn_psychic)||!projectile_bones_)return false;
     // Actual stock CMosquitoBald passes bone 0. Read back that managed
     // actor's genuine loaded native scale; never a radius-based HP guess.
     float hp{},wound{};actor_->CDamageManager::HitScale(hit.bone,hp,wound,false);
@@ -35,9 +45,10 @@ bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit,c
     return actor_->conditions().OXRMP_ApplyZoneDamage(actor_,*type,hit.bone,hit.power,Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,hit.secondary,hit.count,false,false,armor,attempted);
 }
 }
-bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType type,bool durable_wounds,bool durable_metabolism,bool durable_psy,const CCustomOutfit* armor,bool scripted_telepatic)const noexcept{
-    if(scripted_telepatic&&type!=ALife::eHitTypeTelepatic)return false;
-    if(armor&&((!oxrmp::managed_zone_damage::worn_condition_type(type)&&!scripted_telepatic)||!durable_wounds||!durable_metabolism||!durable_psy))return false;
+bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType type,bool durable_wounds,bool durable_metabolism,bool durable_psy,const CCustomOutfit* armor,bool scripted_telepatic,bool worn_psychic_field)const noexcept{
+    if((scripted_telepatic||worn_psychic_field)&&type!=ALife::eHitTypeTelepatic)return false;
+    if(worn_psychic_field&&(!armor||scripted_telepatic))return false;
+    if(armor&&((!oxrmp::managed_zone_damage::worn_condition_type(type)&&!scripted_telepatic&&!worn_psychic_field)||!durable_wounds||!durable_metabolism||!durable_psy))return false;
     if(!OXRMP_ProjectileDamageReady(owner,durable_wounds,false,armor)||!oxrmp::managed_zone_damage::from_stock(type))return false;
     if(type==ALife::eHitTypeRadiation){
         const auto immunity=GetHitImmunity(type);
@@ -64,18 +75,19 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     const bool field=bone==BI_NONE;
     const auto kind=oxrmp::managed_zone_damage::from_stock(type);
     const bool worn_surge=armor&&scripted_telepatic&&type==ALife::eHitTypeTelepatic&&!first_wave;
-    if(armor&&(!attempted||!armor->outfit||armor->adds_wound!=worn_surge||
-       (!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge)||
-       field||count!=1||first_wave||!std::isfinite(armor->effective)||armor->effective<0.f||armor->effective>power))return false;
+    const bool worn_psychic_field=armor&&field&&type==ALife::eHitTypeTelepatic&&!scripted_telepatic&&!first_wave;
+    if(armor&&(!attempted||!armor->outfit||armor->adds_wound!=(worn_surge||worn_psychic_field)||
+       (!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge&&!worn_psychic_field)||
+       (field&&!worn_psychic_field)||count!=1||first_wave||!std::isfinite(armor->effective)||armor->effective<0.f||armor->effective>power))return false;
     const auto* outfit=armor?armor->outfit:nullptr;
     // The independently proven original script hit uses the same stock
     // bone 0 and direction, but is NOT a native zone pulse or secondary hit.
     if(first_wave&&!scripted_telepatic)return false;
     if(scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1||
        dir.x!=0.f||dir.y!=0.f||dir.z!=1.f||(first_wave?power!=2.5f:power>1.f)))return false;
-    if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy,outfit,scripted_telepatic)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
+    if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy,outfit,scripted_telepatic,worn_psychic_field)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
        (field?(!kind||!oxrmp::managed_zone_damage::field_kind(*kind)||!durable_wounds||!durable_metabolism||
-        !OXRMP_MetabolismClockReady(owner)||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
+        !OXRMP_MetabolismClockReady(owner,outfit)||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
         (count!=1||bone!=0||power<=((secondary||scripted_telepatic)?0.f:.01f))))return false;
     // Original field power and psychic/radiation effects can change even
     // when CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
@@ -88,7 +100,7 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     Fvector actual_direction=dir;
     SHit hit(power,actual_direction,nullptr,bone,Fvector().set(0,0,0),0.f,type,0.f,false);
     hit.add_wound=false;
-    if(worn_surge)hit.add_wound=armor->adds_wound; // original CActor::Hit sets true; ConditionHit clears it for Telepatic
+    if(worn_surge||worn_psychic_field)hit.add_wound=armor->adds_wound; // original CActor::Hit sets true; ConditionHit clears it for Telepatic
     if(type==ALife::eHitTypeRadiation){
         namespace mw=oxrmp::managed_wound;
         const auto before=OXRMP_CaptureMetabolism(owner);const auto wounds=OXRMP_CaptureWounds(owner);
@@ -119,13 +131,13 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     if(field){
         namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
         const bool psyche=type==ALife::eHitTypeTelepatic,thermal=type==ALife::eHitTypeLightBurn;
-        // Only the original naked acidic, thermal and psychic field hit
-        // domains. The actual field's lower-dose BI_NONE path differs from
-        // the bone-0 anomaly and from any worn outfit or scripted surge.
-        const auto before=OXRMP_CaptureMetabolism(owner);const auto wounds=OXRMP_CaptureWounds(owner);
-        const auto initial_psy=OXRMP_CapturePsyHealth(owner);
+        // The original naked acidic, thermal and psychic field paths and
+        // the separately proven one-dose worn psychic field. BI_NONE
+        // differs from both the ordinary bone-0 anomaly and scripted surge.
+        const auto before=OXRMP_CaptureMetabolism(owner,outfit);const auto wounds=OXRMP_CaptureWounds(owner,outfit);
+        const auto initial_psy=OXRMP_CapturePsyHealth(owner,outfit);
         const float immunity=GetHitImmunity(thermal?ALife::eHitTypeBurn:type);
-        const float effective=power*immunity;
+        const float effective=(armor?armor->effective:power)*immunity;
         const float lost=thermal?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart;
         const float power_delta=-(effective*m_fPowerHitPart),psy_delta=psyche?-effective:0.f;
         const auto reset=[&]{m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
@@ -155,6 +167,7 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
             expected_psy=meta::capture_psy(next_psy);
             if(!std::isfinite(expected_hp)||!std::isfinite(expected_invulnerability)||!expected_psy||!meta::valid(expected)){
                 reset();return false;}
+            if(worn_psychic_field)*attempted=true; // one actual stock wear/dose, never an unreceipted batch
             const bool no_wound=CEntityCondition::ConditionHit(&hit)==nullptr;
             if(!no_wound||m_fHealthLost!=lost||m_fDeltaHealth!=hp_delta||m_fDeltaPower!=power_delta||
                m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=psy_delta){reset();return false;}
@@ -164,8 +177,8 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
             if(GetHealth()!=expected_hp||m_fInvulnerableTime!=expected_invulnerability||!actual||*actual!=expected||
                meta::capture_psy(GetPsyHealth())!=expected_psy){reset();return false;}
             if(!owner->g_Alive()){reset();return true;} // genuine terminal receipt, existing party rollback owns the edge
-            const auto actual_wounds=OXRMP_CaptureWounds(owner);
-            if(!actual_wounds||*actual_wounds!=*wounds||OXRMP_CapturePsyHealth(owner)!=expected_psy){reset();return false;}
+            const auto actual_wounds=OXRMP_CaptureWounds(owner,outfit);
+            if(!actual_wounds||*actual_wounds!=*wounds||OXRMP_CapturePsyHealth(owner,outfit)!=expected_psy){reset();return false;}
         }
         reset();return true;
     }

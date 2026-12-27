@@ -102,6 +102,7 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
         value.box_mask=value.native_box_code=value.native_box_before=0;
         value.consume_mask=value.native_consumed_code=value.native_consumed_before=0;
+        value.extended_mask=value.native_extended_code=value.native_extended_before=0;
         value.native_bandage_before=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
         value.jacket_pickup_available=value.native_jacket_pickup=false;

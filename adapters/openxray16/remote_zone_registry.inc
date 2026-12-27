@@ -42,8 +42,38 @@ std::optional<personal::State> remote_zone_state(Row& r,u64 step){
        guest_motion::living_health(r.participant->actor_->GetfHealth())!=std::optional<u16>{state->health})return {};
     return state;
 }
-Row* remote_zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type){
-    if(!remote_inventory_context()||!remote_inventory_new_writes_allowed()||!step||target.GetOutfit()||
+// Actual original ZS_RADIO psychic field with the guest's exact committed
+// stock outfit. A read-only native owner/custody proof, not another native
+// effect source. The genuine field callback independently proves its dose.
+std::optional<personal::State> remote_worn_psy_state(Row& r,u64 step){
+    const auto state=remote_inventory_capture(r,step);
+    if(!state||!pending_inventory::managed_worn_checkpoint_state(*state)||!state->survival||
+       !managed_survival::valid(*state->survival)||state->survival->anabiotic||
+       !r.managed||!r.participant||!r.participant->actor_||!r.participant->committed_jacket()||
+       !r.managed->wound_known||!r.managed->metabolism_known||!r.managed->psy_known||
+       guest_motion::living_health(r.participant->actor_->GetfHealth())!=std::optional<u16>{state->health})return {};
+    return state;
+}
+bool remote_worn_psy_ready(Row& r,u64 step,const personal::State& before,std::optional<float> power={}){
+    if(!r.managed||!r.managed->remote_active||!r.managed->ruck||!r.participant||!r.participant->actor_||
+       !before.native_worn||r.participant->wound_medicine_.active()||!managed_zone_stock::psychic_field_hit_hook_absent())return false;
+    const auto& active=*r.managed->remote_active;const auto& m=*r.managed;
+    if(active.inventory_medkit||active.inventory_pickup||active.inventory_receipt||active.host_menu_transfer||active.host_credit||
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
+       active.quest_handoff||
+#endif
+       m.medkit.active()||m.medkit_request||m.drop_pending||m.independent_ground)return false;
+    auto& p=*r.participant;auto& bag=*r.managed->ruck;
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto current=remote_worn_psy_state(r,step);const auto* jacket=bag.exact_worn_jacket(exact,owned);
+    return current&&*current==before&&jacket&&jacket==p.committed_jacket()&&
+        remote_jacket_condition_source(r,m.role_life.mark(),before)&&p.prepare_zone_damage(ALife::eHitTypeTelepatic,jacket,true)&&
+        (!power||bag.preview_psychic_field(exact,owned,*power));
+}
+Row* remote_zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field){
+    const bool worn_psychic=target.GetOutfit()&&field&&type==ALife::eHitTypeTelepatic;
+    if(!remote_inventory_context()||!remote_inventory_new_writes_allowed()||!step||(target.GetOutfit()&&!worn_psychic)||
        &target==g_actor||!target.g_Alive()||!native_guest_actor::valid(pose))return nullptr;
     const auto party=remote_condition_members();if(!party)return nullptr;
     for(const auto& member:*party)if(member.binding.player()==pose.member){
@@ -55,8 +85,11 @@ Row* remote_zone_owner(const CActor& target,const Observation& pose,u64 step,ALi
         if(!actual||!native_guest_actor::same_identity(*actual,pose)||!(actual->body==pose.body)||actual->pitch!=pose.pitch)return nullptr;
         const auto& m=*r->managed;const auto& active=*m.remote_active;
         if(active.inventory_medkit||active.inventory_pickup||active.inventory_receipt||active.host_menu_transfer||
-           m.medkit.active()||m.medkit_request||m.drop_pending||m.independent_ground||r->participant->wound_medicine_.active()||
-           !remote_zone_state(*r,step)||!r->participant->prepare_zone_damage(type))return nullptr;
+           m.medkit.active()||m.medkit_request||m.drop_pending||m.independent_ground||r->participant->wound_medicine_.active())return nullptr;
+        if(worn_psychic){
+            const auto before=remote_worn_psy_state(*r,step);
+            if(!before||!remote_worn_psy_ready(*r,step,*before))return nullptr;
+        }else if(!remote_zone_state(*r,step)||!r->participant->prepare_zone_damage(type))return nullptr;
         return r;
     }
     return nullptr;
@@ -76,6 +109,42 @@ std::optional<u16> remote_condition_health(Row& r,u64 step){
     r.actor->set_health(native_hp);
     return r.actor->get_health()==native_hp&&guest_motion::living_health(r.actor->get_health())==hp?hp:std::nullopt;
 }
+// Settle ONE genuine field dose with its own local wear proof. A native
+// group of 1..3 identical stock doses must never reuse the first armor
+// coefficient after the earlier hit changed its real condition.
+bool remote_worn_psy_dose(Row& r,const managed_zone_damage::Impact& dose,u64 step){
+    if(!managed_zone_damage::valid(dose)||!dose.field||dose.type!=managed_zone_damage::Kind::telepatic||
+       dose.count!=1||dose.bone!=BI_NONE||!r.managed||!r.managed->ruck||!r.participant||!r.actor)return false;
+    if(!remote_condition_health(r,step))return false;
+    const auto before=remote_worn_psy_state(r,step);
+    if(!before||!remote_worn_psy_ready(r,step,*before,dose.power))return false;
+    auto& p=*r.participant;auto& bag=*r.managed->ruck;
+    const auto h=handle(r);const auto role=r.managed->role_life.mark();const auto scope=r.managed->exact;
+    const auto exact=[&](const auto& e){return exact_supply(r,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);};
+    const auto current=[&](){u64 actual{};return find(h)==&r&&r.managed&&r.managed->remote_active&&r.managed->ruck.get()==&bag&&r.participant.get()==&p&&
+        r.managed->role_life.mark().same(role)&&guest_story::same_owner_scope(r.managed->exact,scope)&&
+        remote_inventory_world(r)&&remote_inventory_receipt(r)&&p.body_native_exact(actual)&&actual==step&&complete_supply_scene(r);};
+    auto proof=bag.prepare_stock_armor_wear(role,exact,owned,dose.power,static_cast<s16>(BI_NONE),0.f,true,ALife::eHitTypeTelepatic,false,true);
+    if(!proof||!proof->preview)return false;
+    const auto* jacket=bag.armor_wear_current(*proof,exact,owned);
+    if(!jacket||jacket!=p.committed_jacket()||!current())return false;
+    const managed_projectile::ArmorImpact armor{jacket,proof->preview->effective,proof->preview->add_wound};
+    bool attempted=false;
+    if(!p.apply_zone_damage(dose,&armor,&attempted)||!attempted){
+        if(!attempted)bag.cancel_stock_armor_wear(*proof,exact,owned);
+        return false;
+    }
+    auto receipt=bag.finish_stock_armor_wear(*proof,exact,owned);
+    if(!receipt||!current())return false;
+    // The existing exact private terminal edge alone rolls back the party.
+    if(!p.actor_->g_Alive())return std::isfinite(p.actor_->GetfHealth())&&p.actor_->GetfHealth()<=0.f;
+    const auto hp=remote_condition_health(r,step);
+    const auto after=hp?bag.capture(exact):std::nullopt;
+    if(!after||after->health!=*hp||!current()||!remote_jacket_condition_settle(r,role,*before,*after,*receipt))return false;
+    const auto audited=remote_worn_psy_state(r,step);
+    return audited&&*audited==*after&&current();
+}
 // Previously paid source/step remains local only. Do not lose a real accepted
 // dose if a different guest departs while this exact owner advances. The
 // genuine next role/ACK, native body and immutable Handoff still must agree.
@@ -86,6 +155,15 @@ bool remote_zone_settle(Row& r,const managed_zone_damage::Impact& hit,u64 step){
            !r.managed->exact.managed||hit.step!=r.managed->applied_step||hit.step>=step)return fault();
         const auto role=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
         if(!remote_condition_health(r,step))return fault();
+        if(r.participant->actor_->GetOutfit()){
+            if(!managed_zone_damage::valid(hit)||!hit.field||hit.type!=managed_zone_damage::Kind::telepatic)return fault();
+            auto dose=hit;dose.count=1; // exactly the stock accepted field count, not synthetic elapsed time
+            for(u8 i=0;i<hit.count;++i){
+                if(!remote_worn_psy_dose(r,dose,step)||!r.managed->role_life.mark().same(role)||!r.managed->ruck->pickup_bag().same(bag))return fault();
+                if(!r.participant->actor_->g_Alive())return complete_supply_scene(r)?true:fault();
+            }
+            return r.participant->apply_zone_motion(hit,step)?true:fault();
+        }
         const auto before=remote_zone_state(r,step);
         if(!before||r.participant->actor_->GetOutfit()||!r.participant->apply_zone_damage(hit)||
            !r.managed->role_life.mark().same(role)||!r.managed->ruck->pickup_bag().same(bag))return fault();

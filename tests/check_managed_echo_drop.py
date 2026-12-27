@@ -40,7 +40,7 @@ for forbidden in (".Process_spawn(",".net_Spawn(",".FreeID(",".entity_Destroy(",
 reg=read("adapters/openxray16/managed_ruck_registry.inc")
 ordered(reg,"bind_managed_world_drop","promotion_supported(kind)","managed_drop_site(*row)","drop_first(state,kind","promotion_supported(key.kind)","registry.object(key.id,true)","e->m_bOnline","if(key.kind==personal::Kind::echo)return ground_native::confirm_promoted_echo","return ground_native::confirm_promoted(")
 ground=read("adapters/openxray16/ground_loot_native.inc")
-confirm=ground.split("bool confirm_promoted_echo(")[1].split("std::optional<pickup::Key> begin_pickup")[0]
+confirm=ground.split("bool confirm_promoted_echo(")[1].split("#include \"host_ruck_transfer_source.inc\"")[0]
 ordered(confirm,"birth.alive()","actual_registry.object(id,true)","Level().Server->ID_to_entity(id)!=exact_cse","Level().Objects.net_Find(id)","ordinary_echo_source(*obj,*item,at)","static_cast<const CSE_Abstract*>(entity)!=exact_cse","within_cm(origin,at,300)","native_world_props::confirm_loose_echo")
 assert "stock_admit(" not in confirm and "make_projection_room(" not in confirm and "actual_visual(" not in confirm
 props=read("adapters/openxray16/native_world_props_capture.hpp")
