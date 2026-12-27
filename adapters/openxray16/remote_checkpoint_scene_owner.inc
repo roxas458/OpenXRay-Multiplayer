@@ -625,7 +625,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                 bag_page_.update(source_.socket->checkpoint_native_bag_view(*own));
 #if defined(OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT)
                 const auto scene=source_.socket->checkpoint_native_scene_view(*own);
-                bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample.body.position,scene?scene->host:std::nullopt);
+                if(!exact->body.sample)return false; // actual native own position, never a default gift target origin
+                bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample->body.position,scene?scene->host:std::nullopt);
                 bag_page_.response(source_.socket->checkpoint_native_gift_view(*own));
                 if(const auto choice=bag_page_.take())bag_page_.submitted(source_.socket->submit_checkpoint_native_gift(*own,*choice));
 #endif

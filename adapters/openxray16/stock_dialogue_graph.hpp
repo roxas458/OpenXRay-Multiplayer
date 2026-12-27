@@ -4,6 +4,7 @@
 #include "stock_story_life_rules.hpp"
 #include "stock_actor_wallet_condition_rules.hpp"
 #include "stock_faction_dialogue_rules.hpp"
+#include "stock_party_recruitment_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -82,7 +83,8 @@ struct Graph{
     std::string id,caption;int priority{};
     std::vector<std::string> have,lacks,conditions;
     std::vector<Node> nodes;
-    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,conditions,nodes)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.conditions,x.nodes);}
+    std::string topic_action{}; // actual stock inert topic-level action (not a spoken phrase action)
+    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,conditions,nodes,topic_action)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.conditions,x.nodes,x.topic_action);}
     const Node* get(const std::string& id)const{for(const auto& n:nodes)if(n.id==id)return &n;return nullptr;}
 };
 inline bool flags(const std::vector<std::string>& have,const std::vector<std::string>& lacks){
@@ -246,9 +248,35 @@ inline std::optional<std::map<std::string,bool>> pure_hub_roles(const Graph& g){
     if(can_exit.size()!=g.nodes.size())return {};
     return side;
 }
+// Only these two genuine authored main-party recruitment topic shapes
+// use the reviewed original temporary dialog-manager state. Topic-level
+// action is not executed by the pinned CPhraseDialog; keep its actual source
+// identity, and reject any actual phrase action or other effects here.
+inline bool recruitment_topic_shape(const Graph& g){
+    namespace rp=stock_party_recruitment;
+    const bool guard=std::find(g.conditions.begin(),g.conditions.end(),rp::predicate)!=g.conditions.end();
+    if(!guard&&g.topic_action.empty()&&!rp::topic(g.id))return true;
+    if(!rp::topic(g.id)||g.conditions.size()!=1||g.conditions.front()!=rp::predicate||g.topic_action!=(g.id==rp::monolith?rp::inert_action:std::string_view{}))return false;
+    const auto* root=g.get("0");if(!root||root->finalizer||info_effect(*root)||!root->action.empty()||
+        !root->have.empty()||!root->lacks.empty()||!root->conditions.empty())return false;
+    const auto common_have=std::vector<std::string>{"jup_b218_pripyat_group_gathering"};
+    if(g.have!=common_have)return false;
+    const auto leaf=[&](const char* id,const char* flag,const std::vector<std::string>& have,const std::vector<std::string>& lacks){
+        const auto* n=g.get(id);return n&&!n->finalizer&&n->next.empty()&&n->action.empty()&&n->disable.empty()&&n->more_info.empty()&&
+            n->conditions.empty()&&n->info==flag&&n->have==have&&n->lacks==lacks;
+    };
+    if(g.id==rp::vano)return g.nodes.size()==3&&root->next==std::vector<std::string>{"1","2"}&&
+        g.lacks==std::vector<std::string>{"jup_b218_stalker_agreed","jup_b218_gather_squad_complete"}&&
+        leaf("1","jup_b218_stalker_agreed",{"jup_a10_vano_give_task_end"},{})&&leaf("2","",{},{"jup_a10_vano_give_task_end"});
+    return g.nodes.size()==4&&root->next==std::vector<std::string>{"1","2","3"}&&
+        g.lacks==std::vector<std::string>{"jup_b218_monolith_agreed","jup_b218_gather_squad_complete"}&&
+        leaf("1","",{},{"jup_b4_monolith_squad_on_base"})&&
+        leaf("2","jup_b218_monolith_agreed",{"jup_b4_monolith_squad_in_freedom","jup_b4_monolith_squad_on_base"},{})&&
+        leaf("3","jup_b218_monolith_agreed",{"jup_b4_monolith_squad_in_duty","jup_b4_monolith_squad_on_base"},{});
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
-       !condition_names(g.conditions))return {};
+       !condition_names(g.conditions)||!recruitment_topic_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.size()>journal_description_max||
@@ -329,6 +357,7 @@ inline bool terminal_close_effect(const Node& n,const tq::Definition& d){
 }
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
+    if(stock_party_recruitment::topic(f.graph.id)&&!f.scope.managed)return false;
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){

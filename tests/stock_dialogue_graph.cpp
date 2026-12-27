@@ -518,6 +518,45 @@ int main(){
         auto foreign=recruit;foreign.graph.id="mod_recruit";CHECK(!sd::roles(foreign.graph));
         foreign=recruit;foreign.graph.nodes[1].info="other_hiring";CHECK(!sd::roles(foreign.graph));
     }
+    {
+        namespace rp=stock_party_recruitment;
+        CHECK(rp::allowed(rp::predicate,rp::vano,"")&&!rp::allowed(rp::predicate,rp::vano,"0"));
+        CHECK(rp::available(false,false)&&!rp::available(true,false)&&!rp::available(false,true)&&!rp::available(true,true));
+        auto agree=narrative_frame;agree.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        agree.graph.id=std::string(rp::vano);agree.graph.have={"jup_b218_pripyat_group_gathering"};agree.graph.lacks={"jup_b218_stalker_agreed","jup_b218_gather_squad_complete"};
+        agree.graph.conditions={std::string(rp::predicate)};
+        agree.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","2"},false},
+            {"1","Yes","Yes",{"jup_a10_vano_give_task_end"},{},{},"jup_b218_stalker_agreed",{},false},
+            {"2","Not yet","Not yet",{},{"jup_a10_vano_give_task_end"},{},"",{},false}};
+        agree.eligible={"0","1"};agree.reviewed={{"",{{"topic_disabled:0:0",true}}}};
+        auto actual_agreed=flag;actual_agreed.dialogue=agree.graph.id;actual_agreed.phrase="1";actual_agreed.give_info=agree.graph.nodes[1].info;actual_agreed.label="Yes";
+        actual_agreed.source_identity={"fixture","fixture","pure_original_info",actual_agreed.give_info,"0"};actual_agreed.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        agree.effects={{"1",actual_agreed}};
+        CHECK(sd::valid(agree));auto offered=s.begin(agree,now);CHECK(offered);
+        auto disabled=agree;disabled.reviewed.at("").front().passed=false;CHECK(!sd::valid(disabled)&&!s.choose(disabled,offered->token,"0",now)&&!s.active());
+        offered=s.begin(agree,now);CHECK(offered);
+        auto result=s.choose(agree,offered->token,"0",now);CHECK(result&&result->quest&&result->quest->give_info=="jup_b218_stalker_agreed"&&!s.active());
+        CHECK(!s.choose(agree,offered->token,"0",now));
+        auto not_paid=agree;not_paid.eligible={"0","2"};not_paid.effects.clear();offered=s.begin(not_paid,now);CHECK(offered);
+        result=s.choose(not_paid,offered->token,"0",now);CHECK(result&&!result->quest&&result->npc_reply=="Not yet");
+        auto monolith=agree;monolith.graph.id=std::string(rp::monolith);monolith.graph.topic_action=std::string(rp::inert_action);
+        monolith.graph.lacks={"jup_b218_monolith_agreed","jup_b218_gather_squad_complete"};
+        monolith.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","2","3"},false},
+            {"1","Not here","Not here",{},{"jup_b4_monolith_squad_on_base"},{},"",{},false},
+            {"2","Freedom","Freedom",{"jup_b4_monolith_squad_in_freedom","jup_b4_monolith_squad_on_base"},{},{},"jup_b218_monolith_agreed",{},false},
+            {"3","Duty","Duty",{"jup_b4_monolith_squad_in_duty","jup_b4_monolith_squad_on_base"},{},{},"jup_b218_monolith_agreed",{},false}};
+        actual_agreed.dialogue=monolith.graph.id;actual_agreed.phrase="2";actual_agreed.give_info=monolith.graph.nodes[2].info;actual_agreed.label="Freedom";
+        actual_agreed.source_identity={"fixture","fixture","pure_original_info",actual_agreed.give_info,"0"};
+        monolith.effects={{"2",actual_agreed}};monolith.eligible={"0","2"};
+        CHECK(sd::valid(monolith));offered=s.begin(monolith,now);CHECK(offered);
+        result=s.choose(monolith,offered->token,"0",now);CHECK(result&&result->quest&&result->quest->give_info=="jup_b218_monolith_agreed"&&!s.active());
+        auto tampered=monolith;tampered.graph.topic_action.clear();CHECK(!sd::valid(tampered));
+        tampered=monolith;tampered.graph.nodes[2].action=std::string(rp::inert_action);CHECK(!sd::valid(tampered)); // no real action bypass
+        tampered=monolith;tampered.graph.nodes[2].info="jup_b218_monolith_hired";CHECK(!sd::valid(tampered)); // an agreement is not a hire
+        tampered=monolith;tampered.graph.id="third_party_topic";CHECK(!sd::valid(tampered));
+    }
     auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
     later.info_reads=after_unlock;
     CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();

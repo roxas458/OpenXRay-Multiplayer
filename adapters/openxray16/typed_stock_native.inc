@@ -34,6 +34,7 @@ extern float cammera_into_collision_shift;
 #include "stock_alife_condition_native.hpp"
 #include "stock_story_life_native.hpp"
 #include "stock_faction_dialogue_native.hpp"
+#include "stock_party_recruitment_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -1133,6 +1134,11 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
         }
+        if(callback==stock_party_recruitment::predicate){
+            if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};
+            const auto checked=stock_party_recruitment::review(GEnv.ScriptEngine->lua(),callback,stock_topic,stock_phrase,*g_actor,*canonical_contact);
+            if(!checked)return {};identity=checked->identity;return checked->passed;
+        }
         if(stock_faction_dialogue::find(callback)){
             if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};
             const auto checked=stock_faction_dialogue::review(GEnv.ScriptEngine->lua(),callback,stock_topic,stock_phrase,*g_actor,*canonical_contact);
@@ -1230,7 +1236,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
-        sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape);
+        sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape,s->managed?contact_match->object:nullptr,frame.graph.id);
         if(!allowed)continue;
         if(resume_graph){
             if(!s->managed||!sd::stageable_topic(frame.graph)||std::any_of(topic_shape.begin(),topic_shape.end(),[](const auto& read){return !read.passed;}))continue;

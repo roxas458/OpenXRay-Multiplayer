@@ -65,6 +65,11 @@ ordered(display,"update_targets","party->poses","corpse_pose::distance_cm2(own,r
         "view_->serial,view_->edition,logical_,offered_[n]","response(std::optional","S::applied",
         "Item transferred","Transfer to player P")
 scene=read("adapters/openxray16/remote_checkpoint_scene_owner.inc")
+# OV8 Frame::sample is optional: this must compile and must not invent an
+# origin for gift proximity when the exact own body sample is absent.
+assert 'std::optional<Sample> sample' in read('core/include/oxrmp/native_solved_body.hpp')
+ordered(scene,'if(!exact->body.sample)return false;', 'bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample->body.position')
+assert 'exact->body.sample.body.position' not in scene
 ordered(scene,"bag_page_.update_targets","checkpoint_native_gift_view","bag_page_.take()",
         "submit_checkpoint_native_gift(*own,*choice)","bag_page_.move(x,y);return;","bag_page_.mouse(key);return;")
 print("REMOTE_SUPPLY_GIFT_UI_SOURCE_OK exact selected ordinary item, nearby signed native peers, real right-click/recipient action; success only signed native receipt")
