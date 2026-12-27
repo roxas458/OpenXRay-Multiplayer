@@ -11,7 +11,7 @@ class ManagedActionPanel final{
     // picks it up. O uses it and Q takes it from an eligible native box.
     // Changing selection cannot replay an already held key.
     std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{},medusa_held_{},jacket_active_held_{},weapon_pickup_held_{},weapon_cycle_held_{},ammo_pickup_held_{};unsigned selected_{};
-    std::optional<Outcome> view_;std::optional<Verb> queued_,last_;bool box_open_{};std::array<bool,6> box_number_held_{};
+    std::optional<Outcome> view_;std::optional<Verb> queued_,last_;bool box_open_{};std::array<bool,7> box_number_held_{};
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         native_guest_action::action_available(verb,*view_)&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
@@ -29,12 +29,12 @@ public:
         if(queued_&&!allowed(*queued_))queued_.reset();
     }
     static constexpr Verb box_slot(unsigned n)noexcept{
-        return n==0?Verb::take_box_medkit:n==1?Verb::take_box_bandage:n<6?native_guest_action::expanded_box_action(n-2):Verb{};
+        return n==0?Verb::take_box_medkit:n==1?Verb::take_box_bandage:n<6?native_guest_action::expanded_box_action(n-2):n==6?Verb::take_corpse_echo:Verb{};
     }
-    bool box_slot_available(unsigned n)const noexcept{return n<6&&allowed(box_slot(n));}
+    bool box_slot_available(unsigned n)const noexcept{return n<7&&allowed(box_slot(n));}
     bool box_visible()const noexcept{return box_open_;}
     bool open_box()noexcept{
-        if(!queued_&&!box_open_)for(unsigned n=0;n<6;++n)if(box_slot_available(n)){box_open_=true;box_number_held_.fill(false);return true;}
+        if(!queued_&&!box_open_)for(unsigned n=0;n<7;++n)if(box_slot_available(n)){box_open_=true;box_number_held_.fill(false);return true;}
         return false;
     }
     void close_box()noexcept{box_open_=false;box_number_held_.fill(false);queued_.reset();}

@@ -14,6 +14,7 @@ def edits(engine, prior):
     fire=engine/'src/xrGame/WeaponFire.cpp'
     magazined=engine/'src/xrGame/WeaponMagazined.cpp'
     magazined_header=engine/'src/xrGame/WeaponMagazined.h'
+    rocket_header=engine/'src/xrGame/RocketLauncher.h'
     weapon_header=engine/'src/xrGame/Weapon.h'
     weapon_visual=engine/'src/xrGame/Weapon.cpp'
     dispersion=engine/'src/xrGame/WeaponDispersion.cpp'
@@ -44,6 +45,11 @@ def edits(engine, prior):
     methods=(b'void CWeapon::OXRMP_StockTracePrepare(CCartridge& l_cartridge)\n{\n'+prepare.rstrip()+b'\n}\n\n'
              b'void CWeapon::OXRMP_StockTracePop()\n{\n'+pop+b'\n}\n\n')
     return {
+        rocket_header:patch(rocket_header,[(b'class CRocketLauncher\n{',b'''namespace oxrmp::managed_supply {class LocalPM;}
+class CRocketLauncher
+{
+    // Read-only actual public source proof: no secondary rocket in custody.
+    friend class oxrmp::managed_supply::LocalPM;''')]),
         magazined_header:patch(magazined_header,[(b'    typedef CWeapon inherited;',b'''    typedef CWeapon inherited;
     // Exact read-only public source mode-table witness for protected stock custody.
     friend class oxrmp::managed_supply::LocalPM;''')]),

@@ -7,15 +7,16 @@
 // promote a private base CSE. No original source text is shipped.
 namespace oxrmp::ground_native::cop_equipment {
 using namespace cop_supply;
-struct Variant{personal::Kind kind;const char* alias;const char* base;std::size_t begin,end;};
+struct Variant{personal::Kind kind;const char* alias;const char* base;std::size_t begin,end;bool wgl{};};
 inline constexpr Variant variants[]{
     {personal::Kind::jacket,"se_outfit","cse_alife_item_custom_outfit",795,930},
     {personal::Kind::echo,"se_detector","cse_alife_item_detector",16337,16467},
     {personal::Kind::weapon,"se_weapon_magazined","cse_alife_item_weapon_magazined",5926,6064},
-    {personal::Kind::ammo,"se_ammo","cse_alife_item_ammo",11330,11418}
+    {personal::Kind::ammo,"se_ammo","cse_alife_item_ammo",11330,11418},
+    {personal::Kind::weapon,"se_weapon_magazined_w_gl","cse_alife_item_weapon_magazined_w_gl",6997,7140,true}
 };
-inline const Variant* variant(personal::Kind kind)noexcept{
-    for(const auto& row:variants)if(row.kind==kind)return &row;return nullptr;
+inline const Variant* variant(personal::Kind kind,bool wgl=false)noexcept{
+    for(const auto& row:variants)if(row.kind==kind&&row.wgl==wgl)return &row;return nullptr;
 }
 struct Original{cop_medusa::Original registries;Bytes unregister;};
 inline std::optional<Original> installed(const Variant& v)noexcept{
@@ -89,9 +90,9 @@ inline int inspect(lua_State* vm){
     lua_settop(vm,1);if(!cop_medusa::treasure_absent(vm,out->id,out->expected->registries))return 0;
     out->ok=true;return 0;
 }
-inline bool query(personal::Kind kind,u16 id,const CSE_ALifeItem* entity)noexcept{
+inline bool query(personal::Kind kind,u16 id,const CSE_ALifeItem* entity,bool wgl=false)noexcept{
     try{
-        const auto* v=variant(kind);if(!v||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+        const auto* v=variant(kind,wgl);if(!v||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const auto expected=installed(*v);if(!expected)return false;
         Query out{id,entity,v,&*expected,false};const int top=lua_gettop(vm);
@@ -101,6 +102,6 @@ inline bool query(personal::Kind kind,u16 id,const CSE_ALifeItem* entity)noexcep
         return !result&&out.ok;
     }catch(...){return false;}
 }
-inline bool ordinary(personal::Kind kind,const CSE_ALifeItem& e)noexcept{return query(kind,e.ID,&e);}
-inline bool removed(personal::Kind kind,u16 id)noexcept{return query(kind,id,nullptr);}
+inline bool ordinary(personal::Kind kind,const CSE_ALifeItem& e,bool wgl=false)noexcept{return query(kind,e.ID,&e,wgl);}
+inline bool removed(personal::Kind kind,u16 id,bool wgl=false)noexcept{return query(kind,id,nullptr,wgl);}
 }

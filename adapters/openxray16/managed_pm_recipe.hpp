@@ -65,7 +65,7 @@ struct AmmoCatalog {
 // alternate may be present in the stock table but is not instantiated.
 inline const char* alternate_for(native_weapon::Ammo selected)noexcept{
     using A=native_weapon::Ammo;switch(selected){case A::fmj9x18:return alternate;
-    case A::fmj9x19:return native_weapon::ammo_section(A::pbp9x19);case A::fmj45:return native_weapon::ammo_section(A::hydro45);default:return nullptr;}
+    case A::fmj9x19:return native_weapon::ammo_section(A::pbp9x19);case A::fmj45:return native_weapon::ammo_section(A::hydro45);case A::fmj545:return native_weapon::ammo_section(A::ap545);default:return nullptr;}
 }
 inline std::optional<AmmoCatalog> ammo(std::string_view text,native_weapon::Ammo selected=native_weapon::Ammo::fmj9x18)noexcept{
     const auto* primary=native_weapon::ammo_section(selected);const auto* other_ammo=alternate_for(selected);if(!primary||!other_ammo)return {};

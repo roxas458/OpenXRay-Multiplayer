@@ -119,6 +119,17 @@ int main(){
     auto legacy_plus_primary=managed_supply::world_pickup::project(old,p::Kind::weapon,picked_primary);CHECK(legacy_plus_primary&&pending_inventory::managed_state(*legacy_plus_primary));
     auto held_first=ph::project(*legacy_plus_primary,true);CHECK(held_first&&held_first->hand==1);
     auto held_primary=ph::project_cycle(*held_first);CHECK(held_primary&&held_primary->items==legacy_plus_primary->items&&held_primary->hand!=1);
+    auto stock_primary=generic;auto& ak=stock_primary.items.front();
+    const auto* ak_spec=nw::private_spec(nw::Section::ak74u);CHECK(ak_spec&&ak_spec->family==nw::Family::ak74&&ak_spec->slot==nw::Slot::primary);
+    ak.native_weapon=nw::Record{ak_spec->section,ak_spec->family,ak_spec->slot,ak_spec->ammo,ak_spec->capacity,0,1,false};ak.rounds=12;
+    CHECK(pending_inventory::managed_state(stock_primary)&&managed_supply::pm_recipe::modes(ak,std::string_view("1, -1")));
+    CHECK(!managed_supply::pm_recipe::modes(ak,std::string_view("1, 3, -1")));
+    p::Item native_reserve{7,p::Kind::ammo,18,1000,0};native_reserve.native_ammo=nw::Ammo::fmj545;stock_primary.items.push_back(native_reserve);
+    auto ak_refill=rl::project(stock_primary);CHECK(ak_refill&&ak_refill->ammo_before==native_reserve&&ak_refill->pm_after.rounds==30);
+    CHECK(managed_supply::closed_pm_continuity(stock_primary,ak_refill->after));
+    const auto ak_bytes=p::encode(*fox,{2,stock_primary});CHECK(ak_bytes[4]==12&&p::decode(*fox,ak_bytes)->state==stock_primary);
+    auto counterfeit_primary=stock_primary;counterfeit_primary.items.front().native_weapon->addons=4;CHECK(!pending_inventory::managed_state(counterfeit_primary));
+    counterfeit_primary=stock_primary;counterfeit_primary.items.front().native_weapon->fire_mode=2;CHECK(!pending_inventory::managed_state(counterfeit_primary));
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

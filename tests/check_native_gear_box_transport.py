@@ -16,7 +16,7 @@ ordered(c,'consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,tak
         'if(o.native_box_code)','o.native_jacket_pickup||o.native_extended_code||o.native_consumed_code','o.native_box_before>=personal::capacity',
         'unsigned(o.extended.counts[expanded_box_index(verb)])!=unsigned(o.native_box_before)+1u',
         'jacket_available(Verb v','o.jacket_known&&!o.jacket_carried&&o.jacket_pickup_available','expanded_box_available(Verb v',
-        'o.box_mask&expanded_box_bit(v)','action_available(Verb v','o.native_jacket_pickup&&!jacket_verb(v)','o.native_box_code!=expanded_box_code(v)',
+        'o.box_mask&expanded_box_bit(v)','action_available(Verb v','o.native_jacket_pickup&&!jacket_verb(v)','o.native_box_code!=(corpse_echo_verb(v)?corpse_echo_code:expanded_box_code(v))',
         'o.status==Status::applied&&jacket_verb(v)','o.status==Status::applied&&expanded_box_verb(v)',
         'jacket_verb(r.verb)||expanded_box_verb(r.verb)','if(r.expanded_boxes&&!r.gear)','if(!r.expanded_boxes&&','if(r.gear&&!r.consumption)','if(!r.gear&&',
         'gear_box_candidate(unsigned attempt)','subscribe_expanded_boxes:attempt<6?Verb::subscribe_gear:consumption_candidate(attempt-6)',

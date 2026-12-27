@@ -178,7 +178,7 @@ bool remote_artifact_pickup_ready(Row& r,const personal::State& state,u64 step,p
     const auto recipe=managed_supply::medusa_native::config();
     return recipe&&managed_supply::medusa_native::mesh_exists(*recipe)&&active.custody.medusa_pickup_source(role,state);
 }
-void remote_box_readiness(Row& r,const personal::State& actual,native_guest_action::Outcome& value){
+void remote_box_readiness(Row& r,const personal::State& actual,u64 step,native_guest_action::Outcome& value){
     namespace na=native_guest_action;namespace wp=managed_supply::world_pickup;
     auto& active=*r.managed->remote_active;
     if(actual.native_worn||!managed_pickup_origin(r)||pending_inventory::managed_carry_units(actual)>=personal::capacity){
@@ -194,6 +194,8 @@ void remote_box_readiness(Row& r,const personal::State& actual,native_guest_acti
         active.box_probe_at=now;
     }
     if(!active.box_offer||!active.box_edition)return;
+    if(active.box_offer->corpse&&std::any_of(active.box_offer->children.begin(),active.box_offer->children.end(),[](const auto& item){return item.kind==personal::Kind::echo;})&&
+       remote_artifact_pickup_ready(r,actual,step,personal::Kind::echo))value.box_mask|=na::corpse_echo_bit;
     for(const auto kind:resident_inventory::supplies){
         if(std::none_of(active.box_offer->children.begin(),active.box_offer->children.end(),[kind](const auto& item){return item.kind==kind;})||!wp::project(actual,kind))continue;
         if(kind==personal::Kind::medkit)value.capabilities|=na::take_box_medkit_cap;
@@ -247,7 +249,7 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
     value.ammo_pickup_available=!worn&&!actual.detector&&value.weapon.reserves_known&&
         na::reserve_boxes(value.weapon)<native_weapon::private_cartridges.size()&&pending_inventory::managed_carry_units(actual)<personal::capacity&&managed_pickup_origin(r);
     value.weapon_cycle_available=!worn&&!p.wound_medicine_.active()&&bool(managed_supply::hand::project_cycle(actual));
-    if(!worn&&!p.wound_medicine_.active())remote_box_readiness(r,actual,value);
+    if(!worn&&!p.wound_medicine_.active())remote_box_readiness(r,actual,step,value);
     return na::valid(value)?value:na::Outcome{na::Status::recovery};
 }
 native_guest_action::Outcome remote_inventory_fault(Row& r){
@@ -438,10 +440,10 @@ native_guest_action::Outcome remote_inventory_pickup_begin(Row& r,const personal
     const bool box=remote_native_inventory::box_action(verb);
     auto& owner=*r.managed->remote_active;const auto offered=box?owner.box_offer:std::nullopt;
     const auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
-    const bool weapon=verb==na::Verb::pickup_weapon,ammo=verb==na::Verb::pickup_ammo,echo=na::echo_verb(verb),medusa=na::medusa_verb(verb),jacket=na::jacket_verb(verb);
+    const bool weapon=verb==na::Verb::pickup_weapon,ammo=verb==na::Verb::pickup_ammo,echo=na::echo_verb(verb)||na::corpse_echo_verb(verb),medusa=na::medusa_verb(verb),jacket=na::jacket_verb(verb);
     const auto kind=box?remote_native_inventory::box_kind(verb):weapon?personal::Kind::weapon:ammo?personal::Kind::ammo:echo?personal::Kind::echo:medusa?personal::Kind::medusa:jacket?personal::Kind::jacket:personal::Kind::medkit;
     const auto outfit=jacket?std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}:std::nullopt;
-    if((box&&(!offered||!owner.box_offer||!offered->same(*owner.box_offer)))||(!box&&!weapon&&!ammo&&!echo&&!medusa&&!jacket&&verb!=na::Verb::pickup_medkit)||!remote_native_inventory::available(verb,denied)||
+    if((box&&(!offered||!owner.box_offer||!offered->same(*owner.box_offer)||(na::corpse_echo_verb(verb)&&!offered->corpse)))||(!box&&!weapon&&!ammo&&!echo&&!medusa&&!jacket&&verb!=na::Verb::pickup_medkit)||!remote_native_inventory::available(verb,denied)||
        ((echo||medusa)?!remote_artifact_pickup_ready(r,before,step,kind):!remote_inventory_mutation_ready(r,before,step))||
        !managed_pickup_origin(r)||!remote_inventory_peers(r,step))return denied;
     auto& active=*r.managed->remote_active;auto& bag=*r.managed->ruck;const auto mark=bag.pickup_bag();
@@ -451,7 +453,8 @@ native_guest_action::Outcome remote_inventory_pickup_begin(Row& r,const personal
             return bag.can_pickup(before,[&](const auto& e){return exact_supply(r,e);},kind,weapon?std::optional<personal::Item>(actual):std::nullopt,{},ammo?std::optional<personal::Item>(actual):std::nullopt);
         }):box?ground_native::begin_box_pickup(*r.participant->actor_,mark,kind,&*offered):ground_native::begin_pickup(*r.participant->actor_,mark,kind,{},outfit);
         if(!key){if(!wp::journal().blocked())return denied;wp::journal().fail();return remote_inventory_fault(r);}
-        if(key->kind!=kind||bool(key->weapon)!=weapon||bool(key->ammo)!=ammo||key->outfit!=outfit||(bool(key->box)||bool(key->host_ruck&&key->host_ruck->parent))!=box||!key->bag.same(mark)||!wp::journal().blocked()){
+        if(key->kind!=kind||bool(key->weapon)!=weapon||bool(key->ammo)!=ammo||key->outfit!=outfit||(bool(key->box)||bool(key->host_ruck&&key->host_ruck->parent))!=box||
+           (na::corpse_echo_verb(verb)&&(key->box||!key->host_ruck||!key->host_ruck->parent))||!key->bag.same(mark)||!wp::journal().blocked()){
             wp::journal().fail();return remote_inventory_fault(r);
         }
         active.inventory_pickup.emplace(RemoteActive::InventoryPickup{*key,before});return {na::Status::pending};
@@ -512,6 +515,14 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             const auto actual=bag.capture([&](const auto& e){return exact_supply(r,e);});
             const auto others=remote_inventory_peers(r,step);
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others))return fault();
+            if(key.kind==personal::Kind::echo&&key.host_ruck&&key.host_ruck->parent){
+                if(!wp::journal().credited(key,wp::Clock::now())||!active.custody.note_echo_corpse_pickup(mark,key,*current,*actual))return fault();
+                const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
+                active.box_offer.reset();active.box_probe_at=0;
+                auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
+                value.native_echo_pickup=true;value.native_box_code=na::corpse_echo_code;
+                if(!na::valid(value))return fault();active.inventory_pickup.reset();active.inventory_receipt=value;return true;
+            }
             const auto received=managed_supply::world_drop::movement_receipt(*actual,key.kind,
                 managed_supply::world_drop::count_kind(*current,key.kind),false);
             if(received.status!=S::applied||!wp::journal().credited(key,wp::Clock::now()))return fault();

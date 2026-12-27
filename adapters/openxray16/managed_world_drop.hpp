@@ -148,6 +148,8 @@ using world_drop::Clock;using world_drop::Status;
 // Passive novice outfit can be acquired only from a proved ordinary loose
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
+// A distinct real dead-inventory source may yield a proved passive Echo.
+inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo;}
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
 // The non-target children are part of the proof, not another bag. Their
@@ -311,7 +313,7 @@ public:
     }
     std::optional<Key> begin_corpse_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||!k.host_ruck->parent||
+            if(!corpse_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo)||k.box||!k.host_ruck||!k.host_ruck->parent||
                !valid_host_ruck(*k.host_ruck)||k.id==k.host_ruck->parent||retained(*k.host_ruck,k.id)||
                k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);

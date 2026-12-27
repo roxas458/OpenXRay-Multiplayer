@@ -382,8 +382,8 @@ std::optional<std::pair<CSE_ALifeItem*,personal::Item>> ordinary_weapon_source(C
     auto* e=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(public_server(obj));if(!e)return {};
     const auto cls=pm_native::weapon_class(cartridge_recipe::Reader{},name,spec->family);if(!cls||obj.GetClassId()!=*cls)return {};
     const bool cop=*cls!=pm_native::direct_class(spec->family);
-    if(cop){if(typeid(*e)==typeid(CSE_ALifeItemWeaponMagazined)||!cop_equipment::ordinary(personal::Kind::weapon,*e))return {};}
-    else if(typeid(*e)!=typeid(CSE_ALifeItemWeaponMagazined))return {};
+    if(!pm_native::entity_family(*e,spec->family,!cop))return {};
+    if(cop&&(pm_native::entity_family(*e,spec->family,true)||!cop_equipment::ordinary(personal::Kind::weapon,*e,spec->family==native_weapon::Family::ak74)))return {};
     const auto value=LocalPM::loose_record(*weapon,*e);if(!value)return {};
     const auto& sim=ai().alife();
     if(!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
@@ -968,7 +968,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
     try{
-        if(!managed_supply::world_drop::box_supported(kind)||!bag.alive())return {};
+        if((!managed_supply::world_drop::box_supported(kind)&&!(kind==personal::Kind::echo&&prior&&prior->corpse))||!bag.alive())return {};
         const auto offer=box_offer(actor,prior!=nullptr);if(!offer||(prior&&!offer->same(*prior)))return {};
         const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind](const auto& row){return row.kind==kind;});
         if(selected==offer->children.end())return {};
@@ -1054,7 +1054,7 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         }
         if(k.kind==personal::Kind::weapon){
             const auto cfg=k.weapon?managed_supply::pm_native::config(*k.weapon):std::nullopt;
-            if(!cfg||(cfg->class_id!=managed_supply::pm_native::direct_class(cfg->family))!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
+            if(!cfg||(cfg->class_id!=managed_supply::pm_native::direct_class(cfg->family))!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id,cfg->family==native_weapon::Family::ak74))){pickup::journal().fail();return S::recovery;}
         }
         if(k.kind==personal::Kind::ammo){
             const auto cfg=k.ammo?managed_supply::ammo_recipe::read(*k.ammo):std::nullopt;

@@ -698,6 +698,23 @@ int main(){
     const auto ov21=na::wire::encode(ammo_reply);CHECK(!ov21.empty()&&ov21[3]==21);
     const auto ov21_read=na::wire::receipt(ov21.data(),ov21.size());CHECK(ov21_read&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},*ov21_read,ammo_before));
     auto counterfeit_ammo=ammo_reply;counterfeit_ammo.value.weapon.reserves[2]=1;counterfeit_ammo.value.ammo_pickup_available=false;CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},counterfeit_ammo,ammo_before));
+    auto fourth_reply=remote_native_inventory::receipt(ack,111,ammo_before);fourth_reply.value.status=na::Status::applied;
+    fourth_reply.value.weapon.reserves[3]=18;fourth_reply.value.native_ammo_pickup=nw::Ammo::fmj545;fourth_reply.value.native_ammo_count=18;
+    const auto ov22=na::wire::encode(fourth_reply);CHECK(!ov22.empty()&&ov22[3]==22&&ov22.size()==ov21.size()+4);
+    const auto ov22_read=na::wire::receipt(ov22.data(),ov22.size());CHECK(ov22_read&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,111},*ov22_read,ammo_before));
+    CHECK(na::wire::encode(ammo_reply)==ov21); // old three-type receipt untouched
+    auto bogus_extension=ov22;bogus_extension.back()=1;CHECK(!na::wire::receipt(bogus_extension.data(),bogus_extension.size()));
+    auto mode22=remote_native_inventory::receipt(ack,112,ammo_before);mode22.value.weapon.section=nw::Section::mp5;mode22.value.weapon.capacity=30;
+    mode22.value.weapon.fire_mode=2;mode22.value.weapon.reserve=0;mode22.value.weapon.rounds=15;mode22.value.status=na::Status::idle;
+    const auto mode22_bytes=na::wire::encode(mode22);CHECK(!mode22_bytes.empty()&&mode22_bytes[3]==22);
+    CHECK(na::wire::receipt(mode22_bytes.data(),mode22_bytes.size())->value.weapon.fire_mode==2);
+    auto wrong_mode22=mode22;wrong_mode22.value.weapon.fire_mode=3;CHECK(na::wire::encode(wrong_mode22).empty());
+    auto original_ak=ammo_before;original_ak.weapon.section=nw::Section::ak74u;original_ak.weapon.capacity=30;original_ak.weapon.rounds=12;
+    original_ak.weapon.fire_mode=1;original_ak.weapon.reserves[3]=18;original_ak.weapon.reserve=18;original_ak.capabilities|=na::reload_pm_cap;
+    CHECK(na::weapon_available(na::Verb::reload_pm,original_ak));
+    auto ak_loaded=original_ak;ak_loaded.status=na::Status::applied;ak_loaded.weapon.rounds=30;ak_loaded.weapon.reserve=0;ak_loaded.weapon.reserves[3]=0;
+    CHECK(na::weapon_follows(na::Verb::reload_pm,original_ak,ak_loaded));auto altered_ak=ak_loaded;altered_ak.weapon.fire_mode=0;
+    CHECK(!na::weapon_follows(na::Verb::reload_pm,original_ak,altered_ak));
     auto different=ammo_before;different.weapon.section=nw::Section::hpsa;different.weapon.capacity=13;different.weapon.rounds=0;
     different.ammo_pickup_available=false;different.weapon.reserves={8,15,6};different.weapon.reserve=15;different.capabilities|=na::reload_pm_cap;CHECK(na::weapon_available(na::Verb::reload_pm,different));
     auto matching=different;matching.status=na::Status::applied;matching.weapon.rounds=13;matching.weapon.reserves[1]=2;matching.weapon.reserve=2;
@@ -743,6 +760,23 @@ int main(){
     CHECK(ri::follows(echo_intent,signed_echo,*signed_echo_before));
     auto forged_echo=signed_echo;forged_echo.value.native_echo_pickup=false;
     CHECK(!ri::follows(echo_intent,forged_echo,*signed_echo_before));
+    // Distinct actual OI corpse source and readiness; never reuse an old
+    // successful loose Echo credit or the ordinary boxed supply ordinal.
+    auto corpse_echo_before=*signed_echo_before;corpse_echo_before.echo_pickup_available=false;corpse_echo_before.box_mask=na::corpse_echo_bit;
+    CHECK(ri::available(na::Verb::take_corpse_echo,corpse_echo_before)&&!ri::available(na::Verb::pickup_echo,corpse_echo_before));
+    const na::Request corpse_echo_request{ack,na::Verb::take_corpse_echo,111};
+    auto corpse_echo_receipt=ri::receipt(ack,111,*signed_echo_after);corpse_echo_receipt.value.native_box_code=na::corpse_echo_code;
+    const auto corpse_echo_bytes=na::wire::encode(corpse_echo_receipt);
+    const auto corpse_echo_read=na::wire::receipt(corpse_echo_bytes.data(),corpse_echo_bytes.size());
+    CHECK(corpse_echo_read&&ri::follows(corpse_echo_request,*corpse_echo_read,corpse_echo_before));
+    auto wrong_corpse_echo=corpse_echo_receipt;wrong_corpse_echo.value.native_box_code=0;
+    CHECK(!ri::follows(corpse_echo_request,wrong_corpse_echo,corpse_echo_before));
+    auto wrong_echo_request=corpse_echo_request;wrong_echo_request.verb=na::Verb::pickup_echo;
+    CHECK(!ri::follows(wrong_echo_request,corpse_echo_receipt,*signed_echo_before));
+    auto wrong_echo_before=corpse_echo_before;wrong_echo_before.box_mask=0;
+    CHECK(!ri::follows(corpse_echo_request,corpse_echo_receipt,wrong_echo_before));
+    wrong_corpse_echo=corpse_echo_receipt;++wrong_corpse_echo.value.medkits;
+    CHECK(!ri::follows(corpse_echo_request,wrong_corpse_echo,corpse_echo_before));
     auto signed_medusa_source=medusa_ready;signed_medusa_source.echo_active=true;
     signed_medusa_source.echo_drop_available=false;signed_medusa_source.weapon.hand=false;
     auto signed_medusa_target=signed_medusa_source;signed_medusa_target.status=na::Status::applied;

@@ -181,7 +181,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(inventory_actions_.box_visible()){
             if(key==SDL_SCANCODE_ESCAPE||IsBinded(kUSE,key)){
                 inventory_actions_.close_box();input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!closing_);
-            }else if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_6)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),true);
+            }else if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_7)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),true);
             return true; // modal: no gameplay or dialogue keys
         }
         if(!IsBinded(kUSE,key)||closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
@@ -1159,7 +1159,7 @@ public:
     void IR_OnKeyboardRelease(int key)override{
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(inventory_actions_.box_visible()){
-            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_6)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),false);
+            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_7)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),false);
             return;
         }
 #endif

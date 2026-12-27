@@ -365,6 +365,17 @@ public:
         if(echo==audited.items.end()||!echo_recipe::item(*echo))return false;
         echo_expected_=*echo;return true;
     }
+    // Distinct actual dead ordinary stock parent loss, plus one actual
+    // detached private Echo and unchanged complete owner inventory.
+    bool note_echo_corpse_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!echo_pickup_source(owner,before)||key.kind!=personal::Kind::echo||!key.serial||!key.bag.alive()||
+           key.box||!key.host_ruck||!key.host_ruck->parent||!world_pickup::valid_host_ruck(*key.host_ruck)||
+           !base_||!snapshot_live(*base_,owner,before))return false;
+        const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::echo;});
+        if(row==audited.items.end()||!echo_recipe::item(*row))return false;
+        echo_expected_=*row;captured_=audited;return true;
+    }
     bool echo_drop_source(lifetime::Mark owner,const personal::State& audited)const{
         if(!owns(owner)||!echo_expected_||detector_expected_||audited.detector||!pending_inventory::managed_state(audited)||world_drop::count_kind(audited,personal::Kind::echo)!=1)return false;
         const auto echo=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;});

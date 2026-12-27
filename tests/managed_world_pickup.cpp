@@ -163,6 +163,14 @@ int main(){
     CHECK(j.host_detach(*corpse_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*corpse_key,true,now)&&j.claim(*corpse_key,bag.mark(),now)&&j.credited(*corpse_key,now));
     CHECK(!j.corpse_locked(&scene,103,&host_go));
+    auto echo_corpse=corpse_source;echo_corpse.kind=personal::Kind::echo;echo_corpse.cop_gear_alias=true;
+    CHECK(!j.begin_host_ruck(echo_corpse,now)&&!j.begin_box(echo_corpse,now));
+    auto false_gear=echo_corpse;false_gear.kind=personal::Kind::jacket;CHECK(!j.begin_corpse_ruck(false_gear,now));
+    const auto echo_corpse_key=j.begin_corpse_ruck(echo_corpse,now);CHECK(echo_corpse_key);
+    j.removing(&registry,73);CHECK(j.server_returned(*echo_corpse_key,true,now));
+    CHECK(j.host_detach(*echo_corpse_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*echo_corpse_key,true,now)&&j.claim(*echo_corpse_key,bag.mark(),now)&&j.credited(*echo_corpse_key,now));
+
     auto host_with_selected=host;host_with_selected.remaining[0].id=73;
     fake_host=host_source;fake_host.host_ruck=std::make_shared<const p::HostRuck>(host_with_selected);CHECK(!j.begin_host_ruck(fake_host,now));
     auto host_key=j.begin_host_ruck(host_source,now);CHECK(host_key&&j.blocked()&&j.pending_host_ruck(&scene,73));

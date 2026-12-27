@@ -31,6 +31,6 @@ assert 'pm->stock_weapon().GetAmmoType()' in read(a+'managed_stock_ruck.hpp')
 assert 'stock_weapon_animation::actual_held_model(pm->stock_weapon())' in read(a+'managed_weapon_visual_native.hpp')
 assert 'pm->stock_weapon()' in read(a+'managed_medkit_native.inc')
 ground=read(a+'ground_loot_native.inc')
-ordered(ground,'ordinary_weapon_source(CGameObject&','dynamic_cast<CWeaponMagazined*>(&obj)','native_weapon::private_spec(entry->section)','pm_native::class_exact(*weapon,spec->family)','pm_native::weapon_class','cop_equipment::ordinary(personal::Kind::weapon,*e)','LocalPM::loose_record(*weapon,*e)')
+ordered(ground,'ordinary_weapon_source(CGameObject&','dynamic_cast<CWeaponMagazined*>(&obj)','native_weapon::private_spec(entry->section)','pm_native::class_exact(*weapon,spec->family)','pm_native::weapon_class','cop_equipment::ordinary(personal::Kind::weapon,*e,spec->family==native_weapon::Family::ak74)','LocalPM::loose_record(*weapon,*e)')
 assert 'pm_native::direct_class(cfg->family)' in ground
-print('NATIVE_STOCK_WEAPON_FAMILIES_SOURCE_OK nine original sidearms and actual native MP5 primary with exact mode table across CWeaponPM, CWeaponHPSA and CWeaponLR300 concrete native classes; exact loaded cartridge type, owner pointer, stock slot/shot and no incompatible reserve debit')
+print('NATIVE_STOCK_WEAPON_FAMILIES_SOURCE_OK nine original sidearms and actual native MP5/AK74U primary with exact mode table across CWeaponPM, CWeaponHPSA and CWeaponLR300 concrete native classes; exact loaded cartridge type, owner pointer, stock slot/shot and no incompatible reserve debit')

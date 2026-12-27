@@ -9,9 +9,9 @@ using Clock=std::chrono::steady_clock;
 constexpr auto provider_ttl=std::chrono::milliseconds(250);
 constexpr auto subscription_period=std::chrono::milliseconds(750);
 constexpr na::Caps supported_caps=na::refresh_weapon_cap|na::pickup_medkit_cap|na::use_medkit_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap|na::reload_pm_cap|na::flight_pm_cap;
-constexpr bool box_action(na::Verb op)noexcept{return op==na::Verb::take_box_medkit||op==na::Verb::take_box_bandage||na::expanded_box_verb(op);}
+constexpr bool box_action(na::Verb op)noexcept{return op==na::Verb::take_box_medkit||op==na::Verb::take_box_bandage||na::expanded_box_verb(op)||na::corpse_echo_verb(op);}
 constexpr personal::Kind box_kind(na::Verb op)noexcept{
-    return op==na::Verb::take_box_medkit?personal::Kind::medkit:op==na::Verb::take_box_bandage?personal::Kind::bandage:
+    return na::corpse_echo_verb(op)?personal::Kind::echo:op==na::Verb::take_box_medkit?personal::Kind::medkit:op==na::Verb::take_box_bandage?personal::Kind::bandage:
         na::expanded_box_verb(op)?na::extended_kinds[na::expanded_box_index(op)]:personal::Kind{};
 }
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
@@ -47,7 +47,7 @@ inline bool available(na::Verb verb,const na::Outcome& o){
 }
 inline bool same_bag(const na::Outcome& a,const na::Outcome& b){
     return a.inventory_known&&b.inventory_known&&a.medkits==b.medkits&&a.bandages_known==b.bandages_known&&a.bandages==b.bandages&&
-        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&na::same_reserves(a.weapon,b.weapon)&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&a.weapon.owned==b.weapon.owned&&a.weapon.selected==b.weapon.selected&&
+        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&na::same_reserves(a.weapon,b.weapon)&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&a.weapon.owned==b.weapon.owned&&a.weapon.selected==b.weapon.selected&&a.weapon.fire_mode==b.weapon.fire_mode&&
         a.extended.known==b.extended.known&&a.extended.counts==b.extended.counts&&
         a.jacket_known==b.jacket_known&&a.jacket_carried==b.jacket_carried&&a.jacket_active==b.jacket_active&&
         a.echo_known==b.echo_known&&a.echo_carried==b.echo_carried&&a.echo_active==b.echo_active&&a.medusa_known==b.medusa_known&&a.medusa_carried==b.medusa_carried;
@@ -71,7 +71,7 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
     else if(req.verb==na::Verb::pickup_weapon){
         if(!reply.value.native_weapon_pickup||!na::same_reserves(reply.value.weapon,before.weapon)||reply.value.weapon.hand!=before.weapon.hand||
            na::weapon_count(reply.value.weapon)!=na::weapon_count(before.weapon)+1u)return false;
-        if(before.weapon.hand&&(reply.value.weapon.section!=before.weapon.section||reply.value.weapon.capacity!=before.weapon.capacity||reply.value.weapon.rounds!=before.weapon.rounds||
+        if(before.weapon.hand&&(reply.value.weapon.section!=before.weapon.section||reply.value.weapon.capacity!=before.weapon.capacity||reply.value.weapon.rounds!=before.weapon.rounds||reply.value.weapon.fire_mode!=before.weapon.fire_mode||
            (before.weapon.selected&&reply.value.weapon.selected!=before.weapon.selected)))return false;
         projected.weapon=reply.value.weapon;
     }
@@ -101,6 +101,9 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         if(!na::jacket_receipt_follows(req,reply,before))return false;projected.jacket_carried=reply.value.jacket_carried;
     }else if(na::jacket_active_verb(req.verb)){
         if(!na::jacket_active_receipt_follows(req,reply,before))return false;projected.jacket_active=reply.value.jacket_active;
+    }else if(na::corpse_echo_verb(req.verb)){
+        if(reply.value.native_box_code!=na::corpse_echo_code||!reply.value.native_echo_pickup||before.echo_carried||!reply.value.echo_carried)return false;
+        projected.echo_carried=reply.value.echo_carried;
     }else if(na::echo_verb(req.verb)){
         if(!na::echo_receipt_follows(req,reply,before))return false;projected.echo_carried=reply.value.echo_carried;
     }else if(na::medusa_verb(req.verb)){

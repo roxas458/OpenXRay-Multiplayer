@@ -6,6 +6,7 @@
 #include "WeaponPM.h"
 #include "WeaponHPSA.h"
 #include "WeaponLR300.h"
+#include "WeaponAK74.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "game_cl_single.h"
@@ -27,6 +28,7 @@ extern void random_dir(Fvector&,const Fvector&,float); // actual pinned WeaponFi
 #include <memory>
 #include <exception>
 #include <typeinfo>
+#include <type_traits>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -61,19 +63,29 @@ inline std::optional<float> hit_power(const Reader& r,const char* s){
 }
 inline CLASS_ID direct_class(native_weapon::Family family)noexcept{
     switch(family){case native_weapon::Family::pistol:return CLSID_OBJECT_W_PM;case native_weapon::Family::hpsa:return CLSID_OBJECT_W_HPSA;
-    case native_weapon::Family::magazined:return CLSID_OBJECT_W_LR300;default:return 0;}
+    case native_weapon::Family::magazined:return CLSID_OBJECT_W_LR300;case native_weapon::Family::ak74:return CLSID_OBJECT_W_AK74;default:return 0;}
 }
 inline std::optional<CLASS_ID> weapon_class(const Reader& r,const char* s,native_weapon::Family family){
     switch(family){
     case native_weapon::Family::pistol:return r.stock_class(s,CLSID_OBJECT_W_PM,xray::make_clsid("WP_PM   "),"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s");
     case native_weapon::Family::hpsa:return r.stock_class(s,CLSID_OBJECT_W_HPSA,xray::make_clsid("WP_HPSA "),"CWeaponHPSA","se_item.se_weapon_magazined","wpn_hpsa_s");
     case native_weapon::Family::magazined:return r.stock_class(s,CLSID_OBJECT_W_LR300,xray::make_clsid("WP_LR300"),"CWeaponLR300","se_item.se_weapon_magazined","wpn_lr300_s");
+    case native_weapon::Family::ak74:return r.stock_class(s,CLSID_OBJECT_W_AK74,xray::make_clsid("WP_AK74 "),"CWeaponAK74","se_item.se_weapon_magazined_w_gl","wpn_ak74_s");
     default:return {};}
 }
 inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family family)noexcept{
     switch(family){case native_weapon::Family::pistol:return typeid(weapon)==typeid(CWeaponPM);
     case native_weapon::Family::hpsa:return typeid(weapon)==typeid(CWeaponHPSA);
-    case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);default:return false;}
+    case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);
+    case native_weapon::Family::ak74:return typeid(weapon)==typeid(CWeaponAK74);default:return false;}
+}
+// The AK74U has a stock WGL CSE subclass even though its actual original
+// config disables the launcher. Keep the corresponding native CSE shape;
+// do not substitute a base magazine CSE or admit a live second weapon.
+inline bool entity_family(const CSE_ALifeItemWeaponMagazined& e,native_weapon::Family family,bool native_exact)noexcept{
+    const auto* wgl=dynamic_cast<const CSE_ALifeItemWeaponMagazinedWGL*>(&e);
+    if(family==native_weapon::Family::ak74)return wgl&&!wgl->m_bGrenadeMode&&(!native_exact||typeid(e)==typeid(CSE_ALifeItemWeaponMagazinedWGL));
+    return !wgl&&(!native_exact||typeid(e)==typeid(CSE_ALifeItemWeaponMagazined));
 }
 inline std::optional<Config> config(const personal::Item& row){
     const Reader r;const auto* s=pm_recipe::section_for(row);if(!s)return {};
@@ -105,6 +117,7 @@ inline std::optional<Config> config(const personal::Item& row){
     c.weight=*weight;c.cost=*cost;c.native_slot=expected_slot;c.animation_slot=*anim;c.sprint_allowed=*sprint;c.default_to_ruck=*ruck;c.control_inertion=*control;
     constexpr const char* status_keys[]{"scope_status","silencer_status","grenade_launcher_status"};
     for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||*v==ALife::eAddonPermanent)return {};c.statuses[i]=*v;}
+    if(family==native_weapon::Family::ak74&&std::any_of(c.statuses.begin(),c.statuses.end(),[](auto n){return n!=ALife::eAddonDisabled;}))return {};
     auto vector=[&](const char* key)->std::optional<guest_actor::body_config::Vec3>{
         const auto* raw=r.text(s,key);if(!raw)return {};
         const auto v=guest_actor::body_config::detail::vector(raw);if(!v)return {};
@@ -314,6 +327,14 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
     // not copied from a wire payload. The remaining exact native fields are
     // initialized as in CWeapon/CShootingObject::Load without their global
     // UI, sound, renderer-light, scheduler or shooting callbacks.
+    bool secondary_empty()const noexcept{
+        if constexpr(std::is_same_v<Native,CWeaponAK74>){
+            return config_.family==native_weapon::Family::ak74&&!this->m_bGrenadeMode&&!this->iAmmoElapsed2&&!this->m_ammoType2&&
+                this->iMagazineSize2==int(config_.capacity)&&this->m_magazine2.empty()&&this->m_ammoTypes2.empty()&&
+                this->m_rockets.empty()&&this->m_launched_rockets.empty()&&this->m_eGrenadeLauncherStatus==ALife::eAddonDisabled;
+        }
+        return config_.family!=native_weapon::Family::ak74;
+    }
     bool stock_mode_exact()const noexcept{
         const auto selected=pm_recipe::mode_index(row_);const auto& modes=config_.modes;
         if(selected>=modes.count||this->m_iCurFireMode!=int(selected)||this->m_iQueueSize!=modes.values[selected]||
@@ -322,7 +343,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         return this->m_aFireModes.size()==modes.count&&std::equal(this->m_aFireModes.begin(),this->m_aFireModes.end(),modes.values.begin());
     }
     bool fire_resources_intact()const {
-        if(!fire_||!owner_context()||!stock_mode_exact())return false;
+        if(!fire_||!owner_context()||!stock_mode_exact()||!secondary_empty())return false;
         const auto live=pm_native::read_fire_config(row_);if(!live||!(*live==*fire_))return false;
         const auto& c=*fire_;
         for(unsigned n=0;n<4;++n)if(this->fvHitPower[n]!=c.power[n]||this->fvHitPowerCritical[n]!=c.critical[n])return false;
@@ -375,6 +396,16 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         this->m_eScopeStatus=static_cast<ALife::EWeaponAddonStatus>(config_.statuses[0]);
         this->m_eSilencerStatus=static_cast<ALife::EWeaponAddonStatus>(config_.statuses[1]);
         this->m_eGrenadeLauncherStatus=static_cast<ALife::EWeaponAddonStatus>(config_.statuses[2]);
+        if constexpr(std::is_same_v<Native,CWeaponAK74>){
+            // Actual native WGL subclass remains in its ordinary primary
+            // magazine mode. No secondary inventory, projectile or resource
+            // provider is created; the original stock launcher is disabled.
+            this->m_bGrenadeMode=false;this->m_ammoType2=0;this->iAmmoElapsed2=0;
+            this->iMagazineSize2=int(config_.capacity);this->m_magazine2.clear();this->m_ammoTypes2.clear();
+            if(!this->m_rockets.empty()||!this->m_launched_rockets.empty())return false;
+            this->m_fLaunchSpeed=0.f;
+            if(!secondary_empty())return false;
+        }
         this->m_zoom_params.m_bZoomEnabled=false;this->m_zoom_params.m_bIsZoomModeNow=false;
         this->m_bLightShotEnabled=false;this->bWorking=false;this->m_iCurFireMode=int(pm_recipe::mode_index(row_));this->m_bHasDifferentFireModes=config_.explicit_mode;
         this->m_aFireModes.clear();if(config_.explicit_mode)for(unsigned n=0;n<config_.modes.count;++n)this->m_aFireModes.push_back(config_.modes.values[n]);
@@ -515,7 +546,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         if(!actual_wear||*actual_wear!=proof.condition_after||*actual_wear>proof.condition_before||
            personal::condition_word(base.m_fCondition)!=std::optional<u32>(proof.condition_before))return {};
         auto* entity=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(&base);
-        if(!entity||typeid(*entity)!=typeid(CSE_ALifeItemWeaponMagazined)||entity->a_elapsed!=row_.rounds)return {};
+        if(!entity||!pm_native::entity_family(*entity,config_.family,true)||entity->a_elapsed!=row_.rounds)return {};
         for(std::size_t n=0;n<this->m_magazine.size();++n)
             if(!cartridge_recipe::same_cartridge(this->m_magazine[n],proof.magazine[n]))return {};
         auto observed=row_;observed.rounds=u8(this->GetAmmoElapsed());
@@ -675,14 +706,14 @@ public:
         const auto materialized=personal::condition_float(row_);const auto actual_wear=personal::condition_word(this->GetCondition());
         if(!materialized||!actual_wear||actual_wear!=personal::condition_word(*materialized))return {};
         const auto display=personal::condition_permille(*actual_wear);if(!display||*display!=row_.condition)return {};
-        if(!slot_exact()||!stock_mode_exact()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
+        if(!slot_exact()||!stock_mode_exact()||!secondary_empty()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
            logical!=row_.id||this->ID()!=base.ID||this->cNameSect()!=config_.section.c_str()||this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||
            this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
            !ordinary_flags()||this->BaseSlot()!=config_.native_slot||this->m_animation_slot!=config_.animation_slot||this->hud_sect!=config_.hud.c_str()||
            this->eHandDependence!=hd1Hand||this->GetAmmoElapsed()!=row_.rounds||this->GetAmmoMagSize()!=int(config_.capacity)||
            this->m_magazine.size()!=row_.rounds||this->m_ammoType!=config_.ammo.fmj_index||this->m_ammoTypes.size()!=config_.ammo.size)return {};
         const auto* native=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(&base);
-        if(!native||typeid(*native)!=typeid(CSE_ALifeItemWeaponMagazined))return {};
+        if(!native||!pm_native::entity_family(*native,config_.family,true))return {};
         const auto& e=*native;const auto now=pm_native::config(row_);
         if(!now||!(*now==config_)||e.m_tClassID!=config_.class_id||this->GetClassId()!=config_.class_id||!e.s_name.c_str()||std::strcmp(e.s_name.c_str(),config_.section.c_str())||
            !e.get_visual()||normalize_model(e.get_visual())!=config_.model||personal::condition_word(e.m_fCondition)!=actual_wear||e.a_elapsed!=this->GetAmmoElapsed()||e.a_current||
@@ -836,13 +867,19 @@ inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
     case native_weapon::Family::pistol:return LocalStock<CWeaponPM>::create_native(*cfg,row);
     case native_weapon::Family::hpsa:return LocalStock<CWeaponHPSA>::create_native(*cfg,row);
     case native_weapon::Family::magazined:return LocalStock<CWeaponLR300>::create_native(*cfg,row);
+    case native_weapon::Family::ak74:return LocalStock<CWeaponAK74>::create_native(*cfg,row);
     default:return {};}
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     inline std::optional<personal::Item> LocalPM::loose_record(CWeaponMagazined& weapon,const CSE_ALifeItemWeaponMagazined& e){
         if(!weapon.cNameSect().c_str())return {};
         const auto* entry=native_weapon::find(weapon.cNameSect().c_str());if(!entry)return {};
-        const auto* stock=native_weapon::private_spec(entry->section);if(!stock||!pm_native::class_exact(weapon,stock->family))return {};
+        const auto* stock=native_weapon::private_spec(entry->section);if(!stock||!pm_native::class_exact(weapon,stock->family)||!pm_native::entity_family(e,stock->family,false))return {};
+        if(stock->family==native_weapon::Family::ak74){
+            const auto* wgl=dynamic_cast<const CWeaponAK74*>(&weapon);
+            if(!wgl||wgl->m_bGrenadeMode||wgl->iAmmoElapsed2||wgl->m_ammoType2||!wgl->m_magazine2.empty()||
+               !wgl->m_rockets.empty()||!wgl->m_launched_rockets.empty()||wgl->get_GrenadeLauncherStatus()!=ALife::eAddonDisabled)return {};
+        }
         const auto elapsed=weapon.GetAmmoElapsed(),capacity=weapon.GetAmmoMagSize();
         if(capacity<=0||capacity>UINT8_MAX||elapsed<0||elapsed>capacity)return {};
         const int selected=weapon.HasFireModes()?weapon.m_iCurFireMode:0;
@@ -881,7 +918,10 @@ inline CSE_ALifeItem* create_pm_entity(const personal::Item& row){
     const auto wear=personal::condition_float(row);if(!wear)return nullptr;
     const auto cfg=pm_native::config(row);if(!cfg)return nullptr;
     struct Delete{void operator()(CSE_ALifeItemWeaponMagazined* p)const noexcept{xr_delete(p);}};
-    std::unique_ptr<CSE_ALifeItemWeaponMagazined,Delete> entity(xr_new<CSE_ALifeItemWeaponMagazined>(cfg->section.c_str()));
+    std::unique_ptr<CSE_ALifeItemWeaponMagazined,Delete> entity(cfg->family==native_weapon::Family::ak74?
+        static_cast<CSE_ALifeItemWeaponMagazined*>(xr_new<CSE_ALifeItemWeaponMagazinedWGL>(cfg->section.c_str())):
+        xr_new<CSE_ALifeItemWeaponMagazined>(cfg->section.c_str()));
+    if(!entity||!pm_native::entity_family(*entity,cfg->family,true))return nullptr;
     entity->init(); // actual stock CSE cross-cast; StockRuck performs shared protected identity flags
     if(entity->m_tClassID!=cfg->class_id)return nullptr;
     entity->a_current=0;entity->a_elapsed=row.rounds;entity->m_fCondition=*wear;

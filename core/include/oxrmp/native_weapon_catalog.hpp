@@ -20,8 +20,8 @@ enum class Family:std::uint8_t {none,pistol,hpsa,magazined,ak74,groza,val,bm16,s
 enum class Ammo:std::uint8_t {none,fmj9x18,pmm9x18,fmj9x19,pbp9x19,fmj45,hydro45,fmj545,ap545,
     ss190_556,ap556,ap9x39,pab9x39,buck12,zhekan12,h1_762,pkm100,gauss,gauss_cardan,vog25,m209,og7b};
 // Only these original stock cartridge sections currently have a real private
-// CWeaponAmmo box/closed sidearm provider. Other catalogue data is value-only.
-inline constexpr std::array<Ammo,3> private_cartridges{{Ammo::fmj9x18,Ammo::fmj9x19,Ammo::fmj45}};
+// CWeaponAmmo box/closed native carrier provider. Other catalogue data is value-only.
+inline constexpr std::array<Ammo,4> private_cartridges{{Ammo::fmj9x18,Ammo::fmj9x19,Ammo::fmj45,Ammo::fmj545}};
 inline std::optional<unsigned> private_cartridge_index(Ammo id)noexcept{
     for(unsigned n=0;n<private_cartridges.size();++n)if(private_cartridges[n]==id)return n;
     return {};
@@ -86,7 +86,7 @@ inline bool valid(const Record& r)noexcept{
 }
 // Closed first native family implementations. A complete catalogue value
 // still does not grant factory, script, upgrade or addon authority.
-// These exact original CoP sections resolve to three registered stock classes.
+// These exact original CoP sections resolve to four registered stock classes.
 struct PrivateSpec{
     Section section;Family family;Ammo ammo;std::uint8_t capacity;Slot slot=Slot::sidearm;
     std::array<std::int8_t,3> modes{{1,0,0}};std::uint8_t mode_count=1;
@@ -97,7 +97,8 @@ inline constexpr PrivateSpec private_specs[]{
     {Section::hpsa,Family::hpsa,Ammo::fmj9x19,13},
     {Section::beretta,Family::magazined,Ammo::fmj9x19,15},{Section::walther,Family::magazined,Ammo::fmj9x19,16},
     {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12},
-    {Section::mp5,Family::magazined,Ammo::fmj9x19,30,Slot::primary,{{1,3,-1}},3}
+    {Section::mp5,Family::magazined,Ammo::fmj9x19,30,Slot::primary,{{1,3,-1}},3},
+    {Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2}
 };
 inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
 inline constexpr unsigned max_private_sidearms=4,max_private_magazine=30;
