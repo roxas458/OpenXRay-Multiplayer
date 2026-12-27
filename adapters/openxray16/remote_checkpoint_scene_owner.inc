@@ -171,6 +171,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
+    remote_held_hud::IdlePM held_pm_; // detached original first-eye idle visual only
     remote_native_optic::ScopeMask scope_mask_; // local original stock scope UI only, never inventory authority
     bool box_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
@@ -705,6 +706,16 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
         if(!camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual,installed_optic)||
            !renderer_.camera_ready(true))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        // The current host solved body must actually be stationary and alive;
+        // this first original visual is idle, not a fabricated move/reload/aim.
+        const auto& idle_body=exact->body.sample;
+        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.idle_presentation()&&!installed_optic&&idle_body&&
+           idle_body->grounded&&!idle_body->moving&&!idle_body->jumping&&idle_body->stance==native_solved_body::Stance::standing&&idle_body->body.health){
+            const auto held=source_.socket->checkpoint_native_inventory_idle_pm_hud_view(*own);
+            if(held)(void)held_pm_.prepare(level_,*held,*actual);
+        }
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
         // The very same actual private body/CFORM/renderer owns these
         // detached live NPC meshes. No client ALife, Spawn, duplicate
@@ -877,6 +888,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear(); // release original UI children while renderer/texture registry still exist
+        held_pm_.disarm(); // actual meshes remain owned until all renderer tasks drain in clear()
 #endif
         input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
 #endif
@@ -928,6 +940,7 @@ public:
     void OnFrame()override{
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.disarm(); // no cached mask may survive a lost native frame
+        held_pm_.disarm(); // no cached first-eye mesh may survive a lost native frame
 #endif
         if(closing_)return;
         try{
@@ -1048,8 +1061,19 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
                 cop_surge_av::Display::RenderScope surge_render(remote_surge_av_);
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                remote_held_hud::Scope held_graph(input_.idle_presentation()?held_pm_.image():std::optional<remote_held_hud::Image>{});
+#endif
                 GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
-                if(!renderer_.finish_render()){close();return;}
+                if(!renderer_.finish_render()){
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                    if(held_graph.armed())std::abort(); // cannot destroy graph references before actual native drain
+#endif
+                    close();return;
+                }
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                held_graph.drained();
+#endif
             }
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
             // Stock fixed-scope presentation replaces the ordinary in-game
@@ -1290,6 +1314,9 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
         remote_surge_av_.clear(); // actual level sound scene and renderer still owned
         environment_render::release(remote_weather_); // renderer drained, before environment teardown
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        held_pm_.clear(); // renderer drained, native visual resources still live
 #endif
         camera_scene_.clear();persistent_.clear(); // renderer drained; actor first, Game then private world
 #endif

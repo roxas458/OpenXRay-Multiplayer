@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Read-only verified original CoP detached first-eye idle visual source audit."""
+from pathlib import Path
+import sys
+import zipfile
+
+ROOT=Path(__file__).resolve().parents[1]
+ENGINE=Path(sys.argv[1])
+def read(p):return (ROOT/p).read_text(encoding='utf-8')
+def stock(p):return (ENGINE/'src'/p).read_text(encoding='utf-8-sig')
+def ordered(text,*needles):
+    p=-1
+    for s in needles:
+        q=text.find(s,p+1)
+        assert q>p,s
+        p=q
+
+endpoint=read('net/src/checkpoint_native_inventory_endpoint.inc')
+getter=endpoint.split('Endpoint::checkpoint_native_inventory_idle_pm_hud_view(')[1].split('Endpoint::submit_checkpoint_native_inventory(')[0]
+ordered(getter,'checkpoint_native_inventory_optic_view(owner)','held->section!=native_weapon::Section::none&&held->section!=native_weapon::Section::pm',
+        'inventory.reply->value','value.status!=native_guest_action::Status::idle','!value.jacket_known','value.jacket_active','value.native_discharge','return held')
+assert 'checkpoint_native_inventory_view(' not in getter
+visual=read('adapters/openxray16/remote_held_pm_display.hpp')
+ordered(visual,'class IdlePM final','IRender* renderer_{};Root root_;Model hands_,item_','actor_hud_05','wpn_hand_05','wpn_pm_hud','pm_idle',
+        'remote_bag_display::installed_value(section,key)','body_config::detail::vector(*raw)','pSettings->r_fvector3(section,key)',
+        'out.setHPB','out.translate_over(*pos)','native_weapon','item.section!=nw::Section::none&&item.section!=nw::Section::pm',
+        'installed_number("wpn_pm","scope_status")','!scope||*scope||!silencer||*silencer||!launcher||*launcher',
+        'equal("wpn_pm","hud",item_section)','equal(arms_section,"visual",arms_model)','equal(arms_section,"ancor_0","lead_gun")',
+        'equal(item_section,"item_visual",item_model)','equal(item_section,"anm_idle",idle)',
+        'hands_position_16x9','item_position','anim.LL_GetMotionDef(motion)','def->flags&esmStopAtEnd','anim.partitions().count()',
+        'anim.PlayCycle(part,motion,FALSE,nullptr,nullptr)','FS.exist(file,"$game_meshes$",exact_file)','renderer_->model_Create(path)',
+        'model.visual->dcast_PKinematicsAnimated()','LL_BoneID("lead_gun")','LL_GetBoneRoot()',
+        'root_instance.set_callback_overwrite(TRUE)','root_instance.mTransform.identity()',
+        '"wpn_scope","wpn_silencer","wpn_launcher","wpn_grenade_launcher"','LL_SetBoneVisible(idx,FALSE,TRUE)',
+        'hands_.anim->ID_Cycle_Safe(idle)','item_.anim->ID_Cycle_Safe(idle)','item_.anim->ID_Cycle_Safe("idle")',
+        'loop(*hands_.anim,hands_idle)','loop(*item_.anim,item_idle)','UpdateTracks()','CalculateBones_Invalidate()','CalculateBones(TRUE)',
+        'clear()noexcept','active.load(std::memory_order_acquire)','renderer_->model_Delete(hands_.visual)','renderer_->model_Delete(item_.visual)',
+        'prepare(CLevel& level','&level!=g_pGameLevel','!level.OXRMP_PreparedGuestFrontend()','!find_consumer(GEnv.Render)','psHUD_Flags.test(HUD_LEFT_HANDED)','config(held,wide)','if(!load())',
+        'camera.set(right,top,direction,v(frame.position))','hands.mul(camera,layout->hands)',
+        'LL_GetTransform(*anchor_)','weapon.mul(hands,anchor)','weapon.mulB_43(layout->item)',
+        '!finite(camera)||!finite(hands)||!finite(weapon)','image_=Image{&level,level.pHUD,renderer_,&root_')
+for forbidden in ['->OnZoomIn(', '->Action(', '->attach_item(', 'F_entity_Create(', 'submit_checkpoint_','g_player_hud->','on_a_hud_attach(']:
+    assert forbidden not in visual,forbidden
+render=read('adapters/openxray16/remote_held_hud_pass.hpp')
+ordered(render,'class Root final:public IRenderable','data_.hud=true','data_.pROS_Allowed=false','renderable_Render(u32,IRenderable*)override{}',
+        'renderable_ROS()override{return nullptr;}','renderable_HUD()override{return true;}','std::atomic<Token*> active{nullptr}',
+        'find_consumer(IRender* renderer)','oxrmp_spectator_detached_hud_v1','class Scope final','image->level!=g_pGameLevel','image->level->pHUD!=image->hud','image->renderer!=GEnv.Render','image->frame!=Device.dwFrame',
+        'active.compare_exchange_strong(expected,&token_,std::memory_order_release','renderer_fn_(image->renderer,1,&draw_detached)','void drained()noexcept',
+        'renderer_fn_(token_.image.renderer,2,&draw_detached)',
+        'active.compare_exchange_strong(expected,nullptr,std::memory_order_acq_rel)','~Scope(){if(armed_)std::abort();}',
+        'draw_detached(IRender* renderer,u32 context_id)','active.load(std::memory_order_acquire)','renderer!=image.renderer','image.level!=g_pGameLevel',
+        'image.renderer!=GEnv.Render','image.frame!=Device.dwFrame','token->submitted.exchange(true,std::memory_order_acq_rel)',
+        'image.renderer->add_Visual(context_id,image.root,image.models[i],matrix)')
+scene=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
+ordered(scene,'remote_held_hud::IdlePM held_pm_','input_.idle_presentation()&&!installed_optic&&idle_body&&','idle_body->grounded',
+        '!idle_body->moving','!idle_body->jumping','idle_body->stance==native_solved_body::Stance::standing','idle_body->body.health',
+        'checkpoint_native_inventory_idle_pm_hud_view(*own)','held_pm_.prepare(level_,*held,*actual)',
+        'void OnFrame()override','held_pm_.disarm()','void OnRender()override','render_frame_==Device.dwFrame',
+        'remote_held_hud::Scope held_graph(input_.idle_presentation()?held_pm_.image()',
+        'GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();',
+        'if(!renderer_.finish_render())','if(held_graph.armed())std::abort()','held_graph.drained()',
+        'void clear()noexcept','renderer_.finish_render()','held_pm_.clear()','camera_scene_.clear()','renderer_.clear()')
+hudpatch=read('tools/patch_prepared_guest_hud.py')
+assert 'draw_detached' not in hudpatch # prepared CHUDManager remains completely offline
+renderer=read('tools/patch_spectator_render.py')
+ordered(renderer,'static OXRMP_DetachedHudFn oxrmp_detached_hud = nullptr','if (action == 2 && oxrmp_detached_hud) return false;',
+        'oxrmp_spectator_detached_hud_v1(IRender* expected','if (!action) return true;',
+        '!oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed','if (oxrmp_detached_hud) return false;',
+        'oxrmp_detached_hud_frame = Device.dwFrame','if (oxrmp_detached_hud != callback','if (oxrmp_detached_hud_consumed)',
+        '!graph.mapHUD.empty() || !graph.mapHUDSorted.empty() || !graph.mapHUDEmissive.empty()',
+        'oxrmp_detached_hud = nullptr;', 'void CRender::OXRMP_ConsumeDetachedHud','oxrmp_detached_hud_consumed = true;',
+        'oxrmp_detached_hud(this,context_id)','r__dsgraph_render.cpp','Actual main HUD render consumer, AFTER CRender::Render early exits.',
+        'OXRMP_ConsumeDetachedHud(context_id,o.is_main_pass && o.phase == CRender::PHASE_NORMAL && o.pmask[0] && o.pmask[1])')
+actualrender=stock('Layers/xrRender_R2/r2_R_render.cpp')
+ordered(actualrender,'void CRender::Render()','m_bFirstFrameAfterReset','return;','r_main.sync();',
+        'dsgraph.render_hud();','dsgraph.render_emissive();','dsgraph.render_sorted();')
+playerhud=stock('xrGame/player_hud.cpp')
+ordered(playerhud,'u32 attachable_hud_item::anim_play','ka->ID_Cycle_Safe(item_anm_name)','ka->ID_Cycle_Safe("idle")',
+        'root_binst.set_callback_overwrite(TRUE)','root_binst.mTransform.identity()',
+        'void player_hud::render_hud','GEnv.Render->add_Visual(context_id, root, m_model->dcast_RenderVisual(), m_transform)',
+        'void player_hud::update(const Fmatrix& cam_trans)','m_attach_offset.setHPB','m_transform.mul(trans, m_attach_offset)',
+        'void player_hud::calc_transform','LL_GetTransform(m_ancors[attach_slot_idx])','result.mul(m_transform, ancor_m)','result.mulB_43(offset)')
+weapon=stock('xrGame/Weapon.cpp')
+ordered(weapon,'void CWeapon::UpdateHUDAddonsVisibility','m_eScopeStatus == ALife::eAddonDisabled','wpn_scope, FALSE, TRUE',
+        'm_eSilencerStatus == ALife::eAddonDisabled','wpn_silencer, FALSE, TRUE','m_eGrenadeLauncherStatus == ALife::eAddonDisabled')
+graph=stock('Layers/xrRender/r__dsgraph_build.cpp')
+ordered(graph,'root && root->renderable_HUD()','mapHUD.insert_anyway','if (o.is_main_pass && (o.sector_id == IRender_Sector::INVALID_SECTOR_ID))','pHUD->Render_Last(context_id)',
+        'if (o.is_main_pass)','pHUD->Render_Last(context_id)')
+assert 'r_main.sync();' in read('tools/patch_spectator_render.py')
+print('REMOTE_ORIGINAL_IDLE_PM_HUD_SOURCE_OK exact own held unworn/stationary receipt, local original separate stock hands/item/idle/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
+
+# Optional original user archive check; no game data is copied into the repo.
+if len(sys.argv)>2:
+    sections={}
+    with zipfile.ZipFile(sys.argv[2]) as z:
+        for path in ['configs/creatures/actor.ltx','configs/weapons/w_pm.ltx']:
+            current=None
+            for raw in z.read(path).decode('cp1251').splitlines():
+                line=raw.split(';',1)[0].strip()
+                if line.startswith('[') and ']' in line:
+                    current=line[1:line.index(']')].strip()
+                    parents=line[line.index(']')+1:].strip().lstrip(':').strip().split(',')
+                    sections[current]=([p.strip() for p in parents if p.strip()],{})
+                elif current and '=' in line:
+                    key,value=line.split('=',1);sections[current][1][key.strip()]=value.strip()
+    def resolve(name,seen=frozenset()):
+        if name in seen or name not in sections:return {}
+        ps,own=sections[name];v={}
+        for parent in ps:v.update(resolve(parent,seen|{name}))
+        v.update(own);return v
+    arms=resolve('actor_hud_05');item=resolve('wpn_pm_hud');base=resolve('wpn_pm')
+    assert arms['visual']==r'dynamics\weapons\wpn_hand\wpn_hand_05' and arms['ancor_0']=='lead_gun'
+    assert item['item_visual']==r'dynamics\weapons\wpn_pm\wpn_pm_hud.ogf' and item['anm_idle']=='pm_idle' and item['attach_place_idx']=='0'
+    assert base['hud']=='wpn_pm_hud' and base['class']=='WP_PM'
+    assert all(base[k]=='0' for k in ['scope_status','silencer_status','grenade_launcher_status'])
+    for key in ['hands_position','hands_orientation','hands_position_16x9','hands_orientation_16x9','item_position','item_orientation']:
+        assert len(item[key].split(','))==3
+    print('PRIVATE_COP_PM_IDLE_PRESENTATION_ORACLE_OK original local arms, anchor, authored HUD resource and idle alias; no raw data copied')

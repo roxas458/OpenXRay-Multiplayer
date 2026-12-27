@@ -138,6 +138,9 @@ bool menu_host_package_requested() noexcept;
 bool host_package_requested() noexcept;
 // Exact native reader/marker continuity, not an ordinary guest admission.
 bool menu_host_marked() noexcept;
+// Actual native owner-frame durable session reservation for a marked campaign.
+bool prepare_menu_host_epoch(const party_profile::World&,const char* level) noexcept;
+void release_menu_host_epoch() noexcept;
 bool requires_loaded_roster(const void*,std::size_t) noexcept;
 bool preserve_marked_lineage() noexcept;
 std::filesystem::path host_package_directory() noexcept;

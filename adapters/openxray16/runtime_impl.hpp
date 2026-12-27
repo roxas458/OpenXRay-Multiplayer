@@ -280,6 +280,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     clear_components();
     checkpoints::disconnected(scene?scene:(g_pGameLevel?static_cast<const void*>(&Level()):nullptr),retiring);
     native::stop();
+    party_rollback::release_menu_host_epoch(); // only after exact bridge/native owner retirement
     if(background_override) {
         psDeviceFlags.set(rsAlwaysActive,false);
         background_override=false;
@@ -417,7 +418,12 @@ void frame(CActor* actor,const char* level) {
         }
         const auto initial_model=actor->GetDefaultVisualOutfit();
         const auto* transmitted=detail.outfit==OutfitState::unequipped?initial_model.c_str():actor->cNameVisual().c_str();
-        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail,menu_session::wants_campaign()?campaign_world::capture():party_profile::World{});
+        const auto native_world=menu_session::wants_campaign()?campaign_world::capture():party_profile::World{};
+        if(!party_rollback::prepare_menu_host_epoch(native_world,level)){
+            if(native::connection_present()){clear_components();native::stop();}
+            return; // no old or unreserved host scope is published
+        }
+        oxrmp::native::tick(diagnostic, level, p, d, body.x, body.z, motion, direction, moving, transmitted, equipment, actor->GetfHealth(),detail,native_world);
         checkpoints::update();
         environment_native::update();
         resident::live().update(actor,campaign_actions_blocked()&&!campaign_loot_passive_seal(),campaign_actions_blocked()||Device.Paused(),diagnostic);
@@ -557,6 +563,7 @@ void frame(CActor* actor,const char* level) {
         diagnostic("OXRMP: native frame stopped after C++ exception; reload level to retry");
         clear_components();
         native::stop();
+        party_rollback::release_menu_host_epoch();
         faulted=true;
     }
 }

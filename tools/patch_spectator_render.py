@@ -14,11 +14,19 @@ def renderer_edits(engine):
         (b'CRender RImplementation;',b'''CRender RImplementation;
 bool oxrmp_spectator_sync = false;
 bool oxrmp_spectator_camera_allowed = true;
+// Local XRGame-only, one-shot detached overlay callback. In particular do
+// not enqueue any mesh in Calculate/Render_Last: Render can skip first reset
+// frame after that graph exists. The real render_hud consumer invokes this.
+using OXRMP_DetachedHudFn = void(*)(IRender*,u32);
+static OXRMP_DetachedHudFn oxrmp_detached_hud = nullptr;
+static u32 oxrmp_detached_hud_frame = 0;
+static bool oxrmp_detached_hud_consumed = false;
 // A local ABI-stable capability. Only the exact active renderer may be toggled.
 extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v1(IRender* expected, unsigned action)
 {
     if (expected != &RImplementation || expected != GEnv.Render || action > 3)
         return false;
+    if (action == 2 && oxrmp_detached_hud) return false; // exact local HUD scope must be inversed before releasing renderer
     if (action == 3)
     {
         if (!oxrmp_spectator_sync) return false;
@@ -46,6 +54,40 @@ extern "C" XR_EXPORT bool oxrmp_spectator_renderer_v2(IRender* expected, unsigne
         return false;
     oxrmp_spectator_camera_allowed = action == 5;
     return true;
+}
+extern "C" XR_EXPORT bool oxrmp_spectator_detached_hud_v1(IRender* expected,unsigned action,OXRMP_DetachedHudFn callback)
+{
+    if (expected != &RImplementation || expected != GEnv.Render || action > 2 || !callback)
+        return false;
+    if (!action) return true;
+    if (!oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed) return false;
+    if (action == 1)
+    {
+        if (oxrmp_detached_hud) return false;
+        oxrmp_detached_hud = callback;
+        oxrmp_detached_hud_frame = Device.dwFrame;
+        oxrmp_detached_hud_consumed = false;
+        return true;
+    }
+    if (oxrmp_detached_hud != callback || oxrmp_detached_hud_frame != Device.dwFrame)
+        return false;
+    // XRGame joins actual renderer graph tasks first. If the real HUD pass
+    // did run, all its native maps must also have consumed our references.
+    if (oxrmp_detached_hud_consumed)
+    {
+        auto& graph = RImplementation.get_imm_context();
+        if (!graph.mapHUD.empty() || !graph.mapHUDSorted.empty() || !graph.mapHUDEmissive.empty()) return false;
+    }
+    oxrmp_detached_hud = nullptr;
+    oxrmp_detached_hud_consumed = false;
+    return true;
+}
+void CRender::OXRMP_ConsumeDetachedHud(u32 context_id,bool main_pass)
+{
+    if (!main_pass || !oxrmp_spectator_sync || !oxrmp_spectator_camera_allowed || !oxrmp_detached_hud ||
+        oxrmp_detached_hud_consumed || oxrmp_detached_hud_frame != Device.dwFrame) return;
+    oxrmp_detached_hud_consumed = true;
+    oxrmp_detached_hud(this,context_id);
 }'''),
         (b'void CRender::OnCameraUpdated()',b'''void CRender::OXRMP_SpectatorDrain()
 {
@@ -80,7 +122,7 @@ void CRender::OnCameraUpdated()'''),
     }''')
     ])
     replace('xrRender_R2/r2.h',[
-        (b'    void OnCameraUpdated() override;',b'    void OnCameraUpdated() override;\n    void OXRMP_SpectatorDrain();'),
+        (b'    void OnCameraUpdated() override;',b'    void OnCameraUpdated() override;\n    void OXRMP_SpectatorDrain();\n    void OXRMP_ConsumeDetachedHud(u32 context_id,bool main_pass);'),
         (b'extern CRender RImplementation;',b'''extern CRender RImplementation;
 // One state per renderer DLL, declared in the owning namespace. Avoid block
 // scope extern declarations: MSVC unity otherwise resolves global symbols.
@@ -97,6 +139,18 @@ extern bool oxrmp_spectator_camera_allowed;''')
 {
     if (oxrmp_spectator_sync && !oxrmp_spectator_camera_allowed) return;'''),
         (b'    TaskScheduler->Wait(*ProcessHOMTask);',b'''    if (!oxrmp_spectator_sync) TaskScheduler->Wait(*ProcessHOMTask);''')
+    ])
+    replace('xrRender/r__dsgraph_render.cpp',[
+        (b'''    PIX_EVENT_CTX(cmd_list, dsgraph_render_hud);
+
+    if (!mapHUD.empty())''',b'''    PIX_EVENT_CTX(cmd_list, dsgraph_render_hud);
+
+#if RENDER != R_R1
+    // Actual main HUD render consumer, AFTER CRender::Render early exits.
+    // The local XRGame callback is never reachable from deferred Calculate.
+    RImplementation.OXRMP_ConsumeDetachedHud(context_id,o.is_main_pass && o.phase == CRender::PHASE_NORMAL && o.pmask[0] && o.pmask[1]);
+#endif
+    if (!mapHUD.empty())''')
     ])
     replace('xrRender/DetailManager.h',[
         (b'    void DispatchMTCalc();',b'    void DispatchMTCalc();\n    void OXRMP_FinishCalc();')

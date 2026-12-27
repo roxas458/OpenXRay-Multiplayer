@@ -207,6 +207,7 @@ public:
     std::optional<native_guest_action::Outcome> checkpoint_native_inventory_view(const native_guest_role::LocalSource&)const;
     // Fresh actual held stock item, read-only local camera presentation.
     std::optional<native_guest_action::WeaponState> checkpoint_native_inventory_optic_view(const native_guest_role::LocalSource&)const;
+    std::optional<native_guest_action::WeaponState> checkpoint_native_inventory_idle_pm_hud_view(const native_guest_role::LocalSource&)const;
     bool submit_checkpoint_native_inventory(const native_guest_role::LocalSource&,native_guest_action::Verb);
 #define OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT 1
     bool checkpoint_native_bag_read_pending(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;

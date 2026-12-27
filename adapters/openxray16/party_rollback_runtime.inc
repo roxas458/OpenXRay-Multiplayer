@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "stock_save_request.hpp"
 #include "remote_host_campaign.hpp"
+#include "host_epoch_owner.hpp"
 #include "menu_host_route.hpp"
 #include "menu_host_loaded_group.hpp"
 #include "remote_live_group_save.hpp"
@@ -137,6 +138,15 @@ dropin_lineage::State loaded_lineage{};
 // is a stock-world fault, not a transport flag; only a new stock reader or
 // actual new game may clear it.
 bool loaded_registry_bad=false;
+// Exact actual launcherless native owner only. Survives transient bridge
+// retries, not the real Level/runtime shutdown or a different campaign.
+std::unique_ptr<host_epoch::Owner> host_epoch_owner;
+std::uint64_t host_epoch_retry_at{};
+bool host_epoch_current(const std::filesystem::path& transfer,const party_profile::World& world)noexcept{
+    try{return host_epoch_owner&&native::connection_present()&&
+        host_epoch_owner->current({transfer,loaded_lineage.id,world,native::campaign_manifest()},native::connection_epoch());}
+    catch(...){return false;}
+}
 pending_inventory::LoadedWitness private_loaded; // survives transport reset during the actual stock load
 pending_inventory::ReaderWorld native_reader_world() noexcept{
     const auto* scene=g_pGameLevel?static_cast<const void*>(&Level()):nullptr;
@@ -534,6 +544,60 @@ std::filesystem::path host_package_directory() noexcept{
         const auto resolved=remote_host_campaign::resolve(directory(),loaded_lineage.id,world,label);
         return resolved?resolved->transfer:std::filesystem::path{};
     }catch(...){return {};}
+}
+void release_menu_host_epoch()noexcept{
+    if(impl::host_epoch_owner&&native::connection_present())return; // exact native stop must precede release
+    impl::host_epoch_owner.reset();impl::host_epoch_retry_at=0;native::require_host_connection_epoch(false);
+}
+bool prepare_menu_host_epoch(const party_profile::World& world,const char* level)noexcept{
+    using namespace impl;
+    try{
+        if(!menu_host_package_requested()||dropin_local::opt_in()||loaded_lineage.kind==dropin_lineage::Kind::unmarked){
+            if(host_epoch_owner&&native::connection_present())return false; // retire prior marked owner first
+            release_menu_host_epoch();return true; // unique first writer claims actual existing bridge epoch
+        }
+        native::require_host_connection_epoch(true);
+        if(loaded_registry_bad||loaded_lineage.kind!=dropin_lineage::Kind::marked||!world.valid()||!level||!*level)return false;
+        const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
+        const auto manifest=label?party_profile::manifest(world,label):std::string{};
+        if(manifest.empty()||!engine()||!Level().Server||g_actor->ID()!=0||!Level().IsServer()||!IsGameTypeSingle()||!psNET_direct_connect)return false;
+        if(host_epoch_owner){
+            const host_epoch::Scope same_scope{host_epoch_owner->scope().transfer,loaded_lineage.id,world,manifest};
+            if(!host_epoch_owner->current_scope(same_scope))return false; // old native owner must retire before changing campaign
+            const auto epoch=native::connection_epoch();
+            if(native::connection_present())return host_epoch_owner->current(same_scope,epoch);
+            if(epoch<host_epoch::last_epoch&&host_epoch_owner->issued()==epoch+1)return true; // prepared endpoint has not consumed it yet
+        }else{
+            if(native::connection_present())return false; // never retag an existing native session from disk
+            const auto history=native_reader_world();const auto live=campaign_level_id(std::string("openxray16:")+level);
+            const auto loaded=private_loaded.current(loaded_lineage,world,live,0,history);
+            if(!loaded||!private_owner_retired()||!g_actor->g_Alive())return false;
+            // Actual actor0, local client, canonical ALife graph and scene
+            // have completed the original marked load; not a guessed save
+            // name or a received candidate. No credential lookup occurs.
+            auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
+            if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||story->ID!=0||
+               !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!local||!local->flags.bLocal||!local->flags.bConnected||
+               host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+               Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story||Level().CurrentControlEntity()!=g_actor)return false;
+            const auto* graph=ai().get_game_graph();if(!graph||!graph->valid_vertex_id(story->m_tGraphID))return false;
+            const auto& levels=graph->header().levels();const auto found=levels.find(graph->vertex(story->m_tGraphID)->level_id());
+            if(found==levels.end()||std::strcmp(found->second.name().c_str(),level)||std::strcmp(g_pGameLevel->name().c_str(),level))return false;
+            const auto t=now();if(t<host_epoch_retry_at)return false;host_epoch_retry_at=t+1000;
+            const auto transfer=host_package_directory();if(transfer.empty())return false;
+            host_epoch_owner=host_epoch::Owner::acquire({transfer,loaded->campaign,loaded->world,manifest});
+            if(!host_epoch_owner||!host_epoch_owner->has_history()){
+                host_epoch_owner.reset();Msg("! OXRMP: exact durable campaign epoch owner unavailable; another host or incomplete history may exist");return false;
+            }
+            host_epoch_retry_at=0;
+        }
+        const auto t=now();if(t<host_epoch_retry_at)return false;host_epoch_retry_at=t+1000;
+        const auto next=host_epoch_owner->reserve(native::connection_epoch());
+        if(!next||!native::prepare_host_connection_epoch(*next)){
+            Msg("! OXRMP: durable native host epoch not reserved; reconnect source withheld");return false;
+        }
+        host_epoch_retry_at=0;return true;
+    }catch(...){return false;}
 }
 namespace impl {
 std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travelling=false)noexcept{
@@ -1009,7 +1073,7 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
             if(!native::sync_members().empty())return {};
             if(loaded_lineage.kind==dropin_lineage::Kind::marked){
                 const auto exact=host_package_directory();
-                if(exact.empty()||dropin_local::marker(exact)!=loaded_lineage.id)return {};
+                if(exact.empty()||dropin_local::marker(exact)!=loaded_lineage.id||!host_epoch_current(exact,campaign_world::capture()))return {};
                 return dropin_lineage::encode(loaded_lineage.id);
             }
             if(!first||loaded_lineage.kind!=dropin_lineage::Kind::unmarked)return {};
@@ -1021,6 +1085,11 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
                 return dropin_local::claim(allocated->transfer,allocated->campaign);
             });
             if(!id||host_package_directory()!=allocated->transfer)return {};
+            // Brand-new namespace has no earlier issued host epoch. Bind
+            // the already running exact native first writer, never retag it.
+            host_epoch_owner=host_epoch::Owner::acquire({allocated->transfer,*id,world,native::campaign_manifest()});
+            if(!host_epoch_owner||!host_epoch_owner->issue_initial(native::connection_epoch())||
+               !native::witness_initial_host_connection_epoch(native::connection_epoch()))return {};
             return dropin_lineage::encode(*id);
         }
         const auto dir=dropin_local::configured();
@@ -1042,6 +1111,7 @@ std::optional<dropin_local::Manifest> package_current(bool live_read=false) noex
            dropin_local::marker(directory)!=r.package->campaign||!dropin_local::seeded(directory))return {};
         if(menu_host_package_requested()&&!dropin_local::opt_in()&&(!native::session_ready()||!native::sync_members().empty()))return {};
         const auto ctx=host_context(live_read);
+        if(menu_host_package_requested()&&!dropin_local::opt_in()&&!host_epoch_current(directory,ctx.world))return {};
         if(!ctx.valid()||r.package->base.epoch!=ctx.epoch||r.package->base.level!=ctx.level||!(r.package->world==ctx.world))return {};
         return r.package; // only the network-ready candidate; not an acknowledgment of guest state
     }catch(...){return {};}
@@ -1493,6 +1563,7 @@ bool publish_local()noexcept{
         if(menu_host_package_requested()&&(closed_group!=(bool(r.menu_loaded_group)||bool(r.remote_save))||
            (r.menu_loaded_group&&r.remote_save)))return false;
         const auto ctx=host_context();if(!ctx.valid())return false;
+        if(menu_host_package_requested()&&!dropin_local::opt_in()&&!host_epoch_current(dir,ctx.world))return false;
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
         return r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
             const bootstrap::BaselineId b{meta.epoch,meta.level,meta.receipt,meta.byte_count,meta.generation};

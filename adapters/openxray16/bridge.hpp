@@ -38,6 +38,11 @@ struct RemoteView {
 };
 std::vector<RemoteView> visible();
 std::uint64_t connection_epoch() noexcept;
+// Native owner-private campaign epoch reservation; no peer-provided value.
+bool connection_present() noexcept;
+void require_host_connection_epoch(bool) noexcept;
+bool prepare_host_connection_epoch(std::uint64_t next) noexcept;
+bool witness_initial_host_connection_epoch(std::uint64_t actual) noexcept;
 // Called only from the game owner thread by the trusted local level catalog.
 bool is_host() noexcept;
 resident::Links resident_links() noexcept;

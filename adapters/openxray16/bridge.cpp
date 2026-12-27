@@ -81,6 +81,7 @@ party_profile::World active_world{};
 Profile profile{Game::custom,"","",wire_version};
 std::uint32_t sequence=0, action_sequence=0, interaction_sequence=0;
 std::uint64_t epoch=0;
+bool host_epoch_required=false;std::uint64_t host_epoch_reserved=0;
 void align_dialogue_world() noexcept {
     const auto world=endpoint&&party_profile::is_campaign(profile)?endpoint->ground_generation():0;
     if(world==dialogue_world)return;
@@ -242,6 +243,10 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
         if(!enabled) return;
         if(!endpoint) {
             if(!retry.due(now)) return;
+            // A marked native menu host must receive a durable owner-local
+            // reservation from the actual native actor frame. Internal map
+            // stop/retry cannot silently increment past that exact edition.
+            if(epoch==UINT64_MAX||(hosting&&menu_session::native_menu_host_requested()&&host_epoch_required&&host_epoch_reserved!=epoch+1))return;
             endpoint=std::make_unique<Endpoint>(); ++epoch;
             const bool ok=host_probe?endpoint->listen_dropin(port,profile,new_probe_session(),address.c_str()):
                 hosting?endpoint->listen(port,profile,address.c_str()):endpoint->connect(port,profile,address.c_str());
@@ -446,6 +451,16 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
     } catch(...) { clear_connection(); retry.reject(); menu_session::current_link=menu_session::Link::failed; log("OXRMP: bridge stopped after error; reload level to retry"); }
 }
 std::uint64_t connection_epoch() noexcept { return epoch; }
+bool connection_present() noexcept{return bool(endpoint);}
+void require_host_connection_epoch(bool required) noexcept{host_epoch_required=required;if(!required)host_epoch_reserved=0;}
+bool prepare_host_connection_epoch(std::uint64_t next) noexcept{
+    if(endpoint||!menu_session::native_menu_host_requested()||!host_epoch_required||next<=epoch||next>=UINT64_MAX-1024)return false;
+    epoch=next-1;host_epoch_reserved=next;return true;
+}
+bool witness_initial_host_connection_epoch(std::uint64_t actual) noexcept{
+    if(!endpoint||!hosting||!menu_session::native_menu_host_requested()||!actual||actual!=epoch||actual>=UINT64_MAX-1024)return false;
+    host_epoch_required=true;host_epoch_reserved=actual;return true;
+}
 bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
 bool shared_campaign() noexcept { return session_ready() && party_profile::is_campaign(profile); }
 const std::string& campaign_manifest() noexcept { static const std::string empty; return shared_campaign()?profile.manifest:empty; }

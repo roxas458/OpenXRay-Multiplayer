@@ -1,5 +1,6 @@
 #include "dropin_local_package.hpp"
 #include "remote_common_archive.hpp"
+#include "host_epoch_owner.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -135,5 +136,27 @@ int main(){
     auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);
     CHECK(archive::same_image(receipt,{same_bytes_another_edition,receipt.image,receipt.group}));
     CHECK(!io::write(*archive_dir,archive_leaf,encoded)); // immutable no-clobber
+    // Numeric host epoch evidence only. The historical fixture contributes
+    // ordering even after transfer eviction, but no network or game role.
+    const host_epoch::Scope old_scope{archive_transfer,*archive_campaign,world,profile.manifest};
+    auto owner=host_epoch::Owner::acquire(old_scope);CHECK(owner&&owner->has_history()&&!owner->issue_initial(1));
+    CHECK(!host_epoch::Owner::acquire(old_scope)); // a competing process/owner cannot allocate here
+    const auto first_epoch=owner->reserve(1);CHECK(first_epoch&&*first_epoch>base.epoch&&owner->current(old_scope,*first_epoch));
+    const auto epoch_root=archive_parent/"host-epochs-v1";
+    CHECK(fs::exists(epoch_root/host_epoch::name(*first_epoch)));
+    owner.reset();owner=host_epoch::Owner::acquire(old_scope);CHECK(owner&&owner->has_history());
+    const auto second_epoch=owner->reserve(0);CHECK(second_epoch&&*second_epoch>*first_epoch&&owner->current(old_scope,*second_epoch));
+    CHECK(fs::exists(epoch_root/host_epoch::name(*first_epoch))&&fs::exists(epoch_root/host_epoch::name(*second_epoch)));
+    owner.reset();
+    // A partial atomic writer directory is not a committed epoch; its
+    // generated numeric name also may never be reused after interruption.
+    const auto interrupted=*second_epoch+2;
+    CHECK(io::make_private_leaf(epoch_root/(host_epoch::name(interrupted)+".writing")));
+    owner=host_epoch::Owner::acquire(old_scope);CHECK(owner);
+    const auto after_interrupted=owner->reserve(0);CHECK(after_interrupted&&*after_interrupted>interrupted);
+    owner.reset();
+    auto foreign_scope=old_scope;foreign_scope.campaign=*id;CHECK(!host_epoch::Owner::acquire(foreign_scope));
+    CHECK(io::write(epoch_root,host_epoch::name(*after_interrupted+1),Bytes{1,2,3}));
+    CHECK(!host_epoch::Owner::acquire(old_scope)); // no lower inferred floor after a malformed committed file
     std::cout<<"local host package: exact current offer, consistent metadata, one-way quarantined bytes, no stock guest slot or overwrites\n";
 }
