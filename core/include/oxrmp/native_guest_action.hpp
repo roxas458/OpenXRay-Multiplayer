@@ -102,9 +102,9 @@ inline unsigned magazine_capacity(WeaponState w){return w.section==native_weapon
 inline bool valid(WeaponState w){
     if(w.owned?(w.owned<2||w.owned>native_weapon::max_private_sidearms||!w.selected||w.selected>personal::capacity||!w.present||!w.known):bool(w.selected))return false;
     if(w.section!=native_weapon::Section::none){
-        const auto* stock=native_weapon::find(w.section);
+        const auto* stock=native_weapon::private_spec(w.section);
         if(!stock||!w.known||!w.present||!native_weapon::private_supported({w.section,stock->family,native_weapon::Slot::sidearm,
-            native_weapon::Ammo::fmj9x18,w.capacity,0,0,false}))return false;
+            stock->ammo,w.capacity,0,0,false}))return false;
     }else if(w.capacity)return false;
     return w.known?(w.rounds<=magazine_capacity(w)&&w.reserve<=4096&&(w.present||(!w.hand&&!w.rounds))):
         !w.present&&!w.hand&&!w.rounds&&!w.reserve;
@@ -248,7 +248,7 @@ inline bool valid(Outcome o){
 inline bool weapon_available(Verb v,const Outcome& o){
     if(!weapon_verb(v)&&!combat_verb(v))return true;
     if(!valid(o)||!o.inventory_known||!o.weapon.known||!o.weapon.present)return false;
-    return combat_verb(v)?o.weapon.hand&&o.weapon.rounds!=0:v==Verb::reload_pm?o.weapon.rounds<magazine_capacity(o.weapon)&&o.weapon.reserve!=0:v==Verb::equip_pm?!o.weapon.hand&&!o.echo_active:o.weapon.hand;
+    return combat_verb(v)?o.weapon.hand&&o.weapon.rounds!=0:v==Verb::reload_pm?(o.weapon.section==native_weapon::Section::none||native_weapon::private_spec(o.weapon.section)->ammo==native_weapon::Ammo::fmj9x18)&&o.weapon.rounds<magazine_capacity(o.weapon)&&o.weapon.reserve!=0:v==Verb::equip_pm?!o.weapon.hand&&!o.echo_active:o.weapon.hand;
 }
 inline bool bandage_available(Verb v,const Outcome& o){
     return !bandage_treatment(v)||(valid(o)&&o.inventory_known&&o.bandages_known&&o.bandages>0);

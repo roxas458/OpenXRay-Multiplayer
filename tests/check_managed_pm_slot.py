@@ -9,16 +9,16 @@ assert 'm_slots[slot_id].m_pIItem = pIItem;' in inv and 'pIItem->m_ItemCurrPlace
 assert 'pIItem->object().processing_activate();' in inv and 'm_pOwner->OnItemSlot(pIItem, pIItem->m_ItemCurrPlace);' in inv
 native=(root/'adapters/openxray16/managed_stock_pm.hpp').read_text()
 patch=(root/'tools/patch_host_participant.py').read_text()
-assert 'namespace oxrmp::managed_supply { class LocalPM; class LocalEcho; class LocalJacket; }' in patch and 'friend class oxrmp::managed_supply::LocalPM;' in patch, 'actual native private inventory slot access is absent'
-assert 'bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t ruck_index)' in native
-hand=native[native.index('bool set_hand('):native.index('public:\n    ~LocalPM')]
+assert 'namespace oxrmp::managed_supply { class LocalPM; template<class> class LocalStock; class LocalEcho; class LocalJacket; }' in patch and 'friend class oxrmp::managed_supply::LocalPM;' in patch, 'actual native private inventory slot access is absent'
+assert 'bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t ruck_index)override' in native
+hand=native[native.index('bool set_hand(CInventory& inv'):native.index('public:\n    ~LocalStock')]
 for token in ('expected==row_', 'exact(base,expected.id)', 'pm_native::actor_hold_rig(*actor,config_.animation_slot)', 'inv.IsSlotsUseful()', 'CanBeActivated()', 'inv.IsSlotBlocked(INV_SLOT_2)', 'inv.m_ruck.capacity()', 'ruck_index', 'inv.m_all', 'inv.m_slots[INV_SLOT_2].m_pIItem', 'inv.SetActiveSlot(', 'eItemPlaceSlot', 'eItemPlaceRuck','eIdle','eHidden','entity->wpn_state', 'SetState(', 'SetNextState(', 'inv.CalcTotalWeight()', 'inv.InvalidateState()', 'set(!equip)', 'std::terminate()'):
     assert token in hand, token
 assert 'slot_exact()' in native and 'e.wpn_state!=native_state' in native
 rig=native[native.index('inline bool actor_hold_rig('):native.index('// Actual private stock CWeaponPM')]
 for token in ('actor.Visual()', 'ID_Cycle_Safe', 'def->StopAtEnd()', 'norm_torso_0_aim_0', 'cr_torso_0_aim_0', 'wa::hold_name', 'wa::HoldMotion::run', 'CallbackParam'):
     assert token in rig, token
-assert 'equipped_||this->m_pInventory||H_Parent()' in native
+assert 'equipped_||this->m_pInventory||this->H_Parent()' in native
 visual=(root/'adapters/openxray16/managed_weapon_visual_native.hpp').read_text()
 assert 'private_pm(' in visual and 'dynamic_cast<const managed_supply::LocalPM*>' in visual
 private=visual[visual.index('inline std::optional<stock_weapon_animation::Actual> private_pm('):visual.index('struct Sample')]

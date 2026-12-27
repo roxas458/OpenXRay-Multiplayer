@@ -660,6 +660,12 @@ int main(){
     const auto cycle_read=na::wire::receipt(cycle_bytes.data(),cycle_bytes.size());CHECK(cycle_read&&remote_native_inventory::follows({ack,na::Verb::cycle_weapon,109},*cycle_read,cycle_before));
     auto false_cycle=cycled;false_cycle.value.weapon.selected=1;CHECK(!remote_native_inventory::follows({ack,na::Verb::cycle_weapon,109},false_cycle,cycle_before));
     auto over_bank=bank;over_bank.value.weapon.owned=nw::max_private_sidearms+1;CHECK(!na::valid(over_bank));
+    for(const auto& spec:nw::private_specs){
+        auto original=generic_receipt;original.value.weapon={true,true,false,std::uint8_t(spec.capacity-1),8,spec.section,spec.capacity};
+        CHECK(na::valid(original));const auto native_bytes=na::wire::encode(original);
+        CHECK(!native_bytes.empty()&&na::wire::receipt(native_bytes.data(),native_bytes.size())->value.weapon.section==spec.section);
+        if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!na::weapon_available(na::Verb::reload_pm,original.value));
+    }
     CHECK(na::wire::encode(armor17_jacket_reply)==armor17_jacket_bytes);
     personal::State held_generic;held_generic.money=1;held_generic.hand=1;
     personal::Item gear{1,personal::Kind::weapon,1,1000,11};gear.native_weapon=nw::Record{nw::Section::fort,nw::Family::pistol,nw::Slot::sidearm,nw::Ammo::fmj9x18,12,0,0,false};

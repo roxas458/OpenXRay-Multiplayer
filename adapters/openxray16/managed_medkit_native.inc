@@ -32,8 +32,9 @@ bool medicine_slot_ready(const CActor& owner,bool durable)noexcept{
     if(active==NO_ACTIVE_SLOT)return true; // also the validated native Echo slot
     if(!durable||active!=INV_SLOT_2||inv.GetNextActiveSlot()!=active||inv.GetPrevActiveSlot()!=NO_ACTIVE_SLOT)return false;
     const auto* pm=dynamic_cast<const oxrmp::managed_supply::LocalPM*>(inv.ActiveItem());
-    return pm&&pm->m_pInventory==&inv&&pm->H_Parent()==&owner&&pm->CurrPlace()==eItemPlaceSlot&&pm->CurrSlot()==active&&
-        pm->GetState()==CHUDState::eIdle&&pm->GetNextState()==CHUDState::eIdle&&!pm->IsPending()&&!pm->IsWorking()&&!pm->IsZoomed();
+    if(!pm)return false;const auto& weapon=pm->stock_weapon();
+    return weapon.m_pInventory==&inv&&weapon.H_Parent()==&owner&&weapon.CurrPlace()==eItemPlaceSlot&&weapon.CurrSlot()==active&&
+        weapon.GetState()==CHUDState::eIdle&&weapon.GetNextState()==CHUDState::eIdle&&!weapon.IsPending()&&!weapon.IsWorking()&&!weapon.IsZoomed();
 }
 }
 // Do NOT call CActor::Hit/Die/UpdateCondition or stock item UseBy. Only the

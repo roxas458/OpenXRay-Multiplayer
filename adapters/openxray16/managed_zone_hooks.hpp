@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "managed_zone_geometry.hpp"
 class CCustomZone;
+class CPseudoGigant;
 namespace oxrmp::managed_zone_native {
 // Actual phase recipe from one stock primary AffectObjects or completed
 // secondary UpdateSecondaryHit invocation (their shared affect-frame gate).
@@ -36,6 +37,8 @@ bool active_contact(CCustomZone&) noexcept;
 bool radioactive_contact(CCustomZone&) noexcept;
 // Separate exact stock CHairsZone idle wake decision (requires motion).
 bool hairs_awaking_contact(CCustomZone&) noexcept;
+// Original actual global stand_kick_0 marker, not a zone pulse or RPC.
+void gigant_stomp(CPseudoGigant&) noexcept;
 void pulse(CCustomZone&) noexcept;
 void secondary_pulse(CCustomZone&) noexcept;
 void stock_destroyed() noexcept;

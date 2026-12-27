@@ -69,6 +69,17 @@ int main(){
     CHECK(!managed_supply::world_pickup::project(ring,p::Kind::weapon,sidearm));
     CHECK(p::valid(*additional)&&pending_inventory::managed_state(*additional)&&p::decode(*fox,p::encode(*fox,{2,*additional}))->state==*additional);
     CHECK(!managed_supply::world_pickup::project(empty,p::Kind::weapon)&&!managed_supply::closed_pm_continuity(empty,generic));
+    // Nine concrete stock sidearms across three actual native C++ classes.
+    // The full generic catalogue remains value-only for other families.
+    for(const auto& spec:nw::private_specs){
+        auto one=generic;auto& row=one.items.front();row.native_weapon=nw::Record{spec.section,spec.family,nw::Slot::sidearm,spec.ammo,spec.capacity,0,0,false};
+        row.rounds=std::uint8_t(spec.capacity-1);CHECK(p::valid(one)&&pending_inventory::managed_state(one));
+        CHECK(p::decode(*fox,p::encode(*fox,{2,one}))->state==one&&ph::project(one,true));
+        if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!rl::project(one)); // do not refill 9x19/.45 from the legacy 9x18 box
+        const auto* name=nw::ammo_section(spec.ammo);const auto* alt=managed_supply::pm_recipe::alternate_for(spec.ammo);CHECK(name&&alt);
+        const auto table=managed_supply::pm_recipe::ammo(std::string(name)+","+alt,spec.ammo);CHECK(table&&table->size==2&&table->names[table->fmj_index]==name);
+        if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!managed_supply::pm_recipe::ammo("ammo_9x18_fmj,ammo_9x18_pmm",spec.ammo));
+    }
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

@@ -52,7 +52,7 @@ bool Endpoint::submit_checkpoint_native_gift(const native_guest_role::LocalSourc
     namespace rg=remote_native_gift;
     try{
         const auto view=checkpoint_native_bag_view(owner);
-        if(!view||view->serial!=choice.basis||view->edition!=choice.edition||!rg::valid(choice)||!rg::selectable(view->image,choice.logical))return false;
+        if(!view||view->serial!=choice.basis||view->edition!=choice.edition||!rg::valid(choice)||!rg::selectable_for(view->image,choice.logical,choice.target))return false;
         const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||!p_->remote||!p_->checkpoint_selected||!p_->checkpoint_motion_guest)return false;
         auto& local=*p_->checkpoint_motion_guest;auto& state=local.gift;

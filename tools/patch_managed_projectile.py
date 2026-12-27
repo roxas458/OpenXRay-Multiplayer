@@ -55,10 +55,11 @@ public:
 private:
     void OXRMP_ClearWeaponMount() noexcept {m_oxrmp_mount.store(0,std::memory_order_release);m_oxrmp_mount_visual.store(nullptr,std::memory_order_release);}
 '''),
-            (b'class CWeaponMagazined;',b'class CWeaponMagazined;\nnamespace oxrmp::managed_supply {class LocalPM;}'),
+            (b'class CWeaponMagazined;',b'class CWeaponMagazined;\nnamespace oxrmp::managed_supply {class LocalPM; template<class> class LocalStock;}'),
             (b'    virtual void FireTrace(const Fvector& P, const Fvector& D);',b'''    virtual void FireTrace(const Fvector& P, const Fvector& D);
 private:
     friend class oxrmp::managed_supply::LocalPM;
+    template<class> friend class oxrmp::managed_supply::LocalStock;
     void OXRMP_StockTracePrepare(CCartridge&);
     void OXRMP_StockTracePop();
     float OXRMP_StockConditionDispersionAt(float condition) const;

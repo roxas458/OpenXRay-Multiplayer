@@ -33,7 +33,7 @@ bool service_checkpoint_gift(const ENetEvent& e,const std::uint8_t* d,std::size_
         const bool another=std::any_of(checkpoint_peers.begin(),checkpoint_peers.end(),[&](const auto& peer){
             return &peer.second!=&row&&peer.second.gift.busy();});
         if(state.recovery||another||!pub||pub->serial!=f->choice.basis||pub->edition!=f->choice.edition||
-           now<pub->at||now-pub->at>=rb::view_ttl||!pub->source.valid()||!rg::selectable(pub->source.image,f->choice.logical)||
+           now<pub->at||now-pub->at>=rb::view_ttl||!pub->source.valid()||!rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)||
            row.inventory.pending||row.inventory.inflight||row.inventory.response||row.inventory.recovery||
            native_party_sleep_active()||checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row)||checkpoint_dialogue_blocks_inventory(row,now)){
             state.response=CheckpointGiftPeer::Completed{*f,state.recovery?rg::Status::recovery:rg::Status::denied};return true;

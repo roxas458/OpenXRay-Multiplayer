@@ -62,6 +62,7 @@
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
 #include "managed_melee_species_native.hpp"
+#include "managed_gigant_stomp_native.hpp"
 #include "managed_npc_fire_stock.hpp"
 #include "Weapon.h"
 #include "MosquitoBald.h"
@@ -1603,7 +1604,7 @@ public:
                 verified=r.managed->ruck->visit_held_pm(exact,owned,[&](const managed_supply::LocalPM& weapon,const CSE_ALifeItem& e,const lifetime::Mark& child){
                     const managed_projectile::GuestBirth source{scope_.session,solved.step,pose.birth,pose.native_client,pose.id,e.ID,
                         reinterpret_cast<std::uintptr_t>(g_pGameLevel),reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&actor)),
-                        reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon)),
+                        reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&weapon.stock_weapon())),
                         reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&entity)),reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&e)),role,child,weapon.native_identity()};
                     if(!source.valid())return false;
                     const auto draft=weapon.inspect_stock_projectile(actor,e,source,*accuracy);
@@ -1699,6 +1700,12 @@ public:
         (void)target;(void)pose;(void)step;(void)type;(void)field;return false;
 #endif
     }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool record_managed_gigant_stomp(const CActor& target,const Observation& pose,u64 step,u64 serial,
+            const managed_gigant_stomp::Source& source){
+        return queue_managed_gigant_stomp(target,pose,step,serial,source);
+    }
+#endif
     bool record_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,
             const managed_zone_native::StockSource& zone,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)

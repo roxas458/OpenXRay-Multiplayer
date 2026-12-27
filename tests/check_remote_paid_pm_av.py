@@ -26,7 +26,7 @@ ordered(view,'paid_party->stamps.find(row.visual)','exact->actual->held_model==s
 print('REMOTE_PAID_PM_AV_SOURCE_OK actual stock paid source/refill, installed finite torso blend and local original sound; exact signed role/gear/serial and no input or AI event')
 
 cue=read('core/include/oxrmp/native_pm_presentation.hpp')
-ordered(cue,'native_weapon::Section section','stock_section(const Cue& c)','Section::none)return "wpn_pm"','Section::fort)return "wpn_fort"','return nullptr','held_section','section_from_held','section_id("wpn_fort")','valid(const Cue& c)','stock_section(c)&&c.held_model')
+ordered(cue,'native_weapon::Section section','stock_section(const Cue& c)','Section::none)return "wpn_pm"','!native_weapon::private_spec(c.section))return nullptr','native_weapon::find(c.section)','held_section','section_from_held','native_weapon::private_specs','section_id(stock->name)','valid(const Cue& c)','stock_section(c)&&c.held_model')
 ordered(core,'typed_cue_width=cue_width+2','d[2]==2||d[2]==3','cue_put','std::uint16_t(cue.section)','cue_get','native_weapon::Section(r.get(2))','typed=f.own_action.section','typed?3:2','const bool typed=d[2]==3','newer.section==old.section')
 assert 'gear->held==av::held_section(id.action)' in view
 print('REMOTE_PAID_NATIVE_SIDEARM_AV_SOURCE_OK explicit Fort cue carries exact actual stock section; canonical OG2 unchanged and bounded OG3 only for a proven different original item')

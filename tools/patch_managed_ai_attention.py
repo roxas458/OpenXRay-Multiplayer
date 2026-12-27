@@ -6,7 +6,7 @@ def edits(engine, prior):
     def replace(old,new):
         nonlocal data
         a=old.replace(b'\n',nl);b=new.replace(b'\n',nl)
-        if data.count(a)!=1:raise SystemExit('Unexpected stock sight action context')
+        if data.count(a)!=1:raise SystemExit(f'Unexpected stock sight action context {path}: {old[:80]!r}')
         data=data.replace(a,b,1)
     include=b'#include "sight_manager.h"'
     replace(include,include+b'\n#include "managed_ai_attention_hooks.hpp"')
@@ -56,7 +56,7 @@ def edits(engine, prior):
     game=engine/'src/xrGame'
     def edit(name, pairs):
         nonlocal path,data,nl
-        path=game/name;data=prior.get(path,path.read_bytes());nl=b'\r\n' if b'\r\n' in data else b'\n'
+        path=game/name;data=out.get(path,prior.get(path,path.read_bytes()));nl=b'\r\n' if b'\r\n' in data else b'\n'
         for old,new in pairs:replace(old,new)
         out[path]=data
     edit('ai/stalker/ai_stalker.h',[
@@ -497,4 +497,54 @@ void CControlAnimationBase::OXRMP_MeleeMarker(MotionID motion,u32 started,float 
 }
 
 void CControlAnimationBase::check_hit(MotionID motion, float time_perc)''')])
+    # Capture only the genuine original global custom marker. Native stock
+    # sound, particles, ordinary victim receive and shell effects run once as
+    # before. Guest delivery never invokes on_threaten_execute itself.
+    edit('ai/monsters/control_animation.h',[
+        (b'    u32 event_id;\n    IC SAnimationSignalEventData',b'    u32 event_id;\n    bool oxrmp_global{};\n    IC SAnimationSignalEventData')])
+    edit('ai/monsters/control_animation.cpp',[
+        (b'SAnimationSignalEventData anim_event(part.get_motion(), event.time_perc, event.event_id);',
+         b'SAnimationSignalEventData anim_event(part.get_motion(), event.time_perc, event.event_id);\n                    anim_event.oxrmp_global=&part==&m_data.global;')])
+    edit('ai/monsters/control_threaten.h',[
+        (b'typedef CControl_ComCustom<SControlThreatenData> inherited;',
+         b'typedef CControl_ComCustom<SControlThreatenData> inherited;\n    bool m_oxrmp_stomp_consumed{};')])
+    edit('ai/monsters/control_threaten.cpp',[
+        (b'#include "control_threaten.h"',b'#include "control_threaten.h"\n#include "pseudogigant/pseudo_gigant.h"'),
+        (b'void CControlThreaten::activate()\n{',b'void CControlThreaten::activate()\n{\n    m_oxrmp_stomp_consumed=false;'),
+        (b'''        if (event_data->event_id == CControlAnimation::eAnimationCustom)
+            m_object->on_threaten_execute();''',b'''        if (event_data->event_id == CControlAnimation::eAnimationCustom)
+        {
+            auto* giant=dynamic_cast<CPseudoGigant*>(m_object);
+            auto* skeleton=giant&&giant->Visual()?giant->Visual()->dcast_PKinematicsAnimated():nullptr;
+            const bool exact=giant&&skeleton&&is_active()&&!m_oxrmp_stomp_consumed&&event_data->oxrmp_global&&
+                m_data.animation&&!xr_strcmp(m_data.animation,"stand_kick_0")&&m_data.time==.43f&&event_data->time_perc==m_data.time&&
+                event_data->motion.valid()&&event_data->motion==skeleton->ID_Cycle_Safe(m_data.animation)&&
+                m_man->check_capturer(this,ControlCom::eControlAnimation);
+            if(exact)m_oxrmp_stomp_consumed=true;
+            m_object->on_threaten_execute(); // preserve original stock victim and world effects
+            if(exact)giant->OXRMP_ManagedStompPulse();
+        }''')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.h',[
+        (b'    float m_kick_damage;',b'''    float m_kick_damage;
+    friend class CControlThreaten;
+    u64 m_oxrmp_stomp_marker{};
+    u32 m_oxrmp_stomp_frame{};
+    void OXRMP_ManagedStompPulse() noexcept;'''),
+        (b'    virtual void on_threaten_execute();',b'''    virtual void on_threaten_execute();
+    bool OXRMP_ManagedStompWitness(u64& marker,u32& frame,float& power,float& range)const noexcept
+    {
+        if(!m_oxrmp_stomp_marker)return false;
+        marker=m_oxrmp_stomp_marker;frame=m_oxrmp_stomp_frame;power=m_kick_damage;range=m_threaten_dist_max;
+        return true;
+    }''')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.cpp',[
+        (b'#include "ai/monsters/pseudogigant/pseudo_gigant.h"',b'#include "ai/monsters/pseudogigant/pseudo_gigant.h"\n#include "managed_zone_hooks.hpp"'),
+        (b'void CPseudoGigant::on_threaten_execute()',b'''void CPseudoGigant::OXRMP_ManagedStompPulse() noexcept
+{
+    if(m_oxrmp_stomp_marker==u64(-1))return;
+    ++m_oxrmp_stomp_marker;m_oxrmp_stomp_frame=Device.dwFrame;
+    oxrmp::managed_zone_native::gigant_stomp(*this);
+}
+
+void CPseudoGigant::on_threaten_execute()''')])
     return out

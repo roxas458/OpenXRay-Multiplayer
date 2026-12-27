@@ -7,6 +7,7 @@
 #include "checkpoint_hooks.hpp"
 #include "managed_zone_stock_native.hpp"
 #include "managed_zone_damage.hpp"
+#include "managed_gigant_stomp_native.hpp"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "xrPhysics/PHCharacter.h"
@@ -29,7 +30,7 @@ constexpr std::size_t capacity=source_capacity*owner_capacity;
 struct Hint {native_guest_actor::Observation actor;observer_control::Lease lease;std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};Clock::time_point at;};
 using Source=StockSource;
 struct Pulse {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
-    std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};};
+    std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};u64 capture_order{};};
 // CRadioactiveZone (including original non-radiation fields) stores
 // its original f_time_affected per actual touched stock actor. Keep the corresponding private scalar only, never add a
 // protected CActor to stock touch/object vectors. No ordinary engine
@@ -41,11 +42,15 @@ struct RadioContact {Source source;native_guest_actor::Observation actor;observe
 // lease evidence; no zone/guest/CSE pointer survives the stock callback.
 thread_local std::vector<Hint> hints;
 thread_local std::array<std::optional<Pulse>,capacity> pending;
+// Same-frame completed original kick marker, independently bound to each
+// exact native owner. This is separate from the zone phase/source map.
+struct StompPulse {managed_gigant_stomp::Source source;Hint owner;u64 step{},capture_order{};};
+thread_local std::array<std::optional<StompPulse>,capacity> stomp_pending;
 thread_local std::array<std::optional<RadioContact>,capacity> radio_contacts;
 thread_local std::array<std::uint16_t,source_capacity> seen{};
 thread_local std::size_t seen_count{};
 thread_local std::uint32_t seen_frame{};
-thread_local std::uint64_t serial{};
+thread_local std::uint64_t serial{},capture_order{};
 std::atomic<std::uint64_t> destroy_revision{1};
 std::uintptr_t addr(const void* p){return reinterpret_cast<std::uintptr_t>(p);}
 bool allowed(){return native::is_host()&&native::shared_campaign()&&g_pGameLevel&&Level().game&&OnServer()&&IsGameTypeSingle()&&Level().Server&&Level().bReady&&g_actor&&g_actor->g_Alive()&&
@@ -110,6 +115,7 @@ RadioContact* remember_radio(Source source,const native_guest_actor::Observation
 void prune(){
     if(seen_frame!=Device.dwFrame){seen_frame=Device.dwFrame;seen_count=0;}
     for(auto& p:pending)if(p&&p->frame!=Device.dwFrame)p.reset();
+    for(auto& p:stomp_pending)if(p&&p->source.frame!=Device.dwFrame)p.reset();
     const float now=Device.fTimeGlobal;
     for(auto& row:radio_contacts)if(row&&(!row->lease.alive()||
         !std::isfinite(now)||now<row->observed||now-row->observed>.3f))row.reset();
@@ -205,11 +211,60 @@ bool deliver(const Pulse& p){
     });
     return inspected||current;
 }
+// Level stock animation update precedes the native owner publication.
+// First try an already-current owner, otherwise retain only this exact
+// original marker and prior lifetime hint to the SAME-frame solve refresh.
+// No raw input, no peer hit event, no next-frame/later source reconstruction.
+bool stomp_current(const StompPulse& p){
+    return allowed()&&p.owner.lease.alive()&&p.source.frame==Device.dwFrame&&p.source.epoch==native::connection_epoch()&&
+        p.owner.epoch==p.source.epoch&&p.owner.scene==addr(g_pGameLevel)&&p.owner.physics==addr(physics_world())&&
+        p.step==physics_world()->StepsNum()&&managed_gigant_stomp::current(p.source).has_value();
+}
+bool deliver_stomp(const StompPulse& p){
+    if(!stomp_current(p)||serial==UINT64_MAX)return true;
+    bool inspected=false;
+    const bool current=native_guest_host_runtime::with_managed_zone_member(p.owner.lease,[&](native_guest::Registry& registry,const CActor& guest,
+        const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        inspected=true;
+        if(!lease.same_lifetime(p.owner.lease)||!native_guest_actor::same_identity(p.owner.actor,pose)||solved.step!=p.step||
+           !(pose.body==solved.body)||pose.pitch!=solved.pitch||&guest==g_actor||!guest.g_Alive()||!pose.body.health||
+           guest.ID()!=pose.id||entity.ID!=pose.id||guest.spatial.node_ptr||Level().Objects.net_Find(guest.ID())||
+           !guest.Visual()||!guest.GetCForm()||solved.jumping||!stomp_current(p))return;
+        // Actual native stock callback already handles ordinary actor0 and
+        // props. Each protected guest in the shared shockwave independently
+        // gets the same bounded original distance falloff if not jumping.
+        (void)registry.record_managed_gigant_stomp(guest,pose,solved.step,++serial,p.source);
+    });
+    return inspected||current;
+}
+
+// The two native source families share one actual accepted receipt order.
+// A deferred earlier same-owner marker cannot be overtaken by a later
+// immediately deliverable source. No source-specific priority changes HP.
+bool earlier_source(const observer_control::Lease& lease,u64 ordering){
+    for(const auto& p:pending)if(p&&p->capture_order<ordering&&p->lease.same_lifetime(lease))return true;
+    for(const auto& p:stomp_pending)if(p&&p->capture_order<ordering&&p->owner.lease.same_lifetime(lease))return true;
+    return false;
+}
+void flush_sources(){
+    struct Key {u64 order{};std::size_t index{};bool stomp{};};
+    std::array<Key,capacity*2> order{};std::size_t count{};
+    for(std::size_t i=0;i<capacity;++i){
+        if(pending[i])order[count++]={pending[i]->capture_order,i,false};
+        if(stomp_pending[i])order[count++]={stomp_pending[i]->capture_order,i,true};
+    }
+    std::sort(order.begin(),order.begin()+count,[](const auto& a,const auto& b){return a.order<b.order;});
+    for(std::size_t i=0;i<count;++i){const auto& key=order[i];
+        if(key.stomp){auto& p=stomp_pending[key.index];if(p){const auto captured=*p;(void)deliver_stomp(captured);p.reset();}}
+        else{auto& p=pending[key.index];if(p){const auto captured=*p;(void)deliver(captured);p.reset();}}
+    }
+}
+
 #endif
 }
 void clear() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    hints.clear();for(auto& p:pending)p.reset();for(auto& c:radio_contacts)c.reset();seen_count=0;
+    hints.clear();for(auto& p:pending)p.reset();for(auto& p:stomp_pending)p.reset();for(auto& c:radio_contacts)c.reset();seen_count=0;
 #endif
 }
 bool stock_revision_current(std::uint64_t revision)noexcept{
@@ -234,6 +289,7 @@ void begin_owner_frame() noexcept{
             // same-frame stock source for a still exact owner. Its own
             // delivery reborrows the real role and source before any hit.
             for(auto& p:pending)if(p&&!same_frame(*p))p.reset();
+            for(auto& p:stomp_pending)if(p&&!stomp_current(*p))p.reset();
             for(auto& c:radio_contacts)if(c&&(!c->lease.alive()||c->epoch!=native::connection_epoch()||
                 c->scene!=addr(g_pGameLevel)||c->physics!=addr(physics_world())))c.reset();
         }
@@ -243,6 +299,7 @@ void begin_owner_frame() noexcept{
 bool checkpoint_clear() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     prune();for(const auto& p:pending)if(p)return false;
+    for(const auto& p:stomp_pending)if(p)return false;
 #endif
     return true;
 }
@@ -328,7 +385,7 @@ bool hairs_awaking_contact(CCustomZone& zone) noexcept{return observe_active_con
 static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!hints_current())return;prune();
+        if(!hints_current()||capture_order==UINT64_MAX)return;prune();
         const auto step=physics_world()->StepsNum();if(!step||seen_count==source_capacity)return;
         const auto owners=hints;
         for(const auto& hint:owners)if(step<hint.step)return;
@@ -337,6 +394,7 @@ static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
         for(std::size_t i=0;i<seen_count;++i)if(seen[i]==source->id)return;
         // The original affect-frame fence admits the source once, but its
         // real touch/damage receipt belongs to each exact body separately.
+        const auto ordering=++capture_order;
         std::array<std::size_t,owner_capacity> reserved{};std::size_t count=0;
         struct Reservation {
             std::array<std::size_t,owner_capacity>& slots;std::size_t& count;bool committed{};
@@ -344,7 +402,7 @@ static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
         } reservation{reserved,count};
         for(const auto& hint:owners){
             for(std::size_t i=0;i<pending.size();++i)if(!pending[i]){
-                pending[i].emplace(Pulse{*source,hint.actor,hint.lease,hint.epoch,step,Device.dwFrame,hint.scene,hint.physics});
+                pending[i].emplace(Pulse{*source,hint.actor,hint.lease,hint.epoch,step,Device.dwFrame,hint.scene,hint.physics,ordering});
                 reserved[count++]=i;break;
             }
         }
@@ -354,11 +412,37 @@ static void capture_pulse(CCustomZone& zone,bool secondary) noexcept{
         // current physics step. Keep only the real source/owner evidence.
         for(std::size_t i=0;i<count;++i){
             auto& slot=pending[reserved[i]];
-            if(slot&&owners[i].frame==Device.dwFrame&&owners[i].step==step){const auto captured=*slot;if(deliver(captured))slot.reset();}
+            if(slot&&owners[i].frame==Device.dwFrame&&owners[i].step==step&&!earlier_source(slot->lease,slot->capture_order)){const auto captured=*slot;if(deliver(captured))slot.reset();}
         }
     }catch(...){}
 #else
     (void)zone;(void)secondary;
+#endif
+}
+void gigant_stomp(CPseudoGigant& giant) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!hints_current()||capture_order==UINT64_MAX)return;prune();
+        const auto step=physics_world()->StepsNum();const auto source=managed_gigant_stomp::proof(giant);if(!step||!source)return;
+        const auto owners=hints;
+        for(const auto& hint:owners)if(step<hint.step)return;
+        if(std::size_t(std::count_if(stomp_pending.begin(),stomp_pending.end(),[](const auto& p){return !p;}))<owners.size())return;
+        // Stock Threaten already consumes the actual marker once per global
+        // activation. Reserve all matching owner rows before any delivery.
+        for(const auto& p:stomp_pending)if(p&&p->source.same(*source))return;
+        const auto ordering=++capture_order;
+        std::array<std::size_t,owner_capacity> reserved{};std::size_t count=0;
+        struct Reservation {std::array<std::size_t,owner_capacity>& slots;std::size_t& count;bool committed{};
+            ~Reservation(){if(!committed)for(std::size_t i=0;i<count;++i)stomp_pending[slots[i]].reset();}} reservation{reserved,count};
+        for(const auto& hint:owners)for(std::size_t i=0;i<stomp_pending.size();++i)if(!stomp_pending[i]){
+            stomp_pending[i].emplace(StompPulse{*source,hint,step,ordering});reserved[count++]=i;break;
+        }
+        if(count!=owners.size())return;reservation.committed=true;
+        for(std::size_t i=0;i<count;++i){auto& slot=stomp_pending[reserved[i]];
+            if(slot&&owners[i].frame==Device.dwFrame&&owners[i].step==step&&!earlier_source(slot->owner.lease,slot->capture_order)){const auto pulse=*slot;if(deliver_stomp(pulse))slot.reset();}}
+    }catch(...){}
+#else
+    (void)giant;
 #endif
 }
 void pulse(CCustomZone& zone) noexcept{capture_pulse(zone,false);}
@@ -369,7 +453,7 @@ void refresh_owner_frame() noexcept{
         prune();if(!allowed()){clear();return;}
         // This is the real post-controller-read Level frame. No future frame
         // or physics step can turn an old phase pulse into damage.
-        for(auto& p:pending)if(p){const auto captured=*p;(void)deliver(captured);p.reset();}
+        flush_sources();
         hints.clear();std::vector<Hint> observed;bool malformed=false;
         const auto inspect=[&](const CActor& actor,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){

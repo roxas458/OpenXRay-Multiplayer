@@ -16,9 +16,9 @@ assert 'row_.condition*.001f' not in pm and 'row.condition*.001f' not in pm
 ammo=(root/'adapters/openxray16/managed_stock_ammo.hpp').read_text();assert '!row.condition_bits' in ammo
 # Neither the hand nor magazine change rewrites known wear: the complete
 # actual observed Item remains the witness, not just its rounded display.
-rounds=pm[pm.index('bool set_rounds('):pm.index('bool set_hand(')]
+rounds=pm[pm.index('bool set_rounds(CSE_ALifeItem& base'):pm.index('bool set_hand(CInventory& inv')]
 assert 'expected==row_' in rounds and 'row_.rounds=count' in rounds and 'row_.condition=' not in rounds and 'SetCondition(' not in rounds
-hand=pm[pm.index('bool set_hand('):pm.index('public:\n    ~LocalPM')]
+hand=pm[pm.index('bool set_hand(CInventory& inv'):pm.index('public:\n    ~LocalStock')]
 assert 'expected==row_' in hand and 'SetCondition(' not in hand and 'row_.condition=' not in hand
 # No new firing or generic hit action. Wear must be mirrored only after a
 # separately proven genuine stock pop; this stage does not invoke FireTrace.

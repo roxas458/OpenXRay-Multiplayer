@@ -13,7 +13,7 @@ ordered(admission,'unsigned pm=0,legacy_pm=0','personal::weapon_kind(item.kind)'
 source=read(a+'managed_world_drop.hpp')
 ordered(source,'std::count_if(before.items.begin()','>=native_weapon::max_private_sidearms','for(auto& row:next.items)if(!weapon&&row.kind==kind)','row=weapon.value_or','row.id=id','acquired_weapon(const personal::State& before','std::none_of(before.items.begin()','old.id==item.id','if(row)return nullptr')
 slot=read(a+'managed_stock_pm.hpp')
-ordered(slot,'bool slot_exact()','active=inv->GetActiveSlot()','inv->GetNextActiveSlot()!=active','dynamic_cast<const LocalPM*>(inv->ItemFromSlot(active))','equipped_?(held!=this):(held==this)','held->equipped_','held->m_pInventory!=inv','held->H_Parent()!=actor','std::count(inv->m_all.begin()','held||detector?1u:0u')
+ordered(slot,'bool slot_exact()','active=inv->GetActiveSlot()','inv->GetNextActiveSlot()!=active','dynamic_cast<const LocalPM*>(inv->ItemFromSlot(active))','equipped_?(held!=this):(held==this)','held->equipped_native()','held_item->m_pInventory!=inv','held_item->object().H_Parent()!=actor','std::count(inv->m_all.begin()','held||detector?1u:0u')
 hand=read(a+'managed_pm_hand.hpp')
 ordered(hand,'project(const personal::State& before','equip?!pm:row.id==before.hand','project_cycle','before.hand','personal::weapon_kind(row.kind)','pm_recipe::item(row)','row.id==before.hand','held&&!next','n<2','after.hand=(next?next:first)->id','after.hand!=before.hand')
 ruck=read(a+'managed_stock_ruck.hpp')

@@ -370,13 +370,15 @@ bool pickup_server_absent(const pickup::Key& k){
 // absent story/treasure rows as the existing ordinary gear provider.
 std::optional<std::pair<CSE_ALifeItem*,personal::Item>> ordinary_weapon_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
     using namespace managed_supply;
-    auto* weapon=dynamic_cast<CWeaponPM*>(&obj);const char* name=obj.cNameSect().c_str();
-    if(!weapon||typeid(obj)!=typeid(CWeaponPM)||!name||!obj.cName().c_str()||!handoff::generated_name(name,obj.cName().c_str(),obj.ID())||
+    auto* weapon=dynamic_cast<CWeaponMagazined*>(&obj);const char* name=obj.cNameSect().c_str();
+    const auto* entry=name?native_weapon::find(name):nullptr;const auto* spec=entry?native_weapon::private_spec(entry->section):nullptr;
+    if(!weapon||!spec||!pm_native::class_exact(*weapon,spec->family)||!name||!obj.cName().c_str()||!handoff::generated_name(name,obj.cName().c_str(),obj.ID())||
        &supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||
        !obj.getEnabled()||!obj.getVisible()||!obj.Visual()||obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||
        supply.IsQuestItem()||supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||!supply.IsUsingCondition())return {};
     auto* e=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(public_server(obj));if(!e)return {};
-    const bool cop=obj.GetClassId()==xray::make_clsid("WP_PM   ");
+    const auto cls=pm_native::weapon_class(cartridge_recipe::Reader{},name,spec->family);if(!cls||obj.GetClassId()!=*cls)return {};
+    const bool cop=*cls!=pm_native::direct_class(spec->family);
     if(cop){if(typeid(*e)==typeid(CSE_ALifeItemWeaponMagazined)||!cop_equipment::ordinary(personal::Kind::weapon,*e))return {};}
     else if(typeid(*e)!=typeid(CSE_ALifeItemWeaponMagazined))return {};
     const auto value=LocalPM::loose_record(*weapon,*e);if(!value)return {};
@@ -700,7 +702,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         }
         pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
         source.cop_gear_alias=(jacket&&selected->GetClassId()==xray::make_clsid("E_STLK  "))||
-            (echo&&selected->GetClassId()==xray::make_clsid("DET_SIMP"))||(weapon&&selected->GetClassId()==xray::make_clsid("WP_PM   "));
+            (echo&&selected->GetClassId()==xray::make_clsid("DET_SIMP"))||(weapon&&chosen_weapon&&chosen_weapon->native_weapon&&selected->GetClassId()!=managed_supply::pm_native::direct_class(chosen_weapon->native_weapon->family));
         source.weapon=chosen_weapon;
         // Reborrow the same actual public object and recheck the original
         // script identity before opening the irreversible consume journal.
@@ -949,7 +951,7 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         }
         if(k.kind==personal::Kind::weapon){
             const auto cfg=k.weapon?managed_supply::pm_native::config(*k.weapon):std::nullopt;
-            if(!cfg||(cfg->class_id!=CLSID_OBJECT_W_PM)!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
+            if(!cfg||(cfg->class_id!=managed_supply::pm_native::direct_class(cfg->family))!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
         }
         // The script-backed original Medusa credits private custody only
         // after the stock net_Destroy also removed its actual db row.

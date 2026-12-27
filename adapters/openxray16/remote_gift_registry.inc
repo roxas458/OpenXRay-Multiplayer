@@ -1,4 +1,4 @@
-// One closed ordinary consumable gift between two actually admitted private
+// One closed ordinary consumable or passive gear gift between two actually admitted private
 // stock rucks. No public spawn, stock actor0 copy, player-supplied native ID,
 // Lua callback or mediated ledger-only mutation. The actual CSE, local
 // CFoodItem/CMedkit and birth move together with a fresh Gate child ticket.
@@ -186,7 +186,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     namespace rg=remote_native_gift;namespace gear=managed_supply::reload;namespace wp=managed_supply::world_pickup;
     using S=rg::Status;
     if(!remote_inventory_context()||!remote_inventory_new_writes_allowed()||!accepted.before.valid()||
-       !rg::selectable(accepted.before.image,accepted.request.choice.logical))return S::denied;
+       !rg::selectable_for(accepted.before.image,accepted.request.choice.logical,accepted.request.choice.target))return S::denied;
     auto before=remote_gift_party(true);if(!before)return S::denied;
     if(accepted.request.choice.target.slot==1)return remote_host_gift_begin(sender,accepted,*before);
     // Party display slots are GUID-sorted actual active members, not ENet
@@ -216,7 +216,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     auto after_a=a.state;const auto logical=accepted.request.choice.logical;
     auto item=std::find_if(after_a.items.begin(),after_a.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==after_a.items.end()||!rg::ordinary_supply(item->kind)||!item->count||item->condition!=1000)return S::denied;
+    if(item==after_a.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::private_passive_gear(item->kind))||!item->count||item->condition!=1000)return S::denied;
     const auto kind=item->kind;
     if(!--item->count)after_a.items.erase(item);
     const auto after_b=wp::project(b.state,kind);
@@ -241,6 +241,33 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
         // Same exact native object/CSE/child birth travels through the
         // protected Gate's move_child; no grant_removed_supply or spawn.
         const auto moved=from.transfer_one(to,logical,kind,forward,exact,current);
+        bool gear_committed=false;
+        if(moved&&rg::private_passive_gear(kind)){
+            if(!current())return fault(); // lost owner receipt: no speculative inverse on an unknown pair
+            // Old Handoffs correctly deny a passive gear disappearance or
+            // appearance until both actual owner images/child tickets agree.
+            // Read only these two exact protected bags, during the same owner
+            // journal and frame, and make the paired metadata change once.
+            const auto one=from.private_bag_edition(after_a,[&](const auto& e){return exact_supply(sender,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(sender,e,t,b);});
+            const auto two=to.private_bag_edition(*after_b,[&](const auto& e){return exact_supply(receiver,e);},
+                [&](const auto& e,const auto& t,const auto& b){return owned_supply(receiver,e,t,b);});
+            if(current()&&one&&two&&remote_gift_moved_units(a.source,*one,born,logical,false)&&
+               remote_gift_moved_units(b.source,*two,born,received_row->id,true)&&
+               sender.participant->actor_->Visual()==a.visual&&sender.participant->actor_->GetCForm()==a.form&&
+               receiver.participant->actor_->Visual()==b.visual&&receiver.participant->actor_->GetCForm()==b.form){
+                auto& source=sender.managed->remote_active->custody;auto& target=receiver.managed->remote_active->custody;
+                gear_committed=managed_supply::Handoff::note_private_gear_gift_pair(source,target,a.role,b.role,kind,logical,
+                    a.state,b.state,after_a,*after_b);
+            }
+            // No Handoff was altered on denial: exact physical inverse.
+            if(!gear_committed){
+                if(!to.return_exact(from,*moved,reverse,exact,current))return fault();
+                const auto restored=remote_gift_party(false);
+                if(!restored||!remote_gift_same_party(*before,*restored)||!gear::journal().finish(role))return fault();
+                return S::denied;
+            }
+        }
         const auto actual=remote_gift_party(false);
         if(!moved){
             if(!actual||!remote_gift_same_party(*before,*actual)||!gear::journal().finish(role))return fault();
@@ -260,6 +287,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
         // exact inverse must restore both original native memberships or
         // preserve the common recovery fault. Never credit another unit.
         if(!verified){
+            if(gear_committed)return fault(); // actual pair expectations advanced; shared recovery, not speculative second move
             if(!to.return_exact(from,*moved,reverse,exact,current))return fault();
             const auto restored=remote_gift_party(false);
             if(!restored||!remote_gift_same_party(*before,*restored)||!gear::journal().finish(role))return fault();

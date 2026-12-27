@@ -10,9 +10,9 @@ stock=(engine/'src/xrGame/ShootingObject.cpp').read_text(encoding='utf-8-sig')
 ordered(stock,'void CShootingObject::FireBullet(', 'random_dir(dir, shot_dir, fire_disp)', 'm_vCurrentShootDir = dir', 'm_vCurrentShootPos = pos', 'm_iCurrentParentID = parent_id', 'm_fPredBulletTime = Device.fTimeGlobal', 'BulletManager().AddBullet(')
 weapon=(engine/'src/xrGame/Weapon.cpp').read_text(encoding='utf-8-sig');ordered(weapon,'BOOL CWeapon::CheckForMisfire()', 'Random.randF(0.f, 1.f)', 'GetConditionMisfireProbability()', 'if (rnd < mp)', 'FireEnd()', 'SwitchState(eMisfire)')
 pm=(root/'adapters/openxray16/managed_stock_pm.hpp').read_text()
-actual=pm[pm.index('std::optional<ActualStockProjectile> actual_stock_projectile('):pm.index('return ActualStockProjectile')]
+actual=pm[pm.index('std::optional<ActualStockProjectile> actual_stock_projectile(const CActor& owner'):pm.index('return ActualStockProjectile')]
 ordered(actual,'inspect_stock_projectile(owner,base,source,current_accuracy)','stock_pop_ready(base,proof)','stock_shot_clock_ready(at,prior)','GetConditionMisfireProbability()','probability!=0.f','Random.randF(0.f,1.f)','::random_dir(direction,initial,preview->dispersion)','m_magazine.back()','ParentMayHaveAimBullet()','at-prior>=this->m_fTimeToAim','SBullet bullet(', 'false,proof.prior.rounds','bullet.flags.aim_bullet=aimed','stock_pop_ready(base,proof)','stock_shot_clock_ready(at,prior)')
-diagnostic=pm[pm.index('inspect_stock_projectile('):pm.index('// Called exactly once from a live source transaction')]
+diagnostic=pm[pm.index('inspect_stock_projectile(const CActor& owner'):pm.index('// Called exactly once from a live source transaction')]
 for forbidden in ('Random.randF(', 'random_dir(', 'OXRMP_StockTracePop(', 'SetAmmoElapsed('):assert forbidden not in diagnostic
 commit=pm[pm.index('bool stock_shot_clock_ready('):pm.index('// StockRuck must prove the current owned bag')]
 ordered(commit,'prior==this->m_fPredBulletTime','at==Device.fTimeGlobal','at-prior>=this->fOneShotTime','commit_stock_pop(','stock_shot_clock_ready(at,prior)','OXRMP_StockTracePrepare','OXRMP_StockTracePop','m_vCurrentShootDir=sampled','m_vCurrentShootPos=shot.start_position','m_iCurrentParentID=shot.parent_id','m_fPredBulletTime=at','mirror_stock_pop(base,proof)')

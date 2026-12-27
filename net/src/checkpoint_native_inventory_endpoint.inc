@@ -43,8 +43,15 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
             // Only reviewed asynchronous native debit/pickup may defer.
             // There is no applied marker or inventory value in this phase.
             auto empty=actual;empty.status=na::Status::denied;
-            if(ri::restricted(empty)&&(req.verb==na::Verb::pickup_medkit||req.verb==na::Verb::use_medkit)&&!actual.inventory_known&&!actual.medkits&&
-               !actual.capabilities&&!actual.weapon.known&&!actual.jacket_known&&!actual.native_discharge&&!actual.native_jacket_activate&&!actual.native_jacket_deactivate)return true;
+            // Compare the entire canonical receipt shape to the empty
+            // denial, not a few known fields which a new provider could
+            // accidentally populate. The exact owner keeps the intent and
+            // later settles the original serial/ordinal only once.
+            if(ri::deferred(req.verb)&&ri::restricted(empty)){
+                const auto observed=na::wire::encode(ri::receipt(req.ack,req.ordinal,empty));
+                const auto expected=na::wire::encode(ri::receipt(req.ack,req.ordinal,{na::Status::denied}));
+                if(!expected.empty()&&observed==expected)return true;
+            }
             actual={na::Status::recovery};
         }
         return complete_checkpoint_native_inventory(receipt,lease,actual);

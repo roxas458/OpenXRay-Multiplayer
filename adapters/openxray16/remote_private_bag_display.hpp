@@ -175,14 +175,15 @@ public:
             if(selected>=view_->image.rows.size())return;
             const auto& row=view_->image.rows[selected];
             if(!remote_native_gift::selectable(view_->image,row.id))return;
-            logical_=row.id;context_edition_=view_->edition;offered_=targets_;return;
+            for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,row.id,target))offered_.push_back(target);
+            if(offered_.empty())return;logical_=row.id;context_edition_=view_->edition;return;
         }
         if(key!=MOUSE_1||!logical_||!view_||waiting_||intent_)return;
         if(cursor_x_<675.f||cursor_x_>1000.f||cursor_y_<175.f){clear_context();return;}
         const auto n=std::size_t((cursor_y_-175.f)/38.f);
         if(n>=offered_.size()||context_edition_!=view_->edition||
            std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end()||
-           !remote_native_gift::selectable(view_->image,logical_)){clear_context();return;}
+           !remote_native_gift::selectable_for(view_->image,logical_,offered_[n])){clear_context();return;}
         intent_=remote_native_gift::Choice{view_->serial,view_->edition,logical_,offered_[n]};clear_context();
     }
     std::optional<remote_native_gift::Choice> take(){
@@ -266,7 +267,7 @@ public:
         else if(result_==S::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer unresolved. Restore shared checkpoint",u8"Передача не подтверждена. Восстановите общее сохранение"));
         else if(result_==S::denied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer refused; item not moved",u8"Передача отклонена; предмет не перемещён"));
         else if(local_refused_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer not sent",u8"Запрос передачи не отправлен"));
-        else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click an ordinary consumable to transfer",u8"ПКМ по обычному расходнику: передать"));
+        else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click a supported item to transfer",u8"ПКМ по доступному предмету: передать"));
         if(logical_&&view_&&view_->edition==context_edition_){
             font->SetColor(0xffb0e6cb);
             for(std::size_t n=0;n<offered_.size();++n){

@@ -19,7 +19,7 @@ ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to
         "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",
         "checkpoint_gift_verify(*grant,*f,true)","f->serial!=state.received+1","row.bag_edition.published",
         "pub->serial!=f->choice.basis","pub->edition!=f->choice.edition","pub->source.valid()",
-        "rg::selectable(pub->source.image,f->choice.logical)","checkpoint_load_vote_blocks(row)",
+        "rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)","checkpoint_load_vote_blocks(row)",
         "state.pending=CheckpointGiftPeer::Pending{{*f,pub->source},now}",
         "checkpoint_inventory_guest_ack","checkpoint_gift_verify(*grant,*f,false)",
         "f->reply_to!=state.pending->serial","f->choice==state.pending->choice","state.result=f->status",

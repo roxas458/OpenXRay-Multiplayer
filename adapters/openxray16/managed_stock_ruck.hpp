@@ -21,6 +21,7 @@
 #include "managed_pm_hand.hpp"
 #include "managed_ruck_layout.hpp"
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_native_gift.hpp"
 #include <type_traits>
 #include <typeinfo>
 
@@ -250,7 +251,7 @@ private:
         // fence before moving the exact same object and child ticket.
         if(this==&target||&actor_==&target.actor_||&se_==&target.se_||&client_==&target.client_||
            &actor_==g_actor||&target.actor_==g_actor||!current||!exact||n>=units_.size()||!scope.owner.alive())return {};
-        if(!units_[n].ticket||!debit::supply(units_[n].kind))return {};
+        if(!units_[n].ticket||(!debit::supply(units_[n].kind)&&!remote_native_gift::private_passive_gear(units_[n].kind)))return {};
         const auto src=identity_.mark(),dst=target.identity_.mark(),chosen=units_[n].born.mark();
         const auto before_ticket=*units_[n].ticket;
         // A trusted owner proof can withdraw a participant while checking.
@@ -265,7 +266,8 @@ private:
         for(float c:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(c)||std::abs(c)>1000000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
         auto& candidate=units_[n];const auto old=candidate.logical;const auto kind=candidate.kind;
-        if(!candidate.ticket||!exact(*candidate.entity)||!unit_ok(candidate,true))return {};
+        if(!candidate.ticket||!exact(*candidate.entity)||!unit_ok(candidate,true)||
+           (remote_native_gift::private_passive_gear(kind)&&std::any_of(target.units_.begin(),target.units_.end(),[kind](const Unit& u){return u.kind==kind;})))return {};
         float weight=candidate.local->item().Weight();
         for(const auto& u:target.units_)weight+=u.local->item().Weight();
         if(!std::isfinite(weight)||!std::isfinite(target.inv_.GetMaxWeight())||weight>target.inv_.GetMaxWeight())return {};
@@ -293,7 +295,8 @@ private:
         try{target.units_.reserve(size);target.inv_.m_all.reserve(size);target.inv_.m_ruck.reserve(size);target.se_.children.reserve(size);}
         catch(...){return {};}
         if(!scope.owner.alive()||!shape(se_)||!target.shape(target.se_)||!exact(*candidate.entity))return {};
-        const auto source_layout=stock_layout(),target_layout=target.stock_layout();if(!source_layout||!target_layout)return {};
+        const auto source_layout=stock_layout(),target_layout=target.stock_layout();
+        if(!source_layout||!target_layout||source_layout->held==n||source_layout->outfit==n||source_layout->escrow==n)return {};
         const auto source_ruck=source_layout->ruck_before(n),target_ruck=target_layout->ruck_before(at);
         const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
         auto ticket=scope.gate.move_child(scope.owner,
@@ -319,7 +322,7 @@ public:
     // unchanged. The stock CSE and game-object pointer/ID never leave custody.
     std::optional<TransferReceipt> transfer_one(StockRuck& to,u16 logical,personal::Kind kind,
         const TransferScope& scope,const Exact& exact,const std::function<bool()>& current){
-        if(!debit::supply(kind))return {};
+        if(!debit::supply(kind)&&!remote_native_gift::private_passive_gear(kind))return {};
         auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         return it==units_.end()?std::nullopt:move_unit(to,it-units_.begin(),0,scope,exact,current);
     }
@@ -1113,7 +1116,7 @@ public:
             const auto w=pm_exact(*weapon.local,*weapon.entity,weapon.logical),a=ammo_exact(*ammo.local,*ammo.entity,ammo.logical);
             if(!w||!a||!(*w==pm_before)||!(*a==ammo_before))return {};
             recipe=ammo_recipe::read(ammo_before);if(!recipe)return {};
-            fmj_index=pm->GetAmmoType();
+            fmj_index=pm->stock_weapon().GetAmmoType();
             // Preload genuine homogeneous stock cartridges with the exact
             // locally installed PM FMJ index. CWeaponAmmo::Get keeps some
             // cartridge fields; independently require the COMPLETE actual

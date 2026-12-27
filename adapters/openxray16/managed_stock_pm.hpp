@@ -4,6 +4,8 @@
 #include "stock_weapon_animation.hpp"
 #include "oxrmp/appearance.hpp"
 #include "WeaponPM.h"
+#include "WeaponHPSA.h"
+#include "WeaponLR300.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "game_cl_single.h"
@@ -34,13 +36,13 @@ class StockRuck;
 namespace pm_native {
 using cartridge_recipe::Reader;
 struct Config {
-    CLASS_ID class_id{};std::string section,model,hud;unsigned capacity{};pm_recipe::AmmoCatalog ammo;cartridge_recipe::Recipe cartridge;
+    CLASS_ID class_id{};native_weapon::Family family=native_weapon::Family::pistol;bool explicit_mode{};std::string section,model,hud;unsigned capacity{};pm_recipe::AmmoCatalog ammo;cartridge_recipe::Recipe cartridge;
     guest_actor::body_config::Vec3 position{},orientation{};
     std::array<u32,3> statuses{};u32 animation_slot{},cost{},ef_main{UINT32_MAX},ef_weapon{UINT32_MAX};
     float weight{},hit_power{},control_inertion{1.f};bool sprint_allowed{},default_to_ruck{};
     bool operator==(const Config& b)const noexcept{
-        return std::tie(class_id,section,model,hud,capacity,ammo,cartridge,position,orientation,statuses,animation_slot,cost,ef_main,ef_weapon,weight,hit_power,control_inertion,sprint_allowed,default_to_ruck)==
-            std::tie(b.class_id,b.section,b.model,b.hud,b.capacity,b.ammo,b.cartridge,b.position,b.orientation,b.statuses,b.animation_slot,b.cost,b.ef_main,b.ef_weapon,b.weight,b.hit_power,b.control_inertion,b.sprint_allowed,b.default_to_ruck);
+        return std::tie(class_id,family,explicit_mode,section,model,hud,capacity,ammo,cartridge,position,orientation,statuses,animation_slot,cost,ef_main,ef_weapon,weight,hit_power,control_inertion,sprint_allowed,default_to_ruck)==
+            std::tie(b.class_id,b.family,b.explicit_mode,b.section,b.model,b.hud,b.capacity,b.ammo,b.cartridge,b.position,b.orientation,b.statuses,b.animation_slot,b.cost,b.ef_main,b.ef_weapon,b.weight,b.hit_power,b.control_inertion,b.sprint_allowed,b.default_to_ruck);
     }
 };
 // Actual stock CSE constructor uses the first float in hit_power. Validate
@@ -57,17 +59,37 @@ inline std::optional<float> hit_power(const Reader& r,const char* s){
     }
     return r.ini->r_float(s,"hit_power")==first?std::optional<float>(first):std::nullopt;
 }
+inline CLASS_ID direct_class(native_weapon::Family family)noexcept{
+    switch(family){case native_weapon::Family::pistol:return CLSID_OBJECT_W_PM;case native_weapon::Family::hpsa:return CLSID_OBJECT_W_HPSA;
+    case native_weapon::Family::magazined:return CLSID_OBJECT_W_LR300;default:return 0;}
+}
+inline std::optional<CLASS_ID> weapon_class(const Reader& r,const char* s,native_weapon::Family family){
+    switch(family){
+    case native_weapon::Family::pistol:return r.stock_class(s,CLSID_OBJECT_W_PM,xray::make_clsid("WP_PM   "),"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s");
+    case native_weapon::Family::hpsa:return r.stock_class(s,CLSID_OBJECT_W_HPSA,xray::make_clsid("WP_HPSA "),"CWeaponHPSA","se_item.se_weapon_magazined","wpn_hpsa_s");
+    case native_weapon::Family::magazined:return r.stock_class(s,CLSID_OBJECT_W_LR300,xray::make_clsid("WP_LR300"),"CWeaponLR300","se_item.se_weapon_magazined","wpn_lr300_s");
+    default:return {};}
+}
+inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family family)noexcept{
+    switch(family){case native_weapon::Family::pistol:return typeid(weapon)==typeid(CWeaponPM);
+    case native_weapon::Family::hpsa:return typeid(weapon)==typeid(CWeaponHPSA);
+    case native_weapon::Family::magazined:return typeid(weapon)==typeid(CWeaponLR300);default:return false;}
+}
 inline std::optional<Config> config(const personal::Item& row){
     const Reader r;const auto* s=pm_recipe::section_for(row);if(!s)return {};
     if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s))return {};
-    const auto cls=r.stock_class(s,CLSID_OBJECT_W_PM,xray::make_clsid("WP_PM   "),"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s");
+    const auto family=row.native_weapon?row.native_weapon->family:native_weapon::Family::pistol;
+    const auto cls=weapon_class(r,s,family);
     if(!cls||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
        !r.expected(s,"belt",false,false)||!r.expected(s,"use_condition",true,true))return {};
-    Config c;c.class_id=*cls;c.section=s;c.capacity=pm_recipe::capacity_for(row);const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*ammo=r.text(s,"ammo_class");
+    Config c;c.class_id=*cls;c.family=family;c.explicit_mode=r.present(s,"fire_modes");
+    if(c.explicit_mode&&!r.natural(s,"fire_modes",1,1))return {};
+    if(r.present(s,"preffered_fire_mode")){const auto* preferred=r.text(s,"preffered_fire_mode");if(!preferred||std::strcmp(preferred,"-1"))return {};}
+    c.section=s;c.capacity=pm_recipe::capacity_for(row);const auto* mesh=r.text(s,"visual"),*hud=r.text(s,"hud"),*ammo=r.text(s,"ammo_class");
     if(!mesh||!hud||!*hud||xr_strlen(hud)>128||!r.ini->section_exist(hud)||!ammo)return {};
     c.model=normalize_model(mesh);c.hud=hud;if(c.model.empty())return {};
-    const auto catalog=pm_recipe::ammo(ammo);const auto loaded=cartridge_recipe::read();if(!catalog||!loaded)return {};
+    const auto selected=pm_recipe::loaded_ammo(row);const auto catalog=pm_recipe::ammo(ammo,selected);const auto loaded=cartridge_recipe::read(selected);if(!catalog||!loaded)return {};
     c.ammo=*catalog;c.cartridge=*loaded;
     const auto weight=r.number(s,"inv_weight",.001f,35.f);const auto cost=r.natural(s,"cost",1,10000000);
     const auto slot=r.natural(s,"slot",INV_SLOT_2-1,INV_SLOT_2-1),anim=r.natural(s,"animation_slot",1,13);
@@ -231,7 +253,48 @@ inline bool actor_hold_rig(const CActor& actor,unsigned animation_slot){
 // No ordinary weapon Load (HUD/sound/shot setup), net spawn, Ready, processing,
 // physics shell, world registration, player_hud or firing state transition.
 // StockRuck separately owns the exact private CSE ID/child/parent/inverse.
-class LocalPM final:public CWeaponPM,public LocalUnit {
+// Local owner interface to a concrete, original native CWeaponMagazined
+// subclass. No generic stock network spawn: only the closed class-specific
+// factory below constructs an inert private owner child. The shared receipt
+// and bag use this interface, never the identity of a different prototype.
+class LocalPM:public LocalUnit {
+    friend class StockRuck;
+public:
+    struct StockPop {
+        personal::Item prior;
+        u32 condition_before{},condition_after{},frame{};
+        u16 native{};
+        const LocalPM* object{};
+        const CSE_ALifeItem* entity{};
+        const IGameObject* parent{};
+        const xrClientData* client{};
+        std::vector<CCartridge> magazine;
+    };
+    virtual CWeaponMagazined& stock_weapon()noexcept=0;
+    virtual const CWeaponMagazined& stock_weapon()const noexcept=0;
+    virtual bool equipped_native()const noexcept=0;
+    static std::unique_ptr<LocalUnit> create(const personal::Item& row);
+    virtual std::optional<personal::Item> exact(const CSE_ALifeItem&,u16 logical)=0;
+    virtual const std::optional<native_weapon::Record>& native_identity()const noexcept=0;
+    virtual bool held_exact(const CSE_ALifeItem&)const=0;
+    virtual bool native_muzzle_ready(const CActor&,const CSE_ALifeItem&)const=0;
+protected:
+    virtual std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem&)=0;
+    virtual bool set_rounds(CSE_ALifeItem&,const personal::Item&,u8)=0;
+    virtual bool set_hand(CInventory&,CSE_ALifeItem&,const personal::Item&,bool,std::size_t,std::size_t)=0;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+public:
+    struct StockProjectileDraft {managed_projectile::GuestBirth source;SBullet bullet;float dispersion;};
+    static std::optional<personal::Item> loose_record(CWeaponMagazined&,const CSE_ALifeItemWeaponMagazined&);
+    virtual std::optional<StockProjectileDraft> inspect_stock_projectile(const CActor&,const CSE_ALifeItem&,const managed_projectile::GuestBirth&,float)const=0;
+protected:
+    struct ActualStockProjectile {StockProjectileDraft draft; Fvector sampled; float at{},prior{};};
+    virtual bool stock_pop_ready(const CSE_ALifeItem&,const StockPop&)=0;
+    virtual std::optional<ActualStockProjectile> actual_stock_projectile(const CActor&,const CSE_ALifeItem&,const managed_projectile::GuestBirth&,float,const StockPop&)=0;
+    virtual std::optional<personal::Item> commit_stock_pop(CSE_ALifeItem&,const StockPop&,const SBullet&,const Fvector&,float,float)=0;
+#endif
+};
+template<class Native> class LocalStock final:public Native,public LocalPM {
     friend class StockRuck; // only the native bag may apply an exact cartridge transaction/inverse
     const CInifile* settings_{pSettings};const IGame_Persistent* persistent_{g_pGamePersistent};
     const std::thread::id thread_{std::this_thread::get_id()};
@@ -239,15 +302,17 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     std::optional<pm_native::FireConfig> fire_;
     IRender* renderer_{};IRenderVisual* model_{};
     bool prepared_{},equipped_{};
-    u16 flags()const noexcept{return u16(FCanTake|FCanTrade|Fruck|FUsingCondition|(config_.default_to_ruck?FRuckDefault:0)|(config_.sprint_allowed?FAllowSprint:0));}
+    u16 flags()const noexcept{return u16(CInventoryItem::FCanTake|CInventoryItem::FCanTrade|CInventoryItem::Fruck|CInventoryItem::FUsingCondition|(config_.default_to_ruck?CInventoryItem::FRuckDefault:0)|(config_.sprint_allowed?CInventoryItem::FAllowSprint:0));}
     bool owner_context()const noexcept{return thread_==std::this_thread::get_id()&&settings_==pSettings&&persistent_==g_pGamePersistent&&pm_native::context();}
-    LocalPM(pm_native::Config cfg,const personal::Item& row):config_(std::move(cfg)),row_(row){}
+    LocalStock(pm_native::Config cfg,const personal::Item& row):config_(std::move(cfg)),row_(row){}
     // Actual stock base fire parameters are loaded by the pinned implementation,
     // not copied from a wire payload. The remaining exact native fields are
     // initialized as in CWeapon/CShootingObject::Load without their global
     // UI, sound, renderer-light, scheduler or shooting callbacks.
+    bool single_mode_exact()const noexcept{return this->m_iQueueSize==1&&this->m_iCurFireMode==0&&this->m_bHasDifferentFireModes==config_.explicit_mode&&
+        (config_.explicit_mode?(this->m_aFireModes.size()==1&&this->m_aFireModes.front()==1):this->m_aFireModes.empty());}
     bool fire_resources_intact()const {
-        if(!fire_||!owner_context())return false;
+        if(!fire_||!owner_context()||!single_mode_exact())return false;
         const auto live=pm_native::read_fire_config(row_);if(!live||!(*live==*fire_))return false;
         const auto& c=*fire_;
         for(unsigned n=0;n<4;++n)if(this->fvHitPower[n]!=c.power[n]||this->fvHitPowerCritical[n]!=c.critical[n])return false;
@@ -301,19 +366,20 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         this->m_eSilencerStatus=static_cast<ALife::EWeaponAddonStatus>(config_.statuses[1]);
         this->m_eGrenadeLauncherStatus=static_cast<ALife::EWeaponAddonStatus>(config_.statuses[2]);
         this->m_zoom_params.m_bZoomEnabled=false;this->m_zoom_params.m_bIsZoomModeNow=false;
-        this->m_bLightShotEnabled=false;this->bWorking=false;this->m_iQueueSize=1;this->m_iCurFireMode=0;this->m_bHasDifferentFireModes=false;
+        this->m_bLightShotEnabled=false;this->bWorking=false;this->m_iQueueSize=1;this->m_iCurFireMode=0;this->m_bHasDifferentFireModes=config_.explicit_mode;
+        this->m_aFireModes.clear();if(config_.explicit_mode)this->m_aFireModes.push_back(1);this->m_iPrefferedFireMode=-1;
         this->m_ef_main_weapon_type=config_.ef_main;this->m_ef_weapon_type=config_.ef_weapon;
         Fvector pos,angles;pos.set(config_.position[0],config_.position[1],config_.position[2]);
         angles.set(config_.orientation[0],config_.orientation[1],config_.orientation[2]);angles.mul(PI/180.f);
         this->m_Offset.setHPB(angles.x,angles.y,angles.z);this->m_Offset.translate_over(pos);this->m_StrapOffset=this->m_Offset;
         for(unsigned n=0;n<config_.ammo.size;++n)this->m_ammoTypes.push_back(config_.ammo.names[n].data());
         this->m_ammoType=u8(config_.ammo.fmj_index);this->iMagazineSize=config_.capacity;
-        this->m_DefaultCartridge.Load(pm_recipe::cartridge,this->m_ammoType);
+        this->m_DefaultCartridge.Load(native_weapon::ammo_section(config_.cartridge.loaded),this->m_ammoType);
         if(!cartridge_recipe::matches(this->m_DefaultCartridge,config_.cartridge,this->m_ammoType))return false;
         this->m_magazine.reserve(config_.capacity);this->SetAmmoElapsed(row_.rounds);
         this->m_fCurrentCartirdgeDisp=this->m_DefaultCartridge.param_s.kDisp;
         prepare_fire_resources();
-        this->SetState(eHidden);this->SetNextState(eHidden);this->SetPending(FALSE);
+        this->SetState(CHUDState::eHidden);this->SetNextState(CHUDState::eHidden);this->SetPending(FALSE);
         // Renderer owns the genuine installed local weapon skin, never a
         // remote path or synthetic held mesh. Keep it entirely private.
         if(FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
@@ -352,13 +418,14 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         if((active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2)||(active==INV_SLOT_2&&inv->LastSlot()<INV_SLOT_2)||inv->GetNextActiveSlot()!=active)return false;
         const auto* held=active==INV_SLOT_2?dynamic_cast<const LocalPM*>(inv->ItemFromSlot(active)):nullptr;
         if((active==INV_SLOT_2&&!held)||(equipped_?(held!=this):(held==this)))return false;
+        const auto* held_item=held?static_cast<const CInventoryItem*>(&held->stock_weapon()):nullptr;
         // Independent passive weapon can coexist with the exact same-owner
         // private active weapon; full StockRuck census proves each actual
         // CSE/child separately, without treating another slot as this item.
-        if(held&&(!held->equipped_||held->m_pInventory!=inv||held->H_Parent()!=actor||
-           held->CurrPlace()!=eItemPlaceSlot||held->CurrSlot()!=INV_SLOT_2||
-           std::count(inv->m_all.begin(),inv->m_all.end(),static_cast<const CInventoryItem*>(held))!=1||
-           std::count(inv->m_ruck.begin(),inv->m_ruck.end(),static_cast<const CInventoryItem*>(held))))return false;
+        if(held&&(!held->equipped_native()||held_item->m_pInventory!=inv||held_item->object().H_Parent()!=actor||
+           held_item->CurrPlace()!=eItemPlaceSlot||held_item->CurrSlot()!=INV_SLOT_2||
+           std::count(inv->m_all.begin(),inv->m_all.end(),held_item)!=1||
+           std::count(inv->m_ruck.begin(),inv->m_ruck.end(),held_item)))return false;
         if(held&&(inv->LastSlot()<INV_SLOT_2||!inv->m_slots[INV_SLOT_2].CanBeActivated()||!inv->IsSlotsUseful()||
            inv->m_blocked_slots.size()!=inv->m_slots.size()||inv->IsSlotBlocked(INV_SLOT_2)))return false;
         // The independent outfit slot is locally checked here and receives
@@ -373,7 +440,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
            outfit->CurrPlace()!=eItemPlaceSlot||outfit->CurrSlot()!=OUTFIT_SLOT||std::count(inv->m_all.begin(),inv->m_all.end(),outfit)!=1||
            std::count(inv->m_ruck.begin(),inv->m_ruck.end(),outfit)))return false;
         for(std::size_t n=0;n<inv->m_slots.size();++n)
-            if(inv->m_slots[n].m_pIItem!=(n==INV_SLOT_2?static_cast<const CInventoryItem*>(held):n==DETECTOR_SLOT?detector:n==OUTFIT_SLOT?outfit:nullptr))return false;
+            if(inv->m_slots[n].m_pIItem!=(n==INV_SLOT_2?held_item:n==DETECTOR_SLOT?detector:n==OUTFIT_SLOT?outfit:nullptr))return false;
         return this->CurrPlace()==(equipped_?eItemPlaceSlot:eItemPlaceRuck)&&this->CurrSlot()==target&&
             std::count(inv->m_ruck.begin(),inv->m_ruck.end(),self)==(equipped_?0:1)&&
             inv->m_ruck.size()+(held||detector?1u:0u)+(outfit?1u:0u)==inv->m_all.size();
@@ -406,20 +473,10 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     // Actual stock pop reconciliation is not a discharge. A trusted owner
     // must independently admit and receipt a real stock projectile. Only
     // StockRuck may hold this before-image across that exclusive owner frame.
-    struct StockPop {
-        personal::Item prior;
-        u32 condition_before{},condition_after{},frame{};
-        u16 native{};
-        const LocalPM* object{};
-        const CSE_ALifeItem* entity{};
-        const IGameObject* parent{};
-        const xrClientData* client{};
-        std::vector<CCartridge> magazine;
-    };
-    std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem& base){
+    std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem& base)override{
         if(!equipped_||!row_.rounds||!this->H_Parent()||!this->m_pInventory||!base.owner||
            base.ID_Parent!=this->H_Parent()->ID()||!fire_resources_intact()||!exact(base,row_.id)||
-           this->m_iQueueSize!=1||this->m_bHasDifferentFireModes||this->m_magazine.empty())return {};
+           !single_mode_exact()||this->m_magazine.empty())return {};
         const auto wear=observed_condition_word(base);if(!wear)return {};
         // Pinned single-shot stock sequence increments m_iShotNum before
         // FireTrace; GetWeaponDeterioration then reads conditionDecreasePerShot.
@@ -470,11 +527,11 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     // HUD, audio, particles, global actor control or stock hit attribution.
     // StockRuck is the sole caller and must claim the sealed receiver token
     // before invoking this exact same native item operation.
-    bool stock_pop_ready(const CSE_ALifeItem& base,const StockPop& proof){
+    bool stock_pop_ready(const CSE_ALifeItem& base,const StockPop& proof)override{
         if(!equipped_||proof.frame!=Device.dwFrame||proof.object!=this||proof.entity!=&base||
            proof.native!=this->ID()||proof.parent!=this->H_Parent()||proof.client!=base.owner||
            !(proof.prior==row_)||!row_.rounds||!fire_resources_intact()||!exact(base,row_.id)||
-           this->m_iQueueSize!=1||this->m_bHasDifferentFireModes||this->GetConditionMisfireProbability()!=0.f||
+           !single_mode_exact()||this->GetConditionMisfireProbability()!=0.f||
            proof.magazine.size()!=this->m_magazine.size()||observed_condition_word(base)!=std::optional<u32>(proof.condition_before))return false;
         // A nonzero stock misfire chance requires a separate durable jam
         // lifecycle. Do not silently force a successful discharge or enter
@@ -489,7 +546,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
             (prior==0.f||(at>=prior&&at-prior>=this->fOneShotTime));
     }
     std::optional<personal::Item> commit_stock_pop(CSE_ALifeItem& base,const StockPop& proof,const SBullet& shot,
-                                                const Fvector& sampled,float at,float prior){
+                                                const Fvector& sampled,float at,float prior)override{
         if(!stock_pop_ready(base,proof)||!stock_shot_clock_ready(at,prior)||shot.init_frame_num!=Device.dwFrame||
            shot.parent_id!=base.ID_Parent||shot.weapon_id!=base.ID||shot.flags.allow_sendhit||shot.flags.explosive||shot.flags.magnetic_beam||
            !_valid(sampled)||!_valid(shot.start_position)||std::abs(sampled.square_magnitude()-1.f)>.002f)return {};
@@ -511,7 +568,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     // debit before calling this private credit (or its exact inverse). The
     // weapon alone is not permission to load ammo or a remotely callable
     // action. The same real magazine and CSE must remain in custody.
-    bool set_rounds(CSE_ALifeItem& base,const personal::Item& expected,u8 rounds){
+    bool set_rounds(CSE_ALifeItem& base,const personal::Item& expected,u8 rounds)override{
         if(rounds>config_.capacity||!(expected==row_)||!this->m_pInventory||!this->H_Parent()||
            this->ID()==UINT16_MAX||!base.owner||base.ID_Parent!=this->H_Parent()->ID()||
            this->m_magazine.capacity()<config_.capacity)return false;
@@ -534,7 +591,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
     // Native Slot/Activate/OnItemSlot would enter the global HUD, scheduler
     // and callbacks. Change only the real private inventory members and
     // checked passive/idle native item fields, never a shooting state.
-    bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t ruck_index){
+    bool set_hand(CInventory& inv,CSE_ALifeItem& base,const personal::Item& expected,bool equip,std::size_t all_index,std::size_t ruck_index)override{
         if(!(expected==row_)||this->m_pInventory!=&inv||!this->H_Parent()||this->ID()==UINT16_MAX||
            !base.owner||base.ID_Parent!=this->H_Parent()->ID())return false;
         auto* actor=dynamic_cast<CActor*>(this->H_Parent());
@@ -558,7 +615,7 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
             this->m_ItemCurrPlace.slot_id=held?INV_SLOT_2:NO_ACTIVE_SLOT;
             inv.SetActiveSlot(held?INV_SLOT_2:NO_ACTIVE_SLOT);
             inv.SetPrevActiveSlot(NO_ACTIVE_SLOT);
-            const auto state=held?eIdle:eHidden;
+            const auto state=held?CHUDState::eIdle:eHidden;
             this->SetState(state);this->SetNextState(state);entity->wpn_state=state;
             equipped_=held;
             inv.CalcTotalWeight();inv.InvalidateState();
@@ -573,37 +630,38 @@ class LocalPM final:public CWeaponPM,public LocalUnit {
         std::terminate();
     }
 public:
-    ~LocalPM()override{
+    ~LocalStock()override{
         // Actual CSE/parent/ruck inverse happens first in StockRuck; the
         // exact local visual is removed before the CGameObject destructor.
-        if(equipped_||this->m_pInventory||H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled())std::terminate();
+        if(equipped_||this->m_pInventory||this->H_Parent()||this->getReady()||this->is_spawned()||this->processing_enabled())std::terminate();
         if(model_){
             if(!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||this->cNameVisual()!=config_.model.c_str())std::terminate();
             auto* k=model_->dcast_PKinematics();auto* anim=model_->dcast_PKinematicsAnimated();
             if(!k||!pm_native::model_intact(*k,anim))std::terminate();
-            renderer_->model_Delete(renderable.visual);if(renderable.visual)std::terminate();
+            renderer_->model_Delete(this->renderable.visual);if(this->renderable.visual)std::terminate();
             this->NameVisual=nullptr;model_=nullptr;
         }
         this->m_magazine.clear(); // genuine cartridge resources, no stock net_Destroy
     }
-    LocalPM(const LocalPM&)=delete;LocalPM& operator=(const LocalPM&)=delete;
+    LocalStock(const LocalStock&)=delete;LocalStock& operator=(const LocalStock&)=delete;
     CInventoryItem& item()override{return *this;}
     CGameObject& object()override{return static_cast<CGameObject&>(*this);}
     bool ordinary_flags()const override{return this->CInventoryItem::m_flags.get()==flags();}
     void parent(IGameObject* p)override{this->Parent=p;}
-    static std::unique_ptr<LocalUnit> create(const personal::Item& row){
-        if(!pm_recipe::item(row)||!pm_native::context())return {};
-        auto cfg=pm_native::config(row);if(!cfg)return {};
-        auto local=std::unique_ptr<LocalPM>(new LocalPM(std::move(*cfg),row));
+    static std::unique_ptr<LocalUnit> create_native(pm_native::Config cfg,const personal::Item& row){
+        auto local=std::unique_ptr<LocalStock>(new LocalStock(std::move(cfg),row));
         if(!local->prepare())return {};
         return std::unique_ptr<LocalUnit>(std::move(local));
     }
-    std::optional<personal::Item> exact(const CSE_ALifeItem& base,u16 logical){
-        const auto native_state=equipped_?eIdle:eHidden;
+    CWeaponMagazined& stock_weapon()noexcept override{return *this;}
+    const CWeaponMagazined& stock_weapon()const noexcept override{return *this;}
+    bool equipped_native()const noexcept override{return equipped_;}
+    std::optional<personal::Item> exact(const CSE_ALifeItem& base,u16 logical)override{
+        const auto native_state=equipped_?CHUDState::eIdle:eHidden;
         const auto materialized=personal::condition_float(row_);const auto actual_wear=personal::condition_word(this->GetCondition());
         if(!materialized||!actual_wear||actual_wear!=personal::condition_word(*materialized))return {};
         const auto display=personal::condition_permille(*actual_wear);if(!display||*display!=row_.condition)return {};
-        if(!slot_exact()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
+        if(!slot_exact()||!single_mode_exact()||!prepared_||!model_||!owner_context()||renderer_!=GEnv.Render||this->Visual()!=model_||!this->renderable.invisible||this->cNameVisual()!=config_.model.c_str()||
            logical!=row_.id||this->ID()!=base.ID||this->cNameSect()!=config_.section.c_str()||this->getReady()||this->is_spawned()||this->processing_enabled()||this->GetCForm()||this->physics_shell()||this->spatial.node_ptr||
            this->GetState()!=native_state||this->GetNextState()!=native_state||this->IsPending()||this->IsWorking()||this->IsZoomed()||this->GetAddonsState()||
            !ordinary_flags()||this->BaseSlot()!=INV_SLOT_2||this->m_animation_slot!=config_.animation_slot||this->hud_sect!=config_.hud.c_str()||
@@ -619,7 +677,7 @@ public:
            e.m_fMass!=this->CInventoryItem::Weight()||e.m_dwCost!=this->CInventoryItem::Cost()||e.m_fHitPower!=config_.hit_power||e.m_tHitType!=ALife::eHitTypeFireWound||
            e.m_ef_main_weapon_type!=config_.ef_main||e.m_ef_weapon_type!=config_.ef_weapon||e.m_u8CurFireMode||e.m_dwAmmoAvailable||
            e.a_elapsed_grenades.grenades_type||!e.m_caAmmoSections)return {};
-        const auto catalog=pm_recipe::ammo(e.m_caAmmoSections);if(!catalog||!(*catalog==config_.ammo))return {};
+        const auto catalog=pm_recipe::ammo(e.m_caAmmoSections,config_.cartridge.loaded);if(!catalog||!(*catalog==config_.ammo))return {};
         for(unsigned n=0;n<config_.ammo.size;++n)if(this->m_ammoTypes[n]!=config_.ammo.names[n].data())return {};
         if(!cartridge_recipe::matches(this->m_DefaultCartridge,config_.cartridge,this->m_ammoType)||
            this->m_fCurrentCartirdgeDisp!=this->m_DefaultCartridge.param_s.kDisp)return {};
@@ -646,22 +704,22 @@ public:
     // row, apply wear, change ammunition or authorize a discharge.
     std::optional<std::uint32_t> observed_condition_word(const CSE_ALifeItem& entity)const noexcept{
         try{
-            if(!const_cast<LocalPM*>(this)->exact(entity,row_.id))return {};
+            if(!const_cast<LocalStock*>(this)->exact(entity,row_.id))return {};
             const auto word=personal::condition_word(this->GetCondition());
             return word&&personal::condition_word(entity.m_fCondition)==word?word:std::nullopt;
         }catch(...){return {};}
     }
     // Reading the same private native slot/item/real CSE is a presentation
     // proof only. No public equip or generic gameplay authority.
-    const std::optional<native_weapon::Record>& native_identity()const noexcept{return row_.native_weapon;}
-    bool held_exact(const CSE_ALifeItem& entity) const {
-        try{return equipped_&&bool(const_cast<LocalPM*>(this)->exact(entity,row_.id));}catch(...){return false;}
+    const std::optional<native_weapon::Record>& native_identity()const noexcept override{return row_.native_weapon;}
+    bool held_exact(const CSE_ALifeItem& entity) const override {
+        try{return equipped_&&bool(const_cast<LocalStock*>(this)->exact(entity,row_.id));}catch(...){return false;}
     }
 
     // Owner-frame diagnostics only, reborrow the exact actual private slot.
     // This does not expose a shot callback or authorize any hit/event.
-    bool native_muzzle_ready(const CActor& actor,const CSE_ALifeItem& entity) const {
-        try{return bool(const_cast<LocalPM*>(this)->fire_muzzle(const_cast<CActor&>(actor),entity));}catch(...){return false;}
+    bool native_muzzle_ready(const CActor& actor,const CSE_ALifeItem& entity) const override {
+        try{return bool(const_cast<LocalStock*>(this)->fire_muzzle(const_cast<CActor&>(actor),entity));}catch(...){return false;}
     }
 
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -669,46 +727,18 @@ public:
     // private role/child source accompanies the native value; it is never
     // inserted into the stock bullet manager or charged a cartridge here.
     // Only the owner Registry can supply the actual current child witness.
-    struct StockProjectileDraft {managed_projectile::GuestBirth source;SBullet bullet;float dispersion;};
-private:
-    struct ActualStockProjectile {StockProjectileDraft draft; Fvector sampled; float at{},prior{};};
-public:
     // Read an ACTUAL ordinary loose original native weapon. Called only by
     // the public CSE/ALife/Level source audit, not by a network request. This
     // captures the same installed class/config and exact magazine before the
     // stock world removal; unsupported mixed/addon/jam/upgrade state refuses.
-    static std::optional<personal::Item> loose_record(CWeaponPM& weapon,const CSE_ALifeItemWeaponMagazined& e){
-        if(typeid(weapon)!=typeid(CWeaponPM)||!weapon.cNameSect().c_str())return {};
-        const auto* stock=native_weapon::find(weapon.cNameSect().c_str());if(!stock)return {};
-        const auto elapsed=weapon.GetAmmoElapsed(),capacity=weapon.GetAmmoMagSize();
-        if(capacity<=0||capacity>UINT8_MAX||elapsed<0||elapsed>capacity)return {};
-        personal::Item row{1,personal::Kind::weapon,1,0,u8(elapsed)};
-        row.native_weapon=native_weapon::Record{stock->section,stock->family,native_weapon::Slot::sidearm,
-            native_weapon::Ammo::fmj9x18,u8(capacity),weapon.GetAddonsState(),0,bool(weapon.IsMisfire())};
-        if(!personal::exact_pm_condition(row,weapon.GetCondition())||!pm_recipe::item(row))return {};
-        const auto cfg=pm_native::config(row);if(!cfg||weapon.GetClassId()!=cfg->class_id||e.m_tClassID!=cfg->class_id||
-           !e.s_name.c_str()||std::strcmp(e.s_name.c_str(),cfg->section.c_str())||!weapon.cNameVisual().c_str()||
-           normalize_model(weapon.cNameVisual().c_str())!=cfg->model||!e.get_visual()||normalize_model(e.get_visual())!=cfg->model||
-           weapon.BaseSlot()!=INV_SLOT_2||weapon.IsPending()||weapon.IsWorking()||weapon.IsZoomed()||weapon.GetCurrentFireMode()!=1||
-           weapon.m_ammoType!=cfg->ammo.fmj_index||weapon.m_ammoTypes.size()!=cfg->ammo.size||weapon.m_magazine.size()!=row.rounds||
-           e.ammo_type!=weapon.m_ammoType||e.a_elapsed!=row.rounds||e.a_current||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||
-           e.a_elapsed_grenades.grenades_count||e.a_elapsed_grenades.grenades_type||e.m_u8CurFireMode||
-           personal::condition_word(e.m_fCondition)!=row.condition_bits||e.m_fMass!=cfg->weight||e.m_dwCost!=cfg->cost||
-           e.m_scope_status!=weapon.get_ScopeStatus()||e.m_silencer_status!=weapon.get_SilencerStatus()||e.m_grenade_launcher_status!=weapon.get_GrenadeLauncherStatus())return {};
-        const auto source_table=e.m_caAmmoSections?pm_recipe::ammo(e.m_caAmmoSections):std::nullopt;
-        if(!source_table||!(*source_table==cfg->ammo))return {};
-        for(unsigned n=0;n<cfg->ammo.size;++n)if(weapon.m_ammoTypes[n]!=cfg->ammo.names[n].data())return {};
-        for(const auto& cart:weapon.m_magazine)if(!cartridge_recipe::matches(cart,cfg->cartridge,weapon.m_ammoType))return {};
-        return row;
-    }
     std::optional<StockProjectileDraft> inspect_stock_projectile(const CActor& owner,const CSE_ALifeItem& base,
-        const managed_projectile::GuestBirth& source,float current_accuracy) const {
+        const managed_projectile::GuestBirth& source,float current_accuracy) const override {
         if(!source.valid()||!(source.weapon_record==row_.native_weapon)||source.actor_id!=owner.ID()||source.weapon_id!=this->ID()||source.weapon_id!=base.ID||
            source.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||source.actor!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(&owner))||
            source.weapon!=reinterpret_cast<std::uintptr_t>(static_cast<const CGameObject*>(this))||
            source.weapon_entity!=reinterpret_cast<std::uintptr_t>(static_cast<const CSE_Abstract*>(&base))||
            !base.owner||base.ID_Parent!=owner.ID()||this->H_Parent()!=&owner||!std::isfinite(current_accuracy)||current_accuracy<0.f||current_accuracy>PI)return {};
-        auto& self=*const_cast<LocalPM*>(this);auto& actor=const_cast<CActor&>(owner);
+        auto& self=*const_cast<LocalStock*>(this);auto& actor=const_cast<CActor&>(owner);
         const auto muzzle=self.fire_muzzle(actor,base);if(!muzzle||owner.GetWeaponAccuracy()!=current_accuracy||
            self.m_magazine.empty()||self.m_magazine.size()!=row_.rounds||g_SingleGameDifficulty<egdNovice||g_SingleGameDifficulty>egdMaster)return {};
         // Actual native last cartridge; the closed stock FMJ recipe is
@@ -749,7 +779,7 @@ private:
     // Called exactly once from a live source transaction after the accepted
     // owner input. The public diagnostic still never consumes stock RNG.
     std::optional<ActualStockProjectile> actual_stock_projectile(const CActor& owner,const CSE_ALifeItem& base,
-        const managed_projectile::GuestBirth& source,float current_accuracy,const StockPop& proof){
+        const managed_projectile::GuestBirth& source,float current_accuracy,const StockPop& proof)override{
         auto preview=inspect_stock_projectile(owner,base,source,current_accuracy);
         const float at=Device.fTimeGlobal,prior=this->m_fPredBulletTime;
         if(!preview||!stock_pop_ready(base,proof)||!stock_shot_clock_ready(at,prior)||GameID()!=eGameIDSingle||!IsGameTypeSingle())return {};
@@ -785,6 +815,42 @@ private:
 #endif
 
 };
+inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
+    if(!pm_recipe::item(row)||!pm_native::context())return {};
+    const auto cfg=pm_native::config(row);if(!cfg)return {};
+    switch(cfg->family){
+    case native_weapon::Family::pistol:return LocalStock<CWeaponPM>::create_native(*cfg,row);
+    case native_weapon::Family::hpsa:return LocalStock<CWeaponHPSA>::create_native(*cfg,row);
+    case native_weapon::Family::magazined:return LocalStock<CWeaponLR300>::create_native(*cfg,row);
+    default:return {};}
+}
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    inline std::optional<personal::Item> LocalPM::loose_record(CWeaponMagazined& weapon,const CSE_ALifeItemWeaponMagazined& e){
+        if(!weapon.cNameSect().c_str())return {};
+        const auto* entry=native_weapon::find(weapon.cNameSect().c_str());if(!entry)return {};
+        const auto* stock=native_weapon::private_spec(entry->section);if(!stock||!pm_native::class_exact(weapon,stock->family))return {};
+        const auto elapsed=weapon.GetAmmoElapsed(),capacity=weapon.GetAmmoMagSize();
+        if(capacity<=0||capacity>UINT8_MAX||elapsed<0||elapsed>capacity)return {};
+        personal::Item row{1,personal::Kind::weapon,1,0,u8(elapsed)};
+        row.native_weapon=native_weapon::Record{stock->section,stock->family,native_weapon::Slot::sidearm,
+            stock->ammo,u8(capacity),weapon.GetAddonsState(),0,bool(weapon.IsMisfire())};
+        if(!personal::exact_pm_condition(row,weapon.GetCondition())||!pm_recipe::item(row))return {};
+        const auto cfg=pm_native::config(row);if(!cfg||weapon.GetClassId()!=cfg->class_id||e.m_tClassID!=cfg->class_id||
+           !e.s_name.c_str()||std::strcmp(e.s_name.c_str(),cfg->section.c_str())||!weapon.cNameVisual().c_str()||
+           normalize_model(weapon.cNameVisual().c_str())!=cfg->model||!e.get_visual()||normalize_model(e.get_visual())!=cfg->model||
+           weapon.BaseSlot()!=INV_SLOT_2||weapon.IsPending()||weapon.IsWorking()||weapon.IsZoomed()||weapon.GetCurrentFireMode()!=1||weapon.HasFireModes()!=cfg->explicit_mode||
+           weapon.m_ammoType!=cfg->ammo.fmj_index||weapon.m_ammoTypes.size()!=cfg->ammo.size||weapon.m_magazine.size()!=row.rounds||
+           e.ammo_type!=weapon.m_ammoType||e.a_elapsed!=row.rounds||e.a_current||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||
+           e.a_elapsed_grenades.grenades_count||e.a_elapsed_grenades.grenades_type||e.m_u8CurFireMode||
+           personal::condition_word(e.m_fCondition)!=row.condition_bits||e.m_fMass!=cfg->weight||e.m_dwCost!=cfg->cost||
+           e.m_scope_status!=weapon.get_ScopeStatus()||e.m_silencer_status!=weapon.get_SilencerStatus()||e.m_grenade_launcher_status!=weapon.get_GrenadeLauncherStatus())return {};
+        const auto source_table=e.m_caAmmoSections?pm_recipe::ammo(e.m_caAmmoSections,cfg->cartridge.loaded):std::nullopt;
+        if(!source_table||!(*source_table==cfg->ammo))return {};
+        for(unsigned n=0;n<cfg->ammo.size;++n)if(weapon.m_ammoTypes[n]!=cfg->ammo.names[n].data())return {};
+        for(const auto& cart:weapon.m_magazine)if(!cartridge_recipe::matches(cart,cfg->cartridge,weapon.m_ammoType))return {};
+        return row;
+    }
+#endif
 inline std::unique_ptr<LocalUnit> create_pm_local(const personal::Item& row){return LocalPM::create(row);}
 inline CSE_ALifeItem* create_pm_entity(const personal::Item& row){
     if(!pm_recipe::item(row)||!pm_native::context())return nullptr;

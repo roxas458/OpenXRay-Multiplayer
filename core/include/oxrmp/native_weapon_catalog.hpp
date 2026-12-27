@@ -77,13 +77,22 @@ inline bool valid(const Record& r)noexcept{
     return stock&&stock->family==r.family&&(r.slot==Slot::sidearm||r.slot==Slot::primary)&&
         r.ammo>Ammo::none&&r.ammo<=Ammo::og7b&&r.capacity&&r.addons<=7&&r.fire_mode<=15;
 }
-// First actual native implementation: the existing protected CWeaponPM
-// class, one stock FMJ magazine and no permanent/addon/zoom/jam state.
-// A valid record for another stock class is NOT a native spawn permission.
-inline constexpr unsigned max_private_sidearms=4;
+// Closed first native family implementations. A complete catalogue value
+// still does not grant factory, script, upgrade or addon authority.
+// These exact original CoP sections resolve to three registered stock classes.
+struct PrivateSpec{Section section;Family family;Ammo ammo;std::uint8_t capacity;};
+inline constexpr PrivateSpec private_specs[]{
+    {Section::pm,Family::pistol,Ammo::fmj9x18,8},{Section::fort,Family::pistol,Ammo::fmj9x18,12},
+    {Section::colt1911,Family::pistol,Ammo::fmj45,7},{Section::desert_eagle,Family::pistol,Ammo::fmj45,8},
+    {Section::hpsa,Family::hpsa,Ammo::fmj9x19,13},
+    {Section::beretta,Family::magazined,Ammo::fmj9x19,15},{Section::walther,Family::magazined,Ammo::fmj9x19,16},
+    {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12}
+};
+inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
+inline constexpr unsigned max_private_sidearms=4,max_private_magazine=16;
 inline bool private_supported(const Record& r)noexcept{
-    return valid(r)&&r.family==Family::pistol&&r.slot==Slot::sidearm&&r.ammo==Ammo::fmj9x18&&
-        (r.section==Section::pm||r.section==Section::fort)&&!r.addons&&!r.fire_mode&&!r.misfire&&
-        r.capacity==(r.section==Section::pm?8u:12u);
+    const auto* stock=private_spec(r.section);
+    return valid(r)&&stock&&r.family==stock->family&&r.slot==Slot::sidearm&&r.ammo==stock->ammo&&r.capacity==stock->capacity&&
+        !r.addons&&!r.fire_mode&&!r.misfire;
 }
 }

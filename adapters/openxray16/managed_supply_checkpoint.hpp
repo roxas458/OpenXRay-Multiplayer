@@ -107,6 +107,7 @@ inline bool closed_pm_continuity(const personal::State& prior,const personal::St
 // In-process handoff from immutable prior host group to actual native actor,
 // and back BEFORE destruction. Only a separate, verified native writer seals.
 class Handoff {
+    friend class native_guest::Registry;
     std::optional<Source> base_;
     std::optional<personal::State> captured_;
     lifetime::Mark open_;
@@ -119,6 +120,40 @@ class Handoff {
     // A future real producer must settle a separate exact native receipt.
     std::optional<managed_survival::Snapshot> survival_expected_;
     bool borrowed_=false;
+    // Registry calls this only after the actual protected child transfer and
+    // both complete native bag/mark readbacks. Verify both old Handoffs and
+    // exact one-unit projection before changing EITHER expectation. A private
+    // gear gift is not a fabricated stock-world pickup or a generic capture.
+    static bool note_private_gear_gift_pair(Handoff& source,Handoff& target,lifetime::Mark from,lifetime::Mark to,
+            personal::Kind kind,std::uint16_t logical,const personal::State& before_source,const personal::State& before_target,
+            const personal::State& after_source,const personal::State& after_target){
+        if(&source==&target||from.same(to)||!source.base_||!target.base_||
+           (kind!=personal::Kind::echo&&kind!=personal::Kind::medusa)||
+           resident_inventory::same(source.base_->member.key,target.base_->member.key)||
+           !resident_inventory::same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)||
+           !pending_inventory::same_members(source.base_->group,target.base_->group)||
+           source.detector_expected_||target.detector_expected_||source.worn_expected_||target.worn_expected_||
+           !pending_inventory::managed_state(before_source)||!pending_inventory::managed_state(before_target)||
+           !source.snapshot_live(*source.base_,from,before_source)||!target.snapshot_live(*target.base_,to,before_target))return false;
+        auto& old=kind==personal::Kind::echo?source.echo_expected_:source.medusa_expected_;
+        auto& next=kind==personal::Kind::echo?target.echo_expected_:target.medusa_expected_;
+        if(!old||next||old->id!=logical||old->kind!=kind||
+           (kind==personal::Kind::echo?!echo_recipe::item(*old):!medusa_recipe::item(*old)))return false;
+        auto expected_source=before_source;
+        const auto at=std::find_if(expected_source.items.begin(),expected_source.items.end(),[&](const auto& row){return row.id==logical;});
+        if(at==expected_source.items.end()||!(*at==*old))return false;
+        expected_source.items.erase(at);
+        const auto expected_target=world_pickup::project(before_target,kind);
+        if(!expected_target||!pending_inventory::managed_state(expected_source)||
+           !(after_source==expected_source)||!(after_target==*expected_target))return false;
+        const auto received=std::find_if(after_target.items.begin(),after_target.items.end(),[kind](const auto& row){return row.kind==kind;});
+        if(received==after_target.items.end()||(kind==personal::Kind::echo?!echo_recipe::item(*received):!medusa_recipe::item(*received)))return false;
+        // Both expectation edits are non-allocating and non-throwing. Any
+        // later missing proof blocks the entire shared journal/recovery.
+        static_assert(std::is_nothrow_copy_assignable_v<std::optional<personal::Item>>);
+        const std::optional<personal::Item> value=*received;
+        next=value;old.reset();return true;
+    }
     std::optional<pending_inventory::Members> carried(const Source& durable,const personal::State& audited)const{
         auto rows=durable.group.empty()?pending_inventory::Members{durable.member}:durable.group;
         for(auto& row:rows)if(resident_inventory::same(row.key,durable.member.key)){

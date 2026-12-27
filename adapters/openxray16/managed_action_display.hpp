@@ -94,7 +94,15 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         const bool fort=view->weapon.section==native_weapon::Section::fort;
         std::string weapon=fort?journal_view::tr(ru,view->weapon.hand?"Fort in hand: ":"Fort carried: ",view->weapon.hand?u8"Форт в руке: ":u8"Форт в рюкзаке: "):
             journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
-        weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
+        const auto* spec=native_weapon::private_spec(view->weapon.section);
+        if(spec&&spec->section!=native_weapon::Section::pm&&spec->section!=native_weapon::Section::fort){
+            const auto* stock=native_weapon::find(spec->section);
+            weapon=stock?std::string(stock->name+4):std::string("Weapon");
+            weapon+=journal_view::tr(ru,view->weapon.hand?" in hand: ":" carried: ",view->weapon.hand?u8" в руке: ":u8" в рюкзаке: ");
+        }
+        weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+
+            (spec&&spec->ammo!=native_weapon::Ammo::fmj9x18?journal_view::tr(ru," 9x18 reserve (different ammo)",u8" запас 9x18 (не подходит)"):
+            journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)"));
         if(view->weapon.owned)weapon+=" | "+journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")+std::to_string(view->weapon.owned);
         line(std::move(weapon),top+4.f*spacing);
         std::string keys;

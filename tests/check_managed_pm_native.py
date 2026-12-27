@@ -15,10 +15,10 @@ patch=(root/'tools/patch_host_resources.py').read_text()
 def ordered(s,*tokens):
     start=0
     for token in tokens:start=s.index(token,start)+len(token)
-assert 'class LocalPM final:public CWeaponPM,public LocalUnit' in native and 'friend class oxrmp::managed_supply::LocalPM;' in patch
+assert 'template<class Native> class LocalStock final:public Native,public LocalPM' in native and 'friend class oxrmp::managed_supply::LocalPM;' in patch
 assert 'row.kind==personal::Kind::pm' in recipe and 'row.rounds<=capacity_for(row)' in recipe
 cartridge=(root/'adapters/openxray16/managed_stock_cartridge.hpp').read_text()
-ordered(native,'item_script_policy::protected_section', 'CLSID_OBJECT_W_PM','pm_recipe::ammo(', 'cartridge_recipe::read(')
+ordered(native,'item_script_policy::protected_section', 'weapon_class(r,s,family)','pm_recipe::ammo(', 'cartridge_recipe::read(')
 # The supplied stock CoP registration chooses WP_PM and AMMO_S. Accept a
 # local alias only after the actual expected script registration is observed.
 assert 'xray::make_clsid("WP_PM   ")' in native and '"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s"' in native
@@ -31,9 +31,9 @@ ordered(cartridge,'GMLib.GetMaterial(WEAPON_MATERIAL_NAME)', 'GMLib.GetMaterialI
 ordered(native,'CHudItemObject::_construct()', 'm_ammoTypes.push_back(', 'm_DefaultCartridge.Load(', 'SetAmmoElapsed(', 'model_Create(', 'model_=visual', 'NameVisual=')
 ordered(native,'create_pm_entity(', 'xr_new<CSE_ALifeItemWeaponMagazined>', 'entity->init()', 'entity->a_elapsed=row.rounds', 'entity->m_fCondition=')
 assert 'm_magazine.size()' in native and 'same_cartridge' in native and 'e.a_elapsed' in native and 'e.m_addon_flags.get()' in native
-assert 'model_Delete(renderable.visual)' in native and 'm_pInventory||H_Parent()' in native
+assert 'model_Delete(this->renderable.visual)' in native and 'm_pInventory||this->H_Parent()' in native
 assert 'std::optional<personal::Item> pm_exact(' in native and 'dynamic_cast<const LocalPM*>' in native
-rounds=native[native.index('bool set_rounds('):native.index('public:\n    ~LocalPM')]
+rounds=native[native.index('bool set_rounds(CSE_ALifeItem& base'):native.index('public:\n    ~LocalStock')]
 assert 'friend class StockRuck;' in native
 ordered(rounds,'expected==row_', 'base.ID_Parent!=this->H_Parent()->ID()', 'm_magazine.capacity()', 'exact(base,expected.id)',
         'SetAmmoElapsed(count)', 'entity->a_elapsed=count;row_.rounds=count', 'set(rounds)', 'set(old)', 'std::terminate()')

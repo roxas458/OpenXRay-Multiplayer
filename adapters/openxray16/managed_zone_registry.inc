@@ -90,6 +90,34 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
     r->managed->damage_order=hit.order;
     return true; // actual local pulse order, no retained native pointers
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+// Only the independently observed original stand_kick_0 marker produces
+// this no-wound Strike. Reuse its exact native condition/next-solve receipt
+// queue and order domain, not the zone phase identity or an RPC. Ordinary
+// host receives its original stock damage separately.
+bool queue_managed_gigant_stomp(const CActor& target,const Observation& pose,u64 step,u64 serial,
+        const managed_gigant_stomp::Source& expected){
+    if(!serial||&target==g_actor||target.GetOutfit()||!target.g_Alive()||!_valid(target.Position())||
+       !managed_gigant_stomp::current(expected))return false;
+    auto* r=zone_owner(target,pose,step,ALife::eHitTypeStrike); // same exact living owner / current Handoff
+    if(!r||!r->managed||!r->managed->solved||r->managed->solved->step!=step||
+       r->managed->solved->jumping||(target.MovingState()&ACTOR_DEFS::mcJump)||
+       r->managed->damage_order==UINT64_MAX||!r->participant->melee_motion_ready(step))return false;
+    const auto source=managed_gigant_stomp::current(expected);
+    if(!source)return false; // reborrow after private condition preparation
+    auto* rig=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
+    if(!rig||!rig->LL_BoneCount()||rig->LL_GetBoneRoot()!=0)return false; // actual stock target hit bone
+    const auto hit_power=managed_gigant_stomp::power(source->kick,source->range,source->point.distance_to(target.Position()),false);
+    if(!hit_power)return false;
+    // The original stomp accepts every positive clamped Strike. Reuse the
+    // receiver's positive-only (secondary) threshold, not the anomaly's
+    // .01 primary threshold. It has no other phase-specific behavior.
+    managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,managed_zone_damage::Kind::strike,0,*hit_power,{0.f,1.f,0.f},true,false,1};
+    if(!managed_gigant_stomp::current(expected)||!r->managed->zones.push(hit,step))return false;
+    r->managed->damage_order=hit.order;
+    return true; // one actual native condition and stock ground-motion response next solve
+}
+#endif
 bool consume_managed_damage(Row& r,u64 step,bool eligible){
     auto& m=*r.managed;auto& p=*r.participant;
     if(!m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending())return true;

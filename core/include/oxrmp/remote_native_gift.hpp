@@ -15,10 +15,23 @@ inline constexpr bool ordinary_supply(personal::Kind kind)noexcept{
     using K=personal::Kind;return kind==K::medkit||kind==K::bandage||kind==K::antirad||
         kind==K::bread||kind==K::sausage||kind==K::tin;
 }
+inline constexpr bool private_passive_gear(personal::Kind kind)noexcept{
+    return kind==personal::Kind::echo||kind==personal::Kind::medusa;
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return rb::valid(image)&&row!=image.rows.end()&&ordinary_supply(row->kind)&&row->count&&!row->native_weapon&&
+    return rb::valid(image)&&row!=image.rows.end()&&(ordinary_supply(row->kind)||private_passive_gear(row->kind))&&row->count&&!row->native_weapon&&
+        (!private_passive_gear(row->kind)||row->count==1)&&
         row->condition==1000&&!row->rounds&&!row->condition_bits&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector;
+}
+// Exact same prior OH image. Host public conversion supports supplies
+// only; neither a detector nor a script-backed artefact may fall through
+// to the S_FOOD factory. A private gift has a different native owner proof.
+inline bool selectable_for(const rb::Image& image,std::uint16_t logical,const Target& target){
+    if(!valid(target)||!selectable(image,logical))return false;
+    if(target.slot!=1)return true;
+    const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
+    return row!=image.rows.end()&&ordinary_supply(row->kind);
 }
 struct Frame{
     Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{},reply_to{};

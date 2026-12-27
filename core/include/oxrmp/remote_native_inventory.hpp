@@ -13,6 +13,12 @@ constexpr bool supported(na::Verb op)noexcept{
     return op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||
         op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op);
 }
+// Only these real native providers retain a queued physical operation.
+// A pending status is never a wire outcome or a generic new action grant.
+constexpr bool deferred(na::Verb op)noexcept{
+    return op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::pickup_weapon||
+        na::echo_verb(op)||na::medusa_verb(op);
+}
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
 // real native owner callback. Unexpected mutation receipts are rejected,
 // never stripped into a plausible success.

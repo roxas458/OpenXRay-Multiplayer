@@ -19,13 +19,14 @@ struct Cue {
 };
 inline const char* stock_section(const Cue& c)noexcept{
     if(c.section==native_weapon::Section::none)return "wpn_pm";
-    if(c.section==native_weapon::Section::fort)return "wpn_fort";
-    return nullptr; // value-only catalogue rows are not AV permission
+    if(c.section==native_weapon::Section::pm||!native_weapon::private_spec(c.section))return nullptr;
+    const auto* stock=native_weapon::find(c.section);return stock?stock->name:nullptr; // value-only rows are not AV permission
 }
 inline std::uint64_t held_section(const Cue& c)noexcept{const auto* name=stock_section(c);return name?section_id(name):0;}
 inline std::optional<native_weapon::Section> section_from_held(std::uint64_t id)noexcept{
     if(id==section_id("wpn_pm"))return native_weapon::Section::none;
-    if(id==section_id("wpn_fort"))return native_weapon::Section::fort;
+    for(const auto& spec:native_weapon::private_specs)if(spec.section!=native_weapon::Section::pm){
+        const auto* stock=native_weapon::find(spec.section);if(stock&&id==section_id(stock->name))return spec.section;}
     return {};
 }
 inline bool valid(const Cue& c)noexcept{

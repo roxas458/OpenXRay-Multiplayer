@@ -46,10 +46,10 @@ inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& ac
          std::count(se->children.begin(),se->children.end(),held->ID)==1&&pm->held_exact(*held)))return {};
     // The pinned animation_slot accessor is non-const but only reads the
     // actual locally loaded animation group; held_exact verifies its config.
-    const auto group=const_cast<managed_supply::LocalPM*>(pm)->animation_slot();
+    const auto group=const_cast<managed_supply::LocalPM*>(pm)->stock_weapon().animation_slot();
     const auto movement=actor.MovingState();
     stock_weapon_animation::State state{group,bool(movement&mcCrouch),false,false,!(movement&mcClimb),stock_weapon_animation::Phase::idle};
-    const auto held_id=section_id(pm->cNameSect().c_str());const auto model=stock_weapon_animation::actual_held_model(*pm);
+    const auto held_id=section_id(pm->stock_weapon().cNameSect().c_str());const auto model=stock_weapon_animation::actual_held_model(pm->stock_weapon());
     if(!held_id||!model||!stock_weapon_animation::valid(state))return {};
     if(muzzle_ready)*muzzle_ready=pm->native_muzzle_ready(actor,*held);
     return stock_weapon_animation::Actual{state,held_id,model,0,true,object.ID()};

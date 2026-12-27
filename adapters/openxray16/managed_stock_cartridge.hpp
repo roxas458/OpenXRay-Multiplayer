@@ -92,18 +92,18 @@ inline bool same_params(const SCartridgeParam& a,const SCartridgeParam& b)noexce
         a.kAP==b.kAP&&a.kAirRes==b.kAirRes&&a.buckShot==b.buckShot&&a.impair==b.impair&&a.fWallmarkSize==b.fWallmarkSize&&a.u8ColorID==b.u8ColorID;
 }
 struct Recipe {
-    CLASS_ID class_id{};u16 box_size{},material{};float box_weight{};u32 box_cost{};SCartridgeParam params;u8 flags{};
-    bool operator==(const Recipe& b)const noexcept{return class_id==b.class_id&&box_size==b.box_size&&material==b.material&&box_weight==b.box_weight&&
+    CLASS_ID class_id{};native_weapon::Ammo loaded=native_weapon::Ammo::fmj9x18;u16 box_size{},material{};float box_weight{};u32 box_cost{};SCartridgeParam params;u8 flags{};
+    bool operator==(const Recipe& b)const noexcept{return class_id==b.class_id&&loaded==b.loaded&&box_size==b.box_size&&material==b.material&&box_weight==b.box_weight&&
         box_cost==b.box_cost&&flags==b.flags&&same_params(params,b.params);}
 };
-inline std::optional<Recipe> read(){
-    const Reader r;const auto* s=pm_recipe::cartridge;
+inline std::optional<Recipe> read(native_weapon::Ammo selected=native_weapon::Ammo::fmj9x18){
+    const Reader r;const auto* s=native_weapon::ammo_section(selected);if(!pm_recipe::alternate_for(selected)||!s)return {};
     const auto cls=r.stock_class(s,CLSID_OBJECT_AMMO,xray::make_clsid("AMMO_S  "),"CWeaponAmmo","se_item.se_ammo","wpn_ammo_s");
     if(!r.ini||item_script_policy::protected_section(r.ini,s)||!cls||
        !r.expected(s,"quest_item",false,false)||!r.expected(s,"can_take",true,true)||!r.expected(s,"can_trade",true,true)||
        !r.expected(s,"explosive",false,false)||!r.expected(s,"magnetic_beam_shot",false,false)||
        GMLib.GetLibraryVersion()<GAMEMTL_VERSION_CS||!GMLib.GetMaterial(WEAPON_MATERIAL_NAME))return {};
-    Recipe out;out.class_id=*cls;out.material=GMLib.GetMaterialIdx(WEAPON_MATERIAL_NAME);
+    Recipe out;out.class_id=*cls;out.loaded=selected;out.material=GMLib.GetMaterialIdx(WEAPON_MATERIAL_NAME);
     if(out.material==UINT16_MAX||out.material>=GMLib.CountMaterial())return {};
     const auto box=r.natural(s,"box_size",1,1024),cost=r.natural(s,"cost",1,10000000);
     const auto weight=r.number(s,"inv_weight",.00001f,35.f),cost_as_float=r.number(s,"cost",1.f,10000000.f);
@@ -123,7 +123,8 @@ inline std::optional<Recipe> read(){
     return out;
 }
 inline bool matches(const CCartridge& actual,const Recipe& recipe,u8 local_index)noexcept{
-    return actual.m_ammoSect.c_str()&&!std::strcmp(actual.m_ammoSect.c_str(),pm_recipe::cartridge)&&
+    const auto* expected=native_weapon::ammo_section(recipe.loaded);
+    return expected&&actual.m_ammoSect.c_str()&&!std::strcmp(actual.m_ammoSect.c_str(),expected)&&
         actual.m_LocalAmmoType==local_index&&actual.bullet_material_idx==recipe.material&&actual.m_flags.get()==recipe.flags&&same_params(actual.param_s,recipe.params);
 }
 inline bool same_cartridge(const CCartridge& a,const CCartridge& b)noexcept{
