@@ -858,8 +858,8 @@ class Scene final {
                 observed_cycle?&observed_cycle->extra:nullptr,observed_cycle&&observed_cycle->sight?&*observed_cycle->sight:nullptr);
         }
     }
-    bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov){
-        if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<10.f||fov>160.f){withdraw_view();return false;}
+    bool present_camera_basis(const Fvector& at,const Fvector& direction,const Fvector& top,float fov,bool installed_optic=false){
+        if(!Device.dwWidth||!Device.dwHeight||!std::isfinite(fov)||fov<(installed_optic?1.f:10.f)||fov>160.f){withdraw_view();return false;}
         const auto finite=[](const Fvector& v){return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z);};
         Fvector right;right.crossproduct(top,direction);
         if(!finite(at)||!finite(direction)||!finite(top)||!finite(right)||
@@ -952,11 +952,11 @@ public:
     // Reuse the same actual native camera basis/projection, without
     // granting the unsigned legacy NPC scene streams to the remote link.
     bool apply_remote_prepared_camera(const Endpoint& peer,const bootstrap::Offer& verified,
-        const lifetime::Mark& link,const guest_actor::view_contract::CameraFrame& frame){
+        const lifetime::Mark& link,const guest_actor::view_contract::CameraFrame& frame,std::optional<float> installed_optic={}){
         if(!native_safe()||!g_pGameLevel||!Level().game||!bind_remote(peer,verified,link))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
         const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){withdraw_view();return false;}
-        return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov);
+        return present_camera_basis(at,v(frame.direction),v(frame.top),installed_optic.value_or(g_fov),bool(installed_optic));
     }
 #endif
     // Called after Scene::update, before admitting the next native body

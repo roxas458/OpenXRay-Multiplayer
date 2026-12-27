@@ -25,7 +25,7 @@ inline std::optional<personal::State> project(const personal::State& before,pers
 }
 // Distinct narrow paid treatment of a fully captured worn stock owner.
 // No quest debit, food, transfer, belt or generic worn inventory grant.
-enum class Mode{ordinary,worn_medicine,worn_consumable};
+enum class Mode{ordinary,worn_medicine,worn_consumable,belt_food};
 inline std::optional<personal::State> project_worn_medicine(const personal::State& before,personal::Kind kind,std::uint16_t count){
     if(!pending_inventory::managed_worn_checkpoint_state(before)||before.belt||before.detector||
        (kind!=personal::Kind::medkit&&kind!=personal::Kind::bandage)||count!=1||
@@ -39,6 +39,20 @@ inline std::optional<personal::State> project_worn_medicine(const personal::Stat
 inline std::optional<personal::State> project_worn_consumable(const personal::State& before,personal::Kind kind,std::uint16_t count){
     if(!pending_inventory::managed_worn_checkpoint_state(before)||before.belt||before.detector||
        (kind!=personal::Kind::antirad&&kind!=personal::Kind::bread&&kind!=personal::Kind::sausage&&kind!=personal::Kind::tin)||count!=1)return {};
+    auto after=before;
+    const auto at=std::find_if(after.items.begin(),after.items.end(),[&](const auto& item){return item.kind==kind;});
+    if(at==after.items.end()||!at->count)return {};
+    if(!--at->count)after.items.erase(at);
+    return pending_inventory::managed_worn_checkpoint_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
+}
+// The only paid consumable allowed with an actual Sunrise/Medusa belt.
+// This projection preserves the entire current belt and pending native dose.
+inline bool food_kind(personal::Kind kind)noexcept{
+    return kind==personal::Kind::bread||kind==personal::Kind::sausage||kind==personal::Kind::tin;
+}
+inline std::optional<personal::State> project_belt_food(const personal::State& before,personal::Kind kind,std::uint16_t count){
+    if(!pending_inventory::managed_worn_checkpoint_state(before)||!before.belt||!before.medusa_clock||before.detector||
+       !food_kind(kind)||count!=1)return {};
     auto after=before;
     const auto at=std::find_if(after.items.begin(),after.items.end(),[&](const auto& item){return item.kind==kind;});
     if(at==after.items.end()||!at->count)return {};
@@ -64,8 +78,9 @@ struct Plan{
     Mode mode=Mode::ordinary;
 };
 inline bool valid(const Plan& p,Mode expected=Mode::ordinary){
-    if(p.mode!=expected||(p.mode!=Mode::ordinary&&p.mode!=Mode::worn_medicine&&p.mode!=Mode::worn_consumable))return false;
-    const auto after=p.mode==Mode::worn_consumable?project_worn_consumable(p.before,p.kind,p.count):
+    if(p.mode!=expected||(p.mode!=Mode::ordinary&&p.mode!=Mode::worn_medicine&&p.mode!=Mode::worn_consumable&&p.mode!=Mode::belt_food))return false;
+    const auto after=p.mode==Mode::belt_food?project_belt_food(p.before,p.kind,p.count):
+        p.mode==Mode::worn_consumable?project_worn_consumable(p.before,p.kind,p.count):
         p.mode==Mode::worn_medicine?project_worn_medicine(p.before,p.kind,p.count):project(p.before,p.kind,p.count);
     if(!p.owner.alive()||!after||!(*after==p.after)||p.units.size()!=p.count)return false;
     std::size_t n=0;

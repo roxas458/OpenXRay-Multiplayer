@@ -413,6 +413,10 @@ public:
            !jacket_damage_source(owner,before)||before.detector||before.survival!=survival_expected_)return false;
         return equip?!before.belt:before.belt==medusa_expected_->id;
     }
+    bool belt_food_source(lifetime::Mark owner,const personal::State& before)const{
+        return before.medusa_clock&&medusa_belt_source(owner,before,false)&&
+            snapshot_live(*base_,owner,before).has_value();
+    }
     bool note_medusa_belt(lifetime::Mark owner,const personal::State& before,const personal::State& after,bool equip){
         if(!medusa_belt_source(owner,before,equip))return false;
         auto projected=before;projected.belt=equip?medusa_expected_->id:0;

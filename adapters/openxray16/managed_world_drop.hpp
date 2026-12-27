@@ -231,16 +231,18 @@ struct AnomalyRow {
 };
 enum class PdaLevel:std::uint8_t {zaton=1,jupiter,pripyat};
 // Exact original five scanner rows, not public markers invented from the
-// artifact ID. A single enabled Jupiter row needs independent native map proof.
+// artifact ID. Every enabled Jupiter row needs independent native map proof.
 struct AnomalyPda {
     const void* table{};std::array<const void*,5> rows{};
     PdaLevel level{};bool scanner_reward{};std::uint8_t placed{},enabled{},desired{};
-    bool same_layout(const AnomalyPda& b)const noexcept{return table==b.table&&rows==b.rows&&level==b.level&&scanner_reward==b.scanner_reward&&placed==b.placed;}
+    std::array<std::uint8_t,5> order{{0,1,2,3,4}}; // observed raw stock iteration order
+    bool same_layout(const AnomalyPda& b)const noexcept{return table==b.table&&rows==b.rows&&level==b.level&&scanner_reward==b.scanner_reward&&placed==b.placed&&order==b.order;}
     bool operator==(const AnomalyPda& b)const noexcept{return same_layout(b)&&enabled==b.enabled&&desired==b.desired;}
 };
 inline bool valid(const AnomalyPda& p)noexcept{
     if(!p.table||p.level<PdaLevel::zaton||p.level>PdaLevel::pripyat||p.placed>31||p.enabled>31||
-       p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))||(p.level==PdaLevel::jupiter&&(p.desired&(p.desired-1u))))return false;
+       p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u)))return false;
+    unsigned seen=0;for(auto i:p.order){if(i>=5||(seen&(1u<<i)))return false;seen|=1u<<i;}
     for(std::size_t n=0;n<p.rows.size();++n){if(!p.rows[n]||p.rows[n]==p.table)return false;
         for(std::size_t j=0;j<n;++j)if(p.rows[n]==p.rows[j])return false;}
     return true;
@@ -255,7 +257,8 @@ struct AnomalyTaskLink{
     const void* task{};unsigned objective{};const void* marker{};
     bool operator==(const AnomalyTaskLink& b)const noexcept{return task==b.task&&objective==b.objective&&marker==b.marker;}
 };
-// One exact already-present original primary-object marker. The complete
+// One exact original primary-object marker, including the stock missing
+// marker creation case. The complete
 // native map registry and actual game task backlinks stay private to this
 // stock transaction. No client names, hints, map paths or IDs are inputs.
 struct AnomalyMap{
@@ -268,22 +271,59 @@ struct AnomalyMap{
 };
 inline bool valid(const AnomalyMap& m)noexcept{
     try{
-        if(!m.manager||!m.registry||!m.task_rows||!m.entity||!m.marker||!m.recipe||!m.story_registry||!m.object||m.object==UINT16_MAX||
+        if(!m.manager||!m.registry||!m.task_rows||!m.entity||!m.recipe||!m.story_registry||!m.object||m.object==UINT16_MAX||
            m.hint.empty()||m.hint.size()>4096||m.hint.find('\0')!=std::string::npos||m.roster.size()>8192||m.deferred.size()>8192||m.tasks.size()>8192)return false;
         std::set<const void*> identities;unsigned found=0;
         for(const auto& row:m.roster){if(!row.marker||row.type.empty()||row.type.size()>128||row.owner.size()>128||!identities.insert(row.marker).second)return false;
-            if(row.marker==m.marker||(row.object==m.object&&row.type=="primary_object")){
+            if((m.marker&&row.marker==m.marker)||(row.object==m.object&&row.type=="primary_object")){
                 if(row.marker!=m.marker||row.object!=m.object||row.type!="primary_object"||!row.owner.empty()||!row.actual||row.user_defined||row.serializable!=m.serializable)return false;++found;}}
         for(const auto* row:m.deferred)if(!row||!identities.insert(row).second)return false;
-        std::set<std::pair<const void*,unsigned>> seen;for(const auto& task:m.tasks)if(!task.task||task.marker==m.marker||!seen.emplace(task.task,task.objective).second)return false;
-        return found==1;
+        std::set<std::pair<const void*,unsigned>> seen;for(const auto& task:m.tasks)if(!task.task||(m.marker&&task.marker==m.marker)||!seen.emplace(task.task,task.objective).second)return false;
+        return found==(m.marker?1u:0u);
     }catch(...){return false;}
+}
+// Each original scanner must refer to its own current anomaly binder or an
+// exact absent raw db entry (the original no-artifact branch). Ordered rows
+// describe the projected remaining artifacts, excluding only the selected
+// public ID. Complete real native identities stay private to the journal.
+struct ScannerArt {
+    AnomalyRow row;const void* entity{};std::string section;
+    bool operator==(const ScannerArt& b)const noexcept{return row==b.row&&entity==b.entity&&section==b.section;}
+};
+struct ScannerZone {
+    const void* db{};std::string name;
+    const void* object{};const void* entity{};const void* binder{};const void* fields{};const void* ways{};const void* points{};
+    std::uint16_t zone{};std::uint32_t spawned{};std::vector<ScannerArt> remaining;
+    bool operator==(const ScannerZone& b)const noexcept{return db==b.db&&name==b.name&&object==b.object&&entity==b.entity&&binder==b.binder&&fields==b.fields&&ways==b.ways&&points==b.points&&zone==b.zone&&spawned==b.spawned&&remaining==b.remaining;}
+};
+inline bool valid(const ScannerZone& z,std::uint16_t target)noexcept{
+    try{
+        if(!z.db||z.name.empty()||z.name.size()>128||z.name.find('\0')!=std::string::npos||z.remaining.size()>64)return false;
+        const std::array<const void*,6> identities{z.object,z.entity,z.binder,z.fields,z.ways,z.points};
+        if(!z.zone)return !z.spawned&&z.remaining.empty()&&std::none_of(identities.begin(),identities.end(),[](auto p){return p!=nullptr;});
+        if(z.zone==UINT16_MAX||z.zone==target)return false;
+        std::set<const void*> owner{z.db};for(auto p:identities)if(!p||!owner.insert(p).second)return false;
+        std::set<std::uint16_t> ids;std::set<const void*> items;
+        for(const auto& item:z.remaining){const auto& r=item.row;
+            if(!item.entity||!items.insert(item.entity).second||!r.id||r.id==UINT16_MAX||r.id==z.zone||r.id==target||!ids.insert(r.id).second||
+               r.way.empty()||r.way.size()>128||r.way.find('\0')!=std::string::npos||item.section.empty()||item.section.size()>128||
+               item.section.find('\0')!=std::string::npos)return false;}
+        return true;
+    }catch(...){return false;}
+}
+struct AnomalyScanner {
+    std::uint8_t row{};ScannerZone zone;AnomalyMap map;
+    bool operator==(const AnomalyScanner& b)const noexcept{return row==b.row&&zone==b.zone&&map==b.map;}
+};
+inline bool same_map_roster(const AnomalyMap& a,const AnomalyMap& b)noexcept{
+    return a.manager==b.manager&&a.registry==b.registry&&a.task_rows==b.task_rows&&a.recipe==b.recipe&&
+        a.story_registry==b.story_registry&&a.roster==b.roster&&a.deferred==b.deferred&&a.tasks==b.tasks;
 }
 struct AnomalySource {
     const void* vm{};const void* zone_object{};const void* zone_entity{};const void* binder{};
     const void* global_ways{};const void* global_points{};const void* parents{};const void* fields{};
     const void* local_ways{};const void* local_points{};
-    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;std::optional<AnomalyPda> pda;std::optional<AnomalyMap> map;
+    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;std::optional<AnomalyPda> pda;std::vector<AnomalyScanner> scanners;
     bool same_owner(const AnomalySource& b)const noexcept{
         return vm==b.vm&&zone_object==b.zone_object&&zone_entity==b.zone_entity&&binder==b.binder&&global_ways==b.global_ways&&
             global_points==b.global_points&&parents==b.parents&&fields==b.fields&&local_ways==b.local_ways&&local_points==b.local_points&&zone==b.zone&&spawned==b.spawned;
@@ -292,8 +332,34 @@ struct AnomalySource {
 inline bool valid(const AnomalySource& source,std::uint16_t target)noexcept{
     const std::array<const void*,10> identities{source.vm,source.zone_object,source.zone_entity,source.binder,
         source.global_ways,source.global_points,source.parents,source.fields,source.local_ways,source.local_points};
-    const bool need_map=source.pda&&source.pda->level==PdaLevel::jupiter&&source.pda->desired;
-    if(bool(source.map)!=need_map||(source.map&&!valid(*source.map)))return false;
+    const auto need_map=source.pda&&source.pda->level==PdaLevel::jupiter?source.pda->desired:0u;
+    if(source.scanners.size()>5||(!need_map&&!source.scanners.empty())||(source.pda&&!valid(*source.pda)))return false;
+    unsigned scanner_seen=0,next=0,removed=0,created=0;
+    for(const auto& scanner:source.scanners){
+        if(!source.pda||scanner.row>=5||(scanner_seen&(1u<<scanner.row))||!(need_map&(1u<<scanner.row))||
+           !valid(scanner.zone,target)||!valid(scanner.map))return false;
+        while(next<5&&!(need_map&(1u<<source.pda->order[next])))++next;
+        if(next>=5||source.pda->order[next++]!=scanner.row)return false;
+        if(scanner.zone.zone==source.zone&&(scanner.zone.object!=source.zone_object||scanner.zone.entity!=source.zone_entity||
+           scanner.zone.binder!=source.binder||scanner.zone.fields!=source.fields||scanner.zone.ways!=source.local_ways||
+           scanner.zone.points!=source.local_points||scanner.zone.spawned!=source.spawned))return false;
+        if(scanner.zone.zone==source.zone){
+            unsigned count=0;for(const auto& row:source.roster)if(row.id!=target){
+                if(std::count_if(scanner.zone.remaining.begin(),scanner.zone.remaining.end(),[&](const auto& a){return a.row==row;})!=1)return false;
+                ++count;}
+            if(scanner.zone.remaining.size()!=count)return false;
+        }
+        if(scanner.map.marker)++removed;else ++created;
+        if(removed>8192-scanner.map.deferred.size()||created>8192-scanner.map.roster.size())return false;
+        for(const auto& prior:source.scanners){if(&prior==&scanner)break;
+            if(!same_map_roster(prior.map,scanner.map)||prior.map.object==scanner.map.object||prior.map.entity==scanner.map.entity||
+               (scanner.map.marker&&prior.map.marker==scanner.map.marker)||prior.zone.db!=scanner.zone.db||prior.zone.name==scanner.zone.name||
+               (scanner.zone.zone&&prior.zone.zone==scanner.zone.zone))return false;
+            for(const auto& a:prior.zone.remaining)for(const auto& b:scanner.zone.remaining)
+                if(a.row.id==b.row.id||a.entity==b.entity)return false;}
+        scanner_seen|=1u<<scanner.row;
+    }
+    if(scanner_seen!=need_map)return false;
     if(!source.zone||source.zone==UINT16_MAX||source.zone==target||source.roster.size()>64||(source.pda&&!valid(*source.pda))||
        std::any_of(identities.begin(),identities.end(),[](const auto* p){return p==nullptr;}))return false;
     for(std::size_t n=0;n<identities.size();++n)for(std::size_t j=0;j<n;++j)if(identities[n]==identities[j])return false;

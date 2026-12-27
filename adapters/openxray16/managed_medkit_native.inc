@@ -21,6 +21,7 @@ bool HostParticipant::apply_medkit_treatment(const managed_medkit::Recipe& r,con
     wound_medicine_=next;
     worn_medicine_armor_=armor&&next.active()?armor:nullptr;
     worn_medicine_role_=worn_medicine_armor_?active_role_:lifetime::Mark{};
+    worn_medicine_belt_=0;
     worn_medicine_radiation_paid_=worn_medicine_armor_&&next.radiation_active();
     return true;
 }

@@ -117,6 +117,24 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         std::chrono::seconds(10):std::chrono::seconds(3))?na::Status::waiting:na::Status::recovery};
     return inv.reply&&(inv.ordinal||inv.reply->value.inventory_known)?std::optional<na::Outcome>{inv.reply->value}:std::nullopt;
 }
+std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inventory_optic_view(const native_guest_role::LocalSource& owner)const{
+    namespace na=native_guest_action;namespace nr=native_guest_role;
+    const auto now=Clock::now();
+    if(!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner)||!checkpoint_native_guest_receipt())return {};
+    const auto ack=p_->checkpoint_inventory_guest_ack(now);if(!ack)return {};
+    const auto& inv=p_->checkpoint_motion_guest->inventory;
+    // Display-count fallback has a longer wait window. It must not mint a
+    // fresh held item. A read-only subscription may retain the last actual
+    // receipt briefly; an unsettled mutation may not.
+    if(!inv.reply||!inv.received||(inv.pending&&(!inv.pending->intent||inv.pending->intent->ordinal))||
+       inv.received_at==Clock::time_point{}||now<inv.received_at||now-inv.received_at>=std::chrono::milliseconds(1500)||
+       !nr::follows(inv.reply->ack.scope,ack->scope)||inv.reply->ack.sequence>ack->sequence||
+       inv.reply->ack.solved.role!=ack->solved.role||inv.reply->ack.solved.step>ack->solved.step)return {};
+    const auto& value=inv.reply->value;
+    if((value.status!=na::Status::idle&&value.status!=na::Status::applied)||!na::valid(value)||
+       !value.inventory_known||value.echo_active||!value.weapon.known||!value.weapon.present||!value.weapon.hand)return {};
+    return value.weapon; // local perspective only; no action permission
+}
 bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
     namespace ri=remote_native_inventory;namespace na=native_guest_action;
     try{

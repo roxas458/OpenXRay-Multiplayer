@@ -24,6 +24,15 @@ inline bool instant(const SMedicineInfluenceValues& v)noexcept{
         signed_unit(v.fHealth)&&v.fHealth>=0.f&&signed_unit(v.fPower)&&signed_unit(v.fSatiety)&&
         signed_unit(v.fRadiation)&&signed_unit(v.fMaxPowerUp)&&signed_unit(v.fWoundsHeal)&&v.fWoundsHeal>=0.f;
 }
+// Only the original food family: positive instant satiety and a positive
+// HP-only timed booster. Never merge competing radiation/wound restoration.
+inline bool belt_food_values(const SMedicineInfluenceValues& v)noexcept{
+    return instant(v)&&v.fHealth==0.f&&v.fRadiation==0.f&&v.fPower==0.f&&v.fMaxPowerUp==0.f&&v.fWoundsHeal==0.f&&v.fSatiety>0.f;
+}
+inline bool belt_food_recipe(const Recipe& r)noexcept{
+    return (r.kind==personal::Kind::bread||r.kind==personal::Kind::sausage||r.kind==personal::Kind::tin)&&belt_food_values(r.values)&&
+        r.timed&&managed_medkit::valid(*r.timed)&&r.timed->rate>0.f&&r.timed->radiation_rate==0.f&&r.timed->bleeding_rate==0.f&&r.timed->immediate==0.f&&r.timed->wounds==0.f;
+}
 // Stock CInventory::Eat may invoke a mod's global inventory callback. Raw
 // inspection only; no executing a hook, auto-loading a script or Lua lookup
 // with a metatable. Unverified custom consumption must remain unavailable.

@@ -52,6 +52,7 @@ public:
             keys_[key]=true;
         }
     }
+    bool precision_held()const noexcept{return focused_&&armed_&&last_&&keys_[precision];}
     void mouse(int x,int y)noexcept{
         if(!armed_||!focused_)return;
         yaw_=wrap(yaw_+12*std::clamp(x,-128,128));

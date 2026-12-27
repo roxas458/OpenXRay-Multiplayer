@@ -453,6 +453,17 @@ public:
         const auto layout=stock_layout();if(!layout||(layout->belt?units_[*layout->belt].logical:0u)!=tick.belt)return false;
         medusa_clock_=tick.next;return true;
     }
+    // A logical belt identity comes from the actual same-owner protected
+    // stock child and its valid native V13 radiation clock, never a request.
+    std::optional<u16> exact_active_medusa_belt()const noexcept{
+        try{
+        if(!medusa_clock_bound_||!medusa_clock_||!managed_medusa_belt::valid(*medusa_clock_)||!shape(se_))return {};
+        const auto layout=stock_layout();const auto rate=private_medusa_belt_rate(&actor_);
+        if(!layout||!layout->belt||!rate||*rate!=managed_medusa_belt::stock_rate)return {};
+        const auto logical=units_[*layout->belt].logical;
+        return logical?std::optional<u16>{logical}:std::nullopt;
+        }catch(...){return {};}
+    }
     bool medusa_clock_known()const noexcept{return medusa_clock_.has_value();}
     std::optional<std::optional<managed_medusa_belt::Clock>> capture_medusa_clock()const{
         if(!medusa_clock_bound_||!shape(se_)||(medusa_clock_&&!managed_medusa_belt::valid(*medusa_clock_)))return {};
@@ -962,9 +973,10 @@ public:
     // witnesses are required for every one of the selected existing objects.
     std::optional<debit::Plan> debit_plan(const personal::State& expected,personal::Kind kind,u16 count,
                                          const Exact& actual,const Own& owned,debit::Mode mode=debit::Mode::ordinary) const{
-        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine&&mode!=debit::Mode::worn_consumable))return {};
+        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine&&mode!=debit::Mode::worn_consumable&&mode!=debit::Mode::belt_food))return {};
         const auto before=capture(actual);if(!before||!(*before==expected))return {};
-        const auto after=mode==debit::Mode::worn_consumable?debit::project_worn_consumable(*before,kind,count):
+        const auto after=mode==debit::Mode::belt_food?debit::project_belt_food(*before,kind,count):
+            mode==debit::Mode::worn_consumable?debit::project_worn_consumable(*before,kind,count):
             mode==debit::Mode::worn_medicine?debit::project_worn_medicine(*before,kind,count):debit::project(*before,kind,count);if(!after)return {};
         debit::Plan plan{kind,count,*before,*after,{},identity_.mark(),mode};plan.units.reserve(count);
         for(const auto& u:units_){

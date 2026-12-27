@@ -11,6 +11,7 @@
 #include "dialogue_watch_display.hpp"
 #include "managed_action_display.hpp"
 #include "remote_private_bag_display.hpp"
+#include "remote_native_optic.hpp"
 #include "managed_party_radar_display.hpp"
 #include "managed_view_input.hpp"
 #include "peer_identity_native.hpp"

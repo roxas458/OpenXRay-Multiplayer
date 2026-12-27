@@ -62,14 +62,27 @@ int main(){
         &anomaly_ids[4],&anomaly_ids[5],&anomaly_ids[6],&anomaly_ids[7],&anomaly_ids[8],&anomaly_ids[9],81,123,{{73,0,"ordinary_path"},{89,1,"remaining_path"}}};
     int scanner_rows[6]{};p::AnomalyPda initial_pda{&scanner_rows[0],{&scanner_rows[1],&scanner_rows[2],&scanner_rows[3],&scanner_rows[4],&scanner_rows[5]},p::PdaLevel::jupiter,false,0,0,0};
     CHECK(p::valid(initial_pda));anomaly.pda=initial_pda;
-    auto active_pda=initial_pda;active_pda.scanner_reward=true;active_pda.placed=5;active_pda.desired=5;CHECK(!p::valid(active_pda)); // actual Jupiter map writes still fenced
+    auto active_pda=initial_pda;active_pda.scanner_reward=true;active_pda.placed=5;active_pda.desired=5;CHECK(p::valid(active_pda)); // active rows require an exact complete map/zone cohort
     active_pda.level=p::PdaLevel::pripyat;CHECK(p::valid(active_pda));auto wrong_projection=active_pda;wrong_projection.desired=4;CHECK(!p::valid(wrong_projection));
     auto one_scanner=initial_pda;one_scanner.scanner_reward=true;one_scanner.placed=1;one_scanner.desired=1;
     CHECK(p::valid(one_scanner));auto map_anomaly=anomaly;map_anomaly.pda=one_scanner;CHECK(!p::valid(map_anomaly,73));
-    int map_ids[8]{};p::AnomalyMap native_map;native_map.manager=&map_ids[0];native_map.registry=&map_ids[1];native_map.task_rows=&map_ids[2];
+    int map_ids[12]{};p::AnomalyMap native_map;native_map.manager=&map_ids[0];native_map.registry=&map_ids[1];native_map.task_rows=&map_ids[2];
     native_map.entity=&map_ids[3];native_map.marker=&map_ids[4];native_map.recipe=&map_ids[5];native_map.story_registry=&map_ids[6];native_map.object=91;native_map.hint="original localized hint";
     native_map.roster.push_back({native_map.marker,native_map.object,"primary_object","",true,false,false});
-    native_map.tasks.push_back({&map_ids[7],0,nullptr});CHECK(p::valid(native_map));map_anomaly.map=native_map;CHECK(p::valid(map_anomaly,73));
+    native_map.tasks.push_back({&map_ids[7],0,nullptr});CHECK(p::valid(native_map));
+    p::ScannerZone selected_zone{&map_ids[8],"actual_anomaly",anomaly.zone_object,anomaly.zone_entity,anomaly.binder,anomaly.fields,
+        anomaly.local_ways,anomaly.local_points,anomaly.zone,anomaly.spawned,{{anomaly.roster[1],&map_ids[9],"remaining_art"}}};
+    map_anomaly.scanners.push_back({0,selected_zone,native_map});CHECK(p::valid(map_anomaly,73));
+    auto missing_row=map_anomaly;missing_row.pda->placed=5;missing_row.pda->desired=5;CHECK(!p::valid(missing_row,73));
+    auto missing_marker=native_map;missing_marker.object=92;missing_marker.entity=&map_ids[10];missing_marker.marker=nullptr;
+    CHECK(p::valid(missing_marker));p::ScannerZone absent_zone{&map_ids[8],"other_anomaly"};CHECK(p::valid(absent_zone,73));
+    auto multiple=missing_row;multiple.scanners.push_back({2,absent_zone,missing_marker});CHECK(p::valid(multiple,73));
+    auto duplicate_target=multiple;duplicate_target.scanners.back().map.object=native_map.object;CHECK(!p::valid(duplicate_target,73));
+    auto swapped=multiple;std::swap(swapped.scanners[0],swapped.scanners[1]);CHECK(!p::valid(swapped,73));
+    auto changed_roster=multiple;changed_roster.scanners.back().map.roster.clear();CHECK(!p::valid(changed_roster,73));
+    auto stale_absent=multiple;stale_absent.scanners.back().zone.binder=&map_ids[11];CHECK(!p::valid(stale_absent,73));
+    auto bad_projection=multiple;bad_projection.scanners.front().zone.remaining.clear();CHECK(!p::valid(bad_projection,73));
+    auto unordered=multiple;unordered.pda->order={2,0,1,3,4};std::swap(unordered.scanners[0],unordered.scanners[1]);CHECK(p::valid(unordered,73));
     auto task_owned=native_map;task_owned.tasks.front().marker=native_map.marker;CHECK(!p::valid(task_owned));
     auto duplicate_marker=native_map;duplicate_marker.roster.push_back(native_map.roster.front());CHECK(!p::valid(duplicate_marker));
     auto scripted_marker=native_map;scripted_marker.roster.front().owner="unrelated_task";CHECK(!p::valid(scripted_marker));

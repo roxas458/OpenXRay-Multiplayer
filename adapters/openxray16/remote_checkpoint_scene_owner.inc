@@ -685,8 +685,18 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
         if(motion_accepted_&&continuation_armed_)source_.prior_retry.reset();
         const auto actual=persistent_.camera();const auto installed=persistent_.motion_receipt();
-        if(!actual||!installed||!input_.activate(*installed)||
-           !camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual)||
+        if(!actual||!installed||!input_.activate(*installed))return false;
+        std::optional<float> installed_optic;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        // Retain original local projection only while actual input is held
+        // on this acknowledged owner and no modal or unsettled action owns
+        // the scene. The precision Wish and native stock host stay unchanged.
+        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()){
+            const auto held=source_.socket->checkpoint_native_inventory_optic_view(*own);
+            if(held)installed_optic=remote_native_optic::installed_fov(*held,g_fov);
+        }
+#endif
+        if(!camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual,installed_optic)||
            !renderer_.camera_ready(true))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
         // The very same actual private body/CFORM/renderer owns these

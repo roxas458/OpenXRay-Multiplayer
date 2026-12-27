@@ -410,7 +410,7 @@ bool HostParticipant::close_body()noexcept{
     active_body_bound_=false;active_sample_.reset();active_role_={};
     if(resources_){resources_->paid_pm.reset();resources_->paid_pm_sound.clear();}cancel_sleep();reset_survival_info();
     auto& r=*resources_;r.angular.reset();r.accuracy_step=0;r.exact_accuracy_available.reset();
-    wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;metabolism_clock_bound_=false;psy_clock_bound_=false;wound_medicine_.cancel();worn_medicine_armor_=nullptr;worn_medicine_role_={};worn_medicine_radiation_paid_=false;
+    wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;metabolism_clock_bound_=false;psy_clock_bound_=false;wound_medicine_.cancel();worn_medicine_armor_=nullptr;worn_medicine_role_={};worn_medicine_radiation_paid_=false;worn_medicine_belt_=0;
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}
     return true;
 }
