@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/campaign.hpp"
 #include <chrono>
@@ -95,7 +96,7 @@ inline std::vector<std::uint64_t> source_ids(const std::vector<SourceCandidate>&
         if(!valid_position(center))return {};
         std::vector<std::pair<double,std::uint64_t>> nearby;
         for(const auto& row:candidates){const auto d=distance_cm2(center,row.root_cm);if(d<=relevance_cm*relevance_cm)nearby.emplace_back(d,row.id);}
-        std::sort(nearby.begin(),nearby.end());if(nearby.size()>source_per_recipient)nearby.resize(source_per_recipient);
+        ranked_prefix(nearby,source_per_recipient);
         for(const auto& row:nearby)result.insert(row.second);
     }
     if(result.size()>max_source_rows)return {};
@@ -108,8 +109,7 @@ inline Rows recipient_rows(const Rows& source,const Position& center){
     std::vector<std::pair<double,const Snapshot*>> nearby;
     for(const auto& row:source){if(!valid(row))return {};const auto d=distance_cm2(center,row.root_cm);
         if(d<=relevance_cm*relevance_cm)nearby.emplace_back(d,&row);}
-    std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
-    if(nearby.size()>max_rows)nearby.resize(max_rows);
+    ranked_prefix(nearby,max_rows,[](const auto& a,const auto& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
     Rows rows;rows.reserve(nearby.size());for(const auto& row:nearby)rows.push_back(*row.second);
     std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     return rows;

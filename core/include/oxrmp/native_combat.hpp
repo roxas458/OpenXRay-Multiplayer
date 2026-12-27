@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/visual_overlay.hpp"
 #include "oxrmp/observer_scene.hpp"
@@ -74,8 +75,7 @@ inline Rows recipient_rows(Rows rows,const std::array<std::int32_t,3>& own,bool 
     const auto distance=[&](const Row& row){double sq=0.;for(unsigned axis=0;axis<3;++axis){const auto d=double(row.cm[axis])-own[axis];sq+=d*d;}return sq;};
     rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const Row& row){return distance(row)>16000.*16000.;}),rows.end());
     const auto rank=[&](const Row& row){return std::tuple(row.domain==Domain::npc,row.stock.kind==Kind::idle,distance(row),row.key());};
-    std::sort(rows.begin(),rows.end(),[&](const Row& a,const Row& b){return rank(a)<rank(b);});
-    if(rows.size()>max_rows)rows.resize(max_rows);
+    ranked_prefix(rows,max_rows,[&](const Row& a,const Row& b){return rank(a)<rank(b);});
     if(mounted){
         // Keep the nearest ranked whole source prefix; never silently
         // discard an observed back mount while keeping a fake hand row.

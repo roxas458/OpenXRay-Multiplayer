@@ -12,6 +12,9 @@ for name, text in {
     "adapters/openxray16/campaign_view.hpp":"ranked_prefix(nearby,3",
     "net/src/native_npc_identity_impl.inc":"ranked_prefix(nearby,names::max_rows",
     "net/src/native_npc_perception_impl.inc":"ranked_prefix(ranked,np::max_rows",
+    "core/include/oxrmp/native_combat.hpp":"ranked_prefix(rows,max_rows",
+    "core/include/oxrmp/corpse_pose.hpp":"ranked_prefix(nearby,source_per_recipient",
 }.items():
     assert text in (root/name).read_text(), name
+assert "ranked_prefix(nearby,max_rows" in (root/"core/include/oxrmp/corpse_pose.hpp").read_text()
 print("Nearest presentation prefixes use bounded ranking with existing distance/ID tie order")
