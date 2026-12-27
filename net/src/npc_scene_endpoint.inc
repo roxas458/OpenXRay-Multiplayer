@@ -121,11 +121,10 @@ bool Endpoint::publish_visual_overlay(std::vector<visual_overlay::Row> rows){
     for(const auto& row:rows)if(auto actual=native_combat::from_world(row))combat.push_back(std::move(*actual));
     // Legacy ON v2/v3 recipients get exactly the old host/action/idle/ID
     // ranking and old wire bound. OV9 is ranked later against its own body.
-    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){
+    ranked_prefix(rows,visual_overlay::max_rows,[](const auto& a,const auto& b){
         return std::make_tuple(a.id!=0,a.kind==visual_overlay::Kind::idle,a.id)<
                std::make_tuple(b.id!=0,b.kind==visual_overlay::Kind::idle,b.id);
     });
-    if(rows.size()>visual_overlay::max_rows)rows.resize(visual_overlay::max_rows);
     std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     ++p_->visual_sequence;p_->visual_rows=std::move(rows);p_->native_combat_world_rows=std::move(combat);p_->visual_sampled=Clock::now();return true;
 }

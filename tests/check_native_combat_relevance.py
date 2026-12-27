@@ -11,7 +11,7 @@ assert 'max_rows=12' in codec and 'recipient_rows(' in codec
 assert '16000.*16000.' in codec and 'row.key()' in codec
 assert 'p_->native_combat_world_rows=std::move(combat)' in publish
 assert 'rows.size()>visual_overlay::max_source_rows' in publish
-assert 'rows.resize(visual_overlay::max_rows)' in publish and 'observed_actions.resize(visual_overlay::max_rows)' not in scan
+assert 'ranked_prefix(rows,visual_overlay::max_rows,' in publish and 'observed_actions.resize(visual_overlay::max_rows)' not in scan
 assert 'for(const auto& row:native_combat_world_rows)' in core and 'nc::recipient_rows(std::move(rows),actor.identity->body.position)' in core
 assert core.index('now-stage.considered<std::chrono::milliseconds(80)')<core.index('for(const auto& row:native_combat_world_rows)')
 assert 'native_combat_world_rows.clear()' in (r/'net/src/dropin_impl.inc').read_text()

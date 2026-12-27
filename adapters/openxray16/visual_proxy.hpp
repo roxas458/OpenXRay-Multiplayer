@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 // Included only in the pinned OpenXRay xrGame translation units.
 #include "bridge.hpp"
 #include "oxrmp/appearance.hpp"
@@ -372,7 +373,7 @@ inline void update(const char* model,const char* default_outfit,const Fvector& o
         const auto& p=v.position;const float sq=observer.distance_to_sqr(Fvector().set(p[0],p[1],p[2]));
         if(sq<=32.f*32.f)lamps.emplace_back(sq,v.id);
     }
-    std::sort(lamps.begin(),lamps.end());if(lamps.size()>3)lamps.resize(3);
+    ranked_prefix(lamps,3);
     std::vector<native::RemoteView> solid;
     for(const auto& v:views) {
         auto resolved=catalog().resolve(v.appearance);

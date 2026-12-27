@@ -14,6 +14,9 @@ for name, text in {
     "net/src/native_npc_perception_impl.inc":"ranked_prefix(ranked,np::max_rows",
     "core/include/oxrmp/native_combat.hpp":"ranked_prefix(rows,max_rows",
     "core/include/oxrmp/corpse_pose.hpp":"ranked_prefix(nearby,source_per_recipient",
+    "adapters/openxray16/host_identity.hpp":"ranked_prefix(out,6",
+    "adapters/openxray16/visual_proxy.hpp":"ranked_prefix(lamps,3",
+    "net/src/npc_scene_endpoint.inc":"ranked_prefix(rows,visual_overlay::max_rows",
 }.items():
     assert text in (root/name).read_text(), name
 assert "ranked_prefix(nearby,max_rows" in (root/"core/include/oxrmp/corpse_pose.hpp").read_text()

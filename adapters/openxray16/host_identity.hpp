@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 #include "campaign_view.hpp"
 #include <map>
 // Only the authoritative host allocates incarnation tokens. Locally generated ID,
@@ -75,8 +76,7 @@ template<class R> std::vector<Mark> nearby_marks(std::uint64_t level,const std::
   if(catalogue&&live[campaign_agent_slot(a.id)]!=a.id)continue;
   project(a);
  }
- std::sort(out.begin(),out.end(),[](const Mark& a,const Mark& b){return std::tie(a.distance,a.id)<std::tie(b.distance,b.id);});
- if(out.size()>6)out.resize(6);
+ ranked_prefix(out,6,[](const Mark& a,const Mark& b){return std::tie(a.distance,a.id)<std::tie(b.distance,b.id);});
  return out;
 }
 }
