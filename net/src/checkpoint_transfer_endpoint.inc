@@ -31,6 +31,83 @@ bool Endpoint::connect_checkpoint_transfer(std::uint16_t port,const char* ip,con
         p_->checkpoint_activity=Clock::now();p_->host->maximumPacketSize=ct::packet_limit;return true;
     }catch(...){if(!already_active&&active())close();return false;}
 }
+bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Profile& target,party_profile::Guid campaign,
+        const bootstrap::BaselineId& base,std::uint64_t session,const char* ip,
+        const std::vector<remote_member_auth::CredentialPtr>& approved,lifetime::Mark owner,bool consent){
+    namespace ra=remote_member_auth;namespace ct=checkpoint_transfer;const bool already_attached=p_->checkpoint_listener!=nullptr;
+    try{
+        if(!consent||!active()||!p_->server||p_->relay||p_->checkpoint_only||p_->checkpoint_listener||
+           !p_->local_control_address||!is_ready()||id()!=1||!p_->session||!p_->ground_open()||p_->travel_frozen||p_->dialogue_blocked||
+           !owner.alive()||!port||!session||!local_ipv4(ip)||!bootstrap::campaign_profile(target)||
+           !Impl::checkpoint_same_profile(target,p_->profile)||!bootstrap::valid_base(target,base)||campaign==party_profile::Guid{}||
+           approved.empty()||approved.size()>bootstrap::max_managed_guests)return false;
+        if(p_->dropin){
+            if(!p_->probe_host||!p_->entity_base||!(base==*p_->entity_base)||campaign!=p_->entity_campaign)return false;
+        }else if(p_->probe_host)return false;
+        // Exact immutable local writer scope and approved stable membership.
+        // No remote peer claim and no secondary Session or observer Probe.
+        for(std::size_t n=0;n<approved.size();++n){
+            const auto& credential=approved[n];
+            if(!credential||credential->role()!=ra::Role::host||!credential->durable()||
+               credential->binding().manifest()!=target.manifest||credential->binding().campaign()!=campaign)return false;
+            for(std::size_t j=0;j<n;++j)if(approved[j]->binding().player()==credential->binding().player())return false;
+        }
+        Impl::CheckpointAttachment attached{owner,target,base,campaign,p_->ground_generation,std::this_thread::get_id()};
+        auto roster=approved;
+        ENetAddress address{};address.port=port;
+        if(enet_address_set_host_ip(&address,ip)!=0)return false;
+        std::unique_ptr<ENetHost,decltype(&enet_host_destroy)> listener(
+            enet_host_create(&address,bootstrap::max_managed_guests,wire_channels,0,0),&enet_host_destroy);
+        if(!listener)return false;
+        listener->maximumPacketSize=ct::packet_limit;listener->maximumWaitingData=64*1024;
+        if(!owner.alive()||!p_->ground_open()||attached.generation!=p_->ground_generation)return false;
+        p_->checkpoint_attachment.emplace(std::move(attached));p_->checkpoint_approved=std::move(roster);
+        p_->checkpoint_session=session;p_->checkpoint_serial=0;p_->checkpoint_last_base.reset();
+        p_->checkpoint_listener=listener.release();
+        if(!p_->checkpoint_attached_current()){p_->checkpoint_stop_attached();return false;}
+        return true;
+    }catch(...){
+        if(!already_attached&&!p_->checkpoint_only){
+            if(p_->checkpoint_listener)p_->checkpoint_stop_attached();
+            else if(p_->checkpoint_attachment){ // failed before the local ENetHost was published
+                p_->checkpoint_attachment.reset();p_->checkpoint_last_base.reset();p_->checkpoint_approved.clear();
+                p_->checkpoint_session=p_->checkpoint_serial=0;
+            }
+        }
+        return false;
+    }
+}
+bool Endpoint::attached_checkpoint_transfer_listener(const lifetime::Mark& owner)const noexcept{
+    return active()&&p_->checkpoint_attached_current()&&p_->checkpoint_attachment->owner.same(owner);
+}
+bool Endpoint::pump_attached_checkpoint_transfer_listener(const lifetime::Mark& owner)noexcept{
+    if(!p_->checkpoint_listener||!p_->checkpoint_attachment||
+       p_->checkpoint_attachment->thread!=std::this_thread::get_id()||
+       !p_->checkpoint_attachment->owner.same_retirement_origin(owner))return false;
+    if(!attached_checkpoint_transfer_listener(owner)){p_->checkpoint_stop_attached();return false;}
+    p_->poll_attached_checkpoint_transfer();return attached_checkpoint_transfer_listener(owner);
+}
+std::size_t Endpoint::attached_checkpoint_transfer_peer_count(const lifetime::Mark& owner)const noexcept{
+    if(!attached_checkpoint_transfer_listener(owner)||!p_->checkpoint_source_current())return 0;
+    try{
+        std::size_t total=0;const auto now=Clock::now();
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;
+            if(item.first->host==p_->checkpoint_listener&&item.first->state==ENET_PEER_STATE_CONNECTED&&
+               now>=row.started&&now-row.started<checkpoint_transfer::hard_timeout&&
+               row.load.current(now,false)&&row.native.current(now)&&p_->checkpoint_host_grant(row))++total;
+        }
+        return total; // actual authenticated checkpoint readers, not actors/players
+    }catch(...){return 0;}
+}
+bool Endpoint::stop_attached_checkpoint_transfer_listener(const lifetime::Mark& owner)noexcept{
+    if(!p_->checkpoint_listener||!p_->checkpoint_attachment||
+       p_->checkpoint_attachment->thread!=std::this_thread::get_id()||
+       !p_->checkpoint_attachment->owner.same_retirement_origin(owner))return false;
+    // Exact retired owner can clean up its own listener but cannot publish,
+    // service, or stop another attachment.
+    p_->checkpoint_stop_attached();return true;
+}
 std::optional<checkpoint_transfer::Selection> Endpoint::checkpoint_transfer_selection()const{
     if(!active()||!p_->checkpoint_only||p_->server||!p_->checkpoint_client_current(Clock::now()))return {};
     return p_->checkpoint_selected; // deliberately NOT an authentication or install proof
@@ -52,9 +129,25 @@ bool Endpoint::authorize_checkpoint_transfer(const checkpoint_transfer::Selectio
 }
 bool Endpoint::publish_checkpoint_transfer(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base,
         const checkpoint_transfer::Digest& content,std::shared_ptr<const Bytes> image,lifetime::Mark native_source){
+    return publish_checkpoint_transfer_impl(target,campaign,base,content,std::move(image),native_source,nullptr);
+}
+bool Endpoint::publish_attached_checkpoint_transfer(const lifetime::Mark& owner,const Profile& target,party_profile::Guid campaign,
+        const bootstrap::BaselineId& base,const checkpoint_transfer::Digest& content,std::shared_ptr<const Bytes> image,lifetime::Mark native_source){
+    return publish_checkpoint_transfer_impl(target,campaign,base,content,std::move(image),native_source,&owner);
+}
+bool Endpoint::publish_checkpoint_transfer_impl(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base,
+        const checkpoint_transfer::Digest& content,std::shared_ptr<const Bytes> image,lifetime::Mark native_source,const lifetime::Mark* owner){
     namespace ct=checkpoint_transfer;
     try{
-        if(!active()||!p_->checkpoint_only||!p_->server)return false;
+        if(!active()||!p_->checkpoint_server_active())return false;
+        if(owner){
+            if(!attached_checkpoint_transfer_listener(*owner))return false;
+            const auto& attached=*p_->checkpoint_attachment;
+            if(!Impl::checkpoint_same_profile(target,attached.target)||!(base==attached.base)||
+               campaign!=attached.campaign||native_source.same(*owner)){
+                p_->checkpoint_stop_attached();return false;
+            }
+        }else if(!p_->checkpoint_only)return false;
         if(p_->checkpoint_source_current()){
             const auto& old=*p_->checkpoint_source;
             if(old.base==base&&old.bytes==image&&old.native.same(native_source)&&old.content==content&&old.campaign==campaign&&
@@ -199,14 +292,18 @@ std::vector<checkpoint_transfer::NativeRequest> Endpoint::checkpoint_native_gues
     namespace ct=checkpoint_transfer;
     std::vector<ct::NativeRequest> rows;
     try{
-        if(!active()||!p_->checkpoint_only||!p_->server||!p_->checkpoint_source_current())return rows;
+        if(!active()||!p_->checkpoint_server_active()||!p_->checkpoint_source_current())return rows;
         const auto now=Clock::now();
         for(const auto& item:p_->checkpoint_peers){
             const auto& row=item.second;const auto& native=row.native;
-            if(item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+            if(item.first->host!=p_->checkpoint_socket()||item.first->state!=ENET_PEER_STATE_CONNECTED||
+               !row.selected||row.phase!=ct::Phase::complete||
                !row.confirmed||native.phase!=Impl::CheckpointNativePhase::requested||!native.pending||!native.current(now))continue;
             const auto* grant=p_->checkpoint_host_grant(row);if(!grant)continue;
-            rows.push_back(ct::NativeRequest(*row.selected,grant->binding(),native.request_serial,row.link.mark(),native.pending->mark(),native.changed));
+            const auto source=p_->checkpoint_source->native;
+            const auto attached=p_->checkpoint_attachment?p_->checkpoint_attachment->owner:source;
+            rows.push_back(ct::NativeRequest(*row.selected,grant->binding(),native.request_serial,row.link.mark(),native.pending->mark(),
+                source,attached,native.changed));
         }
         // Deterministic independent stable members, never ENet addresses/slots.
         std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.member().player()<b.member().player();});
@@ -216,8 +313,9 @@ std::vector<checkpoint_transfer::NativeRequest> Endpoint::checkpoint_native_gues
 bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::NativeRequest& request,lifetime::Mark owner,bool consent){
     namespace ct=checkpoint_transfer;
     try{
-        if(!consent||!active()||!p_->checkpoint_only||!p_->server||!owner.alive()||!request.live()||
+        if(!consent||!active()||!p_->checkpoint_server_active()||!owner.alive()||!request.live()||
            !p_->checkpoint_source_current()||owner.same(p_->checkpoint_source->native)||
+           (p_->checkpoint_attachment&&owner.same(p_->checkpoint_attachment->owner))||
            owner.same(request.link_)||owner.same(request.pending_))return false;
         const auto now=Clock::now();
         Impl::CheckpointPeer* target=nullptr;
@@ -228,7 +326,8 @@ bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::Native
             if(native.owner.same(owner)||row.link.mark().same(owner)||
                (native.pending&&native.pending->mark().same(owner)))return false;
             if(!row.link.mark().same(request.link_))continue;
-            if(target||item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+            if(target||item.first->host!=p_->checkpoint_socket()||item.first->state!=ENET_PEER_STATE_CONNECTED||
+               !row.selected||row.phase!=ct::Phase::complete||
                !row.confirmed||native.phase!=Impl::CheckpointNativePhase::requested||!native.current(now)||
                native.request_serial!=request.request_serial()||native.changed!=request.requested_||!native.pending||
                !native.pending->mark().same(request.pending_)||!ct::same(*row.selected,request.selected_))return false;
@@ -253,22 +352,25 @@ std::optional<checkpoint_transfer::NativeReceipt> Endpoint::checkpoint_native_gu
            !native.proof||!native.proof->live())return {};
         const auto link=p_->checkpoint_link->mark();
         return ct::NativeReceipt(ct::NativeSide::guest,*p_->checkpoint_selected,grant->binding(),native.request_serial,
-            link,native.owner,link,native.proof);
+            link,native.owner,link,link,native.proof);
     }catch(...){return {};}
 }
 std::vector<checkpoint_transfer::NativeReceipt> Endpoint::checkpoint_native_host_receipts()const{
     namespace ct=checkpoint_transfer;
     std::vector<ct::NativeReceipt> rows;
     try{
-        if(!active()||!p_->checkpoint_only||!p_->server||!p_->checkpoint_source_current())return rows;
+        if(!active()||!p_->checkpoint_server_active()||!p_->checkpoint_source_current())return rows;
         const auto now=Clock::now();
         for(const auto& item:p_->checkpoint_peers){
             const auto& row=item.second;const auto& native=row.native;
-            if(item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+            if(item.first->host!=p_->checkpoint_socket()||item.first->state!=ENET_PEER_STATE_CONNECTED||
+               !row.selected||row.phase!=ct::Phase::complete||
                !row.confirmed||native.phase!=Impl::CheckpointNativePhase::active||!native.current(now))continue;
             const auto* grant=p_->checkpoint_host_grant(row);if(!grant)continue;
+            const auto source=p_->checkpoint_source->native;
+            const auto attached=p_->checkpoint_attachment?p_->checkpoint_attachment->owner:source;
             rows.push_back(ct::NativeReceipt(ct::NativeSide::host,*row.selected,grant->binding(),native.request_serial,
-                row.link.mark(),native.owner,p_->checkpoint_source->native,native.proof));
+                row.link.mark(),native.owner,source,attached,native.proof));
         }
         std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.member().player()<b.member().player();});
         return rows;

@@ -127,9 +127,11 @@ enum class NativeSide:std::uint8_t{host,guest};
 class NativeRequest final{
     friend class ::oxrmp::Endpoint;
     Selection selected_;personal::Binding member_;std::uint64_t serial_{};
-    lifetime::Mark link_,pending_;Clock::time_point requested_{};
-    NativeRequest(Selection selected,personal::Binding member,std::uint64_t serial,lifetime::Mark link,lifetime::Mark pending,Clock::time_point requested)
-        :selected_(std::move(selected)),member_(std::move(member)),serial_(serial),link_(std::move(link)),pending_(std::move(pending)),requested_(requested){}
+    lifetime::Mark link_,pending_,source_,attachment_;Clock::time_point requested_{};
+    NativeRequest(Selection selected,personal::Binding member,std::uint64_t serial,lifetime::Mark link,lifetime::Mark pending,
+        lifetime::Mark source,lifetime::Mark attachment,Clock::time_point requested)
+        :selected_(std::move(selected)),member_(std::move(member)),serial_(serial),link_(std::move(link)),pending_(std::move(pending)),
+        source_(std::move(source)),attachment_(std::move(attachment)),requested_(requested){}
 public:
     const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
     const personal::Binding& member()const noexcept{return member_;}
@@ -139,19 +141,19 @@ public:
     lifetime::Mark link_lifetime()const noexcept{return link_;}
     bool live()const noexcept{
         const auto now=Clock::now();
-        return serial_&&link_.alive()&&pending_.alive()&&now>=requested_&&now-requested_<native_request_timeout;
+        return serial_&&link_.alive()&&pending_.alive()&&source_.alive()&&attachment_.alive()&&now>=requested_&&now-requested_<native_request_timeout;
     }
 };
 class NativeReceipt final{
     friend class ::oxrmp::Endpoint;
     NativeSide side_;
     Selection selected_;personal::Binding member_;std::uint64_t serial_{};
-    lifetime::Mark link_,owner_,source_;
+    lifetime::Mark link_,owner_,source_,attachment_;
     std::weak_ptr<const LiveProof> proof_;
     NativeReceipt(NativeSide side,Selection selected,personal::Binding member,std::uint64_t serial,
-        lifetime::Mark link,lifetime::Mark owner,lifetime::Mark source,const std::shared_ptr<LiveProof>& live)
+        lifetime::Mark link,lifetime::Mark owner,lifetime::Mark source,lifetime::Mark attachment,const std::shared_ptr<LiveProof>& live)
         :side_(side),selected_(std::move(selected)),member_(std::move(member)),serial_(serial),
-        link_(std::move(link)),owner_(std::move(owner)),source_(std::move(source)),proof_(live){}
+        link_(std::move(link)),owner_(std::move(owner)),source_(std::move(source)),attachment_(std::move(attachment)),proof_(live){}
 public:
     NativeSide side()const noexcept{return side_;}
     const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
@@ -164,7 +166,7 @@ public:
     lifetime::Mark install_lifetime()const noexcept{return side_==NativeSide::guest?owner_:lifetime::Mark{};}
     bool live()const noexcept{
         const auto p=proof_.lock();
-        return serial_&&link_.alive()&&owner_.alive()&&source_.alive()&&p&&p->live();
+        return serial_&&link_.alive()&&owner_.alive()&&source_.alive()&&attachment_.alive()&&p&&p->live();
     }
 };
 // Optional extension after an authenticated complete immutable image. Old

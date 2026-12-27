@@ -47,6 +47,13 @@ protected:''')
     change('GameTask.cpp','#include "map_manager.h"','#include "map_manager.h"\n#include "stock_task_marker_lookup.hpp"')
     change('GameTask.cpp','            const ALife::_STORY_ID _sid = story_id(object_story_id);','''            const auto verified_story = oxrmp::typed_stock_quest::marker::GrantLookup::resolve(id.c_str(), object_story_id);
             const ALife::_STORY_ID _sid = verified_story ? *verified_story : story_id(object_story_id);''')
+    change('script_game_object_script.cpp','#include "script_game_object.h"','#include "script_game_object.h"\n#include "stock_actor_wallet_binding_native.hpp"')
+    change('script_game_object_script.cpp','''        def("show_condition", &::show_condition)
+    ];
+}''','''        def("show_condition", &::show_condition)
+    ];
+    oxrmp::stock_actor_wallet_condition::capture_registered_actor_money(luaState);
+}''')
     change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"\n#include "stock_alife_info_binding_native.hpp"')
     change('alife_simulator_script.cpp','''    class CALifeSimulatorExporter1''','''    oxrmp::stock_alife_condition::capture_registered_alife_info(luaState);
     class CALifeSimulatorExporter1''')
@@ -81,7 +88,7 @@ protected:''')
     change('map_spot.h','    CMapLocation* MapLocation() { return m_map_location; }','''    const CMapLocation* OXRMP_MapLocationOwner() const noexcept { return m_map_location; }
     CMapLocation* MapLocation() { return m_map_location; }''')
     change('GameObject.h','    void clear_callbacks() const;',
-           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    void clear_callbacks() const;')
+           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    const CScriptGameObject* OXRMP_ExistingLuaGameObject() const noexcept { return m_lua_game_object; }\n    void clear_callbacks() const;')
     change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }
     shared_str Profile() const;''')
     for f,anchor in [('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()'),('ini_id_loader.h','    static const T_INDEX GetMaxIndex()')]:

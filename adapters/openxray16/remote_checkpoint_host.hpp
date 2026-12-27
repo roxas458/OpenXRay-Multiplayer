@@ -3,6 +3,7 @@
 #include "dropin_local_package.hpp"
 #include "party_rollback_hooks.hpp"
 #include "bridge.hpp"
+#include "remote_host_transport.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/local_lifetime.hpp"
@@ -17,7 +18,8 @@
 
 namespace oxrmp::remote_join_menu {
 // An explicit read-only checkpoint listener beside the existing native
-// host. Never switches that gameplay endpoint to a remote address, never
+// host. The actual native host bridge owns the separate listener. Never
+// switches the main gameplay endpoint to a remote address, never
 // modifies a save or authorizes a remote actor. The current stock package
 // and actual loaded level are independently rechecked while it is open.
 enum class HostState{off,checking,offering,refused};
@@ -29,8 +31,7 @@ class HostTransfer final {
     std::uint64_t content_id_{},connection_{};
     std::optional<mounted_content::Match> mounted_;
     std::future<party_disk::Pinned> disk_;
-    std::unique_ptr<Endpoint> socket_;
-    std::optional<lifetime::Owner> source_life_;
+    std::optional<lifetime::Owner> listener_life_,source_life_;
     static constexpr unsigned invitation_count=bootstrap::max_managed_guests;
     std::array<std::optional<remote_member_auth::Invitation>,invitation_count> invites_{};
     std::array<bool,invitation_count> copied_{},fresh_{};
@@ -52,8 +53,11 @@ class HostTransfer final {
     }
     void close(HostState result)noexcept{
         if(source_life_)source_life_->retire();
-        try{if(socket_)socket_->fence_checkpoint_transfer();}catch(...){}
-        socket_.reset();source_life_.reset();approved_.clear();
+        if(listener_life_){
+            native::stop_remote_checkpoint_listener(connection_,listener_life_->mark());
+            listener_life_->retire();
+        }
+        listener_life_.reset();source_life_.reset();approved_.clear();
         // Keep only credentials that the owner actually exported. Unused
         // locally generated invitations are not durable party approvals.
         for(unsigned n=0;n<invitation_count;++n){
@@ -135,10 +139,12 @@ public:
                 }
                 bool published=false;
                 try{
-                    source_life_.emplace();socket_=std::make_unique<Endpoint>();
+                    source_life_.emplace();listener_life_.emplace();
                     auto bytes=std::shared_ptr<const Bytes>(image,&image->bytes);
-                    published=socket_->listen_checkpoint_transfer(port_,source_->target,session,ip_.c_str(),approved_,true)&&
-                        socket_->publish_checkpoint_transfer(source_->target,source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
+                    published=native::attach_remote_checkpoint_listener(connection_,port_,source_->target,source_->campaign,
+                        source_->base,session,ip_.c_str(),approved_,listener_life_->mark(),true)&&
+                        native::publish_remote_checkpoint_listener(connection_,listener_life_->mark(),source_->target,
+                            source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
                 }catch(...){published=false;}
                 if(!published){close(HostState::refused);return;}
                 state_=HostState::offering;checked_=Clock::now();
@@ -149,27 +155,18 @@ public:
                     if(!mounted_||!mounted_->current(scene_)){close(HostState::refused);return;}
                     checked_=now;
                 }
-                if(!socket_||!source_life_||!source_life_->mark().alive()||!socket_->active()){
+                if(!listener_life_||!source_life_||!source_life_->mark().alive()||
+                   !native::pump_remote_checkpoint_listener(connection_,listener_life_->mark())){
                     close(HostState::refused);return;
                 }
-                (void)socket_->poll();
             }
         }catch(...){close(HostState::refused);}
     }
     // Called only on an explicit local copy action. The caller must wipe
     // this temporary string and never put it in status text or logs.
     unsigned waiting_for_native_owner()const noexcept{
-#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
-        try{
-            if(state_!=HostState::offering||!socket_||!source_current())return 0;
-            const auto requests=socket_->checkpoint_native_guest_requests();
-            unsigned waiting=0;
-            for(const auto& row:requests)if(row.live())++waiting;
-            return std::min(waiting,invitation_count);
-        }catch(...){return 0;}
-#else
-        return 0;
-#endif
+        if(state_!=HostState::offering||!listener_life_||!source_current())return 0;
+        return native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
     }
     unsigned invitation_index()const noexcept{return next_invite_;}
     static constexpr unsigned guest_slots()noexcept{return invitation_count;}

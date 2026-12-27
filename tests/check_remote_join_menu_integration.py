@@ -6,6 +6,7 @@ menu=(A/'coop_menu.hpp').read_text(encoding='utf-8')
 probe=(A/'remote_join_probe.hpp').read_text(encoding='utf-8')
 host=(A/'remote_checkpoint_host.hpp').read_text(encoding='utf-8')
 runtime=(A/'runtime_impl.hpp').read_text(encoding='utf-8')
+bridge=(A/'bridge.cpp').read_text(encoding='utf-8')
 labels=(A/'remote_join_menu_text.hpp').read_text(encoding='utf-8')
 assert '#include "remote_join_probe.hpp"' in menu
 assert 'remote_flow_.start({true,!g_pGameLevel,campaign_' in menu
@@ -18,10 +19,15 @@ assert 'remote_join_menu::host_transfer().stop()' in runtime
 assert 'remote_join_menu::host_transfer().tick()' in runtime
 assert 'party_rollback::host_world_proof()' in host
 assert 'dropin_local::same(*actual,*source_)' in host
-assert 'listen_checkpoint_transfer(' in host and 'publish_checkpoint_transfer(' in host
+assert 'native::attach_remote_checkpoint_listener(' in host and 'native::publish_remote_checkpoint_listener(' in host
+assert 'std::make_unique<Endpoint>()' not in host
+assert 'remote_checkpoint_attachment->same(listener)' in bridge
+assert 'void fence_dropin_base() noexcept {\n    retire_remote_checkpoint_attachment();' in bridge
+assert 'source.same(listener)' in bridge
+assert 'native::pump_remote_checkpoint_listener(' in host
 assert 'invitation_count=bootstrap::max_managed_guests' in host
 assert 'approved_.push_back(std::move(approved))' in host
-assert 'session,ip_.c_str(),approved_,true)' in host
+assert 'session,ip_.c_str(),approved_,listener_life_->mark(),true)' in host
 assert 'previous->binding().player()==approved->binding().player()' in host
 assert 'if(source_&&invites_[n]&&fresh_[n]&&!copied_[n])' in host
 assert 'remote_member_auth::recover_host_invitation(' in host

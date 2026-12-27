@@ -147,6 +147,76 @@ int main(){
     source.retire();CHECK(!other_receipt.live()&&host.checkpoint_native_host_receipts().empty());
     CHECK(wait([&]{return (!guest.active()||!complete->live())&&(!other_guest.active()||!other_complete->live());}));
     CHECK(!guest.received_checkpoint_transfer()&&!complete->live()&&!other_guest.received_checkpoint_transfer()&&!other_complete->live());
+    host.close(); // prior dedicated reader claims are retired
+    // Native launcherless ordinary host: one actual ready Session and
+    // an independent authenticated ENet listener on the SAME Endpoint.
+    Endpoint primary,normal,reader,legacy_probe;
+    lifetime::Owner attachment_owner,attached_source,wrong_owner,attached_install,attached_member;
+    std::uint16_t primary_port=47500,secondary_port=47550,probe_port=47600;
+    while(primary_port<47540&&!primary.listen(primary_port,profile))++primary_port;
+    CHECK(primary_port<47540&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,901,
+        "127.0.0.1",{host_credential},attachment_owner.mark(),true)&&primary.ready());
+    while(probe_port<47640&&!legacy_probe.listen_dropin(probe_port,profile,902))++probe_port;
+    CHECK(probe_port<47640&&legacy_probe.ready()&&
+          !legacy_probe.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,903,"127.0.0.1",
+              {host_credential},attachment_owner.mark(),true)); // legacy path must have actual published native snapshot
+    legacy_probe.close();
+    CHECK(normal.connect(primary_port,profile));
+    auto primary_wait=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
+        while(std::chrono::steady_clock::now()<end){
+            primary.poll();for(const auto& message:normal.poll())if(message.kind==Kind::welcome)normal.ready();
+            reader.poll();if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }return false;};
+    CHECK(primary_wait([&]{return normal.is_ready()&&primary.sync_members().size()==1;}));
+    const auto normal_id=normal.id();const auto primary_world=primary.ground_generation();
+    CHECK(primary.id()==1&&primary.is_ready()&&primary_world&&normal_id>1);
+    auto wrong_profile=profile;wrong_profile.adapter="openxray16:jupiter";
+    CHECK(!primary.attach_checkpoint_transfer_listener(secondary_port,wrong_profile,campaign,base,905,"127.0.0.1",
+          {host_credential},attachment_owner.mark(),true));
+    while(secondary_port<47590&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,906,
+          "127.0.0.1",{host_credential},attachment_owner.mark(),true))++secondary_port;
+    CHECK(secondary_port<47590&&primary.attached_checkpoint_transfer_listener(attachment_owner.mark())&&
+          !primary.attached_checkpoint_transfer_listener(wrong_owner.mark())&&
+          !primary.stop_attached_checkpoint_transfer_listener(wrong_owner.mark())&&
+          !primary.pump_attached_checkpoint_transfer_listener(wrong_owner.mark())&&
+          !primary.publish_checkpoint_transfer(profile,campaign,base,content,immutable,attached_source.mark()));
+    CHECK(primary.publish_attached_checkpoint_transfer(attachment_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark())&&
+          !primary.publish_attached_checkpoint_transfer(wrong_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark()));
+    CHECK(reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    // Menu-only pump has no call to the primary Session poll.
+    auto attached_wait=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
+        while(std::chrono::steady_clock::now()<end){
+            if(!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark()))return false;
+            reader.poll();if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }return false;};
+    CHECK(attached_wait([&]{return reader.checkpoint_transfer_selection().has_value();}));
+    const auto attached_offer=reader.checkpoint_transfer_selection();
+    CHECK(attached_offer&&reader.authorize_checkpoint_transfer(*attached_offer,content,guest_credential,true)&&
+          attached_wait([&]{return reader.received_checkpoint_transfer().has_value();}));
+    const auto attached_complete=reader.received_checkpoint_transfer();
+    CHECK(attached_complete&&attached_complete->live()&&primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1&&
+          primary.sync_members()==std::vector<std::uint64_t>{normal_id}&&primary.ground_generation()==primary_world&&
+          primary.id()==1&&primary.is_ready()&&!reader.id()&&!reader.is_ready()&&!primary.enable_observer_control_host()&&
+          !reader.request_observer_control(attached_complete->offer()));
+    CHECK(reader.prepare_checkpoint_native_guest(*attached_complete,attached_install.mark(),true)&&
+          attached_wait([&]{return primary.checkpoint_native_guest_requests().size()==1;}));
+    const auto attached_request=primary.checkpoint_native_guest_requests().front();
+    CHECK(attached_request.live()&&!primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)&&
+          primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true)&&
+          attached_wait([&]{return primary.checkpoint_native_host_receipts().size()==1&&reader.checkpoint_native_guest_receipt();}));
+    const auto attached_receipt=primary.checkpoint_native_host_receipts().front();
+    CHECK(attached_receipt.live()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
+    attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&
+          primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
+    CHECK(primary_wait([&]{return !reader.active()||!attached_complete->live();}));
+    lifetime::Owner replacement_owner;
+    CHECK(primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,907,"127.0.0.1",
+          {host_credential},replacement_owner.mark(),true)&&
+          !primary.stop_attached_checkpoint_transfer_listener(attachment_owner.mark()));
+    CHECK(primary.publish_attached_checkpoint_transfer(replacement_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark()));
+    primary.dialogue_barrier(true); // actual ordinary world's destructive fence
+    CHECK(!primary.attached_checkpoint_transfer_listener(replacement_owner.mark())&&primary.active()&&primary.is_ready());
+    CHECK(primary.sync_members()==std::vector<std::uint64_t>{normal_id});
     std::cout<<"CHECKPOINT_TRANSFER_ENET_OK authenticated distinct exact immutable bytes, live revocation, no Ready\n";
 #endif
 }

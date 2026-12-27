@@ -1,6 +1,15 @@
 // Dedicated authenticated checkpoint-only mode. No ordinary OX/OB
 // dispatch, Ready, gameplay authority, filename or native load command.
 bool checkpoint_only=false;
+ENetHost* checkpoint_listener=nullptr;
+struct CheckpointAttachment{
+    lifetime::Mark owner;Profile target;bootstrap::BaselineId base;party_profile::Guid campaign;std::uint32_t generation{};
+    std::thread::id thread;
+};
+std::optional<CheckpointAttachment> checkpoint_attachment;
+static bool checkpoint_same_profile(const Profile& a,const Profile& b)noexcept{
+    return a.game==b.game&&a.protocol==b.protocol&&a.adapter==b.adapter&&a.manifest==b.manifest;
+}
 std::uint64_t checkpoint_session{},checkpoint_serial{};
 struct CheckpointSource{
     Profile target;party_profile::Guid campaign;bootstrap::BaselineId base;
@@ -80,12 +89,35 @@ checkpoint_digest::Sha256 checkpoint_receive_hash;
 std::uint64_t checkpoint_receive_receipt=14695981039346656037ull;
 std::shared_ptr<const Bytes> checkpoint_image;
 std::shared_ptr<checkpoint_transfer::LiveProof> checkpoint_live;
-bool checkpoint_source_current()const noexcept{
-    return checkpoint_source&&checkpoint_source->native.alive()&&checkpoint_source->bytes;
+bool checkpoint_attached_current()const noexcept{
+    if(!checkpoint_listener||!checkpoint_attachment||checkpoint_only||!host||!server||relay||
+       !local_control_address||self!=1||!session||!sent_ready||!ground_open()||travel_frozen||dialogue_blocked)return false;
+    const auto& a=*checkpoint_attachment;
+    if(!a.owner.alive()||a.thread!=std::this_thread::get_id()||a.generation!=ground_generation||
+       !checkpoint_same_profile(a.target,profile))return false;
+    // The launcherless Shared Campaign host is an ordinary Session. Its
+    // independent native writer/epoch owner supplies the exact attachment
+    // scope; do not activate any legacy drop-in observer capability.
+    if(!dropin)return !probe_host;
+    // The old optional native probe path has a stricter already-published
+    // stock snapshot. Never weaken it to the ordinary writer-only condition.
+    return probe_host&&entity_base&&a.base==*entity_base&&a.campaign==entity_campaign;
 }
-void checkpoint_revoke(){
+bool checkpoint_server_active()const noexcept{return host&&server&&(checkpoint_only||checkpoint_attached_current());}
+ENetHost* checkpoint_socket()const noexcept{return checkpoint_only?host:checkpoint_listener;}
+bool checkpoint_source_current()const noexcept{
+    if(!checkpoint_server_active()||!checkpoint_source||!checkpoint_source->native.alive()||!checkpoint_source->bytes)return false;
+    return checkpoint_only||(checkpoint_source->base==checkpoint_attachment->base&&
+        checkpoint_source->campaign==checkpoint_attachment->campaign&&checkpoint_same_profile(checkpoint_source->target,checkpoint_attachment->target));
+}
+void checkpoint_revoke()noexcept{
     for(auto& row:checkpoint_peers)enet_peer_disconnect_now(row.first,0);
     checkpoint_peers.clear();checkpoint_source.reset();
+}
+void checkpoint_stop_attached()noexcept{
+    if(!checkpoint_listener)return;
+    checkpoint_revoke();enet_host_destroy(checkpoint_listener);checkpoint_listener=nullptr;
+    checkpoint_attachment.reset();checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_session=checkpoint_serial=0;
 }
 void checkpoint_drop(ENetPeer* peer){
     checkpoint_peers.erase(peer);enet_peer_disconnect_now(peer,0);
@@ -351,6 +383,13 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
 bool service_checkpoint_transfer(const ENetEvent& e){
     namespace ct=checkpoint_transfer;
     try{
+        // A primary loopback ENetPeer is never a checkpoint peer, even if
+        // its packet has a matching magic. The attached host has its own
+        // actual ENetHost and only this dedicated dispatcher may read it.
+        if(!e.peer||e.peer->host!=checkpoint_socket()){
+            if(e.type==ENET_EVENT_TYPE_RECEIVE&&e.packet)enet_packet_destroy(e.packet);
+            return false;
+        }
         if(e.type==ENET_EVENT_TYPE_CONNECT){
             if(server){
                 if(e.data!=ct::capability||!checkpoint_peer_address(e.peer)||!checkpoint_source_current()||
@@ -451,4 +490,19 @@ bool flush_checkpoint_native_guest(Clock::time_point now){
     if(!bulk_room(remote,ct::wire::signed_header+32))return true;
     if(!checkpoint_guest_signed_send(ct::Op::native_keepalive,*grant))return false;
     native.heartbeat=Clock::now();return true;
+}
+void poll_attached_checkpoint_transfer()noexcept{
+    if(!checkpoint_listener)return;
+    if(!checkpoint_attached_current()){checkpoint_stop_attached();return;}
+    try{
+        ENetEvent event{};
+        for(unsigned budget=0;budget<32;++budget){
+            const auto rc=enet_host_service(checkpoint_listener,&event,0);
+            if(rc<0){checkpoint_stop_attached();return;}
+            if(!rc)break;
+            if(!service_checkpoint_transfer(event)){checkpoint_stop_attached();return;}
+        }
+        if(!checkpoint_attached_current()){checkpoint_stop_attached();return;}
+        flush_checkpoint_transfer(Clock::now());enet_host_flush(checkpoint_listener);
+    }catch(...){checkpoint_stop_attached();}
 }

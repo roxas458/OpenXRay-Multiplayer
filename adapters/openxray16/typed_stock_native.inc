@@ -32,6 +32,7 @@ extern float cammera_into_collision_shift;
 #include "stock_level_condition_native.hpp"
 #include "stock_surge_condition_native.hpp"
 #include "stock_alife_condition_native.hpp"
+#include "stock_actor_wallet_condition_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "NET_Queue.h"
@@ -1027,6 +1028,15 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             });
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
+        }
+        if(sd::actor_wallet_condition_name(callback)){
+            if(!g_actor||g_actor->ID()!=0||!g_actor->OXRMP_ExistingLuaGameObject())return {};
+            const auto checked=stock_actor_wallet_condition::review(GEnv.ScriptEngine->lua(),callback,
+                g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold){
+                    return verified_money_at_least(stamped,wallet,threshold);
+                });
+            if(!checked)return {}; // unknown proof is neither enough nor insufficient cash
+            identity="stock_actor_wallet:"+callback;return *checked;
         }
         const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
         if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||

@@ -217,6 +217,7 @@ void probe_left(ENetPeer* peer){
 }
 void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
+    checkpoint_stop_attached(); // independent checkpoint readers cannot cross a native baseline fence
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_quest_marker_source={};
     native_guest_action_enabled=false;native_guest_action_readonly=false;native_guest_action_scoped=false;
@@ -243,7 +244,7 @@ void revoke_probes(){
     }
     enet_host_flush(host);
 }
-void invalidate_probe(){if(probe_host){probe_host->fence();revoke_probes();}}
+void invalidate_probe(){checkpoint_stop_attached();if(probe_host){probe_host->fence();revoke_probes();}}
 std::size_t managed_probe_count()const noexcept{
     std::size_t count=0;
     for(const auto& row:probes)if(row.second.native_guest_capable)++count;

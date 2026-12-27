@@ -424,6 +424,7 @@ bool Endpoint::sync_send(std::uint64_t recipient,const SyncFrame& f) {
 Endpoint::Endpoint():p_(std::make_unique<Impl>()) {}
 Endpoint::~Endpoint() { release_transport(); }
 void Endpoint::release_transport() noexcept {
+    p_->checkpoint_stop_attached(); // secondary never outlives the actual game Endpoint
     if(p_->host) {
         if(p_->remote) enet_peer_disconnect_now(p_->remote,0);
         for(auto& e:p_->members) enet_peer_disconnect_now(e.first,0);
@@ -754,6 +755,7 @@ void Endpoint::dialogue_barrier(bool blocked,bool passive_seal) {
         }
     }
     if(p_->dialogue_blocked==blocked)return;
+    if(blocked)p_->checkpoint_stop_attached(); // an ordinary passive writer seal also retires readers of the old source
     p_->dialogue_blocked=blocked;
     if(p_->server){
         p_->invitation.reset();p_->cancel_choice(DialogueResult::stale);p_->close_offer(true);
@@ -886,6 +888,7 @@ std::vector<Message> Endpoint::poll() {
         else if(!p_->checkpoint_client_current(Clock::now())||!p_->flush_checkpoint_native_guest(Clock::now())){close();return {};}
         enet_host_flush(p_->host);return {}; // never ordinary/OB/OV dispatch
     }
+    p_->poll_attached_checkpoint_transfer(); // own distinct ENetHost, never primary game events
     if(p_->dropin&&!p_->server&&(!p_->managed_probe_lifetime.open(Impl::millis(p_->started),Impl::millis(poll_at))||
        (p_->remote_offer&&poll_at-p_->last_probe_frame>=Impl::probe_ttl))){
         close();return {};

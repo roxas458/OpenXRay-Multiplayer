@@ -244,3 +244,27 @@ gates and terminal flag IDs, but uses synthetic text/metadata and remains
 uncompiled under the current no-build policy. Full scanner-task assignment
 and original script-driven consequences require actual Windows campaign
 validation.
+
+### Original actor wallet dialogue conditions
+
+The supplied original Jupiter and Zaton modules and dialogue XML identify
+24 closed pure wallet predicates (35 active XML precondition references).
+They cover 200–15000 rouble boundaries, including four exact delegates
+which negate another matching original predicate, and the stock Snag
+constant-price expression. The mounted complete source pins, exact loaded
+leaf prototypes and actual namespace identity are independently required.
+The reviewer follows the raw `db.actor` alias to the existing native actor
+script object and verifies the registered stock game-object money binding
+without invoking a live script or its money method. A verified finite
+balance for the requesting member's exact private bag then evaluates the
+original comparison independently of which speaker owns the phrase.
+An unknown or stale balance never authorizes either branch; a cash change
+invalidates an old offer even if the predicate remains true.
+
+This is read-only condition support, not a generic fee/reward action, nor
+a claim that every referenced purchase/mission is now executable.
+Variable-price, story-dependent fee logic and unsupported stock effects
+remain refused. The supplied original script/config files stay private;
+no retail source is distributed. Static source verification only; the
+native C++ regression fixture and actual Windows campaign remain unrun
+under the no-build policy.

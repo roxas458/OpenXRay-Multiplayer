@@ -735,6 +735,43 @@ int main(){
     auto threshold_changed=money_checked;threshold_changed.reviewed["2"]={{"money_at_least=200",true}};
     CHECK(!pay.choose(threshold_changed,offer->token,"0",now)&&!pay.active());
 
+    // Actual original global actor wallet comparisons use ONLY the exact
+    // requesting member's finite private native bag. No fee or reward is
+    // inferred from a positive/negative read on either speaker's phrase.
+    namespace sw=stock_actor_wallet_condition;
+    const auto* original_wallet_boundary=sw::find("dialogs_zaton.zat_b30_actor_has_200");
+    const auto* inverse_wallet=sw::find("dialogs_jupiter.jup_a10_actor_has_not_outfit_money");
+    CHECK(original_wallet_boundary&&inverse_wallet&&original_wallet_boundary->threshold==200&&inverse_wallet->threshold==5000);
+    auto npc_wallet=f;npc_wallet.scope.managed=tq::ManagedVisit{1,2,3,&body};
+    npc_wallet.bags.guest.custody=personal::State{};
+    auto read_wallet=[&](const sw::Rule& r,std::optional<std::uint32_t> sample){
+        return sw::evaluate(r,[&](std::uint32_t threshold){
+            return tq::verified_money_at_least(npc_wallet.bags.guest,sample,threshold);
+        });
+    };
+    auto set_wallet=[&](std::uint32_t value){
+        npc_wallet.bags.guest.money=value;npc_wallet.bags.guest.custody->money=value;
+    };
+    set_wallet(199);
+    CHECK(read_wallet(*original_wallet_boundary,199)==false);
+    CHECK(!read_wallet(*original_wallet_boundary,500)); // actual host balance is not this member's purse
+    set_wallet(200);CHECK(read_wallet(*original_wallet_boundary,200)==true);
+    set_wallet(4999);CHECK(read_wallet(*inverse_wallet,4999)==true);
+    set_wallet(5000);CHECK(read_wallet(*inverse_wallet,5000)==false);
+    CHECK(!read_wallet(*inverse_wallet,std::nullopt)); // missing wallet cannot unlock negative path
+    set_wallet(200);
+    npc_wallet.graph.nodes[1].conditions={std::string(original_wallet_boundary->callback)};
+    npc_wallet.reviewed={{"1",{{"stock_actor_wallet:"+std::string(original_wallet_boundary->callback),true}}}};
+    CHECK(sd::valid(npc_wallet));offer=pay.begin(npc_wallet,now);CHECK(offer);
+    auto original_wallet_recheck=npc_wallet;original_wallet_recheck.bags.guest.money=300;
+    original_wallet_recheck.bags.guest.custody->money=300;
+    CHECK(sd::valid(original_wallet_recheck)&&!pay.choose(original_wallet_recheck,offer->token,"0",now)&&!pay.active());
+    auto unknown_wallet_fee=npc_wallet;unknown_wallet_fee.graph.nodes[1].action="unknown_stock_fee";
+    CHECK(!sd::valid(unknown_wallet_fee)&&!pay.begin(unknown_wallet_fee,now));
+    auto arbitrary_npc_wallet=npc_wallet;arbitrary_npc_wallet.graph.nodes[1].conditions.push_back("unknown_npc_private");
+    CHECK(!sd::valid(arbitrary_npc_wallet));
+    CHECK(!sw::find("dialogs_zaton.unknown"));
+
     // Canonical stock flags are read from one immutable host snapshot. No
     // missing provider may impersonate a known absent infoportion.
     const sd::InfoFlags story_flags{"world_ready","prior_job_done"};

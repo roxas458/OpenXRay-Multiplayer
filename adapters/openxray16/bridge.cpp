@@ -1,5 +1,6 @@
 #include "bridge.hpp"
 #include "native_guest_runtime_bridge.hpp"
+#include "remote_host_transport.hpp"
 #include "ordinary_load.hpp"
 #include "dropin_authority_transport.hpp"
 #include "dropin_member_binding.hpp"
@@ -36,6 +37,7 @@ namespace oxrmp::native {
 namespace {
 using Clock=std::chrono::steady_clock;
 std::unique_ptr<Endpoint> endpoint;
+std::optional<lifetime::Mark> remote_checkpoint_attachment;
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 // Only an explicitly compiled fixture owner may borrow this Endpoint&. The
 // actual bridge reset has to retire it before epoch/Endpoint change, even
@@ -121,11 +123,19 @@ double time_now() { return std::chrono::duration<double>(Clock::now().time_since
 void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
+void retire_remote_checkpoint_attachment() noexcept {
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    if(endpoint&&remote_checkpoint_attachment)
+        (void)endpoint->stop_attached_checkpoint_transfer_listener(*remote_checkpoint_attachment);
+#endif
+    remote_checkpoint_attachment.reset();
+}
 void clear_connection() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     if(!prepared_transport.before_reset(endpoint.get(),epoch))std::abort(); // fixture only, do not delete a borrowed endpoint
     prepared_nominations.clear();prepared_party.reset();
 #endif
+    retire_remote_checkpoint_attachment();
     resident_host_open=resident_guest_requested=false;resident_guest_retry={};
     host_load=LoadStage::idle;last_stock.reset();pending_probe.reset();next_probe_capture={};probe_stage_stamp=0;probe_published_notice=false;
     rescue_inbox.clear();
@@ -429,6 +439,69 @@ bool session_ready() noexcept { return endpoint && endpoint->is_ready(); }
 bool shared_campaign() noexcept { return session_ready() && party_profile::is_campaign(profile); }
 const std::string& campaign_manifest() noexcept { static const std::string empty; return shared_campaign()?profile.manifest:empty; }
 bool is_host() noexcept { return hosting && session_ready(); }
+namespace {
+[[maybe_unused]] bool remote_host_scope(std::uint64_t expected,const Profile& target,const bootstrap::BaselineId& base)noexcept{
+    return expected&&expected==epoch&&endpoint&&is_host()&&shared_campaign()&&address=="127.0.0.1"&&
+        host_load==LoadStage::idle&&base.epoch==epoch&&bootstrap::valid_base(target,base)&&target.game==profile.game&&
+        target.adapter==profile.adapter&&target.manifest==profile.manifest&&target.protocol==profile.protocol;
+}
+}
+bool attach_remote_checkpoint_listener(std::uint64_t expected,std::uint16_t service,const Profile& target,
+    party_profile::Guid campaign,const bootstrap::BaselineId& base,std::uint64_t session,const char* ip,
+    const std::vector<remote_member_auth::CredentialPtr>& approved,const lifetime::Mark& listener,bool consent)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        if(!consent||!listener.alive()||!remote_host_scope(expected,target,base)||remote_checkpoint_attachment)return false;
+        if(!endpoint->attach_checkpoint_transfer_listener(service,target,campaign,base,session,ip,approved,listener,true))return false;
+        remote_checkpoint_attachment=listener;return true;
+    }catch(...){return false;}
+#else
+    (void)expected;(void)service;(void)target;(void)campaign;(void)base;(void)session;(void)ip;(void)approved;(void)listener;(void)consent;return false;
+#endif
+}
+bool remote_checkpoint_listener_current(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    return expected&&expected==epoch&&is_host()&&shared_campaign()&&host_load==LoadStage::idle&&
+        remote_checkpoint_attachment&&remote_checkpoint_attachment->same(listener)&&endpoint->attached_checkpoint_transfer_listener(listener);
+#else
+    (void)expected;(void)listener;return false;
+#endif
+}
+bool publish_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener,const Profile& target,
+    party_profile::Guid campaign,const bootstrap::BaselineId& base,const checkpoint_transfer::Digest& content,
+    std::shared_ptr<const Bytes> image,const lifetime::Mark& source)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        return remote_checkpoint_listener_current(expected,listener)&&remote_host_scope(expected,target,base)&&source.alive()&&
+            !source.same(listener)&&endpoint->publish_attached_checkpoint_transfer(listener,target,campaign,base,content,std::move(image),source);
+    }catch(...){return false;}
+#else
+    (void)expected;(void)listener;(void)target;(void)campaign;(void)base;(void)content;(void)image;(void)source;return false;
+#endif
+}
+bool pump_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    return remote_checkpoint_listener_current(expected,listener)&&endpoint->pump_attached_checkpoint_transfer_listener(listener);
+#else
+    (void)expected;(void)listener;return false;
+#endif
+}
+unsigned remote_checkpoint_native_waiting(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        if(!remote_checkpoint_listener_current(expected,listener))return 0;
+        unsigned waiting=0;
+        for(const auto& row:endpoint->checkpoint_native_guest_requests())if(row.live())++waiting;
+        return std::min(waiting,bootstrap::max_managed_guests);
+    }catch(...){return 0;}
+#else
+    (void)expected;(void)listener;return 0;
+#endif
+}
+void stop_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+    if(expected&&expected==epoch&&remote_checkpoint_attachment&&remote_checkpoint_attachment->same_retirement_origin(listener))
+        retire_remote_checkpoint_attachment();
+}
 bool companion_member_matches(const companion::Lease& lease,std::uint64_t peer,const companion::Evidence& actor,const personal::Binding& member) {
     return is_host()&&shared_campaign()&&endpoint->companion_matches(lease,peer,actor,member);
 }
@@ -725,6 +798,7 @@ void submit_stock_probe(const std::optional<stock_probe::Sample>& s) noexcept {
     }catch(...){fence_dropin_base();}
 }
 void fence_dropin_base() noexcept {
+    retire_remote_checkpoint_attachment();
     last_stock.reset();
     pending_probe.reset();next_probe_capture={};probe_published_notice=false;
     if(probe_stage_stamp!=UINT64_MAX)++probe_stage_stamp;

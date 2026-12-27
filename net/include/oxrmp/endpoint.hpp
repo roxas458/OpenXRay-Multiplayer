@@ -60,6 +60,20 @@ public:
     bool listen_checkpoint_transfer(std::uint16_t port,const Profile&,std::uint64_t session,const char* ip,
         const std::vector<remote_member_auth::CredentialPtr>& approved,bool consent);
     bool connect_checkpoint_transfer(std::uint16_t port,const char* ip,const party_profile::World& local_world,bool consent);
+    // Secondary, exact-address checkpoint listener owned by the established
+    // real native host Endpoint. Same native baseline, separate packet mode.
+    // These functions never create another Session, Ready, Probe or role.
+#define OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT 1
+    bool attach_checkpoint_transfer_listener(std::uint16_t port,const Profile& target,party_profile::Guid campaign,
+        const bootstrap::BaselineId& exact_native_base,std::uint64_t session,const char* ip,
+        const std::vector<remote_member_auth::CredentialPtr>& approved,lifetime::Mark host_owner,bool consent);
+    bool attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)const noexcept;
+    bool pump_attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)noexcept; // secondary only; safe same-thread paused menu
+    std::size_t attached_checkpoint_transfer_peer_count(const lifetime::Mark& host_owner)const noexcept; // authenticated readers, not players
+    bool publish_attached_checkpoint_transfer(const lifetime::Mark& host_owner,const Profile& target,
+        party_profile::Guid campaign,const bootstrap::BaselineId&,const checkpoint_transfer::Digest& mounted_content,
+        std::shared_ptr<const Bytes> immutable_image,lifetime::Mark native_source);
+    bool stop_attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)noexcept;
     // Presented map/manifest is untrusted until mutual authentication.
     // Caller observes the actual installed target-level mounted content
     // and imports an explicitly approved local credential outside poll.
@@ -416,6 +430,8 @@ public:
     bool active() const;
     bool is_ready() const;
 private:
+    bool publish_checkpoint_transfer_impl(const Profile&,party_profile::Guid,const bootstrap::BaselineId&,
+        const checkpoint_transfer::Digest&,std::shared_ptr<const Bytes>,lifetime::Mark,const lifetime::Mark*);
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
     bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay);
     bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
