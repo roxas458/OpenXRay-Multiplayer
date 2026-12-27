@@ -86,6 +86,19 @@ int main(int argc,char** argv){
  for(std::size_t n=0;n<copied.members.size();++n)CHECK(copied.members[n].key.player()==closed.members[n].key.player()&&copied.members[n].state==closed.members[n].state&&copied.members[n].expected_revision==closed.members[n].expected_revision);
  CHECK(store.copy_closed_checkpoint(profile,campaign,b,c,approved,closed.members).status==pp::Status::restored);
  CHECK(store.copy_closed_checkpoint(profile,campaign,b,c,approved,altered).status==pp::Status::conflict);
+ // Cross-level arrival copies the identical stable binding records only
+ // under the new coherent target profile and independently verified key.
+ auto target=profile;target.adapter="openxray16:jupiter";
+ const pp::CheckpointKey arrival{oxrmp::campaign_level_id(target.adapter),555,900};
+ auto foreign=target;foreign.manifest+="x";
+ CHECK(store.copy_closed_checkpoint(profile,foreign,campaign,b,arrival,approved,closed.members).status==pp::Status::invalid);
+ CHECK(store.copy_closed_checkpoint(profile,profile,campaign,b,arrival,approved,closed.members).status==pp::Status::invalid);
+ CHECK(store.copy_closed_checkpoint(profile,target,campaign,b,arrival,approved,altered).status==pp::Status::conflict);
+ const auto carried=store.copy_closed_checkpoint(profile,target,campaign,b,arrival,approved,closed.members);
+ CHECK(carried.status==pp::Status::created&&carried.members.size()==closed.members.size());
+ CHECK(store.load_closed_checkpoint(target,campaign,arrival,approved).status==pp::Status::restored);
+ CHECK(store.copy_closed_checkpoint(profile,target,campaign,b,arrival,approved,closed.members).status==pp::Status::restored);
+ for(std::size_t n=0;n<carried.members.size();++n)CHECK(carried.members[n].key.player()==closed.members[n].key.player()&&carried.members[n].state==closed.members[n].state&&carried.members[n].expected_revision==closed.members[n].expected_revision);
  auto after_fox=store.join(*fox,pp::Arrival::returning),after_raven=store.join(*raven,pp::Arrival::returning);
  CHECK(after_fox.record->revision==before_fox.record->revision&&after_fox.record->state==before_fox.record->state);
  CHECK(after_raven.record->revision==before_raven.record->revision&&after_raven.record->state==before_raven.record->state);

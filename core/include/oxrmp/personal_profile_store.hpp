@@ -32,8 +32,15 @@ public:
     // An approved but not yet enrolled member has no profile; no starter or
     // per-member rewrite is performed. These helpers are not admission.
     CheckpointResult load_closed_checkpoint(const Profile&,Guid,CheckpointKey,const std::vector<Guid>& approved) const noexcept;
-    CheckpointResult copy_closed_checkpoint(const Profile&,Guid,CheckpointKey source,CheckpointKey destination,
-        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected) const noexcept;
+    CheckpointResult copy_closed_checkpoint(const Profile& profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected) const noexcept{
+        return copy_closed_checkpoint(profile,profile,campaign,source,destination,approved,expected);
+    }
+    // Same exact campaign identity, independently proven destination level.
+    // The durable member IDs never change with a level's adapter name.
+    CheckpointResult copy_closed_checkpoint(const Profile& source_profile,const Profile& destination_profile,Guid,
+        CheckpointKey source,CheckpointKey destination,const std::vector<Guid>& approved,
+        const std::vector<CheckpointMember>& expected) const noexcept;
     Result join(const Binding& key,Arrival arrival,StarterKit kit=StarterKit::standard) const noexcept{return access(key,arrival,nullptr,0,kit); }
     // Caller presents the revision it actually observed. This API has no reset,
     // undo or "overwrite whatever exists" mode.

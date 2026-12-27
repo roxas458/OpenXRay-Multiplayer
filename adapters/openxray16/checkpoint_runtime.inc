@@ -215,15 +215,18 @@ bool gate_exit(NET_Packet& p) {
         // A marked launcherless host must preserve the exact campaign
         // namespace across a verified native arrival, even with no guests.
         const bool menu_carry=party_rollback::menu_host_marked();
-        if(menu_carry&&!menu_host_route::no_private_members(party_rollback::host_package_directory())){
-            notice("Marked host campaign directory or private group cannot be safely carried; load its verified checkpoint before travel.");return true;
+        const SyncFrame route_frame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
+        if(menu_carry&&!private_route_native::prepare_menu_host(x->target_name,route_frame.nonce,route_frame.changer,route_frame.tx)){
+            notice(tr("Marked host or private party cannot be carried. Load its verified common checkpoint before travel.",
+                u8"Общая точка или личные рюкзаки не подтверждены. Загрузите проверенное общее сохранение перед переходом."));return true;
         }
         std::optional<SyncFrame> private_frame;
         if(private_mode){
-            private_frame=SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
+            private_frame=route_frame;
             const auto prepared=private_route_native::prepare(x->target_name,x->graph,x->node,{x->pos.x,x->pos.y,x->pos.z},{x->angle.x,x->angle.y,x->angle.z},
                 private_frame->nonce,private_frame->changer,private_frame->tx);
             if(prepared==private_route_native::Preparation::blocked){
+                private_route_native::cancel_before_writer();
                 notice(tr("Private checkpoint not verified. Pick up any private drops and save before travel.",
                     u8"Личный checkpoint не подтверждён. Подберите личные вещи и сохранитесь перед переходом."));return true;
             }
@@ -233,7 +236,7 @@ bool gate_exit(NET_Packet& p) {
         if(!party_rollback::begin_travel()){release_fence();return true;}
         // An empty roster still uses the verified, immutable arrival-save path.
         // The source is frozen against late joins until the native teardown.
-        const SyncFrame f=private_frame?*private_frame:SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
+        const SyncFrame f=route_frame;
         ++sequence;
         s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();s.arrival_frame=f;
         s.unaccompanied=true;s.replaying=true;s.menu_carry=menu_carry;
@@ -310,11 +313,11 @@ bool finish_arrival_witness(bool native_success) noexcept{
     const bool group_accepted=!s.private_carry||private_route_native::seal(proof);
     const bool menu_accepted=!s.menu_carry||private_route_native::seal_menu_host(proof);
     const bool accepted=custody&&group_accepted&&menu_accepted;
-    if(s.private_carry&&!accepted)Msg("! OXRMP: private destination group not sealed; stock departure vetoed");
+    if((s.private_carry||s.menu_carry)&&!accepted)Msg("! OXRMP: private destination group not sealed; stock departure vetoed");
     else if(proof)Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (%s)",
         static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),
         static_cast<unsigned long long>(proof->image->bytes.size()),static_cast<unsigned long long>(proof->image->receipt),
-        static_cast<unsigned long long>(proof->world->journal.digest),s.private_carry?"private group sealed":"no private carry");
+        static_cast<unsigned long long>(proof->world->journal.digest),s.private_carry||s.menu_carry?"verified private/marked host carry":"no private carry");
     return accepted;
 }
 void travel_outcome(bool ok) {

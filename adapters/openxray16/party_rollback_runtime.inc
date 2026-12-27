@@ -380,7 +380,7 @@ std::filesystem::path host_package_directory() noexcept{
     }catch(...){return {};}
 }
 namespace impl {
-std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope()noexcept{
+std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travelling=false)noexcept{
     try{
         // No actual live or retiring player may be represented by an older
         // private group. The real loaded receipt is cleared on any newer
@@ -389,8 +389,17 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope()noexcept{
         if(!menu_host_marked()||dropin_local::opt_in()||r.package||!native::is_host()||!native::shared_campaign()||
            !native::session_ready()||!native::sync_members().empty()||!private_owner_retired()||
            pending_inventory::managed_requested()||pending_inventory::route_enabled()||
-           !native::companion_authority().open()||!matching_host_actor()||!safe_save()||native::ordinary_host_pending())return {};
-        const auto owner=host_writer_scope();const auto loaded=host_loaded_checkpoint();const auto transfer=host_package_directory();
+           !native::companion_authority().open()||!matching_host_actor()||native::ordinary_host_pending()||
+           (travelling?(checkpoints::travel_active()||!engine()||!g_actor->g_Alive()||g_actor->GetfHealth()<=0.f||
+                r.managed_frozen||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load):!safe_save()))return {};
+        const auto world=campaign_world::capture();
+        // The native route may begin inside an original guide dialogue.
+        // Do not invoke a host save or its no-dialogue context: only exact
+        // live stock owner and actual marked completed reader are observed.
+        const auto owner=travelling?save_world_witness::Scope{world,r.epoch,r.level,g_actor->ID(),{1}}:host_writer_scope();
+        if(travelling&&(!owner_epoch||owner_epoch!=r.epoch||r.epoch!=native::connection_epoch()||loaded_registry_bad))return {};
+        const auto loaded=travelling?private_loaded.current(loaded_lineage,world,r.level,g_actor->ID(),native_reader_world()):host_loaded_checkpoint();
+        const auto transfer=host_package_directory();
         if(!owner.valid()||!loaded||!g_pGameLevel||owner.actor!=0||owner.members.size()!=1||!dropin_local::io::separate(transfer,directory()))return {};
         auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
         if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||!local->flags.bLocal||

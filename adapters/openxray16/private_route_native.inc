@@ -14,6 +14,7 @@ using State=personal_checkpoint_native::CaptureState;
 namespace pr=personal_route_carry;
 std::unique_ptr<Run> run;
 std::optional<menu_host_route::Run> menu_run;
+std::unique_ptr<menu_host_loaded_group::Travel> menu_group;
 bool menu_writing=false;
 std::optional<private_route_run::ArrivalExport> follow;
 // Value-only reservation left by an actual committed departure. A failed
@@ -65,7 +66,7 @@ Preparation prepare(const std::string& level_name,std::uint32_t graph,std::uint3
     pending_inventory::finish_route_source(source,false,true);
     return Preparation::blocked;
 }
-void cancel_before_writer()noexcept{abort_unsealed(true);}
+void cancel_before_writer()noexcept{menu_group.reset();abort_unsealed(true);}
 bool seal(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
     if(!run||run->phase()!=Phase::prepared||!run->source())return false;
     try{
@@ -77,15 +78,34 @@ bool seal(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
     if(run){run->invalidate();run.reset();scenes.clear();}
     return false;
 }
+// Called before the actual route freezes transport and clears loaded-reader
+// state. Only an already exact dormant group can accompany the stock writer.
+bool prepare_menu_host(const std::string& target,std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction)noexcept{
+    try{
+        if(run||follow||menu_run||menu_group||expected_departure||!party_rollback::menu_host_marked())return false;
+        const auto transfer=party_rollback::host_package_directory();
+        if(menu_host_route::no_private_members(transfer))return true;
+        if(!party_rollback::native_custody_clear()||party_rollback::native_write_blocked())return false;
+        const auto scope=party_rollback::impl::menu_loaded_group_scope(true);
+        if(!scope||scope->transfer!=transfer)return false;
+        auto profile=scope->profile;profile.adapter="openxray16:"+target;
+        auto group=menu_host_loaded_group::Travel::begin(*scope,std::move(profile),nonce,changer,transaction);
+        if(!group)return false;
+        menu_group=std::make_unique<menu_host_loaded_group::Travel>(std::move(*group));
+        return true;
+    }catch(...){menu_group.reset();return false;}
+}
 bool seal_menu_host(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
     try{
         if(!proof||run||follow||menu_run||expected_departure||!party_rollback::menu_host_marked()||
            !native::sync_members().empty()||!party_rollback::impl::private_owner_retired()||
-           !scenes.capture_source(actual_scene()))return false;
-        auto next=menu_host_route::Run::seal(*proof,party_rollback::impl::directory(),party_rollback::host_package_directory(),party_rollback::impl::now());
+           (menu_group&&(dropin_local::opt_in()||pending_inventory::managed_requested()||pending_inventory::route_enabled()||
+               !menu_group->source_reader_current(party_rollback::impl::native_reader_world())))||
+           !scenes.capture_source(actual_scene())){menu_group.reset();return false;}
+        auto next=menu_host_route::Run::seal(*proof,party_rollback::impl::directory(),party_rollback::host_package_directory(),party_rollback::impl::now(),std::move(menu_group));
         if(!next){scenes.clear();return false;}
         menu_run.emplace(std::move(*next));return true;
-    }catch(...){scenes.clear();return false;}
+    }catch(...){menu_group.reset();scenes.clear();return false;}
 }
 void departed(bool ok)noexcept{
     if(menu_run){
@@ -105,7 +125,7 @@ void departed(bool ok)noexcept{
     if(!ok||!scenes.departed(actual_scene())||!run->departed(ok)){run->invalidate();run.reset();scenes.clear();}
 }
 void invalidate()noexcept{
-    follow.reset();menu_run.reset();menu_writing=false;
+    follow.reset();menu_run.reset();menu_group.reset();menu_writing=false;
     abort_unsealed(false);
     if(run){run->invalidate();run.reset();}
     scenes.clear();
@@ -122,6 +142,7 @@ void scene_birth(const void* scene)noexcept{
 void scene_teardown(const void* scene,bool retiring)noexcept{
     // Stock calls both net_Stop and ~CLevel. Preserve repeated retirement
     // ONLY of the exact old CLevel birth, even after normal State was reset.
+    if(menu_group&&retiring){menu_group.reset();invalidate();return;}
     if((run||follow||menu_run)&&!scenes.teardown(scene,retiring))invalidate();
 }
 bool requires_arrival_pin(const char* slot)noexcept{

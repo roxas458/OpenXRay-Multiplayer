@@ -1,6 +1,7 @@
 #pragma once
 #include "pending_inventory_startup.hpp"
 #include "save_world_witness.hpp"
+#include "native_arrival_writer.hpp"
 #include "remote_host_campaign.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include <thread>
@@ -89,4 +90,86 @@ public:
         }catch(...){return false;}
     }
 };
+// Dormant members neither exist in the source stock scene nor own a pending
+// native body. Capture their *exact already persisted* independent records
+// before freeze retires the real loaded-reader receipt. The stock arrival
+// writer's verified new bytes are the sole authority for the destination key.
+class Travel final {
+    Scope source_;
+    Profile target_;
+    std::vector<personal::Guid> approved_;
+    pending_inventory::Members members_;
+    std::uint64_t nonce_{},changer_{};
+    std::uint32_t transaction_{};
+    const std::thread::id thread_=std::this_thread::get_id();
+    bool attempted_{};
+    std::optional<personal::CheckpointKey> arrival_;
+    Travel(Scope source,Profile target,std::vector<personal::Guid> approved,pending_inventory::Members members,
+           std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction):
+        source_(std::move(source)),target_(std::move(target)),approved_(std::move(approved)),members_(std::move(members)),
+        nonce_(nonce),changer_(changer),transaction_(transaction){}
+    bool same_credentials()const{
+        const auto a=remote_member_auth::members(remote_member_auth::Role::host,source_.profile,source_.reader.campaign,true);
+        const auto b=remote_member_auth::members(remote_member_auth::Role::host,target_,source_.reader.campaign,true);
+        return a&&b&&*a==approved_&&*b==approved_;
+    }
+    bool source_current()const{
+        if(thread_!=std::this_thread::get_id()||!valid(source_)||!same_credentials())return false;
+        const personal::Store store(source_.transfer.parent_path());
+        const auto actual=store.load_closed_checkpoint(source_.profile,source_.reader.campaign,source_.reader.key,approved_);
+        return managed_group(actual,source_,approved_)&&pending_inventory::same_members(actual.members,members_);
+    }
+public:
+    Travel(Travel&&)=default;Travel(const Travel&)=delete;
+    static std::optional<Travel> begin(Scope actual,Profile target,std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction)noexcept{
+        try{
+            if(!valid(actual)||!nonce||!changer||!transaction||!party_profile::is_campaign(target)||
+               target.game!=actual.profile.game||target.protocol!=actual.profile.protocol||target.manifest!=actual.profile.manifest||
+               campaign_level_id(target.adapter)==actual.reader.key.level)return {};
+            const auto approved=remote_member_auth::members(remote_member_auth::Role::host,actual.profile,actual.reader.campaign,true);
+            if(!approved)return {};
+            const personal::Store store(actual.transfer.parent_path());
+            auto group=store.load_closed_checkpoint(actual.profile,actual.reader.campaign,actual.reader.key,*approved);
+            if(!managed_group(group,actual,*approved))return {};
+            // State carries only private value identities/condition/counters;
+            // no source scene object/graph/stock item owner ID is copied.
+            // Transient drug or currently unsupported worn-state remains
+            // fenced by managed_group, never normalized for a new map.
+            Travel out(std::move(actual),std::move(target),*approved,std::move(group.members),nonce,changer,transaction);
+            return out.source_current()?std::optional<Travel>(std::move(out)):std::nullopt;
+        }catch(...){return {};}
+    }
+    bool source_reader_current(pending_inventory::ReaderWorld live)const noexcept{
+        return thread_==std::this_thread::get_id()&&!attempted_&&live==source_.reader.reader;
+    }
+    bool seal_arrival(const native_arrival_writer::Proof& proof,const std::filesystem::path& transfer)noexcept{
+        if(thread_!=std::this_thread::get_id()||attempted_)return false;
+        attempted_=true;
+        try{
+            auto destination=source_.owner;destination.level=campaign_level_id(target_.adapter);
+            if(transfer!=source_.transfer||!(proof.source_scope==source_.owner)||!(proof.scope==destination)||
+               proof.campaign!=source_.reader.campaign||proof.nonce!=nonce_||proof.changer!=changer_||proof.transaction!=transaction_||
+               !proof.image||!proof.world||!(proof.world->party==destination)||!proof.world->object_digest||!proof.world->journal.digest||
+               !source_current())return false;
+            const personal::CheckpointKey key{destination.level,proof.image->receipt,proof.image->bytes.size()};
+            const personal::Store store(transfer.parent_path());
+            // Compare source exact roster, each existing profile revision and
+            // destination no-clobber publication in the very same Store lock.
+            const auto copied=store.copy_closed_checkpoint(source_.profile,target_,source_.reader.campaign,source_.reader.key,key,approved_,members_);
+            if((copied.status!=personal::Status::created&&copied.status!=personal::Status::restored)||
+               !pending_inventory::same_members(copied.members,members_))return false;
+            arrival_=key;
+            return current(transfer,key);
+        }catch(...){return false;}
+    }
+    bool current(const std::filesystem::path& transfer,personal::CheckpointKey arrival)const noexcept{
+        try{
+            if(!arrival_||transfer!=source_.transfer||!resident_inventory::same_checkpoint(*arrival_,arrival)||!source_current())return false;
+            const personal::Store store(transfer.parent_path());
+            const auto actual=store.load_closed_checkpoint(target_,source_.reader.campaign,arrival,approved_);
+            return actual.status==personal::Status::restored&&pending_inventory::same_members(actual.members,members_)&&same_credentials();
+        }catch(...){return false;}
+    }
+};
+
 }
