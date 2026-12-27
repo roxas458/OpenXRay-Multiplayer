@@ -106,6 +106,12 @@ inline const char* original_section(const personal::Item& row){
 #if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
     if(row.kind==personal::Kind::weapon)return original_weapon_section(row);
 #endif
+    if(row.kind==personal::Kind::ammo){
+        if(!row.native_ammo||!native_weapon::private_cartridge_index(*row.native_ammo))return nullptr;
+        const auto* sect=native_weapon::ammo_section(*row.native_ammo);if(!sect)return nullptr;
+        const auto cls=installed_value(sect,"class");const auto count=installed_number(sect,"box_size");
+        return cls&&(*cls=="AMMO_S"||*cls=="AMMO")&&count&&row.count<=*count?sect:nullptr;
+    }
     if(row.native_outfit)return row.kind==personal::Kind::jacket&&*row.native_outfit==personal::OutfitSection::sunrise?"stalker_outfit":nullptr;
     return section(row.kind);
 }

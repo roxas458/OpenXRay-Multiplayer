@@ -17,12 +17,12 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
 constexpr bool supported(na::Verb op)noexcept{
     return op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||
-        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
+        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
 constexpr bool deferred(na::Verb op)noexcept{
-    return op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::pickup_weapon||
+    return op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
         na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
@@ -47,7 +47,7 @@ inline bool available(na::Verb verb,const na::Outcome& o){
 }
 inline bool same_bag(const na::Outcome& a,const na::Outcome& b){
     return a.inventory_known&&b.inventory_known&&a.medkits==b.medkits&&a.bandages_known==b.bandages_known&&a.bandages==b.bandages&&
-        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&a.weapon.owned==b.weapon.owned&&a.weapon.selected==b.weapon.selected&&
+        a.weapon.known==b.weapon.known&&a.weapon.present==b.weapon.present&&a.weapon.hand==b.weapon.hand&&a.weapon.rounds==b.weapon.rounds&&na::same_reserves(a.weapon,b.weapon)&&a.weapon.reserve==b.weapon.reserve&&a.weapon.section==b.weapon.section&&a.weapon.capacity==b.weapon.capacity&&a.weapon.owned==b.weapon.owned&&a.weapon.selected==b.weapon.selected&&
         a.extended.known==b.extended.known&&a.extended.counts==b.extended.counts&&
         a.jacket_known==b.jacket_known&&a.jacket_carried==b.jacket_carried&&a.jacket_active==b.jacket_active&&
         a.echo_known==b.echo_known&&a.echo_carried==b.echo_carried&&a.echo_active==b.echo_active&&a.medusa_known==b.medusa_known&&a.medusa_carried==b.medusa_carried;
@@ -69,11 +69,18 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
     auto projected=before;
     if(req.verb==na::Verb::use_medkit){if(!before.medkits)return false;--projected.medkits;}
     else if(req.verb==na::Verb::pickup_weapon){
-        if(!reply.value.native_weapon_pickup||reply.value.weapon.reserve!=before.weapon.reserve||reply.value.weapon.hand!=before.weapon.hand||
+        if(!reply.value.native_weapon_pickup||!na::same_reserves(reply.value.weapon,before.weapon)||reply.value.weapon.hand!=before.weapon.hand||
            na::weapon_count(reply.value.weapon)!=na::weapon_count(before.weapon)+1u)return false;
         if(before.weapon.hand&&(reply.value.weapon.section!=before.weapon.section||reply.value.weapon.capacity!=before.weapon.capacity||reply.value.weapon.rounds!=before.weapon.rounds||
            (before.weapon.selected&&reply.value.weapon.selected!=before.weapon.selected)))return false;
         projected.weapon=reply.value.weapon;
+    }
+    else if(req.verb==na::Verb::pickup_ammo){
+        const auto idx=native_weapon::private_cartridge_index(reply.value.native_ammo_pickup);
+        if(!idx||!reply.value.native_ammo_count||!reply.value.weapon.reserves_known)return false;
+        auto expected=na::reserve_counts(before.weapon);if(expected[*idx])return false;
+        expected[*idx]=reply.value.native_ammo_count;if(expected!=na::reserve_counts(reply.value.weapon))return false;
+        projected.weapon.reserves_known=true;projected.weapon.reserves=expected;projected.weapon.reserve=expected[na::reserve_channel(projected.weapon)];
     }
     else if(req.verb==na::Verb::pickup_medkit||req.verb==na::Verb::take_box_medkit){if(before.medkits>=personal::capacity)return false;++projected.medkits;}
     else if(req.verb==na::Verb::take_box_bandage){if(!before.bandages_known||before.bandages>=personal::capacity)return false;++projected.bandages;}

@@ -2,6 +2,7 @@
 #include "pending_inventory_activation.hpp"
 #include "personal_checkpoint_native.hpp"
 #include "managed_world_drop.hpp"
+#include "managed_pm_recipe.hpp"
 #include "managed_jacket_wear_receipt.hpp"
 #include "managed_echo_active.hpp"
 #include "oxrmp/campaign.hpp"
@@ -87,22 +88,35 @@ inline bool closed_pm_continuity(const personal::State& prior,const personal::St
     const auto weapon=[](const personal::State& state){return std::find_if(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind);});};
     const auto old_pm=weapon(prior),first=weapon(audited);
     const auto number=[](const personal::State& state){return std::count_if(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind);});};
-    if(old_pm==prior.items.end())return first==audited.items.end()||(first->kind==personal::Kind::pm&&number(audited)==1); // historical legacy first confirmation only, no generic mint
-    if(number(prior)!=number(audited))return false;
-    unsigned before_rounds=0,after_rounds=0,loaded_from_reserve=0;
+    const auto old_count=number(prior),new_count=number(audited);
+    // Historical first legacy PM confirmation still permitted, but cannot
+    // silently introduce any V12 carrier or generic weapon identity.
+    if(old_pm==prior.items.end()&&first!=audited.items.end()&&
+       (first->kind!=personal::Kind::pm||new_count!=1))return false;
+    if(old_count&&number(prior)!=number(audited))return false;
+    std::array<unsigned,native_weapon::private_cartridges.size()> before_rounds{},after_rounds{},loaded_from_reserve{};
     for(auto at=prior.items.begin();at!=prior.items.end();++at)if(personal::weapon_kind(at->kind)){
         const auto pm=std::find_if(audited.items.begin(),audited.items.end(),[&](const auto& row){return row.id==at->id;});
         if(pm==audited.items.end()||pm->id!=at->id||pm->kind!=at->kind||!(pm->native_weapon==at->native_weapon))return false;
         const auto old_value=personal::condition_float(*at),value=personal::condition_float(*pm);
-        if(!old_value||!value||*value>*old_value)return false;
-        before_rounds+=at->rounds;after_rounds+=pm->rounds;
-        if(pm->rounds>at->rounds)loaded_from_reserve+=pm->rounds-at->rounds;
+        const auto channel=native_weapon::private_cartridge_index(pm_recipe::loaded_ammo(*at));
+        if(!old_value||!value||*value>*old_value||!channel)return false;
+        before_rounds[*channel]+=at->rounds;after_rounds[*channel]+=pm->rounds;
+        if(pm->rounds>at->rounds)loaded_from_reserve[*channel]+=pm->rounds-at->rounds;
     }
-    const auto old_box=kind(prior,personal::Kind::ammo9x18),box=kind(audited,personal::Kind::ammo9x18);
-    if(box!=audited.items.end()&&(old_box==prior.items.end()||box->id!=old_box->id||box->count>old_box->count))return false;
-    const unsigned old_reserve=old_box==prior.items.end()?0u:old_box->count,new_reserve=box==audited.items.end()?0u:box->count;
-    const unsigned before=before_rounds+old_reserve,after=after_rounds+new_reserve;
-    return new_reserve<=old_reserve&&loaded_from_reserve<=old_reserve-new_reserve&&after<=before;
+    for(unsigned channel=0;channel<native_weapon::private_cartridges.size();++channel){
+        const auto same_ammo=[&](const personal::Item& row){return personal::ammo_kind(row.kind)&&personal::ammo_type(row)==native_weapon::private_cartridges[channel];};
+        const auto old_box=std::find_if(prior.items.begin(),prior.items.end(),same_ammo),box=std::find_if(audited.items.begin(),audited.items.end(),same_ammo);
+        // The narrow historical first PM confirmation above may retain its
+        // legacy starter box only. New V12 objects require pickup proof.
+        if(box!=audited.items.end()&&(old_box==prior.items.end()||box->id!=old_box->id||box->kind!=old_box->kind||box->native_ammo!=old_box->native_ammo||box->count>old_box->count)){
+            if(old_count||!new_count||channel!=0||box->kind!=personal::Kind::ammo9x18||old_box!=prior.items.end())return false;
+            continue;
+        }
+        const unsigned old_reserve=old_box==prior.items.end()?0u:old_box->count,new_reserve=box==audited.items.end()?0u:box->count;
+        if(new_reserve>old_reserve||loaded_from_reserve[channel]>old_reserve-new_reserve||after_rounds[channel]+new_reserve>before_rounds[channel]+old_reserve)return false;
+    }
+    return true;
 }
 // In-process handoff from immutable prior host group to actual native actor,
 // and back BEFORE destruction. Only a separate, verified native writer seals.
@@ -247,7 +261,7 @@ public:
         if(!(expected==worn))return false; // every other item/slot/condition/currency unchanged
         const auto& member=base_->member;
         const auto bytes=personal::encode(member.key,{member.expected_revision,worn});
-        if(bytes.size()<8||(bytes[4]!=9&&((bytes[4]!=10&&bytes[4]!=11)||!(bytes[7]&16))))return false;
+        if(bytes.size()<8||(bytes[4]!=9&&((bytes[4]!=10&&bytes[4]!=11&&bytes[4]!=12)||!(bytes[7]&16))))return false;
         const auto decoded=personal::decode(member.key,bytes);
         return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
             pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;
@@ -390,6 +404,12 @@ public:
     // subsequent captures must retain the exact descriptor and conserve ammo.
     bool note_weapon_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
         if(!owns(owner)||!base_||key.kind!=personal::Kind::weapon||!key.weapon||!key.serial||!key.bag.alive()||
+           !snapshot_live(*base_,owner,before))return false;
+        const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
+        captured_=audited;return true;
+    }
+    bool note_ammo_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!owns(owner)||!base_||key.kind!=personal::Kind::ammo||!key.ammo||!key.serial||!key.bag.alive()||
            !snapshot_live(*base_,owner,before))return false;
         const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
         captured_=audited;return true;

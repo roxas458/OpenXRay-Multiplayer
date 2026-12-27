@@ -60,9 +60,11 @@ inline std::optional<Plan> project(const personal::State& before){
     const personal::Item* pm=nullptr;const personal::Item* ammo=nullptr;
     for(const auto& row:before.items){
         if(personal::weapon_kind(row.kind)&&(!before.hand?!pm:row.id==before.hand)){pm=&row;}
-        else if(row.kind==personal::Kind::ammo9x18){if(ammo)return {};ammo=&row;}
     }
-    if(!pm||!ammo||!pm_recipe::item(*pm)||!pm_recipe::legacy_reserve_matches(*pm)||pm->rounds>=pm_recipe::capacity_for(*pm)||!ammo->count)return {};
+    if(!pm||!pm_recipe::item(*pm))return {};
+    for(const auto& row:before.items)if(personal::ammo_kind(row.kind)&&personal::ammo_type(row)==pm_recipe::loaded_ammo(*pm)){
+        if(ammo)return {};ammo=&row;}
+    if(!ammo||pm->rounds>=pm_recipe::capacity_for(*pm)||!ammo->count)return {};
     const auto n=std::min<unsigned>(pm_recipe::capacity_for(*pm)-pm->rounds,ammo->count);
     if(!n)return {};
     Plan plan{before,before,*pm,*pm,*ammo,*ammo,static_cast<std::uint8_t>(n)};

@@ -22,7 +22,7 @@ for f in ('tools/patch_host_resources.py','tools/patch_host_participant.py','too
     assert 'template<class> friend class oxrmp::managed_supply::LocalStock;' in read(f)
 cart=read(a+'managed_stock_cartridge.hpp')
 ordered(cart,'native_weapon::Ammo loaded','loaded==b.loaded','read(native_weapon::Ammo selected','pm_recipe::alternate_for(selected)','out.loaded=selected','native_weapon::ammo_section(recipe.loaded)','!std::strcmp(actual.m_ammoSect.c_str(),expected)')
-assert 'legacy_reserve_matches(*pm)' in read(a+'managed_pm_reload.hpp')
+assert 'personal::ammo_type(row)==pm_recipe::loaded_ammo(*pm)' in read(a+'managed_pm_reload.hpp')
 source_ptr='static_cast<const CGameObject*>(&weapon.stock_weapon())'
 for f in ('native_guest_registry.hpp','managed_medkit_registry.inc'):
     s=read(a+f);assert source_ptr in s and 'static_cast<const CGameObject*>(&weapon)' not in s

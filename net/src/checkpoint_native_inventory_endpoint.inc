@@ -106,10 +106,11 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false;
         value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=false;
         value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;
+        value.ammo_pickup_available=false;value.native_ammo_pickup=native_weapon::Ammo::none;value.native_ammo_count=0;
         value.native_discharge=0;value.native_discharge_flight=false;
         return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;
     }
-    if(inv.pending)return na::Outcome{now-inv.sent_at<(na::world_verb(inv.pending->intent->verb)||inv.pending->intent->verb==na::Verb::pickup_weapon?
+    if(inv.pending)return na::Outcome{now-inv.sent_at<(na::world_verb(inv.pending->intent->verb)||(inv.pending->intent->verb==na::Verb::pickup_weapon||inv.pending->intent->verb==na::Verb::pickup_ammo)?
         std::chrono::seconds(10):std::chrono::seconds(3))?na::Status::waiting:na::Status::recovery};
     return inv.reply&&(inv.ordinal||inv.reply->value.inventory_known)?std::optional<na::Outcome>{inv.reply->value}:std::nullopt;
 }

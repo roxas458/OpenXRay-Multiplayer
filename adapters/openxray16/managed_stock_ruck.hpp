@@ -124,7 +124,7 @@ private:
     }
     bool unit_ok(const Unit& u,bool linked,bool in_escrow=false,bool held=false,bool worn=false) const {
         if(!u.local||!u.entity||!u.born.mark().alive()||settings_!=pSettings)return false;
-        const bool pm=personal::weapon_kind(u.kind),ammo=u.kind==personal::Kind::ammo9x18,jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
+        const bool pm=personal::weapon_kind(u.kind),ammo=personal::ammo_kind(u.kind),jacket=u.kind==personal::Kind::jacket,echo=u.kind==personal::Kind::echo,medusa=u.kind==personal::Kind::medusa;
         // The immutable installed recipe was checked at construction. On every
         // bag census recheck only live factory/section identity plus actual native state.
         const auto r=resident_inventory::NativeSupply::private_identity(u.kind);if((!pm&&!ammo&&!jacket&&!echo&&!medusa&&!r)||((pm||ammo)&&in_escrow)||(held&&((!pm&&!echo)||!linked||in_escrow))||(worn&&(!jacket||!linked||in_escrow||held)))return false;
@@ -148,7 +148,7 @@ private:
             if(!actual||actual->kind!=u.kind||actual->id!=u.logical||actual->count!=1)return false;
         }else if(ammo){
             const auto actual=ammo_exact(*u.local,e,u.logical);
-            if(!actual||actual->kind!=personal::Kind::ammo9x18||actual->id!=u.logical||!actual->count)return false;
+            if(!actual||actual->kind!=u.kind||actual->id!=u.logical||!actual->count)return false;
         }else if(jacket){
             // Native item/CSE and exact stock protection table if actually worn;
             // live profile admission remains closed until all condition lanes are safe.
@@ -348,7 +348,7 @@ public:
         for(const auto& row:s.items)n+=pending_inventory::managed_unit_count(row);
         next.reserve(n);inv_.m_ruck.reserve(n);inv_.m_all.reserve(n);se_.children.reserve(n);
         for(const auto& row:s.items){
-            const bool pm=personal::weapon_kind(row.kind),ammo=row.kind==personal::Kind::ammo9x18,jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo,medusa=row.kind==personal::Kind::medusa;
+            const bool pm=personal::weapon_kind(row.kind),ammo=personal::ammo_kind(row.kind),jacket=row.kind==personal::Kind::jacket,echo=row.kind==personal::Kind::echo,medusa=row.kind==personal::Kind::medusa;
             const auto r=resident_inventory::NativeSupply::private_recipe(row.kind);
             if(pm?row.count!=1:ammo?!ammo_recipe::item(row):jacket?!jacket_recipe::owned_item(row):echo?!echo_recipe::item(row):medusa?!medusa_recipe::item(row):!r)return false;
             for(unsigned k=0;k<pending_inventory::managed_unit_count(row);++k){
@@ -546,7 +546,7 @@ private:
                 const auto row=pm_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual native condition and loaded rounds
-            }else if(u.kind==personal::Kind::ammo9x18){
+            }else if(personal::ammo_kind(u.kind)){
                 const auto row=ammo_exact(*u.local,*u.entity,u.logical);
                 if(!row||(!s.items.empty()&&s.items.back().id==u.logical))return {};
                 s.items.push_back(*row); // actual single box's remaining cartridges
@@ -1100,7 +1100,7 @@ public:
         std::size_t weapon_at=units_.size(),ammo_at=units_.size();
         for(std::size_t n=0;n<units_.size();++n){const auto& u=units_[n];
             if(personal::weapon_kind(u.kind)&&u.logical==plan->pm_before.id)weapon_at=n;
-            if(u.kind==personal::Kind::ammo9x18&&u.logical==plan->ammo_before.id)ammo_at=n;}
+            if(personal::ammo_kind(u.kind)&&u.logical==plan->ammo_before.id)ammo_at=n;}
         if(weapon_at>=units_.size()||ammo_at>=units_.size()||weapon_at==ammo_at)return {};
         auto& weapon=units_[weapon_at];auto& ammo=units_[ammo_at];
         auto* pm=dynamic_cast<LocalPM*>(weapon.local.get());auto* box=dynamic_cast<LocalAmmo*>(ammo.local.get());
@@ -1115,13 +1115,14 @@ public:
                !actual(*weapon.entity)||!actual(*ammo.entity)||!shape(se_))return {};
             const auto w=pm_exact(*weapon.local,*weapon.entity,weapon.logical),a=ammo_exact(*ammo.local,*ammo.entity,ammo.logical);
             if(!w||!a||!(*w==pm_before)||!(*a==ammo_before))return {};
-            recipe=ammo_recipe::read(ammo_before);if(!recipe)return {};
+            recipe=ammo_recipe::read(ammo_before);if(!recipe||recipe->loaded!=pm_recipe::loaded_ammo(pm_before))return {};
+            const auto* section=native_weapon::ammo_section(recipe->loaded);if(!section)return {};
             fmj_index=pm->stock_weapon().GetAmmoType();
             // Preload genuine homogeneous stock cartridges with the exact
             // locally installed PM FMJ index. CWeaponAmmo::Get keeps some
             // cartridge fields; independently require the COMPLETE actual
             // stock output before any cartridge can credit the magazine.
-            for(unsigned n=0;n<plan->moved;++n){cartridges[n].Load(pm_recipe::cartridge,fmj_index);
+            for(unsigned n=0;n<plan->moved;++n){cartridges[n].Load(section,fmj_index);
                 if(!cartridge_recipe::matches(cartridges[n],*recipe,fmj_index))return {};}
         }catch(...){return {};}
         bool magazine_changed=false,committed_empty=false;
@@ -1182,10 +1183,10 @@ public:
             return {S::applied,std::move(after)}; // actual native conserved assets, not a projected result
         }catch(...){return committed_empty?reload::Outcome{S::recovery,{}}:inverse();}
     }
-    bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={})const{
+    bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={},const std::optional<personal::Item>& ammo={})const{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto* recipe=resident_inventory::recipe(kind);
-        if(!world_pickup::supported(kind)||(!jacket&&!echo&&!medusa&&!weapon&&!recipe))return false;
-        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind,weapon,outfit);
+        if(!world_pickup::supported(kind)||(!jacket&&!echo&&!medusa&&!weapon&&!ammo&&!recipe))return false;
+        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind,weapon,outfit,ammo);
         if(!now||!(*now==expected)||!projected)return false;
         float weight{};
         if(weapon){
@@ -1193,6 +1194,11 @@ public:
             if(!row)return false;
             auto local=create_pm_local(*row);EntityOwner e(create_pm_entity(*row));
             if(!local||!e)return false;const auto readback=pm_exact(*local,*e,row->id);
+            if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
+        }else if(ammo){
+            const auto* row=world_pickup::acquired_ammo(expected,*projected);if(!row)return false;
+            auto local=create_ammo_local(*row);EntityOwner e(create_ammo_entity(*row));
+            if(!local||!e)return false;const auto readback=ammo_exact(*local,*e,row->id);
             if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
         }else if(jacket){
             // Before destroying a real public jacket, prove the exact next
@@ -1252,10 +1258,11 @@ public:
     }
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
     bool grant_removed_supply(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
-        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind,key.weapon,key.outfit))return false;
+        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind,key.weapon,key.outfit,key.ammo))return false;
         const auto result=world_pickup::project(expected,key);if(!result)return false;
         u16 logical=0;
         if(key.weapon){const auto* row=world_pickup::acquired_weapon(expected,*result);if(row)logical=row->id;}
+        else if(key.ammo){const auto* row=world_pickup::acquired_ammo(expected,*result);if(row)logical=row->id;}
         else for(const auto& row:result->items)if(row.kind==key.kind){logical=row.id;break;}
         if(!logical)return false;
         if(!world_pickup::journal().claim(key,identity_.mark(),world_pickup::Clock::now()))return false;
@@ -1266,6 +1273,10 @@ public:
             const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
             if(row==result->items.end())return false;local=create_pm_local(*row);e.reset(create_pm_entity(*row));
             if(!local||!e)return false;const auto actual=pm_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
+        }else if(key.kind==personal::Kind::ammo){
+            const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
+            if(row==result->items.end())return false;local=create_ammo_local(*row);e.reset(create_ammo_entity(*row));
+            if(!local||!e)return false;const auto actual=ammo_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
         }else if(key.kind==personal::Kind::jacket){
             const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
             if(row==result->items.end())return false;local=create_jacket_local(*row);e.reset(create_jacket_entity(*row));

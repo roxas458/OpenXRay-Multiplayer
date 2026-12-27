@@ -735,6 +735,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
         if(key==SDL_SCANCODE_0){inventory_actions_.jacket_key(down);return;}
         if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
+        if(key==SDL_SCANCODE_G){inventory_actions_.ammo_pickup_key(down);return;}
         if(key==SDL_SCANCODE_X){inventory_actions_.weapon_cycle_key(down);return;}
         if(key==SDL_SCANCODE_BACKSLASH){inventory_actions_.echo_active_key(down);return;}
         if(key==SDL_SCANCODE_RIGHTBRACKET){inventory_actions_.echo_key(down);return;}

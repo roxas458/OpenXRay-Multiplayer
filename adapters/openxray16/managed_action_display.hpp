@@ -30,6 +30,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
     else if(verb==na::Verb::cycle_weapon&&view->status==na::Status::applied&&view->native_weapon_cycle)
         text=journal_view::tr(ru,"Weapon switched (actual native slot)",u8"Оружие сменено (штатный слот)");
+    else if(verb==na::Verb::pickup_ammo&&view->status==na::Status::applied&&view->native_ammo_pickup!=native_weapon::Ammo::none)
+        text=journal_view::tr(ru,"Ammunition acquired",u8"Боеприпасы получены");
     else if(verb==na::Verb::pickup_weapon&&view->status==na::Status::applied&&view->native_weapon_pickup)
         text=journal_view::tr(ru,"Weapon picked up (actual private custody)",u8"Оружие подобрано (личный рюкзак подтверждён)");
     else if(verb==na::Verb::activate_jacket&&view->status==na::Status::applied&&view->native_jacket_activate)
@@ -78,6 +80,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::use_medkit_cap)help=journal_view::tr(ru,"H: use medkit",u8"H: использовать аптечку");
     if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
     if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
+    if(view->ammo_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: pick up visible ammo box",u8"G: подобрать видимую коробку патронов");}
     if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);
     if(!help.empty())line(std::move(help),top+spacing);
@@ -104,7 +107,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
             weapon+=journal_view::tr(ru,view->weapon.hand?" in hand: ":" carried: ",view->weapon.hand?u8" в руке: ":u8" в рюкзаке: ");
         }
         weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+
-            (spec&&spec->ammo!=native_weapon::Ammo::fmj9x18?journal_view::tr(ru," 9x18 reserve (different ammo)",u8" запас 9x18 (не подходит)"):
+            (!view->weapon.reserves_known&&spec&&spec->ammo!=native_weapon::Ammo::fmj9x18?journal_view::tr(ru," 9x18 reserve (different ammo)",u8" запас 9x18 (не подходит)"):
             journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)"));
         if(view->weapon.owned)weapon+=" | "+journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")+std::to_string(view->weapon.owned);
         line(std::move(weapon),top+4.f*spacing);

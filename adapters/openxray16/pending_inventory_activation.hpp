@@ -21,7 +21,7 @@ inline unsigned medkit_count(const personal::State& state){
 // This helper describes physical capacity, not permission to materialize
 // a row; callers must separately require managed_state and stock proof.
 inline unsigned managed_unit_count(const personal::Item& row) noexcept{
-    return row.kind==personal::Kind::ammo9x18?1u:row.count;
+    return personal::ammo_kind(row.kind)?1u:row.count;
 }
 inline unsigned managed_carry_units(const personal::State& state) noexcept{
     unsigned units=0;for(const auto& row:state.items)units+=managed_unit_count(row);return units;
@@ -35,15 +35,18 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||state.native_worn||!state.money||
        !managed_survival::checkpointable(state.survival))return false; // transient drug continuation is not restored by a bare flag
-    unsigned pm=0,legacy_pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
+    unsigned pm=0,legacy_pm=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
+    std::array<bool,native_weapon::private_cartridges.size()> passive_ammo{};
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){
         if(personal::weapon_kind(item.kind)){
             if(++pm>native_weapon::max_private_sidearms||item.count!=1||(item.kind==personal::Kind::pm&&++legacy_pm>1)||
                (item.native_weapon&&!native_weapon::private_supported(*item.native_weapon)))return false;
             matching_hand=matching_hand||item.id==state.hand;
-        }else if(item.kind==personal::Kind::ammo9x18){
-            if(++passive_ammo>1||item.count>64)return false;
+        }else if(personal::ammo_kind(item.kind)){
+            const auto index=native_weapon::private_cartridge_index(personal::ammo_type(item));
+            if(!index||passive_ammo[*index]||item.count>64)return false;
+            passive_ammo[*index]=true;
         }else if(item.kind==personal::Kind::jacket){
             if(++passive_jacket>1||!managed_supply::jacket_recipe::owned_item(item))return false;
         }else if(item.kind==personal::Kind::echo){
@@ -75,7 +78,7 @@ inline bool managed_checkpoint_state(const personal::State& state){
 // unknown-money profiles and the one-medkit rule stay intact.
 inline bool legacy_state(const personal::State& state){
     if(!personal::valid(state)||state.wounds||state.metabolism||state.survival||personal::has_condition_knowledge(state)||medkit_count(state)>1)return false;
-    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind)||row.kind==personal::Kind::ammo9x18||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
+    return !state.money||std::none_of(state.items.begin(),state.items.end(),[](const auto& row){return personal::weapon_kind(row.kind)||personal::ammo_kind(row.kind)||row.kind==personal::Kind::jacket||row.kind==personal::Kind::echo||row.kind==personal::Kind::medusa;});
 }
 using Roster=std::vector<personal::Binding>;
 using Members=std::vector<personal::CheckpointMember>;

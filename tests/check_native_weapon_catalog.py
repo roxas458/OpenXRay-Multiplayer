@@ -21,7 +21,7 @@ assert 'item.native_weapon&&!native_weapon::private_supported(*item.native_weapo
 wire=read('core/include/oxrmp/native_guest_action.hpp')
 ordered(wire,'a.section!=b.section||a.capacity!=b.capacity','r.value.weapon.section!=native_weapon::Section::none?18','c::put(b,std::uint16_t(r.value.weapon.section),2)','ack=read(d,n,18)','+(generic_weapon?3:0)','out.value.weapon.section','out.value.weapon.capacity')
 bag=read('core/include/oxrmp/remote_native_bag.hpp')
-ordered(bag,'std::uint8_t(outfits?3:weapons?2:1)','row.native_weapon','std::uint16_t(w.section)','has_weapons=d[2]==2','row->kind!=personal::Kind::weapon','native_weapon::valid(w)','canonical=payload(f)')
+ordered(bag,'std::uint8_t(ammo?4:outfits?3:weapons?2:1)','row.native_weapon','std::uint16_t(w.section)','has_weapons=d[2]==2','row->kind!=personal::Kind::weapon','native_weapon::valid(w)','canonical=payload(f)')
 assert 'source.weapon_record' in read('adapters/openxray16/managed_stock_ruck.hpp')
 assert 'source.stock_section()' in read('adapters/openxray16/managed_projectile_native.hpp')
 print('NATIVE_WEAPON_CATALOG_SOURCE_OK 52 distinct value-only original sections, private class-specific PM/Fort native carrier, legacy bytes and exact owner source/condition/rounds preserved; no acquisition or unsupported class permission')

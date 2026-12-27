@@ -19,6 +19,13 @@ enum class Section:std::uint16_t {none,pm,fort,pb,colt1911,desert_eagle,hpsa,ber
 enum class Family:std::uint8_t {none,pistol,hpsa,magazined,ak74,groza,val,bm16,shotgun,svd,svu,rg6,rpg7};
 enum class Ammo:std::uint8_t {none,fmj9x18,pmm9x18,fmj9x19,pbp9x19,fmj45,hydro45,fmj545,ap545,
     ss190_556,ap556,ap9x39,pab9x39,buck12,zhekan12,h1_762,pkm100,gauss,gauss_cardan,vog25,m209,og7b};
+// Only these original stock cartridge sections currently have a real private
+// CWeaponAmmo box/closed sidearm provider. Other catalogue data is value-only.
+inline constexpr std::array<Ammo,3> private_cartridges{{Ammo::fmj9x18,Ammo::fmj9x19,Ammo::fmj45}};
+inline std::optional<unsigned> private_cartridge_index(Ammo id)noexcept{
+    for(unsigned n=0;n<private_cartridges.size();++n)if(private_cartridges[n]==id)return n;
+    return {};
+}
 inline const char* ammo_section(Ammo id)noexcept{
     switch(id){
     case Ammo::fmj9x18:return "ammo_9x18_fmj";case Ammo::pmm9x18:return "ammo_9x18_pmm";

@@ -132,7 +132,7 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     value.capabilities=0;value.box_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
     std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false;
-    value.weapon_pickup_available=value.weapon_cycle_available=false;
+    value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=false;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
         value.capabilities=inv.stamp->value.capabilities&na::refresh_weapon_cap;
         if(ri::same_bag(value,inv.stamp->value)){
@@ -143,6 +143,7 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
             value.medusa_pickup_available=inv.stamp->value.medusa_pickup_available;
             value.weapon_pickup_available=inv.stamp->value.weapon_pickup_available;
             value.weapon_cycle_available=inv.stamp->value.weapon_cycle_available;
+            value.ammo_pickup_available=inv.stamp->value.ammo_pickup_available;
         }
     }
     const auto reply=ri::receipt(*ack,original.intent->ordinal,value);

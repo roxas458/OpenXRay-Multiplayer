@@ -101,6 +101,7 @@ CHECKS = (
     ("check_managed_inventory_commands.py", ""),
     ("check_managed_pm_native.py", "positional"),
     ("check_native_weapon_catalog.py", ""),
+    ("check_native_ammo_provider.py", ""),
     ("check_remote_native_weapon_pickup.py", ""),
     ("check_native_weapon_bank.py", ""),
     ("check_native_sunrise_outfit.py", ""),

@@ -17,6 +17,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "managed_stock_jacket.hpp"
 #include "managed_stock_pm.hpp"
+#include "managed_stock_ammo.hpp"
 #include "managed_stock_echo.hpp"
 #include "managed_stock_medusa.hpp"
 #include "cop_medusa_script.hpp"
@@ -391,6 +392,29 @@ std::optional<std::pair<CSE_ALifeItem*,personal::Item>> ordinary_weapon_source(C
     const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))return {};
     return std::pair<CSE_ALifeItem*,personal::Item>{e,*value};
 }
+// Real original loose ammo box, not a peer count or a generated projectile.
+std::optional<std::pair<CSE_ALifeItem*,personal::Item>> ordinary_ammo_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
+    using namespace managed_supply;
+    auto* box=dynamic_cast<CWeaponAmmo*>(&obj);const char* name=obj.cNameSect().c_str();
+    if(!box||!name||!obj.cName().c_str()||!handoff::generated_name(name,obj.cName().c_str(),obj.ID())||
+       &supply.object()!=&obj||obj.H_Parent()||supply.m_pInventory||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||
+       !obj.getEnabled()||!obj.getVisible()||!obj.Visual()||obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||
+       supply.IsQuestItem()||supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||supply.IsUsingCondition())return {};
+    auto* e=dynamic_cast<CSE_ALifeItemAmmo*>(public_server(obj));if(!e)return {};
+    const auto value=LocalAmmo::loose_record(*box,*e);if(!value)return {};
+    const auto recipe=ammo_recipe::read(*value);if(!recipe||obj.GetClassId()!=recipe->class_id)return {};
+    const bool cop=recipe->class_id!=CLSID_OBJECT_AMMO;
+    if(cop){if(typeid(*e)==typeid(CSE_ALifeItemAmmo)||!cop_equipment::ordinary(personal::Kind::ammo,*e))return {};}
+    else if(typeid(*e)!=typeid(CSE_ALifeItemAmmo))return {};
+    const auto& sim=ai().alife();
+    if(!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||!e->can_save()||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||(e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||e->m_ini_string.size()||!e->client_data.empty()||
+       !e->m_upgrades.empty()||e->ID_Parent!=UINT16_MAX||sim.graph().level().object(obj.ID(),true)!=e||!Level().ObjectSpace.GetBoundingVolume().contains(obj.Position())||
+       !inventory_native::ground_position(obj,at))return {};
+    const auto& points=sim.graph().objects();if(!e->match_configuration()||e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(e->ID))return {};
+    return std::pair<CSE_ALifeItem*,personal::Item>{e,*value};
+}
 CSE_ALifeItem* ordinary_jacket_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at,std::optional<personal::OutfitSection> value={}){
     using namespace managed_supply;
     const auto* section=jacket_recipe::section_for(value);if(!section)return nullptr;
@@ -583,15 +607,15 @@ bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem&
 #include "host_ruck_transfer_source.inc"
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const std::function<bool(const personal::Item&)>& weapon_preflight,std::optional<personal::OutfitSection> outfit) noexcept{
     try{
-        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa,weapon=kind==personal::Kind::weapon;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
-        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa&&!weapon)||weapon!=bool(weapon_preflight)||(outfit&&(!jacket||*outfit!=personal::OutfitSection::sunrise)))return {};
+        const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa,weapon=kind==personal::Kind::weapon,ammo=kind==personal::Kind::ammo;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
+        if(!pickup::supported(kind)||(!recipe&&!jacket&&!echo&&!medusa&&!weapon&&!ammo)||(weapon||ammo)!=bool(weapon_preflight)||(outfit&&(!jacket||*outfit!=personal::OutfitSection::sunrise)))return {};
 #if !defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        if(jacket||echo||medusa||weapon)return {};
+        if(jacket||echo||medusa||weapon||ammo)return {};
 #endif
         if(!native::is_host()||!sync_context()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &actor==g_actor||!actor.g_Alive()||!g_pGamePersistent||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||
            !psNET_direct_connect||!OnServer()||Level().IsDemoPlayStarted()||Level().IsDemoPlayFinished()||!Level().Server||!reconcile_stock()||
-           (!jacket&&!echo&&!medusa&&!weapon&&!recipe))return {};
+           (!jacket&&!echo&&!medusa&&!weapon&&!ammo&&!recipe))return {};
         auto* local=Level().Server->GetServerClient();if(!local||local->ID.value()!=1||!local->flags.bLocal||!local->flags.bConnected||
             Level().Server->ID_to_client(local->ID)!=local||!ai().alife().graph().actor()||ai().alife().graph().actor()->owner!=local)return {};
         // Current native stance + accepted first-eye orientation. Reuse the
@@ -610,9 +634,9 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
             auto* kit=smart_cast<CInventoryItem*>(obj);if(!kit)continue;
             std::array<std::int32_t,3> at{};CSE_ALifeItem* e=nullptr;std::optional<personal::Item> this_weapon;
-            if(weapon){
+            if(weapon||ammo){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-                const auto source=ordinary_weapon_source(*obj,*kit,at);if(!source||state().stock_edges.pending(obj->ID()))continue;
+                const auto source=weapon?ordinary_weapon_source(*obj,*kit,at):ordinary_ammo_source(*obj,*kit,at);if(!source||state().stock_edges.pending(obj->ID()))continue;
                 e=source->first;this_weapon=source->second;
 #else
                 continue;
@@ -661,11 +685,11 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         }
         if(!selected||!entity)return {};
         std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
-        if(weapon){
+        if(weapon||ammo){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
             if(!item||!chosen_weapon||!weapon_preflight(*chosen_weapon))return {};
-            const auto source=ordinary_weapon_source(*selected,*item,checked);
+            const auto source=weapon?ordinary_weapon_source(*selected,*item,checked):ordinary_ammo_source(*selected,*item,checked);
             if(!source||source->first!=entity||!(source->second==*chosen_weapon)||checked!=position)return {};
             private_placement.emplace();placement=private_placement->mark();
 #else
@@ -706,7 +730,8 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
         source.cop_gear_alias=(jacket&&selected->GetClassId()==xray::make_clsid("E_STLK  "))||
             (echo&&selected->GetClassId()==xray::make_clsid("DET_SIMP"))||(weapon&&chosen_weapon&&chosen_weapon->native_weapon&&selected->GetClassId()!=managed_supply::pm_native::direct_class(chosen_weapon->native_weapon->family));
-        source.weapon=chosen_weapon;source.outfit=outfit;
+        source.weapon=weapon?chosen_weapon:std::nullopt;source.ammo=ammo?chosen_weapon:std::nullopt;source.outfit=outfit;
+        if(ammo)source.cop_gear_alias=selected->GetClassId()==xray::make_clsid("AMMO_S  ");
         // Reborrow the same actual public object and recheck the original
         // script identity before opening the irreversible consume journal.
         if(recipe&&recipe->cls==resident_inventory::NativeSupply::cop_food){
@@ -719,7 +744,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         selected->DestroyObject();
         // Direct send may have deleted entity. Never dereference it here.
         if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
-        if(jacket||echo||medusa||weapon)native_world_props::forget(key->id);
+        if(jacket||echo||medusa||weapon||ammo)native_world_props::forget(key->id);
         gone(key->id);state().next={};return key;
     }catch(...){pickup::journal().fail();return {};}
 }
@@ -964,6 +989,10 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         if(k.kind==personal::Kind::weapon){
             const auto cfg=k.weapon?managed_supply::pm_native::config(*k.weapon):std::nullopt;
             if(!cfg||(cfg->class_id!=managed_supply::pm_native::direct_class(cfg->family))!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
+        }
+        if(k.kind==personal::Kind::ammo){
+            const auto cfg=k.ammo?managed_supply::ammo_recipe::read(*k.ammo):std::nullopt;
+            if(!cfg||(cfg->class_id!=CLSID_OBJECT_AMMO)!=k.cop_gear_alias||(k.cop_gear_alias&&!cop_equipment::removed(k.kind,k.id))){pickup::journal().fail();return S::recovery;}
         }
         // The script-backed original Medusa credits private custody only
         // after the stock net_Destroy also removed its actual db row.

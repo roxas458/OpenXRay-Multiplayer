@@ -686,6 +686,23 @@ int main(){
     auto wrong_outfit=sunrise_bag;wrong_outfit.image->rows.back().native_outfit=personal::OutfitSection(2);
     CHECK(rb::wire::encode(wrong_outfit).empty());
 
+    auto ammo_bag=sunrise_bag;personal::Item original_ammo{51,personal::Kind::ammo,15,1000,0};original_ammo.native_ammo=nw::Ammo::fmj9x19;
+    ammo_bag.image->rows.push_back(original_ammo);
+    const auto oh4=rb::wire::encode(ammo_bag);CHECK(!oh4.empty()&&oh4[2]==4);
+    const auto oh4_read=rb::wire::decode(oh4.data(),oh4.size());CHECK(oh4_read&&oh4_read->image&&*oh4_read->image==*ammo_bag.image);
+    for(std::size_t n=0;n<oh4.size();++n)CHECK(!rb::wire::decode(oh4.data(),n));
+    auto duplicate_box=ammo_bag;original_ammo.id=52;duplicate_box.image->rows.push_back(original_ammo);CHECK(rb::wire::encode(duplicate_box).empty());
+    auto ammo_before=cycle_before;ammo_before.weapon.reserves_known=true;ammo_before.weapon.reserves={8,0,0};ammo_before.ammo_pickup_available=true;
+    auto ammo_reply=remote_native_inventory::receipt(ack,110,ammo_before);ammo_reply.value.status=na::Status::applied;
+    ammo_reply.value.weapon.reserves[1]=15;ammo_reply.value.native_ammo_pickup=nw::Ammo::fmj9x19;ammo_reply.value.native_ammo_count=15;
+    const auto ov21=na::wire::encode(ammo_reply);CHECK(!ov21.empty()&&ov21[3]==21);
+    const auto ov21_read=na::wire::receipt(ov21.data(),ov21.size());CHECK(ov21_read&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},*ov21_read,ammo_before));
+    auto counterfeit_ammo=ammo_reply;counterfeit_ammo.value.weapon.reserves[2]=1;counterfeit_ammo.value.ammo_pickup_available=false;CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},counterfeit_ammo,ammo_before));
+    auto different=ammo_before;different.weapon.section=nw::Section::hpsa;different.weapon.capacity=13;different.weapon.rounds=0;
+    different.ammo_pickup_available=false;different.weapon.reserves={8,15,6};different.weapon.reserve=15;different.capabilities|=na::reload_pm_cap;CHECK(na::weapon_available(na::Verb::reload_pm,different));
+    auto matching=different;matching.status=na::Status::applied;matching.weapon.rounds=13;matching.weapon.reserves[1]=2;matching.weapon.reserve=2;
+    CHECK(na::weapon_follows(na::Verb::reload_pm,different,matching));matching.weapon.reserves[0]--;CHECK(!na::weapon_follows(na::Verb::reload_pm,different,matching));
+
     // The remote wire accepts only the closed typed signed lane; the tag is
     // a synthetic nonzero parser fixture, not an authenticated grant.
     namespace ri=remote_native_inventory;

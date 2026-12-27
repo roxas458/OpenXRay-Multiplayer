@@ -10,8 +10,8 @@ def ordered(s,*tokens):
 p=read("core/include/oxrmp/personal_profile.hpp")
 ordered(p,"enum class OutfitSection","sunrise=1","native_outfit","a.native_outfit==b.native_outfit",
         "retains_condition_knowledge","item->native_outfit==old.native_outfit","i.native_outfit&&(i.kind!=Kind::jacket",
-        "outfit_header_bytes=1,outfit_row_bytes=3","outfits?11:weapons?10","if(outfits||weapons)",
-        "if(outfits)","item.native_outfit","if(outfits||weapons||precise","outfit_version=b[4]==11",
+        "outfit_header_bytes=1,outfit_row_bytes=3","outfits?11:weapons?10","if(ammo||outfits||weapons)",
+        "if(ammo||outfits)","item.native_outfit","if(ammo||outfits||weapons||precise","outfit_version=b[4]==11",
         "weapon_version=b[4]==10||outfit_version","!count&&!outfit_version","if(outfit_version)",
         "outfit_header_bytes+count*outfit_row_bytes","if(outfit_version)","section!=OutfitSection::sunrise",
         "row->native_outfit=section")

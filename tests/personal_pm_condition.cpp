@@ -198,6 +198,32 @@ int main(){
     const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));
     const auto t=ph::project(r->after,true);CHECK(t&&t->hand==1&&t->items==r->after.items);
     const auto y=ph::project(*t,false);CHECK(y&&y->hand==0&&y->items==t->items);
+    // V12 is a complete private profile, not a counted starter grant. A
+    // generic weapon plus V11 outfit plus two independently typed boxes
+    // round-trips; its absent preceding tables are canonical when unused.
+    auto ammo_state=p::managed_armed_starter();ammo_state.hand=7;
+    p::Item native_pistol{7,p::Kind::weapon,1,1000,0};
+    const auto* spec=native_weapon::private_spec(native_weapon::Section::hpsa);
+    CHECK(spec);native_pistol.native_weapon=native_weapon::Record{spec->section,spec->family,native_weapon::Slot::sidearm,spec->ammo,spec->capacity,0,0,false};
+    CHECK(p::exact_pm_condition(native_pistol,1.f));ammo_state.items.push_back(native_pistol);
+    p::Item same_box{8,p::Kind::ammo,10,1000,0};same_box.native_ammo=native_weapon::Ammo::fmj9x19;ammo_state.items.push_back(same_box);
+    p::Item other_box{9,p::Kind::ammo,6,1000,0};other_box.native_ammo=native_weapon::Ammo::fmj45;ammo_state.items.push_back(other_box);
+    p::Item ammo_outfit{10,p::Kind::jacket,1,1000,0};ammo_outfit.native_outfit=p::OutfitSection::sunrise;
+    CHECK(p::exact_jacket_condition(ammo_outfit,1.f));ammo_state.items.push_back(ammo_outfit);
+    const auto v12=p::encode(*fox,{2,ammo_state});CHECK(!v12.empty()&&v12[4]==12&&p::decode(*fox,v12)->state==ammo_state);
+    for(std::size_t n=0;n<v12.size();++n)CHECK(!p::decode(*fox,{v12.begin(),v12.begin()+n}));
+    const auto exact_refill=rl::project(ammo_state);CHECK(exact_refill&&exact_refill->ammo_before==same_box&&exact_refill->pm_after.rounds==10&&exact_refill->after.items.back()==ammo_outfit);
+    CHECK(std::find(exact_refill->after.items.begin(),exact_refill->after.items.end(),other_box)!=exact_refill->after.items.end());
+    CHECK(managed_supply::closed_pm_continuity(ammo_state,exact_refill->after));
+    auto cross=exact_refill->after;cross.items.push_back(same_box);std::sort(cross.items.begin(),cross.items.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    CHECK(!managed_supply::closed_pm_continuity(ammo_state,cross));
+    auto wrong_ammo=ammo_state;wrong_ammo.items.erase(std::find(wrong_ammo.items.begin(),wrong_ammo.items.end(),same_box));CHECK(!rl::project(wrong_ammo));
+    const auto picked_ammo=managed_supply::world_pickup::project(wrong_ammo,p::Kind::ammo,{},std::nullopt,same_box);
+    CHECK(picked_ammo&&managed_supply::world_pickup::acquired_ammo(wrong_ammo,*picked_ammo)&&!managed_supply::world_pickup::project(ammo_state,p::Kind::ammo,{},std::nullopt,same_box));
+    auto duplicate_ammo=ammo_state;same_box.id=11;duplicate_ammo.items.push_back(same_box);CHECK(!pending_inventory::managed_state(duplicate_ammo));
+    auto untyped=ammo_state;untyped.items[6].native_ammo.reset();CHECK(!p::valid(untyped));
+    auto only_ammo=p::managed_starter();same_box.id=6;only_ammo.items.push_back(same_box);const auto pure12=p::encode(*fox,{2,only_ammo});
+    CHECK(!pure12.empty()&&pure12[4]==12&&p::decode(*fox,pure12)->state==only_ammo);
     const auto root=fs::temp_directory_path()/("oxrmp-pm-wear-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     CHECK(fs::create_directory(root));struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}}clean{root};
     const p::Store store(root);
