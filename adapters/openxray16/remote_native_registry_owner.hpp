@@ -25,6 +25,7 @@ class Owner final {
     std::vector<Body> bodies_;
     std::vector<Active> active_;
     std::uint32_t frame_{};
+    checkpoint_transfer::Digest installed_content_{};
     struct Anchor {xrServer* server{};CSE_ALifeCreatureActor* story{};xrClientData* host{};};
     std::optional<Anchor> anchor()const{
         if(!scope_.active()||!g_pGameLevel||&Level()!=scope_.scene||Level().Server!=scope_.server||
@@ -92,9 +93,20 @@ public:
             if(!owner_.close(!owner_.needs_anchor()||bool(anchor()),[](const Borrow& b,const lifetime::Mark& mark){
                 return native::release_prepared_guest_transport(b.ticket,mark);
             }))return false;
-            scope_={};listener_={};writer_={};host_=nullptr;bodies_.clear();active_.clear();frame_=0;return true;
+            scope_={};listener_={};writer_={};host_=nullptr;bodies_.clear();active_.clear();frame_=0;installed_content_={};return true;
         }catch(...){return false;}
     }
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT) && defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    bool supplemental_pending()noexcept{
+        auto* registry=owner_.registry();return registry&&registry->supplemental_pending();
+    }
+    std::optional<remote_live_group_save::LateCapture> capture_late(const remote_live_group_save::Source& source,std::uint32_t generation)noexcept{
+        std::optional<remote_live_group_save::LateCapture> out;
+        if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame)return {};
+        (void)owner_.frame([&](Registry& registry,const Borrow&){out=registry.capture_remote_late(source,installed_content_,generation);return true;});
+        return out;
+    }
+#endif
     bool has_native_roles()const noexcept{return !owner_.idle();} // pending/retiring owner also blocks unvoted manual load
     bool checkpoint_clear()noexcept{
         return owner_.idle()||owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();});
@@ -104,6 +116,15 @@ public:
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;
         return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect));});
+    }
+    bool flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const Lease& lease)noexcept{
+        try{
+            const auto active=current_active(lease);
+            if(!owner_.owner_thread()||!active||!observer_action::same(active->member,member)||!active->role.same(birth.role))return false;
+            return owner_.frame([&](Registry& registry,const Borrow&){
+                return registry.managed_flight_owner_current(birth,member,lease)&&bool(current_active(lease));
+            });
+        }catch(...){return false;}
     }
     std::vector<host_transfer_ui::Target> stock_menu_targets(CInventoryItem& item){
         auto* registry=owner_.registry();return registry?registry->stock_menu_transfer_targets(item):std::vector<host_transfer_ui::Target>{};
@@ -213,6 +234,7 @@ public:
                     active_.push_back(body); // no expired NativeRequest is used here
             }
             frame_=Device.dwFrame;
+            installed_content_=content;
             if((desired.empty()&&active_.empty())||!current())return close();
             // The real stock xrClientData/CSE row is created and excluded
             // under the independently verified common writer and body proof.

@@ -1,4 +1,5 @@
 #include "oxrmp/native_quest_markers.hpp"
+#include "oxrmp/remote_native_markers.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace qm=native_quest_markers;namespace nr=native_guest_role;
@@ -25,6 +26,18 @@ int main(){
     auto bytes=qm::wire::encode(frame);auto decoded=qm::wire::decode(bytes.data(),bytes.size());
     CHECK(decoded&&decoded->source==source&&decoded->revision==7&&decoded->age==40);
     CHECK(!qm::wire::decode(bytes.data(),bytes.size()-1));
+    namespace rm=remote_native_markers;
+    rm::Frame packet{bootstrap::Token{44,71,2,6},token,9,1,frame};packet.tag[0]=1;
+    const auto signed_bytes=rm::wire::encode(packet);const auto signed_frame=rm::wire::decode(signed_bytes.data(),signed_bytes.size());
+    CHECK(signed_frame&&signed_frame->marker.source==source&&signed_frame->checkpoint==packet.checkpoint&&signed_frame->request==9);
+    CHECK(!rm::wire::decode(signed_bytes.data(),signed_bytes.size()-1));
+    auto wrong_outer=packet;wrong_outer.native=wrong_outer.checkpoint;CHECK(!rm::valid(wrong_outer));
+    wrong_outer=packet;++wrong_outer.serial;CHECK(!rm::valid(wrong_outer));
+    wrong_outer=packet;wrong_outer.marker.op=qm::Op::subscribe;CHECK(!rm::valid(wrong_outer));
+    wrong_outer=packet;wrong_outer.marker={ack,qm::Op::subscribe,0,0,29,0,false,{}};
+    CHECK(rm::valid(wrong_outer)&&!rm::host_to_guest(wrong_outer));
+    CHECK(rm::host_to_guest(packet));
+
     qm::Mirror mirror;
     CHECK(mirror.apply(ack,ack,frame,book,1000));
     const auto view=mirror.fresh(ack,book,29,1100);

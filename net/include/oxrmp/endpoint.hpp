@@ -23,6 +23,8 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/remote_native_dialogue.hpp"
 #include "oxrmp/remote_native_journal.hpp"
+#include "oxrmp/remote_native_markers.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_MARKERS_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT 1
 #include "oxrmp/remote_native_load_vote.hpp"
 #define OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT 1
@@ -30,6 +32,7 @@
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
+#include "oxrmp/remote_native_bag.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/native_world_props.hpp"
@@ -138,6 +141,13 @@ public:
     bool resume_checkpoint_native_context(const checkpoint_transfer::ContextReservation&,bool consent);
     bool checkpoint_native_context_hold_current(const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
     bool checkpoint_native_context_feedback_due(const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
+#define OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT 1
+    bool request_checkpoint_native_late_first(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
+        const native_guest_role::Scope&,const lifetime::Mark& actual_trial,std::uint32_t minimum_generation);
+    bool checkpoint_native_late_first_ready(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
+        const native_guest_role::Scope&,const lifetime::Mark& actual_trial,std::uint32_t minimum_generation)const noexcept;
+    std::optional<checkpoint_transfer::LateFirstNotice> checkpoint_native_late_first_view(const native_guest_role::LocalSource&)const;
+    bool acknowledge_checkpoint_native_late_first(const native_guest_role::LocalSource&,const checkpoint_transfer::LateFirstNotice&);
     lifetime::Mark checkpoint_native_live_link_lifetime()const noexcept;
     std::optional<native_guest_actor::View> checkpoint_native_actor_view()const;
     std::optional<native_guest_actor::GameView> checkpoint_native_game_view()const;
@@ -179,6 +189,12 @@ public:
     bool subscribe_checkpoint_native_inventory(const native_guest_role::LocalSource&);
     std::optional<native_guest_action::Outcome> checkpoint_native_inventory_view(const native_guest_role::LocalSource&)const;
     bool submit_checkpoint_native_inventory(const native_guest_role::LocalSource&,native_guest_action::Verb);
+#define OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT 1
+    bool checkpoint_native_bag_read_pending(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
+    bool stamp_checkpoint_native_bag_host(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
+        const std::optional<remote_native_bag::Source>& actual);
+    bool subscribe_checkpoint_native_bag(const native_guest_role::LocalSource&);
+    std::optional<remote_native_bag::View> checkpoint_native_bag_view(const native_guest_role::LocalSource&)const;
 
 
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT 1
@@ -204,6 +220,8 @@ public:
 #define OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT 1
     bool request_checkpoint_native_journal(const native_guest_role::LocalSource&);
     JournalPtr checkpoint_native_journal_view(const native_guest_role::LocalSource&)const;
+    bool request_checkpoint_native_markers(const native_guest_role::LocalSource&);
+    native_quest_markers::View checkpoint_native_markers_view(const native_guest_role::LocalSource&)const;
     bool begin_checkpoint_native_load_vote(const bootstrap::BaselineId&,std::uint64_t ticket,const lifetime::Mark& pin);
     std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_state(std::uint64_t ticket)const;
     bool cancel_checkpoint_native_load_vote(std::uint64_t ticket);

@@ -21,7 +21,8 @@ native_quest_markers::View Endpoint::native_quest_markers_view(const bootstrap::
 bool Endpoint::observe_native_quest_markers(const JournalPtr& book,const std::optional<native_quest_markers::Source>& source){
     p_->native_quest_marker_source={};
     const auto now=Clock::now();
-    if(!p_->server||!p_->dropin||!is_ready()||!p_->ground_open()||p_->travel_frozen||!source||
+    const bool attached=p_->checkpoint_attached_current()&&p_->checkpoint_source_current();
+    if(!p_->server||(!p_->dropin&&!attached)||!is_ready()||!p_->ground_open()||p_->travel_frozen||!source||
        !book||book!=p_->journal_host.book()||book->epoch!=p_->ground_generation||!book->revision||
        p_->journal_observed==Clock::time_point{}||now-p_->journal_observed>=std::chrono::milliseconds(50)||
        !native_quest_markers::matches(*book,*source))return false;

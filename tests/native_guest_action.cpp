@@ -640,6 +640,17 @@ int main(){
     CHECK(remote_decoded&&ri::follows(armor17_jacket_on,*remote_decoded->result,*remote_before));
     remote_bad=remote_result;++remote_bad.result->value.medkits;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
     remote_bad=remote_result;++remote_bad.result->ack.scope.identity.birth;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
+    // Signed authenticated stock PM source lane. One real native shot
+    // serial and exactly one magazine decrement; no invented ammo or hit.
+    auto remote_pm_before=ri::project(flight_before),remote_pm_after=ri::project(actual_flight);
+    CHECK(remote_pm_before&&remote_pm_after&&ri::available(na::Verb::fire_pm_flight,*remote_pm_before));
+    const auto remote_pm_result=ri::receipt(ack,flight_req.ordinal,*remote_pm_after);
+    CHECK(ri::follows(flight_req,remote_pm_result,*remote_pm_before));
+    auto no_source=remote_pm_result;no_source.value.native_discharge=0;no_source.value.native_discharge_flight=false;
+    CHECK(!ri::follows(flight_req,no_source,*remote_pm_before));
+    auto extra_pop=remote_pm_result;--extra_pop.value.weapon.rounds;CHECK(!ri::follows(flight_req,extra_pop,*remote_pm_before));
+    auto extra_supply=remote_pm_result;++extra_supply.value.medkits;CHECK(!ri::follows(flight_req,extra_supply,*remote_pm_before));
+    auto wrong_verb=flight_req;wrong_verb.verb=na::Verb::fire_pm;CHECK(!ri::follows(wrong_verb,remote_pm_result,*remote_pm_before));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

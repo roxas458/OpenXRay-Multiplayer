@@ -55,6 +55,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             return false;
         }
         if (lineage) stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
+        if (const auto late=oxrmp::party_rollback::late_writer_marker())
+            stream.w_chunk(oxrmp::party_rollback::late_writer_chunk,late->data(),late->size());
         const auto attribution=oxrmp::party_rollback::managed_attribution_for_write(lineage);
         if (!attribution)
         {

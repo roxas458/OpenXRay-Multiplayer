@@ -7,14 +7,14 @@
 // No store writes, starter kit or actor. An approved identity without current
 // group custody is not a returning member and never becomes a fresh profile.
 namespace oxrmp::remote_native_owner_startup {
-enum class Origin {pristine_first,returning_checkpoint};
+enum class Origin {pristine_first,returning_checkpoint,supplemental_trial};
 struct Custody {
     Origin origin;
     std::optional<personal::CheckpointMember> restored;
 };
 inline std::optional<Custody> group_custody(const Profile& profile,personal::Guid campaign,
     const personal::Binding& selected,const std::vector<personal::Guid>& approved,
-    const personal::CheckpointResult& group,bool pristine){
+    const personal::CheckpointResult& group,bool pristine,bool exact_closed_absence=false){
     if(!party_profile::is_campaign(profile)||campaign==personal::Guid{}||selected.campaign()!=campaign||selected.manifest()!=profile.manifest||
        selected.player()==personal::Guid{}||selected.player()==campaign||approved.empty()||
        approved.size()>bootstrap::max_managed_guests||!std::is_sorted(approved.begin(),approved.end())||
@@ -37,6 +37,11 @@ inline std::optional<Custody> group_custody(const Profile& profile,personal::Gui
     // from another player's state or treat an unsealed namespace as fresh.
     if(!pending_inventory::exact_group(group,anchored,true))return {};
     const auto* member=pending_inventory::select_member(group.members,selected);
-    return member?std::optional<Custody>(Custody{Origin::returning_checkpoint,*member}):std::nullopt;
+    if(member)return Custody{Origin::returning_checkpoint,*member};
+    // This is only an excluded physical trial after an independently
+    // checked complete existing namespace proves this exact approved ID
+    // has never enrolled. Missing/corrupt returning profiles remain refused.
+    if(exact_closed_absence&&group.members.size()<bootstrap::max_managed_guests)return Custody{Origin::supplemental_trial,{}};
+    return {};
 }
 }

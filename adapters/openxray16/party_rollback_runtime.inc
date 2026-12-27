@@ -48,6 +48,8 @@ namespace oxrmp::native_guest_host_runtime {
 inline bool checkpoint_clear() noexcept;
 inline bool retire_for_recovery() noexcept;
 inline bool remote_manual_load_required()noexcept;
+inline bool supplemental_remote_pending()noexcept;
+inline std::optional<remote_live_group_save::LateCapture> capture_remote_late(const remote_live_group_save::Source&,std::uint32_t)noexcept;
 inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source&)noexcept;
 inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source&)noexcept;
 inline bool finish_remote_checkpoint(const remote_live_group_save::Capture&)noexcept;
@@ -85,6 +87,8 @@ struct Runtime {
     std::unique_ptr<menu_host_loaded_group::Capture> menu_loaded_group;
     std::optional<remote_live_group_save::Capture> remote_save;
     bool remote_packet_owner{}; // actual native local stock packet save stack only
+    struct LateWriter{std::string slot;std::uint32_t generation{};std::uint64_t prior{};bool entered{},marked{};};
+    std::optional<LateWriter> late_writer;
 
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
@@ -478,6 +482,62 @@ void finish_remote_host_save() noexcept{
     // Failed/early stock writer exit discards only this one-use candidate.
     // Audited detached bags and the previous immutable group remain intact.
     impl::r.remote_save.reset();impl::r.remote_packet_owner=false;
+}
+// Only reached after the actual remote Registry owner frame unwound.
+// A real new signed role request, independently verified absent profile,
+// prepared stock kit and signed retry ACK are mandatory before selecting a
+// fresh exclusive native writer. No old group/profile overwrite.
+void try_remote_late_enrollment() noexcept{
+    using namespace impl;
+    static std::uint64_t next{};
+    if(!native_guest_host_runtime::supplemental_remote_pending())return;
+    try{
+        const auto t=now();if(t<next)return;next=t+250;
+        if(!menu_host_package_requested()||dropin_local::opt_in()||r.remote_packet_owner||r.late_writer||r.remote_save||remote_manual||
+           pending_inventory::managed_requested()||pending_inventory::route_enabled()||native_checkpoint_inputs_blocked(false,true)||
+           !native_custody_clear()||baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$"))return;
+        const auto both=host_package_proof();const auto owner=host_writer_scope();const auto history=native_reader_world();
+        const auto transfer=host_package_directory();
+        if(!both||!owner.valid()||owner.members.size()!=1||owner.actor!=0||!history.scene||!history.load||transfer.empty())return;
+        const auto& package=both->package;
+        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,true);
+        if(!approved)return;
+        const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(package.target,package.campaign,key,*approved);
+        if(group.status!=personal::Status::restored||group.members.empty()||group.members.size()>=bootstrap::max_managed_guests)return;
+        const auto generation=baseline_sequence+1;
+        const remote_live_group_save::Source source{{package.target,package.world,package.campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
+        auto trial=native_guest_host_runtime::capture_remote_late(source,generation);if(!trial)return;
+        auto capture=remote_live_group_save::Capture::begin_late(source,owner,transfer,*approved,std::move(*trial));if(!capture)return;
+        if(!(host_writer_scope()==owner)||!(native_reader_world()==history)||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return;
+        const std::string slot="oxrmp_cp_154_"+std::to_string(owner.epoch)+"_"+std::to_string(generation)+"_"+std::to_string(key.receipt);
+        const auto* path=FS.get_path("$game_saves$")->m_Path;
+        if(!checkpoint_file::valid_slot(slot)||!path||std::strlen(path)+slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return;
+        // Synchronous real inverse: detach the trial kit without enrolling
+        // its stock actor; retain every existing audited private Handoff.
+        native::fence_dropin_base();
+        const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
+        if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(host_writer_scope(),transfer,*retired))return;
+        r.remote_save.emplace(std::move(*capture));r.late_writer.emplace(Runtime::LateWriter{slot,generation,key.receipt});r.rejoin_writing=true;
+        host_save_started();
+        const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot.c_str(),true);
+        const bool entered=r.late_writer&&r.late_writer->entered&&r.late_writer->marked;
+        if(wrote&&entered)host_save_completed();else personal_checkpoint_native::finish(false);
+        const bool published=r.package&&r.package->base.generation==generation;
+        r.rejoin_writing=false;r.late_writer.reset();r.remote_save.reset();
+        if(published)notify("New guest enrolled in a verified common checkpoint. Reconnecting the party.",u8"Новый участник добавлен в проверенное общее сохранение. Переподключение команды.");
+        else notify("Late join was not sealed. Previous shared checkpoint preserved.",u8"Позднее подключение не подтверждено. Предыдущее общее сохранение сохранено.");
+    }catch(...){personal_checkpoint_native::finish(false);r.rejoin_writing=false;r.late_writer.reset();r.remote_save.reset();}
+}
+std::optional<std::array<std::uint8_t,24>> late_writer_marker() noexcept{
+    using namespace impl;
+    // Distinct immutable stock bytes even if no game-time changed between
+    // two saves. This optional non-executable root chunk is emitted only by
+    // the already entered actual local supplemental writer, never from wire.
+    if(!r.late_writer||!r.late_writer->entered||r.late_writer->marked||!r.remote_save||!r.remote_save->late())return {};
+    r.late_writer->marked=true;std::array<std::uint8_t,24> b{'O','X','L','N',1,0,0,0};
+    std::size_t p=8;for(auto v:{std::uint64_t(r.late_writer->generation),r.late_writer->prior})for(unsigned n=0;n<8;++n)b[p++]=std::uint8_t(v>>(8*n));
+    return b;
 }
 void host_save_started() noexcept {
     using namespace impl;
@@ -911,7 +971,8 @@ bool publish_local()noexcept{
             if(r.remote_save){
                 const auto retired=native_guest_host_runtime::detached_remote_checkpoint(r.remote_save->source());
                 const auto history=native_reader_world();const auto& source=r.remote_save->source().world;
-                if(!r.remote_packet_owner||history.scene!=source.scene_birth||history.load!=source.stock_load||
+                if((!r.remote_packet_owner&&(!r.late_writer||!r.late_writer->entered||!r.late_writer->marked||!r.remote_save->late()))||
+                   history.scene!=source.scene_birth||history.load!=source.stock_load||
                    !private_owner_retired()||!retired||!personal_checkpoint_native::unused_for_closed_group()||
                    !r.remote_save->seal(host_writer_scope(),dir,*retired,{b.level,b.receipt,b.byte_count},*r.proof))return false;
             }else if(closed_group){
@@ -933,6 +994,11 @@ bool publish_local()noexcept{
                 return false;
             }
             if(r.remote_save&&!native_guest_host_runtime::finish_remote_checkpoint(*r.remote_save))return false;
+            if(r.remote_save&&r.remote_save->late()){
+                const personal::CheckpointKey key{b.level,b.receipt,b.byte_count};
+                auto receipt=r.remote_save->take_first_receipt(key);if(!receipt)return false;
+                remote_live_group_save::first_bank().remember(key,native_reader_world().load,std::move(*receipt));
+            }else if(r.remote_save)r.remote_save->carry_first_receipt({b.level,b.receipt,b.byte_count});
             r.package=*m;
             private_loaded.clear(); // never fall back to an older native load after a new group/package
             // Keep a local eligibility witness only after the actual native
@@ -1079,6 +1145,29 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     using namespace impl;
     try{
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+        const auto authority=native::companion_authority();
+        if(authority.open()&&authority.endpoint->is_checkpoint_native_lease(lease)){
+            // Authenticated remote role owns an independently witnessed
+            // common-world native inventory. It is not a legacy observer,
+            // opt-in fixture, or membership in the ordinary Ready roster.
+            const auto writer=host_writer_scope();const auto proof=host_package_proof();
+            const auto ack=authority.endpoint->checkpoint_native_role_current(lease);
+            if(!lease.alive()||!writer.valid()||writer.epoch!=lease.session()||authority.session!=lease.session()||
+               authority.world!=lease.world()||!proof||!ack||!observer_action::matches(member,lease.offer())||
+               ack->scope.identity.member!=member.player()||!(ack->scope.token==lease.offer().token)||
+               ack->scope.world!=lease.world()||!(writer.world==proof->package.world)||
+               loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=member.campaign()||
+               proof->package.campaign!=member.campaign()||proof->package.target.manifest!=member.manifest()||
+               !(proof->package.base==lease.offer().base)||actions_blocked()||!g_actor||!g_actor->g_Alive())return false;
+            unsigned exact=0;
+            for(const auto& receipt:authority.endpoint->checkpoint_native_host_receipts())if(receipt.live()&&
+                receipt.side()==checkpoint_transfer::NativeSide::host&&receipt.link_lifetime().same(lease.control_lifetime())&&
+                observer_action::same(receipt.member(),member)&&receipt.offer().base==proof->package.base&&
+                receipt.offer().campaign==proof->package.campaign&&receipt.offer().target.manifest==member.manifest())++exact;
+            return exact==1&&managed_guest_attribution::ledger().ready({writer.world,member.campaign()},member,lease.body_lifetime());
+        }
+#endif
         const auto owner=observer_owner();
         const auto paired=native::observer_action_binding(lease);
         if(!paired||!observer_action::same(*paired,member)||!observer_action::matches(member,lease.offer())||!owner||!lease.alive()||lease.session()!=owner->epoch||lease.world()!=owner->world_epoch||actions_blocked()||
@@ -1215,6 +1304,13 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
     using namespace impl;
     try{
         if(!r.rejoin_writing||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
+        if(r.late_writer){
+            if(!local_slot||r.late_writer->entered||r.late_writer->slot!=local_slot||!r.remote_save||!r.remote_save->late()||
+               !private_owner_retired()||r.late_writer->generation!=baseline_sequence+1)return false;
+            const auto source=r.remote_save->source();const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
+            if(!retired||!r.remote_save->current(host_writer_scope(),host_package_directory(),*retired))return false;
+            r.late_writer->entered=true;return true;
+        }
         if(remote_manual&&remote_manual->phase()==remote_manual_load::Run::Phase::writer){
             const auto loaded=host_loaded_checkpoint();return loaded&&remote_manual->enter_writer(local_slot,*loaded,now());
         }

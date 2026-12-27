@@ -409,6 +409,7 @@ void frame(CActor* actor,const char* level) {
                     return local;
 #endif
                 });
+        if(prepared)party_rollback::try_remote_late_enrollment(); // actual owner/bridge visitor has fully unwound
         if(!prepared){
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
             if(!native_guest_host_runtime::remote_pending::native_owner().close())std::abort();

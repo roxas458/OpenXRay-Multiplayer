@@ -92,7 +92,7 @@ std::optional<Record> read(const fs::path& file,const Binding& key){
 }
 // Only the process holding Guard may use this fixed temp file. After a crash
 // during writing, a subsequent holder may discard an ordinary incomplete temp.
-bool publish(const fs::path& final,const Binding& key,const Record& rec){
+bool publish(const fs::path& final,const Binding& key,const Record& rec,bool replace=true){
     const auto bytes=encode(key,rec);if(bytes.empty())return false;
     const auto stage=final.parent_path()/"profile.pending";
     if(fs::exists(fs::symlink_status(stage))&&(!plain(stage,false)||!fs::remove(stage)))return false;
@@ -103,12 +103,13 @@ bool publish(const fs::path& final,const Binding& key,const Record& rec){
     const auto reread=read(stage,key);
     if(!reread||reread->revision!=rec.revision||!(reread->state==rec.state))return false;
 #if defined(_WIN32)
-    return MoveFileExW(stage.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    return MoveFileExW(stage.c_str(),final.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)!=0;
 #else
     const int fd=::open(stage.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)return false;
     const bool flushed=::fsync(fd)==0;::close(fd);if(!flushed)return false;
-    fs::rename(stage,final);
+    if(replace)fs::rename(stage,final);
+    else{if(::link(stage.c_str(),final.c_str())!=0||::unlink(stage.c_str())!=0)return false;}
     const int dir=::open(final.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     if(dir<0)return false;
     const bool committed=::fsync(dir)==0;::close(dir);return committed;
@@ -379,6 +380,63 @@ CheckpointResult Store::seal_closed_checkpoint(const Profile& profile,Guid campa
         if(!publish_group(final,profile,campaign,destination,merged))return {Status::unavailable};
         const auto verified=read_group(final,profile,campaign,destination);
         return verified&&same_set(*verified,merged)?CheckpointResult{Status::created,*verified}:CheckpointResult{Status::unavailable};
+    }catch(...){return {Status::unavailable};}
+}
+CheckpointResult Store::seal_closed_checkpoint_enroll(const Profile& profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,
+        const std::vector<CheckpointMember>& audited,const CheckpointMember& first)const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,source)||!checkpoint_key(profile,campaign,destination)||
+           (source.level==destination.level&&source.receipt==destination.receipt&&source.byte_count==destination.byte_count)||
+           first.expected_revision!=1||!(first.state==managed_recipe(StarterKit::managed_armed)))return {Status::invalid};
+        auto base=expected,merged=audited;
+        if(!canonical_members(profile,campaign,base)||!canonical_members(profile,campaign,merged)||base.size()!=merged.size()||base.size()>=3)return {Status::invalid};
+        for(std::size_t n=0;n<base.size();++n){
+            const auto& a=base[n];const auto& b=merged[n];
+            if(a.key.player()==first.key.player()||a.key.player()!=b.key.player()||a.expected_revision!=b.expected_revision||
+               (a.state.money&&!b.state.money)||!retains_wound_knowledge(a.state,b.state)||
+               !retains_condition_knowledge(a.state,b.state)||!retains_metabolism_knowledge(a.state,b.state))return {Status::conflict};
+        }
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto old=checkpoint_file(profile,campaign,source),final=checkpoint_file(profile,campaign,destination),dir=old.parent_path(),new_file=file_for(first.key);
+        if(!plain(dir,true)||!fs::exists(fs::symlink_status(old)))return {Status::missing};
+        const auto actual=read_group(old,profile,campaign,source);
+        if(!actual||!same_set(*actual,base))return {Status::conflict};
+        auto complete=merged;complete.push_back(first);
+        if(!canonical_members(profile,campaign,complete)||!std::binary_search(approved.begin(),approved.end(),first.key.player()))return {Status::invalid};
+        // If a prior identical transaction already completed, only the exact
+        // same new group and the exact first independent record are accepted.
+        // A preexisting bare/orphan profile can never be reissued.
+        if(fs::exists(fs::symlink_status(new_file))){
+            const auto prior=read(new_file,first.key);const auto group=read_group(final,profile,campaign,destination);
+            return prior&&prior->revision==1&&prior->state==first.state&&group&&same_set(*group,complete)&&
+                closed_members(root,campaign,approved,complete)?CheckpointResult{Status::restored,*group}:CheckpointResult{Status::conflict};
+        }
+        if(!closed_members(root,campaign,approved,*actual)||!closed_members(root,campaign,approved,merged))return {Status::conflict};
+        if(fs::exists(fs::symlink_status(final))){
+            const auto group=read_group(final,profile,campaign,destination);
+            if(!group||!same_set(*group,complete))return {Status::conflict};
+        }else{
+            std::size_t entries=0,files=0;for(const auto& entry:fs::directory_iterator(dir)){
+                if(++entries>checkpoint_limit+1)return {Status::full};
+                if(entry.path().extension()==".opcg"&&++files>=checkpoint_limit)return {Status::full};
+            }
+            // Publish the unadvertised immutable destination *before* the
+            // new independent profile. An interrupted group-only prefix does
+            // not change the existing closed roster, and cannot admit a guest.
+            if(!publish_group(final,profile,campaign,destination,complete))return {Status::unavailable};
+        }
+        const auto group=read_group(final,profile,campaign,destination);
+        if(!group||!same_set(*group,complete)||!closed_members(root,campaign,approved,*actual)||
+           fs::exists(fs::symlink_status(new_file)))return {Status::conflict};
+        // No-clobber new independent record, under the same actual Store lock.
+        // No existing individual profile is changed, not even its revision.
+        if(!publish(new_file,first.key,{1,first.state},false))return {Status::unavailable};
+        const auto verified=read(new_file,first.key);
+        return verified&&verified->revision==1&&verified->state==first.state&&closed_members(root,campaign,approved,complete)?
+            CheckpointResult{Status::created,*group}:CheckpointResult{Status::unavailable};
     }catch(...){return {Status::unavailable};}
 }
 CheckpointResult Store::copy_closed_checkpoint(const Profile& profile,const Profile& target_profile,Guid campaign,CheckpointKey source,CheckpointKey destination,

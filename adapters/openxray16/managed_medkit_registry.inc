@@ -311,11 +311,19 @@ native_guest_action::Caps managed_action_caps(const Handle& h,const Lease& lease
 // Capability is only a disposable readiness observation of the exact native
 // local participant. The receiver separately proves the actual target and
 // commits its source/custody/attribution transaction on an accepted press.
-bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,bool flight=false){
+bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,bool flight=false,bool remote=false){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     const auto* opt=std::getenv("OXRMP_HOST_NATIVE_EXPERIMENTAL_PM");
-    if(!opt||std::strcmp(opt,"1")||!managed_action_context()||pending_inventory::managed_world_drop_blocked()||
-       !endpoint_.native_guest_only_party_member(lease)||!party_rollback::managed_attribution_ready(binding,lease))return false;
+    if(remote){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        auto* r=find(h);
+        if(!r||!flight||!remote_inventory_world(*r)||!remote_inventory_context()||
+           !remote_inventory_receipt(*r)||!remote_inventory_new_writes_allowed())return false;
+#else
+        return false;
+#endif
+    }else if(!opt||std::strcmp(opt,"1")||!managed_action_context()||!endpoint_.native_guest_only_party_member(lease))return false;
+    if(pending_inventory::managed_world_drop_blocked()||!party_rollback::managed_attribution_ready(binding,lease))return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->ruck||!r->managed->solved||!r->participant||!r->actor||
        r->managed->medkit.active()||r->managed->medkit_fault||r->managed->medkit_request||r->managed->drop_pending||
        r->managed->action_receipt||r->participant->wound_medicine_.active()||!complete_supply_scene(*r))return false;
@@ -325,7 +333,7 @@ bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Bin
     const auto baseline=solved_body_observation(h,lease,binding,*admitted);
     r=find(h);if(!baseline||!r||!r->managed||!r->managed->ruck||!r->participant||!r->actor||!r->participant->actor_||
        !r->managed->role_life.mark().same(role)||!guest_story::same_owner_scope(*admitted,r->managed->exact)||
-       r->managed->applied_step!=baseline->solved.step||!complete_supply_scene(*r))return false;
+       (!remote&&r->managed->applied_step!=baseline->solved.step)||!complete_supply_scene(*r))return false;
     const auto pose=native_observation(*r);const auto accuracy=r->participant->private_weapon_accuracy(baseline->solved.step);
     if(!pose||!accuracy||!(pose->body==baseline->sample.body)||pose->pitch!=baseline->sample.pitch)return false;
     const auto& actor=*r->participant->actor_;const auto& entity=*r->actor;
@@ -342,7 +350,7 @@ bool managed_combat_ready(const Handle& h,const Lease& lease,const personal::Bin
             (!flight||managed_projectile_native::protected_flight_ready(source));
     });
 #else
-    (void)h;(void)lease;(void)binding;(void)flight;return false;
+    (void)h;(void)lease;(void)binding;(void)flight;(void)remote;return false;
 #endif
 }
 void update_managed_combat_caps(const Handle& h,const Lease& lease,const personal::Binding& binding){
@@ -414,19 +422,28 @@ static native_guest_action::Outcome world_drop_outcome(const managed_supply::wor
 // Closed actual source/receiver transaction. Only the independently
 // admitted experimental one-shot owner callback can enter this path.
 native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lease& lease,const personal::Binding& binding,
-    const StoryScope& admitted,const native_guest_action::Accepted& accepted,const personal::State& before){
+    const StoryScope& admitted,const native_guest_action::Accepted& accepted,const personal::State& before,bool remote=false){
     namespace na=native_guest_action;
     namespace projectile=managed_projectile_native;
     const auto denied=known_supply_outcome(na::Status::denied,before);
     if(!na::combat_verb(accepted.request().verb)||!accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now())||
-       !managed_action_context()||pending_inventory::managed_world_drop_blocked()||!endpoint_.native_guest_only_party_member(lease))return denied;
+       pending_inventory::managed_world_drop_blocked())return denied;
+    if(remote){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        auto* r=find(h);
+        if(!r||!accepted.allows_flight()||!remote_inventory_world(*r)||!remote_inventory_context()||
+           !remote_inventory_receipt(*r)||!remote_inventory_new_writes_allowed())return denied;
+#else
+        return denied;
+#endif
+    }else if(!managed_action_context()||!endpoint_.native_guest_only_party_member(lease))return denied;
     auto* row=find(h);if(!row||!row->managed||!row->participant||!row->actor||!row->managed->ruck||!row->managed->story||
        !row->managed->solved||row->managed->medkit.active()||row->managed->medkit_fault||row->managed->drop_pending||
        row->participant->wound_medicine_.active()||!complete_supply_scene(*row))return denied;
     const auto owner=row->managed->role_life.mark();const auto baseline=solved_body_observation(h,lease,binding,admitted);
     if(!baseline)return denied;
     row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||!row->participant||!row->managed->ruck||
-       !row->managed->solved||row->managed->applied_step!=baseline->solved.step||row->managed->solved->step!=baseline->solved.step)return denied;
+       !row->managed->solved||(!remote&&row->managed->applied_step!=baseline->solved.step)||row->managed->solved->step!=baseline->solved.step)return denied;
     auto* bag=row->managed->ruck.get();const auto pose=native_observation(*row);
     const auto accuracy=row->participant->private_weapon_accuracy(baseline->solved.step);
     if(!pose||!accuracy||!(pose->body==baseline->sample.body)||pose->pitch!=baseline->sample.pitch||!row->participant->actor_)return denied;
@@ -435,15 +452,18 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
     // own gear/attribution transaction is intentionally active during receive.
     const auto current_row=[&]()->Row*{
         if(!frame_active_||!gate_ready()||!owner.alive()||!lease.alive()||Device.dwFrame!=frame||Device.Paused()||
-           !g_pGameLevel||&Level()!=scope_.scene||!endpoint_.native_guest_only_party_member(lease))return nullptr;
+           !g_pGameLevel||&Level()!=scope_.scene||(!remote&&!endpoint_.native_guest_only_party_member(lease)))return nullptr;
         auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->role_life.mark().same(owner)||
            r->managed->ruck.get()!=bag||r->participant->actor_!=actor||r->actor.get()!=entity)return nullptr;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote&&(!remote_inventory_world(*r)||!remote_inventory_receipt(*r)))return nullptr;
+#endif
         const auto verified=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
         if(!verified||!guest_story::same_owner_scope(*verified,admitted)||!acknowledged_motion(h,lease,binding,*verified))return nullptr;
         const auto actual=solved_body_observation(h,lease,binding,admitted);
         r=find(h);if(!actual||!(actual->solved==baseline->solved)||!(actual->sample==baseline->sample)||!r||!r->managed||!r->participant||
            !r->managed->role_life.mark().same(owner)||r->managed->ruck.get()!=bag||r->participant->actor_!=actor||r->actor.get()!=entity||
-           r->managed->applied_step!=baseline->solved.step||!complete_supply_scene(*r))return nullptr;
+           (!remote&&r->managed->applied_step!=baseline->solved.step)||!complete_supply_scene(*r))return nullptr;
         return r;
     };
     auto exact=[&](const CSE_ALifeItem& e){const auto* r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&exact_supply(*r,e);};

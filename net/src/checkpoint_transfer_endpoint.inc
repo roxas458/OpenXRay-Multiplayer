@@ -328,7 +328,7 @@ bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::Native
             if(!row.link.mark().same(request.link_))continue;
             if(target||item.first->host!=p_->checkpoint_socket()||item.first->state!=ENET_PEER_STATE_CONNECTED||
                !row.selected||row.phase!=ct::Phase::complete||
-               !row.confirmed||native.phase!=Impl::CheckpointNativePhase::requested||!native.current(now)||
+               !row.confirmed||row.late_first||native.phase!=Impl::CheckpointNativePhase::requested||!native.current(now)||
                native.request_serial!=request.request_serial()||native.changed!=request.requested_||!native.pending||
                !native.pending->mark().same(request.pending_)||!ct::same(*row.selected,request.selected_))return false;
             const auto* grant=p_->checkpoint_host_grant(row);

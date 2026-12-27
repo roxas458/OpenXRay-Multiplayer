@@ -33,7 +33,8 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
         inv.inflight=pending;
         // Only this exact owner callback consumes the same accepted token
         // type as ordinary OV11; network receive never executes stock code.
-        const na::Accepted accepted(lease,req,Impl::millis(pending.at),false);
+        const na::Accepted accepted(lease,req,Impl::millis(pending.at),
+            req.verb==na::Verb::fire_pm_flight&&(inv.stamp->value.capabilities&na::flight_pm_cap));
         na::Outcome actual{na::Status::stale};
         try{if(accepted.live(Impl::millis(Clock::now())))actual=handle(accepted);}catch(...){actual={na::Status::recovery};}
         row=p_->checkpoint_inventory_owner(receipt,lease,false);if(!row||!row->inventory.inflight||
@@ -58,8 +59,9 @@ bool Endpoint::complete_checkpoint_native_inventory(const checkpoint_transfer::N
         auto& inv=row->inventory;const auto pending=*inv.inflight;
         const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now(),false);if(!ack)return false;
         const auto value=ri::project(actual);
-        auto result=value&&ri::follows(*pending.frame.intent,ri::receipt(*ack,pending.frame.intent->ordinal,*value),pending.before)?
+        auto result=value&&(!value->native_discharge||value->native_discharge>inv.last_discharge)&&ri::follows(*pending.frame.intent,ri::receipt(*ack,pending.frame.intent->ordinal,*value),pending.before)?
             *value:na::Outcome{na::Status::recovery};
+        if(result.native_discharge)inv.last_discharge=result.native_discharge;
         inv.recovery=inv.recovery||result.status==na::Status::recovery;
         inv.response=Impl::CheckpointInventoryPeer::Completed{pending,std::move(result)};inv.inflight.reset();return true;
     }catch(...){return false;}
@@ -91,6 +93,7 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         // or former mutation marker may become a new action permission.
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
+        value.native_discharge=0;value.native_discharge_flight=false;
         return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;
     }
     if(inv.pending)return na::Outcome{now-inv.sent_at<(inv.pending->intent->verb==na::Verb::pickup_medkit?

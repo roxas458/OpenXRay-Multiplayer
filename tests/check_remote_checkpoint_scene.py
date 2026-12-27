@@ -72,7 +72,7 @@ held=p[p.index('begin_checkpoint_native_context(*hold,true)'):p.index('resume_ch
 for forbidden in ['source_.poll_link()','source_.current_receipt()','request_checkpoint_native_role','submit_checkpoint_native_motion','camera_ready(true)','native_receipt()']:
     assert forbidden not in held,forbidden
 order(owner,'bool remote_matches_context','remote_source()','last_game_sequence_==exact.game.sequence','last_host_->sequence==exact.actor.host.sequence','native_guest_actor::same_identity','last_host_->body==exact.actor.host.body')
-order(frame,'source_.current_receipt()','}else if(!done){','if(waiting_for_setup_challenge())return;','close(accepted_);return;','if(now>=assets_at_','&&(!requested_||context_ready_)','checkpoint_native_guest_receipt()','remote_movement_frame(approved,now)')
+order(frame,'source_.current_receipt()','}else if(!done){','if(waiting_for_setup_challenge())return;','close(accepted_||continuation_armed_);return;','if(now>=assets_at_','&&(!requested_||context_ready_)','checkpoint_native_guest_receipt()','remote_movement_frame(approved,now)')
 # Independently signed per-row details are never merged into a guessed
 # global animation frame. Exact living/incarnation/model, source scope and
 # measured receipt age gate the original local stock model playback.

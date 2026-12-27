@@ -9,6 +9,7 @@
 
 namespace oxrmp::managed_supply {class Handoff;}
 namespace oxrmp::native_guest {class Registry;}
+namespace oxrmp::remote_live_group_save {class Capture;}
 namespace oxrmp::pending_inventory {
 using resident_inventory::same;
 enum class Approval {off,first,returning};
@@ -157,6 +158,7 @@ class FirstEnrollment final{
     bool spent_{},confirmed_{},secondary_{};
     FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false):key_(key),member_(std::move(member)),secondary_(secondary){}
     friend class oxrmp::managed_supply::Handoff;
+    friend class oxrmp::remote_live_group_save::Capture;
     // The successful original checkpoint arm can additionally authorize
     // exactly one fresh native survival readback. A failed or unconsumed
     // FirstEnrollment receipt is not evidence that an older unknown owner

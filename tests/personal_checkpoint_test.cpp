@@ -127,5 +127,27 @@ int main(int argc,char** argv){
  CHECK(store.copy_closed_checkpoint(profile,campaign,b,d,approved,closed.members).status==pp::Status::conflict);
  CHECK(store.load_checkpoint(profile,campaign,d).status==pp::Status::missing);
  CHECK(store.load_checkpoint(profile,campaign,c).status==pp::Status::restored);
+ // Genuine supplemental first enrollment has one distinct new stock key.
+ // Existing old snapshots and individual profiles never get overwritten.
+ const auto late_root=root/"late";CHECK(fs::create_directory(late_root));pp::Store late(late_root);
+ CHECK(late.join(*fox,pp::Arrival::first).status==pp::Status::created);
+ const pp::CheckpointKey late_old{b.level,888,1200},late_new{b.level,999,1300};
+ const std::vector<pp::CheckpointMember> earlier{{*fox,1,pp::starter()}};
+ const std::vector<pp::Guid> late_approved{fox->player(),raven->player()};
+ CHECK(late.seal_checkpoint(profile,campaign,late_old,earlier).status==pp::Status::created);
+ auto live=earlier;live[0].state.health=50;
+ const pp::CheckpointMember genuine{*raven,1,pp::managed_armed_starter()};
+ auto fake=genuine;fake.state.health=1;
+ CHECK(late.seal_closed_checkpoint_enroll(profile,campaign,late_old,late_new,late_approved,earlier,live,fake).status==pp::Status::invalid);
+ CHECK(!fs::exists(late.file_for(*raven)));
+ CHECK(late.seal_closed_checkpoint_enroll(profile,campaign,late_old,late_old,late_approved,earlier,live,genuine).status==pp::Status::invalid);
+ const auto added=late.seal_closed_checkpoint_enroll(profile,campaign,late_old,late_new,late_approved,earlier,live,genuine);
+ CHECK(added.status==pp::Status::created&&added.members.size()==2&&added.members[0].state==live[0].state&&added.members[1].state==genuine.state);
+ CHECK(late.seal_closed_checkpoint_enroll(profile,campaign,late_old,late_new,late_approved,earlier,live,genuine).status==pp::Status::restored);
+ CHECK(late.load_checkpoint(profile,campaign,late_old).members[0].state==earlier[0].state);
+ CHECK(late.join(*fox,pp::Arrival::returning).record->state==earlier[0].state);
+ CHECK(late.join(*raven,pp::Arrival::returning).record->state==genuine.state);
+ CHECK(late.load_closed_checkpoint(profile,campaign,late_new,late_approved).status==pp::Status::restored);
+ CHECK(late.load_closed_checkpoint(profile,campaign,late_old,late_approved).status==pp::Status::conflict);
  std::cout<<"atomic personal checkpoint set with exact lineage/receipt and no fallback OK\n";
 }

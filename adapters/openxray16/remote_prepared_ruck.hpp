@@ -16,7 +16,7 @@ struct Plan{
 };
 inline std::optional<Plan> plan(const personal::Binding& member,const remote_native_owner_startup::Custody& custody){
     using remote_native_owner_startup::Origin;
-    if(custody.origin==Origin::pristine_first){
+    if(custody.origin==Origin::pristine_first||custody.origin==Origin::supplemental_trial){
         if(custody.restored)return {};
         auto trial=personal::managed_armed_starter(); // actual standard kit, not a new persistent profile
         if(!pending_inventory::managed_state(trial))return {};

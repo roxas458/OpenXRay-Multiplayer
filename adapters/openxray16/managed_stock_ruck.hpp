@@ -20,6 +20,7 @@
 #include "managed_pm_reload.hpp"
 #include "managed_pm_hand.hpp"
 #include "managed_ruck_layout.hpp"
+#include "oxrmp/remote_native_bag.hpp"
 #include <type_traits>
 #include <typeinfo>
 
@@ -1167,6 +1168,23 @@ public:
         }
         for(const auto& u:units_)weight+=u.local->item().Weight();
         return std::isfinite(weight)&&std::isfinite(inv_.GetMaxWeight())&&weight<=inv_.GetMaxWeight();
+    }
+    // Actual row projection owns every constituent local unit and native
+    // server child ticket. This is read-only and cannot create inventory.
+    std::optional<remote_native_bag::Source> private_bag_edition(const personal::State& expected,const Exact& actual,const Own& owned) const {
+        if(!actual||!owned||pending_||!shape(se_))return {};
+        const auto reread=capture(actual);if(!reread||!(*reread==expected))return {};
+        remote_native_bag::Source source;source.bag=identity_.mark();source.units.reserve(units_.size());
+        float weight=0.f;
+        for(const auto& u:units_){
+            if(!u.entity||!u.local||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+            // Identical stock Weight() sum/order as CInventory::CalcTotalWeight.
+            const float one=u.local->item().Weight();if(!std::isfinite(one)||one<0.f)return {};
+            weight+=one;source.units.push_back({u.logical,u.born.mark()});
+        }
+        const auto image=remote_native_bag::project(expected,weight);if(!image)return {};
+        source.image=*image;
+        return source.valid()?std::optional<remote_native_bag::Source>{std::move(source)}:std::nullopt;
     }
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
     bool grant_removed_supply(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){

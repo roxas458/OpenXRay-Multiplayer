@@ -131,6 +131,29 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+    remote_bag_display::Page bag_page_;
+    bool bag_visible()const noexcept{return bag_page_.visible();}
+    void bag_focus(bool shown)noexcept{
+        input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!shown&&!closing_);
+        inventory_actions_.focus(false);
+    }
+    bool bag_press(int key){
+        if(!input_active_||!motion_accepted_||closing_||!persistent_.motion_receipt())return false;
+        const bool was=bag_visible();
+        if(!was&&!IsBinded(kINVENTORY,key))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+        if(!was&&journal_.visible())return true;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        if(!was&&dialogue_.active())return true;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return false;
+#endif
+        const bool consumed=bag_page_.key(key);if(was!=bag_visible())bag_focus(bag_visible());return consumed;
+    }
+#endif
 #endif
     std::optional<bootstrap::Offer> live_offer_;
     std::optional<native_guest_role::Frame> initial_ack_;
@@ -287,6 +310,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         cop_surge_av::Display::FrameScope surge_frame(remote_surge_av_);
 #endif
         persistent_.remote_suspend();render_frame_=u32(-1);
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        bag_page_.suspend();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(!motion_accepted_)inventory_actions_.update({},false); // no capability before the actual role
 #endif
@@ -336,6 +362,24 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
         if(!approval){
             if(motion_bound_||motion_accepted_)return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
+            if(const auto late=source_.socket->checkpoint_native_late_first_view(*own)){
+                // The new authenticated member has installed the actual
+                // prepared actor/Game and queued role interest, but has no
+                // active role or starter profile yet. Only the signed actual
+                // host trial/new-writer notice can arm a strictly newer retry.
+                if(!late->live()||!source_.resume||!source_.resume->matches(late->offer(),source_.mounted.witness().world,late->member())||
+                   late->digest()!=source_.imported.digest()||late->content_digest()!=source_.imported.content_digest()||
+                   late->minimum_generation()<=source_.imported.offer().base.generation)return false;
+                if(!continuation_armed_){
+                    (void)source_.socket->persist_checkpoint_transfer_member(true);
+                    if(!source_.resume->durable())return true;
+                    if(!source_.socket->acknowledge_checkpoint_native_late_first(*own,*late))return true;
+                    source_.resume->minimum_generation=late->minimum_generation();continuation_armed_=true;
+                }
+                return true; // no role/motion/camera or native gameplay before fresh actual common group
+            }
+#endif
             const auto role=source_.socket->checkpoint_native_role_view(*own);
             const auto body=source_.socket->checkpoint_native_solved_body_view(*own);
             if(!role||!body)return true;
@@ -382,6 +426,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // Endpoint supplies only a complete fresh canonical edition or
         // absence. Never preserve a prior/partial local checkpoint book.
         journal_.update(source_.socket->checkpoint_native_journal_view(*own));
+#if defined(OXRMP_CHECKPOINT_NATIVE_MARKERS_PRESENT)
+        (void)source_.socket->request_checkpoint_native_markers(*own);
+        const auto marker_position=persistent_.motion_receipt();
+        if(marker_position)journal_.update_markers(source_.socket->checkpoint_native_markers_view(*own),marker_position->host,marker_position->role);
+        else journal_.update_markers({}); // no old/local waypoint on source loss
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         load_vote_=source_.socket->checkpoint_native_load_vote_view(*own);
@@ -423,7 +473,26 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // The signed OR feedback has really been installed and its actual
         // local owner ACK sent. Inventory has its own typed exact channel.
         const auto inventory=source_.socket->checkpoint_native_inventory_view(*own);
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(bag_visible()){
+            bool close_bag=false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+            close_bag=dialogue_.active();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            close_bag=close_bag||(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting);
+#endif
+            if(close_bag){bag_page_.close();bag_focus(false);}
+            else{
+                (void)source_.socket->subscribe_checkpoint_native_bag(*own);
+                bag_page_.update(source_.socket->checkpoint_native_bag_view(*own));
+            }
+        }
+#endif
         const bool inventory_focus=input_active_
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+            &&!bag_visible()
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
             &&!journal_.visible()
 #endif
@@ -434,7 +503,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         inventory_actions_.focus(inventory_focus);inventory_actions_.update(inventory,bool(inventory)&&inventory_focus);
         if(const auto verb=inventory_actions_.take()){
             if(source_.socket->submit_checkpoint_native_inventory(*own,*verb))inventory_actions_.sent(*verb);
-        }else (void)source_.socket->subscribe_checkpoint_native_inventory(*own); // do not preempt a queued player action
+        }else
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+            if(!bag_visible())
+#endif
+            (void)source_.socket->subscribe_checkpoint_native_inventory(*own); // do not preempt a queued player action
 #endif
         // The user's actual Join now has independently installed native
         // role and solver feedback, not merely a downloaded checkpoint.
@@ -565,7 +638,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
            )inventory_actions_.update({},false);
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
         const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
-            key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
+            key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}
 #endif
         switch(key){
@@ -668,7 +741,7 @@ public:
                 // prepared frontend quarantined, with camera/input denied.
                 if(waiting_for_setup_challenge())return;
 #endif
-                close(accepted_);return;
+                close(accepted_||continuation_armed_);return;
             }
             if(now>=assets_at_
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
@@ -773,6 +846,9 @@ public:
                 }
 #endif
                 font->SetColor(old);
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+                if(!bag_visible()){
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
                 float journal_top=150.f;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
@@ -789,6 +865,10 @@ public:
 #else
                 managed_action_display::draw(inventory_actions_,font);
 #endif
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+                }
+                bag_page_.draw(font);
 #endif
                 UI().RenderFont();
             }
@@ -814,6 +894,9 @@ public:
         }
     }
     void IR_OnKeyboardPress(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(bag_press(key))return;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
         if(journal_press(key))return;
 #endif
@@ -831,7 +914,11 @@ public:
     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
     void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
-    void IR_OnMouseMove(int x,int y)override{if(!closing_)input_.mouse(x,y);}
+    void IR_OnMouseMove(int x,int y)override{if(!closing_
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        &&!bag_visible()
+#endif
+        )input_.mouse(x,y);}
     void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
         &&!journal_.visible()
@@ -847,9 +934,35 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         inventory_actions_.focus(false);
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        bag_page_.close();
+#endif
         IInputReceiver::IR_OnDeactivate();}
-    void IR_OnMousePress(int key)override{if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);}
-    void IR_OnMouseRelease(int key)override{if(key==MOUSE_2)input_.key(ManagedViewInput::precision,false);}
+    void IR_OnMousePress(int key)override{
+        if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(key==MOUSE_1){
+            if(closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt()
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+                ||dialogue_.active()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+                ||journal_.visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+                ||bag_visible()
+#endif
+               )inventory_actions_.update({},false);
+            inventory_actions_.trigger(true); // physical edge only, no held replay
+        }
+#endif
+    }
+    void IR_OnMouseRelease(int key)override{
+        if(key==MOUSE_2)input_.key(ManagedViewInput::precision,false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(key==MOUSE_1)inventory_actions_.trigger(false);
+#endif
+    }
 #endif
     void clear()noexcept{
         install_.retire();source_.reservation_owner.retire();if(g_bRendering)std::abort();

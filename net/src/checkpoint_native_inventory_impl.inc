@@ -96,7 +96,9 @@ bool checkpoint_inventory_guest_frame(const remote_native_inventory::Frame& pack
     if(!inventory.pending||inventory.received==UINT64_MAX||packet.serial!=inventory.received+1||
        packet.basis!=inventory.pending->serial||packet.result->ack.scope.identity.member!=grant->binding().player()||
        !native_guest_role::follows(packet.result->ack.scope,ack->scope)||packet.result->ack.sequence>ack->sequence||
+       (packet.result->value.native_discharge&&packet.result->value.native_discharge<=inventory.last_discharge)||
        !ri::follows(*inventory.pending->intent,*packet.result,inventory.reply?inventory.reply->value:na::Outcome{}))return false;
+    if(packet.result->value.native_discharge)inventory.last_discharge=packet.result->value.native_discharge;
     inventory.reply=*packet.result;inventory.received=packet.serial;inventory.pending.reset();return true;
 }
 bool service_checkpoint_inventory(const ENetEvent& e,const std::uint8_t* d,std::size_t n){

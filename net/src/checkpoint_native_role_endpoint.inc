@@ -86,7 +86,7 @@ bool Endpoint::publish_checkpoint_native_solved(const native_solved_body::HostEv
     try{
         auto eligible=[&](){
             const auto* row=p_->checkpoint_remote_peer(proof.lease_);
-            if(!row||!p_->checkpoint_actor_eligible(*row,proof.lease_,&proof.member_,Clock::now()))return false;
+            if(!row||row->late_first||!p_->checkpoint_actor_eligible(*row,proof.lease_,&proof.member_,Clock::now()))return false;
             const auto& stage=row->pending_link->actor;const auto current=p_->checkpoint_actor_scope(*row,Clock::now());
             return stage.source&&stage.requested&&current&&nr::follows(*stage.requested,*current)&&
                 proof.source_.native(*stage.source)&&current->identity==ng::game_identity(proof.identity_)&&
@@ -141,7 +141,7 @@ bool Endpoint::publish_checkpoint_native_role(const native_guest_role::HostEvide
     try{
         auto eligible=[&](){
             const auto* row=p_->checkpoint_remote_peer(proof.lease_);
-            if(!row||!p_->checkpoint_actor_eligible(*row,proof.lease_,&proof.member_,Clock::now()))return false;
+            if(!row||row->late_first||!p_->checkpoint_actor_eligible(*row,proof.lease_,&proof.member_,Clock::now()))return false;
             const auto& stage=row->pending_link->actor;
             return stage.source&&stage.requested&&stage.solved_source&&proof.source_.native(*stage.source)&&
                 stage.solved_source->role_lifetime_matches(proof.source_.role_lifetime())&&

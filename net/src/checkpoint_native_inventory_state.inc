@@ -5,7 +5,7 @@ struct CheckpointInventoryPeer{
     struct Stamp{native_guest_role::Frame ack;native_guest_action::Outcome value;Clock::time_point at;};
     struct Pending{remote_native_inventory::Frame frame;native_guest_action::Outcome before;Clock::time_point at;};
     struct Completed{Pending request;native_guest_action::Outcome value;};
-    std::uint64_t received{},sent{};
+    std::uint64_t received{},sent{},last_discharge{};
     std::uint32_t seen{};
     std::optional<Stamp> stamp;
     std::optional<Pending> pending,inflight;
@@ -14,7 +14,7 @@ struct CheckpointInventoryPeer{
     bool recovery{};
 };
 struct CheckpointInventoryGuest{
-    std::uint64_t sent{},received{};
+    std::uint64_t sent{},received{},last_discharge{};
     std::uint32_t ordinal{};
     std::optional<remote_native_inventory::Frame> pending;
     std::optional<native_guest_action::Receipt> reply;

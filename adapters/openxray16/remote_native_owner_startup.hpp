@@ -114,9 +114,20 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         const auto bytes=dropin_local::detail::load_image(scope->directory,package);
         if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
         const bool pristine=detail::pristine_namespace(scope->directory);
-        const auto group=personal::Store(scope->directory.parent_path()).load_checkpoint(package.target,package.campaign,
-            {package.base.level,package.base.receipt,package.base.byte_count});
-        const auto selected=group_custody(package.target,package.campaign,request.member(),*approved,group,pristine);
+        const personal::Store store(scope->directory.parent_path());
+        const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
+        const auto group=store.load_checkpoint(package.target,package.campaign,key);
+        bool closed_absence=false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
+        if(!pristine&&group.status==personal::Status::restored&&!pending_inventory::select_member(group.members,request.member())){
+            const auto closed=store.load_closed_checkpoint(package.target,package.campaign,key,*approved);
+            // All existing independent records (including absent players)
+            // exactly match the old immutable group. An approved member whose
+            // profile already exists outside it is never a first trial.
+            closed_absence=closed.status==personal::Status::restored&&pending_inventory::same_members(closed.members,group.members);
+        }
+#endif
+        const auto selected=group_custody(package.target,package.campaign,request.member(),*approved,group,pristine,closed_absence);
         if(!selected)return {};
         const auto fresh=detail::capture_scope(endpoint,listener,request,installed_content);
         if(!fresh||!detail::same_scope(*scope,*fresh)||!request.live()||

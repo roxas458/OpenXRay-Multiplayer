@@ -36,6 +36,23 @@ inline std::optional<nr::Scope> held_scope(const Bytes& bytes){
     const auto row=nr::wire::decode(bytes.data(),bytes.size());
     return row&&row->op==nr::Op::request&&nr::wire::encode(*row)==bytes?std::optional<nr::Scope>(row->scope):std::nullopt;
 }
+// Signed pending-first continuity intent. The actual new checkpoint has
+// NOT been written. Promise only a strictly newer same-host generation,
+// never speculative bytes, receipt, enrolled profile or role authority.
+struct LateFirst{nr::Scope scope;std::uint64_t request{};std::uint32_t minimum_generation{};checkpoint_digest::Digest nonce{};};
+inline Bytes late_first_bytes(const LateFirst& f){
+    if(!f.request||!f.minimum_generation||!checkpoint_digest::valid(f.nonce))return {};
+    auto bytes=scope_bytes(f.scope);if(bytes.empty())return {};
+    bootstrap::wire::codec::put(bytes,f.request,8);bootstrap::wire::codec::put(bytes,f.minimum_generation,4);
+    bytes.insert(bytes.end(),f.nonce.begin(),f.nonce.end());return bytes;
+}
+inline std::optional<LateFirst> late_first(const Bytes& b){
+    if(b.size()!=nr::wire::size+8+4+32)return {};
+    const auto scope=held_scope(Bytes(b.begin(),b.begin()+nr::wire::size));if(!scope)return {};
+    bootstrap::wire::codec::Reader r{b.data()+nr::wire::size,b.size()-nr::wire::size};
+    LateFirst f{*scope,r.get(8),std::uint32_t(r.get(4))};std::copy(r.d,r.d+32,f.nonce.begin());
+    return late_first_bytes(f)==b?std::optional<LateFirst>(f):std::nullopt;
+}
 struct Refresh{nr::Scope original;std::uint64_t reservation{};checkpoint_digest::Digest nonce{};std::optional<Context> context;};
 inline Bytes refresh_bytes(const Refresh& f){
     if(!f.reservation||!checkpoint_digest::valid(f.nonce))return {};

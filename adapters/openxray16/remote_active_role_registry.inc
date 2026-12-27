@@ -147,6 +147,10 @@ bool begin_authenticated_managed(const Handle& h,const Lease& lease,const person
     const auto state=active->custody.acquire(active->durable,role);
     if(!state||!(*state==r->remote_prepared->plan.state))return false;
     managed->wound_seed=*state;
+    if(!r->remote_prepared->first){
+        if(auto first=remote_live_group_save::first_bank().take(active->durable,active->world.stock_load))
+            r->remote_prepared->first.emplace(std::move(*first));
+    }
     if(r->remote_prepared->first){
         auto& receipt=*r->remote_prepared->first;
         if(!receipt.consume(active->durable.checkpoint,active->durable.member)||
@@ -227,6 +231,7 @@ bool frame_authenticated_managed(const Handle& h,const Lease& lease,const person
     if(remote_receipt_current(h,lease,binding,exact)&&acknowledged_motion(h,lease,binding,exact)){
         if(solved&&!r->managed->controller.stamina(story,witness,solved->step))return false;
         remote_inventory_frame(*r,step);
+        remote_inventory_bag_stamp(*r,step);
         if(r->managed->wound_capture_fault||r->managed->medkit_fault)return false;
         if(const auto input=endpoint_.take_native_guest_motion(lease))
             (void)r->managed->controller.submit(*input,story,witness);
@@ -328,7 +333,7 @@ void drive_authenticated_dialogues(){
                 // about to commit a finite named NPC's personal balance.
                 for(const auto& other:rows_)if(other&&other->managed&&other->managed->remote_active){
                     const auto& a=*other->managed->remote_active;
-                    if(a.inventory_medkit||a.inventory_pickup||a.inventory_receipt)return false;
+                    if(a.inventory_medkit||a.inventory_pickup||a.inventory_receipt||a.host_menu_transfer)return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
                     if(a.quest_handoff&&(&*other!=r||!own_delivery))return false;
 #endif
@@ -401,13 +406,16 @@ static std::optional<remote_live_group_save::Images> remote_detached_checkpoint_
     }
     return remote_live_group_save::merge(source,images)?std::optional<remote_live_group_save::Images>(std::move(images)):std::nullopt;
 }
-bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,remote_live_group_save::Images& images){
+bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,remote_live_group_save::Images& images,
+    const personal::Binding* trial_member=nullptr){
     if(thread_!=std::this_thread::get_id()||frame_active_||staging_||!remote_pending_mode_||!gate_ready()||
        source.world.epoch!=scope_.session||source.world.stock_load!=managed_scripted_emission::native_load_serial())return false;
     for(const auto& row:rows_)if(row){
         // A pending/prepared/excluded body is not an admitted owner. Do not
         // serialize while its independent first trial is unsettled.
         if(!row->owned_client)return false;
+        if(trial_member&&!row->managed&&row->remote_prepared&&pending_inventory::same(row->member,*trial_member)&&
+           row->remote_prepared->plan.origin==remote_native_owner_startup::Origin::supplemental_trial)continue; // separately rechecked exact actual trial
         if(!row->managed||!row->managed->remote_active)return false;
         const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
         if(!verify(h,lease,member))return false;
@@ -419,7 +427,7 @@ bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,
         auto& m=*r->managed;auto& active=*m.remote_active;
         if(!checkpoint_clock_clear(*r,step)||m.wound_capture_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
            m.controller.zone_pull_pending()||m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_fault||
-           active.inventory_medkit||active.inventory_receipt||active.inventory_pickup||
+           active.inventory_medkit||active.inventory_receipt||active.inventory_pickup||active.host_menu_transfer||
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
            active.quest_handoff||
 #endif
@@ -436,6 +444,71 @@ bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,
     }
     return remote_live_group_save::merge(source,images).has_value();
 }
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
+std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images(const remote_live_group_save::Source& source,
+    const checkpoint_transfer::Digest& installed,std::uint32_t generation){
+    if(thread_!=std::this_thread::get_id()||frame_active_||!remote_pending_mode_||!gate_ready()||staging_||!generation||
+       source.original.empty()||source.original.size()>=bootstrap::max_managed_guests)return {};
+    auto& first_bank=remote_live_group_save::first_bank();
+    if(first_bank.receipt&&source.world.stock_load>first_bank.load)first_bank.receipt.reset();
+    if(first_bank.receipt)return {}; // finish the previous genuine first native activation before another issuance
+    const auto requests=endpoint_.checkpoint_native_guest_requests();
+    if(requests.size()!=1)return {}; // one newly arriving trial per fresh common writer; never omit another pending role
+    const auto request=requests.front();
+    Row* row=nullptr;
+    for(auto& candidate:rows_)if(candidate){
+        if(candidate->managed){if(!candidate->managed->remote_active||!candidate->managed->remote_active->approval_sent)return {};continue;}
+        if(row||!candidate->remote_prepared||candidate->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::supplemental_trial||
+           !observer_action::same(candidate->member,request.member()))return {};
+        row=&*candidate;
+    }
+    if(!row||pending_inventory::select_member(source.original,row->member)||!row->lease.alive())return {};
+    const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
+    if(!remote_stock_ready(h,lease,member))return {};
+    const auto role=endpoint_.native_guest_role_request(lease);
+    row=find(h);if(!role||!row||!row->remote_prepared||!row->participant||!row->remote_prepared->bag||
+        row->remote_prepared->first||row->remote_prepared->plan.expected_revision||
+        !(row->remote_prepared->plan.state==personal::managed_armed_starter())||!native_guest_role::valid(*role))return {};
+    const auto actual=native_observation(*row);if(!actual||!(role->token==lease.offer().token)||
+       role->world!=scope_.world||!(role->identity==native_guest_actor::game_identity(*actual)))return {};
+    const auto actor=row->participant->actor_witness(),controller=row->participant->controller_resource_witness();
+    const auto bag=row->remote_prepared->bag->pickup_bag(),row_mark=row->mark.mark();
+    if(!actor||!controller||!bag.alive()||!row_mark.alive())return {};
+    const auto same_ticket=[&]{return late_ticket_&&remote_native_owner_startup::same_request(late_ticket_->request,request)&&
+        late_ticket_->lease.same_lifetime(lease)&&native_guest_role::same_owner(late_ticket_->role,*role)&&
+        late_ticket_->role.actor_sequence==role->actor_sequence&&late_ticket_->role.game_sequence==role->game_sequence&&
+        late_ticket_->generation==generation&&late_ticket_->actor.same(*actor)&&late_ticket_->controller.same(*controller)&&
+        late_ticket_->bag.same(bag)&&late_ticket_->row.same(row_mark)&&late_ticket_->trial.mark().alive();};
+    const auto source_current=[&]{
+        // The real row was prepared from inspect()'s full immutable bytes,
+        // mounted content and closed absence proof. Recheck that exact live
+        // writer and old roster now without spending the short role/clock
+        // receipt lifetime on a duplicate large checkpoint hash.
+        const auto verified=remote_native_owner_startup::detail::capture_scope(endpoint_,remote_listener_,request,installed);
+        return verified&&request.live()&&verified->package.campaign==source.world.campaign&&
+            managed_supply::same_profile(verified->package.target,source.world.profile)&&
+            verified->package.base.level==source.key.level&&verified->package.base.receipt==source.key.receipt&&
+            verified->package.base.byte_count==source.key.byte_count&&verified->package.base.epoch==source.world.epoch&&
+            verified->directory.parent_path()==source.world.root;
+    };
+    if(!same_ticket()){
+        late_ticket_.reset();if(!source_current()||!remote_stock_ready(h,lease,member))return {};
+        late_ticket_.emplace(LateTicket{request,lease,*role,row_mark,*actor,*controller,bag,generation,{}});
+        if(!endpoint_.request_checkpoint_native_late_first(request,lease,*role,late_ticket_->trial.mark(),generation))late_ticket_.reset();
+        return {}; // real signed guest ACK still required; no writer or first profile yet
+    }
+    if(!endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation))return {};
+    // Reverify original immutable group and actual prepared kit after the
+    // exact signed pending retry acknowledgement, before active capture.
+    if(!source_current()||!remote_stock_ready(h,lease,member))return {};
+    auto images=remote_detached_checkpoint_images(source);if(!images||!remote_live_checkpoint_images(source,*images,&member))return {};
+    row=find(h);
+    if(!row||!row->remote_prepared||!row->participant||!remote_stock_ready(h,lease,member)||!same_ticket()||
+       !endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation))return {};
+    remote_live_group_save::LateTrial trial({member,1,row->remote_prepared->plan.state},generation,late_ticket_->trial.mark());
+    return remote_live_group_save::LateCapture{std::move(trial),std::move(*images)};
+}
+#endif
 bool close_authenticated_managed(Row& r){
     if(!r.managed||!r.managed->remote_active||!r.participant)return false;
     auto& m=*r.managed;auto& active=*m.remote_active;

@@ -552,6 +552,21 @@ inline bool checkpoint_clear()noexcept{
 }
 // Only the explicitly scoped local stock packet writer uses this read-only
 // capture. The ordinary route/sleep/generic save preflight remains strict.
+inline bool supplemental_remote_pending()noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)&&defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    return remote_pending::native_owner().supplemental_pending();
+#else
+    return false;
+#endif
+}
+inline std::optional<remote_live_group_save::LateCapture> capture_remote_late(const remote_live_group_save::Source& source,std::uint32_t generation)noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)&&defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    if(!runtime().idle()||!runtime().checkpoint_clear()||!managed_zone_native::checkpoint_clear())return {};
+    return remote_pending::native_owner().capture_late(source,generation);
+#else
+    (void)source;(void)generation;return {};
+#endif
+}
 inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source& source)noexcept{
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
     if(!runtime().idle()||!runtime().checkpoint_clear()||!managed_zone_native::checkpoint_clear())return {};
@@ -582,7 +597,13 @@ inline bool retire_for_recovery()noexcept{
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 inline bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const observer_control::Lease& lease)noexcept{
-    try{return runtime().managed_flight_owner_current(birth,member,lease);}catch(...){return false;}
+    try{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending::native_owner().has_native_roles())
+            return remote_pending::native_owner().flight_owner_current(birth,member,lease);
+#endif
+        return runtime().managed_flight_owner_current(birth,member,lease);
+    }catch(...){return false;}
 }
 #endif
 inline bool managed_projectile_ready(const CActor& actor,const native_guest_actor::Observation& pose,u64 step)noexcept{
@@ -644,6 +665,8 @@ inline void update()noexcept{}
 inline bool checkpoint_clear()noexcept{return true;}
 inline bool remote_manual_load_required()noexcept{return false;}
 inline bool retire_for_recovery()noexcept{return true;}
+inline bool supplemental_remote_pending()noexcept{return false;}
+inline std::optional<remote_live_group_save::LateCapture> capture_remote_late(const remote_live_group_save::Source&,std::uint32_t)noexcept{return {};}
 inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}
 inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}
 inline bool finish_remote_checkpoint(const remote_live_group_save::Capture&)noexcept{return false;}

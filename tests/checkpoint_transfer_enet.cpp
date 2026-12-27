@@ -35,7 +35,7 @@ public:
 };
 }
 
-int main(){
+int main(int argc,char** argv){
 #ifndef _WIN32
     return 0; // the authenticated preflight has no portable insecure fallback
 #else
@@ -346,6 +346,34 @@ int main(){
     CHECK(!primary.checkpoint_native_context_feedback_due(*lease,attached_source.mark())&&reader.request_checkpoint_native_role(source_local));
     CHECK(attached_wait([&]{return primary.native_guest_role_request(*lease).has_value();}));
     const auto role_request=primary.native_guest_role_request(*lease);
+    // Separate fixture variant: real same-link pending role intent + actual
+    // local trial owner, signed notice/echo before any stock writer. This
+    // fixture does not mint checkpoint bytes or enroll a real CoP member.
+    if(argc==2&&std::string_view(argv[1])=="--late-first"){
+        lifetime::Owner actual_trial;const auto minimum=base.generation+1;
+        CHECK(role_request&&!primary.request_checkpoint_native_late_first(attached_request,*lease,*role_request,attached_source.mark(),minimum)&&
+              !primary.request_checkpoint_native_late_first(attached_request,*lease,*role_request,actual_trial.mark(),base.generation)&&
+              !primary.request_checkpoint_native_late_first(attached_request,*wrong_lease,*role_request,actual_trial.mark(),minimum));
+        CHECK(primary.request_checkpoint_native_late_first(attached_request,*lease,*role_request,actual_trial.mark(),minimum)&&
+              !primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum));
+        CHECK(attached_wait([&]{(void)publish_descriptor();return reader.checkpoint_native_late_first_view(source_local).has_value();}));
+        const auto notice=reader.checkpoint_native_late_first_view(source_local);
+        CHECK(notice&&notice->live()&&bootstrap::same(notice->offer(),attached_request.offer())&&
+              observer_action::same(notice->member(),attached_request.member())&&notice->minimum_generation()==minimum&&
+              native_guest_motion::exact_scope(notice->scope(),*role_request)&&
+              !primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum)&&
+              !reader.acknowledge_checkpoint_native_late_first({},*notice));
+        CHECK(reader.acknowledge_checkpoint_native_late_first(source_local,*notice)&&!reader.acknowledge_checkpoint_native_late_first(source_local,*notice));
+        CHECK(attached_wait([&]{(void)publish_descriptor();return primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum);}));
+        CHECK(!primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum+1)&&
+              !primary.publish_native_solved_body(actual_registry.solved(*lease,*member,restored))&&
+              !primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true)&&
+              !reader.checkpoint_native_guest_receipt()&&!reader.is_ready());
+        // A retired actual trial cannot authorize the planned local writer.
+        actual_trial.retire();CHECK(!primary.checkpoint_native_late_first_ready(attached_request,*lease,*role_request,actual_trial.mark(),minimum));
+        CHECK(primary_wait([&]{return !reader.active()||!notice->live();}));
+        std::cout<<"CHECKPOINT_NATIVE_LATE_FIRST_OK exact nonce echo, old source never admitted\n";return 0;
+    }
     CHECK(role_request&&primary.publish_native_solved_body(actual_registry.solved(*lease,*member,restored))&&
           primary.native_solved_body_published(*lease)&&primary.publish_native_guest_role(actual_registry.role(*lease,*member,*role_request)));
     CHECK(attached_wait([&]{return reader.checkpoint_native_role_view(source_local)&&reader.checkpoint_native_solved_body_view(source_local);}));

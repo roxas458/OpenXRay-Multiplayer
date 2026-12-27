@@ -8,7 +8,7 @@ def order(body,*nodes):
     for node in nodes:p=body.index(node,p)+len(node)
 assert 'load_closed_checkpoint(' in h and 'copy_closed_checkpoint(' in h
 order(core,'bool closed_members(','approved.size()>3','!std::is_sorted(approved.begin(),approved.end())','std::vector<bool> matched','fs::directory_iterator(root)','leaf=="store.lock"','leaf==checkpoint_folder','digits(campaign)+"_"+digits(group[i].key.player())+".oprf"','matched[selected]','binary_search(approved.begin(),approved.end(),group[selected].key.player())','read(item.path(),member.key)','prior->revision!=member.expected_revision','retains_wound_knowledge','retains_metabolism_knowledge','matched[selected]=true','std::all_of(matched.begin(),matched.end()')
-load=core[core.index('CheckpointResult Store::load_closed_checkpoint('):core.index('CheckpointResult Store::copy_closed_checkpoint(')]
+load=core[core.index('CheckpointResult Store::load_closed_checkpoint('):core.index('CheckpointResult Store::seal_closed_checkpoint_enroll(')]
 order(load,'Guard lock(root/"store.lock")','read_group(file,profile,campaign,key)','closed_members(root,campaign,approved,*rows)','Status::restored,std::move(*rows)')
 copy=core[core.index('CheckpointResult Store::copy_closed_checkpoint('):]
 order(copy,'canonical_members(profile,campaign,wanted)','Guard lock(root/"store.lock")','read_group(old,profile,campaign,source)','same_set(*actual,wanted)','closed_members(root,campaign,approved,*actual)','fs::exists(fs::symlink_status(final))','same_set(*prior,wanted)','publish_group(final,target_profile,campaign,destination,wanted)','read_group(final,target_profile,campaign,destination)','same_set(*verified,wanted)')

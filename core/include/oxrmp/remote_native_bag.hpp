@@ -1,0 +1,170 @@
+#pragma once
+#include "oxrmp/remote_native_motion.hpp"
+#include "oxrmp/personal_profile.hpp"
+
+// OH1 is a read-only owner-specific inventory edition, separate from OI1
+// action receipts. Logical row IDs are meaningful only in THIS exact
+// edition and owner role. Never a stock object ID or mutation permission.
+namespace oxrmp::remote_native_bag {
+namespace nr=native_guest_role;namespace rm=remote_native_motion;namespace c=bootstrap::wire::codec;
+using Clock=std::chrono::steady_clock;
+constexpr auto provider_ttl=std::chrono::milliseconds(250);
+constexpr auto view_ttl=std::chrono::milliseconds(1500);
+constexpr auto read_period=std::chrono::milliseconds(750);
+struct Image {
+    std::uint32_t money{},weight_bits{};
+    std::uint16_t hand{},outfit{},detector{};
+    std::vector<personal::Item> rows;
+};
+inline bool operator==(const Image& a,const Image& b){
+    return a.money==b.money&&a.weight_bits==b.weight_bits&&a.hand==b.hand&&a.outfit==b.outfit&&
+        a.detector==b.detector&&a.rows==b.rows;
+}
+inline bool valid(const Image& i){
+    const float weight=managed_wound::value(i.weight_bits);
+    if(!std::isfinite(weight)||weight<0.f||weight>10000.f||
+       (weight==0.f&&i.weight_bits)||i.rows.size()>personal::capacity)return false;
+    personal::State s;s.money=i.money;s.hand=i.hand;s.outfit=i.outfit;s.detector=i.detector;s.items=i.rows;
+    if(!personal::valid(s))return false;
+    // Wear must be the exact observed binary32 native value, not invented
+    // from a legacy permille or a guessed item variant.
+    for(const auto& row:i.rows)
+        if((row.kind==personal::Kind::pm||row.kind==personal::Kind::jacket)&&!personal::condition_value(row))return false;
+    return true;
+}
+inline std::optional<Image> project(const personal::State& s,float weight){
+    if(!personal::valid(s)||!s.money||(s.outfit&&!s.native_worn))return {};
+    Image i{*s.money,managed_wound::bits(weight),s.hand,s.outfit,s.detector,s.items};
+    return valid(i)?std::optional<Image>{std::move(i)}:std::nullopt;
+}
+// Non-wire proof. One mark per actual unit in the native owning ruck,
+// grouped by logical row. If a replacement uses the same logical ID and
+// identical visible value, its new mark forces a different edition.
+struct Unit{std::uint16_t logical{};lifetime::Mark born;};
+struct Source {
+    Image image;lifetime::Mark bag;std::vector<Unit> units;
+    bool valid()const{
+        if(!bag.alive()||!remote_native_bag::valid(image)||units.size()>personal::capacity)return false;
+        std::size_t n=0;
+        for(const auto& row:image.rows){
+            const auto count=row.kind==personal::Kind::ammo9x18?1u:unsigned(row.count);
+            if(count>units.size()-n)return false;
+            for(unsigned k=0;k<count;++k,++n){
+                if(units[n].logical!=row.id||!units[n].born.alive()||units[n].born.same(bag))return false;
+                for(std::size_t j=0;j<n;++j)if(units[n].born.same(units[j].born))return false;
+            }
+        }
+        return n==units.size();
+    }
+    bool same(const Source& b)const{
+        if(!bag.same(b.bag)||!(image==b.image)||units.size()!=b.units.size())return false;
+        for(std::size_t n=0;n<units.size();++n)
+            if(units[n].logical!=b.units[n].logical||!units[n].born.same(b.units[n].born))return false;
+        return true;
+    }
+};
+class Editions final{
+    std::optional<Source> last_;
+    std::uint64_t id_{};
+public:
+    bool observe(const Source& s){
+        if(!s.valid())return false;
+        if(last_&&last_->same(s))return true;
+        if(id_==UINT64_MAX)return false;
+        last_=s;++id_;return true;
+    }
+    std::uint64_t id()const noexcept{return id_;}
+    const Source* current()const noexcept{return last_?&*last_:nullptr;}
+};
+enum class Op:std::uint8_t {subscribe=1,snapshot};
+struct Frame {
+    Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{},basis{};
+    nr::Frame ack;std::uint64_t edition{};std::uint16_t source_age_ms{};
+    std::optional<Image> image;checkpoint_transfer::Digest tag{};
+};
+inline bool valid(const Frame& f){
+    if(!c::token_ok(f.checkpoint)||f.checkpoint==f.ack.scope.token||!f.request||!f.serial||
+       !nr::valid(f.ack)||f.ack.op!=nr::Op::acknowledge)return false;
+    if(f.op==Op::subscribe)return !f.basis&&!f.edition&&!f.source_age_ms&&!f.image;
+    if(f.op!=Op::snapshot||!f.basis)return false;
+    return f.image?f.edition&&f.source_age_ms<provider_ttl.count()&&valid(*f.image):!f.edition&&!f.source_age_ms;
+}
+inline bool follows(const nr::Frame& prior,const nr::Frame& next){
+    return nr::follows(prior.scope,next.scope)&&prior.sequence<=next.sequence&&
+        prior.solved.role==next.solved.role&&prior.solved.step<=next.solved.step;
+}
+namespace wire {
+constexpr std::size_t header=4+32+8+8+8+nr::wire::size+8+2, image_header=15,row_size=13,limit=1100;
+static_assert(header+32+image_header+personal::capacity*row_size<=limit,"A complete private bag must fit one bounded frame");
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='H'&&d[2]==1;}
+inline Bytes payload(const Frame& f){
+    if(!valid(f))return {};
+    Bytes b{'O','H',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);
+    c::put(b,f.request,8);c::put(b,f.serial,8);c::put(b,f.basis,8);
+    const auto ack=nr::wire::encode(f.ack);if(ack.size()!=nr::wire::size)return {};
+    b.insert(b.end(),ack.begin(),ack.end());c::put(b,f.edition,8);c::put(b,f.source_age_ms,2);
+    if(f.image){
+        const auto& i=*f.image;c::put(b,i.money,4);c::put(b,i.weight_bits,4);c::put(b,i.hand,2);c::put(b,i.outfit,2);c::put(b,i.detector,2);
+        b.push_back(std::uint8_t(i.rows.size()));
+        for(const auto& row:i.rows){
+            c::put(b,row.id,2);b.push_back(std::uint8_t(row.kind));c::put(b,row.count,2);c::put(b,row.condition,2);
+            b.push_back(row.rounds);b.push_back(row.condition_bits?1u:0u);c::put(b,row.condition_bits.value_or(0),4);
+        }
+    }
+    return b.size()+32<=limit?std::move(b):Bytes{};
+}
+inline Bytes encode(const Frame& f){
+    auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};
+    b.insert(b.end(),f.tag.begin(),f.tag.end());return b;
+}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header+32||n>limit||d[3]<1||d[3]>2)return {};
+    c::Reader r{d+4,n-4};Frame f{Op(d[3]),r.token(),r.get(8),r.get(8),r.get(8),{}};
+    const auto ack=nr::wire::decode(r.d,nr::wire::size);if(!ack)return {};
+    r.d+=nr::wire::size;r.n-=nr::wire::size;f.ack=*ack;f.edition=r.get(8);f.source_age_ms=std::uint16_t(r.get(2));
+    if(f.edition){
+        if(r.n<image_header+32)return {};
+        Image image;image.money=std::uint32_t(r.get(4));image.weight_bits=std::uint32_t(r.get(4));image.hand=std::uint16_t(r.get(2));
+        image.outfit=std::uint16_t(r.get(2));image.detector=std::uint16_t(r.get(2));
+        const auto count=r.get(1);if(count>personal::capacity||r.n!=count*row_size+32)return {};
+        image.rows.reserve(std::size_t(count));
+        for(std::size_t k=0;k<count;++k){
+            personal::Item row{std::uint16_t(r.get(2)),personal::Kind(r.get(1)),std::uint16_t(r.get(2)),std::uint16_t(r.get(2)),std::uint8_t(r.get(1))};
+            const auto exact=r.get(1);const auto bits=std::uint32_t(r.get(4));
+            if(exact>1||(!exact&&bits))return {};if(exact)row.condition_bits=bits;
+            image.rows.push_back(row);
+        }
+        f.image=std::move(image);
+    }
+    if(r.n!=32)return {};
+    std::copy(r.d,r.d+32,f.tag.begin());
+    if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
+    const auto canonical=payload(f);
+    if(canonical.size()!=n-32||!std::equal(canonical.begin(),canonical.end(),d))return {};
+    return f;
+}
+}
+struct View{std::uint64_t edition{};Image image;};
+class Mirror final{
+    std::optional<View> last_,visible_;
+    nr::Frame role_{};
+    std::uint64_t serial_{};
+    Clock::time_point received_{};
+    std::uint16_t source_age_{};
+public:
+    bool receive(const Frame& packet,const nr::Frame& ack,Clock::time_point now){
+        if(!valid(packet)||packet.op!=Op::snapshot||!follows(packet.ack,ack)||packet.serial<=serial_||
+           (serial_&&!follows(role_,packet.ack)))return false;
+        if(packet.image){
+            if(last_&&(packet.edition<last_->edition||
+               (packet.edition==last_->edition&&!(last_->image==*packet.image))))return false;
+            last_=View{packet.edition,*packet.image};visible_=last_;
+        }else visible_.reset(); // explicit unavailable is not a known empty bag
+        received_=now;source_age_=packet.source_age_ms;role_=packet.ack;serial_=packet.serial;return true;
+    }
+    std::optional<View> view(const nr::Frame& ack,Clock::time_point now)const{
+        if(!visible_||!follows(role_,ack)||now<received_||now-received_+std::chrono::milliseconds(source_age_)>=view_ttl)return {};
+        return visible_;
+    }
+};
+}

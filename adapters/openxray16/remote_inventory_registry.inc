@@ -118,6 +118,10 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
            (worn?managed_supply::hand::project_worn(actual,!actual.hand):managed_supply::hand::project(actual,!actual.hand)))
             value.capabilities|=actual.hand?na::holster_pm_cap:na::equip_pm_cap;
         value.jacket_activation_available=active.custody.jacket_activation_source(role,actual,!worn);
+        // Original private PM and ammunition custody only; active armour
+        // and unsupported stock weapon recipes remain unavailable.
+        if(!worn&&managed_supply::reload::project(actual))value.capabilities|=na::reload_pm_cap;
+        if(!worn&&managed_combat_ready(handle(r),r.lease,r.member,true,true))value.capabilities|=na::flight_pm_cap;
     }
     if(!worn&&medkit_count(actual)){
         const auto recipe=managed_medkit::installed_recipe(personal::Kind::medkit,true);
@@ -188,11 +192,15 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
     const auto peers=remote_inventory_peers(r,step);if(!peers)return denied;
     const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
     const bool jacket=na::jacket_active_verb(verb),equip=verb==na::Verb::activate_jacket||verb==na::Verb::equip_pm;
-    if(!jacket&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
+    const bool reload=verb==na::Verb::reload_pm;
+    if(!jacket&&!reload&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
+    if(reload&&before.native_worn)return denied;
     const auto prior=remote_inventory_capture(r,step);if(!prior||!(*prior==before)||!gear::journal().begin(role))return denied;
     try{
         auto& stock=*r.managed->ruck;auto* visual=r.participant->actor_->Visual();auto* form=r.participant->actor_->GetCForm();
-        const auto result=jacket?remote_jacket_slot(r,before,equip,step):stock.set_carried_pm_hand(before,equip,
+        const auto result=jacket?remote_jacket_slot(r,before,equip,step):reload?stock.reload_carried_pm(before,
+            [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);},
+            [&](auto& e,const auto& t){return remove_supply(r,e,t);}):stock.set_carried_pm_hand(before,equip,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
         if(result.status==gear::Status::recovery||!result.state||!gear::journal().owns(role)||!r.managed->role_life.mark().same(role)||
            !r.managed->ruck->pickup_bag().same(bag)||(!jacket&&(r.participant->actor_->Visual()!=visual||r.participant->actor_->GetCForm()!=form)))return remote_inventory_fault(r);
@@ -205,6 +213,32 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
         else if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);
         return na::matches_verb(verb,reply)?reply:remote_inventory_fault(r);
     }catch(...){return remote_inventory_fault(r);}
+}
+// Genuine remote role one-shot: reuse the existing stock projectile
+// receiver, not a local hit or synthetic inventory change. The per-owner
+// whole private bag and its independent peer bags must all settle exactly.
+native_guest_action::Outcome remote_pm_discharge(Row& r,const personal::State& before,u64 step,
+        const native_guest_action::Accepted& accepted){
+    namespace na=native_guest_action;
+    const auto denied=remote_inventory_outcome(r,before,step,na::Status::denied);
+    if(before.native_worn||!accepted.allows_flight()||!remote_inventory_ack(r,accepted,step,true)||
+       !remote_native_inventory::available(na::Verb::fire_pm_flight,denied)||
+       !remote_inventory_mutation_ready(r,before,step))return denied;
+    const auto peers=remote_inventory_peers(r,step);if(!peers)return denied;
+    const auto h=handle(r);const auto lease=r.lease;const auto member=r.member;const auto exact=r.managed->exact;
+    const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
+    const auto result=consume_managed_discharge(h,lease,member,exact,accepted,before,true);
+    auto* row=find(h);
+    if(row!=&r||!row->managed||!row->managed->role_life.mark().same(role))return {na::Status::recovery};
+    if(result.status==na::Status::recovery)return remote_inventory_fault(r);
+    const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
+    if(!after||!others||!same_independent_equipment_peers(*peers,*others)||!r.managed->ruck->pickup_bag().same(bag))return remote_inventory_fault(r);
+    if(result.status==na::Status::denied)return *after==before?remote_inventory_outcome(r,*after,step,na::Status::denied):remote_inventory_fault(r);
+    if(result.status!=na::Status::applied||!result.native_discharge)return remote_inventory_fault(r);
+    auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
+    value.native_discharge=result.native_discharge;value.native_discharge_flight=result.native_discharge_flight;
+    return na::weapon_follows(accepted.request().verb,denied,value)&&na::matches_verb(accepted.request().verb,value)?
+        value:remote_inventory_fault(r);
 }
 // Host chose the recipient through the ORIGINAL stock inventory context
 // menu. Require both real native body and a clear actual two-metre path;
@@ -358,10 +392,30 @@ void remote_inventory_frame(Row& r,u64 step){
         if(verb==na::Verb::subscribe)return readiness;
         if(verb==na::Verb::refresh_weapon)return remote_inventory_outcome(r,*now,step,na::Status::applied);
         if(!remote_native_inventory::available(verb,readiness))return remote_inventory_outcome(r,*now,step,na::Status::denied);
-        if(verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||na::jacket_active_verb(verb))return remote_inventory_gear(r,*now,step,verb);
+        if(verb==na::Verb::fire_pm_flight)return remote_pm_discharge(r,*now,step,accepted);
+        if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||na::jacket_active_verb(verb))return remote_inventory_gear(r,*now,step,verb);
         if(verb==na::Verb::pickup_medkit)return remote_inventory_pickup_begin(r,*now,step);
         if(verb==na::Verb::use_medkit){active.inventory_medkit.emplace(RemoteActive::InventoryMedication{accepted,readiness,step});return {na::Status::pending};}
         return {na::Status::denied};
     });
     if(!handled&&!active.inventory_medkit&&!active.inventory_pickup&&!active.inventory_receipt)remote_host_transfer_begin(r,step);
+}
+
+// Publish only the owner-specific actual native bag, not the original
+// actor0 save state nor the previous aggregate OI outcome. This runs AFTER
+// the existing native action/host gift frame; pending custody withdraws.
+void remote_inventory_bag_stamp(Row& r,u64 step){
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+    const auto receipt=remote_inventory_receipt(r);if(!receipt)return;
+    (void)endpoint_.stamp_checkpoint_native_bag_host(*receipt,r.lease,{});
+    if(!endpoint_.checkpoint_native_bag_read_pending(*receipt,r.lease))return;
+    const auto& active=*r.managed->remote_active;
+    if(active.inventory_medkit||active.inventory_pickup||active.inventory_receipt||active.host_menu_transfer||
+       !remote_inventory_context()||!acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return;
+    const auto actual=remote_inventory_capture(r,step);if(!actual)return;
+    const auto source=r.managed->ruck->private_bag_edition(*actual,
+        [&](const auto& e){return exact_supply(r,e);},
+        [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
+    if(source)(void)endpoint_.stamp_checkpoint_native_bag_host(*receipt,r.lease,source);
+#endif
 }

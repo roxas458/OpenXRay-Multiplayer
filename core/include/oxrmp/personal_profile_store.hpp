@@ -47,6 +47,14 @@ public:
     CheckpointResult seal_closed_checkpoint(const Profile&,Guid,CheckpointKey source,CheckpointKey destination,
         const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,
         const std::vector<CheckpointMember>& audited) const noexcept;
+    // A genuinely new authenticated stock trial after an existing campaign.
+    // The local native writer supplies a distinct verified stock key and an
+    // exact audited standard starter. The old immutable group and every
+    // existing profile stay untouched; never infer a first member from a
+    // damaged/missing returning profile or incomplete roster.
+    CheckpointResult seal_closed_checkpoint_enroll(const Profile&,Guid,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,
+        const std::vector<CheckpointMember>& audited,const CheckpointMember& first)const noexcept;
     Result join(const Binding& key,Arrival arrival,StarterKit kit=StarterKit::standard) const noexcept{return access(key,arrival,nullptr,0,kit); }
     // Caller presents the revision it actually observed. This API has no reset,
     // undo or "overwrite whatever exists" mode.

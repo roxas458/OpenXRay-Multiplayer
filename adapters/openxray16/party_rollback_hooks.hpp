@@ -91,6 +91,10 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
 // owners before retirement and retain the independent group until publication.
 bool prepare_remote_host_save() noexcept;
 void finish_remote_host_save() noexcept;
+// Checked local owner-frame supplemental new member writer (not a packet).
+void try_remote_late_enrollment() noexcept;
+constexpr std::uint32_t late_writer_chunk=0x4e4c584fu;
+std::optional<std::array<std::uint8_t,24>> late_writer_marker() noexcept;
 void host_save_started() noexcept;
 void host_save_failed() noexcept;
 bool enter_rejoin_writer(const char* local_slot) noexcept;

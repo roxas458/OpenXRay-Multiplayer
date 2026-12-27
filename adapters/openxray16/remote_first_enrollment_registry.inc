@@ -20,7 +20,7 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
             const auto request=item->request;const auto lease=item->lease;
             auto* row=static_cast<Row*>(nullptr);
             for(auto& candidate:rows_)if(candidate&&candidate->lease.same_lifetime(lease))row=&*candidate;
-            if(!row||!row->remote_prepared||row->remote_prepared->plan.returning()||row->managed)return true;
+            if(!row||!row->remote_prepared||row->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::pristine_first||row->managed)return true;
             const auto h=handle(*row);const auto& member=request.member();
             if(row->remote_prepared->first||row->remote_prepared->plan.expected_revision||
                !remote_stock_ready(h,lease,member))return true;

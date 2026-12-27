@@ -147,6 +147,33 @@ public:
         }catch(...){return false;}
     }
 };
+// A still-pending real locally prepared guest may receive a one-shot intent
+// to retry a NEW authenticated baseline after local host enrollment save.
+// This notice is not enrollment, a local disk import proof or a NativeReceipt.
+constexpr auto native_late_first_timeout=std::chrono::seconds(10);
+class LateFirstNotice final{
+    friend class ::oxrmp::Endpoint;
+    Selection selected_;personal::Binding member_;checkpoint_native_role_wire::LateFirst notice_;
+    lifetime::Mark scene_,link_;Clock::time_point deadline_{};
+    LateFirstNotice(Selection selected,personal::Binding member,checkpoint_native_role_wire::LateFirst notice,
+        lifetime::Mark scene,lifetime::Mark link,Clock::time_point deadline)
+        :selected_(std::move(selected)),member_(std::move(member)),notice_(std::move(notice)),scene_(std::move(scene)),link_(std::move(link)),deadline_(deadline){}
+public:
+    const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
+    const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return selected_.digest;}
+    const Digest& content_digest()const noexcept{return selected_.content;}
+    const native_guest_role::Scope& scope()const noexcept{return notice_.scope;}
+    std::uint32_t minimum_generation()const noexcept{return notice_.minimum_generation;}
+    std::uint64_t request_serial()const noexcept{return notice_.request;}
+    bool live()const noexcept{const auto now=Clock::now();return scene_.alive()&&link_.alive()&&notice_.request&&
+        now<deadline_&&deadline_-now<=native_late_first_timeout;}
+    bool same(const LateFirstNotice& other)const noexcept{
+        try{return live()&&other.live()&&checkpoint_transfer::same(selected_,other.selected_)&&
+            observer_action::same(member_,other.member_)&&checkpoint_native_role_wire::late_first_bytes(notice_)==checkpoint_native_role_wire::late_first_bytes(other.notice_)&&
+            scene_.same(other.scene_)&&link_.same(other.link_)&&deadline_==other.deadline_;}catch(...){return false;}
+    }
+};
 struct LoadChallenge{std::uint64_t reservation{};Digest nonce{};};
 inline Bytes challenge_bytes(const LoadChallenge& c){
     if(!c.reservation||!checkpoint_digest::valid(c.nonce))return {};
@@ -240,10 +267,11 @@ enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed
     native_link_offer,native_link_piece,native_link_ack,native_link_confirmed,
     native_pending_feedback,native_pending_feedback_ack,
     native_actor_context,native_role_interest,native_solved_context,native_role_grant,native_role_seen,
-    native_context_reserve,native_context_reserved,native_context_started,native_context_resume,native_context_rechecked,native_context_seen};
+    native_context_reserve,native_context_reserved,native_context_started,native_context_resume,native_context_rechecked,native_context_seen,
+    native_late_first_notice,native_late_first_ack};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::native_context_seen||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::native_late_first_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
     if(f.op==Op::load_resume||f.op==Op::load_rechecked||f.op==Op::load_recheck_ack)return bool(load_challenge(f.bytes));
     if(f.op==Op::native_pending_feedback||f.op==Op::native_pending_feedback_ack)return bool(pending_feedback(f.bytes));
@@ -252,6 +280,7 @@ inline bool valid(const Data& f){
         return bool(checkpoint_native_role_wire::held_scope(f.bytes));
     if(f.op==Op::native_context_resume||f.op==Op::native_context_rechecked||f.op==Op::native_context_seen)
         return bool(checkpoint_native_role_wire::refresh(f.bytes,f.op!=Op::native_context_resume));
+    if(f.op==Op::native_late_first_notice||f.op==Op::native_late_first_ack)return bool(checkpoint_native_role_wire::late_first(f.bytes));
     if(f.op==Op::native_solved_context){
         const auto row=native_solved_body::wire::decode(f.bytes.data(),f.bytes.size());
         return row&&row->op==native_solved_body::Op::snapshot&&native_solved_body::wire::encode(*row)==f.bytes;
@@ -314,7 +343,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_context_seen))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_late_first_ack))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

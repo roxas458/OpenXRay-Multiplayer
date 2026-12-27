@@ -195,6 +195,14 @@ private:
     struct RemoteRetired {managed_supply::Handoff custody;managed_supply::TransportWorld world;};
     static inline std::array<std::optional<RemoteRetired>,bootstrap::max_managed_guests> remote_retired_{};
     static inline std::uint64_t remote_fault_load_{};
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
+    struct LateTicket{
+        checkpoint_transfer::NativeRequest request;Lease lease;native_guest_role::Scope role;
+        lifetime::Mark row,actor,controller,bag;
+        std::uint32_t generation{};lifetime::Owner trial;
+    };
+    std::optional<LateTicket> late_ticket_;
+#endif
 #endif
     struct ManagedState{
         guest_story::Scope exact;lifetime::Owner role_life;
@@ -828,6 +836,17 @@ public:
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
     bool checkpoint_clear()noexcept{try{return managed_checkpoint_clear();}catch(...){return false;}}
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
+    bool supplemental_pending()const noexcept{
+        return thread_==std::this_thread::get_id()&&!frame_active_&&std::any_of(rows_.begin(),rows_.end(),[](const auto& row){
+            return row&&!row->managed&&row->remote_prepared&&row->remote_prepared->plan.origin==remote_native_owner_startup::Origin::supplemental_trial;
+        });
+    }
+    std::optional<remote_live_group_save::LateCapture> capture_remote_late(const remote_live_group_save::Source& source,
+         const checkpoint_transfer::Digest& installed,std::uint32_t generation)noexcept{
+        try{return remote_late_checkpoint_images(source,installed,generation);}catch(...){return {};}
+    }
+#endif
     bool capture_remote_checkpoint(const remote_live_group_save::Source& source,remote_live_group_save::Images& images)noexcept{
         try{return remote_live_checkpoint_images(source,images);}catch(...){return false;}
     }
@@ -1504,7 +1523,11 @@ public:
     // a replaced child, member, lease, scene or actor is not.
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const Lease& lease){
-        if(thread_!=std::this_thread::get_id()||frame_active_||!birth.valid()||!gate_ready()||!managed_motion_||
+        bool motion=managed_motion_;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+        if(remote_pending_mode_)motion=true; // independent authenticated receipt and actual ruck below
+#endif
+        if(thread_!=std::this_thread::get_id()||frame_active_||!birth.valid()||!gate_ready()||!motion||
            !g_pGameLevel||&Level()!=scope_.scene||birth.scene!=reinterpret_cast<std::uintptr_t>(g_pGameLevel)||
            birth.epoch!=scope_.session||lease.session()!=scope_.session||lease.world()!=scope_.world||
            !lease.alive()||Device.Paused()||party_rollback::actions_blocked())return false;
@@ -1520,6 +1543,9 @@ public:
                !r->managed->role_life.mark().same(birth.role)||!r->managed->ruck||!r->managed->solved||
                r->managed->applied_step<birth.step||r->managed->solved->step<birth.step||
                !guest_story::same_owner_scope(r->managed->exact,expected)||!complete_supply_scene(*r))return false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+            if(remote_pending_mode_&&(!remote_inventory_world(*r,false)||!remote_inventory_receipt(*r)))return false;
+#endif
             const auto actual=[&](const CSE_ALifeItem& e){return exact_supply(*r,e);};
             const auto owned=[&](const CSE_ALifeItem& e,const Gate::ChildTicket& ticket,const lifetime::Mark& mark){return owned_supply(*r,e,ticket,mark);};
             return r->managed->ruck->flight_pm_current(birth,actual,owned)&&birth.valid()&&lease.alive();

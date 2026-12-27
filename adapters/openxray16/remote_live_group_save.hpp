@@ -4,6 +4,40 @@
 
 namespace oxrmp::remote_live_group_save {
 using Images=std::vector<managed_supply::MemberImage>;
+// Actual Registry-only proof of a real independent pre-role stock kit trial
+// and the signed pending member's ACK of the fresh-writer reconnect notice.
+class LateTrial final{
+    friend class oxrmp::native_guest::Registry;
+    personal::CheckpointMember first_;
+    std::uint32_t generation_{};
+    lifetime::Mark actual_;
+    LateTrial(personal::CheckpointMember first,std::uint32_t generation,lifetime::Mark actual):
+        first_(std::move(first)),generation_(generation),actual_(actual){}
+public:
+    const personal::CheckpointMember& first()const noexcept{return first_;}
+    std::uint32_t generation()const noexcept{return generation_;}
+    bool live()const noexcept{return generation_&&actual_.alive();}
+};
+struct LateCapture{LateTrial trial;Images images;};
+// One genuine supplemental first receipt survives its old Registry only as
+// immutable new common key/member provenance. It cannot grant an item or
+// role and is consumed by the actual future active Handoff after new pairing.
+struct FirstBank{
+    std::optional<pending_inventory::FirstEnrollment> receipt;
+    personal::CheckpointKey key{};
+    std::uint64_t load{};
+    void remember(personal::CheckpointKey exact,std::uint64_t history,pending_inventory::FirstEnrollment value){
+        receipt.reset();receipt.emplace(std::move(value));key=exact;load=history;
+    }
+    std::optional<pending_inventory::FirstEnrollment> take(const managed_supply::Source& source,std::uint64_t history){
+        if(receipt&&history>load)receipt.reset(); // a real newer stock reader, not new socket
+        if(!receipt||history!=load||!resident_inventory::same_checkpoint(key,source.checkpoint)||
+           !pending_inventory::same(receipt->binding(),source.member.key))return {};
+        auto out=std::move(receipt);receipt.reset();return out;
+    }
+};
+inline FirstBank& first_bank(){static FirstBank bank;return bank;}
+
 struct Source {
     managed_supply::TransportWorld world;
     personal::CheckpointKey key;
@@ -59,7 +93,10 @@ class Capture final {
     std::vector<personal::Guid> approved_;
     Images images_;
     pending_inventory::Members merged_;
-    bool attempted_{};
+    bool attempted_{},sealed_{};
+    std::optional<personal::CheckpointMember> first_;
+    std::uint32_t first_generation_{};
+    std::optional<personal::CheckpointKey> sealed_key_;
     Capture(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,std::vector<personal::Guid> approved,
         Images images,pending_inventory::Members merged):source_(std::move(source)),owner_(std::move(owner)),transfer_(std::move(transfer)),
         approved_(std::move(approved)),images_(std::move(images)),merged_(std::move(merged)){}
@@ -70,6 +107,36 @@ public:
            !(owner.world==source.world.world)||transfer.parent_path()!=source.world.root)return {};
         auto merged=merge(source,images);if(!merged)return {};
         return Capture(std::move(source),std::move(owner),std::move(transfer),std::move(approved),std::move(images),std::move(*merged));
+    }
+    static std::optional<Capture> begin_late(Source source,save_world_witness::Scope owner,std::filesystem::path transfer,
+        std::vector<personal::Guid> approved,LateCapture actual){
+        const auto first=actual.trial.first();
+        if(!actual.trial.live()||source.original.empty()||source.original.size()>=bootstrap::max_managed_guests||
+           first.key.campaign()!=source.world.campaign||first.key.manifest()!=source.world.profile.manifest||
+           first.expected_revision!=1||!(first.state==personal::managed_armed_starter())||
+           pending_inventory::select_member(source.original,first.key)||!std::binary_search(approved.begin(),approved.end(),first.key.player()))return {};
+        auto out=begin(std::move(source),std::move(owner),std::move(transfer),std::move(approved),std::move(actual.images));
+        if(!out)return {};
+        out->first_=first;out->first_generation_=actual.trial.generation();return out;
+    }
+    bool late()const noexcept{return bool(first_);}
+    // If a normal shared save happens before this previously first member
+    // finishes its new native activation, preserve the unconsumed fresh
+    // confirmation only across the exact audited unchanged starter row.
+    void carry_first_receipt(personal::CheckpointKey destination){
+        auto& bank=first_bank();
+        if(!sealed_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,destination)||!bank.receipt||
+           bank.load!=source_.world.stock_load||!resident_inventory::same_checkpoint(bank.key,source_.key))return;
+        const auto* old=pending_inventory::select_member(source_.original,bank.receipt->binding());
+        const auto* next=pending_inventory::select_member(merged_,bank.receipt->binding());
+        if(old&&next&&old->expected_revision==1&&next->expected_revision==1&&old->state==personal::managed_armed_starter()&&next->state==old->state){
+            pending_inventory::FirstEnrollment carried(destination,*next,true);bank.remember(destination,source_.world.stock_load,std::move(carried));
+        }
+    }
+
+    std::optional<pending_inventory::FirstEnrollment> take_first_receipt(personal::CheckpointKey key){
+        if(!sealed_||!first_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,key))return {};
+        pending_inventory::FirstEnrollment receipt(key,*first_,true);first_.reset();return std::optional<pending_inventory::FirstEnrollment>(std::move(receipt));
     }
     const Source& source()const noexcept{return source_;}
     const Images& images()const noexcept{return images_;}
@@ -86,10 +153,24 @@ public:
            proof.base.epoch!=owner.epoch||proof.base.level!=owner.level||proof.base.level!=destination.level||proof.base.receipt!=destination.receipt||
            proof.base.byte_count!=destination.byte_count||!proof.base.generation||!proof.data->object_digest||!proof.data->journal.digest)return false;
         const personal::Store store(source_.world.root);
+        if(first_){
+            if(proof.base.generation!=first_generation_)return false;
+            const auto result=store.seal_closed_checkpoint_enroll(source_.world.profile,source_.world.campaign,source_.key,destination,
+                approved_,source_.original,merged_,*first_);
+            auto complete=merged_;complete.push_back(*first_);
+            if((result.status!=personal::Status::created&&result.status!=personal::Status::restored)||!pending_inventory::same_members(result.members,complete))return false;
+            const auto old=store.load_checkpoint(source_.world.profile,source_.world.campaign,source_.key);
+            const auto read=store.load_closed_checkpoint(source_.world.profile,source_.world.campaign,destination,approved_);
+            const auto approved_now=remote_member_auth::members(remote_member_auth::Role::host,source_.world.profile,source_.world.campaign,true);
+            if(old.status!=personal::Status::restored||!pending_inventory::same_members(old.members,source_.original)||
+               read.status!=personal::Status::restored||!pending_inventory::same_members(read.members,complete)||!approved_now||*approved_now!=approved_)return false;
+            sealed_key_=destination;return sealed_=true;
+        }
         const auto result=store.seal_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,destination,approved_,source_.original,merged_);
         if((result.status!=personal::Status::created&&result.status!=personal::Status::restored)||!pending_inventory::same_members(result.members,merged_))return false;
         const auto read=store.load_closed_checkpoint(source_.world.profile,source_.world.campaign,destination,approved_);
-        return read.status==personal::Status::restored&&pending_inventory::same_members(read.members,merged_)&&current(owner,transfer,retired);
+        if(read.status!=personal::Status::restored||!pending_inventory::same_members(read.members,merged_)||!current(owner,transfer,retired))return false;
+        sealed_key_=destination;return sealed_=true;
     }
 };
 }
