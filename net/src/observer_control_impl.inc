@@ -34,7 +34,13 @@ bool observer_guest_current(const bootstrap::Token& token,Clock::time_point now)
 void retire_observer(ENetPeer* peer,Probe& p){
     if(!p.control)return;
     const auto token=p.control->lease.offer().token;const auto key=p.control->input.key();
+    const auto& role=p.control->native_guest.role;
+    const bool managed=p.native_guest_capable&&(role.request||role.source);
     p.control->input.stop();p.control.reset();
+    // Once a native role has been requested the immutable offer is
+    // one-shot. Its old body must not recreate a control link from a
+    // delayed hello. Unmanaged observer rearming remains unchanged.
+    if(managed){p.control_link.reset();p.prior_control.reset();p.control_offer.reset();}
     (void)send_bytes(peer,observer_control::wire::encode({token,{companion_input::Op::stop,{key,1}}}));
 }
 void revoke_observer(ENetPeer* peer,Probe& p){

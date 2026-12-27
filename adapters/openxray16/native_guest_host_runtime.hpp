@@ -19,6 +19,7 @@
 #include "game_type.h"
 #include "xrNetServer/NET_Shared.h"
 #include <array>
+#include <cstddef>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -281,7 +282,7 @@ public:
     // Complete read-only native party, not an action dispatch. Keep the
     // owner alive across callbacks and verify each Runtime transport owner
     // both before and after the Registry's exact all-row proof.
-    template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){
+    template<class Visitor,class Continuation=std::nullptr_t>bool visit_managed_sensory_party(Visitor&& inspect,Continuation continuation=nullptr){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||peers_.empty()||peers_.size()>bootstrap::max_managed_guests)return false;
         std::vector<std::pair<Lease,personal::Binding>> expected;expected.reserve(peers_.size());
@@ -306,11 +307,11 @@ public:
                 for(const auto& e:expected)if(lease.same_lifetime(e.first)&&pose.member==e.second.player()){
                     ++n;inspect(actor,entity,lease,pose,solved,admitted);return;
                 }
-            });
+            },continuation);
             return complete&&n==expected.size()&&same_party();
         });
 #else
-        (void)inspect;return false;
+        (void)inspect;(void)continuation;return false;
 #endif
     }
     template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){
@@ -350,6 +351,22 @@ public:
         auto result=se::Result::unavailable;
         const bool current=owner_.frame([&](Registry& registry,const Borrow&){
             result=registry.apply_scripted_emission(pulse,lease,pose,step,sheltered,source_current);return true;
+        });
+        return current?result:se::Result::unavailable;
+    }
+    template<class Targets,class Verify>managed_scripted_emission::Result apply_cop_party(const managed_scripted_emission::Pulse& event,
+        const Targets& targets,Verify&& source_current){
+        namespace se=managed_scripted_emission;
+        if(!owner_.owner_thread()||targets.empty()||peers_.size()!=targets.size()||targets.size()>bootstrap::max_managed_guests)return se::Result::unavailable;
+        for(const auto& target:targets){
+            unsigned matches=0;
+            for(const auto& p:peers_)if(p.participant.lease.same_lifetime(target.lease)&&p.participant.member.player()==target.pose.member&&
+                exact_live(p.participant.lease,p.participant.member))++matches;
+            if(matches!=1)return se::Result::unavailable;
+        }
+        auto result=se::Result::unavailable;
+        const bool current=owner_.frame([&](Registry& registry,const Borrow&){
+            result=registry.apply_cop_party(event,targets,source_current);return true;
         });
         return current?result:se::Result::unavailable;
     }
@@ -492,6 +509,13 @@ template<class Visitor>bool visit_single_managed_party(Visitor&& inspect){return
 template<class Verify>inline managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
     const observer_control::Lease& lease,const native_guest_actor::Observation& pose,u64 step,bool sheltered,Verify&& source_current){
     return runtime().apply_scripted_emission(pulse,lease,pose,step,sheltered,std::forward<Verify>(source_current));
+}
+template<class Visitor>inline bool visit_managed_cop_final_party(const managed_scripted_emission::Pulse& event,Visitor&& inspect){
+    return runtime().visit_managed_sensory_party(std::forward<Visitor>(inspect),&event);
+}
+template<class Targets,class Verify>inline managed_scripted_emission::Result apply_cop_party(const managed_scripted_emission::Pulse& event,
+    const Targets& targets,Verify&& source_current){
+    return runtime().apply_cop_party(event,targets,std::forward<Verify>(source_current));
 }
 #endif
 }

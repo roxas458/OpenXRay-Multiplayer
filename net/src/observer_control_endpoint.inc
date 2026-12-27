@@ -40,7 +40,9 @@ std::optional<companion_input::Move> Endpoint::read_observer_control(const obser
 }
 bool Endpoint::retire_observer_control(const observer_control::Lease& lease){
     if(!p_->server||!p_->dropin)return false;
-    for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
+    for(auto& x:p_->probes)if(x.second.control&&
+        (x.second.control->lease.same_lifetime(lease)||(x.second.native_guest_capable&&
+            x.second.control->lease.same_retirement_lifetime(lease)))){
         p_->retire_observer(x.first,x.second);return true;
     }
     return false;

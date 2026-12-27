@@ -162,7 +162,7 @@ bool managed_echo_ready(const Handle& h,const Lease& lease,const personal::Bindi
        r->managed->medkit.active()||r->managed->medkit_fault||r->managed->drop_pending||r->participant->wound_medicine_.active())return false;
     const auto state=managed_medkit_inventory(*r);
     if(!state||state->detector||managed_supply::world_drop::count_kind(*state,personal::Kind::echo)||pending_inventory::managed_carry_units(*state)>=personal::capacity)return false;
-    r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_drop_site(*r).has_value();
+    r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_pickup_origin(*r);
 }
 // Single actual visible original Medusa pickup. The installed native
 // recipe/provider must be ready for the same verified owner; the actual
@@ -178,7 +178,7 @@ bool managed_medusa_ready(const Handle& h,const Lease& lease,const personal::Bin
     const auto state=managed_medkit_inventory(*r);
     if(!state||!pending_inventory::managed_state(*state)||managed_supply::world_drop::count_kind(*state,personal::Kind::medusa)||
        pending_inventory::managed_carry_units(*state)>=personal::capacity)return false;
-    r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_drop_site(*r).has_value();
+    r=find(h);return r&&r->managed&&r->managed->role_life.mark().same(owner)&&r->managed->ruck&&managed_pickup_origin(*r);
 }
 // Advertise [ only for this actual admitted owner, exact carried off
 // detector, a usable ordinary drop site and native stock-compatible model.

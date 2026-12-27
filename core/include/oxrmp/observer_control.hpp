@@ -26,6 +26,7 @@ class Lease final {
 public:
     std::uint64_t peer()const noexcept{return link_.offer.token.peer;} // pending ID only, never OX player
     lifetime::Mark body_lifetime()const noexcept{return body_;} // weak actual local lease witness, not a wire identifier
+    lifetime::Mark control_lifetime()const noexcept{return link_.socket;} // actual immutable local control link
     std::uint64_t session()const noexcept{return native_session_;}
     std::uint32_t world()const noexcept{return link_.world;}
     const bootstrap::Offer& offer()const noexcept{return link_.offer;}
@@ -33,6 +34,10 @@ public:
         bootstrap::wire::codec::offer_ok(link_.offer)&&link_.offer.basis==bootstrap::Basis::live_after_save;}
     bool same_lifetime(const Lease& b)const noexcept{return alive()&&b.alive()&&session()==b.session()&&world()==b.world()&&
         link_.socket.same(b.link_.socket)&&body_.same(b.body_)&&bootstrap::same(offer(),b.offer());}
+    // May identify a destroyed Book body only for its own inverse. Never
+    // use this equality to arm input, publish or dispatch gameplay.
+    bool same_retirement_lifetime(const Lease& b)const noexcept{return session()==b.session()&&world()==b.world()&&
+        link_.socket.same_retirement_origin(b.link_.socket)&&body_.same_retirement_origin(b.body_)&&bootstrap::same(offer(),b.offer());}
 };
 struct View {companion_input::BodyPose body;std::int16_t pitch{};std::uint32_t sequence{};std::uint64_t grant_serial{};};
 struct Frame {bootstrap::Token token;companion_input::Packet input;std::int16_t pitch{};};

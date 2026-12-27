@@ -333,8 +333,11 @@ inline bool valid(const Definition& d){
     if(!id(d.dialogue)||!id(d.phrase)||!id(d.give_info)||managed_sleep_story::reserved(d.give_info)||d.have.size()+d.lacks.size()>32||d.source_identity.size()<5||d.source_identity.size()>37||!valid_dialogue_label(d.label,dialogue_label_max))return false;
     const bool story=story_only(d.kind),disable=d.kind==Kind::story_disable,replace=d.kind==Kind::story_replace,sequence=d.kind==Kind::story_sequence;
     const bool compound=bool(d.conjunction_source),group=sequence||compound||(replace&&!d.story_additions.empty());
-    if(d.close_member_first&&(d.reward||d.item_payment||d.info_action||d.replacement||disable||group||
-       !d.grant_prefix.empty()))return false; // only the original single positive give, then both native stops
+    // A terminal stock close may follow a complete independently proved
+    // XML give list (+ optional pure removal), never a payment or other
+    // action. The existing group/prefix/receipt requirements below still
+    // apply; no extra or reordered flags can hide inside the close.
+    if(d.close_member_first&&(d.reward||d.item_payment||d.info_action||disable))return false;
     if(bool(d.replacement)!=replace||group!=!d.story_additions.empty()||d.story_additions.size()>=story_give_limit||d.outcome_additions.size()>=task_signal_limit||d.grant_prefix.size()>=story_give_limit||
        (compound&&(story||d.kind==Kind::grant||d.symbolic_effect||(d.item_payment&&d.kind!=Kind::finish)||
          (d.reward&&(d.kind!=Kind::finish||d.reward->to_contact))||!valid(*d.conjunction_source))))return false;

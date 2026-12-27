@@ -203,7 +203,7 @@ bool install_ruck(Row& initial){
     if(!pending_inventory::bind_managed_world_pickup(owner,
         [this,drop_owner](const guest_story::Scope& exact,const personal::State& state,personal::Kind kind,bool box)->std::optional<pending_inventory::PickupKey>{
             if(!managed_supply::world_pickup::supported(kind)||(box&&(kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa)))return {};
-            auto* row=drop_owner(exact);if(!row||!managed_drop_site(*row))return {};
+            auto* row=drop_owner(exact);if(!row||!managed_pickup_origin(*row))return {};
             auto& bag=*row->managed->ruck;
             if(!bag.can_pickup(state,[&](const auto& e){return exact_supply(*row,e);},kind))return {};
             return box?ground_native::begin_box_pickup(*row->participant->actor_,bag.pickup_bag(),kind):ground_native::begin_pickup(*row->participant->actor_,bag.pickup_bag(),kind);

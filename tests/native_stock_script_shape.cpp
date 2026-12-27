@@ -1,9 +1,10 @@
 #include "stock_script_shape_lua.hpp"
+#include "stock_level_condition_native.hpp"
 #include <iostream>
 #include <string>
 using namespace oxrmp::stock_script_shape;
 #define CHECK(x) do{if(!(x)){std::cerr<<"stock script shape "<<__LINE__<<": " #x "\n";return 1;}}while(false)
-namespace { int hooks=0;void hook(lua_State*,lua_Debug*){++hooks;} }
+namespace { int hooks=0,level_calls=0;void hook(lua_State*,lua_Debug*){++hooks;} int level_name(lua_State* vm){++level_calls;lua_pushliteral(vm,"zaton");return 1;} }
 int main(){
     // Dump-word candidate extraction is bounded and endian-correct, not
     // a trusted KSHORT decoder or a substitute for exact template matching.
@@ -519,6 +520,67 @@ setmetatable(stock_fixture,{__index=function() error("must not run") end})
     CHECK(!lua_gc(vm,LUA_GCISRUNNING,0));lua_gc(vm,LUA_GCRESTART,0);
     // If a script rebinds the name, an old successful review is no capability.
     lua_pushnil(vm);lua_setglobal(vm,"stock_fixture");CHECK(!review(vm,"stock_fixture.has_supply",Role::dialogue_condition));
+    {
+        namespace sl=oxrmp::stock_level_condition;
+        auto* level_vm=luaL_newstate();CHECK(level_vm);
+        lua_newtable(level_vm);
+        lua_pushinteger(level_vm,7);lua_pushcclosure(level_vm,level_name,1);lua_setfield(level_vm,-2,"name");
+        lua_setglobal(level_vm,"level");
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        sl::capture_registered_level_name(level_vm);
+        lua_newtable(level_vm);lua_newtable(level_vm);
+        lua_pushvalue(level_vm,LUA_GLOBALSINDEX);lua_setfield(level_vm,-2,"__index");lua_setmetatable(level_vm,-2);
+        lua_setglobal(level_vm,"dialogs");
+        const auto install=[&](const char* key,const char* body){
+            const int prior=lua_gettop(level_vm);
+            lua_getglobal(level_vm,"dialogs");const int module=lua_gettop(level_vm);
+            if(luaL_loadstring(level_vm,body)||lua_pcall(level_vm,0,1,0)){lua_settop(level_vm,prior);return false;}
+            lua_pushvalue(level_vm,module);if(!lua_setfenv(level_vm,-2)){lua_settop(level_vm,prior);return false;}
+            lua_setfield(level_vm,module,key);lua_settop(level_vm,prior);return true;
+        };
+        CHECK(install("level_zaton","return function(a,b) return level.name() == 'zaton' end"));
+        CHECK(install("not_level_zaton","return function(a,b) return level.name() ~= 'zaton' end"));
+        CHECK(install("level_jupiter","return function(a,b) return level.name() == 'jupiter' end"));
+        CHECK(install("not_level_jupiter","return function(a,b) return level.name() ~= 'jupiter' end"));
+        CHECK(install("level_pripyat","return function(a,b) return level.name() == 'pripyat' end"));
+        CHECK(install("not_level_pripyat","return function(a,b) return level.name() ~= 'pripyat' end"));
+        for(const auto* name:{"zaton","jupiter","pripyat"}){
+            const auto eq=sl::review(level_vm,std::string("dialogs.level_")+name,name);
+            const auto ne=sl::review(level_vm,std::string("dialogs.not_level_")+name,name);
+            CHECK(eq&&eq->passed&&ne&&!ne->passed&&eq->identity!=ne->identity);
+        }
+        auto seen=sl::review(level_vm,"dialogs.not_level_jupiter","jupiter_underground");CHECK(seen&&seen->passed);
+        auto absent=sl::review(level_vm,"dialogs.level_zaton","pripyat");CHECK(absent&&!absent->passed);
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","")&&!sl::review(level_vm,"dialogs.fake","zaton"));
+        lua_getglobal(level_vm,"level");const int level=lua_gettop(level_vm);
+        lua_getfield(level_vm,level,"name");const int saved=luaL_ref(level_vm,LUA_REGISTRYINDEX);
+        lua_pushinteger(level_vm,7);lua_pushcclosure(level_vm,level_name,1);lua_setfield(level_vm,level,"name");
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        lua_rawgeti(level_vm,LUA_REGISTRYINDEX,saved);lua_setfield(level_vm,level,"name");
+        lua_getfield(level_vm,level,"name");lua_pushinteger(level_vm,8);
+        CHECK(lua_setupvalue(level_vm,-2,1));lua_pop(level_vm,1);
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        lua_getfield(level_vm,level,"name");lua_pushinteger(level_vm,7);
+        CHECK(lua_setupvalue(level_vm,-2,1));lua_pop(level_vm,1);
+        CHECK(sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        lua_pop(level_vm,1);luaL_unref(level_vm,LUA_REGISTRYINDEX,saved);
+        lua_getglobal(level_vm,"dialogs");const int module=lua_gettop(level_vm);
+        lua_newtable(level_vm);lua_setfield(level_vm,module,"level");
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        lua_pushnil(level_vm);lua_setfield(level_vm,module,"level");
+        lua_getfield(level_vm,module,"level_zaton");lua_newtable(level_vm);
+        CHECK(lua_setfenv(level_vm,-2));lua_pop(level_vm,1);
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        CHECK(install("level_zaton","return function(a,b) return level.name() ~= 'zaton' end"));
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        CHECK(install("level_zaton","return function(a,b) a:give_money(100); return level.name() == 'zaton' end"));
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        CHECK(install("level_zaton","return function(a,b) return level.name() == 'zaton' end"));
+        lua_newtable(level_vm);lua_pushcfunction(level_vm,level_name);lua_setfield(level_vm,-2,"__index");lua_setmetatable(level_vm,module);
+        CHECK(!sl::review(level_vm,"dialogs.level_zaton","zaton"));
+        CHECK(level_calls==0&&lua_gettop(level_vm)==module);lua_pop(level_vm,1);
+        sl::capture_registered_level_name(nullptr);lua_close(level_vm);
+    }
     CHECK(lua_gettop(vm)==top);lua_close(vm);
     std::cout<<"NATIVE_STOCK_SCRIPT_SHAPE_OK exact loaded LuaJIT prototype; no original callback executed\n";
 }

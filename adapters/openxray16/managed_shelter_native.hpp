@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <cmath>
+#include <algorithm>
+#include <utility>
+#include <vector>
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -254,6 +257,92 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
     (void)manifest;(void)serial;(void)power;return unavailable;
 #endif
 }
+// Vanilla only: one exact installed manager callback observes the entire
+// original cover roster for every actually acknowledged guest.
+inline int observe_cop_surge_party(const char* manifest,const managed_scripted_emission::World& world,u32 serial,double phase,bool final)noexcept{
+    namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
+    const auto unavailable=static_cast<int>(se::Result::unavailable);
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!manifest||!world.valid()||original_surge_party_active()!=1)return unavailable;
+        std::size_t bytes=0;while(bytes<=sr::max_text&&manifest[bytes])++bytes;
+        if(bytes>sr::max_text)return unavailable;
+        const auto roster=sr::parse(std::string_view(manifest,bytes));if(!roster)return unavailable;
+        const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
+        const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];const auto remaining=env.wfx_time;
+        if(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"||!_valid(story->Position()))return unavailable;
+        const auto stock_game=Level().GetGameTime();const auto stock_position=story->Position();
+        const auto source_current=[&]{
+            return original_surge_party_active()==1&&g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
+                same_vec(story->Position(),stock_position)&&&g_pGamePersistent->Environment()==&env&&env.CurrentWeather==weather&&
+                env.Current[0]==first&&env.Current[1]==second&&env.wfx_time==remaining&&
+                std::string_view(env.CurrentWeatherName.c_str())=="fx_surge_day_3"&&Level().GetGameTime()==stock_game&&
+                native::connection_epoch()==world.epoch&&native::campaign_level()==world.level&&native::ground_generation()==world.generation&&
+                private_route_native::scene_serial(scene)==world.scene&&se::native_load_serial()==world.load;
+        };
+        if(!source_current())return unavailable;
+        // Pinned stock Lua computes in double, then writes hit.power (float).
+        const double ramp=1.-(185.-phase)/45.;
+        const float amount=final?1.f:static_cast<float>(ramp*ramp*ramp*0.3);
+        const se::Pulse pulse{world,serial,0,env.CurrentWeatherName.c_str(),amount,
+            final?se::Kind::cop_final:se::Kind::cop_repeat,original_surge_task::fingerprint(std::string_view(manifest,bytes)),stock_game};
+        if(!se::valid(pulse))return unavailable;
+        struct CoverSample{std::uintptr_t body{},cse{};u32 spawned{};bool inside{};};
+        struct Target{
+            observer_control::Lease lease;native_guest_actor::Observation pose;u64 step{};bool sheltered{};
+            Fsphere point;std::array<CoverSample,sr::max_rows> cover{};
+        };
+        std::vector<Target> targets;bool malformed=false;
+        const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            if(!source_current()||targets.size()>=bootstrap::max_managed_guests||!lease.alive()||&guest==story||
+               !guest.g_Alive()||guest.getDestroy()||guest.ID()!=pose.id||entity.ID!=pose.id||!solved.step||
+               !(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr){malformed=true;return;}
+            const auto checked=shelter_position(guest.Position().x,guest.Position().y,guest.Position().z);
+            if(!checked||*checked!=pose.body.position){malformed=true;return;}
+            Target target{lease,pose,solved.step,false,{},{}};
+            target.point.P=guest.Position();target.point.R=EPS_L;
+            bool inside_unconditional=false,inside_conditional=false;
+            for(std::size_t i=0;i<roster->count;++i){
+                const auto row=roster->rows[i];auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));
+                if(!source_current()||!exact||exact->ID()!=row.id||!owned(*exact)){malformed=true;return;}
+                const auto* cse=Level().Server->ID_to_entity(row.id);if(!cse){malformed=true;return;}
+                const bool inside=exact->inside(target.point);
+                if(Level().Objects.net_Find(row.id)!=exact||Level().Server->ID_to_entity(row.id)!=cse||!owned(*exact)){malformed=true;return;}
+                target.cover[i]={reinterpret_cast<std::uintptr_t>(exact),reinterpret_cast<std::uintptr_t>(cse),exact->spawn_time(),inside};
+                if(inside){if(row.unconditional)inside_unconditional=true;else inside_conditional=true;}
+            }
+            const auto status=sr::classify(inside_unconditional,inside_conditional);
+            if(status!=sr::Guest::outside&&status!=sr::Guest::unconditional){malformed=true;return;}
+            if(!source_current()||!same_vec(guest.Position(),target.point.P)){malformed=true;return;}
+            target.sheltered=status==sr::Guest::unconditional;
+            targets.push_back(std::move(target));
+        };
+        const bool current=final?native_guest_host_runtime::visit_managed_cop_final_party(pulse,inspect):
+            native_guest_host_runtime::visit_managed_sensory_party(inspect);
+        if(!current||malformed||targets.empty()||!source_current())return unavailable;
+        std::sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.pose.member<b.pose.member;});
+        const auto roster_current=[&]{
+            if(!source_current())return false;
+            for(const auto& target:targets){
+                if(!target.lease.alive())return false;
+                for(std::size_t i=0;i<roster->count;++i){
+                    const auto row=roster->rows[i];const auto& witness=target.cover[i];
+                    if(!source_current())return false;
+                    auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));const auto* cse=Level().Server->ID_to_entity(row.id);
+                    if(!exact||!cse||reinterpret_cast<std::uintptr_t>(exact)!=witness.body||reinterpret_cast<std::uintptr_t>(cse)!=witness.cse||
+                       exact->spawn_time()!=witness.spawned||!owned(*exact)||exact->inside(target.point)!=witness.inside)return false;
+                }
+            }
+            return source_current();
+        };
+        if(!roster_current())return unavailable;
+        return static_cast<int>(native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current));
+    }catch(...){return unavailable;}
+#else
+    (void)manifest;(void)world;(void)serial;(void)phase;(void)final;return unavailable;
+#endif
+}
 // Only reached from our two pin-checked insertions in the installed vanilla
 // manager. Both are after stock selected a real phase / began its final
 // consequence. Neither borrows host cover, HP, immunity or quest flags.
@@ -273,42 +362,19 @@ inline int cop_surge_event(const char* manifest,double serial,double phase,bool 
                 private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
         };
         const auto initial=scope();if(!initial.valid())return unavailable;
-        const int observation=observe_original_surge_roster(manifest,0.,false,[&](int status,const observer_control::Lease& lease,
-            const native_guest_actor::Observation& pose,u64 step,float,const auto& current){
-            if(!current())return unavailable;
-            const auto& env=g_pGamePersistent->Environment();
-            if(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3")return unavailable;
-            const se::World world{native::connection_epoch(),native::campaign_level(),native::ground_generation(),
-                private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
-            auto unresolved=[&]{
-                se::unresolved_final_survival(world.load);
-                party_rollback::managed_emission_fault(world.epoch,world.level,world.generation);
-                return static_cast<int>(se::Result::recovery);
-            };
-            if(status!=static_cast<int>(sr::Guest::outside)&&status!=static_cast<int>(sr::Guest::unconditional))
-                return final?unresolved():unavailable;
-            // Pinned stock Lua computes in double, then writes hit.power (float).
-            const double ramp=1.-(185.-phase)/45.;
-            const float amount=final?1.f:static_cast<float>(ramp*ramp*ramp*0.3);
-            const se::Pulse pulse{world,static_cast<u32>(serial),0,env.CurrentWeatherName.c_str(),amount,
-                final?se::Kind::cop_final:se::Kind::cop_repeat,original_surge_task::fingerprint(manifest),Level().GetGameTime()};
-            if(!se::valid(pulse))return unavailable;
-            const auto result=native_guest_host_runtime::apply_scripted_emission(pulse,lease,pose,step,
-                status==static_cast<int>(sr::Guest::unconditional),current);
-            // Do not write a living guest after a witnessed but unresolved final.
-            return final&&result==se::Result::unavailable?unresolved():static_cast<int>(result);
-        });
+        const int observation=observe_cop_surge_party(manifest,initial,static_cast<u32>(serial),phase,final);
         if(!final||observation!=unavailable||!(scope()==initial))return observation;
         // An unavailable or malformed final cover list is NOT a survival
         // result. Only a stable, actually admitted guest in this same stock
         // phase can fence future checkpoints. Do not disturb a solo actor.
+        const bool prior=se::cop_repeat_party().precedes_final(initial,static_cast<u32>(serial),Level().GetGameTime());
         bool witnessed=false;
-        const bool current=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
             witnessed=scope()==initial&&lease.alive()&&&guest!=g_actor&&guest.g_Alive()&&!guest.getDestroy()&&
                 guest.ID()==pose.id&&entity.ID==pose.id&&solved.step&&pose.body==solved.body&&pose.pitch==solved.pitch&&!guest.spatial.node_ptr;
         });
-        if(!current||!witnessed||!(scope()==initial))return unavailable;
+        if((!prior&&(!current||!witnessed))||!(scope()==initial))return unavailable;
         se::unresolved_final_survival(initial.load);
         party_rollback::managed_emission_fault(initial.epoch,initial.level,initial.generation);
         return static_cast<int>(se::Result::recovery);

@@ -191,6 +191,22 @@ struct Frame{
     std::string npc_label;
     InfoReads info_reads{}; // exact per-flag results, even for an ineligible combined branch
 };
+// The exact original two-speaker close comes AFTER all XML gives and
+// any independently checked pure removal. Reprove the whole authored list
+// in its original order, including a task-bearing last prefix grant.
+inline bool terminal_close_effect(const Node& n,const tq::Definition& d){
+    if(!d.close_member_first||n.action!="dialogs.break_dialog"||!n.next.empty()||n.info.empty()||
+       (d.replacement?n.disable!=d.replacement->flag:!n.disable.empty()))return false;
+    if(!d.grant_prefix.empty()){
+        if(n.info!=d.grant_prefix.front().flag||n.more_info.size()!=d.grant_prefix.size()||
+           n.more_info.back()!=d.give_info)return false;
+        for(std::size_t i=1;i<d.grant_prefix.size();++i)if(n.more_info[i-1]!=d.grant_prefix[i].flag)return false;
+    }else{
+        if(n.info!=d.give_info||n.more_info.size()!=d.story_additions.size())return false;
+        for(std::size_t i=0;i<d.story_additions.size();++i)if(n.more_info[i]!=d.story_additions[i].flag)return false;
+    }
+    return true;
+}
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
@@ -211,9 +227,8 @@ inline bool valid(const Frame& f){
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
         if(d.close_member_first){
-            if(!f.scope.managed||*d.close_member_first!=parity->at(id)||n->info!=d.give_info||
-               n->action!="dialogs.break_dialog"||!n->next.empty()||!n->more_info.empty()||!n->disable.empty())return false;
-            continue; // compatible() already verified the independently derived original give
+            if(!f.scope.managed||*d.close_member_first!=parity->at(id)||!terminal_close_effect(*n,d))return false;
+            continue; // compatible() already verified every independently derived original effect
         }
         if(d.info_action){
             // Exact actor's original direct info action instead of an XML

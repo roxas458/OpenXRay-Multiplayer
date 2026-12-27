@@ -11,7 +11,7 @@ def ordered(s,*tokens):
 reg=read("adapters/openxray16/managed_medkit_registry.inc")
 ordered(reg,"known_supply_outcome","!count.echo_known","outcome.echo_known=true;outcome.echo_carried=count.echo_carried","pending_inventory::managed_world_echo_available(exact)||pending_inventory::managed_world_medusa_available(exact))caps|=na::refresh_weapon_cap")
 ready=reg.split("bool managed_echo_ready(")[1].split("native_guest_action::Caps managed_action_caps")[0]
-ordered(ready,"managed_action_context()","managed_world_drop_blocked()","managed_world_echo_available(exact)","role_life.mark()","verified_managed_motion_scope","same_owner_scope(*admitted,exact)","acknowledged_motion","role_life.mark().same(owner)","medkit.active()","drop_pending","wound_medicine_.active()","managed_medkit_inventory(*r)","state->detector","count_kind(*state,personal::Kind::echo)","managed_carry_units(*state)>=personal::capacity","managed_drop_site(*r)")
+ordered(ready,"managed_action_context()","managed_world_drop_blocked()","managed_world_echo_available(exact)","role_life.mark()","verified_managed_motion_scope","same_owner_scope(*admitted,exact)","acknowledged_motion","role_life.mark().same(owner)","medkit.active()","drop_pending","wound_medicine_.active()","managed_medkit_inventory(*r)","state->detector","count_kind(*state,personal::Kind::echo)","managed_carry_units(*state)>=personal::capacity","managed_pickup_origin(*r)")
 # No allocation/model load each frame. Actual accepted pickup does exact
 # detached stock provider preflight and original physical removal.
 assert "create_echo_local(" not in ready and "model_Create(" not in ready

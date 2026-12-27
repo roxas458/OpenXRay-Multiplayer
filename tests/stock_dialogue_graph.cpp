@@ -312,6 +312,25 @@ int main(){
     CHECK(done&&done->quest&&done->quest->kind==tq::Kind::finish&&done->quest->conjunction_source&&done->quest->root&&*done->quest->root==group_key);
     auto unproved_group=compound_gives;unproved_group.effects.at("4").story_additions.clear();CHECK(!sd::valid(unproved_group));
     unproved_group=compound_gives;unproved_group.graph.nodes[4].more_info={"unrelated"};CHECK(!sd::valid(unproved_group));
+    {
+        // Original stock close after the entire ordered give list or
+        // give/remove pair; no extra/reordered/payout effect is discounted.
+        for(const auto* source:{&multi_frame,&mixed_pair,&mixed_sequence_frame,&compound_gives}){
+            auto close_group=*source;close_group.scope.managed=tq::ManagedVisit{1,2,3,&body};
+            close_group.graph.nodes[4].action="dialogs.break_dialog";
+            close_group.effects.at("4").close_member_first=false;
+            CHECK(sd::valid(close_group));auto op=s.begin(close_group,now);CHECK(op);
+            auto mid=s.choose(close_group,op->token,"0",now);CHECK(mid&&mid->next);
+            auto end=s.choose(close_group,mid->next->token,"2",now);
+            CHECK(end&&end->quest&&end->quest->close_member_first==false&&
+                  end->quest->story_additions==close_group.effects.at("4").story_additions&&
+                  end->quest->replacement==close_group.effects.at("4").replacement&&!s.active());
+            auto bad=close_group;bad.graph.nodes[4].more_info.push_back("extra_flag");CHECK(!sd::valid(bad));
+            bad=close_group;bad.graph.nodes[4].disable="different_removal";CHECK(!sd::valid(bad));
+            bad=close_group;bad.effects.at("4").close_member_first=true;CHECK(!sd::valid(bad));
+            bad=close_group;bad.effects.at("4").reward=tq::MintReward{"dialogs.break_dialog",100,false};CHECK(!sd::valid(bad));
+        }
+    }
     auto direct_removal=direct_narrative;direct_removal.graph.nodes[2].action="forget_story";
     auto direct_remove=remove_flag;direct_remove.phrase="2";direct_remove.label="Yes";direct_remove.info_action=tq::InfoAction{"forget_story",flag.give_info,false,true};
     direct_removal.effects={{"2",direct_remove}};

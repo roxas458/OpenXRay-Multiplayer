@@ -121,6 +121,26 @@ ordered(close,'retire_native_guest_role(','retire_ruck(r)','managed_hooks_.retir
 retire=pending[pending.index('bool retire_managed('):pending.index('static std::uint64_t preparation_time(')]
 ordered(retire,'managed_.retire(lease,role)','preparation_.forget(lease)','observer_stop_control(lease)')
 assert 'row_->retired=true;row_->actual.reset()' in handoff
+# PendingResidents is updated before the native Registry. Reject cannot
+# discard its Handoff until the real exact role, body and control inverse.
+lifetime=(root/'core/include/oxrmp/local_lifetime.hpp').read_text()
+lease=(root/'core/include/oxrmp/observer_control.hpp').read_text()
+observer=(root/'net/src/observer_control_endpoint.inc').read_text()
+control=(root/'net/src/observer_control_impl.inc').read_text()
+ordered(lifetime,'bool same_retirement_origin(', 'const std::weak_ptr<const unsigned char> empty','birth_.owner_before(empty)','rhs.birth_')
+ordered(lease,'bool same_lifetime(', 'alive()&&b.alive()', 'bool same_retirement_lifetime(', 'same_retirement_origin(b.link_.socket)', 'same_retirement_origin(b.body_)')
+ordered(handoff,'bool reusable()', 'row_->retired', '!row_->role.alive()', '!row_->lease.body_lifetime().alive()', '!row_->lease.control_lifetime().alive()', 'bool available(', 'reusable()', 'bool retire(', 'same_retirement_lifetime(lease)', 'row_->retired=true', 'void withdraw(', 'row_->withdrawn=true;row_->actual.reset();stop(row_->lease)', 'bool clear()', '!reusable()')
+reject=pending[pending.index('void reject('):pending.index('void present(')]
+ordered(reject,'preparation_.clear()', 'managed_.withdraw(', 'observer_stop_control(lease)', 'book_.clear()', '(void)managed_.clear()')
+assert 'if(!lease.alive())return true' not in retire
+end=observer[observer.index('bool Endpoint::retire_observer_control('):observer.index('bool Endpoint::publish_observer_feedback(')]
+ordered(end,'same_lifetime(lease)', 'x.second.native_guest_capable', 'same_retirement_lifetime(lease)', 'retire_observer(')
+impl=control[control.index('void retire_observer('):control.index('void revoke_observer(')]
+ordered(impl,'const bool managed=p.native_guest_capable&&(role.request||role.source)', 'p.control->input.stop()', 'p.control.reset()', 'if(managed)', 'p.control_link.reset()', 'p.control_offer.reset()', 'Op::stop')
+fixture=(root/'tests/native_guest_seed_gate.cpp').read_text()
+assert 'Book alone is not the native inverse' in fixture and 'old immutable control offer still lives' in fixture
+assert 'retired native offer cannot recreate old pending control' in (root/'tests/native_guest_four_party_enet.cpp').read_text()
+print('MANAGED_REJECT_TOMBSTONE_SOURCE_OK exact expired lease inverse; role, pending body and control link must all retire')
 assert runtime.index('registry->has_managed_role(l)')<runtime.index('peer.fresh.same_sample(')
 assert 'OXRMP_HOST_NATIVE_MANAGED_ROLE_FIXTURE' in runtime
 held=pending[pending.index('if(managed_.held(*lease)){\n                        // Arm'):]

@@ -63,7 +63,8 @@ class PendingResidents final{
         return bool(preparation_.current_sample(active_scope_,lease,now));
     }
     bool retire_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
-        if(!lease.alive())return true; // Book already consumed this exact native lease
+        // Book rejection may precede Registry teardown; its expired
+        // lease must still complete the exact native role inverse.
         if(!managed_.retire(lease,role))return false;
         preparation_.forget(lease);native::observer_stop_control(lease);return true;
     }
@@ -145,10 +146,15 @@ class PendingResidents final{
         frame_live_=false;active_scope_={};
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
         preparation_.clear();
+        // Runtime::update runs later on this owner frame. Seal the native
+        // transport before destroying the pending Book, even if an earlier
+        // Book sync already expired the exact old body. Keep its ownership
+        // tombstone until Registry performs its real role inverse.
+        managed_.withdraw([](const observer_control::Lease& lease){native::observer_stop_control(lease);});
 #endif
         render_.clear();book_.clear();
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
-        if(!managed_.clear())std::abort(); // only after exact pending Book destroys its lease
+        (void)managed_.clear(); // intentionally deferred while native role/control/body survives
 #endif
         last_step_={};report(0,note);
     }

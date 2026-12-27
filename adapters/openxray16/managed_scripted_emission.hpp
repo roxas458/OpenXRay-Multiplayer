@@ -39,7 +39,7 @@ inline bool valid(const Pulse& p)noexcept{
     if(!p.world.valid()||!p.serial||p.effect.empty()||p.effect.size()>128||!std::isfinite(p.loss)||p.loss<=0.f)return false;
     const bool no_wave=!p.wave_birth&&p.guest==std::array<std::uint64_t,2>{};
     if(p.kind==Kind::direct_health)return p.loss<=1.f&&p.shelter&&p.shelter!=UINT16_MAX&&!p.roster&&!p.stock_game&&no_wave;
-    if(p.kind==Kind::cop_repeat||p.kind==Kind::cop_final)return !p.shelter&&p.roster&&p.stock_game&&no_wave&&p.effect=="fx_surge_day_3"&&
+    if(p.kind==Kind::cop_repeat||p.kind==Kind::cop_final)return !p.shelter&&p.roster&&p.stock_game&&!p.wave_birth&&p.effect=="fx_surge_day_3"&&
         (p.kind==Kind::cop_final?p.loss==1.f:p.loss<=0.4f);
     if(p.shelter||!p.roster||!p.stock_game||(p.effect!="fx_blowout_day"&&p.effect!="fx_blowout_night"))return false;
     if(p.kind==Kind::original_telepatic)return p.loss<=1.f&&no_wave;
@@ -92,6 +92,13 @@ class Ledger final {
     // transport gate and writer thread. Only a genuinely new completed
     // ALife reader/new-game serial can make that uncertain history obsolete.
     std::atomic<std::uint64_t> fault_load_{0};
+    friend class CopPartyLedger;
+    void fault_active(std::uint64_t load)noexcept{
+        if(busy()&&last_&&last_->world.load==load){
+            fault_load_.store(load,std::memory_order_release);result_=Result::recovery;health_.reset();
+            busy_.store(false,std::memory_order_release);
+        }
+    }
 public:
     bool busy()const noexcept{return busy_.load(std::memory_order_acquire);}
     bool faulted_history(std::uint64_t load)const noexcept{
@@ -147,7 +154,138 @@ public:
 };
 inline Ledger& ledger(){static Ledger value;return value;}
 inline Ledger& psychic_ledger(){static Ledger value;return value;}
-inline Ledger& cop_final_ledger(){static Ledger value;return value;}
+// Only the authentic vanilla callback creates this group source. One
+// event high-water prevents an old serial from gaining new members after
+// reconnect. Each actual receipt is bound to an independent native owner.
+using CopMember=std::array<std::uint64_t,2>;
+inline constexpr std::size_t cop_party_limit=3;
+struct CopMemberPlan {
+    CopMember member{};bool sheltered{};std::uint64_t birth{},step{};std::uint32_t client{};std::uint16_t actor{};
+    bool operator==(const CopMemberPlan& b)const noexcept{return member==b.member&&sheltered==b.sheltered&&birth==b.birth&&
+        step==b.step&&client==b.client&&actor==b.actor;}
+};
+using CopPlan=std::array<CopMemberPlan,cop_party_limit>;
+inline bool cop_plan_valid(const Pulse& event,const CopPlan& plan,std::size_t count)noexcept{
+    if(!valid(event)||event.guest!=CopMember{}||(event.kind!=Kind::cop_repeat&&event.kind!=Kind::cop_final)||!count||count>plan.size())return false;
+    for(std::size_t i=0;i<plan.size();++i){
+        if(i<count){
+            if(plan[i].member==CopMember{}||!plan[i].birth||!plan[i].step||!plan[i].client||!plan[i].actor||plan[i].actor==UINT16_MAX||
+               (i&&!(plan[i-1].member<plan[i].member)))return false;
+            for(std::size_t n=0;n<i;++n)if(plan[n].birth==plan[i].birth||plan[n].client==plan[i].client||plan[n].actor==plan[i].actor)return false;
+        }else if(!(plan[i]==CopMemberPlan{}))return false;
+    }
+    return true;
+}
+inline Pulse cop_personal_pulse(Pulse source,const CopMemberPlan& member){
+    source.guest=member.member;return source;
+}
+class CopPartyLedger final {
+    std::optional<Pulse> last_;CopPlan plan_{};std::size_t count_{};
+    std::array<Ledger,cop_party_limit> receipts_;
+    Result result_=Result::unavailable;
+    std::atomic<bool> busy_{false};
+    std::atomic<std::uint64_t> fault_load_{0};
+public:
+    bool busy()const noexcept{return busy_.load(std::memory_order_acquire);}
+    bool faulted_history(std::uint64_t load)const noexcept{
+        const auto fault=fault_load_.load(std::memory_order_acquire);
+        if(fault&&(!load||load<=fault))return true;
+        for(const auto& r:receipts_)if(r.faulted_history(load))return true;
+        return false;
+    }
+    std::optional<Result> replay(const Pulse& event,const CopPlan& plan,std::size_t count)const noexcept{
+        if(!cop_plan_valid(event,plan,count)||busy())return Result::unavailable;
+        if(!last_)return {};
+        if(!event.world.same_history(last_->world)){
+            if(!event.world.newer_history(last_->world))return Result::unavailable;
+            if(faulted_history(event.world.load))return Result::recovery;
+            return {};
+        }
+        if(result_==Result::recovery)return Result::recovery;
+        if(event.serial<last_->serial)return Result::unavailable;
+        if(event.serial==last_->serial)return event.same_event(*last_)&&count==count_&&plan==plan_?result_:Result::unavailable;
+        if(!event.world.transport_current(last_->world)||event.kind!=last_->kind||event.stock_game<=last_->stock_game)return Result::unavailable;
+        return {};
+    }
+    bool begin(const Pulse& event,const CopPlan& plan,std::size_t count){
+        if(replay(event,plan,count))return false;
+        last_=event;plan_=plan;count_=count;result_=Result::unavailable;
+        busy_.store(true,std::memory_order_release);return true;
+    }
+    Ledger* receipt(const Pulse& event,std::size_t index)noexcept{
+        return busy()&&last_&&*last_==event&&index<count_?&receipts_[index]:nullptr;
+    }
+    bool owns(const Pulse& personal,const Ledger* ledger,const CopMemberPlan& owner)const noexcept{
+        if(!busy()||!last_||!ledger||personal.guest==CopMember{})return false;
+        for(std::size_t n=0;n<count_;++n)if(ledger==&receipts_[n]&&personal.guest==plan_[n].member&&owner==plan_[n]){
+            const auto& base=*last_;
+            return personal.world==base.world&&personal.serial==base.serial&&personal.shelter==base.shelter&&personal.effect==base.effect&&
+                personal.loss==base.loss&&personal.kind==base.kind&&personal.roster==base.roster&&personal.stock_game==base.stock_game&&personal.wave_birth==base.wave_birth;
+        }
+        return false;
+    }
+    // Actual previous complete cohort was present at the same stock tick.
+    // This witness also permits a fault-only hold if the genuine final
+    // cover proof is now missing, even when changed HP defeats ordinary
+    // same-solve observation. Never grants another effect.
+    bool precedes_final(const World& world,std::uint32_t serial,std::uint64_t stock_game)const noexcept{
+        return !busy()&&last_&&(result_==Result::applied||result_==Result::sheltered)&&last_->kind==Kind::cop_repeat&&
+            last_->world==world&&last_->stock_game==stock_game&&last_->serial!=UINT32_MAX&&last_->serial+1==serial&&
+            !faulted_history(world.load);
+    }
+    // Genuine t185 repeat and final happen in the same update/physics solve.
+    // Only the exact prior settled repeat receipt can bridge changed HP.
+    std::optional<Readback> final_followup(const Pulse& event,const CopMemberPlan& owner)const{
+        if(event.kind!=Kind::cop_final||event.guest!=CopMember{}||!valid(event)||
+           !precedes_final(event.world,event.serial,event.stock_game)||result_!=Result::applied)return {};
+        for(std::size_t i=0;i<count_;++i){const auto& member=plan_[i];
+            if(member.member==owner.member&&member.birth==owner.birth&&member.step==owner.step&&member.client==owner.client&&member.actor==owner.actor&&
+               !member.sheltered){
+                const auto hp=receipts_[i].readback(cop_personal_pulse(*last_,member));
+                if(hp&&hp->before>0.f&&hp->after>0.f&&!hp->cop_marked)return hp;
+                return {};
+            }
+        }
+        return {};
+    }
+    Result finish(const Pulse& event){
+        if(!busy()||!last_||!(*last_==event))return Result::unavailable;
+        bool applied=false;
+        for(std::size_t i=0;i<count_;++i){
+            const auto personal=cop_personal_pulse(event,plan_[i]);const auto r=receipts_[i].replay(personal);
+            if(!r||*r!=(plan_[i].sheltered?Result::sheltered:Result::applied))return fault(event);
+            applied=applied||*r==Result::applied;
+        }
+        result_=applied?Result::applied:Result::sheltered;busy_.store(false,std::memory_order_release);return result_;
+    }
+    Result omit_repeat(const Pulse& event){
+        if(!busy()||!last_||!(*last_==event)||event.kind!=Kind::cop_repeat)return fault(event);
+        for(std::size_t i=0;i<count_;++i){
+            const auto r=receipts_[i].replay(cop_personal_pulse(event,plan_[i]));
+            if(receipts_[i].busy()||(r&&(*r==Result::applied||*r==Result::recovery)))return fault(event);
+        }
+        result_=Result::unavailable;busy_.store(false,std::memory_order_release);return result_;
+    }
+    // A verified terminal member already requested recovery. Do not poison
+    // real common rollback with a fabricated fault or mutate another guest.
+    Result terminal(const Pulse& event,std::size_t index){
+        auto* r=receipt(event,index);if(!r)return fault(event);
+        const auto hp=r->readback(cop_personal_pulse(event,plan_[index]));
+        if(!hp||hp->after>0.f)return fault(event);
+        result_=Result::recovery;busy_.store(false,std::memory_order_release);return result_;
+    }
+    Result fault(const Pulse& event)noexcept{
+        if(last_&&*last_==event){
+            fault_load_.store(event.world.load,std::memory_order_release);
+            for(auto& r:receipts_)r.fault_active(event.world.load);
+            result_=Result::recovery;busy_.store(false,std::memory_order_release);
+        }
+        return Result::recovery;
+    }
+};
+inline CopPartyLedger& cop_repeat_party(){static CopPartyLedger value;return value;}
+inline CopPartyLedger& cop_final_party(){static CopPartyLedger value;return value;}
+inline bool cop_party_busy()noexcept{return cop_repeat_party().busy()||cop_final_party().busy();}
 inline Ledger& first_wave_ledger(){static Ledger value;return value;}
 // A witnessed original final-wave crossing in an exposed/conditional-only
 // guest cannot evaluate the original personal survival conditions yet.
@@ -162,6 +300,6 @@ inline bool final_survival_faulted_history(std::uint64_t load)noexcept{
 }
 inline bool checkpoint_faulted()noexcept{
     const auto load=native_load_serial();
-    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)||cop_final_ledger().faulted_history(load)||final_survival_faulted_history(load);
+    return ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)||cop_repeat_party().faulted_history(load)||cop_final_party().faulted_history(load)||final_survival_faulted_history(load);
 }
 }

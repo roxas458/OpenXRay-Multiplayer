@@ -103,6 +103,58 @@ int main(){
     CHECK(!marked_cop.applied(final_cop_event,{.6f,.55f,0.f,true}));
     CHECK(marked_cop.applied(final_cop_event,*marked_expected)&&!marked_cop.begin(final_cop_event)&&marked_cop.readback(final_cop_event)->cop_marked);
     Ledger ordinary_no_marked;CHECK(ordinary_no_marked.begin(cop)&&!ordinary_no_marked.applied(cop,*marked_expected));
+    // Actual stock event owns all independently observed members;
+    // no duplicate source can acquire a different actor after reconnect.
+    CopPlan group_plan{};group_plan[0]={{1,1},true,11,101,21,31};group_plan[1]={{1,2},false,12,101,22,32};group_plan[2]={{2,1},false,13,101,23,33};
+    CopPartyLedger party_cop;auto group_event=cop;group_event.guest={};
+    CHECK(cop_plan_valid(group_event,group_plan,3)&&party_cop.begin(group_event,group_plan,3)&&party_cop.busy());
+    auto* one=party_cop.receipt(group_event,0);auto* two=party_cop.receipt(group_event,1);auto* three=party_cop.receipt(group_event,2);
+    CHECK(one&&two&&three&&one!=two&&two!=three);
+    const auto first_personal=cop_personal_pulse(group_event,group_plan[0]),second_personal=cop_personal_pulse(group_event,group_plan[1]),third_personal=cop_personal_pulse(group_event,group_plan[2]);
+    CHECK(party_cop.owns(first_personal,one,group_plan[0])&&!party_cop.owns(second_personal,one,group_plan[1]));
+    auto foreign_plan=group_plan[0];foreign_plan.sheltered=false;CHECK(!party_cop.owns(first_personal,one,foreign_plan));
+    CHECK(one->begin(first_personal)&&one->sheltered(first_personal));
+    CHECK(two->begin(second_personal)&&two->applied(second_personal,{.7f,.5f,0.f}));
+    CHECK(three->begin(third_personal)&&three->applied(third_personal,{.8f,.6f,0.f}));
+    CHECK(party_cop.finish(group_event)==Result::applied&&!party_cop.busy());
+    auto same_tick_final=group_event;++same_tick_final.serial;same_tick_final.kind=Kind::cop_final;same_tick_final.loss=1.f;
+    const auto continuation=party_cop.final_followup(same_tick_final,group_plan[1]);
+    CHECK(continuation&&continuation->before==.7f&&continuation->after==.5f);
+    CHECK(party_cop.precedes_final(same_tick_final.world,same_tick_final.serial,same_tick_final.stock_game));
+    CHECK(!party_cop.final_followup(same_tick_final,group_plan[0]));
+    auto stale_final=same_tick_final;++stale_final.stock_game;CHECK(!party_cop.final_followup(stale_final,group_plan[1]));
+    stale_final=same_tick_final;++stale_final.world.epoch;CHECK(!party_cop.final_followup(stale_final,group_plan[1]));
+    auto replaced_owner=group_plan[1];++replaced_owner.birth;CHECK(!party_cop.final_followup(same_tick_final,replaced_owner));
+    replaced_owner=group_plan[1];++replaced_owner.step;CHECK(!party_cop.final_followup(same_tick_final,replaced_owner));
+    CHECK(party_cop.replay(group_event,group_plan,3)==Result::applied&&!party_cop.begin(group_event,group_plan,3));
+    auto rotated_event=group_event;++rotated_event.world.epoch;
+    CHECK(party_cop.replay(rotated_event,group_plan,3)==Result::applied);
+    auto changed_plan=group_plan;changed_plan[1].sheltered=true;
+    CHECK(party_cop.replay(group_event,changed_plan,3)==Result::unavailable);
+    changed_plan=group_plan;std::swap(changed_plan[0],changed_plan[1]);
+    CHECK(!cop_plan_valid(group_event,changed_plan,3));
+    // Partial actual effects never permit a coherent new common save.
+    auto next_group=rotated_event;++next_group.serial;++next_group.stock_game;
+    CHECK(party_cop.begin(next_group,group_plan,3));
+    two=party_cop.receipt(next_group,1);const auto next_personal=cop_personal_pulse(next_group,group_plan[1]);
+    CHECK(two&&two->begin(next_personal)&&two->applied(next_personal,{.7f,.5f,0.f}));
+    CHECK(party_cop.omit_repeat(next_group)==Result::recovery&&party_cop.faulted_history(next_group.world.load));
+    auto newer_group=next_group;++newer_group.world.scene;
+    CHECK(party_cop.replay(newer_group,group_plan,3)==Result::recovery);
+    ++newer_group.world.load;CHECK(!party_cop.faulted_history(newer_group.world.load)&&party_cop.begin(newer_group,group_plan,3));
+    CHECK(party_cop.omit_repeat(newer_group)==Result::unavailable);
+    CopPartyLedger final_group;auto group_final=group_event;group_final.kind=Kind::cop_final;group_final.loss=1.f;
+    CHECK(final_group.begin(group_final,group_plan,3));two=final_group.receipt(group_final,1);
+    const auto terminal_personal=cop_personal_pulse(group_final,group_plan[1]);
+    CHECK(two&&two->begin(terminal_personal)&&two->applied(terminal_personal,{.6f,-1.f,0.f}));
+    CHECK(final_group.terminal(group_final,1)==Result::recovery&&!final_group.busy()&&!final_group.faulted_history(group_final.world.load));
+    CopPartyLedger uncertain;CHECK(uncertain.begin(group_event,group_plan,3));
+    two=uncertain.receipt(group_event,1);CHECK(two&&two->begin(second_personal));
+    CHECK(uncertain.fault(group_event)==Result::recovery&&!two->busy());
+    auto recovered_group=group_event;++recovered_group.world.load;
+    CHECK(uncertain.begin(recovered_group,group_plan,3));
+    two=uncertain.receipt(recovered_group,1);CHECK(two&&two->begin(cop_personal_pulse(recovered_group,group_plan[1])));
+    uncertain.fault(recovered_group);
     // A real first-wave birth cannot be fabricated from a mid-phase
     // load/recreated wave or an arbitrary projected plane. The independent
     // guest stage is only armed by a fresh observed ahead position.

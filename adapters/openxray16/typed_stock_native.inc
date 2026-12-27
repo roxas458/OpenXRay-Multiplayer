@@ -29,6 +29,7 @@ extern float cammera_into_collision_shift;
 #include "alife_story_registry.h"
 #include "alife_registry_wrappers.h"
 #include "stock_script_shape_lua.hpp"
+#include "stock_level_condition_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "NET_Queue.h"
@@ -1004,6 +1005,12 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
     for(const auto& flag:lacks){const auto pass=sd::info_predicate(known,reads,flag,false);if(!pass)return {};if(!*pass)allowed=false;}
     return sd::callback_conjunction(callbacks,allowed,identities,[&](const std::string& callback,std::string& identity)->std::optional<bool>{
         if(!GEnv.ScriptEngine)return {};
+        // Every peer is in the same admitted native level. The original
+        // CoP level predicate observes that canonical stock level, not the
+        // requesting guest's string or an invocation of a loaded callback.
+        if(g_pGameLevel&&Level().name().c_str())if(const auto read=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,Level().name().c_str())){
+            identity=read->identity;return read->passed;
+        }
         const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
         if(!checked||checked->debit||checked->credit||checked->money||checked->money_transfer||checked->to_contact||checked->info_give||
            unsigned(bool(checked->required))+unsigned(bool(checked->minimum_money))+unsigned(bool(checked->info_test))+
@@ -1119,20 +1126,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const bool sequence_action=sequence_credit||sequence_handoff;
             const bool disable=!n.disable.empty()||(direct_info&&shape->info_give->disable);
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
-            const bool close_pair=s->managed&&!n.info.empty()&&!pair&&!sequence&&n.next.empty()&&
+            const bool close_pair=s->managed&&!n.info.empty()&&n.next.empty()&&
                 n.action=="dialogs.break_dialog"&&GEnv.ScriptEngine&&stock_close_idle(*actor,*contact_match)&&
                 stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),n.action);
             if(n.action=="dialogs.break_dialog"&&!close_pair)continue;
             if(!info.empty()){
                 CGameTask* root=nullptr;
-                auto d=sequence?((n.action.empty()||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
-                    pair?(n.action.empty()?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
+                auto d=sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
+                    pair?((n.action.empty()||close_pair)?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
                 if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)))continue;
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
                 }
-                if(close_pair)d->close_member_first=roles->at(n.id);
+                if(close_pair){
+                    d->close_member_first=roles->at(n.id);
+                    if(!compatible(*d,*view)||!sd::terminal_close_effect(n,*d))continue;
+                }
                 else if(!n.action.empty()&&(!direct_info||shape->money)){
                     // Exact terminal member speech and sole stock task
                     // change only. Credit after one exact direct info action
@@ -1458,7 +1468,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
            !(story_markers()==before_story_markers)||!callbacks_clear(*story)||!stock_story_queue_idle(*story)||!exclusive.clean()){
             quarantine(receipt);return Status::requires_recovery;
         }
-        checked->grant_prefix=d.grant_prefix;
+        checked->grant_prefix=d.grant_prefix;checked->close_member_first=d.close_member_first;
         if(!same_definition(*checked,d)){quarantine(receipt);return Status::requires_recovery;}
     }
     // Any native map enum override is reserved ONLY for the one actual

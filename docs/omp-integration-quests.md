@@ -96,3 +96,44 @@ is still a single global deny-only exclusion and cannot give a guest the
 canonical actor-zero authority. This change lifts the story-role singleton;
 it does not relax native body activation, solver, personal inventory or
 checkpoint gates and is not evidence that four-player gameplay has passed.
+
+### Original CoP location-dependent dialogue predicates
+
+A fresh audit of the privately supplied original CoP dialogue configurations
+found 200 references to the six ordinary positive/negative Zaton, Jupiter and
+Pripyat conditions. The guest dialogue provider now recognizes these exact
+original two-argument prototypes, reads the current canonical native host
+level, and records the actual result in the visit condition witness. No peer
+can supply a replacement level string.
+
+The pinned CLevel script export roots the real level.name table, C closure
+and its original upvalues in the exact local Lua VM during its original
+registration. A later source review proves the actual dialogs namespace,
+its raw level binding or exact stock global-table fallback, and unchanged
+native closure/upvalues before comparing the complete local prototype to
+one of six closed templates. It never runs the installed callback or
+resolves a script metamethod. Replaced names, wrong namespaces, altered
+bodies/upvalues and unknown scope fail closed. These predicates can admit
+original map-dependent quest topics or options into the existing checked
+campaign graph; this does not assert that every one of the source references
+or downstream script effects is supported or has been played through.
+
+### Complete original dialogue effects before closing
+
+Original CoP dialogue configs also contain 19 terminal phrases with the
+exact stock two-speaker close and multiple gives or a give followed by a
+removal. The native single-give close now composes with the independently
+proved bounded story-sequence, pure replacement, same-root conjunction
+and pure-prefix-plus-one-final-grant shapes. The native graph requires each
+original XML entry in order, and the transaction observes the complete
+canonical info list and required removal before either actual native speaker
+is stopped. The same canonical task/flag transition and one-shot gate must
+still finish. Unproved source groups, altered order, missing or additional
+flags, unknown callbacks, reward/payment or other scripted effects merged
+into this close are refused. No independent guest Lua action or extra
+quest reward is executed.
+
+This admits the exact supported structure; the supplied XML count does not
+establish reachability of all 19 branches. Subsequent original script-driven
+teleports and travel remain separate unverified mechanics and require a real
+multiplayer campaign playtest.

@@ -478,6 +478,23 @@ int main(){
     auto wrong_prefix_graph=grant_prefix_frame;std::swap(wrong_prefix_graph.graph.nodes.front().more_info[0],wrong_prefix_graph.graph.nodes.front().more_info[2]);
     CHECK(!stock_dialogue::valid(wrong_prefix_graph)); // grant not last
     wrong_prefix_graph=grant_prefix_frame;wrong_prefix_graph.graph.nodes.front().action="unreviewed_effect";CHECK(!stock_dialogue::valid(wrong_prefix_graph));
+    {
+        auto close_prefix=grant_prefix_frame;close_prefix.scope.managed=tq::ManagedVisit{1,2,3,&actor_object};
+        close_prefix.graph.nodes.front().action="dialogs.break_dialog";
+        auto& terminal=close_prefix.effects.at("0");terminal.close_member_first=true;
+        CHECK(stock_dialogue::valid(close_prefix)&&tq::info_receipt_required(terminal));
+        stock_dialogue::Session close_visit;auto op=close_visit.begin(close_prefix,now);CHECK(op);
+        auto step=close_visit.choose(close_prefix,op->token,"0",now);
+        CHECK(step&&step->quest&&step->quest->close_member_first==true&&tq::same_definition(*step->quest,terminal));
+        auto wrong=close_prefix;std::swap(wrong.graph.nodes.front().more_info[0],wrong.graph.nodes.front().more_info[2]);
+        CHECK(!stock_dialogue::valid(wrong));
+        tq::Gate close_gate;const tq::Snapshot exact{close_prefix.scope,terminal,before(),bags};
+        auto pending=close_gate.publish(exact,now);CHECK(pending);
+        auto once=close_gate.take(pending->token,exact,now);CHECK(once&&close_gate.prepare_progress(*once,grant_prefix_before));
+        CHECK(close_gate.confirm_progress(*once,close_prefix.scope,granted(),bags,grant_prefix_after));
+        CHECK(!close_gate.claim_reward(*once,close_prefix.scope,granted(),bags));
+        CHECK(close_gate.finish(*once,close_prefix.scope,granted(),bags)&&!close_gate.take(pending->token,exact,now));
+    }
     const tq::Snapshot grant_prefix_visit{scope,prefixed_grant,before(),bags};tq::Gate grant_prefix_gate;
     auto grant_prefix_offer=grant_prefix_gate.publish(grant_prefix_visit,now);CHECK(grant_prefix_offer);
     auto grant_prefix_receipt=grant_prefix_gate.take(grant_prefix_offer->token,grant_prefix_visit,now);CHECK(grant_prefix_receipt);

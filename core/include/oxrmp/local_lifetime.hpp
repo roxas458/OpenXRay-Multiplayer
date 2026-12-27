@@ -12,6 +12,13 @@ public:
     bool same(const Mark& rhs)const noexcept{
         return alive()&&rhs.alive()&&!birth_.owner_before(rhs.birth_)&&!rhs.birth_.owner_before(birth_);
     }
+    // Exact weak owner identity for inverse/cleanup only. An expired
+    // witness never becomes live authority and empty marks never match.
+    bool same_retirement_origin(const Mark& rhs)const noexcept{
+        const std::weak_ptr<const unsigned char> empty;
+        return (birth_.owner_before(empty)||empty.owner_before(birth_))&&
+            !birth_.owner_before(rhs.birth_)&&!rhs.birth_.owner_before(birth_);
+    }
 };
 // Mark cannot lock, extend lifetime or mint authority. Not a network identifier.
 class Owner final {

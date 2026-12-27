@@ -69,11 +69,15 @@ public:
 struct Solved{Seed seed;std::uint64_t step{};bool moving{};Direction direction=Direction::forward;std::optional<managed_avatar::Frame> rig{};};
 struct SolvedSample{Solved solved;std::uint64_t sampled_ms{};lifetime::Mark role;};
 class Handoff final{
-    struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;std::optional<SolvedSample> actual;bool retired{};};
+    struct Row{observer_control::Scope scope;observer_control::Lease lease;lifetime::Mark role;std::optional<SolvedSample> actual;bool retired{},withdrawn{};};
     std::optional<Row> row_;std::thread::id thread_{};
     bool thread()const noexcept{return thread_==std::this_thread::get_id();}
+    bool reusable()const noexcept{
+        return row_&&row_->retired&&!row_->role.alive()&&
+            !row_->lease.body_lifetime().alive()&&!row_->lease.control_lifetime().alive();
+    }
     bool exact(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role)const noexcept{
-        return thread()&&row_&&!row_->retired&&row_->scope.same(scope)&&row_->lease.same_lifetime(lease)&&row_->role.same(role);
+        return thread()&&row_&&!row_->retired&&!row_->withdrawn&&row_->scope.same(scope)&&row_->lease.same_lifetime(lease)&&row_->role.same(role);
     }
 public:
     bool held(const observer_control::Lease& lease)const noexcept{
@@ -81,12 +85,12 @@ public:
         // pending body must never become the world authority again.
         return thread()&&row_&&row_->lease.session()==lease.session()&&row_->lease.world()==lease.world()&&bootstrap::same(row_->lease.offer(),lease.offer());
     }
-    // A retired first physical owner still fences its exact pending Body
-    // until the native Book releases it. Another prepared row waits rather
-    // than attempting (and consuming) a second singleton active handoff.
+    // Only the exact native role inverse plus actual role, Book body and
+    // control-link end releases the slot. Death of one weak mark alone is
+    // insufficient: a surviving immutable offer could revive the old Body.
     bool available(const observer_control::Lease& lease)const noexcept{
         return (thread_==std::thread::id{}||thread())&&lease.alive()&&
-            (!row_||(!held(lease)&&!row_->lease.alive()));
+            (!row_||(!held(lease)&&reusable()));
     }
     bool begin(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role,const Sample& initial,std::uint64_t now)noexcept{
         try{
@@ -94,7 +98,7 @@ public:
                lease.offer().base.level!=scope.level||!role.alive()||role.same(lease.body_lifetime())||!valid(initial.seed)||now<initial.sampled_ms||now-initial.sampled_ms>=150)return false;
             if(!available(lease))return false;
             if(row_)row_.reset();
-            thread_=std::this_thread::get_id();row_.emplace(Row{scope,lease,role,{},false});return true;
+            thread_=std::this_thread::get_id();row_.emplace(Row{scope,lease,role,{},false,false});return true;
         }catch(...){return false;}
     }
     bool live(const observer_control::Scope& scope,const observer_control::Lease& lease,const lifetime::Mark& role)const noexcept{return exact(scope,lease,role);}
@@ -111,10 +115,19 @@ public:
         return live(scope,lease)&&row_->actual&&now>=row_->actual->sampled_ms&&now-row_->actual->sampled_ms<150?row_->actual:std::nullopt;
     }
     bool retire(const observer_control::Lease& lease,const lifetime::Mark& role)noexcept{
-        if(!held(lease)||!row_->role.same(role))return false;
+        if(!held(lease)||!row_->lease.same_retirement_lifetime(lease)||!row_->role.same(role))return false;
         row_->retired=true;row_->actual.reset();return true;
     }
-    // Only after actual Book removal (there is no surviving native lease).
-    bool clear()noexcept{if(row_&&(!thread()||row_->lease.alive()))return false;row_.reset();thread_={};return true;}
+    // PendingResidents may reject its local read frame before Registry
+    // closes the role. Withdraw the exact control now, retain the tombstone
+    // and let the ordered native inverse mark it retired later.
+    template<class Stop>void withdraw(Stop&& stop){
+        if(!thread()||!row_)return;
+        row_->withdrawn=true;row_->actual.reset();stop(row_->lease);
+    }
+    bool clear()noexcept{
+        if(row_&&(!thread()||!reusable()))return false;
+        row_.reset();thread_={};return true;
+    }
 };
 }

@@ -517,6 +517,18 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         b'        def("oxrmp_sleep_time_end", +[](double hours) -> bool { return oxrmp::runtime::sleep_time_end(hours); }),'+nl+
         b'        def("oxrmp_sleep_finish", +[]() { oxrmp::runtime::sleep_finish(); }),'+nl+
         b'        def("oxrmp_sleep_cancel", +[]() { oxrmp::runtime::sleep_cancel(); }),'+nl+registration,1)
+    # Capture the actual pinned level.name closure immediately after its
+    # native module is registered, not after loading a dialogue script.
+    level_registered=b'    module(luaState, "actor_stats")'
+    stock_name=b'        def("name", +[]() { return Level().name().c_str(); }),'
+    if lua_source.count(level_registered)!=1 or lua_source.count(stock_name)!=1 or lua_source.index(stock_name)>=lua_source.index(level_registered):
+        raise SystemExit("Unexpected native CoP level predicate registration")
+    lua_source=lua_source.replace(include,include+nl+b'#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)'+nl+
+        b'#include "stock_level_condition_native.hpp"'+nl+b'#endif',1)
+    lua_source=lua_source.replace(level_registered,nl.join((
+        b'#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)',
+        b'    oxrmp::stock_level_condition::capture_registered_level_name(luaState);',
+        b'#endif',b'',level_registered)),1)
     coop_files[level_script]=lua_source
     # One exact privately supplied AtmosFear source adapter: transform only
     # the already opened effective VFS script in its original native loader.
@@ -621,7 +633,7 @@ target_link_libraries(xrGame PRIVATE oxrmp_net ${CMAKE_DL_LIBS})
     required+=('native_guest_runtime_bridge.hpp','native_guest_transport_gate.hpp','native_guest_seed_gate.hpp','managed_avatar.hpp','stock_weapon_animation.hpp','stock_weapon_animation_native.hpp')
     required+=('prepared_guest_task_role.hpp','prepared_guest_task_role.inc','prepared_guest_hud_policy.hpp')
     required+=('guest_story_scope.hpp','guest_story_native.hpp','guest_story_native.inc','live_inventory_native.hpp','live_inventory_native.inc','live_inventory_events.hpp','live_inventory_capture.hpp','native_ruck_transfer.hpp','native_ruck_transfer_runtime.hpp','native_ruck_transfer_runtime.inc','personal_currency_ledger.hpp','personal_currency_native.hpp','personal_currency_native.inc','guest_story_adopt.hpp')
-    required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_member_predicates.hpp','stock_dialogue_graph.hpp','stock_dialogue_party.hpp','stock_dialogue_final_receipt.hpp','stock_task_marker.hpp','stock_task_marker_lookup.hpp','stock_task_marker_enum_native.hpp','stock_task_spot_recipe.hpp','native_quest_marker_capture.hpp')
+    required+=('typed_stock_quest.hpp','typed_stock_metadata.hpp','typed_stock_native.hpp','typed_stock_native.inc','stock_script_shape_lua.hpp','stock_level_condition_native.hpp','stock_member_predicates.hpp','stock_dialogue_graph.hpp','stock_dialogue_party.hpp','stock_dialogue_final_receipt.hpp','stock_task_marker.hpp','stock_task_marker_lookup.hpp','stock_task_marker_enum_native.hpp','stock_task_spot_recipe.hpp','native_quest_marker_capture.hpp')
     required+=('static_surface_ticket.hpp','static_surface_entry.hpp','static_surface_native.inc','static_surface_layout.hpp','spectator_renderer.hpp','static_surface_mode.hpp','observer_view_input.hpp','managed_view_input.hpp','observer_action_panel.hpp','observer_action_display.hpp','managed_dialogue_panel.hpp','managed_dialogue_display.hpp','managed_party_radar.hpp','managed_party_radar_display.hpp')
     required+=('managed_supply_checkpoint.hpp','managed_supply_hooks.hpp','managed_supply_debit.hpp','managed_world_drop.hpp','managed_jacket_recipe.hpp','managed_jacket_wear_receipt.hpp','managed_echo_recipe.hpp','pending_observer_npc.hpp','pending_observer_reach.hpp','pending_observer_quest_api.hpp','pending_observer_quest_gate.hpp','pending_observer_quest_native.inc','pending_inventory_actions.hpp','pending_inventory_activation.hpp','pending_inventory_hooks.hpp','pending_inventory_native.inc','pending_inventory_startup.hpp','personal_checkpoint_native.hpp','private_route_run.hpp','private_route_hooks.hpp','private_route_native.inc')
     required+=('host_identity.hpp','host_field.hpp','remote_gaze.hpp','loadout_projection.hpp','gadget_visual.hpp')

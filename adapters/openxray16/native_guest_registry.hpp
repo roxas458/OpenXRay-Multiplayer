@@ -701,15 +701,19 @@ public:
     // synchronous visitor does not change the first-owner attack visitor or
     // the stricter single-party gameplay/rollback guard. Callback receives
     // only const actor/CSE references and numeric pose/step witnesses.
-    template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect){
+    template<class Visitor>bool visit_managed_sensory_party(Visitor&& inspect,const managed_scripted_emission::Pulse* cop_final_event=nullptr){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||staging_||!prepared_clients_exact())return false;
+        namespace se=managed_scripted_emission;
+        if(cop_final_event&&(!se::valid(*cop_final_event)||cop_final_event->kind!=se::Kind::cop_final||
+           cop_final_event->guest!=se::CopMember{}||cop_final_event->world.epoch!=scope_.session||
+           cop_final_event->world.level!=scope_.level||cop_final_event->world.generation!=scope_.world))return false;
         const auto party=endpoint_.native_guest_party_members();
         if(!party||party->empty()||party->size()>bootstrap::max_managed_guests)return false;
         if(std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return false;
         struct FrameExit{bool& active;~FrameExit(){active=false;}} exit{frame_active_};frame_active_=true;
         struct Witness{Handle handle;Lease lease;personal::Binding binding;StoryScope scope;
-            Observation pose;native_solved_body::NativeSample initial;bool admitted;};
+            Observation pose;native_solved_body::NativeSample initial;bool admitted;std::optional<float> same_step_hp;};
         std::vector<Witness> witnessed;witnessed.reserve(party->size());
         auto same_party=[&]{
             if(!gate_ready()||staging_||!prepared_clients_exact())return false;
@@ -740,10 +744,25 @@ public:
             const bool admitted=guest_story::native::verified_scope(ticket,proof).has_value();
             auto* r=find(h);if(!initial||!r||!r->actor||!r->managed||!r->managed->solved||!r->participant||!r->participant->actor_)return false;
             const auto pose=native_observation(*r);
-            if(!pose||!(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch||
-               !(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
+            if(!pose||pose->pitch!=initial->sample.pitch||!(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
                initial->solved.role!=member.acknowledged.solved.role||initial->solved.step<member.acknowledged.solved.step)return false;
-            witnessed.push_back({h,member.lease,member.binding,scope,*pose,*initial,admitted});
+            auto actual_body=initial->sample.body;std::optional<float> same_step_hp;
+            if(!(pose->body==actual_body)){
+                // Local final-only continuation after a verified genuine
+                // stock repeating hit changed HP, without a new solve.
+                // All actual solved geometry, native owner and ACK remain
+                // exact; no new solver/transport sample is published.
+                if(!cop_final_event)return false;
+                const se::CopMemberPlan owner{pose->member,false,pose->birth,initial->solved.step,pose->native_client,pose->id};
+                const auto hp=se::cop_repeat_party().final_followup(*cop_final_event,owner);
+                if(!hp||r->participant->actor_->GetfHealth()!=hp->after)return false;
+                const auto before=guest_motion::living_health(hp->before),after=guest_motion::living_health(hp->after);
+                if(!before||!after||actual_body.health!=*before||pose->body.health!=*after)return false;
+                actual_body.health=*after;
+                if(!(pose->body==actual_body))return false;
+                same_step_hp=hp->after;
+            }
+            witnessed.push_back({h,member.lease,member.binding,scope,*pose,*initial,admitted,same_step_hp});
         }
         auto current=[&](const Witness& w){
             const auto actual=solved_body_observation(w.handle,w.lease,w.binding,w.scope);
@@ -751,6 +770,7 @@ public:
             if(!actual||!(actual->solved==w.initial.solved)||!(actual->sample==w.initial.sample)||
                !r||!r->actor||!r->managed||!r->managed->story||!r->managed->solved||!r->participant||!r->participant->actor_)return false;
             const auto ticket=*r->managed->story;const auto proof=controller_witness(w.handle,w.lease,w.binding);
+            if(w.same_step_hp&&r->participant->actor_->GetfHealth()!=*w.same_step_hp)return false;
             const auto pose=native_observation(*r);
             if(!pose||!native_guest_actor::same_identity(*pose,w.pose)||!(pose->body==w.pose.body)||pose->pitch!=w.pose.pitch)return false;
             const auto motion=guest_story::native::verified_managed_motion_scope(ticket,proof);
@@ -762,7 +782,8 @@ public:
             if(!current(w))return false;
             auto* r=find(w.handle);
             if(!r||!r->actor||!r->participant||!r->participant->actor_||!r->managed||!r->managed->solved)return false;
-            const auto solved=*r->managed->solved;
+            auto solved=*r->managed->solved;
+            if(cop_final_event)solved.body.health=w.pose.body.health; // local exact witnessed continuation only
             inspect(static_cast<const CActor&>(*r->participant->actor_),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),
                 w.lease,w.pose,solved,w.admitted);
             // Re-find, never retain a mutable native pointer across a
@@ -772,7 +793,7 @@ public:
         }
         return same_party();
 #else
-        (void)inspect;return false;
+        (void)inspect;(void)cop_final_event;return false;
 #endif
     }
     // Two-player script conditions must not silently observe a first guest
@@ -806,7 +827,7 @@ public:
     // Only the synchronous local authored WFX+stock shelter proof supplies
     // this pulse. No client RPC or CMosquitoBald event is synthesized.
     template<class Verify>managed_scripted_emission::Result apply_scripted_emission(const managed_scripted_emission::Pulse& pulse,
-        const Lease& lease,const Observation& pose,u64 step,bool sheltered,Verify&& source_current){
+        const Lease& lease,const Observation& pose,u64 step,bool sheltered,Verify&& source_current,managed_scripted_emission::Ledger* cop_receipt=nullptr){
         namespace se=managed_scripted_emission;
         if(!se::valid(pulse)||pulse.world.epoch!=scope_.session||pulse.world.level!=scope_.level||pulse.world.generation!=scope_.world||
            party_rollback::actions_blocked()||pending_inventory::managed_world_drop_blocked()||!source_current())return se::Result::unavailable;
@@ -816,18 +837,26 @@ public:
         const bool first_wave=pulse.kind==se::Kind::original_first_wave;
         const bool final=pulse.kind==se::Kind::cop_final;
         const bool repeat=pulse.kind==se::Kind::cop_repeat;
+        const bool cop=final||repeat;
         const bool psy=!final&&pulse.kind!=se::Kind::direct_health;
         if(first_wave&&(sheltered||pulse.guest!=pose.member))return se::Result::unavailable;
-        auto& ledger=final?se::cop_final_ledger():first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger());
+        if(cop){
+            auto& book=final?se::cop_final_party():se::cop_repeat_party();
+            const se::CopMemberPlan owner{pose.member,sheltered,pose.birth,step,pose.native_client,pose.id};
+            if(pulse.guest!=pose.member||!book.owns(pulse,cop_receipt,owner))return se::Result::unavailable;
+        }else if(cop_receipt)return se::Result::unavailable;
+        auto& ledger=cop?*cop_receipt:first_wave?se::first_wave_ledger():(psy?se::psychic_ledger():se::ledger());
         if(const auto replay=ledger.replay(pulse))return *replay;
-        bool observed=false;
-        if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
-            const Observation& actual,const guest_motion::SolvedBody& solved){
-            observed=exact.same_lifetime(lease)&&native_guest_actor::same_identity(actual,pose)&&actual.body==pose.body&&
-                actual.pitch==pose.pitch&&solved.step==step;
-        })||!observed)return se::Result::unavailable;
+        if(!cop){
+            bool observed=false;
+            if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
+                const Observation& actual,const guest_motion::SolvedBody& solved){
+                observed=exact.same_lifetime(lease)&&native_guest_actor::same_identity(actual,pose)&&actual.body==pose.body&&
+                    actual.pitch==pose.pitch&&solved.step==step;
+            })||!observed)return se::Result::unavailable;
+        }
         Row* row=nullptr;for(auto& r:rows_)if(r&&r->lease.same_lifetime(lease)){row=&*r;break;}
-        if(!row||!row->participant||!row->participant->actor_)return se::Result::unavailable;
+        if(!row||!row->participant||!row->participant->actor_||row->member.player()!=pose.member)return se::Result::unavailable;
         const auto h=handle(*row);const auto member=row->member;
         auto* r=managed_damage_owner(*row->participant->actor_,pose,step);
         if(!r||r!=row||!r->actor||!r->managed||!r->participant)return se::Result::unavailable;
@@ -842,7 +871,7 @@ public:
         if((psy?(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||!r->participant->scripted_telepatic_ready()):
            !r->participant->scripted_emission_ready())||!sample_managed_life(r,lease,member,step))return se::Result::unavailable;
         r=find(h);if(!r||!r->participant||!r->participant->actor_||!r->actor||!r->managed||
-            managed_damage_owner(*r->participant->actor_,pose,step)!=r||!endpoint_.native_guest_only_party_member(lease))return se::Result::unavailable;
+            managed_damage_owner(*r->participant->actor_,pose,step)!=r||(!cop&&!endpoint_.native_guest_only_party_member(lease))||!source_current())return se::Result::unavailable;
         const auto before=managed_medkit_inventory(*r);if(!before||(psy&&(!before->psy_health_bits||!before->metabolism||!before->wounds)))return se::Result::unavailable;
         auto raw=pulse.loss;bool marked_final=false;
         if(repeat||final){
@@ -897,6 +926,75 @@ public:
                    !party_rollback::recovery_required())return fail();
             }
             return ledger.applied(pulse,hp)?se::Result::applied:fail();
+        }catch(...){return fail();}
+    }
+    // Complete actual vanilla roster before first write. Each settled
+    // body may change HP, so subsequent membership checks retain all exact
+    // role ACKs and births; each unprocessed owner re-proves its own pose.
+    template<class Targets,class Verify>managed_scripted_emission::Result apply_cop_party(const managed_scripted_emission::Pulse& event,
+        const Targets& targets,Verify&& source_current){
+        namespace se=managed_scripted_emission;static_assert(se::cop_party_limit==bootstrap::max_managed_guests);
+        const bool final=event.kind==se::Kind::cop_final;
+        if(!se::valid(event)||event.guest!=se::CopMember{}||(!final&&event.kind!=se::Kind::cop_repeat)||
+           event.world.epoch!=scope_.session||event.world.level!=scope_.level||event.world.generation!=scope_.world||
+           !source_current()||targets.empty()||targets.size()>se::cop_party_limit||party_rollback::actions_blocked()||se::cop_party_busy())return se::Result::unavailable;
+        const auto party=endpoint_.native_guest_party_members();if(!party||party->size()!=targets.size())return se::Result::unavailable;
+        se::CopPlan plan{};
+        for(std::size_t i=0;i<targets.size();++i){const auto& t=targets[i];
+            plan[i]={t.pose.member,t.sheltered,t.pose.birth,t.step,t.pose.native_client,t.pose.id};
+        }
+        if(!se::cop_plan_valid(event,plan,targets.size()))return se::Result::unavailable;
+        auto& book=final?se::cop_final_party():se::cop_repeat_party();
+        if(const auto replay=book.replay(event,plan,targets.size()))return *replay;
+        auto party_current=[&]{
+            if(!source_current()||!gate_ready()||staging_||!prepared_clients_exact())return false;
+            const auto actual=endpoint_.native_guest_party_members();
+            if(!actual||actual->size()!=party->size())return false;
+            for(std::size_t i=0;i<party->size();++i){
+                const auto& a=(*party)[i];const auto& b=(*actual)[i];
+                if(!a.lease.same_lifetime(b.lease)||!observer_action::same(a.binding,b.binding)||
+                   a.acknowledged.sequence!=b.acknowledged.sequence||!(a.acknowledged.solved==b.acknowledged.solved)||
+                   !native_guest_role::same_owner(a.acknowledged.scope,b.acknowledged.scope)||
+                   a.acknowledged.scope.actor_sequence!=b.acknowledged.scope.actor_sequence||
+                   a.acknowledged.scope.game_sequence!=b.acknowledged.scope.game_sequence)return false;
+            }
+            return std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))==party->size();
+        };
+        std::array<bool,se::cop_party_limit> seen{};bool malformed=false;
+        const bool complete=visit_managed_sensory_party([&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& lease,
+            const Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            for(std::size_t i=0;i<targets.size();++i){const auto& t=targets[i];
+                if(!t.lease.same_lifetime(lease))continue;
+                if(seen[i]||!native_guest_actor::same_identity(t.pose,pose)||!(t.pose.body==pose.body)||
+                   t.pose.pitch!=pose.pitch||t.step!=solved.step){malformed=true;return;}
+                seen[i]=true;return;
+            }
+            malformed=true;
+        },final?&event:nullptr);
+        if(!complete||malformed||!party_current())return se::Result::unavailable;
+        for(std::size_t i=0;i<targets.size();++i)if(!seen[i])return se::Result::unavailable;
+        if(!book.begin(event,plan,targets.size()))return se::Result::unavailable;
+        auto fail=[&]{const auto result=book.fault(event);
+            party_rollback::managed_emission_fault(event.world.epoch,event.world.level,event.world.generation);return result;};
+        try{
+            for(std::size_t i=0;i<targets.size();++i){
+                const auto& target=targets[i];
+                auto* receipt=book.receipt(event,i);if(!receipt||!party_current())return fail();
+                const auto pulse=se::cop_personal_pulse(event,plan[i]);
+                const auto result=apply_scripted_emission(pulse,target.lease,target.pose,target.step,target.sheltered,party_current,receipt);
+                if(result==se::Result::recovery)return fail();
+                if(result==se::Result::unavailable){
+                    if(final)return fail();
+                    const auto omission=book.omit_repeat(event);
+                    return omission==se::Result::recovery?fail():omission;
+                }
+                if(party_rollback::recovery_required()){
+                    const auto hp=receipt->readback(pulse);
+                    return hp&&hp->after<=0.f?book.terminal(event,i):fail();
+                }
+            }
+            if(!party_current())return fail();
+            const auto settled=book.finish(event);return settled==se::Result::recovery?fail():settled;
         }catch(...){return fail();}
     }
 #endif

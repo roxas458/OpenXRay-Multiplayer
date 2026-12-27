@@ -14,7 +14,7 @@ assert 'module(luaState, "level")' in level and 'def("get_target_obj", &g_get_ta
 assert 'return (space_restrictor->inside(sphere));' in stock and 'return (inside(position, EPS_L));' in stock
 assert 'coop_files[level_script]=lua_source' in patch and 'oxrmp_party_restrictor_status' in patch
 assert 'return managed_shelter_native::party_restrictor_status(id)' in runtime
-query=source[source.index('inline int party_restrictor_status('):source.index('inline int scripted_emission_health_pulse(')]
+query=source[source.index('inline int party_restrictor_status('):source.index('inline int original_surge_party_active(')]
 assert 'OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE' in query
 assert 'def("oxrmp_party_restrictor_status", +[](double id)' in patch
 assert 'party_restrictor_status(double id)' in runtime and 'party_restrictor_status(double id)' in query
@@ -25,7 +25,7 @@ assert 'Level().Objects.net_Find(0)!=g_actor' in query and 'campaign_actions_blo
 assert 'owned(*target)' in query and 'owned(*exact)' in query
 assert 'story_point.P=story->Position()' in query and 'guest_point.P=guest.Position()' in query
 assert 'target->inside(story_point)' in query and 'exact->inside(guest_point)' in query
-assert 'visit_single_managed_party' in query and 'visit_managed_attention' not in query and 'lease.alive()' in query
+assert 'visit_single_managed_party' in query and 'visit_managed_attention' not in query and 'visit_managed_sensory_party' not in query and 'lease.alive()' in query
 assert '*point!=pose.body.position' in query and 'pose.body==solved.body' in query
 assert 'same_vec(story->Position(),story_point.P)' in query and 'if(!current||result<0' in query
 assert 'result=story_inside&&guest_inside?1:0' in query and '(void)id;return -1' in query

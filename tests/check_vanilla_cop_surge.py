@@ -31,11 +31,17 @@ ordered(adapter,'local function oxrmp_cop_roster','candidate','zone:id()','zone.
     'e.manager~=manager','manager~=surge_manager','manager.finished or e.spent','if final then e.spent=true','manager.ui_disabled','phase<141','phase>=190','level.oxrmp_cop_surge_event(roster')
 assert 'db.actor' not in adapter and ':hit(' not in adapter and ':kill(' not in adapter
 assert 'exact_original_surge_callsite(original_surge_task::cop::native_line' in native
-p=native[native.index('inline int cop_surge_event('):native.index('// Exact original first-wave birth:')]
-ordered(p,'observe_original_surge_roster(manifest,0.,false','std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"',
-    'sr::Guest::outside','const double ramp=1.-(185.-phase)/45.','ramp*ramp*ramp*0.3','se::Kind::cop_final:se::Kind::cop_repeat',
-    'native_guest_host_runtime::apply_scripted_emission','sr::Guest::unconditional','result==se::Result::unavailable?unresolved()')
-ordered(reg,'const bool final=pulse.kind==se::Kind::cop_final','final?se::cop_final_ledger()','if(sheltered)','ledger.sheltered(pulse)',
+p=native[native.index('inline int observe_cop_surge_party('):native.index('// Exact original first-wave birth:')]
+ordered(p,'sr::parse(std::string_view(manifest,bytes))','std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"',
+    'const double ramp=1.-(185.-phase)/45.','ramp*ramp*ramp*0.3','se::Kind::cop_final:se::Kind::cop_repeat',
+    'guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
+    'owned(*exact)','exact->inside(target.point)','target.cover[i]','sr::Guest::outside','sr::Guest::unconditional',
+    'targets.push_back','visit_managed_cop_final_party(pulse,inspect)','visit_managed_sensory_party(inspect)',
+    '!current||malformed||targets.empty()','std::sort(targets.begin(),targets.end()',
+    'roster_current','exact->spawn_time()!=witness.spawned','exact->inside(target.point)!=witness.inside',
+    'native_guest_host_runtime::apply_cop_party','exact_original_surge_callsite','observe_cop_surge_party(manifest,initial',
+    'if(!final||observation!=unavailable','cop_repeat_party().precedes_final','visit_managed_attention','unresolved_final_survival(initial.load)')
+ordered(reg,'const bool final=pulse.kind==se::Kind::cop_final','final?se::cop_final_party():se::cop_repeat_party()','book.owns(pulse,cop_receipt,owner)','if(!cop)','visit_single_managed_party','if(sheltered)','ledger.sheltered(pulse)',
     'const auto before=managed_medkit_inventory','if(!before->survival)','before->survival','if(survival.anabiotic)return',
     'marked_final=survival.marked.has_value()','cop_marked_ready(step)','cop_terminal_ready(step)','hp<=raw','double(hp)-.05','!source_current()||!ledger.begin(pulse)','apply_cop_marked(step,hp)','apply_cop_terminal(step,hp)','hp.cop_marked!=marked_final',
     'r->participant->actor_->GetfHealth()!=hp.after','sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f',
@@ -62,6 +68,36 @@ assert all(x not in marked for x in ('change_game_time','forced_weather_change',
 receipt=read(a+'managed_scripted_emission.hpp')
 ordered(receipt,'bool cop_marked{}','cop_marked_delta(float hp)','static_cast<float>(double(hp)-.05)','cop_marked_expected',
     'hp+*delta','if(hp.cop_marked)','if(p.kind!=Kind::cop_final)return false','hp.after!=hp.before&&hp.after!=enabled')
+# Only the actual exact group path can enter per-owner original effects.
+group=reg.split('Result apply_cop_party(',1)[1].split('Actual stock PM origin readiness',1)[0]
+ordered(group,'se::cop_party_limit==bootstrap::max_managed_guests','endpoint_.native_guest_party_members()',
+    'se::cop_plan_valid','book.replay','party_current','a.acknowledged.sequence!=b.acknowledged.sequence',
+    'native_guest_role::same_owner','visit_managed_sensory_party','native_guest_actor::same_identity(t.pose,pose)',
+    't.step!=solved.step','!complete||malformed||!party_current()','book.begin(event,plan,targets.size())',
+    'book.receipt(event,i)','se::cop_personal_pulse(event,plan[i])','apply_scripted_emission(pulse,target.lease,target.pose,target.step,target.sheltered,party_current,receipt)',
+    'book.omit_repeat(event)','party_rollback::recovery_required()','hp&&hp->after<=0.f?book.terminal(event,i):fail()',
+    'book.finish(event)')
+assert '(!cop&&!endpoint_.native_guest_only_party_member(lease))' in reg
+runtime=read(a+'native_guest_host_runtime.hpp')
+route=runtime.split('Result apply_cop_party(',1)[1].split('#endif',1)[0]
+ordered(route,'peers_.size()!=targets.size()','p.participant.lease.same_lifetime(target.lease)',
+    'p.participant.member.player()==target.pose.member','exact_live','owner_.frame','registry.apply_cop_party')
+ordered(receipt,'cop_plan_valid','plan[i-1].member<plan[i].member','class CopPartyLedger',
+    'event.same_event(*last_)&&count==count_&&plan==plan_','busy_.store(true','bool owns',
+    'personal.guest==plan_[n].member&&owner==plan_[n]','precedes_final','last_->stock_game==stock_game','last_->serial+1==serial',
+    'final_followup','member.birth==owner.birth','member.step==owner.step','member.client==owner.client','member.actor==owner.actor','receipts_[i].readback','Result finish',
+    'r!=(plan_[i].sheltered?Result::sheltered:Result::applied)','Result omit_repeat','Result terminal','hp->after>0.f',
+    'Result fault','fault_load_.store(event.world.load','r.fault_active(event.world.load)')
+follow=reg.split('bool visit_managed_sensory_party(',1)[1].split('bool visit_single_managed_party(',1)[0]
+ordered(follow,'cop_final_event=nullptr','cop_final_event->kind!=se::Kind::cop_final','actual_body=initial->sample.body',
+    'if(!(pose->body==actual_body))','if(!cop_final_event)return false','cop_repeat_party().final_followup(*cop_final_event,owner)',
+    'actor_->GetfHealth()!=hp->after','actual_body.health!=*before','pose->body.health!=*after','actual_body.health=*after',
+    'if(!(pose->body==actual_body))return false','same_step_hp=hp->after','w.same_step_hp&&r->participant->actor_->GetfHealth()!=*w.same_step_hp',
+    'if(cop_final_event)solved.body.health=w.pose.body.health')
+assert '},final?&event:nullptr);' in group
+assert 'cop_repeat_party().faulted_history(load)||cop_final_party().faulted_history(load)' in receipt
+assert 'if(managed_scripted_emission::cop_party_busy())return true;' in read(a+'party_rollback_runtime.inc')
+print('VANILLA_COP_GROUP_SURGE_SOURCE_OK complete 1..3 actual owner cover roster, independent effect receipts and real terminal common recovery')
 print('VANILLA_COP_SURGE_SOURCE_OK exact vanilla stage + guest-only cover, native PSI/marked HP/terminal actor edge or unresolved hold')
 if args.scripts or args.configs:
     assert args.scripts and args.configs

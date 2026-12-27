@@ -170,7 +170,23 @@ int main()try{
     wait("three independent private receipts",[&]{pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
         settled[i]=v&&v->status==na::Status::applied&&v->inventory_known&&v->medkits==2+g.birth;
     }return std::all_of(settled.begin(),settled.end(),[](bool v){return v;});});
-    const auto old=*c.lease;c.proof.reset();c.role.reset();c.ep.close();
+    const auto old=*c.lease;c.proof.reset();c.role.reset();
+    // Simulate the pending owner's Book rejection before native Registry
+    // close. A dead exact lease still identifies its own inverse, not
+    // another Book's expired body with the same wire token.
+    auto retained=host.observer_control_links();const observer_control::Scope same_scope{&server,&scene,&story,epoch,retained.world,level};
+    observer_control::Book<Body> alias;
+    CHECK(alias.sync(same_scope,retained,[](const auto&){return std::make_unique<Body>();})==3);
+    const auto alien=alias.lease(c.offer->token);CHECK(alien);alias.clear();
+    std::size_t kept=0;
+    for(std::size_t i=0;i<retained.size;++i)if(!(retained.members[i].offer.token==c.offer->token))retained.members[kept++]=retained.members[i];
+    retained.size=kept;CHECK(book.sync(same_scope,retained,[](const auto&){return std::make_unique<Body>();})==2);
+    CHECK(!old.alive()&&old.control_lifetime().alive()&&old.same_retirement_lifetime(*c.lease));
+    CHECK(!host.retire_observer_control(*alien)&&host.retire_observer_control(old)&&!old.control_lifetime().alive());
+    wait("retired native offer cannot recreate old pending control",[&]{pump();return !c.ep.has_observer_control(*c.offer);});
+    const auto after=host.observer_control_links();
+    CHECK(after.size==2&&!book.lease(c.offer->token)&&host.native_guest_role_current(*a.lease)&&host.native_guest_role_current(*b.lease));
+    c.ep.close();
     wait("one disconnected guest cannot invalidate the others",[&]{pump();const auto current=host.native_guest_party_members();return current&&current->size()==2;});
     CHECK(!host.native_guest_role_current(old)&&!host.observer_action_binding(old)&&host.native_guest_role_current(*a.lease)&&host.native_guest_role_current(*b.lease));
     // Third slot becomes available, but a pending unmatched socket is NOT a

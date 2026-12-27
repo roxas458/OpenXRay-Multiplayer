@@ -10,6 +10,7 @@ int main(){
     const auto level=campaign_level_id(profile.adapter);constexpr std::uint64_t epoch=71;
     int server{},scene{},story{},foreign{};const observer_control::Scope scope{&server,&scene,&story,epoch,3,level};
     lifetime::Owner socket,other_socket;
+    CHECK(!lifetime::Mark{}.same_retirement_origin(lifetime::Mark{}));
     bootstrap::Offer offer{{99,epoch,2,1},profile,{epoch,level,821,45000,1},0,0,123,{700,414},bootstrap::Basis::live_after_save};
     observer_control::Links links{};links.world=3;links.size=1;links.members[0]={offer,socket.mark(),3};
     observer_control::Book<Body> book,other;auto make=[](const auto&){return std::make_unique<Body>();};
@@ -52,12 +53,25 @@ int main(){
     auto solved=handoff.solved(scope,*replaced,112);CHECK(solved&&solved->solved.step==1&&solved->solved.seed.body==at.body);
     CHECK(!handoff.record(scope,*replaced,role.mark(),{second_at,1,true,Direction::right},112)); // cannot replace an actual solved step
     CHECK(handoff.solved(scope,*replaced,260)&&!handoff.solved(scope,*replaced,261));
-    handoff.retire(*replaced,role.mark());CHECK(handoff.held(*replaced)&&!handoff.solved(scope,*replaced,112));
-    CHECK(!handoff.begin(scope,*replaced,other_role.mark(),initial,112)&&!handoff.record(scope,*replaced,role.mark(),{at,2,false,Direction::forward},112));
-    CHECK(!handoff.available(*second)); // tombstoned old Body still alive
+    // Rejection withdraws actual rendering/control before Book destruction
+    // but does not forge the still-live Registry role's retirement.
+    bool withdrawn=false;
+    handoff.withdraw([&](const auto& exact){withdrawn=exact.same_lifetime(*replaced);});
+    CHECK(withdrawn&&!handoff.solved(scope,*replaced,112)&&!handoff.clear());
+    CHECK(!handoff.live(scope,*replaced)&&!handoff.record(scope,*replaced,role.mark(),{at,2,false,Direction::forward},112));
     links.members[0]=links.members[1];links.size=1;
     CHECK(book.sync(scope,links,make)==1&&!replaced->alive()&&second->alive());
-    CHECK(handoff.available(*second)&&!handoff.available(*replaced));
+    CHECK(replaced->control_lifetime().alive()&&!replaced->body_lifetime().alive());
+    CHECK(!handoff.clear()&&!handoff.available(*second)); // Book alone is not the native inverse
+    // An identically named expired lease from another Book cannot retire it.
+    other.clear();
+    CHECK(!wrong->alive()&&!replaced->same_retirement_lifetime(*wrong)&&!handoff.retire(*wrong,role.mark()));
+    CHECK(handoff.retire(*replaced,role.mark())&&handoff.held(*replaced)&&!handoff.solved(scope,*replaced,112));
+    role.retire();
+    CHECK(!handoff.clear()&&!handoff.available(*second)); // old immutable control offer still lives
+    socket.retire();
+    CHECK(replaced->same_retirement_lifetime(*replaced)&&!replaced->same_lifetime(*replaced));
+    CHECK(handoff.available(*second)&&!handoff.available(*replaced)&&handoff.clear());
     const auto second_seed=samples.current_sample(scope,*second,113);
     CHECK(second_seed&&handoff.begin(scope,*second,other_role.mark(),*second_seed,113));
     CHECK(handoff.held(*second)&&!handoff.live(scope,*replaced));

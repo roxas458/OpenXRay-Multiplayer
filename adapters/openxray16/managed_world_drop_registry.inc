@@ -6,10 +6,14 @@
 struct WorldDropSite{
     Fvector point;u32 node;GameGraph::_GRAPH_ID game;float distance;
 };
-std::optional<WorldDropSite> managed_drop_site(Row& r)const{
+// A pick up operates on an already-online stock object, whereas a drop
+// must establish a new offline ALife placement that the stock switch
+// manager can actually activate. Both start from the exact solved native
+// guest body, but the latter additionally needs a real graph vertex.
+struct WorldInteractionOrigin{Fvector point;Fvector canonical_host;};
+std::optional<WorldInteractionOrigin> managed_interaction_origin(Row& r)const{
     if(!r.managed||!r.managed->solved||!r.participant||!r.participant->actor_||!g_actor||!g_actor->g_Alive()||
-       !g_pGameLevel||&Level()!=scope_.scene||Level().Server!=&server_||!g_ai_space||!g_ai_space->get_alife()||
-       !g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table())return {};
+       !g_pGameLevel||&Level()!=scope_.scene||Level().Server!=&server_||!g_ai_space||!g_ai_space->get_alife())return {};
     const auto& solved=*r.managed->solved;
     if(!solved.grounded||!solved.support_contact||solved.jumping||solved.at_wall||solved.step!=solved.body_step)return {};
     const auto point=r.participant->actor_->Position();const auto& host=g_actor->Position();
@@ -22,10 +26,26 @@ std::optional<WorldDropSite> managed_drop_site(Row& r)const{
        g_actor->ID()!=0)return {};
     const auto& story_foot=sim.graph().actor()->o_Position;
     for(float f:{story_foot.x,story_foot.y,story_foot.z})if(!std::isfinite(f)||std::abs(f)>100000.f)return {};
-    if(story_foot.distance_to_sqr(host)>1.f)return {};
+    if(story_foot.distance_to_sqr(host)>1.f||point.distance_to_sqr(from_wire)>.0004f||
+       !Level().ObjectSpace.GetBoundingVolume().contains(point))return {};
+    return WorldInteractionOrigin{point,story_foot};
+}
+bool managed_pickup_origin(Row& r)const{
+    // Ground/container begin independently reborrows the actual public
+    // stock object, scene/CSE/ALife membership, accepted eye and two-metre
+    // reach, ray obstruction and exact bag. No remote ID or new graph
+    // location is requested. Host proximity is not a permission rule.
+    return managed_interaction_origin(r).has_value();
+}
+std::optional<WorldDropSite> managed_drop_site(Row& r)const{
+    const auto origin=managed_interaction_origin(r);
+    if(!origin||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table())return {};
+    const auto& point=origin->point;const auto& sim=ai().alife();
     const auto& graph=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
-    if(point.distance_to_sqr(from_wire)>.0004f||point.distance_to_sqr(host)>9.f||!std::isfinite(sim.online_distance())||
-       point.distance_to(story_foot)+1.f>=sim.online_distance()||!Level().ObjectSpace.GetBoundingVolume().contains(point)||
+    // Pinned stock CSE_ALifeDynamicObject::try_switch_online gates its
+    // real switch on canonical actor distance. Leave one metre of margin
+    // and keep the exact local graph placement; no synthetic world object.
+    if(!std::isfinite(sim.online_distance())||point.distance_to(origin->canonical_host)+1.f>=sim.online_distance()||
        !graph.valid_vertex_position(point))return {};
     const auto node=graph.vertex_id(point);if(!graph.valid_vertex_id(node)||node>=cross.header().level_vertex_count()||!graph.inside(node,point))return {};
     const auto& link=cross.vertex(node);const auto g=link.game_vertex_id();const float distance=link.distance();

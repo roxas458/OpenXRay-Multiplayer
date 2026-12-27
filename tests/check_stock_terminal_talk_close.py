@@ -23,4 +23,4 @@ tx = native[native.index('Status execute('):native.index('bool journal_unchanged
 assert tx.index('if(d.close_member_first&&!expected_close)') < tx.index('EffectWindow effect;') < tx.index('else story->TransferInfo(d.give_info.c_str(),true)') < tx.index('if(expected_close){') < tx.index('owners->first->StopTalk()') < tx.index('owners->second->StopTalk()') < tx.index('if(close_owners()!=expected_close') < tx.index('v->root->Objective(ROOT_TASK_OBJECTIVE).UpdateState()')
 assert 'a.close_member_first==b.close_member_first' in (root / 'adapters/openxray16/typed_stock_quest.hpp').read_text()
 assert 'same_scope(exact,v->proof.scope)' in tx and 'g_actor->StopTalk()' not in tx
-print('STOCK_TERMINAL_TALK_CLOSE_SOURCE_OK: one canonical info, real idle guest/NPC closing order; never host talk')
+print('STOCK_TERMINAL_TALK_CLOSE_SOURCE_OK: ordered canonical info, real idle guest/NPC closing order; never host talk')
