@@ -235,5 +235,26 @@ int main(){
     const auto corrected=p::advance_phase(*leg,.97f,200);CHECK(corrected&&std::abs(*corrected-.13f)<.001f);
     auto stop=*leg;stop.stop=true;const auto terminal=p::advance_phase(stop,.97f,200);CHECK(terminal&&std::abs(*terminal-.97f)<.001f);
     CHECK(!p::advance_phase(*leg,.97f,500)&&!p::advance_phase(*leg,.5f,0));
+    // A newer raw native phase can advance while its estimated local
+    // residence shrinks. Keep the living finite stock action monotone.
+    auto finite_prior=*leg;finite_prior.stop=true;finite_prior.at_ms=400;
+    auto finite_jitter=finite_prior;finite_jitter.at_ms=450;
+    const auto hold=p::pace_phase(finite_jitter,finite_prior,.97f,.65f,.55f);
+    CHECK(hold&&!hold->exact&&hold->phase==.65f);
+    const auto advance=p::pace_phase(finite_jitter,finite_prior,.97f,.4f,.55f);
+    CHECK(advance&&advance->exact&&advance->phase==.55f);
+    auto finite_restart=finite_jitter;finite_restart.at_ms=100;
+    const auto reset=p::pace_phase(finite_restart,finite_jitter,.97f,.85f,.2f);
+    CHECK(reset&&reset->exact&&reset->phase==.2f); // actual lower source phase, not arrival-age rewind
+    finite_restart.at_ms=449;
+    const auto quantized=p::pace_phase(finite_restart,finite_jitter,.97f,.85f,.2f);
+    CHECK(quantized&&!quantized->exact&&quantized->phase==.85f);
+    auto loop_jitter=*leg;loop_jitter.at_ms=300;
+    const auto paced=p::pace_phase(loop_jitter,*leg,.97f,.6f,.35f);
+    CHECK(paced&&!paced->exact&&paced->phase<.6f&&paced->phase>.56f);
+    const auto circular=p::pace_phase(loop_jitter,*leg,.97f,.95f,.02f);
+    CHECK(circular&&!circular->exact&&circular->phase>=0.f&&circular->phase<.02f);
+    const auto first_phase=p::pace_phase(loop_jitter,std::nullopt,.97f,0.f,.35f);
+    CHECK(first_phase&&first_phase->exact&&first_phase->phase==.35f);
     std::cout<<"Native NPC perception scope, target privacy, actual cycle/leg phase and age OK\n";
 }

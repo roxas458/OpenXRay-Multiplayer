@@ -320,7 +320,7 @@ std::optional<personal::NativeWornOutfit> HostParticipant::worn_jacket_identity(
 // Restore the independently retained original actual skin/form only after
 // the SAME native jacket slot has been removed. The alternate rig can
 // never die while its actual stock armor table borrows it.
-bool HostParticipant::return_original_jacket_skin()noexcept{
+bool HostParticipant::return_original_jacket_skin(const std::function<bool()>& inspect)noexcept{
     if(!resources_||!resources_->retained_jacket_skin)return true;
     try{
         auto& r=*resources_;auto& a=*actor_;auto& old=*r.retained_jacket_skin;
@@ -352,8 +352,19 @@ bool HostParticipant::return_original_jacket_skin()noexcept{
             // All validations precede release. Return both actor and Resources
             // pointers before retiring the candidate. Keep the original animation
             // palette/callbacks, name and default outfit unchanged throughout.
+            const shared_str candidate_name=a.NameVisual;
             a.SetCForm(old.form);a.renderable.visual=old.model;a.NameVisual=old.native_name;
             std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=true;
+            if(inspect){
+                bool accepted=false;try{accepted=inspect();}catch(...){}
+                if(!accepted){
+                    // Candidate still exists untouched: put it back before
+                    // the caller restores its exact native outfit slot.
+                    a.SetCForm(old.form);a.renderable.visual=old.model;a.NameVisual=candidate_name;
+                    std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=false;
+                    return false;
+                }
+            }
         }
         // Keep ownership of the detached candidate in Resources until its
         // actual deletion completes (also on an exceptional/partial cleanup).
@@ -372,6 +383,39 @@ bool HostParticipant::return_original_jacket_skin()noexcept{
         }
         r.retained_jacket_skin.reset();return true;
     }catch(...){return false;}
+}
+// Exact live unequip: inspect the actual original model/body while the
+// candidate still exists. On a refusal roll both pointers AND real slot
+// back; an uncertain resource destruction is a terminal custody fault.
+bool HostParticipant::jacket_skin_remove(managed_supply::LocalJacket& jacket,const CSE_ALifeItem& child,u16 logical,
+        const std::function<bool(bool)>& slot,bool& inverse_fault,const std::function<bool()>& inspect){
+    inverse_fault=false;u64 step{};auto* level=anchor();
+    const auto identity=worn_jacket_identity(jacket,child,logical);
+    if(!identity||!slot||!inspect||!level||resource_busy_||g_bRendering||Device.Paused()||Device.dwPrecacheFrame||
+       !resources_intact()||!body_native_exact(step)||!wound_clock_current(step))return false;
+    auto& a=*actor_;auto& r=*resources_;const Fmatrix transform=a.XFORM();const auto item=jacket.exact(child,logical);
+    const auto current=[&]{
+        u64 actual{};const auto& m=a.XFORM();
+        for(unsigned n=0;n<4;++n)for(unsigned j=0;j<4;++j)
+            if(!std::isfinite(m.m[n][j])||managed_wound::bits(m.m[n][j])!=managed_wound::bits(transform.m[n][j]))return false;
+        return body_native_exact(actual)&&actual==step&&wound_clock_current(step)&&jacket.exact(child,logical)==item;
+    };
+    resource_busy_=true;struct Busy{bool& flag;~Busy(){flag=false;}} busy{resource_busy_};
+    bool left=false;
+    try{
+        if(!slot(false))return false;
+        left=true;const bool ok=return_original_jacket_skin([&]{
+            auto* rig=r.model?r.model->dcast_PKinematics():nullptr;
+            if(!rig||!r.form)return false;
+            rig->CalculateBones_Invalidate();rig->CalculateBones(TRUE);
+            return r.form->OXRMP_PrepareHostOwned(&a)&&!a.GetOutfit()&&current()&&resources_intact()&&inspect();
+        });
+        if(ok){r.animation={};return !a.GetOutfit()&&current()&&resources_intact();}
+    }catch(...){}
+    if(left&&r.retained_jacket_skin&&!r.retained_jacket_skin->returned){
+        try{if(slot(true)&&current()&&worn_jacket_identity(jacket,child,logical)==identity&&resources_intact())return false;}catch(...){}
+    }
+    inverse_fault=true;return false;
 }
 // Actual synchronous native resource + slot transaction on the exact
 // existing protected body. This private scope can now enter the real stock

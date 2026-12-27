@@ -102,9 +102,10 @@ inline std::optional<np::CreatureCycle> observe(IKinematicsAnimated& anim,IKinem
 // invoke host callbacks/animation signals, create a game object, or call AI.
 class Playback final {
     std::uint64_t token_{};MotionID motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{};bool active_{},retired_{},grouped_{};
+    std::optional<np::CreatureCycle> corrected_cycle_; // raw source phase, not arrival-adjusted estimate
     void retire(IKinematicsAnimated& anim){
         if(active_){retired_=true;for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))anim.LL_CloseCycle(part,1);}
-        active_=false;parts_=0;corrected_=0;
+        active_=false;parts_=0;corrected_=0;corrected_cycle_.reset();
     }
     CBlend* local(IKinematicsAnimated& anim)const{
         if(!active_)return nullptr;
@@ -151,17 +152,22 @@ public:
         auto* b=local(anim);
         const auto actual=b?np::capture_cycle(token_,b->timeCurrent,b->timeTotal,b->speed,b->stop_at_end):std::nullopt;
         if(!actual||actual->total_ms!=cycle->total_ms||actual->stop!=cycle->stop||b->timeTotal!=length){retire(anim);return false;}
+        if(sequence<corrected_||(sequence==corrected_&&corrected_cycle_&&!(*corrected_cycle_==*cycle))){retire(anim);return false;}
         if(sequence!=corrected_){
-            // The real host phase/speed corrects the exact installed local
-            // clip once per fresh receipt. Subsequent render frames advance
-            // this independent blend through ordinary stock UpdateTracks.
-            b->timeCurrent=*phase;
-            b->speed=speed;
-            // Its correction already includes this frame's known local
-            // residence. Stock LL_UpdateTracks skips this renderer blend
-            // once for the current Device frame, then advances normally.
-            b->dwFrame=frame;
-            corrected_=sequence;
+            // Anchor a newly installed actual clip once; then bound phase
+            // correction of the same installed stock loop, and never rewind
+            // a finite action unless its actual source phase has reset.
+            const auto correction=np::pace_phase(*cycle,corrected_cycle_,usable,b->timeCurrent,*phase);
+            if(!correction){retire(anim);return false;}
+            if(b->timeCurrent!=correction->phase){
+                b->timeCurrent=correction->phase;
+                // Only an exact correction already includes this frame's
+                // known residence. A bounded partial nudge still gets its
+                // normal independent stock native track advance.
+                if(correction->exact)b->dwFrame=frame;
+            }
+            b->speed=speed; // original observed native speed, never inferred gait
+            corrected_cycle_=*cycle;corrected_=sequence;
         }
         return true;
     }

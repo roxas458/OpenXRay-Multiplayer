@@ -948,9 +948,9 @@ public:
     // whole bag and the exact native child again after its synchronous inverse.
     using JacketSlotChange=std::function<bool(bool)>;
     using JacketVisit=std::function<bool(LocalJacket&,const CSE_ALifeItem&,u16,const JacketSlotChange&)>;
-    bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit,bool retain=false){
+    bool visit_passive_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit,bool retain=false,lifetime::Mark transaction={}){
         if(!actual||!owned||!visit||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||
-           npc_handoff::journal().blocked()||reload::journal().blocked())return false;
+           npc_handoff::journal().blocked()||(reload::journal().blocked()&&!reload::journal().owns(transaction)))return false;
         const auto before=capture(actual);if(!before||before->outfit||before->hand||before->detector)return false;
         const auto found=std::find_if(units_.begin(),units_.end(),[](const Unit& u){return u.kind==personal::Kind::jacket;});
         if(found==units_.end())return false;
@@ -977,8 +977,37 @@ public:
         if(!retained.entity||retained.entity.get()!=entity||retained.entity->ID!=id||retained.logical!=logical||!retained.born.mark().same(birth)||
            !retained.ticket||!retained.ticket->same(ticket)||dynamic_cast<const LocalJacket*>(retained.local.get())!=jacket||
            !actual(*retained.entity)||!owned(*retained.entity,*retained.ticket,birth))return false;
-        if(retain)return exact_worn_jacket(actual,owned)==jacket&&identity_.mark().same(bag);
+        if(retain){
+            if(exact_worn_jacket(actual,owned)!=jacket||!identity_.mark().same(bag))return false;
+            // Keep the first measured native binary32 condition permanently;
+            // no item replacement, repair, debit, or changed physical float.
+            auto precise=*row;if(!personal::exact_jacket_condition(precise,jacket->GetCondition()))return false;
+            jacket->row_=precise;
+            return jacket_exact(*retained.local,*retained.entity,logical)==std::optional<personal::Item>(precise);
+        }
         const auto after=capture(actual);return after&&*after==*before&&identity_.mark().same(bag);
+    }
+    bool visit_worn_jacket(const Exact& actual,const Own& owned,const JacketVisit& visit,lifetime::Mark transaction){
+        if(!visit||!reload::journal().owns(transaction)||pending_||world_drop::journal().blocked()||
+           world_pickup::journal().blocked()||npc_handoff::journal().blocked())return false;
+        const auto before=capture(actual);auto* jacket=exact_worn_jacket(actual,owned);
+        const auto layout=stock_layout();if(!before||!before->native_worn||!jacket||!layout||!layout->outfit)return false;
+        const auto at=*layout->outfit;auto& u=units_[at];const auto* entity=u.entity.get();
+        const auto logical=u.logical, id=entity->ID;const auto birth=u.born.mark(),bag=identity_.mark();const auto ticket=*u.ticket;
+        const auto row=jacket_exact(*u.local,*entity,logical);if(!row)return false;
+        bool left=false,reentered=false;
+        const auto current=[&]{
+            if(!reload::journal().owns(transaction)||!bag.alive()||!identity_.mark().same(bag)||!birth.alive()||at>=units_.size()||pending_)return false;
+            const auto& unit=units_[at];return unit.entity.get()==entity&&unit.entity->ID==id&&unit.logical==logical&&unit.born.mark().same(birth)&&
+                unit.ticket&&unit.ticket->same(ticket)&&dynamic_cast<const LocalJacket*>(unit.local.get())==jacket&&actual(*unit.entity)&&owned(*unit.entity,*unit.ticket,birth);
+        };
+        const JacketSlotChange slot=[&](bool equip){
+            if(!current()||(equip?(!left||reentered):left)||!change_native_outfit(at,equip,*row,actual))return false;
+            if(equip)reentered=true;else left=true;return true;
+        };
+        if(!visit(*jacket,*entity,logical,slot)||!left||reentered||!current())return false;
+        auto projected=*before;projected.outfit=0;projected.native_worn.reset();
+        const auto after=capture(actual);return after&&*after==projected;
     }
     using EchoVisit=std::function<bool(LocalEcho&,const CSE_ALifeItem&,u16)>;
     bool visit_active_echo(const Exact& actual,const Own& owned,const EchoVisit& visit){

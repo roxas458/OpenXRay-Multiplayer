@@ -20,7 +20,7 @@ gait=view[view.index('if(!native_full&&!death&&(!gait_attempted_'):view.index('/
 assert 'if(monster_model_)' in gait and 'stand_walk_fwd_0' in gait and 'stand_walk_0' in gait and 'stand_idle_0' in gait
 assert 'anim->ID_Cycle_Safe(cycle)' in gait and 'play_gait(' in gait
 assert '!monster_model_' in gait and 'gait_attempted_=true' in gait and 'if(started)animated_=true' in gait
-assert 'e.pose.moving(now),e.pose.direction(now)' in view
+assert 'e.mesh->place(at,shown->pose.yaw,shown->moving,shown->direction' in view
 assert 'SetUpdateTracksCalback(nullptr)' in view and 'SetBlendDestroyCallback(nullptr)' in view
 hud=view[view.index('void draw_census_status('):view.index('std::optional<std::vector<const ISpatial*>> registered_rows')]
 assert 'roster_frame_!=Device.dwFrame' in hud and '!roster_required_' in hud and '!roster_||!roster_->complete' in hud

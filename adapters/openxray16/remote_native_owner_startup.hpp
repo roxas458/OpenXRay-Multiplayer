@@ -84,6 +84,7 @@ public:
     const Custody& custody()const noexcept{return custody_;}
     const save_world_witness::Scope& writer()const noexcept{return scope_.proof.data->party;}
     const dropin_local::Manifest& package()const noexcept{return scope_.package;}
+    bool same_native_writer(const detail::Scope& now)const noexcept{return detail::same_scope(scope_,now);}
     const fs::path& transfer_directory()const noexcept{return scope_.directory;} // native protected namespace, never provided by peer
     const std::vector<personal::Guid>& approved()const noexcept{return approved_;}
     // Lightweight exact native-request lifetime comparison for retention

@@ -160,6 +160,14 @@ bool Endpoint::publish_checkpoint_native_role(const native_guest_role::HostEvide
         if(!stage.role_source)stage.role_source=proof.source_;
         if(!stage.role_sample||actual->step>stage.role_sample->step)stage.step_at=now;
         stage.role_sample=*actual;stage.role_at=now;
+        // The real existing native Registry calls this after its separate
+        // actual solved-body Evidence publication. Once the independent
+        // NativeReceipt and local guest subscription exist, that exact sent
+        // sample + current local role proof can drive the OR transport.
+        // No second artificial Registry callback or controller is required.
+        if(row->native.phase==Impl::CheckpointNativePhase::active&&row->control.subscribed&&solved->sample)
+            (void)p_->checkpoint_motion_publish_verified(peer,*row,proof.lease_,proof.member_,proof.source_,*stage.solved_source,
+                *actual,*solved->sample,now);
         if(stage.role_sent&&(now-stage.role_sent_at<rm::feedback_period||actual->step<=stage.role_sent->frame.solved.step))return true;
         if(stage.role_sent&&stage.role_sent->frame.sequence==UINT32_MAX){stage.retired=true;return false;}
         const nr::Frame frame{nr::Op::grant,solved->scope,stage.role_sent?stage.role_sent->frame.sequence+1:1,*actual};

@@ -45,6 +45,14 @@ int main(){
     CHECK(roster->rows[0].unconditional&&!roster->rows[1].unconditional);
     CHECK(!sr::parse("")&&!sr::parse("0:1")&&!sr::parse("65535:1")&&!sr::parse("017:1"));
     CHECK(!sr::parse("17:1,17:0")&&!sr::parse("23:1,17:1")&&!sr::parse("17:2")&&!sr::parse("17:1,")&&!sr::parse("17:1, 23:0"));
+    // Only the exact vanilla shared-world source may carry an observed
+    // allowed/denied result. Generic AtmosFear still rejects both digits.
+    CHECK(!sr::parse("17:3")&&!sr::parse("17:4",true));
+    const auto shared_cover=sr::parse("17:3,23:2,24:0,25:1",true);
+    CHECK(shared_cover&&shared_cover->rows[0].sheltered()&&!shared_cover->rows[0].unknown());
+    CHECK(shared_cover->rows[1].shared&&!shared_cover->rows[1].sheltered()&&!shared_cover->rows[1].unknown());
+    CHECK(shared_cover->rows[2].unknown()&&!shared_cover->rows[2].sheltered()&&shared_cover->rows[3].sheltered());
+    CHECK(sr::classify(shared_cover->rows[1].sheltered(),shared_cover->rows[1].unknown())==sr::Guest::outside);
     CHECK(sr::classify(false,false)==sr::Guest::outside&&sr::classify(true,false)==sr::Guest::unconditional);
     CHECK(sr::classify(false,true)==sr::Guest::conditional_unknown&&sr::classify(true,true)==sr::Guest::unconditional);
     sr::PartyCoverage cover_states;cover_states.fill(sr::Guest::unavailable);

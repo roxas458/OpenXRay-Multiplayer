@@ -2,7 +2,9 @@
 #include "../adapters/openxray16/dialogue_input.hpp"
 #include "../adapters/openxray16/dialogue_invite_window.hpp"
 #include "../adapters/openxray16/dialogue_view.hpp"
+#include "../adapters/openxray16/dialogue_hud_style.hpp"
 #include <iostream>
+#include <utility>
 using namespace oxrmp::dialogue_view;
 static int check(bool ok,int line){if(!ok)std::cerr<<"dialogue_view_test.cpp:"<<line<<" failed\n";return ok?0:1;}
 #define TEST(expr) do{if(check(bool(expr),__LINE__))return 1;}while(false)
@@ -113,5 +115,18 @@ int main(){
  TEST(lines.size()==2&&lines[0]=="P3: one"&&lines[1]=="two t...");
  for(auto& row:wrap(utf,8,2,width))TEST(valid_utf8(row)&&width(row)<=8);
  TEST(wrap("a",0,3,width).empty());TEST(wrap(utf,12,0,width).empty());
+ { using oxrmp::dialogue_hud_style::metrics;
+   const auto wide=metrics(1920,1080,22,false),replies=metrics(1920,1080,22,true);
+   TEST(wide.width()<=460.01f&&wide.left>1410.f&&wide.right<1920.f);
+   TEST(replies.width()>wide.width()&&replies.rows(replies.top)>8);
+   for(const auto dims:{std::pair<float,float>{1920,1080},{1280,720},{640,480},{3440,1440}}){
+     const auto m=metrics(dims.first,dims.second,20,false);
+     TEST(m.text_width()>0&&m.right<dims.first&&m.left>=0&&m.rows(m.top)>=2);
+     TEST(m.bottom(m.top,m.rows(m.top))<=m.limit&&m.rows(m.limit)==0);
+     const auto after=m.bottom(m.top,2)+m.gap;
+     TEST(m.rows(after)<m.rows(m.top));
+   }
+   TEST(metrics(120,80,20,false).rows(0)==0);
+ }
  std::cout<<"bounded dialogue labels, Russian legacy/UTF-8, wrapping and notice lifecycle: pass\n";
 }

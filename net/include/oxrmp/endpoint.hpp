@@ -139,6 +139,7 @@ public:
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
+    std::optional<npc_scene::TimedView> npc_scene_presentation(const bootstrap::Offer& verified) const;
     // Optional OV3 exact own native guest subscription; observation only.
     bool request_native_npc_identity(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
@@ -353,6 +354,7 @@ public:
     bool set_native_guest_echo_drop_host(const observer_control::Lease&,bool actual_provider_ready);
     bool set_native_guest_echo_active_host(const observer_control::Lease&,bool actual_provider_ready);
     bool set_native_guest_medusa_host(const observer_control::Lease&,bool actual_provider_ready);
+    bool set_native_guest_jacket_active_host(const observer_control::Lease&,bool actual_provider_ready);
     bool subscribe_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&);
     bool submit_native_guest_action(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&,native_guest_action::Verb);
     std::optional<native_guest_action::Outcome> native_guest_action_view(const bootstrap::Offer&,const personal::Binding&,std::uint64_t,const native_guest_role::LocalSource&)const;

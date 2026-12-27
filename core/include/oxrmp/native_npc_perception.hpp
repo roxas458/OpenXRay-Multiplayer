@@ -40,6 +40,37 @@ inline std::optional<float> advance_phase(const CreatureCycle& c,float usable,st
     const float advanced=(std::min)(usable,phase)+speed*float(known_age_ms)/1000.f;
     return c.stop?(std::min)(usable,advanced):advanced>usable?std::fmod(advanced,usable):advanced;
 }
+// Only local renderer phase correction; a new authoritative clip still
+// starts from its exact known phase. Monotone same finite source phase must
+// not rewind an existing action just because a packet's local residence is
+// smaller. A genuine lower native sampled source phase (not estimated age)
+// identifies a new same-clip playback and may re-anchor it. Ordinary looping
+// locomotion is phase-corrected by at most one small native update, avoiding
+// abrupt repeated limb jumps at packet jitter. No animation/game callbacks.
+struct PhaseCorrection {float phase{};bool exact{};};
+inline std::optional<PhaseCorrection> pace_phase(const CreatureCycle& current,const std::optional<CreatureCycle>& prior,
+                                                float usable,float local,float desired)noexcept{
+    if(!valid(current)||!std::isfinite(usable)||usable<=0.f||!std::isfinite(local)||local<0.f||local>usable+.001f||
+       !std::isfinite(desired)||desired<0.f||desired>usable)return {};
+    local=(std::min)(usable,local);
+    if(!prior||prior->clip!=current.clip||prior->part!=current.part||prior->grouped!=current.grouped||
+       prior->stop!=current.stop||prior->total_ms!=current.total_ms)return PhaseCorrection{desired,true};
+    if(!valid(*prior))return {};
+    if(current.stop){
+        const bool source_reset=unsigned(current.at_ms)+2u<prior->at_ms;
+        if(source_reset||desired>local)return PhaseCorrection{desired,true};
+        return PhaseCorrection{local,false}; // never replay an earlier ordinary finite phase from arrival jitter
+    }
+    float delta=std::remainder(desired-local,usable); // shortest circular correction
+    if(std::abs(std::abs(delta)-usable*.5f)<.000001f)delta=usable*.5f;
+    if(std::abs(delta)<=.002f)return PhaseCorrection{local,false};
+    const float speed=float(current.speed_milli)/1000.f;
+    const float max_correction=(std::min)(usable*.125f,(std::max)(.008f,speed*.033f));
+    if(std::abs(delta)<=max_correction)return PhaseCorrection{desired,true};
+    float moved=local+std::clamp(delta,-max_correction,max_correction);
+    if(moved<0.f)moved+=usable;else if(moved>usable)moved-=usable;
+    return PhaseCorrection{moved,false}; // partial correction still gets ordinary stock UpdateTracks
+}
 // Optional additional ordinary stalker pairs (torso/head). The existing
 // primary is still the actual leg/creature cycle for deployed projections.
 // Never overlap authored partitions or mix the one full creature with parts.

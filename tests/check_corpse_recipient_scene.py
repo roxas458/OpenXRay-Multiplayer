@@ -41,7 +41,7 @@ assert 'guest_actor::scene_rows::max_native_living' in scene and 'guest_frontend
 # Looking it up after ground/prop insertions incorrectly drops the native
 # living NPC budget to legacy 32 during genuine scene changes.
 update=scene[scene.index('void update(const Endpoint& peer'):];living=scene.split('void update_living(')[1].split('bool present_camera_basis(')[0]
-ordered(update,'const bool native_scene_budget=','guest_frontend::native_context(&Level())','if(!bind(peer,verified))return','observe_lifecycle(','render_schedule_.frame(Device.dwFrame)','for(const auto lane:order)','update_living(rows,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget)')
+ordered(update,'const bool native_scene_budget=','guest_frontend::native_context(&Level())','if(!bind(peer,verified))return','observe_lifecycle(','render_schedule_.frame(Device.dwFrame)','for(const auto lane:order)','update_living(rows,received,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget)')
 assert 'ground_.update(' in update and 'world_props_.update(' in update
 ordered(living,'if(native_scene_budget)','living_limit=guest_actor::scene_rows::max_native_living;');assert 'native_context(' not in living
 assert 'static_assert(sr::max_rows>=' in scene and 'created>=2' in scene

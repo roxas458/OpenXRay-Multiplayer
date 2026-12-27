@@ -1,5 +1,6 @@
 #include <limits>
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/npc_scene_pacing.hpp"
 #include "oxrmp/companion_scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include <chrono>
@@ -40,6 +41,9 @@ int main() {
     CHECK(paged.apply(token,start,t) && !paged.fresh(t));
     CHECK(paged.apply(token,end,t+milliseconds(1250)));
     CHECK(paged.fresh(t+milliseconds(1399)) && !paged.fresh(t+milliseconds(1400)));
+    const auto npc_paged_late=paged.presentation(t+milliseconds(1250));
+    CHECK(npc_paged_late&&npc_paged_late->first==t&&npc_paged_late->view->sequence==1);
+    CHECK(!paged.presentation(t+milliseconds(1400)));
     start.sequence=end.sequence=2;
     CHECK(paged.apply(token,start,t+seconds(2)) && !paged.fresh(t+seconds(2)));
     CHECK(paged.apply(token,end,t+seconds(4)) && !paged.fresh(t+seconds(4)));
@@ -139,6 +143,36 @@ int main() {
     CHECK(!angles.accept(2,{{0,0,0},0,0},t+milliseconds(100),nan));
     CHECK(angles.sequence()==1&&angles.accept(2,{{0,0,0},-tau*.5f,0},t+milliseconds(100)));
     CHECK(std::abs(angles.sample(t+milliseconds(150)).yaw-tau*.25f)<.001f);
+    // Actual canonical paged ON scenes use the first receipt, not the
+    // renderer or final-page residence, for independently paced NPC legs.
+    using NpcTrack=npc_scene::presentation::Track;
+    NpcTrack npc_burst;
+    Row n0{1,2,{0,0,0},17900},n1{1,2,{60,0,0},-17900},n2{1,2,{120,0,0},-17800};
+    CHECK(npc_burst.accept(1,n0,t,t));
+    CHECK(npc_burst.accept(2,n1,t+milliseconds(120),t+milliseconds(120)));
+    const auto npc_mid=npc_burst.sample(t+milliseconds(180));
+    CHECK(npc_mid&&npc_mid->moving&&std::abs(npc_mid->pose.metres[0]-.3f)<.001f&&std::abs(npc_mid->pose.yaw)>3.f);
+    CHECK(npc_burst.accept(3,n2,t+milliseconds(122),t+milliseconds(180)));
+    CHECK(npc_burst.sample(t+milliseconds(180))->pose.metres==npc_mid->pose.metres);
+    CHECK(npc_burst.accept(4,n2,t+milliseconds(123),t+milliseconds(190)));
+    CHECK(npc_burst.accept(4,n2,t+milliseconds(123),t+milliseconds(200)));
+    CHECK(!npc_burst.accept(4,n2,t+milliseconds(124),t+milliseconds(200)));
+    CHECK(!npc_burst.accept(2,n1,t+milliseconds(124),t+milliseconds(200)));
+    CHECK(npc_burst.sample(t+milliseconds(300))->moving&&std::abs(npc_burst.sample(t+milliseconds(300))->pose.metres[0]-.9f)<.001f);
+    CHECK(!npc_burst.sample(t+milliseconds(361))->moving&&std::abs(npc_burst.sample(t+milliseconds(361))->pose.metres[0]-1.2f)<.001f);
+    // Delayed final page cannot create a fresh playout: same live incarnation
+    // endpoint may be shown, but never a backlog long after the first page.
+    NpcTrack late_path;CHECK(late_path.accept(1,n0,t,t));
+    CHECK(late_path.accept(2,n1,t+milliseconds(200),t+milliseconds(650)));
+    CHECK(!late_path.sample(t+milliseconds(650))->moving&&std::abs(late_path.sample(t+milliseconds(650))->pose.metres[0]-.6f)<.001f);
+    CHECK(!late_path.sample(t+milliseconds(1600)));
+    // The owner map must create a new Track for changed model/incarnation.
+    auto wrong_npc=n2;wrong_npc.id+=max_campaign_agents;
+    CHECK(!npc_burst.accept(5,wrong_npc,t+milliseconds(400),t+milliseconds(400)));
+    wrong_npc=n2;wrong_npc.model=3;CHECK(!npc_burst.accept(5,wrong_npc,t+milliseconds(400),t+milliseconds(400)));
+    Row moved_far=n2;moved_far.cm={1200,0,0};
+    CHECK(npc_burst.accept(5,moved_far,t+milliseconds(400),t+milliseconds(400)));
+    CHECK(!npc_burst.sample(t+milliseconds(400))->moving&&npc_burst.sample(t+milliseconds(400))->pose.metres[0]==12.f);
     // Actual independent companion presentation: received packets can arrive
     // in the same native render frame after jitter; play the active real leg
     // and pace later endpoints instead of restarting or accelerating it.

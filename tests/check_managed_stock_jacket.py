@@ -105,14 +105,14 @@ assert 'void SetCForm(ICollisionForm* cform) override { CForm = cform; }' in col
 collide=(a.engine/'src/xrEngine/xr_collide_form.h').read_text(encoding='utf-8-sig');assert 'virtual ~ICollisionForm() = default;' in collide
 native_inventory=(stock/'InventoryOwner.cpp').read_text(encoding='utf-8-sig')
 assert 'return smart_cast<CCustomOutfit*>(inventory().ItemFromSlot(OUTFIT_SLOT));' in native_inventory
-inverse=resources[resources.index('bool HostParticipant::return_original_jacket_skin()'):resources.index('bool HostParticipant::jacket_skin_preflight(')]
+inverse=resources[resources.index('bool HostParticipant::return_original_jacket_skin('):resources.index('bool HostParticipant::jacket_skin_preflight(')]
 ordered(inverse,'retained_jacket_skin','a.GetOutfit()||!base_dormant()','a.GetDefaultVisualOutfit()!=old.default_name',
         'const BoneCallback look[]','bone.callback_param()!=actor_','old.form->Owner()','a.SetCForm(old.form);a.renderable.visual=old.model;a.NameVisual=old.native_name',
         'std::swap(r.form,old.form);std::swap(r.model,old.model);r.name.swap(old.name);old.returned=true',
         'xr_delete(old.form)','candidate_callbacks(*k,*anim,true)','reset_callback()','LL_CloseCycle','model_Delete(old.model)',
         'if(old.model)return false;','r.retained_jacket_skin.reset();return true;')
 assert 'if(r.retained_jacket_skin&&!resource_busy_&&!committed_jacket())return false;' in resources
-refresh=resources[resources.index('bool HostParticipant::refresh_resources()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
+refresh=resources[resources.index('bool HostParticipant::refresh_resources()'):resources.index('bool HostParticipant::return_original_jacket_skin(')]
 assert 'if(r.retained_jacket_skin&&!committed_jacket())return false;' in refresh
 observe=body[body.index('HostParticipant::observe_body('):body.index('HostParticipant::private_weapon_accuracy(')]
 assert 'resource_busy_||(resources_->retained_jacket_skin&&!committed_jacket())' in observe

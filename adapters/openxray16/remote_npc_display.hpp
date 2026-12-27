@@ -4,6 +4,7 @@
 // script, hitbox, AI, Level.Objects registration, control entity or stock spawn.
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/npc_scene_pacing.hpp"
 #include "oxrmp/companion_scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include "visual_overlay_native.hpp"
@@ -340,12 +341,13 @@ public:
 };
 class Scene final {
     struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
+    struct LivingEntry {std::uint64_t model{};npc_scene::presentation::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     struct CompanionEntry {std::uint64_t model{};observer_scene::presentation::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     // Counter's lifetime strictly encloses all mesh references.
     std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
     struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;Clock::time_point retry_at{};};
     std::map<std::uint64_t,CorpseEntry> corpses_;
-    std::map<std::uint64_t,Entry> pool_,deaths_;std::map<std::uint64_t,CompanionEntry> companions_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    std::map<std::uint64_t,LivingEntry> pool_;std::map<std::uint64_t,Entry> deaths_;std::map<std::uint64_t,CompanionEntry> companions_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
     npc_scene::LifeFence npc_life_;npc_scene::RenderSchedule render_schedule_;
     bool roster_required_=false;native_agent_roster::View roster_;u32 roster_frame_=u32(-1);
@@ -585,7 +587,7 @@ class Scene final {
         for(auto it=deaths_.begin();it!=deaths_.end();)if(!seen.count(it->first))it=deaths_.erase(it);else ++it;
 
     }
-    void update_living(const npc_scene::View& rows,const visual_overlay::Frame* actions,const native_combat::View& combat,
+    void update_living(const npc_scene::View& rows,Clock::time_point received,const visual_overlay::Frame* actions,const native_combat::View& combat,
                        const native_combat::ShotRows& shots,const native_npc_perception::View& creature_cycles,
                        std::uint16_t cycle_age_ms,Clock::time_point now,unsigned& created,bool native_scene_budget){
         if(!rows){pool_.clear();return;}
@@ -609,11 +611,12 @@ class Scene final {
         for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
         for(const auto& n:nearby){
             const auto& r=*n.second;auto& e=pool_[r.id];
-            if(e.model!=r.model){e=Entry{};e.model=r.model;}
+            if(e.model!=r.model){e=LivingEntry{};e.model=r.model;}
             // Track the actual current canonical pose even while its model
             // is waiting for the local asset or shared creation opportunity.
-            e.pose.accept(rows->sequence,npc_scene::pose(r),now);
-            const auto p=e.pose.sample(now);const auto at=position(p);
+            if(!e.pose.accept(rows->sequence,r,received,now)){if(e.mesh)e.mesh->hide();continue;}
+            const auto shown=e.pose.sample(now);if(!shown){if(e.mesh)e.mesh->hide();continue;}
+            const auto at=position(shown->pose);
             if(!bounds.contains(at)||Device.vCameraPosition.distance_to_sqr(at)>22500.f){if(e.mesh)e.mesh->hide();continue;}
             // A previously failed local model allocation is not a permanent
             // acknowledgement of appearance. Retry only the same actual
@@ -628,7 +631,7 @@ class Scene final {
             if(combat){actual=native_combat::match(combat,native_combat::Domain::npc,r.id,r.model);if(actual&&actual->stock.kind!=visual_overlay::Kind::death)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
             else if(actions)for(const auto& x:actions->rows)if(x.id==r.id&&x.model==r.model&&x.kind!=visual_overlay::Kind::death){overlay=&x;break;}
             const auto* observed_cycle=native_npc_perception::match(creature_cycles,r.id,r.model);
-            e.mesh->place(position(p),p.yaw,e.pose.moving(now),e.pose.direction(now),overlay,native_combat::matching_shot(actual,shots),
+            e.mesh->place(at,shown->pose.yaw,shown->moving,shown->direction,overlay,native_combat::matching_shot(actual,shots),
                 observed_cycle&&observed_cycle->cycle?&*observed_cycle->cycle:nullptr,creature_cycles?creature_cycles->sequence:0,cycle_age_ms,
                 observed_cycle?&observed_cycle->extra:nullptr,observed_cycle&&observed_cycle->sight?&*observed_cycle->sight:nullptr);
         }
@@ -824,7 +827,9 @@ public:
         const auto now=Clock::now();
         const auto actions=peer.visual_overlay_view(verified);
         const auto combat=peer.native_combat_view(verified);
-        const auto rows=peer.npc_scene_view(verified);
+        const auto timed=peer.npc_scene_presentation(verified);
+        const auto rows=timed?timed->view:npc_scene::View{};
+        const auto received=timed?timed->first:Clock::time_point{};
         std::uint16_t cycle_age_ms=0;const auto creature_cycles=peer.native_npc_perception_cycle_view(verified,&cycle_age_ms);
         const auto corpses=peer.corpse_scene_view(verified);
         // A current timed observation, including an explicit empty one,
@@ -868,7 +873,7 @@ public:
 #endif
             break;
         case npc_scene::RenderLane::living:
-            update_living(rows,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget);break;
+            update_living(rows,received,actions.get(),combat,shots,creature_cycles,cycle_age_ms,now,created,native_scene_budget);break;
         }
         const auto main=submitted_host_.load(std::memory_order_relaxed);
         if(main&&!last_host_reported_){Msg("OXRMP: spectator first native host player main-pass visual submission");last_host_reported_=main;}

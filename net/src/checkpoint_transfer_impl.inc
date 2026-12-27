@@ -343,6 +343,75 @@ bool checkpoint_motion_send(ENetPeer* peer,const remote_member_auth::Grant& gran
     if(!tag)return false;frame.tag=*tag;
     return send_bytes(peer,rm::wire::encode(frame),channel);
 }
+bool checkpoint_motion_publish_verified(ENetPeer* peer,CheckpointPeer& row,const observer_control::Lease& lease,
+        const personal::Binding& member,const native_guest_role::HostSource& role,const native_solved_body::HostSource& body,
+        const native_guest_role::Solved& actual,const native_solved_body::Sample& observed,Clock::time_point now){
+    namespace rm=remote_native_motion;namespace nr=native_guest_role;namespace ns=native_solved_body;
+    if(!peer||peer->host!=checkpoint_listener||peer->state!=ENET_PEER_STATE_CONNECTED||!row.selected||
+       row.native.phase!=CheckpointNativePhase::active||!row.native.current(now)||
+       !checkpoint_actor_eligible(row,lease,&member,now)||!row.pending_link||
+       !role.role_lifetime_matches(row.native.owner)||!body.role_lifetime_matches(row.native.owner)||
+       !body.native(role.native_source())||!row.control.subscribed||!(*row.control.subscribed==lease.offer().token))return false;
+    auto& transport=row.control;const auto& pre=row.pending_link->actor;
+    if(!pre.source||!pre.requested||!pre.role_source||!pre.role_source->same(role)||!pre.solved_source||!pre.solved_source->same(body)||
+       !pre.role_sample||!(*pre.role_sample==actual)||!pre.solved_sent||!pre.role_sent||!pre.acknowledged||
+       now<pre.solved_sent->at||now-pre.solved_sent->at>=rm::source_ttl||
+       !(actual==pre.solved_sent->frame.solved)||!pre.solved_sent->frame.sample||!nr::follows(*pre.requested,pre.solved_sent->frame.scope))return false;
+    // The actual previously published native solver readback is anchored to
+    // this exact actor+game context. Never use the original join's scope
+    // with an unrelated newer physical sample.
+    const auto actual_scope=pre.solved_sent->frame.scope;
+    auto sample=observed;if(!sample.path_distance)sample.psy_health_bits.reset();
+    if(!(sample==*pre.solved_sent->frame.sample))return false;
+    for(const auto& local:probes)if(local.second.control){
+        const auto& c=*local.second.control;const auto& r=c.native_guest.role;
+        if(c.lease.control_lifetime().same(lease.control_lifetime())||c.lease.body_lifetime().same(lease.body_lifetime())||
+           (r.source&&r.source->alive()&&(r.source->overlaps_native_role(role)||(r.solved&&r.solved->role==actual.role))))return false;
+    }
+    for(const auto& other:checkpoint_peers)if(other.first!=peer&&other.second.control.lane){
+        const auto& lane=*other.second.control.lane;
+        if(lane.lease.alive()&&(lane.role.overlaps_native_role(role)||lane.solved.role==actual.role||
+           lane.lease.body_lifetime().same(lease.body_lifetime())||observer_action::same(lane.member,member)))return false;
+    }
+    if(!transport.lane){
+        transport.lane.emplace(CheckpointMotionHostLane{lease,member,role,body,actual_scope,actual,sample,now,now});
+        auto& lane=*transport.lane;
+        lane.feedback_sequence=(std::max)({pre.role_sent->frame.sequence,pre.solved_sent->frame.sequence,pre.acknowledged->frame.sequence});
+        lane.continuity_step=pre.role_sent->frame.solved.step;lane.continuity_scope=pre.role_sent->frame.scope;
+    }else{
+        auto& lane=*transport.lane;
+        if(!lane.lease.same_lifetime(lease)||!lane.role.same(role)||!lane.body.same(body)||!nr::follows(lane.scope,actual_scope)||
+           actual.role!=lane.solved.role||actual.step<lane.solved.step||
+           (actual.step==lane.solved.step&&!(lane.sample==sample))||
+           (actual.step>lane.solved.step&&(sample.body_step<lane.sample.body_step||sample.elapsed_seconds<=lane.sample.elapsed_seconds||
+             !ns::follows_path(lane.sample,sample)))){
+            lane.retired=true;lane.motion.retire();return false;
+        }
+        if(actual.step>lane.solved.step)lane.step_at=now;
+        lane.scope=actual_scope;lane.solved=actual;lane.sample=sample;lane.verified_at=now;
+    }
+    auto& lane=*transport.lane;
+    if(!checkpoint_motion_host_open(row,now))return false;
+    if(native_party_sleep_ticket){lane.motion.suspend_through(lane.feedback_sequence);return true;}
+    if(lane.sent_at!=Clock::time_point{}&&now-lane.sent_at<rm::feedback_period)return true;
+    if(lane.sent_at!=Clock::time_point{}){
+        const auto& last=lane.issued[lane.feedback_sequence%lane.issued.size()];
+        if(!last||last->frame.solved.step>=lane.solved.step)return true;
+    }else if(!lane.continuity_scope||lane.solved.step<=lane.continuity_step||
+        lane.scope.actor_sequence<=lane.continuity_scope->actor_sequence||!nr::follows(*lane.continuity_scope,lane.scope))return true;
+    if(lane.feedback_sequence==UINT32_MAX||transport.sent_reliable==UINT64_MAX)return false;
+    const nr::Frame grant_frame{nr::Op::grant,lane.scope,lane.feedback_sequence+1,lane.solved};
+    ns::Frame solved_frame{ns::Op::snapshot,lane.scope,grant_frame.sequence,lane.solved,lane.sample};
+    solved_frame.psyche_protocol=solved_frame.sample->path_distance.has_value();
+    if(!solved_frame.psyche_protocol)solved_frame.sample->psy_health_bits.reset();
+    const auto* grant=checkpoint_host_grant(row);if(!grant)return false;
+    rm::Frame packet{rm::Op::feedback,row.selected->offer.token,lane.scope.token,row.native.request_serial,transport.sent_reliable+1};
+    packet.feedback=rm::Feedback{grant_frame,solved_frame};
+    if(!checkpoint_motion_send(peer,*grant,std::move(packet)))return false;
+    ++transport.sent_reliable;lane.feedback_sequence=grant_frame.sequence;lane.sent_at=now;
+    lane.issued[grant_frame.sequence%lane.issued.size()]=CheckpointMotionHostLane::Issued{grant_frame,now};
+    return true;
+}
 bool checkpoint_motion_verify(const remote_member_auth::Grant& grant,const remote_native_motion::Frame& frame,bool host_side)const{
     namespace rm=remote_native_motion;namespace ra=remote_member_auth;
     if(rm::host_to_guest(frame.op)==host_side)return false;

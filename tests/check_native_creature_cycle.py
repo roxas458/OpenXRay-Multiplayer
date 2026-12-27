@@ -27,7 +27,7 @@ for token in ('LL_PartBlendsCount','LL_PartBlend','b->channel!=0','CBlend::eAccr
 for token in ('PlayCycle(', 'LL_CloseCycle(', '->timeCurrent=', '->speed='):
     assert token not in capture,token
 play=native[native.index('class Playback'):]
-for token in ('LL_GetRootMotion','root->GetLength()','actual->total_ms!=cycle->total_ms','actual->stop!=cycle->stop','anim.PlayCycle(part,motion_,FALSE,nullptr,nullptr)','b->Callback||b->CallbackParam','sequence!=corrected_','b->timeCurrent=*phase','b->speed=speed','LL_CloseCycle(part,1)'):
+for token in ('LL_GetRootMotion','root->GetLength()','actual->total_ms!=cycle->total_ms','actual->stop!=cycle->stop','anim.PlayCycle(part,motion_,FALSE,nullptr,nullptr)','b->Callback||b->CallbackParam','sequence!=corrected_','np::pace_phase','b->timeCurrent=correction->phase','b->speed=speed','LL_CloseCycle(part,1)'):
     assert token in play,token
 for token in ('m_data.global','CControlAnimation','notify(','check_events(','GE_HIT','SetActor','net_Spawn'):
     assert token not in play,token

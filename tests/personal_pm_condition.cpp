@@ -111,6 +111,16 @@ int main(){
     CHECK(!worn_resume.snapshot_live(worn_source,worn_owner.mark(),wrong_skin));
     CHECK(worn_resume.snapshot_live(worn_source,worn_owner.mark(),worn));
     CHECK(worn_resume.retire(worn_owner.mark(),worn)&&worn_resume.snapshot(worn_source));
+    managed_supply::Handoff jacket_slot; lifetime::Owner jacket_owner;
+    CHECK(jacket_slot.acquire(passive_source,jacket_owner.mark())==jacket_v6);
+    CHECK(!jacket_slot.note_jacket_activation(other_owner.mark(),jacket_v6,worn,true));
+    CHECK(!jacket_slot.note_jacket_activation(jacket_owner.mark(),jacket_v6,wrong_value,true));
+    CHECK(jacket_slot.note_jacket_activation(jacket_owner.mark(),jacket_v6,worn,true));
+    CHECK(jacket_slot.snapshot_live(passive_source,jacket_owner.mark(),worn));
+    CHECK(!jacket_slot.note_jacket_activation(jacket_owner.mark(),jacket_v6,worn,true)); // no replay
+    auto unworn=worn;unworn.outfit=0;unworn.native_worn.reset();
+    CHECK(jacket_slot.note_jacket_activation(jacket_owner.mark(),worn,unworn,false));
+    CHECK(jacket_slot.retire(jacket_owner.mark(),unworn));
     // Same exact owner-carried item: R/T/Y change rounds, reserve or hand,
     // never its condition and never grant a second item on re-enrollment.
     const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));

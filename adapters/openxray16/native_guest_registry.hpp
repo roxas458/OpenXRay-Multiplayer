@@ -215,6 +215,7 @@ private:
     struct RemotePrepared{
         remote_prepared_ruck::Plan plan;
         std::unique_ptr<managed_supply::StockRuck> bag;
+        std::optional<pending_inventory::FirstEnrollment> first;
         explicit RemotePrepared(remote_prepared_ruck::Plan p):plan(std::move(p)){}
     };
 #endif
@@ -289,6 +290,9 @@ private:
     }
     lifetime::Mark remote_listener_,remote_writer_;
     bool remote_pending_mode_{};
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+    bool remote_first_attempted_{};
+#endif
 #endif
     bool story_anchor()const{
         return owns_domain_&&thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
@@ -565,6 +569,9 @@ private:
 #endif
 #if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)
 #include "remote_prepared_ruck_registry.inc"
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+#include "remote_first_enrollment_registry.inc"
+#endif
 #endif
     bool refresh_prepared(const Handle& h,const Lease& lease,const personal::Binding& binding,bool allow_managed=true){
         try{
@@ -811,6 +818,9 @@ public:
 #endif
                 kept=true;
             }
+#if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+            if(kept&&!enroll_remote_first(installed_content))return false;
+#endif
             // Keep the exact empty/dormant owner while an authenticated
             // request is pending, rather than reopening the same Registry
             // or repeating full source reads after a safe refusal.

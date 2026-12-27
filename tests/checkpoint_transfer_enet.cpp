@@ -19,18 +19,18 @@ public:
         return ng::Evidence(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),lease,member,row,[row]{return std::optional<ng::Observation>(row);},[]{
             return std::optional<ng::GameClock>({86400000ULL*1300,86400000ULL*1300+456789,86400000ULL*1500+12,9.125f,.00027f,56000,-1,1,1,2,false});});
     }
-    native_solved_body::HostEvidence solved(const observer_control::Lease& lease,const personal::Binding& member,companion_input::BodyPose pose){
+    native_solved_body::HostEvidence solved(const observer_control::Lease& lease,const personal::Binding& member,companion_input::BodyPose pose,std::uint64_t step=12){
         namespace ng=native_guest_actor;namespace ns=native_solved_body;
         const auto row=observation(lease,member,pose);
-        const ns::NativeSample sample{{77,12},ns::Sample{row.body,row.pitch,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,
+        const ns::NativeSample sample{{77,step},ns::Sample{row.body,row.pitch,{.7f,1.6f,.7f},.35f,{0,0,0},step,.02f,double(step)*.02,
             ns::Stance::standing,false,false,true,false,true}};
         return ns::HostEvidence(ns::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),body_.mark()),
             lease,member,row,77,[sample]{return std::optional<ns::NativeSample>(sample);});
     }
-    native_guest_role::HostEvidence role(const observer_control::Lease& lease,const personal::Binding& member,const native_guest_role::Scope& exact){
+    native_guest_role::HostEvidence role(const observer_control::Lease& lease,const personal::Binding& member,const native_guest_role::Scope& exact,std::uint64_t step=12){
         namespace ng=native_guest_actor;namespace nr=native_guest_role;
         return nr::HostEvidence(nr::HostSource(ng::Source(registry_.mark(),actor_.mark(),client_.mark()),role_.mark(),body_.mark()),
-            lease,member,exact,[]{return std::optional<nr::Solved>({77,12});});
+            lease,member,exact,[step]{return std::optional<nr::Solved>({77,step});});
     }
 };
 }
@@ -311,6 +311,31 @@ int main(){
           primary.checkpoint_native_member_binding(*lease,attached_source.mark())&&primary.checkpoint_native_pending_links().size==1);
     const auto attached_receipt=primary.checkpoint_native_host_receipts().front();
     CHECK(attached_receipt.live()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
+    // The existing real Registry publish sequence, without ever calling a
+    // separate OR publisher from this fixture, drives the authenticated
+    // feedback lane only after both native role and NativeReceipt exist.
+    const auto approval=reader.checkpoint_native_guest_receipt();
+    CHECK(approval&&reader.bind_checkpoint_native_motion_guest(*approval,*live,source_local,initial_role->scope));
+    std::uint64_t step=12;
+    auto native_tick=[&]{
+        ++step;
+        (void)primary.publish_guest_actor(actual_registry.descriptor(*lease,*member,restored));
+        (void)primary.publish_native_solved_body(actual_registry.solved(*lease,*member,restored,step));
+        if(const auto sent=primary.native_solved_body_published(*lease))
+            (void)primary.publish_native_guest_role(actual_registry.role(*lease,*member,*role_request,sent->solved.step));
+    };
+    CHECK(attached_wait([&]{native_tick();return reader.checkpoint_native_motion_view(source_local).has_value();}));
+    const auto first_or=reader.checkpoint_native_motion_view(source_local);
+    CHECK(first_or&&first_or->grant.sequence>initial_role->sequence&&first_or->body.sequence>initial_solved->sequence&&
+          first_or->body.solved.step>initial_solved->solved.step&&reader.checkpoint_native_actor_view(first_or->grant.scope)&&
+          reader.checkpoint_native_game_view(first_or->grant.scope)&&reader.acknowledge_checkpoint_native_motion(source_local,*first_or));
+    const native_guest_motion::Wish walk{{100,0,0,0},native_guest_motion::Pace::walk,false,false,false};
+    CHECK(reader.submit_checkpoint_native_motion(source_local,walk));
+    std::optional<native_guest_motion::AcceptedWish> accepted;
+    CHECK(attached_wait([&]{native_tick();accepted=primary.take_native_guest_motion(*lease);return accepted.has_value();}));
+    CHECK(accepted&&accepted->lease().same_lifetime(*lease)&&accepted->sample().frame.wish==walk&&
+          native_guest_motion::exact_ack(accepted->sample().frame,first_or->grant));
+
     attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&
           primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
     CHECK(primary_wait([&]{return !reader.active()||!attached_complete->live();}));

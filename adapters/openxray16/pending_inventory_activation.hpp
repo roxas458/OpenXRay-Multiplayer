@@ -8,6 +8,7 @@
 #include <utility>
 
 namespace oxrmp::managed_supply {class Handoff;}
+namespace oxrmp::native_guest {class Registry;}
 namespace oxrmp::pending_inventory {
 using resident_inventory::same;
 enum class Approval {off,first,returning};
@@ -111,6 +112,42 @@ inline bool exact_group(const personal::CheckpointResult& result,const personal:
     return exact_group(result,Roster{member},managed);
 }
 using Witness=std::function<bool()>;
+// An armed first cohort may be issued only by the actual host's native
+// Registry after every selected member's independently allocated stock
+// controller, bag, actual signed role request and exact equipment readback.
+// An invitation/configured roster or logical starter value cannot mint this
+// private capability. The legacy multi-member supplies path is unchanged.
+class AuthenticatedFirstCohort final{
+    friend class oxrmp::native_guest::Registry;
+public:
+    struct Row{
+        personal::Binding member;
+        personal::State audited;
+        lifetime::Mark row,actor,controller,bag,lease;
+    };
+private:
+    std::vector<Row> rows_;Witness witness_;
+    AuthenticatedFirstCohort(std::vector<Row> rows,Witness witness):rows_(std::move(rows)),witness_(std::move(witness)){}
+public:
+    AuthenticatedFirstCohort(const AuthenticatedFirstCohort&)=delete;
+    AuthenticatedFirstCohort& operator=(const AuthenticatedFirstCohort&)=delete;
+    bool proves(const Roster& party,personal::StarterKit kit)const{
+        if(!witness_||kit!=personal::StarterKit::managed_armed||rows_.empty()||rows_.size()!=party.size()||
+           rows_.size()>managed_party_limit||!same_roster(party,party))return false;
+        const auto recipe=personal::managed_recipe(kit);
+        Roster actual;
+        std::vector<lifetime::Mark> marks;
+        for(const auto& row:rows_){
+            if(!(row.audited==recipe)||!managed_state(row.audited))return false;
+            for(const auto& mark:{row.row,row.actor,row.controller,row.bag,row.lease}){
+                if(!mark.alive()||std::any_of(marks.begin(),marks.end(),[&](const auto& prior){return prior.same(mark);}))return false;
+                marks.push_back(mark);
+            }
+            actual.push_back(row.member);
+        }
+        return same_roster(party,actual)&&witness_();
+    }
+};
 // Single-use local proof of the actual first managed member creation and
 // immutable group publication by prepare(). An existing/restored group can
 // never produce this receipt, including on a second use of FIRST mode.
@@ -129,7 +166,7 @@ class FirstEnrollment final{
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
     }
     friend std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store&,const Profile&,
-        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&,const Roster&,std::vector<std::optional<FirstEnrollment>>*);
+        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&,const Roster&,std::vector<std::optional<FirstEnrollment>>*,const AuthenticatedFirstCohort*);
 public:
     FirstEnrollment(const FirstEnrollment&)=delete;
     FirstEnrollment& operator=(const FirstEnrollment&)=delete;
@@ -153,7 +190,7 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false,
     std::optional<FirstEnrollment>* initial=nullptr,personal::StarterKit kit=personal::StarterKit::managed_supplies,
     const Witness& first_equipment_ready={},const Roster& configured={},
-    std::vector<std::optional<FirstEnrollment>>* siblings=nullptr){
+    std::vector<std::optional<FirstEnrollment>>* siblings=nullptr,const AuthenticatedFirstCohort* authenticated_cohort=nullptr){
     if(initial)initial->reset();
     if(siblings)siblings->clear();
     if(!personal::managed_kit(kit)||(!managed&&kit!=personal::StarterKit::managed_supplies)||approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
@@ -162,45 +199,51 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     if(!same_roster(party,party)||(!managed&&party.size()!=1)||
        std::none_of(party.begin(),party.end(),[&](const auto& p){return same(p,member);}))return {};
     for(const auto& p:party)if(p.manifest()!=profile.manifest||p.campaign()!=campaign||p.player()==personal::Guid{})return {};
+    const auto authenticated_current=[&]{return !authenticated_cohort||
+        (managed&&approval==Approval::first&&authenticated_cohort->proves(party,kit));};
+    if(!authenticated_current())return {};
     auto group=store.load_checkpoint(profile,campaign,key);
-    if(exact_group(group,party,managed)&&witness())return std::move(group.members);
-    if(approval!=Approval::first||group.status!=personal::Status::missing||!witness())return {};
+    if(exact_group(group,party,managed)&&witness()&&authenticated_current())return std::move(group.members);
+    if(approval!=Approval::first||group.status!=personal::Status::missing||!witness()||!authenticated_current())return {};
     // FIRST is an explicit host operator choice. A profile restored from disk
     // is never a substitute for a missing group; after a crash between these
     // two writes this path stays fenced rather than minting the starter twice.
     // Only the explicit first-armed missing-group branch can invoke the
     // actual native detached resource proof. The paired witness is checked
     // again after creation/destruction of those local stock objects.
-    if(kit==personal::StarterKit::managed_armed&&(!first_equipment_ready||!first_equipment_ready()||!witness()))return {};
+    if(kit==personal::StarterKit::managed_armed&&(!first_equipment_ready||!first_equipment_ready()||!witness()||!authenticated_current()))return {};
     if(party.size()>1){
         // A whole locally provisioned party can receive standard managed
-        // supplies once, before ANY private namespace exists. Armed issuance
-        // still needs per-body resource evidence and remains single-guest.
+        // supplies once, before ANY private namespace exists. An armed
+        // cohort remains refused except the actual authenticated Registry's
+        // distinct per-body stock resource/equipment readback.
         std::error_code ec;
         const auto status=std::filesystem::symlink_status(store.file_for(member).parent_path(),ec);
-        if(kit!=personal::StarterKit::managed_supplies||status.type()!=std::filesystem::file_type::not_found||
-           (ec&&ec!=std::errc::no_such_file_or_directory)||!witness())return {};
+        if((kit!=personal::StarterKit::managed_supplies&&!authenticated_cohort)||status.type()!=std::filesystem::file_type::not_found||
+           (ec&&ec!=std::errc::no_such_file_or_directory)||!witness()||!authenticated_current())return {};
     }
     Members proposed;
     for(const auto& key_member:party){
+        if(!witness()||!authenticated_current())return {};
         const auto created=store.join(key_member,personal::Arrival::first,managed?kit:personal::StarterKit::standard);
         // A prefix can exist after interruption; it grants no world entry.
         // Never reconstruct a missing group from such standalone rows.
         if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
-           medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness())return {};
+           medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness()||!authenticated_current())return {};
         proposed.push_back({key_member,created.record->revision,created.record->state});
     }
+    if(!witness()||!authenticated_current())return {};
     const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
-    if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness())return {};
+    if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness()||!authenticated_current())return {};
     group=store.load_checkpoint(profile,campaign,key);
-    if(!exact_group(group,party,managed)||!same_members(group.members,proposed)||!witness())return {};
+    if(!exact_group(group,party,managed)||!same_members(group.members,proposed)||!witness()||!authenticated_current())return {};
     const auto* selected=select_member(group.members,member);
     if(initial&&managed&&sealed.status==personal::Status::created&&selected&&selected->expected_revision==1&&
        selected->state==personal::managed_recipe(kit)){
         initial->emplace(FirstEnrollment(key,*selected));
         // Sibling receipts exist only in the actual first publication call.
         // Restoring an identical looking legacy starter never produces one.
-        if(siblings&&party.size()>1&&kit==personal::StarterKit::managed_supplies)
+        if(siblings&&party.size()>1&&(kit==personal::StarterKit::managed_supplies||authenticated_cohort))
             for(const auto& row:group.members)if(!same(row.key,selected->key))
                 siblings->emplace_back(FirstEnrollment(key,row,true));
     }

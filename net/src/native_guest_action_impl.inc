@@ -74,7 +74,7 @@ using ActionStage=NativeGuestStage::ActionStage;
 static void clear_action_provider_stamps(ActionStage& a){
     a.scoped.reset();a.combat_ready_at=a.treatment_ready_at=a.extended_ready_at=a.consumption_ready_at=
         a.jacket_ready_at=a.expanded_boxes_ready_at=a.jacket_drop_ready_at=a.echo_ready_at=a.echo_drop_ready_at=
-        a.echo_active_ready_at=a.medusa_ready_at={};
+        a.echo_active_ready_at=a.medusa_ready_at=a.jacket_active_ready_at={};
     a.extended_ready_mask=a.consumption_ready_mask=a.expanded_boxes_ready_mask=0;
     a.flight_ready=a.extended_drop_ready=false;
 }
@@ -130,7 +130,7 @@ static bool independent_supply_world_verb(native_guest_action::Verb verb){
 static bool independent_equipment_verb(native_guest_action::Verb verb){
     namespace na=native_guest_action;
     return verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||
-        verb==na::Verb::activate_echo||verb==na::Verb::deactivate_echo;
+        verb==na::Verb::activate_echo||verb==na::Verb::deactivate_echo||na::jacket_active_verb(verb);
 }
 bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     const auto* stamp=action_scope(peer,p,now);
@@ -267,6 +267,12 @@ bool action_medusa_current(ENetPeer* peer,const Probe& p,Clock::time_point now)c
     return a.medusa_protocol&&!a.recovery&&a.medusa_ready_at!=Clock::time_point{}&&now>=a.medusa_ready_at&&
         now-a.medusa_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
+bool action_jacket_active_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
+    const auto& a=p.control->native_guest.managed_action;
+    return a.jacket_active_protocol&&!a.recovery&&a.jacket_active_ready_at!=Clock::time_point{}&&now>=a.jacket_active_ready_at&&
+        now-a.jacket_active_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
+}
 native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     if(!p.control)return 0;
     namespace na=native_guest_action;const auto& a=p.control->native_guest.managed_action;
@@ -296,6 +302,7 @@ bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,nat
     if(na::echo_drop_verb(verb))return action_echo_drop_current(peer,p,now);
     if(na::echo_active_verb(verb))return action_echo_active_current(peer,p,now);
     if(na::medusa_verb(verb))return action_medusa_current(peer,p,now);
+    if(na::jacket_active_verb(verb))return action_jacket_active_current(peer,p,now);
     if(na::extended_verb(verb)&&!(action_extended_mask(peer,p,now)&na::extended_bit(verb)))return false;
     return bool(action_caps(peer,p,now)&na::capability(verb));
 }
@@ -314,7 +321,7 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!action_host_retained_ack(peer,p,now))return;
     action_expire(a,now); // unconsumed ordinal keeps its original expiry even during an issued-age gap
     if(!action_host_ack(peer,p,now))return;
-    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol))){
+    if(a.response&&probe_control_room(peer,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol,a.jacket_active_protocol))){
         const auto ack=action_host_ack(peer,p,now);if(!ack)return;
         // A known issued-but-unacknowledged copy can only consume a stale
         // ordinal, but its final historical receipt still needs an ACK at
@@ -357,7 +364,16 @@ void flush_native_guest_action(ENetPeer* peer,Probe& p,Clock::time_point now){
         }
         value.medusa_pickup_available=value.medusa_known&&!value.medusa_carried&&na::extended_units(value)<personal::capacity&&value.status!=na::Status::recovery&&action_medusa_current(peer,p,now);
         if(!a.medusa_protocol){value.medusa_known=value.medusa_carried=value.medusa_pickup_available=value.native_medusa_pickup=false;}
-        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol}))){a.response.reset();a.receipt_request.reset();}
+        value.jacket_activation_available=value.jacket_known&&value.jacket_carried&&!value.weapon.hand&&!value.echo_active&&value.status!=na::Status::recovery&&action_jacket_active_current(peer,p,now);
+        if(value.jacket_active){
+            value.capabilities&=na::refresh_weapon_cap;value.extended_mask=value.consume_mask=value.box_mask=0;
+            value.jacket_drop_available=value.echo_pickup_available=value.echo_drop_available=value.echo_activation_available=value.medusa_pickup_available=false;
+        }
+        if(!a.jacket_active_protocol){
+            if(value.jacket_active)value=na::Outcome{na::Status::denied};
+            value.jacket_active=value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
+        }
+        if(send_bytes(peer,na::wire::encode(na::Receipt{*ack,a.response->first,value,a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol,a.jacket_active_protocol}))){a.response.reset();a.receipt_request.reset();}
     }
 }
 bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::size_t n,Clock::time_point now){
@@ -403,9 +419,10 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
                 a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;a.combat_protocol=true;a.treatment_protocol=true;
                 a.flight_protocol=true;a.extended_protocol=true;a.consumption_protocol=true;a.gear_protocol=true;a.expanded_boxes_protocol=true;a.jacket_drop_protocol=true;a.echo_protocol=true;a.echo_drop_protocol=true;a.echo_active_protocol=true;
             }
-            if(!a.seen&&req->verb==na::Verb::subscribe_medusa){
+            if(!a.seen&&(req->verb==na::Verb::subscribe_medusa||req->verb==na::Verb::subscribe_jacket_active)){
                 a.pickup_protocol=true;a.supply_protocol=true;a.box_protocol=true;a.weapon_protocol=true;a.combat_protocol=true;a.treatment_protocol=true;
                 a.flight_protocol=true;a.extended_protocol=true;a.consumption_protocol=true;a.gear_protocol=true;a.expanded_boxes_protocol=true;a.jacket_drop_protocol=true;a.echo_protocol=true;a.echo_drop_protocol=true;a.echo_active_protocol=true;a.medusa_protocol=true;
+                if(req->verb==na::Verb::subscribe_jacket_active)a.jacket_active_protocol=true;
             }
             // Subscription is nonmutating and safely retryable. Once an
             // action has been admitted, no idle frame may replace its result.
@@ -469,6 +486,8 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
            !na::echo_drop_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::echo_active_verb(native_guest_action_outstanding->verb)&&(!native_guest_action_response||
            !na::echo_active_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
+        if(na::jacket_active_verb(native_guest_action_outstanding->verb)&&(!native_guest_action_response||
+           !na::jacket_active_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::medusa_verb(native_guest_action_outstanding->verb)&&(!native_guest_action_response||
            !na::medusa_receipt_follows(*native_guest_action_outstanding,*reply,native_guest_action_response->value)))return false;
         if(na::combat_verb(native_guest_action_outstanding->verb)){

@@ -32,7 +32,7 @@ ordered(adapter,'local function oxrmp_cop_roster','candidate','zone:id()','zone.
 assert 'db.actor' not in adapter and ':hit(' not in adapter and ':kill(' not in adapter
 assert 'exact_original_surge_callsite(original_surge_task::cop::native_line' in native
 p=native[native.index('inline int observe_cop_surge_party('):native.index('// Exact original first-wave birth:')]
-ordered(p,'sr::parse(std::string_view(manifest,bytes))','std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"',
+ordered(p,'sr::parse(std::string_view(manifest,bytes),true)','std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"',
     'const double ramp=1.-(185.-phase)/45.','ramp*ramp*ramp*0.3','se::Kind::cop_final:se::Kind::cop_repeat',
     'guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
     'owned(*exact)','exact->inside(target.point)','target.cover[i]','sr::Guest::outside','sr::Guest::unconditional',
@@ -97,10 +97,30 @@ ordered(follow,'cop_final_event=nullptr','cop_final_event->kind!=se::Kind::cop_f
 assert '},final?&event:nullptr);' in group
 assert 'cop_repeat_party().faulted_history(load)||cop_final_party().faulted_history(load)' in receipt
 assert 'if(managed_scripted_emission::cop_party_busy())return true;' in read(a+'party_rollback_runtime.inc')
+# Original conditional cover outcome is captured only when the exact original
+# existing lookup just evaluated it. No arbitrary second condition call.
+assert 'local oxrmp_cover_pinned = 0' in adapter and 'installed_cop_cover_sources()' in installed
+assert 'if(cover_sources&&i.text==cop_observer)' in adapter and '"local oxrmp_cover_pinned = "' in adapter
+ordered(adapter,'local function oxrmp_shared_cover','oxrmp_cover_pinned==0','candidate:name()','candidate.condlist',
+    'oxrmp_literal_covers[name]','oxrmp_empty(list[1].infop_check)','oxrmp_alarm_covers[name]',"name=='zat_surge_hide_b40'",
+    'oxrmp_cover_row(list[1]','oxrmp_cover_row(list[2]','check.expected~=true',"check.func~='squad_exist'","check.func~='check_smart_alarm_status'",
+    "return value=='true' and 3 or 2",'local function oxrmp_cop_cover_result','rawequal(w.candidates[id],candidate)',
+    'pcall(oxrmp_shared_cover,candidate,value)','bit=ok and bit or 0','prior~=nil and prior~=bit','w.roster=oxrmp_cover_text(w)')
+assert 'xr_logic.pick_section_from_condlist(' not in adapter # stock call observed, not repeated
+assert 'by[id]=bit;objects[id]=zone' in adapter and 'w.by=by;w.candidates=objects;w.proven={}' in adapter
+assert 'if(!exact(0))return 0' in installed and 'if(exact(2)&&exact(3)&&exact(4))lanes|=2' in installed and 'if(exact(5)&&exact(6))lanes|=4' in installed
+ordered(native,'bool cop_cover_callback(', 'FS.m_Flags.test(CLocatorAPI::flNeedRescan)','lua_gethook(vm)','lua_rawget(vm,globals)',
+    'lua_rawget(vm,env)','lua_getfenv(vm,fn)','lua_rawequal(vm,-1,env)','lua_getinfo(vm,">S",&info)','source!=info.source',
+    'info.linedefined!=first','lua_getupvalue(vm,fn,1)','alarm_statuses','lua_rawget(vm,values)','lua_tonumber(vm,-1)!=n',
+    'bool cop_cover_runtime(', 'pick_section_from_condlist','check_smart_alarm_status','get_sim_board','squad_exist','get_story_squad','get_story_object_id','get_story_objects_registry',
+    'bool cop_cover_name_current','shared_cover_kind(name)','void cop_shared_cover_roster','row.shared=false;row.allowed=false','bool cop_shared_cover_current')
+assert 'cop_shared_cover_roster(*roster)' in p and 'cop_shared_cover_current(*roster)' in p
+assert 'row.sheltered()' in p and 'row.unknown()' in p and 'cop_cover_name_current(row,*exact)' in p
+print('PINNED_COP_SHARED_SHELTER_SOURCE_OK exact original globally independent alarm/squad/literal callback result, optional mounted pins and live closure origin/upvalue, actual per-owner cover geometry')
 # Original task UI stays stock; only a complete actual native cohort
 # may keep its cover marker when someone is provably exposed.
 task=native.split('inline int observe_cop_task_party(',1)[1].split('inline int original_surge_telepatic_pulse(',1)[0]
-ordered(task,'sr::party_limit==bootstrap::max_managed_guests','sr::parse(std::string_view(manifest,bytes))','roster->contains(host_cover)',
+ordered(task,'sr::party_limit==bootstrap::max_managed_guests','sr::parse(std::string_view(manifest,bytes),true)','roster->contains(host_cover)',
     'same_vec(story->Position(),story_point.P)','Level().Objects.net_Find(host_cover)==host_target','host_target->inside(story_point)',
     'owned(*exact)','cover[i]','auto cover_at','exact->spawn_time()==witness.spawned','(!verify_shape||owned(*exact))',
     'visit_managed_sensory_party','guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
@@ -110,6 +130,7 @@ ordered(task,'sr::party_limit==bootstrap::max_managed_guests','sr::parse(std::st
     'task::enabled()','exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_descr_line)',
     'exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_target_line)',
     'observe_cop_task_party(manifest,nearest)','observe_original_surge_roster(manifest,nearest,true')
+assert 'cop_shared_cover_roster(*roster)' in task and 'cop_shared_cover_current(*roster)' in task and 'row.sheltered()' in task and 'row.unknown()' in task
 assert not any(x in task for x in ('apply_scripted_emission','apply_cop_party','SetTaskState','TransferInfo','GE_HIT','SetHealth','change_game_time'))
 shelter=read(a+'original_surge_shelter_roster.hpp')
 ordered(shelter,'party_status(const PartyCoverage&','if(!count||count>rows.size())','case Guest::outside','case Guest::unconditional',
@@ -133,11 +154,44 @@ if args.scripts or args.configs:
     for name,length,digest,h in pins:
         src=private[name]
         assert len(src)==int(length) and bytes(int(c,16) for c in digest.split(','))==hashlib.sha1(src).digest() and fnv(src)==int(h,16)
+    # Optional world-only recipe compatibility: every relevant mounted
+    # original module is independently pinned before enabling new bits.
+    extra=re.findall(r'\{"([^"\n]+\.script)",\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)\}\}',adapter)
+    assert len(extra)==7
+    original_extra={}
+    with zipfile.ZipFile(args.scripts) as archive:
+        for name,length,digest,h in extra:
+            data=archive.read('scripts/'+name);original_extra[name]=data.decode('cp1251')
+            assert len(data)==int(length) and bytes(int(c,16) for c in digest.split(','))==hashlib.sha1(data).digest() and fnv(data)==int(h,16)
+    conditions=original_extra['xr_conditions.script']
+    alarm=conditions.split('function check_smart_alarm_status(actor, npc, p)',1)[1].split('\nend',1)[0]
+    ordered(alarm,'local smart_name = p[1]','alarm_statuses[p[2]]','sim_board.get_sim_board():get_smart_by_name(smart_name)',
+        'smart.base_on_actor_control','return smart_control:get_status() == status')
+    assert 'actor:' not in alarm and 'npc:' not in alarm and 'db.actor' not in alarm
+    squad=conditions.split('function squad_exist(actor, npc, p)',1)[1].split('\nend',1)[0]
+    ordered(squad,'local story_id = p[1]','get_story_squad(story_id)','return squad ~= nil')
+    assert 'db.actor' not in squad and 'actor:' not in squad
+    assert 'return self.status' in original_extra['smart_terrain_control.script'] and 'return self.smarts_by_names[name]' in original_extra['sim_board.script']
+    assert 'return squad_id and alife():object(squad_id)' in original_extra['_g.script']
+    original_logic=original_extra['xr_logic.script'].split('function pick_section_from_condlist(actor, npc, condlist)',2)[-1]
+    assert 'xr_conditions[infop.func](actor, npc, infop.params)' in original_logic
+    config=private['config'].decode('cp1251')
+    shared_names={'zat_surge_hide_a2':'zat_stalker_base_smart','jup_surge_hide_a6':'jup_a6','jup_surge_hide_b41':'jup_b41','pri_surge_hide_a16':'pri_a16'}
+    for section,smart in shared_names.items():
+        block=config.split('['+section+']',1)[1].split('[',1)[0]
+        cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M)
+        assert cond and re.sub(r'\s+','',cond.group(1))=='{=check_smart_alarm_status('+smart+':normal)}true,false'
+    for section,truth in (('zat_surge_hide_b100','true'),('zat_b103_surge_hide_2','false')):
+        block=config.split('['+section+']',1)[1].split('[',1)[0]
+        cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M);assert cond and cond.group(1).split(';',1)[0].strip()==truth
+    block=config.split('[zat_surge_hide_b40]',1)[1].split('[',1)[0]
+    cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M);assert cond and re.sub(r'\s+','',cond.group(1).split(';',1)[0])=='{=squad_exist(zat_b40_merc_squad)}false,true'
+    print('PRIVATE_COP_SHARED_COVER_ORACLE_OK exact original config and globally actor-independent stock condition scripts; no body copied')
     src=private['manager']
     chunks=dict(re.findall(r'inline constexpr std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S))
     wrapper=re.search(r'inline constexpr std::string_view wrappers=R"LUA\((.*?)\)LUA";',old,re.S).group(1).encode()
     inserts=[(int(o),int(h,16),k) for o,h,k in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)\}',adapter)]
-    assert len(inserts)==14 and sorted(inserts)==inserts
+    assert len(inserts)==17 and sorted(inserts)==inserts
     new=b'';last=0;segments=[]
     for o,h,k in inserts:
         assert o>=last and fnv(src[o-16:o+16])==h
@@ -165,6 +219,9 @@ if args.scripts or args.configs:
     # Check relative placement against the actual installed Lua, not fake fixtures.
     assert 'if(diff_sec>=140 and not(self.ui_disabled)' in lines[update_line]
     assert 'if(db.actor and db.actor:alive())' in lines[final_line]
+    shared_observed=[i for i,line in enumerate(lines) if 'oxrmp_cop_cover_result(self,' in line]
+    assert len(shared_observed)==3 and all('local sect = xr_logic.pick_section_from_condlist' in lines[i-1] for i in shared_observed)
+    assert len(lines)==len(new.replace(b'local oxrmp_cover_pinned = 0',b'local oxrmp_cover_pinned = 7').decode('cp1251').splitlines())
     assert sum('local cover, oxrmp_cop_raw = oxrmp_cop_lookup(self, function() return self:get_nearest_cover() end)' in x for x in lines)==2
     # New game, late join to a running host, and a stock load differ: a
     # loaded active manager must resume, a saved-spent one must not repeat.

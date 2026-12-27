@@ -44,6 +44,9 @@ HandOutcome managed_echo_active(const guest_story::Scope&,bool) noexcept;
 // approval or permission to restore/equip a decoded state.
 bool audit_managed_worn_checkpoint(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,
     const personal::State& passive,const personal::State& worn) noexcept;
+bool managed_jacket_activation_source(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&,bool equip) noexcept;
+using JacketApply=std::function<HandOutcome()>;
+HandOutcome activate_managed_jacket(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,const personal::State&,bool equip,const JacketApply&) noexcept;
 // Actual one-shot owned stock ConditionHit receipt on a worn native child.
 bool managed_jacket_damage_source(const guest_story::Scope&,lifetime::Mark,const personal::State&) noexcept;
 bool settle_managed_jacket_damage(const guest_story::Scope&,lifetime::Mark,const personal::State& before,const personal::State& after,

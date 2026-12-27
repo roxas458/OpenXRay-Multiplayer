@@ -52,7 +52,7 @@ proof=ruck[ruck.index('bool checkpoint_managed_ruck('):ruck.index('bool retire_r
 ordered(proof,'find(h)','!r->managed->ruck','!pending_inventory::managed_requested()','checkpoint_wounds(*r,step)','const auto owner=', 'checkpoint_resources_clear()', 'complete_supply_scene(', 'bag->capture(', 'pending_inventory::checkpoint_managed(', 'checkpoint_clock_clear(')
 assert proof.count('bag->capture(')==1
 resources=(root/'adapters/openxray16/native_host_resources.inc').read_text()
-clear=resources[resources.index('bool HostParticipant::checkpoint_resources_clear()'):resources.index('bool HostParticipant::return_original_jacket_skin()')]
+clear=resources[resources.index('bool HostParticipant::checkpoint_resources_clear()'):resources.index('bool HostParticipant::return_original_jacket_skin(')]
 assert 'resource_busy_' in clear and 'retained_jacket_skin' in clear and 'GetOutfit()' in clear and 'anchor()' not in clear and 'can_save()' not in clear
 custody_runtime=(root/'adapters/openxray16/pending_inventory_native.inc').read_text()
 preflight=custody_runtime[custody_runtime.index('bool checkpoint_managed('):custody_runtime.index('void abandon(lifetime::Mark owner,')]

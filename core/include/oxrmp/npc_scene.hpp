@@ -106,6 +106,9 @@ inline bool removed_or_replaced(const Rows& before,const Rows& after){
 
 struct Image {std::uint32_t sequence{};Rows rows;};
 using View=std::shared_ptr<const Image>;
+// Exact complete local receiver image and its FIRST page arrival. This
+// receipt is never encoded or inferred from final page/renderer arrival.
+struct TimedView {View view;std::chrono::steady_clock::time_point first;};
 inline bool valid(const Row& r){
     if(!r.id||!r.model||r.yaw < -18000||r.yaw>18000)return false;
     for(auto x:r.cm)if(x < -100000000||x>100000000)return false;
@@ -215,6 +218,10 @@ public:
     }
     View fresh(Clock::time_point now)const{
         return view_&&now>=received_&&now-received_<std::chrono::milliseconds(1400)?view_:View{};
+    }
+    std::optional<TimedView> presentation(Clock::time_point now)const{
+        auto current=fresh(now);if(!current)return {};
+        return TimedView{std::move(current),received_};
     }
     const View& view()const{return view_;}
 };

@@ -28,6 +28,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::activate_jacket&&view->status==na::Status::applied&&view->native_jacket_activate)
+        text=journal_view::tr(ru,"Novice outfit equipped",u8"Куртка новичка надета");
+    else if(verb==na::Verb::deactivate_jacket&&view->status==na::Status::applied&&view->native_jacket_deactivate)
+        text=journal_view::tr(ru,"Novice outfit removed",u8"Куртка новичка снята");
     else if(verb==na::Verb::activate_echo&&view->status==na::Status::applied&&view->native_echo_activate)
         text=journal_view::tr(ru,"Echo activated (host native detector)",u8"Отклик активирован (нативный детектор хоста)");
     else if(verb==na::Verb::deactivate_echo&&view->status==na::Status::applied&&view->native_echo_deactivate)
@@ -112,10 +116,13 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
             journal_view::tr(ru,"power ",u8"выносливость ")+perc(m.power_bits)+"% | "+journal_view::tr(ru,"HP ",u8"здоровье ")+std::to_string((view->metabolic_health+5u)/10u)+"%",top+9.f*spacing);
     }
     if(view->jacket_known){
-        std::string jacket=view->jacket_carried?journal_view::tr(ru,"Novice outfit: carried, not worn",u8"Куртка новичка: в рюкзаке, не надета"):
+        std::string jacket=view->jacket_active?journal_view::tr(ru,"Novice outfit: worn on host",u8"Куртка новичка: надета на хосте"):
+            view->jacket_carried?journal_view::tr(ru,"Novice outfit: carried, not worn",u8"Куртка новичка: в рюкзаке, не надета"):
             journal_view::tr(ru,"Novice outfit: none",u8"Куртка новичка: нет");
         if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up nearby in view",u8"0: подобрать рядом по направлению взгляда");
         if(na::jacket_drop_available(na::Verb::drop_jacket,*view))jacket+=" | "+journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака");
+        if(na::jacket_active_available(view->jacket_active?na::Verb::deactivate_jacket:na::Verb::activate_jacket,*view))
+            jacket+=" | "+std::string(view->jacket_active?journal_view::tr(ru,"Apostrophe: remove",u8"Апостроф: снять"):journal_view::tr(ru,"Apostrophe: wear",u8"Апостроф: надеть"));
         line(std::move(jacket),top+10.f*spacing);
     }
     if(view->echo_known){

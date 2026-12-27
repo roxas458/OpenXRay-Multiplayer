@@ -10,36 +10,118 @@ inline constexpr Pin config{3514,{{0x5b,0x1a,0xd9,0x4c,0x62,0x28,0xba,0x28,0x91,
 inline constexpr Pin binder{19492,{{0x79,0x17,0x76,0xde,0x47,0x4f,0x3f,0x94,0x54,0x0f,0xf2,0xe5,0x80,0x50,0x18,0x7c,0x2e,0xc8,0x76,0xe7}},UINT64_C(0xb0750cee449de13d)};
 inline constexpr Pin statistic{18837,{{0x95,0x21,0x1e,0xa2,0xee,0x10,0xab,0xd2,0xa0,0x14,0x50,0x27,0xce,0x71,0x56,0xd2,0x20,0x6a,0x99,0x44}},UINT64_C(0xca9b7e72e7c5059c)};
 
+// Extra opt-in compatibility metadata for the exact shared-world cover
+// predicates. Failure never disables the earlier unconditional CoP lane.
+struct NamedPin {const char* name;Pin pin;};
+inline constexpr std::array<NamedPin,7> cover_inputs{{
+    {"xr_logic.script",{53145,{{0xf5,0x27,0x79,0x6a,0x76,0x2a,0x0b,0x8a,0xd8,0x57,0x60,0x9e,0x2a,0x14,0x3c,0x5a,0xa1,0x39,0x88,0x1b}},UINT64_C(0xfa3f65b57448548e)}},
+    {"xr_conditions.script",{48295,{{0xeb,0x7d,0xf1,0xc9,0x8d,0xa9,0xb7,0xe3,0xf8,0x76,0x6f,0x66,0xf9,0x9a,0xfd,0x17,0xe4,0xe1,0xa7,0x45}},UINT64_C(0x7a23dcc94914b744)}},
+    {"sim_board.script",{19727,{{0x6d,0xba,0x0d,0xb0,0x0b,0xcb,0x26,0x95,0x26,0xbe,0xe2,0x48,0x24,0x2b,0x86,0x53,0xe5,0x28,0x09,0x9d}},UINT64_C(0xbb0ed0d5ca002053)}},
+    {"smart_terrain.script",{48098,{{0x2a,0x5a,0x08,0x21,0xbe,0x8b,0xe5,0xa9,0x36,0x0c,0x41,0x5c,0x2d,0x8b,0x7f,0x08,0xb9,0xb5,0x26,0x69}},UINT64_C(0xa8242b700d0c9ee2)}},
+    {"smart_terrain_control.script",{3565,{{0xec,0x5e,0x81,0xce,0x76,0x5b,0xdc,0x88,0xb6,0xd7,0x6d,0x2f,0xd1,0xd8,0x14,0x41,0xe6,0x5c,0xd0,0xad}},UINT64_C(0x4dbd7e7726e371b0)}},
+    {"_g.script",{23059,{{0x84,0x0c,0x15,0xba,0x7d,0x40,0xdc,0xaf,0xbf,0x67,0x5b,0x59,0xc4,0xa1,0x0f,0xc0,0x36,0x07,0x70,0xdb}},UINT64_C(0x161d673d2305c7bd)}},
+    {"story_objects.script",{3609,{{0x76,0xb0,0x60,0xd3,0xba,0x36,0x80,0x1c,0x98,0x97,0x6a,0xfe,0xb0,0x95,0x9d,0x89,0x33,0x01,0x85,0x57}},UINT64_C(0x75ec31ef93313512)}}
+}};
+enum class SharedCoverKind {none,literal,alarm,squad};
+inline SharedCoverKind shared_cover_kind(std::string_view name)noexcept{
+    if(name=="zat_surge_hide_b100"||name=="zat_b103_surge_hide_2")return SharedCoverKind::literal;
+    if(name=="zat_surge_hide_a2"||name=="jup_surge_hide_a6"||name=="jup_surge_hide_b41"||name=="pri_surge_hide_a16")return SharedCoverKind::alarm;
+    if(name=="zat_surge_hide_b40")return SharedCoverKind::squad;
+    return SharedCoverKind::none;
+}
 inline bool matches(const Pin& pin,std::string_view bytes,const Digest& digest)noexcept{
     return bytes.size()==pin.size&&digest==pin.sha&&fingerprint(bytes)==pin.stamp;
 }
 inline constexpr std::string_view cop_observer=R"LUA(
 local oxrmp_surge_watch, oxrmp_episode
 local oxrmp_sequence = 0
+local oxrmp_cover_pinned = 0
+-- Actor-local flags/positions, random or effects-bearing condlists remain
+-- unknown. The following finite world recipes are independent of actor.
+local oxrmp_alarm_covers = {zat_surge_hide_a2='zat_stalker_base_smart',jup_surge_hide_a6='jup_a6',jup_surge_hide_b41='jup_b41',pri_surge_hide_a16='pri_a16'}
+local oxrmp_literal_covers = {zat_surge_hide_b100='true',zat_b103_surge_hide_2='false'}
+local function oxrmp_cover_shape(t, keys)
+    if type(t)~='table' or getmetatable(t)~=nil then return false end
+    local n=0
+    for k in next,t do n=n+1; if n>8 or not keys[k] then return false end end
+    return true
+end
+local function oxrmp_empty(t) return type(t)=='table' and getmetatable(t)==nil and next(t)==nil end
+local function oxrmp_cover_row(t, section)
+    return oxrmp_cover_shape(t,{section=true,infop_check=true,infop_set=true}) and t.section==section and oxrmp_empty(t.infop_set)
+end
+local function oxrmp_shared_cover(candidate, value)
+    if oxrmp_cover_pinned==0 or (value~='true' and value~='false') then return nil end
+    local name=candidate:name()
+    local list=candidate.condlist
+    local literal=oxrmp_literal_covers[name]
+    if literal then
+        if oxrmp_cover_pinned%2~=1 then return nil end
+        if not oxrmp_cover_shape(list,{[1]=true}) or not oxrmp_cover_row(list[1],literal) or not oxrmp_empty(list[1].infop_check) or value~=literal then return nil end
+    else
+        local smart=oxrmp_alarm_covers[name]
+        local squad=name=='zat_surge_hide_b40'
+        if not smart and not squad then return nil end
+        local capability=squad and 4 or 2
+        if math.floor(oxrmp_cover_pinned/capability)%2~=1 then return nil end
+        if not oxrmp_cover_shape(list,{[1]=true,[2]=true}) or not oxrmp_cover_row(list[1],squad and 'false' or 'true') or
+           not oxrmp_cover_row(list[2],squad and 'true' or 'false') or not oxrmp_empty(list[2].infop_check) then return nil end
+        local conditions=list[1].infop_check
+        if not oxrmp_cover_shape(conditions,{[1]=true}) then return nil end
+        local check=conditions[1]
+        if not oxrmp_cover_shape(check,{func=true,expected=true,params=true}) or check.expected~=true then return nil end
+        local params=check.params
+        if squad then
+            if check.func~='squad_exist' or not oxrmp_cover_shape(params,{[1]=true}) or params[1]~='zat_b40_merc_squad' then return nil end
+        else
+            if check.func~='check_smart_alarm_status' or not oxrmp_cover_shape(params,{[1]=true,[2]=true}) or params[1]~=smart or params[2]~='normal' then return nil end
+        end
+    end
+    -- These are results from the existing stock world-only callback, not
+    -- another condlist execution. 2=denied, 3=eligible, 0=unknown.
+    return value=='true' and 3 or 2
+end
+local function oxrmp_cover_text(w)
+    local fields={}
+    for i,id in ipairs(w.ids) do fields[i]=string.format('%d:%d',id,w.by[id]) end
+    return table.concat(fields,',')
+end
+local function oxrmp_cop_cover_result(manager,candidate,value)
+    local w=oxrmp_surge_watch
+    if not w or w.manager~=manager or not w.by or not candidate then return end
+    pcall(function()
+        local id=candidate:id()
+        if not rawequal(w.candidates[id],candidate) or not w.by[id] or w.by[id]==1 then return end
+        local ok, bit=pcall(oxrmp_shared_cover,candidate,value)
+        bit=ok and bit or 0
+        local prior=w.proven[id]
+        if prior~=nil and prior~=bit then bit=0 end
+        w.proven[id]=bit;w.by[id]=bit;w.roster=oxrmp_cover_text(w)
+    end)
+end
 local function oxrmp_cop_roster(manager, candidates)
     local w=oxrmp_surge_watch
     if not w or w.manager~=manager or w.seen then return end
     w.seen=true
     local ok, result=pcall(function()
-        local ids, by, count={}, {}, 0
+        local ids, by, objects, count={}, {}, {}, 0
         for _, zone in pairs(candidates) do
             count=count+1
             if count>256 then return nil end
             local id=zone:id()
             if type(id)~='number' or id<1 or id>=65535 or math.floor(id)~=id then return nil end
             local bit=zone.condlist==nil and 1 or 0
-            if by[id]~=nil and by[id]~=bit then return nil end
+            if by[id]~=nil and (by[id]~=bit or not rawequal(objects[id],zone)) then return nil end
             if by[id]==nil then
                 if #ids>=64 then return nil end
-                by[id]=bit
+                by[id]=bit;objects[id]=zone
                 ids[#ids+1]=id
             end
         end
         if count~=manager.count or #ids==0 then return nil end
         table.sort(ids)
-        local fields={}
-        for i,id in ipairs(ids) do fields[i]=string.format('%d:%d',id,by[id]) end
-        return table.concat(fields,',')
+        w.ids=ids;w.by=by;w.candidates=objects;w.proven={}
+        return oxrmp_cover_text(w)
     end)
     if ok then w.roster=result end
 end
@@ -65,6 +147,12 @@ local function oxrmp_cop_event(manager, roster, phase, final)
     end)
 end
 )LUA";
+inline constexpr std::string_view cover_result_first=R"LUA(                oxrmp_cop_cover_result(self,v,sect)
+)LUA";
+inline constexpr std::string_view cover_result_nearest=R"LUA(                    oxrmp_cop_cover_result(self,v,sect)
+)LUA";
+inline constexpr std::string_view cover_result_last=R"LUA(                oxrmp_cop_cover_result(self,hides[1],sect)
+)LUA";
 inline constexpr std::string_view capture=R"LUA(        oxrmp_cop_roster(self,hides)
 )LUA";
 inline constexpr std::string_view lookup_names=R"LUA(, oxrmp_cop_raw)LUA";
@@ -84,13 +172,16 @@ inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch the
 )LUA";
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
-constexpr int native_line=146,update_line=275,final_line=591;
+constexpr int native_line=209,update_line=341,final_line=657;
 // Exact appended stock task wrappers, validated against the installed
 // vanilla manager. They are read-only and never enter a surge damage lane.
-constexpr int task_native_line=847,task_descr_line=851,task_target_line=856;
-inline constexpr std::array<Insertion,14> additions{{
+constexpr int task_native_line=913,task_descr_line=917,task_target_line=922;
+inline constexpr std::array<Insertion,17> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},
+    {3314,UINT64_C(0x423cedc73531d340),cover_result_first},
+    {3863,UINT64_C(0x0a3508a34efdcf02),cover_result_nearest},
+    {4228,UINT64_C(0xfc7cb3ccc1ce25fe),cover_result_last},
     {5514,UINT64_C(0x9f484ed6fcdb8927),lookup_names},
     {5517,UINT64_C(0x3689849680746d3),lookup_before},
     {5541,UINT64_C(0xb1a838a5e9357139),lookup_after},
@@ -104,13 +195,21 @@ inline constexpr std::array<Insertion,14> additions{{
     {21974,UINT64_C(0xc92307ffa439c7a3),host_in},
     {21996,UINT64_C(0xb57ae9e5362a7305),host_out},
 }};
-inline std::optional<std::string> adapt(std::string_view source,const Digest& digest){
-    if(!matches(manager,source,digest))return {};
+inline std::optional<std::string> adapt(std::string_view source,const Digest& digest,unsigned cover_sources=0){
+    if(!matches(manager,source,digest)||cover_sources>7)return {};
     std::string out;out.reserve(source.size()+cop_observer.size()+wrappers.size()+1024);std::size_t last=0;
     for(const auto& i:additions){
         if(i.offset<last||i.offset<16||i.offset+16>source.size()||
            fingerprint(source.substr(i.offset-16,32))!=i.context)return {};
-        out.append(source.data()+last,i.offset-last);out.append(i.text.data(),i.text.size());last=i.offset;
+        out.append(source.data()+last,i.offset-last);
+        if(cover_sources&&i.text==cop_observer){
+            // Same physical Lua lines in both modes; only exact extra
+            // installed source pins can switch the optional observer on.
+            std::string enabled(i.text);const auto label=std::string_view("local oxrmp_cover_pinned = ");
+            const auto at=enabled.find(label);if(at==std::string::npos||enabled[at+label.size()]!='0')return {};
+            enabled[at+label.size()]=static_cast<char>('0'+cover_sources);out+=enabled;
+        }else out.append(i.text.data(),i.text.size());
+        last=i.offset;
     }
     out.append(source.data()+last,source.size()-last);out.append(wrappers.data(),wrappers.size());return out;
 }

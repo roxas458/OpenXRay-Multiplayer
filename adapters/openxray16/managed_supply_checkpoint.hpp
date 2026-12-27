@@ -193,6 +193,33 @@ public:
         return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
             pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;
     }
+    // A real local slot transaction is the sole source of a changed V9
+    // worn descriptor. Preserve every other logical row and exact native
+    // condition, including the first precise measurement of a pristine coat.
+    bool jacket_activation_source(lifetime::Mark owner,const personal::State& before,bool equip)const{
+        if(!owns(owner)||!jacket_expected_||!(worn_expected_==before.native_worn))return false;
+        if(!equip)return pending_inventory::managed_worn_checkpoint_state(before)&&jacket_damage_source(owner,before);
+        if(worn_expected_||!base_||!pending_inventory::managed_state(before)||before.hand||before.detector||
+           !before.wounds||!before.metabolism||!before.psy_health_bits||before.survival!=survival_expected_||!medusa_matches(before)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,before,&jacket_expected_,&echo_expected_)||
+           !personal::retains_wound_knowledge(base_->member.state,before)||!personal::retains_condition_knowledge(base_->member.state,before)||
+           !personal::retains_metabolism_knowledge(base_->member.state,before))return false;
+        return true;
+    }
+    bool note_jacket_activation(lifetime::Mark owner,const personal::State& before,const personal::State& after,bool equip){
+        if(!owns(owner)||!(before.native_worn==worn_expected_)||!jacket_expected_)return false;
+        if(equip){
+            if(worn_expected_||!audit_worn_checkpoint(owner,before,after))return false;
+        }else{
+            if(!worn_expected_||!pending_inventory::managed_worn_checkpoint_state(before)||
+               !pending_inventory::managed_state(after)||!jacket_damage_source(owner,before))return false;
+            auto projected=before;projected.outfit=0;projected.native_worn.reset();
+            if(!(projected==after))return false;
+        }
+        const auto row=std::find_if(after.items.begin(),after.items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+        if(row==after.items.end()||!row->condition_bits||row->id!=jacket_expected_->id)return false;
+        jacket_expected_=*row;worn_expected_=after.native_worn;return true;
+    }
     // Actual private worn damage proof only, not ordinary action admission.
     // The durable V9 lane independently validates its immutable identity.
     // The projected copies check all the existing ordinary item bounds;

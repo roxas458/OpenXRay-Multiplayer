@@ -42,6 +42,18 @@ inline bool installed_cop_sources(){
     return cop_resource("$game_config$","misc\\surge_manager.ltx",cop::config)&&
            cop_resource("$game_scripts$","bind_stalker.script",cop::binder)&&cop_resource("$game_scripts$","xr_statistic.script",cop::statistic);
 }
+inline unsigned installed_cop_cover_sources()noexcept{
+    try{
+        const auto exact=[](std::size_t n){const auto& input=cop::cover_inputs[n];return cop_resource("$game_scripts$",input.name,input.pin);};
+        if(!exact(0))return 0; // original literal/parser
+        unsigned lanes=1;
+        if(exact(1)){ // actual original global predicates
+            if(exact(2)&&exact(3)&&exact(4))lanes|=2; // smart alarm
+            if(exact(5)&&exact(6))lanes|=4; // canonical squad registry
+        }
+        return lanes;
+    }catch(...){return 0;}
+}
 // Called only for the already mounted stock script reader immediately before
 // the existing namespace compiler. No file write, upload, download, arbitrary
 // path resolution or additional Lua module execution.
@@ -59,7 +71,7 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
             string_path path2{};
             if(!FS.path_exist("$game_scripts$")||!FS.update_path(path2,"$game_scripts$","surge_manager.script",false)||
                std::strcmp(path,path2)||fingerprint({bytes,size})!=cop::manager.stamp||!installed_cop_sources())return {};
-            return cop::adapt({bytes,size},crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)));
+            return cop::adapt({bytes,size},crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),installed_cop_cover_sources());
         }
         if(std::strcmp(name,"surge_manager")||size!=source_bytes||!FS.path_exist("$game_scripts$"))return {};
         string_path effective{};if(!FS.update_path(effective,"$game_scripts$","surge_manager.script",false)||std::strcmp(path,effective))return {};

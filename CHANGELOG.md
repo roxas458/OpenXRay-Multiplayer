@@ -2,6 +2,8 @@
 
 ## 0.15.0-dev — native managed campaign (development checkpoint)
 
+- Cooperative dialogue HUD: compact independent fading conversation cards use the original installed CoP message-box metal atlas with a charcoal bevel fallback, original warm dialogue ink and adaptive widescreen dimensions. The native reply menu, accepted speaker/NPC response and exact painted input gate remain unchanged. Source-checked; visual Windows acceptance pending.
+
 - Independent native private medicine and consumption lane for two or three managed guests: exact per-role network capability, complete acknowledged body/stock bag cohort, separate owner action receipt and next-step revalidation before native debit/condition effect. The shared world, gear, projectile and other unsupported multi-guest mutations remain fenced. Fresh read-only inventory refresh and old historical receipts remain independent of current mutation readiness. No native runtime test.
 
 - Original CoP group sleep now uses one ticket and unanimous vote from all exact acknowledged managed owners in the same original native restrictor, one stock clock callback, separate native condition/custody plans and complete wake receipts. Ordinary supported monster melee chooses an exact visible hostile managed body across the current group, reborrows the chosen role at the stock marker, and queues only its own condition effect. Unsupported attacks and specialized effects remain fenced; no Windows gameplay claim.

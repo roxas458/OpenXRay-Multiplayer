@@ -580,5 +580,34 @@ int main(){
     panel.update(medusa_ready,true);panel.medusa_key(true);CHECK(!panel.take());
     panel.medusa_key(false);panel.medusa_key(true);CHECK(panel.take()==na::Verb::pickup_medusa);
     panel.sent(na::Verb::pickup_medusa);panel.update(medusa_reply.value,true);panel.medusa_key(true);CHECK(!panel.take());
+    // OP17 negotiates the real jacket slot without changing any OP16 bytes.
+    CHECK(na::jacket_active_candidate(0)==na::Verb::subscribe_jacket_active&&na::jacket_active_candidate(3)==na::Verb::subscribe_medusa);
+    auto armor17_jacket_idle=medusa_idle;armor17_jacket_idle.jacket_active=true;
+    auto& armor17_ready=armor17_jacket_idle.value;armor17_ready.weapon.hand=false;armor17_ready.echo_active=false;armor17_ready.echo_activation_available=false;
+    armor17_ready.jacket_known=armor17_ready.jacket_carried=armor17_ready.jacket_activation_available=true;armor17_ready.jacket_pickup_available=false;
+    armor17_ready.jacket_drop_available=false;armor17_ready.capabilities=0;armor17_ready.extended_mask=armor17_ready.consume_mask=armor17_ready.box_mask=0;
+    CHECK(na::upgrades_extended_idle(medusa_idle,armor17_jacket_idle)&&na::jacket_active_available(na::Verb::activate_jacket,armor17_ready));
+    const auto armor17_jacket_before=armor17_ready;
+    const na::Request armor17_jacket_on{ack,na::Verb::activate_jacket,105};
+    auto armor17_jacket_reply=armor17_jacket_idle;armor17_jacket_reply.ordinal=105;auto& armor17_worn=armor17_jacket_reply.value;armor17_worn.status=na::Status::applied;
+    armor17_worn.jacket_active=armor17_worn.native_jacket_activate=true;armor17_worn.medusa_pickup_available=armor17_worn.echo_pickup_available=armor17_worn.echo_drop_available=false;
+    const auto armor17_jacket_bytes=na::wire::encode(armor17_jacket_reply);
+    CHECK(armor17_jacket_bytes.size()==medusa_bytes.size()+1&&armor17_jacket_bytes[3]==17);
+    const auto armor17_jacket_decoded=na::wire::receipt(armor17_jacket_bytes.data(),armor17_jacket_bytes.size());
+    CHECK(armor17_jacket_decoded&&na::jacket_active_receipt_follows(armor17_jacket_on,*armor17_jacket_decoded,armor17_jacket_before)&&na::jacket_active_available(na::Verb::deactivate_jacket,armor17_worn));
+    CHECK(!na::jacket_active_available(na::Verb::activate_jacket,armor17_worn)&&!na::action_available(na::Verb::equip_pm,armor17_worn));
+    auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
+    armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
+    armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.native_jacket_deactivate=true;CHECK(!na::valid(armor17_bad_jacket));
+    armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.capabilities=na::use_medkit_cap;CHECK(!na::valid(armor17_bad_jacket));
+    armor17_bad_jacket=armor17_jacket_reply;++armor17_bad_jacket.ack.scope.identity.birth;CHECK(!na::jacket_active_receipt_follows(armor17_jacket_on,armor17_bad_jacket,armor17_jacket_before));
+    const na::Request armor17_jacket_off{ack,na::Verb::deactivate_jacket,106};auto armor17_jacket_removed=armor17_jacket_reply;armor17_jacket_removed.ordinal=106;
+    armor17_jacket_removed.value.jacket_active=armor17_jacket_removed.value.native_jacket_activate=false;armor17_jacket_removed.value.native_jacket_deactivate=true;
+    CHECK(na::jacket_active_receipt_follows(armor17_jacket_off,armor17_jacket_removed,armor17_worn)&&!na::jacket_active_receipt_follows(armor17_jacket_off,armor17_jacket_removed,armor17_jacket_before));
+    auto armor17_corrupt_jacket=armor17_jacket_bytes;armor17_corrupt_jacket.back()|=16;CHECK(!na::wire::receipt(armor17_corrupt_jacket.data(),armor17_corrupt_jacket.size()));
+    CHECK(na::wire::encode(medusa_reply)==medusa_bytes);
+    panel.clear();panel.focus(true);panel.update(armor17_jacket_before,true);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::activate_jacket);
+    panel.sent(na::Verb::activate_jacket);panel.update(armor17_worn,true);panel.jacket_active_key(true);CHECK(!panel.take());
+    panel.jacket_active_key(false);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::deactivate_jacket);
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

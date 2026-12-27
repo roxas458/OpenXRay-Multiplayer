@@ -55,6 +55,12 @@ npc_scene::View Endpoint::npc_scene_view(const bootstrap::Offer& verified)const{
         p_->npc_mirror.fresh(Clock::now()):npc_scene::View{};
 }
 
+std::optional<npc_scene::TimedView> Endpoint::npc_scene_presentation(const bootstrap::Offer& verified)const{
+    const auto live=dropin_offer();
+    if(!live||!bootstrap::same(*live,verified)||!dropin_snapshot_complete()||is_ready()||id()||!p_->scene_requested)return {};
+    return p_->npc_mirror.presentation(Clock::now());
+}
+
 bool Endpoint::observe_npc_camera(std::optional<npc_scene::Camera> pose){
     if(!p_->dropin||!p_->server)return false;
     if(!p_->entity_base||!capture_npc_models()||p_->travel_frozen||p_->ground_blocked||
