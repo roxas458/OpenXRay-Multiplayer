@@ -109,6 +109,24 @@ inline bool pure_closing_replies(const Graph& g,const Node& n){
     }
     return true;
 }
+// Only an actual pure member give (no arbitrary action/removal) followed
+// by unconditional side-effect-free original NPC text and real successors.
+// This is an intermediate original story choice, not a terminal/reward hack.
+inline bool pure_staged_replies(const Graph& g,const Node& n){
+    if(g.conditions.size()||n.info.empty()||!n.disable.empty()||!n.action.empty()||n.next.empty())return false;
+    const Node* first=nullptr;
+    for(const auto& id:n.next){
+        const auto* reply=g.get(id);
+        if(!reply||reply->next.empty()||!reply->have.empty()||!reply->lacks.empty()||!reply->conditions.empty()||
+           reply->text.empty()||info_effect(*reply)||!reply->action.empty()||(first&&!equivalent_npc_reply(*first,*reply)))return false;
+        if(!first)first=reply;
+    }
+    return first!=nullptr;
+}
+inline bool stageable(const tq::Definition& d){
+    return (d.kind==tq::Kind::story||d.kind==tq::Kind::story_sequence||d.kind==tq::Kind::grant)&&
+        !d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement;
+}
 // A stock "ask another question" hub consists of an invisible member line
 // followed by an invisible NPC line. The originals automatically say BOTH and
 // present the latter's outgoing REAL member choices. Keep all source vertices
@@ -197,7 +215,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
-        if(!parity.at(n.id)||!pure_closing_replies(g,n))return {};
+        if(!parity.at(n.id)||(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)))return {};
     }
     return parity;
 }
@@ -222,6 +240,9 @@ struct Frame{
     std::string npc_label;
     InfoReads info_reads{}; // exact per-flag results, even for an ineligible combined branch
     std::map<std::string,bool> passive_closes{}; // exact original terminal native close, without any story effect
+    // Only the original already-committed intermediate choices of this
+    // local active visit can keep a no-longer-initially-offered topic open.
+    std::set<std::string> resumed_gives{};
 };
 // The exact original two-speaker close comes AFTER all XML gives and
 // any independently checked pure removal. Reprove the whole authored list
@@ -243,6 +264,13 @@ inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
+    if(!f.resumed_gives.empty()){
+        if(!f.scope.managed||!f.graph.conditions.empty()||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
+        for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
+            for(const auto& n:f.graph.nodes)if(pure_staged_replies(f.graph,n)&&parity->at(n.id)&&
+                (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
+            if(!original)return false;}
+    }
     if(has_silent_nodes(f.graph)&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
     for(const auto& [id,member_first]:f.passive_closes){
         const auto* n=f.graph.get(id);
@@ -263,6 +291,7 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
+        if(!n->next.empty()&&pure_staged_replies(f.graph,*n)&&(!f.scope.managed||!stageable(d)))return false;
         if(d.close_member_first){
             if(!f.scope.managed||*d.close_member_first!=parity->at(id)||!terminal_close_effect(*n,d))return false;
             continue; // compatible() already verified every independently derived original effect
@@ -282,7 +311,7 @@ inline bool valid(const Frame& f){
             // reorder the original list or attach a scripted effect.
             if(n->info!=d.grant_prefix.front().flag||n->more_info.size()!=d.grant_prefix.size()||
                n->more_info.back()!=d.give_info||!n->action.empty()||!n->disable.empty()||
-               (!n->next.empty()&&!pure_closing_replies(f.graph,*n)))return false;
+               (!n->next.empty()&&!pure_closing_replies(f.graph,*n)&&!pure_staged_replies(f.graph,*n)))return false;
             for(std::size_t i=1;i<d.grant_prefix.size();++i)if(d.grant_prefix[i].flag!=n->more_info[i-1])return false;
             continue;
         }
@@ -313,16 +342,17 @@ inline bool valid(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
-struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};};
+struct Continuation{std::uint64_t origin{};std::string selected,reply;std::vector<std::string> successors;std::set<std::string> gives;};
+struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};};
 class Session final{
     using Time=tq::Clock::time_point;
-    std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;Time until_{};
+    std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;std::vector<std::string> candidates_;Time until_{};
     std::uint64_t next_{};const std::thread::id thread_=std::this_thread::get_id();
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     static bool eligible(const Frame& f,const Node& n){return f.eligible.count(n.id)!=0;}
@@ -353,6 +383,7 @@ class Session final{
         const bool passive_close=f.passive_closes.count(n.id)!=0;
         bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action||passive_close)){
             if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);
+            else if(pure_staged_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&stageable(effect->second);
             else if(const auto* npc=npc_after(f,n)){
                 const auto closing=f.effects.find(npc->id);
                 const bool proven_close=closing!=f.effects.end()&&closing->second.close_member_first&&
@@ -375,17 +406,17 @@ class Session final{
         Offer pending{++next_,{}};std::map<std::string,bool> memo;
         for(const auto& id:ids){const auto* n=f.graph.get(id);if(n&&viable(f,*n,memo))pending.options.push_back({id,n->label});}
         if(pending.options.empty())return {};
-        offer_=pending;return pending;
+        candidates_=ids;offer_=pending;return pending;
     }
 public:
     bool active()const noexcept{return owner()&&frame_&&offer_;}
     bool expired(Time now)const noexcept{return active()&&(!tq::valid(frame_->scope)||now>=until_);}
     std::optional<Offer> offer()const {return active()?offer_:std::nullopt;}
     const Frame* frame()const noexcept{return active()?&*frame_:nullptr;}
-    void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();until_={};}}
+    void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();candidates_.clear();until_={};}}
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
-        try{if(!valid(f))return {};frame_=f;until_=now+std::chrono::seconds(20);
+        try{if(!valid(f)||!f.resumed_gives.empty())return {};frame_=f;until_=now+std::chrono::seconds(20);
             auto first=choices(f,{"0"});if(!first)clear();return first;
         }catch(...){clear();return {};}
     }
@@ -401,7 +432,7 @@ public:
                 return a.graph.priority!=b.graph.priority?a.graph.priority>b.graph.priority:a.graph.id<b.graph.id;});
             const auto& base=frames.front();std::set<std::string> ids,labels;Offer pending{};
             for(const auto& f:frames){
-                if(!valid(f)||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
+                if(!valid(f)||!f.resumed_gives.empty()||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
                    base.journal.roots!=f.journal.roots||base.journal.book.rows!=f.journal.book.rows||!ids.insert(f.graph.id).second)return {};
                 const auto* root=f.graph.get("0");std::map<std::string,bool> memo;
                 if(!root||!viable(f,*root,memo))continue;
@@ -415,8 +446,38 @@ public:
             pending.token=++next_;offer_=pending;return pending;
         }catch(...){clear();return {};}
     }
+    // A continuation is produced only from an already offered original
+    // choice. Re-open exactly the authored next member rows after the
+    // native canonical Gate has committed and invalidated every old offer.
+    std::optional<Offer> resume(const Frame& before,const Frame& fresh,const Continuation& next,Time now)noexcept{
+        if(!owner()||active()||!next.origin||next.origin!=next_)return {};
+        try{
+            if(!valid(before)||!valid(fresh)||!tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||
+               before.npc_label!=fresh.npc_label||fresh.resumed_gives!=next.gives)return {};
+            const auto* selected=before.graph.get(next.selected);const auto* reply=before.graph.get(next.reply);
+            const auto effect=before.effects.find(next.selected);
+            if(!selected||!reply||!pure_staged_replies(before.graph,*selected)||effect==before.effects.end()||!stageable(effect->second)||
+               std::find(selected->next.begin(),selected->next.end(),next.reply)==selected->next.end()||reply->next!=next.successors)return {};
+            auto grants=before.resumed_gives;grants.insert(selected->info);grants.insert(selected->more_info.begin(),selected->more_info.end());
+            if(grants!=next.gives)return {};
+            frame_=fresh;until_=now+std::chrono::seconds(20);auto offer=choices(fresh,next.successors);if(!offer)clear();return offer;
+        }catch(...){clear();return {};}
+    }
     bool current(const Frame& f,Time now)const noexcept{
-        try{return active()&&now<until_&&same(*frame_,f);}catch(...){return false;}
+        try{
+            if(!active()||now>=until_)return false;
+            if(same(*frame_,f))return true;
+            // Stock may actually grant/update a dynamic task after our
+            // committed previous phrase. Revalidate CURRENT source and the
+            // exact displayed original options, never reuse an old effect.
+            if(frame_->resumed_gives.empty()||f.resumed_gives!=frame_->resumed_gives||!valid(f)||
+               !tq::same_scope(frame_->scope,f.scope)||!(frame_->graph==f.graph)||frame_->npc_label!=f.npc_label)return false;
+            std::vector<Choice> current;std::map<std::string,bool> memo;
+            for(const auto& id:candidates_){const auto* n=f.graph.get(id);if(n&&viable(f,*n,memo))current.push_back({id,n->label});}
+            if(current.size()!=offer_->options.size())return false;
+            for(std::size_t n=0;n<current.size();++n)if(current[n].id!=offer_->options[n].id||current[n].label!=offer_->options[n].label)return false;
+            return true;
+        }catch(...){return false;}
     }
     std::optional<Step> choose(const Frame& f,std::uint64_t token,const std::string& id,Time now)noexcept{
         if(!active()||offer_->token!=token)return {};
@@ -455,6 +516,13 @@ public:
                 }else if(spoken!=f.effects.end())result.quest=spoken->second;
                 else if(response!=f.effects.end())result.quest=response->second;
                 else if(info_effect(*selected)||!selected->action.empty()||info_effect(*terminal)||!terminal->action.empty()){clear();return {};}
+                clear();return result;
+            }
+            const auto intermediate=f.effects.find(selected->id);
+            if(info_effect(*selected)){
+                if(intermediate==f.effects.end()||!f.scope.managed||!stageable(intermediate->second)||!pure_staged_replies(f.graph,*selected)){clear();return {};}
+                auto gives=f.resumed_gives;gives.insert(selected->info);gives.insert(selected->more_info.begin(),selected->more_info.end());
+                result.quest=intermediate->second;result.resume=Continuation{token,selected->id,terminal->id,terminal->next,std::move(gives)};
                 clear();return result;
             }
             // Only unique, previously verified NPC reply; only original next

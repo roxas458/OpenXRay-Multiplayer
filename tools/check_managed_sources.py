@@ -77,6 +77,7 @@ CHECKS = (
     ("check_stock_dialogue_money_source.py", ""),
     ("check_stock_task_party_zone.py", "positional"),
     ("check_dynamic_stock_reward.py", ""),
+    ("check_stock_staged_dialogue.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),
     ("check_checkpoint_native_weather_source.py", ""),

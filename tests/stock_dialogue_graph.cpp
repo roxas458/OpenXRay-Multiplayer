@@ -434,6 +434,40 @@ int main(){
     auto story_changed=narrative_frame;story_changed.effects.at("4").story_info->data=&body;
     offer=s.begin(narrative_frame,now);CHECK(offer);
     CHECK(!s.choose(story_changed,offer->token,"0",now)&&!s.active());
+    {
+        // Actual original Jupiter A12 dialogue structure: its first member
+        // phrase gives the choice flag, disabling the initial topic; the
+        // original unconditional reply continues to its stock close line.
+        auto staged=narrative_frame;staged.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        staged.graph.id="jup_a12_stalkers_choose_actor_self_dialog";
+        staged.graph.have={"jup_a12_stalker_assaulter_told_story"};staged.graph.lacks={"jup_a12_actor_choose_self"};
+        staged.graph.nodes={
+            {"0","Choose","Choose",{},{},{},"jup_a12_actor_choose_self",{"1"},false},
+            {"1","Reply","Reply",{},{},{},"",{"11"},false},
+            {"11","Leave","Leave",{},{},{},"",{},true,"dialogs.break_dialog"}};
+        staged.eligible={"0","1","11"};staged.passive_closes={{"11",true}};
+        auto choice=flag;choice.dialogue=staged.graph.id;choice.phrase="0";choice.give_info="jup_a12_actor_choose_self";choice.label="Choose";
+        choice.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        choice.source_identity={"fixture","fixture","pure_original_info",choice.give_info,"0"};staged.effects={{"0",choice}};
+        staged.info_reads={{"jup_a12_actor_choose_self",false},{"jup_a12_stalker_assaulter_told_story",true}};
+        CHECK(sd::valid(staged));auto opened=s.begin(staged,now);CHECK(opened);
+        auto chosen=s.choose(staged,opened->token,"0",now);
+        CHECK(chosen&&chosen->quest&&chosen->resume&&!chosen->next&&!s.active()&&chosen->npc_reply=="Reply");
+        auto after=staged;after.effects.clear();after.resumed_gives={"jup_a12_actor_choose_self"};after.info_reads["jup_a12_actor_choose_self"]=true;
+        CHECK(!s.begin(after,now)); // a resumed frame cannot become a new topic
+        auto old=after;old.info_reads["jup_a12_actor_choose_self"]=false;CHECK(!sd::valid(old)&&!s.resume(staged,old,*chosen->resume,now));
+        auto forged=*chosen->resume;forged.successors={"0"};CHECK(!s.resume(staged,after,forged,now));
+        auto onward=s.resume(staged,after,*chosen->resume,now);CHECK(onward&&onward->token!=opened->token&&onward->options.size()==1&&onward->options[0].id=="11");
+        CHECK(!s.choose(after,opened->token,"0",now));
+        // The real stock task edition may change between phrases. An
+        // unchanged current supported original option remains selectable.
+        auto fresh=after;fresh.bags.host.money+=1;CHECK(sd::valid(fresh)&&s.current(fresh,now));
+        auto final=s.choose(fresh,onward->token,"11",now);CHECK(final&&final->passive_close==true&&!final->quest&&!s.active());
+        CHECK(!s.resume(staged,after,*chosen->resume,now)); // old continuation ordinal cannot be reused
+        auto bad=staged;bad.graph.nodes[1].have={"conditional_reply"};CHECK(!sd::valid(bad));
+        bad=staged;bad.graph.nodes[0].action="unknown_effect";CHECK(!sd::valid(bad));
+        bad=staged;bad.scope.managed.reset();CHECK(!sd::valid(bad));
+    }
     // Exact direct stock give_info_portion on the guest's own utterance
     // is the same real flag effect, not an added XML give_info.
     auto direct_narrative=narrative_frame;direct_narrative.graph.nodes[4].info.clear();

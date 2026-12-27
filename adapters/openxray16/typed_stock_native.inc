@@ -1183,7 +1183,11 @@ bool stock_close_idle(CActor& actor,const Contact& c){
         !g_actor->IsTalking()&&!g_actor->GetTalkPartner()&&!actor.IsTalking()&&!actor.GetTalkPartner()&&
         !c.owner->IsTalking()&&!c.owner->GetTalkPartner();
 }
-std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr){
+std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr,
+    const sd::Graph* resume_graph=nullptr,const std::set<std::string>* resumed_gives=nullptr){
+    // Only the already-owned, exact active original topic may be resumed.
+    // Initial catalogue selection still requires every stock predicate.
+    if(bool(resume_graph)!=bool(resumed_gives)||(resume_graph&&(!topic||*topic!=resume_graph->id||resumed_gives->empty()||!resume_graph->conditions.empty())))return {};
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!story_callbacks_readable(*g_actor))return {};
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
     const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
@@ -1213,7 +1217,21 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto roles=sd::roles(*graph);if(!roles)continue;
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
         sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape);
-        if(!allowed||!*allowed)continue;
+        if(!allowed)continue;
+        if(resume_graph){
+            if(!s->managed||!frame.graph.conditions.empty())continue;
+            // An original conversation may lose its initial topic option
+            // when our accepted intermediate flag is given. That is not
+            // a new topic admission. Every unrelated initial prerequisite
+            // must still hold; the only exceptions are our own committed
+            // original give-info flags. All are re-read canonically.
+            if(std::any_of(frame.graph.have.begin(),frame.graph.have.end(),[&](const std::string& id){return !known->count(id);})||
+               std::any_of(frame.graph.lacks.begin(),frame.graph.lacks.end(),[&](const std::string& id){return known->count(id)&&!resumed_gives->count(id);})||
+               std::any_of(resumed_gives->begin(),resumed_gives->end(),[&](const std::string& id){return !known->count(id);}))continue;
+            bool exact_gives=true;
+            for(const auto& id:*resumed_gives){const auto present=sd::info_predicate(*known,frame.info_reads,id,true);if(!present||!*present){exact_gives=false;break;}}
+            if(!exact_gives)continue;frame.resumed_gives=*resumed_gives;
+        }else if(!*allowed)continue;
         if(!frame.graph.conditions.empty())frame.reviewed.emplace("",std::move(topic_shape));
         std::map<std::string,CGameTask*> roots;bool unsupported=false;
         for(auto& n:frame.graph.nodes){
@@ -1336,7 +1354,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         // The narrow managed UI has eight selection keys. Keep only original
         // supported topics; never collapse an overflow into an implicit first.
         // The old single-topic normal transport is unchanged.
-        if(unsupported||!sd::valid(frame))continue;
+        if(unsupported||!sd::valid(frame)||(resume_graph&&!(frame.graph==*resume_graph)))continue;
+        if(resume_graph){
+            // The exact original graph has already been offered and entered.
+            // Its earlier flag is now committed and may no longer be an
+            // available effect, so a supported read-only final line can remain.
+            result=GraphInspection{std::move(frame),g_actor,std::move(roots),npc_label,community};break;
+        }
         if(frame.effects.empty()){
             // Do not change legacy one-topic resolution or displace any
             // previously supported task when adding optional conversation.
@@ -2272,10 +2296,13 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         // Copy immutable identity before calling any owner-supplied witness;
         // it must not leave a dangling pointer if native teardown intervenes.
         const auto expected=held->scope;const auto topic=visit.selecting_topic()?options->options[row].id:held->graph.id;
+        const auto resumed_graph=held->resumed_gives.empty()?std::optional<sd::Graph>{}:std::optional<sd::Graph>(held->graph);
+        const auto resumed_gives=held->resumed_gives;
         const auto view=read_actor(ticket,witness);const auto* owner=view?&view->scope:nullptr;
         const auto still=visit.offer();
         if(!owner||!still||still->token!=token||owner->peer!=expected.peer||owner->member.player()!=expected.member||!owner->lease_life.same(expected.lease))return {Status::stale,{},{},{},{}};
-        auto inspected=inspect_graph(ticket,witness,read_actor,&topic);
+        auto inspected=inspect_graph(ticket,witness,read_actor,&topic,nullptr,resumed_graph?&*resumed_graph:nullptr,
+            resumed_graph?&resumed_gives:nullptr);
         if(!inspected||!exclusive.clean()||(managed_visit&&!managed_conversations().bound(visit,inspected->frame.scope))){visit.clear();return {Status::stale,{},{},{},{}};}
         auto step=visit.choose(inspected->frame,token,options->options[row].id,Clock::now());
         if(!step)return {Status::stale,{},{},{},{}};
@@ -2288,6 +2315,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             return {closed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         }
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        if(step->resume&&(!managed_visit||!original_request||!remote_bag_read||!sd::stageable(*step->quest)||step->next))return {Status::stale,{},{},{},{}};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
         if(remote_bag_read&&((terminal.proof.definition.item_payment&&(!remote_handoff||!terminal.proof.bags.guest.handoff_settlement))||
@@ -2339,6 +2367,22 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         }
         const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);
         if(outcome!=Status::committed)return {outcome,{},{},{},{}};
+        if(step->resume){
+            // The canonical original effect really happened once. The
+            // global Gate invalidated all older visits. Keep this exact
+            // original owner's slot and rebuild ONLY the authored onward
+            // choices from fresh stock state, not the pre-write offer.
+            try{
+                const auto next=inspect_graph(ticket,witness,read_actor,&topic,nullptr,&inspected->frame.graph,&step->resume->gives);
+                if(next&&exclusive.clean()&&managed_conversations().bound(visit,next->frame.scope)&&!managed_conversations().occupied(next->frame.scope,&visit)){
+                    auto offer=visit.resume(inspected->frame,next->frame,*step->resume,Clock::now());
+                    if(offer)return {Status::spoken,std::move(offer),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+                }
+            }catch(...){visit.clear();}
+            // Never undo, repeat or report denied after the accepted real
+            // pure effect. Missing continuation closes this visit only.
+            visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        }
         const auto& reward=terminal.proof.definition.reward;
         const auto wallet=reward&&reward->stock_member_first?std::optional<native_guest_dialogue::WalletDelta>{{reward->amount,reward->to_contact}}:std::nullopt;
         return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact,wallet};
