@@ -401,9 +401,11 @@ struct Endpoint::Impl {
 #include "checkpoint_native_party_endpoint.inc"
 #include "checkpoint_native_inventory_endpoint.inc"
 #include "checkpoint_native_bag_endpoint.inc"
+#include "checkpoint_native_gift_endpoint.inc"
 #include "checkpoint_native_dialogue_endpoint.inc"
 #include "checkpoint_native_journal_endpoint.inc"
 #include "checkpoint_native_markers_endpoint.inc"
+#include "checkpoint_dialogue_watch_endpoint.inc"
 #include "checkpoint_native_load_vote_endpoint.inc"
 #include "checkpoint_native_weather_endpoint.inc"
 #include "checkpoint_native_pending_endpoint.inc"
@@ -883,6 +885,10 @@ bool Endpoint::announce_dialogue(const DialogueChoice& observed,const std::strin
     if(!option || option->label!=label || (!npc_label.empty()&&npc_label!=p_->offer.npc_label))return false;
     if(p_->pending)p_->cancel_choice(DialogueResult::stale);
     p_->host_event_sequence=c.sequence;p_->committed(1,c,task,option->label,p_->offer.npc_label,card);
+    // Original local stock answer, already confirmed against this exact
+    // offer. Read-only watcher presentation does not need a story-id NPC.
+    if(p_->checkpoint_watch_host_agent==c.npc&&p_->checkpoint_watch_host_visit&&p_->checkpoint_watch_host_generation==c.generation)
+        try{p_->checkpoint_watch_speech=Impl::WatchHostSpeech{c.npc,p_->checkpoint_watch_host_visit,option->label,Clock::now()};}catch(...){}
     if(host_contact&&host_contact->agent==c.npc&&host_contact->npc==p_->offer.npc_label)
         p_->publish_native_host_dialogue_speech(*host_contact,option->label,Clock::now());
     p_->close_offer();return true;

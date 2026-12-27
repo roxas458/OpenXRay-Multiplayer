@@ -23,6 +23,13 @@ bool talk_accept_invite(const TalkInvite& i){
 }
 DialogueOffer talk_offer(){return talk_enabled()?endpoint->dialogue_offer():DialogueOffer{};}
 bool talk_publish(const DialogueOffer& offer){return talk_enabled()&&is_host()&&endpoint->set_dialogue_offer(offer);}
+void talk_watch_seen(const DialogueOffer& offer)noexcept{
+ if(talk_enabled()&&is_host()&&shared_campaign())endpoint->observe_checkpoint_host_dialogue(offer);
+}
+void talk_watch_end()noexcept{if(talk_enabled()&&is_host())endpoint->end_checkpoint_host_dialogue_watch();}
+std::optional<remote_dialogue_watch::Conversation> talk_watch(const std::optional<remote_dialogue_watch::Key>& key){
+ return talk_enabled()&&is_host()&&shared_campaign()?endpoint->checkpoint_host_dialogue_watch(key):std::nullopt;
+}
 bool talk_publish_for(const DialogueOffer& offer,std::uint64_t recipient){return talk_enabled()&&is_host()&&recipient>1&&endpoint->set_dialogue_offer(offer,recipient);}
 std::uint64_t talk_offer_owner()noexcept{return talk_enabled()&&is_host()?endpoint->dialogue_offer_owner():0;}
 void talk_local(std::string notice){if(dialogue_rows.size()>=8)dialogue_rows.pop_front();dialogue_rows.push_back(std::move(notice));}

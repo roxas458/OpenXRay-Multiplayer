@@ -11,7 +11,7 @@ assert body.count('host_local_package()')==1
 for key in ('m->base==r.proof->base','m->campaign!=r.proof->campaign','host_writer_scope()','HostPackageProof{'):
     assert key in body
 source=host.split('bool source_current()const noexcept',1)[1].split('bool new_admission_current()',1)[0]
-assert source.count('host_package_proof()')==1
+assert source.count('host_live_package_proof()')==1
 assert 'host_local_package()' not in source and 'host_world_proof()' not in source
 for key in ('dropin_local::same(', 'source_->base','source_->campaign','native::connection_epoch()','actions_blocked()','host_package_directory()'):
     assert key in source

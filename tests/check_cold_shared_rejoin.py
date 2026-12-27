@@ -44,7 +44,7 @@ ordered(tick,"if(cold_load)","cold_load->expired(t)","r.package","r.manual_rejoi
         "host_loaded_checkpoint()","scene_serial(","std::random_device","cold_load->adopt(","cold_load.reset()","rejoin_export(t)")
 assert "cold_load.reset();" in between(rollback,"void host_save_started()","void local_lineage_new_game()")
 assert "cold_load.reset();" in between(rollback,"void local_lineage_new_game()","void local_lineage_loaded(")
-assert "cold_load.reset();" in between(rollback,"bool begin_travel()","bool awaiting_actor()")
+assert "cold_load.reset();" in between(rollback,"bool begin_travel(bool remote_carry)","bool awaiting_actor()")
 cold=read("adapters/openxray16/cold_shared_rejoin.hpp")
 assert "const void*" not in cold and "Context source_" not in cold and "Owner source_" not in cold
 ordered(cold,"bool facts_valid(","f.actor==0","bool same_facts(","same_checkpoint(","std::optional<personal::Binding> binding(",

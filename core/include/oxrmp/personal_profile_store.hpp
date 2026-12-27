@@ -44,9 +44,17 @@ public:
     // Actual independently audited live/retired bag overlays. Verify the complete
     // previous group and every independent profile under the same store lock;
     // only a new immutable common checkpoint key may contain the new states.
-    CheckpointResult seal_closed_checkpoint(const Profile&,Guid,CheckpointKey source,CheckpointKey destination,
+    CheckpointResult seal_closed_checkpoint(const Profile& profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
         const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected,
-        const std::vector<CheckpointMember>& audited) const noexcept;
+        const std::vector<CheckpointMember>& audited) const noexcept{
+        return seal_closed_checkpoint(profile,profile,campaign,source,destination,approved,expected,audited);
+    }
+    // The local stock arrival writer independently proves a different
+    // destination level. Only the exact same campaign/manifest members may
+    // be carried, with the old immutable image and every profile untouched.
+    CheckpointResult seal_closed_checkpoint(const Profile& source_profile,const Profile& target_profile,Guid,
+        CheckpointKey source,CheckpointKey destination,const std::vector<Guid>& approved,
+        const std::vector<CheckpointMember>& expected,const std::vector<CheckpointMember>& audited) const noexcept;
     // A genuinely new authenticated stock trial after an existing campaign.
     // The local native writer supplies a distinct verified stock key and an
     // exact audited standard starter. The old immutable group and every

@@ -51,7 +51,7 @@ bool checkpoint_dialogue_deferred_current(const CheckpointPeer& row,const native
         req.token==d.inflight->before.token&&req.row<d.inflight->before.options.size()&&nd::receipt_ack_follows(req.ack,ack);
 }
 bool checkpoint_dialogue_inventory_busy(const CheckpointPeer& row)const noexcept{
-    return row.inventory.recovery||row.inventory.pending||row.inventory.inflight||row.inventory.response;
+    return row.gift.busy()||row.inventory.recovery||row.inventory.pending||row.inventory.inflight||row.inventory.response;
 }
 bool checkpoint_dialogue_blocks_inventory(const CheckpointPeer& row,Clock::time_point now)const noexcept{
     const auto& d=row.dialogue;return d.recovery||d.inflight||
@@ -159,6 +159,8 @@ void publish_checkpoint_native_host_dialogue_speech(const native_guest_dialogue:
        checkpoint_dialogue_event_sequence==UINT32_MAX)return;
     try{
         if(!dialogue_contact(contact,now))return;
+        if(contact.agent==checkpoint_watch_host_agent&&checkpoint_watch_host_visit)
+            checkpoint_watch_speech=WatchHostSpeech{contact.agent,checkpoint_watch_host_visit,line,now};
         const auto seq=checkpoint_dialogue_event_sequence+1;bool queued=false;
         for(auto& item:checkpoint_peers)try{
             auto& row=item.second;auto ack=checkpoint_dialogue_host_ack(row,now);
@@ -191,6 +193,10 @@ bool flush_checkpoint_dialogue(ENetPeer* peer,CheckpointPeer& row,const remote_m
             rd::Frame packet{rd::Op::receipt,row.selected->offer.token,ack->scope.token,row.native.request_serial,d.sent+1,original.serial};packet.receipt=result;
             bool sent=false;if(!checkpoint_dialogue_send(peer,grant,std::move(packet),sent))return false;if(!sent)return true;
             ++d.sent;++d.reply_sequence;d.reply_serial=d.sent;d.expires=d.response->at+rd::offer_ttl;
+            // Observation identity is the actual accepted native dialogue
+            // start (not each changing choice token or an incoming speaker).
+            if(original.intent->verb==nd::Verb::begin&&nd::has_offer(d.response->outcome.status))d.watch_visit=original.intent->ordinal;
+            if(!nd::has_offer(d.response->outcome.status))d.watch_visit=0;
             d.current=std::move(d.response->outcome);d.response.reset();return true;
         }
         while(!d.events.empty()&&(now<d.events.front().at||now-d.events.front().at>=rd::event_ttl))d.events.pop_front();

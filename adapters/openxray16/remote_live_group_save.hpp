@@ -146,6 +146,48 @@ public:
         const auto group=personal::Store(source_.world.root).load_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,approved_);
         return approved&&*approved==approved_&&group.status==personal::Status::restored&&pending_inventory::same_members(group.members,source_.original);
     }
+    // Distinct stock change_level transaction: the already retired exact
+    // live Handoffs are merged into the verified destination graph writer,
+    // not the old source key or a copied host group.
+    bool seal_arrival(const Profile& target,const std::filesystem::path& transfer,const Images& retired,
+        const native_arrival_writer::Proof& proof,std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction){
+        if(attempted_||first_)return false;attempted_=true;
+        auto destination=owner_;destination.level=campaign_level_id(target.adapter);
+        if(!current(owner_,transfer,retired)||!party_profile::is_campaign(target)||!destination.level||
+           destination.level==owner_.level||!bootstrap::compatible_world(target,source_.world.profile)||
+           !(proof.source_scope==owner_)||!(proof.scope==destination)||proof.campaign!=source_.world.campaign||
+           proof.nonce!=nonce||proof.changer!=changer||proof.transaction!=transaction||!proof.image||
+           !proof.image->receipt||!checkpoint_size::valid_image(proof.image->bytes.size())||
+           !proof.world||!(proof.world->party==destination)||!proof.world->object_digest||!proof.world->journal.digest)return false;
+        const personal::CheckpointKey key{destination.level,proof.image->receipt,proof.image->bytes.size()};
+        const personal::Store store(source_.world.root);
+        const auto result=store.seal_closed_checkpoint(source_.world.profile,target,source_.world.campaign,source_.key,key,
+            approved_,source_.original,merged_);
+        if((result.status!=personal::Status::created&&result.status!=personal::Status::restored)||
+           !pending_inventory::same_members(result.members,merged_)||!current(owner_,transfer,retired))return false;
+        sealed_key_=key;sealed_=true;
+        if(!arrival_current(target,transfer,key)){sealed_=false;sealed_key_.reset();return false;}
+        return true;
+    }
+    // Only durable immutable source+destination values cross an actual
+    // stock reader/scene birth. No old socket, CActor, role or live Handoff
+    // authority can be reused by this arrival receipt.
+    bool arrival_current(const Profile& target,const std::filesystem::path& transfer,personal::CheckpointKey key)const noexcept{
+        try{
+            if(thread_!=std::this_thread::get_id()||!sealed_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,key)||
+               key.level!=campaign_level_id(target.adapter)||transfer!=transfer_||dropin_local::marker(transfer)!=source_.world.campaign)return false;
+            const auto prior=remote_member_auth::members(remote_member_auth::Role::host,source_.world.profile,source_.world.campaign,true);
+            const auto approval=remote_member_auth::members(remote_member_auth::Role::host,target,source_.world.campaign,true);
+            // An unexported unused invitation may be retired by the old
+            // listener. Never accept a newly introduced or omitted saved ID.
+            if(!prior||!approval||*prior!=*approval||!std::includes(approved_.begin(),approved_.end(),approval->begin(),approval->end()))return false;
+            const personal::Store store(source_.world.root);
+            const auto old=store.load_closed_checkpoint(source_.world.profile,source_.world.campaign,source_.key,*approval);
+            const auto arrived=store.load_closed_checkpoint(target,source_.world.campaign,key,*approval);
+            return old.status==personal::Status::restored&&pending_inventory::same_members(old.members,source_.original)&&
+                arrived.status==personal::Status::restored&&pending_inventory::same_members(arrived.members,merged_);
+        }catch(...){return false;}
+    }
     bool seal(const save_world_witness::Scope& owner,const std::filesystem::path& transfer,const Images& retired,
         personal::CheckpointKey destination,const save_world_witness::Proof& proof){
         if(attempted_)return false;attempted_=true;
@@ -173,4 +215,24 @@ public:
         sealed_key_=destination;return sealed_=true;
     }
 };
+class Travel final {
+    Capture capture_;
+    const Profile target_;
+    const std::uint64_t nonce_,changer_;
+    const std::uint32_t transaction_;
+public:
+    Travel(Capture capture,Profile target,std::uint64_t nonce,std::uint64_t changer,std::uint32_t tx):
+        capture_(std::move(capture)),target_(std::move(target)),nonce_(nonce),changer_(changer),transaction_(tx){}
+    const Source& source()const noexcept{return capture_.source();}
+    bool source_reader_current(pending_inventory::ReaderWorld read)const noexcept{
+        return read.scene==source().world.scene_birth&&read.load==source().world.stock_load;
+    }
+    bool seal_arrival(const native_arrival_writer::Proof& proof,const std::filesystem::path& transfer,const Images& retired){
+        return capture_.seal_arrival(target_,transfer,retired,proof,nonce_,changer_,transaction_);
+    }
+    bool current(const std::filesystem::path& transfer,personal::CheckpointKey key)const noexcept{
+        return capture_.arrival_current(target_,transfer,key);
+    }
+};
+
 }

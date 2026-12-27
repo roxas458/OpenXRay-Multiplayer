@@ -63,7 +63,7 @@ class HostTransfer final {
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
                !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked()||
                party_rollback::host_package_directory()!=root_)return false;
-            const auto both=party_rollback::host_package_proof();
+            const auto both=party_rollback::host_live_package_proof();
             return both&&both->proof.data&&dropin_local::same(both->package,*source_)&&
                 both->proof.base==source_->base&&both->proof.campaign==source_->campaign;
         }catch(...){return false;}
@@ -73,7 +73,7 @@ class HostTransfer final {
         // transactions. That is not a change to the immutable common source
         // and must not tear down the whole party. Only NEW admission and
         // snapshot publication wait for the exact stock custody barrier.
-        return source_current()&&party_rollback::native_custody_clear();
+        return source_current()&&party_rollback::host_source_admission_idle()&&party_rollback::native_custody_clear();
     }
     void close(HostState result)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)

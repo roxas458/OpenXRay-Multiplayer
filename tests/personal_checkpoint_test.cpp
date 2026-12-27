@@ -115,6 +115,19 @@ int main(int argc,char** argv){
  CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,audited).status==pp::Status::created);
  CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,audited).status==pp::Status::restored);
  CHECK(store.seal_closed_checkpoint(profile,campaign,b,active,approved,closed.members,closed.members).status==pp::Status::conflict);
+ // A real active source and retired private audit carry the changed member
+ // into another level only at a separately verified destination key.
+ const pp::CheckpointKey active_arrival{arrival.level,777,1100};
+ CHECK(store.seal_closed_checkpoint(profile,foreign,campaign,b,active_arrival,approved,closed.members,audited).status==pp::Status::invalid);
+ CHECK(store.seal_closed_checkpoint(profile,profile,campaign,b,active_arrival,approved,closed.members,audited).status==pp::Status::invalid);
+ CHECK(store.seal_closed_checkpoint(profile,target,campaign,b,active_arrival,approved,altered,audited).status==pp::Status::conflict);
+ CHECK(store.seal_closed_checkpoint(profile,target,campaign,b,active_arrival,approved,closed.members,audited).status==pp::Status::created);
+ CHECK(store.seal_closed_checkpoint(profile,target,campaign,b,active_arrival,approved,closed.members,audited).status==pp::Status::restored);
+ CHECK(store.seal_closed_checkpoint(profile,target,campaign,b,active_arrival,approved,closed.members,closed.members).status==pp::Status::conflict);
+ const auto active_carried=store.load_closed_checkpoint(target,campaign,active_arrival,approved);
+ CHECK(active_carried.status==pp::Status::restored&&active_carried.members[0].state==audited[0].state&&active_carried.members[1].state==closed.members[1].state);
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).members[0].state==closed.members[0].state);
+
  const auto current=store.load_closed_checkpoint(profile,campaign,active,approved);
  CHECK(current.status==pp::Status::restored&&current.members[0].state==audited[0].state&&current.members[1].state==closed.members[1].state);
  CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).members[0].state==closed.members[0].state);

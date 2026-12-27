@@ -51,7 +51,7 @@ ordered(ledger[ledger.index('void fault('):], 'fault_load_.store(p.world.load', 
 ordered(ledger,'bool faulted_history(', 'if(!p.world.same_history(last_->world))', 'faulted_history(p.world.load)', 'void fault(', 'fault_load_.store(p.world.load', 'inline bool checkpoint_faulted()')
 assert 'return fault&&(!load||load<=fault);' in ledger
 assert 'ledger().faulted_history(load)||psychic_ledger().faulted_history(load)||first_wave_ledger().faulted_history(load)' in ledger
-host_context=recovery[recovery.index('host_save_baseline::Context host_context()'):recovery.index('void command(')]
+host_context=recovery[recovery.index('host_save_baseline::Context host_context(bool live_read=false)'):recovery.index('void command(')]
 write_guard=recovery[recovery.index('static bool native_checkpoint_inputs_blocked('):recovery.index('bool native_custody_clear()')]
 required=recovery[recovery.index('bool recovery_required() noexcept'):recovery.index('bool blocks_travel()')]
 assert 'managed_scripted_emission::checkpoint_faulted()' in host_context

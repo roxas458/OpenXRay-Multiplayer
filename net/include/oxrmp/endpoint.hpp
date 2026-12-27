@@ -24,6 +24,8 @@
 #include "oxrmp/remote_native_dialogue.hpp"
 #include "oxrmp/remote_native_journal.hpp"
 #include "oxrmp/remote_native_markers.hpp"
+#include "oxrmp/remote_dialogue_watch.hpp"
+#define OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_MARKERS_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT 1
 #include "oxrmp/remote_native_load_vote.hpp"
@@ -33,6 +35,7 @@
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_native_gift.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/native_world_props.hpp"
@@ -186,6 +189,11 @@ public:
         native_guest_dialogue::Verb,std::uint64_t token,std::uint8_t row);
     std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_events(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&);
     std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_host_events();
+    void observe_checkpoint_host_dialogue(const DialogueOffer&)noexcept;
+    void end_checkpoint_host_dialogue_watch()noexcept;
+    std::optional<remote_dialogue_watch::Conversation> checkpoint_host_dialogue_watch(const std::optional<remote_dialogue_watch::Key>&)const;
+    bool set_checkpoint_native_dialogue_watch(const native_guest_role::LocalSource&,bool joined);
+    std::optional<remote_dialogue_watch::Conversation> checkpoint_native_dialogue_watch(const native_guest_role::LocalSource&)const;
     bool subscribe_checkpoint_native_inventory(const native_guest_role::LocalSource&);
     std::optional<native_guest_action::Outcome> checkpoint_native_inventory_view(const native_guest_role::LocalSource&)const;
     bool submit_checkpoint_native_inventory(const native_guest_role::LocalSource&,native_guest_action::Verb);
@@ -195,6 +203,13 @@ public:
         const std::optional<remote_native_bag::Source>& actual);
     bool subscribe_checkpoint_native_bag(const native_guest_role::LocalSource&);
     std::optional<remote_native_bag::View> checkpoint_native_bag_view(const native_guest_role::LocalSource&)const;
+#define OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT 1
+    bool handle_checkpoint_native_gift(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
+        const std::function<remote_native_gift::Status(const remote_native_gift::Accepted&)>&);
+    bool checkpoint_native_gift_target_clear(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
+    bool revoke_checkpoint_native_gift_target_bag(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&);
+    bool submit_checkpoint_native_gift(const native_guest_role::LocalSource&,const remote_native_gift::Choice&);
+    std::optional<remote_native_gift::Status> checkpoint_native_gift_view(const native_guest_role::LocalSource&)const;
 
 
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT 1

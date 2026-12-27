@@ -84,6 +84,9 @@ bool arrival_owner_frame() noexcept;
 // Single owner-thread snapshot for callers needing both immutable facts.
 struct HostPackageProof { dropin_local::Manifest package; save_world_witness::Proof proof; };
 std::optional<HostPackageProof> host_package_proof() noexcept;
+// Immutable active stock source continuity during ordinary NPC dialogue; never write/admit.
+std::optional<HostPackageProof> host_live_package_proof() noexcept;
+bool host_source_admission_idle() noexcept;
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;
@@ -102,6 +105,7 @@ bool enter_rejoin_writer(const char* local_slot) noexcept;
 // must allow a stock write/route BEFORE the native owner can be retired.
 // This is separate from the general gameplay action gate.
 bool native_write_blocked() noexcept;
+bool native_travel_preflight_blocked() noexcept;
 // Read-only preflight for the actual original sleep dialog while its own
 // transient sleep_active flag is necessarily present. All other native
 // write/condition fences still apply. Never a stock writer authorization.
@@ -132,7 +136,7 @@ void event_ended(std::uint64_t ticket) noexcept;
 void host_save_completed();
 void tick();
 void reset() noexcept;
-bool begin_travel();
+bool begin_travel(bool remote_carry=false);
 bool blocks_travel() noexcept;
 bool awaiting_actor() noexcept;
 bool recovery_required() noexcept;

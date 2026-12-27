@@ -48,7 +48,7 @@ bool checkpoint_load_vote_controls_clear(Clock::time_point now,bool require_rece
     const auto inventory_mutation=[](const CheckpointInventoryPeer::Pending& p){return p.frame.intent&&p.frame.intent->ordinal&&p.frame.intent->verb!=na::Verb::refresh_weapon;};
     for(const auto& item:checkpoint_peers){
         const auto& row=item.second;const auto& inv=row.inventory;const auto& d=row.dialogue;
-        if(inv.recovery||d.recovery||(inv.pending&&inventory_mutation(*inv.pending))||(inv.inflight&&inventory_mutation(*inv.inflight))||
+        if(row.gift.busy(require_receipts)||inv.recovery||d.recovery||(inv.pending&&inventory_mutation(*inv.pending))||(inv.inflight&&inventory_mutation(*inv.inflight))||
            (require_receipts&&inv.response&&inventory_mutation(inv.response->request))||(d.pending&&d.pending->frame.intent->ordinal)||d.inflight||
            (require_receipts&&d.response&&d.response->original.frame.intent->ordinal)||(nd::has_offer(d.current.status)&&now<d.expires))return false;
     }return true;

@@ -1,5 +1,6 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/remote_native_dialogue.hpp"
+#include "oxrmp/remote_dialogue_watch.hpp"
 #include <iostream>
 #include <new>
 using namespace oxrmp;namespace nd=native_guest_dialogue;namespace nr=native_guest_role;
@@ -86,5 +87,31 @@ int main(){
     const auto speech_bytes=rd::wire::encode(speech);const auto speech_read=rd::wire::decode(speech_bytes.data(),speech_bytes.size());
     CHECK(speech_read&&speech_read->event&&speech_read->event->speaker==3);
     speech.basis=3;CHECK(rd::wire::encode(speech).empty());
+    namespace cw=remote_dialogue_watch;
+    cw::Frame join{cw::Op::join,checkpoint,ack.scope.token,44,1,0,0,ack};join.tag.fill(0x5a);
+    const auto join_bytes=cw::wire::encode(join);
+    CHECK(!join_bytes.empty()&&cw::wire::decode(join_bytes.data(),join_bytes.size()));
+    join.value.leader=2;CHECK(cw::wire::encode(join).empty());join.value.leader=0;
+    cw::Conversation original{1,71,7,9,"Leader","Guide","Actual accepted","Actual reply"};
+    for(unsigned i=0;i<64;++i)original.options.push_back(std::string(80,'a')+std::to_string(i));
+    CHECK(cw::valid(original));cw::Mirror watch;const auto now=std::chrono::steady_clock::now();
+    cw::Frame base{cw::Op::withdraw,checkpoint,ack.scope.token,44,8,1,0,ack};base.tag.fill(0x5a);
+    auto page1=cw::page(base,original,0,8);auto first_bytes=cw::wire::encode(page1);
+    CHECK(!first_bytes.empty()&&first_bytes.size()<=checkpoint_transfer::packet_limit);
+    for(std::size_t n=0;n<first_bytes.size();++n)CHECK(!cw::wire::decode(first_bytes.data(),n));
+    const auto page1_read=cw::wire::decode(first_bytes.data(),first_bytes.size());
+    CHECK(page1_read&&watch.apply(*page1_read,now)&&!watch.fresh(now));
+    ++base.serial;auto page2=cw::page(base,original,24,8);
+    CHECK(watch.apply(page2,now)&&!watch.fresh(now));
+    ++base.serial;auto page3=cw::page(base,original,48,8);
+    CHECK(watch.apply(page3,now)&&watch.fresh(now)&&*watch.fresh(now)==original);
+    CHECK(!watch.fresh(now+cw::view_ttl));
+    ++base.serial;auto next_original=original;next_original.visit++;
+    const auto next1=cw::page(base,next_original,0,base.serial);CHECK(watch.apply(next1,now)&&!watch.fresh(now));
+    CHECK(!watch.apply(page2,now)); // not a page of the new original visit
+    ++base.serial;CHECK(watch.apply(base,now)&&!watch.fresh(now)); // explicit withdrawal
+    auto self=original;self.leader=ack.scope.token.peer;CHECK(!cw::valid(cw::page(base,self,0,base.serial)));
+    auto impossible=cw::page(base,original,100,base.serial);CHECK(!cw::valid(impossible));
+    CHECK(cw::nearby({0,0,0},{400,0,0})&&!cw::nearby({0,0,0},{400,400,0}));
     std::cout<<"OV7_CODEC_OK exact role ACK, bounded choices, host-only outcome/feed types\n";
 }

@@ -149,7 +149,7 @@ bool Endpoint::submit_checkpoint_native_dialogue(const checkpoint_transfer::Nati
         const auto current=checkpoint_native_dialogue_view(receipt,owner);if(!current||current->status==nd::Status::recovery)return false;
         auto& role=*p_->checkpoint_motion_guest;auto& d=role.dialogue;const auto now=Clock::now();
         const auto ack=p_->checkpoint_dialogue_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
-        if(!ack||!grant||p_->checkpoint_load_vote_blocks_guest()||role.inventory.pending||d.pending||!d.reply||!d.reply_serial||d.ordinal==UINT32_MAX||d.sent==UINT64_MAX||
+        if(!ack||!grant||p_->checkpoint_load_vote_blocks_guest()||role.gift.busy()||role.inventory.pending||d.pending||!d.reply||!d.reply_serial||d.ordinal==UINT32_MAX||d.sent==UINT64_MAX||
            (d.ordinal&&(now<d.sent_at||now-d.sent_at<std::chrono::milliseconds(100))))return false;
         if((verb==nd::Verb::begin&&nd::has_offer(current->status))||
            ((verb==nd::Verb::choose||verb==nd::Verb::cancel)&&(!nd::has_offer(current->status)||token!=current->token||

@@ -190,6 +190,7 @@ bool begin_authenticated_managed(const Handle& h,const Lease& lease,const person
     return true;
 }
 #include "remote_inventory_registry.inc"
+#include "remote_gift_registry.inc"
 bool frame_authenticated_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
     if(!verify(h,lease,binding))return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->remote_active||!r->managed->story||

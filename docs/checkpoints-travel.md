@@ -40,3 +40,30 @@ Free Play эти новые блокировки не включаются.
 явными подстановками движка, в том числе изменение маршрута скриптом, отказ
 сохранения, повторный вход в native-обработчик и смену состава. Это не запуск
 штатного игрового сохранения; требуется отдельный тест на установленной CoP.
+
+### Authenticated native party travel (launcherless host)
+
+The original host's stock guide/exit now has an independent active-member
+preflight. It reads the exact current marked campaign source even during an
+ordinary NPC dialogue (new admission and ordinary save still require the
+normal safe-save owner). It audits all physical returning guest bags and all
+previously detached same-reader Handoffs, preserving every absent member in
+the previous immutable group. A pending initial member, incomplete role,
+unsettled inventory/combat/effect, unconsumed fresh starter, or dirty
+native world custody vetoes the transition before the stock writer.
+Only after actual private native body/role retirement and detached state
+readback may the original stock route proceed.
+
+The original post-guide script and the exclusive stock arrival writer,
+including the actual target actor graph/node and canonical registry witness,
+determine the new destination bytes. The local personal store atomically
+seals exactly those merged independent rows under the distinct destination
+level and key; no prior save or individual record is rewritten. The
+existing pinned stock arrival reader and subsequent newly verified common
+writer are still required. Automatic authenticated host/guest continuation
+uses new sockets and the strictly newer same-campaign destination offer,
+not any old role or stock save supplied by a guest. If a valid departure
+fails, the previous immutable group and audited detached source bags remain;
+a manual fresh common save on the original level may be required before
+reopening admission. Source guards and fixture cases cover this lane; the
+user's manual Windows x64 paired campaign/travel test remains required.

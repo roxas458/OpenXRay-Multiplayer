@@ -144,7 +144,7 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     return f;
 }
 }
-struct View{std::uint64_t edition{};Image image;};
+struct View{std::uint64_t edition{};Image image;std::uint64_t serial{};};
 class Mirror final{
     std::optional<View> last_,visible_;
     nr::Frame role_{};
@@ -158,10 +158,11 @@ public:
         if(packet.image){
             if(last_&&(packet.edition<last_->edition||
                (packet.edition==last_->edition&&!(last_->image==*packet.image))))return false;
-            last_=View{packet.edition,*packet.image};visible_=last_;
+            last_=View{packet.edition,*packet.image,packet.serial};visible_=last_;
         }else visible_.reset(); // explicit unavailable is not a known empty bag
         received_=now;source_age_=packet.source_age_ms;role_=packet.ack;serial_=packet.serial;return true;
     }
+    void withdraw()noexcept{visible_.reset();}
     std::optional<View> view(const nr::Frame& ack,Clock::time_point now)const{
         if(!visible_||!follows(role_,ack)||now<received_||now-received_+std::chrono::milliseconds(source_age_)>=view_ttl)return {};
         return visible_;

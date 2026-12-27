@@ -58,6 +58,8 @@ bool flush_checkpoint_bag(ENetPeer* peer,CheckpointPeer& row,const remote_member
     // that frame a bounded opportunity to publish the post-action proof;
     // never answer every read as unavailable just because poll ran first.
     if(!packet.image&&now>=state.read_at&&now-state.read_at<rb::provider_ttl)return true;
+    std::optional<CheckpointBagPeer::Published> published;
+    if(packet.image)published=CheckpointBagPeer::Published{*source,packet.serial,packet.edition,now};
     bool sent=false;if(!checkpoint_bag_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++state.sent;state.read.reset();}return true;
+    if(sent){++state.sent;state.read.reset();state.published=std::move(published);}return true;
 }

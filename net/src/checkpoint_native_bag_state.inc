@@ -4,6 +4,8 @@ struct CheckpointBagPeer {
     remote_native_bag::Editions editions;
     struct Stamp{native_guest_role::Frame ack;Clock::time_point at;};
     std::optional<Stamp> stamp;
+    struct Published{remote_native_bag::Source source;std::uint64_t serial{},edition{};Clock::time_point at;};
+    std::optional<Published> published;
     std::optional<remote_native_bag::Frame> read;
     std::uint64_t received{},sent{};Clock::time_point read_at{};
 };

@@ -73,7 +73,7 @@ ordered(writer_guard,'managed_checkpoint_faulted()','managed_world_drop_blocked(
 # condition state cannot be settled. The durable checkpoint must remain
 # fenced, even if its socket/owner disappeared before the next body solve.
 ordered(writer_guard,'menu_session::wants_campaign()&&managed_clock_change::checkpoint_blocked()','native_guest_host_runtime::checkpoint_clear()')
-host_context=rollback[rollback.index('host_save_baseline::Context host_context()'):rollback.index('void host_save_started()')]
+host_context=rollback[rollback.index('host_save_baseline::Context host_context(bool live_read=false)'):rollback.index('void host_save_started()')]
 assert 'managed_clock_change::checkpoint_blocked()' in host_context
 recover=rollback[rollback.index('bool recovery_required() noexcept'):rollback.index('bool loot_snapshot_only()')]
 ordered(recover,'managed_clock_change::checkpoint_blocked()','bool blocks_travel()','recovery_required()','bool actions_blocked()','blocks_travel()')
@@ -83,7 +83,7 @@ ordered(world_done,'managed_scripted_emission::native_load_completed()','managed
 for first,last in (('void fence_local(', 'std::uint32_t baseline_sequence'),('bool recovery_image(', 'void loaded('),('void local_lineage_new_game()', 'void local_lineage_loaded('),('void reset() noexcept', 'bool recovery_required()')):
     assert 'managed_clock_change::reset_stock_world()' not in rollback[rollback.index(first):rollback.index(last,rollback.index(first))], "clock fault lost before successful stock world replacement"
 route=(root/'adapters/openxray16/checkpoint_runtime.inc').read_text()
-ordered(route[route.index('bool gate_exit('):route.index('bool confirmed_route(')],'native_write_blocked()','private_route_native::prepare(','freeze(peers)','party_rollback::begin_travel()')
+ordered(route[route.index('bool gate_exit('):route.index('bool confirmed_route(')],'native_travel_preflight_blocked()','private_route_native::prepare(','freeze(peers)','party_rollback::begin_travel(private_route_native::remote_menu_carry())')
 assert 'owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();})' in runtime
 assert 'native_guest_host_runtime::retire_for_recovery()' in rollback
 ordered(rollback[rollback.index('if(r.managed_schedule)'):], 'retire_for_recovery()','GetClientsCount()==1','host_recovery_key()')

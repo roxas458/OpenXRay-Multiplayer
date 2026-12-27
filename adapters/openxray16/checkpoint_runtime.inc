@@ -180,7 +180,7 @@ void disconnected(const void* scene,bool retiring){private_route_native::scene_t
 const char* travel_slot(){return s.replaying&&!s.slot.empty()?s.slot.c_str():nullptr;}
 bool requires_shared_world(){return CallOfPripyatMode && (menu_session::wants_campaign() || native::shared_campaign());}
 bool gate_exit(NET_Packet& p) {
-    if(party_rollback::blocks_travel()||party_rollback::native_write_blocked())return true;
+    if(party_rollback::blocks_travel()||party_rollback::native_travel_preflight_blocked())return true;
     if(!party_rollback::native_custody_clear()){
         notice(tr("Stock item ownership is not yet verified. Wait before travelling.",
                   u8"Владение предметами ещё не подтверждено. Подождите перед переходом."));return true;
@@ -233,7 +233,7 @@ bool gate_exit(NET_Packet& p) {
             s.private_carry=prepared==private_route_native::Preparation::captured;
         }
         if(!freeze(peers)){private_route_native::cancel_before_writer();s.private_carry=false;return true;}
-        if(!party_rollback::begin_travel()){release_fence();return true;}
+        if(!party_rollback::begin_travel(private_route_native::remote_menu_carry())){release_fence();return true;}
         // An empty roster still uses the verified, immutable arrival-save path.
         // The source is frozen against late joins until the native teardown.
         const SyncFrame f=route_frame;

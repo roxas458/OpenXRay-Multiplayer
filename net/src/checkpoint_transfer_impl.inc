@@ -85,6 +85,7 @@ struct CheckpointMotionHostLane{
 };
 #include "checkpoint_native_inventory_state.inc"
 #include "checkpoint_native_bag_state.inc"
+#include "checkpoint_native_gift_state.inc"
 #include "checkpoint_native_dialogue_state.inc"
 #include "checkpoint_native_load_vote_state.inc"
 struct CheckpointMotionPeer{
@@ -93,6 +94,9 @@ struct CheckpointMotionPeer{
     observer_journal::Supersession journal_supersession;std::uint32_t journal_sequence{};Clock::time_point journal_pulse{};
     std::optional<native_guest_role::Frame> marker_subscription;std::uint32_t marker_sequence{};
     Clock::time_point marker_sent{};bool marker_available{};JournalPtr marker_book;
+    struct Watch{std::uint64_t request{},sequence{},publication{};std::size_t offset{};bool joined{};
+        std::optional<remote_dialogue_watch::Key> key;
+        std::optional<remote_dialogue_watch::Conversation> pending,sent;Clock::time_point at{};} watch;
 
     CheckpointLoadVotePeer load_vote;
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
@@ -120,6 +124,7 @@ struct CheckpointMotionGuest{
     native_solved_body::Mirror mirror;
     std::optional<native_guest_role::Frame> journal_subscription,journal_last_ack;observer_journal::Mirror journal_mirror;Clock::time_point journal_received{};
     std::optional<native_guest_role::Frame> marker_subscription;native_quest_markers::Mirror marker_mirror;std::uint32_t marker_received_serial{};
+    struct Watch{std::uint64_t request{},received{};bool joined{},skipping{};remote_dialogue_watch::Mirror mirror;} watch;
 
     std::optional<native_guest_role::Frame> scene_subscription;remote_live_scene::Mirror scene_mirror;
     std::optional<native_guest_role::Frame> weather_subscription;remote_live_weather::Mirror weather_mirror;
@@ -135,7 +140,7 @@ struct CheckpointMotionGuest{
     std::uint64_t party_request_serial{};Clock::time_point party_requested_at{};
     remote_live_scene::party::Mirror party_mirror;
 
-    CheckpointInventoryGuest inventory;CheckpointBagGuest bag_edition;CheckpointDialogueGuest dialogue;CheckpointLoadVoteGuest load_vote;
+    CheckpointInventoryGuest inventory;CheckpointBagGuest bag_edition;CheckpointGiftGuest gift;CheckpointDialogueGuest dialogue;CheckpointLoadVoteGuest load_vote;
     bool current(Clock::time_point now)const noexcept{
         if(!owner.alive()||now<started)return false;
         return feedback?now>=received&&now-received<remote_native_motion::source_ttl:now-started<remote_native_motion::subscribe_timeout;
@@ -231,7 +236,7 @@ struct CheckpointPeer{
     std::optional<checkpoint_transfer::Selection> selected;
     std::unique_ptr<remote_member_auth::Host> auth;
     std::uint64_t serial{},offset{},received_serial{};bool confirmed{};
-    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;CheckpointBagPeer bag_edition;CheckpointDialoguePeer dialogue;CheckpointContextHold context_hold;
+    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;CheckpointBagPeer bag_edition;CheckpointGiftPeer gift;CheckpointDialoguePeer dialogue;CheckpointContextHold context_hold;
     std::optional<CheckpointPendingLink> pending_link;std::optional<CheckpointLateFirstHost> late_first;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
@@ -481,7 +486,9 @@ bool checkpoint_motion_host_open(const CheckpointPeer& row,Clock::time_point now
 #include "checkpoint_native_dialogue_impl.inc"
 #include "checkpoint_native_journal_impl.inc"
 #include "checkpoint_native_markers_impl.inc"
+#include "checkpoint_dialogue_watch_impl.inc"
 #include "checkpoint_native_load_vote_impl.inc"
+#include "checkpoint_native_gift_impl.inc"
 bool checkpoint_native_host_continuation(const ENetPeer* peer,const CheckpointPeer& row,Clock::time_point now)const noexcept{
     namespace ct=checkpoint_transfer;namespace rm=remote_native_motion;namespace nr=native_guest_role;
     try{
@@ -1196,12 +1203,20 @@ bool service_checkpoint_transfer(const ENetEvent& e){
             if(service_checkpoint_native_party(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
+        if(remote_native_gift::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_gift(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
         if(remote_native_bag::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_bag(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
         if(remote_native_inventory::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_inventory(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_dialogue_watch::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_dialogue_watch(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
         if(remote_native_markers::wire::prefix(packet->data,packet->dataLength)){
@@ -1303,9 +1318,11 @@ void flush_checkpoint_transfer(Clock::time_point now){
                 if(!flush_checkpoint_load_vote(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_inventory(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_bag(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
+                if(!flush_checkpoint_gift(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_dialogue(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_journal(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_markers(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
+                if(!flush_checkpoint_dialogue_watch(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 auto& hold=row.context_hold;
                 if(hold.phase==CheckpointContextPhase::grant_pending){
                     if(!hold.original||!checkpoint_signed_send(peer,row,*grant,ct::Op::native_context_reserved,

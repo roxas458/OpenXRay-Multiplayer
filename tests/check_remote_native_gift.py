@@ -1,0 +1,69 @@
+"""Source-only check of real physical per-member gift path and signed receipt."""
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+def read(path):return (ROOT/path).read_text(encoding="utf-8")
+def ordered(text,*markers):
+    pos=0
+    for m in markers:
+        p=text.find(m,pos);assert p>=0,m;pos=p+len(m)
+core=read("core/include/oxrmp/remote_native_gift.hpp")
+ordered(core,"struct Target","birth{},role{}","struct Choice","basis{},edition{}","bool selectable",
+        "personal::Kind::medkit","row->condition==1000","struct Frame",
+        "f.choice.target.birth==f.ack.scope.identity.birth","f.choice.target.role==f.ack.solved.role",
+        "Bytes b{'O','P',1","choice.basis","choice.edition","choice.logical","choice.target.slot",
+        "choice.target.birth","choice.target.role","canonical=payload(f)")
+assert sum("d[1]=='P'&&d[2]==1" in p.read_text(encoding="utf-8") for p in (ROOT/"core/include/oxrmp").glob("*.hpp"))==1
+net=read("net/src/checkpoint_native_gift_impl.inc")
+ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to_host","grant.verify",
+        "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",
+        "checkpoint_gift_verify(*grant,*f,true)","f->serial!=state.received+1","row.bag_edition.published",
+        "pub->serial!=f->choice.basis","pub->edition!=f->choice.edition","pub->source.valid()",
+        "rg::selectable(pub->source.image,f->choice.logical)","checkpoint_load_vote_blocks(row)",
+        "state.pending=CheckpointGiftPeer::Pending{{*f,pub->source},now}",
+        "checkpoint_inventory_guest_ack","checkpoint_gift_verify(*grant,*f,false)",
+        "f->reply_to!=state.pending->serial","f->choice==state.pending->choice","state.result=f->status",
+        "local.bag_edition.mirror.withdraw()","flush_checkpoint_gift","state.response","checkpoint_gift_send")
+ep=read("net/src/checkpoint_native_gift_endpoint.inc")
+ordered(ep,"checkpoint_inventory_owner(receipt,lease,false)","state.pending.reset()","checkpoint_inventory_host_ack","now-pending.at>=rg::ttl",
+        "checkpoint_load_vote_blocks(*row)","state.inflight=true","handle(pending.accepted)",
+        "latest.response","row->bag_edition.published.reset()","checkpoint_native_gift_target_clear",
+        "revoke_checkpoint_native_gift_target_bag","row->bag_edition.published.reset()","submit_checkpoint_native_gift",
+        "view->serial!=choice.basis","view->edition!=choice.edition","checkpoint_inventory_guest_ack","state.pending=packet")
+bag=read("net/src/checkpoint_native_bag_impl.inc")
+ordered(bag,"std::optional<CheckpointBagPeer::Published> published","*source,packet.serial,packet.edition,now","checkpoint_bag_send","state.published=std::move(published)")
+for name in ("checkpoint_native_inventory_impl.inc","checkpoint_native_inventory_endpoint.inc","checkpoint_native_dialogue_impl.inc","checkpoint_native_load_vote_impl.inc"):
+    assert "gift.busy(" in read("net/src/"+name)
+print("REMOTE_MEDKIT_GIFT_TRANSPORT_SOURCE_OK separate OP1 exact prior OH edition, current authenticated source/target, serialized native command and exact receipt")
+reg=read("adapters/openxray16/remote_gift_registry.inc")
+ordered(reg,"remote_gift_party(bool ready)","remote_inventory_receipt(r)","acknowledged_motion","body_native_exact(step)",
+        "remote_inventory_capture(r,step,false)","private_bag_edition(*state","owned_supply(r,e,t,b)",
+        "same_stock_world","same_checkpoint","same_members","remote_gift_reach","managed_pickup_origin(from)",
+        "managed_pickup_origin(to)","reach::visible","remote_gift_moved_units","unit.born.same(moved)",
+        "remote_gift_transfer","accepted.before.valid()","remote_gift_party(true)","std::sort(approved.begin(),approved.end())","slot==t.slot",
+        "exact->birth==t.birth","exact->role==t.role","a.source.same(accepted.before)","remote_gift_reach(sender,receiver)",
+        "checkpoint_native_gift_target_clear","logical=accepted.request.choice.logical","wp::project(b.state",
+        "unit->born","gear::journal().begin(role)","TransferScope forward","gear::journal().owns(role)",
+        "complete_supply_scene(sender)&&complete_supply_scene(receiver)","from.transfer_one(to,logical,personal::Kind::medkit",
+        "remote_gift_party(false)","remote_gift_moved_units(prior.source,next.source,born,logical,false)",
+        "remote_gift_moved_units(prior.source,next.source,born,received_row->id,true)",
+        "next.source.same(prior.source)","to.return_exact(from,*moved,reverse,exact,current)",
+        "remote_gift_same_party(*before,*restored)","gear::journal().finish(role)",
+        "revoke_checkpoint_native_gift_target_bag","return S::applied","drive_authenticated_gifts","handle_checkpoint_native_gift")
+stock=read("adapters/openxray16/managed_stock_ruck.hpp")
+ordered(stock,"move_unit(", "scope.gate.move_child","auto moved=std::move(candidate)","inv_.m_all.erase",
+        "moved.ticket=*ticket","item.m_pInventory=&target.inv_","entity.owner=&target.client_","entity.ID_Parent=target.se_.ID",
+        "target.units_.insert","inv_.CalcTotalWeight()","return TransferReceipt")
+ordered(read("adapters/openxray16/native_guest_registry.hpp"),"finish_authenticated_frame()","finish_authenticated_admissions()","drive_authenticated_gifts()","drive_authenticated_dialogues()")
+for token in ("F_entity_Create(","grant_removed_supply(","GE_OWNERSHIP_TAKE","CSE_ALifeItem("):
+    assert token not in reg
+print("REMOTE_MEDKIT_GIFT_NATIVE_SOURCE_OK identical stock CSE/object/birth and fresh Gate child ticket, full both-owner Handoff and unaffected party readback, exact inverse or recovery")
+display=read("adapters/openxray16/remote_private_bag_display.hpp")
+ordered(display,"update_targets","party->poses","corpse_pose::distance_cm2(own,row.cm)>40000u","t.slot,t.birth,t.role",
+        "mouse(int key)","if(key==MOUSE_2)","remote_native_gift::selectable","context_edition_=view_->edition",
+        "if(key!=MOUSE_1","context_edition_!=view_->edition","std::find(targets_.begin()",
+        "view_->serial,view_->edition,logical_,offered_[n]","response(std::optional","S::applied",
+        "Medkit transferred","Transfer to player P")
+scene=read("adapters/openxray16/remote_checkpoint_scene_owner.inc")
+ordered(scene,"bag_page_.update_targets","checkpoint_native_gift_view","bag_page_.take()",
+        "submit_checkpoint_native_gift(*own,*choice)","bag_page_.move(x,y);return;","bag_page_.mouse(key);return;")
+print("REMOTE_MEDKIT_GIFT_UI_SOURCE_OK exact selected ordinary item, nearby signed native peers, real right-click/recipient action; success only signed native receipt")

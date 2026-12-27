@@ -2,6 +2,7 @@
 #include "oxrmp/dialogue.hpp"
 #include "oxrmp/dialogue_observation.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
+#include "oxrmp/remote_dialogue_watch.hpp"
 #include "dialogue_feed.hpp"
 #include <cstddef>
 #include <optional>
@@ -17,6 +18,9 @@ bool talk_enabled() noexcept;
 void talk_barrier(bool blocked,bool passive_seal=false);
 DialogueOffer talk_offer();
 bool talk_publish(const DialogueOffer&);
+void talk_watch_seen(const DialogueOffer&)noexcept;
+void talk_watch_end()noexcept;
+std::optional<remote_dialogue_watch::Conversation> talk_watch(const std::optional<remote_dialogue_watch::Key>&);
 bool talk_publish_for(const DialogueOffer&,std::uint64_t recipient);
 std::uint64_t talk_offer_owner()noexcept;
 bool talk_request(std::size_t row);

@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "dialogue_transport.hpp"
 #include "dialogue_hud.hpp"
+#include "dialogue_watch_display.hpp"
 #include "dialogue_invite_window.hpp"
 #include "pending_observer_quest_api.hpp"
 #include "ground_loot_transport.hpp"
@@ -147,12 +148,31 @@ inline void align_dialogue_hud(){
  const auto current=native::shared_campaign()?native::ground_generation():0;
  if(talk_world()!=current){talk_world()=current;dialogue_hud::discard_world();}
 }
-inline void clear_dialogue(){pending_observer_clear_talk();pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
+inline dialogue_watch_display::View& host_watch(){static dialogue_watch_display::View view;return view;}
+inline void update_host_watch(bool blocked){
+ auto& view=host_watch();auto* actor=Actor();
+ if(!native::is_host()||!actor||!actor->IsTalking())native::talk_watch_end();
+ const bool eligible=native::is_host()&&native::shared_campaign()&&!blocked&&talk_input(actor)&&!actor->IsTalking()&&
+    pInput&&CurrentGameUI()&&!CurrentGameUI()->TopInputReceiver()&&!journal_open();
+ if(!eligible)view.leave();
+ const bool prior=view.joined();
+ for(auto key:{SDL_SCANCODE_F10,SDL_SCANCODE_PAGEUP,SDL_SCANCODE_PAGEDOWN})
+    (void)view.input(key,pInput&&pInput->iGetAsyncKeyState(key),eligible);
+ if(view.joined()){
+    // Select once on the voluntary key edge. No automatic re-target to
+    // another NPC/leader after the original conversation ends.
+    if(!prior)view.update(native::talk_watch({}));
+    else if(auto key=view.key())view.update(native::talk_watch(key));
+ }
+}
+inline void draw_host_watch(){if(!native::is_host())return;auto* font=UI().Font().pFontLetterica18Russian;
+ if(host_watch().draw(font,dialogue_hud::russian()))font->OnRender();}
+inline void clear_dialogue(){host_watch().clear();native::talk_watch_end();pending_observer_clear_talk();pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}
  if(talk_epoch()!=native::connection_epoch()){clear_dialogue();talk_epoch()=native::connection_epoch();}
  const bool blocked=campaign_actions_blocked();native::talk_barrier(blocked,campaign_loot_passive_seal());
- align_dialogue_hud();
+ align_dialogue_hud();update_host_watch(blocked);
  auto o=blocked?DialogueOffer{}:native::talk_offer();if(native::is_host()&&o.npc&&(TalkClock::now()-talk_seen_stamp())>std::chrono::seconds(1)){
   native::talk_publish({});o={};
  }

@@ -1,6 +1,7 @@
 #pragma once
 #include "native_arrival_writer.hpp"
 #include "menu_host_loaded_group.hpp"
+#include "remote_live_group_save.hpp"
 #include "dropin_local_package.hpp"
 #include "pending_inventory_startup.hpp"
 #include "managed_rejoin_timing.hpp"
@@ -31,6 +32,7 @@ class Run final {
     std::optional<save_world_witness::Scope> owner_;
     std::string writer_;
     std::unique_ptr<menu_host_loaded_group::Travel> group_;
+    std::unique_ptr<remote_live_group_save::Travel> remote_;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     bool fail()noexcept{phase_=Phase::failed;return false;}
     personal::CheckpointKey key()const noexcept{return {proof_.scope.level,proof_.image->receipt,proof_.image->bytes.size()};}
@@ -44,7 +46,7 @@ class Run final {
             live.world==proof_.scope.world&&live.level==proof_.scope.level&&live.actor==proof_.scope.actor&&
             live.epoch!=proof_.source_scope.epoch&&transfer==transfer_&&group_current();
     }
-    bool group_current()const noexcept{return group_?group_->current(transfer_,key()):no_private_members(transfer_);}
+    bool group_current()const noexcept{return group_?group_->current(transfer_,key()):(remote_?remote_->current(transfer_,key()):no_private_members(transfer_));}
     bool image_disk()const{
         const auto file=stock_/(proof_.slot+".scop");
         return dropin_local::io::separate(transfer_,stock_)&&dropin_local::detail::single_cache_file(file)&&
@@ -52,12 +54,13 @@ class Run final {
     }
     bool disk()const{return image_disk()&&group_current();}
     Run(native_arrival_writer::Proof proof,std::filesystem::path stock,std::filesystem::path transfer,std::uint64_t now,
-        std::unique_ptr<menu_host_loaded_group::Travel> group)
-        :proof_(std::move(proof)),stock_(std::move(stock)),transfer_(std::move(transfer)),started_(now),group_(std::move(group)){}
+        std::unique_ptr<menu_host_loaded_group::Travel> group,std::unique_ptr<remote_live_group_save::Travel> remote)
+        :proof_(std::move(proof)),stock_(std::move(stock)),transfer_(std::move(transfer)),started_(now),group_(std::move(group)),remote_(std::move(remote)){}
 public:
     Run(Run&&)=default;Run(const Run&)=delete;
     static std::optional<Run> seal(const native_arrival_writer::Proof& proof,const std::filesystem::path& stock,
-        const std::filesystem::path& transfer,std::uint64_t now,std::unique_ptr<menu_host_loaded_group::Travel> group={})noexcept{
+        const std::filesystem::path& transfer,std::uint64_t now,std::unique_ptr<menu_host_loaded_group::Travel> group={},std::unique_ptr<remote_live_group_save::Travel> remote={},
+        std::optional<remote_live_group_save::Images> detached={})noexcept{
         try{
             const auto& a=proof.source_scope;const auto& b=proof.scope;
             if(!now||!a.valid()||!b.valid()||a.members.size()!=1||b.members.size()!=1||a.actor!=0||b.actor!=0||
@@ -67,9 +70,11 @@ public:
                !proof.world->object_digest||!proof.world->journal.digest||!proof.world->journal.bytes||
                proof.slot!="oxrmp_tr_"+std::to_string(proof.nonce)+"_"+std::to_string(proof.transaction)+"_1"||
                !checkpoint_file::valid_slot(proof.slot)||!dropin_local::seeded(transfer)||dropin_local::marker(transfer)!=proof.campaign)return {};
-            Run out(proof,stock,transfer,now,std::move(group));
+            if((group&&remote)||bool(remote)!=bool(detached))return {};
+            Run out(proof,stock,transfer,now,std::move(group),std::move(remote));
             if(!out.image_disk())return {};
             if(out.group_&&!out.group_->seal_arrival(proof,transfer))return {};
+            if(out.remote_&&!out.remote_->seal_arrival(proof,transfer,*detached))return {};
             return out.disk()?std::optional<Run>(std::move(out)):std::nullopt;
         }catch(...){return {};}
     }

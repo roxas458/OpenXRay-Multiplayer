@@ -156,7 +156,12 @@ void CUITalkWnd::OXRMP_Update(){
   if(offer.options.size()<limit){auto text=dialogue_view::label(row.second.c_str(),russian,96);if(!text.empty())offer.options.push_back({h,std::move(text)});}
  }
  if(offer.options.empty()||!offer.dialogue){OXRMP_Close();return;}
- native::talk_publish(offer);OXRMP_Commit(true);
+ native::talk_publish(offer);
+ // No subset masquerading as the full original stock list. This only
+ // stamps a read-only complete set from this actual native owner window.
+ if(native::shared_campaign()&&!m_oxrmpRowsOverflow&&offer.options.size()==m_oxrmpRows.size())native::talk_watch_seen(offer);
+ else native::talk_watch_end();
+ OXRMP_Commit(true);
 }
 void CUITalkWnd::OXRMP_ObserveOriginal(){
  using namespace oxrmp;

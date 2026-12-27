@@ -881,6 +881,7 @@ public:
     bool finish_authenticated_frame(){
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
         if(!finish_authenticated_admissions())return false;
+        drive_authenticated_gifts();
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         drive_authenticated_dialogues();
 #endif

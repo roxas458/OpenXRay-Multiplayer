@@ -7,7 +7,7 @@ inline dialogue_input::Frame input_frame(){
     return {Device.dwFrame,Device.dwWidth,Device.dwHeight,std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count())};
 }
-inline void draw(managed_dialogue_panel::Panel& panel){
+inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
     panel.painted(0,0,{});
     auto* font=UI().Font().pFontLetterica18Russian;
     if(!font||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
@@ -30,6 +30,7 @@ inline void draw(managed_dialogue_panel::Panel& panel){
         line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
     }
+    if(speech_only){font->SetColor(old);return;} // a voluntary watcher has no reply input
     if(!panel.ready()){font->SetColor(old);return;} // speech-only frame never admits reply keys
     y=std::max(top,float(Device.dwHeight)*.45f);const auto bottom=float(Device.dwHeight)-12.f;
     if(panel.active()){

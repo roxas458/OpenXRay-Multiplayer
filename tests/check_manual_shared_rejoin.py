@@ -70,7 +70,7 @@ assert 'world_epoch<=source_.owner.world_epoch' in run and 'phase_!=Phase::captu
 assert 'oxrmp_cp_153_' in run and 'Store::join' not in run and 'personal::starter' not in run
 new_game=rollback[rollback.index('void local_lineage_new_game()'):rollback.index('void local_lineage_loaded(')]
 assert 'manual_rejoin.reset()' in new_game
-travel=rollback[rollback.index('bool begin_travel()'):rollback.index('bool awaiting_actor()')]
+travel=rollback[rollback.index('bool begin_travel(bool remote_carry)'):rollback.index('bool awaiting_actor()')]
 assert 'manual_rejoin.reset()' in travel
 # Managed travel capture and the independently verified arrival writer must
 # use the same provider mode. Legacy-only env parsing used to veto all

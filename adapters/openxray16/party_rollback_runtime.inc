@@ -252,8 +252,12 @@ host_only_rollback::Life observer_life(float hp)noexcept{
     if(!g_actor->g_Alive()&&hp<=0.f)return host_only_rollback::Life::dead;
     return host_only_rollback::Life::unknown;
 }
-host_save_baseline::Context host_context(){
-    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||pending_inventory::managed_checkpoint_faulted()||native::ordinary_host_pending()||!safe_save()||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
+host_save_baseline::Context host_context(bool live_read=false){
+    // Talking to an original stock NPC does not invalidate the already
+    // immutable host source. Only dedicated read/route continuity callers
+    // may inspect it; ordinary stock writers still require !IsTalking().
+    const bool alive=live_read?(!checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f):safe_save();
+    if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||pending_inventory::managed_checkpoint_faulted()||native::ordinary_host_pending()||!alive||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
 void command(const RescueFrame& f){
@@ -380,6 +384,14 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight,bool remote_ca
     return !remote_capture&&!native_guest_host_runtime::checkpoint_clear();
 }
 bool native_write_blocked() noexcept{return native_checkpoint_inputs_blocked(false);}
+bool native_travel_preflight_blocked() noexcept{
+    // This is only preliminary acceptance of the actual local stock exit.
+    // prepare_menu_host must still capture every live/retired Handoff and
+    // retire its real native owner before the route can execute.
+    const bool remote=menu_host_package_requested()&&!dropin_local::opt_in()&&native::is_host()&&native::shared_campaign()&&
+        impl::r.package&&native::sync_members().empty();
+    return native_checkpoint_inputs_blocked(false,remote);
+}
 bool native_sleep_preflight_blocked() noexcept{return native_checkpoint_inputs_blocked(true);}
 bool native_custody_clear() noexcept {
     return !native::is_host()||!native::shared_campaign()||ground_native::checkpoint_clear();
@@ -659,30 +671,32 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
         return dropin_lineage::encode(*id);
     }catch(...){return {};}
 }
-std::optional<dropin_local::Manifest> host_local_package() noexcept{
-    using namespace impl;
+namespace impl {
+std::optional<dropin_local::Manifest> package_current(bool live_read=false) noexcept{
     try{
         if(!r.package||!host_package_requested())return {};
         const auto directory=host_package_directory();
         if(directory.empty()||loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=r.package->campaign||
            dropin_local::marker(directory)!=r.package->campaign||!dropin_local::seeded(directory))return {};
         if(menu_host_package_requested()&&!dropin_local::opt_in()&&(!native::session_ready()||!native::sync_members().empty()))return {};
-        const auto ctx=host_context();
+        const auto ctx=host_context(live_read);
         if(!ctx.valid()||r.package->base.epoch!=ctx.epoch||r.package->base.level!=ctx.level||!(r.package->world==ctx.world))return {};
         return r.package; // only the network-ready candidate; not an acknowledgment of guest state
     }catch(...){return {};}
 }
-save_world_witness::Scope host_writer_scope() noexcept{
-    using namespace impl;
+save_world_witness::Scope read_writer_scope(bool live_read=false) noexcept{
     try{
         if(!owner_epoch||!host_package_requested()||owner_epoch!=native::connection_epoch())return {};
-        const auto ctx=host_context();if(!ctx.valid()||owner_epoch!=ctx.epoch)return {};
+        const auto ctx=host_context(live_read);if(!ctx.valid()||owner_epoch!=ctx.epoch)return {};
         auto peers=native::sync_members(); // ready guests only, sorted; host excluded by this API
         if(peers.size()>7||(menu_host_package_requested()&&!dropin_local::opt_in()&&!peers.empty()))return {};
         peers.insert(peers.begin(),1);
         return {ctx.world,ctx.epoch,ctx.level,g_actor->ID(),std::move(peers)};
     }catch(...){return {};}
 }
+}
+std::optional<dropin_local::Manifest> host_local_package() noexcept{return impl::package_current();}
+save_world_witness::Scope host_writer_scope() noexcept{return impl::read_writer_scope();}
 bool arrival_owner_frame() noexcept{
     using namespace impl;
     return owner_epoch&&owner_epoch==native::connection_epoch()&&owner_epoch==r.epoch&&native::is_host()&&native::shared_campaign()&&
@@ -695,6 +709,17 @@ std::optional<HostPackageProof> host_package_proof() noexcept{
         if(!m|| !r.proof||!r.proof->data||!(m->base==r.proof->base)||m->campaign!=r.proof->campaign||
             !(r.proof->data->party==host_writer_scope()))return {};
         return HostPackageProof{*m,*r.proof}; // one actual marker read; not an install receipt
+    }catch(...){return {};}
+}
+bool host_source_admission_idle() noexcept{return impl::safe_save();}
+std::optional<HostPackageProof> host_live_package_proof() noexcept{
+    using namespace impl;
+    try{
+        if(!menu_host_package_requested()||dropin_local::opt_in())return {};
+        const auto p=package_current(true);const auto owner=read_writer_scope(true);
+        if(!p||!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0||!r.proof||!r.proof->data||
+           !(p->base==r.proof->base)||p->campaign!=r.proof->campaign||!(r.proof->data->party==owner))return {};
+        return HostPackageProof{*p,*r.proof};
     }catch(...){return {};}
 }
 std::optional<save_world_witness::Proof> host_world_proof() noexcept{
@@ -711,6 +736,49 @@ std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noex
         if(!actor||!actor->m_bALifeControl||actor->ID!=live.actor||sim->objects().object(actor->ID,true)!=actor)return {};
         return private_loaded.current(loaded_lineage,live.world,live.level,live.actor,native_reader_world());
     }catch(...){return {};}
+}
+namespace impl {
+std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std::string& target,std::uint64_t nonce,
+    std::uint64_t changer,std::uint32_t transaction)noexcept{
+    try{
+        if(!nonce||!changer||!transaction||remote_manual||r.remote_packet_owner||r.remote_save||r.late_writer||
+           pending_inventory::managed_requested()||pending_inventory::route_enabled()||native_travel_preflight_blocked()||
+           !native_custody_clear()||checkpoints::travel_active()||!native::companion_authority().open()||
+           !Level().Server||!g_actor||g_actor->ID()!=0)return {};
+        const auto both=host_live_package_proof();const auto history=native_reader_world();const auto owner=read_writer_scope(true);
+        const auto transfer=host_package_directory();
+        if(!both||!owner.valid()||!history.scene||!history.load||!dropin_local::io::separate(transfer,directory()))return {};
+        const auto& package=both->package;
+        auto destination=package.target;destination.adapter="openxray16:"+target;
+        if(!bootstrap::compatible_world(destination,package.target)||campaign_level_id(destination.adapter)==owner.level)return {};
+        const auto* story=ai().alife().graph().actor();auto& host=*Level().Server;const auto* local=host.GetServerClient();
+        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+           !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
+           Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||ai().alife().objects().object(0,true)!=story)return {};
+        // An existing unconsumed fresh starter provenance cannot be silently
+        // converted into an old returning profile by changing native scene.
+        auto& fresh=remote_live_group_save::first_bank();
+        if(fresh.receipt&&history.load>fresh.load)fresh.receipt.reset();
+        if(fresh.receipt)return {};
+        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,true);
+        const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
+        if(!approved)return {};
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(package.target,package.campaign,key,*approved);
+        if(group.status!=personal::Status::restored||group.members.empty())return {};
+        const remote_live_group_save::Source source{{package.target,package.world,package.campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
+        auto images=native_guest_host_runtime::capture_remote_checkpoint(source);if(!images)return {};
+        auto capture=remote_live_group_save::Capture::begin(source,owner,transfer,*approved,std::move(*images));if(!capture)return {};
+        if(!(read_writer_scope(true)==owner)||!(native_reader_world()==history)||native_travel_preflight_blocked()||!native_custody_clear())return {};
+        // Real inverse while the original roles and exact bags still exist.
+        // Leave the prior immutable package available for source recovery if
+        // stock departure is rejected. No new destination until its writer.
+        native::fence_dropin_base();
+        const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
+        if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(read_writer_scope(true),transfer,*retired))return {};
+        return std::make_unique<remote_live_group_save::Travel>(std::move(*capture),std::move(destination),nonce,changer,transaction);
+    }catch(...){return {};}
+}
 }
 bool manual_remote_load_server_blocked() noexcept{
     return menu_host_package_requested()&&native::is_host()&&native::shared_campaign()&&
@@ -1642,11 +1710,19 @@ bool loot_snapshot_only() noexcept {
         r.event_returned || r.ticket || checkpoints::travel_active();
     return ground_gate::passive(host,r.host.phase(),host?r.host.current():r.guest.current(),r.level,true,r.busy,unsafe);
 }
-bool begin_travel(){
+bool begin_travel(bool remote_carry){
     using namespace impl;
     if(!native::shared_campaign())return true;
     if(!native::is_host()||blocks_travel()||!disarm_travel(r.host,r.guest,now()))return false;
-    fence_local();observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
+    if(remote_carry){
+        // Authentic live-party route already completed the physical inverse.
+        // Keep only the previous immutable group/package as recovery source
+        // until actual stock departure. host_context refuses active travel;
+        // the actual scene teardown still drops all old package authority.
+        if(!r.package||!r.proof||!private_owner_retired()||native_write_blocked())return false;
+        r.observer_checkpoint.fence();native::fence_dropin_base();origin::invalidate();
+    }else fence_local();
+    observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
     manual_cross_load_cancel();cold_load.reset();r.life.stop();
     // Send invalidation on the reliable channel before the local route request.

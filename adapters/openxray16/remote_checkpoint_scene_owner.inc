@@ -128,6 +128,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
     managed_dialogue_panel::Panel dialogue_;
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+    dialogue_watch_display::View watch_;
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
@@ -281,6 +284,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!shown&&!closing_);
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         dialogue_.blur();
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        watch_.leave();
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         inventory_actions_.focus(false);
@@ -468,6 +474,18 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
         if(input_active_)if(const auto intent=dialogue_.take())
             (void)source_.socket->submit_checkpoint_native_dialogue(*approval,*own,intent->verb,intent->token,intent->row);
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        if(dialogue_.active()||!input_active_
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+           ||journal_.visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+           ||(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)
+#endif
+           )watch_.leave();
+        (void)source_.socket->set_checkpoint_native_dialogue_watch(*own,watch_.joined());
+        watch_.update(source_.socket->checkpoint_native_dialogue_watch(*own));
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         // The signed OR feedback has really been installed and its actual
@@ -486,6 +504,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             else{
                 (void)source_.socket->subscribe_checkpoint_native_bag(*own);
                 bag_page_.update(source_.socket->checkpoint_native_bag_view(*own));
+#if defined(OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT)
+                const auto scene=source_.socket->checkpoint_native_scene_view(*own);
+                bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample.body.position);
+                bag_page_.response(source_.socket->checkpoint_native_gift_view(*own));
+                if(const auto choice=bag_page_.take())bag_page_.submitted(source_.socket->submit_checkpoint_native_gift(*own,*choice));
+#endif
             }
         }
 #endif
@@ -621,6 +645,10 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        if(watch_.input(key,down,motion_accepted_&&input_active_&&persistent_.motion_receipt()&&!dialogue_.active()))return;
+        if(watch_.joined()&&(key==SDL_SCANCODE_E||(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8)))return;
+#endif
         if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())dialogue_.blur();
         else{
             const auto frame=managed_dialogue_display::input_frame();
@@ -781,6 +809,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
                 dialogue_.clear(); // no cached offer/keypress/speech during a lost native role source
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+                watch_.clear();
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
                 inventory_actions_.update({},false);
@@ -857,7 +888,12 @@ public:
                 [[maybe_unused]] const auto journal_bottom=journal_.draw(journal_top,1u); // compact current objective + J hint
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+                managed_dialogue_display::draw(dialogue_,watch_.joined());
+                if(!dialogue_.active())watch_.draw(font,ru);
+#else
                 managed_dialogue_display::draw(dialogue_);
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
@@ -901,6 +937,9 @@ public:
         if(journal_press(key))return;
 #endif
         if(key==SDL_SCANCODE_ESCAPE){
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+            if(watch_.joined()){watch_.leave();return;}
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
             if(!closing_&&motion_accepted_&&input_active_&&persistent_.motion_receipt()&&dialogue_.active()){
                 dialogue_.key(9,true,managed_dialogue_display::input_frame());return;
@@ -914,7 +953,11 @@ public:
     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
     void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
-    void IR_OnMouseMove(int x,int y)override{if(!closing_
+    void IR_OnMouseMove(int x,int y)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(bag_visible()){bag_page_.move(x,y);return;}
+#endif
+        if(!closing_
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         &&!bag_visible()
 #endif
@@ -930,6 +973,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         dialogue_.blur();
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        watch_.leave();
+#endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         inventory_actions_.focus(false);
@@ -939,6 +985,9 @@ public:
 #endif
         IInputReceiver::IR_OnDeactivate();}
     void IR_OnMousePress(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(bag_visible()){bag_page_.mouse(key);return;} // a gift click is never a gameplay/PM input edge
+#endif
         if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(key==MOUSE_1){
@@ -975,6 +1024,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         dialogue_.clear();
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        watch_.clear();
+#endif
 #endif
         if(grab_saved_){if(pInput)pInput->GrabInput(old_grab_);grab_saved_=false;}
 #endif

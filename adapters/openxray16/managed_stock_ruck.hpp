@@ -245,9 +245,9 @@ private:
     }
     std::optional<TransferReceipt> move_unit(StockRuck& target,std::size_t n,u16 keep_logical,
         const TransferScope& scope,const Exact& exact,const std::function<bool()>& current,std::optional<std::size_t> put_back={}){
-        // No public caller exists in the one-paired-member runtime. A future
-        // live caller must prove two current admitted roles, same scene,
-        // full grouped save eligibility and no action/recovery fence.
+        // Trusted native live callers must prove two current admitted roles,
+        // same scene, full grouped save eligibility and no action/recovery
+        // fence before moving the exact same object and child ticket.
         if(this==&target||&actor_==&target.actor_||&se_==&target.se_||&client_==&target.client_||
            &actor_==g_actor||&target.actor_==g_actor||!current||!exact||n>=units_.size()||!scope.owner.alive())return {};
         if(!units_[n].ticket||!debit::supply(units_[n].kind))return {};
