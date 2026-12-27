@@ -3,6 +3,7 @@
 // independent actor/backpack. The default observer/off paths never create Run.
 #include "private_route_hooks.hpp"
 #include "pending_inventory_hooks.hpp"
+#include "menu_host_route.hpp"
 namespace oxrmp::private_route_native {
 namespace {
 using Run=private_route_run::Run;
@@ -12,6 +13,8 @@ using Capture=personal_checkpoint_native::Capture;
 using State=personal_checkpoint_native::CaptureState;
 namespace pr=personal_route_carry;
 std::unique_ptr<Run> run;
+std::optional<menu_host_route::Run> menu_run;
+bool menu_writing=false;
 std::optional<private_route_run::ArrivalExport> follow;
 // Value-only reservation left by an actual committed departure. A failed
 // replacement SceneLife may burn Run, but must not thereby turn the very
@@ -44,7 +47,7 @@ std::optional<pr::Owner> fresh_owner(){
 enum class Preparation{unused,captured,blocked};
 Preparation prepare(const std::string& level_name,std::uint32_t graph,std::uint32_t node,const pr::Point& position,const pr::Point& angle,
                     std::uint64_t nonce,std::uint64_t changer,std::uint32_t transaction)noexcept{
-    if(run||follow||expected_departure)return Preparation::blocked;
+    if(run||follow||menu_run||expected_departure)return Preparation::blocked;
     auto source=pending_inventory::prepare_route_source();
     if(source.capture.state==State::unused)return Preparation::unused;
     if(source.capture.state!=State::captured||!source.owner)return Preparation::blocked;
@@ -74,7 +77,23 @@ bool seal(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
     if(run){run->invalidate();run.reset();scenes.clear();}
     return false;
 }
+bool seal_menu_host(const std::optional<native_arrival_writer::Proof>& proof)noexcept{
+    try{
+        if(!proof||run||follow||menu_run||expected_departure||!party_rollback::menu_host_marked()||
+           !native::sync_members().empty()||!party_rollback::impl::private_owner_retired()||
+           !scenes.capture_source(actual_scene()))return false;
+        auto next=menu_host_route::Run::seal(*proof,party_rollback::impl::directory(),party_rollback::host_package_directory(),party_rollback::impl::now());
+        if(!next){scenes.clear();return false;}
+        menu_run.emplace(std::move(*next));return true;
+    }catch(...){scenes.clear();return false;}
+}
 void departed(bool ok)noexcept{
+    if(menu_run){
+        try{
+            if(ok&&scenes.departed(actual_scene())&&menu_run->departed()){expected_departure=menu_run->slot();return;}
+        }catch(...){}
+        invalidate();return;
+    }
     if(!run)return;
     if(run->phase()==Phase::prepared){abort_unsealed(false);return;}
     // Preserve the intended exact local reserved slot even if an unexpected
@@ -86,7 +105,7 @@ void departed(bool ok)noexcept{
     if(!ok||!scenes.departed(actual_scene())||!run->departed(ok)){run->invalidate();run.reset();scenes.clear();}
 }
 void invalidate()noexcept{
-    follow.reset();
+    follow.reset();menu_run.reset();menu_writing=false;
     abort_unsealed(false);
     if(run){run->invalidate();run.reset();}
     scenes.clear();
@@ -103,7 +122,7 @@ void scene_birth(const void* scene)noexcept{
 void scene_teardown(const void* scene,bool retiring)noexcept{
     // Stock calls both net_Stop and ~CLevel. Preserve repeated retirement
     // ONLY of the exact old CLevel birth, even after normal State was reset.
-    if((run||follow)&&!scenes.teardown(scene,retiring))invalidate();
+    if((run||follow||menu_run)&&!scenes.teardown(scene,retiring))invalidate();
 }
 bool requires_arrival_pin(const char* slot)noexcept{
     // Do not turn a wrong-thread attempt into an ordinary disk fallback.
@@ -111,15 +130,25 @@ bool requires_arrival_pin(const char* slot)noexcept{
         (run&&run->requires_reader(slot));
 }
 party_disk::Pinned loading_image(const char* slot)noexcept{
+    if(menu_run){
+        return expected_departure&&slot&&*expected_departure==slot&&scenes.destination(actual_scene())?
+            menu_run->pin(slot,party_rollback::impl::now()):party_disk::Pinned{};
+    }
     if(!expected_departure||!slot||*expected_departure!=slot||!run||!run->owner_thread()||!run->expected_slot(slot)||
        !scenes.destination(actual_scene())||run->phase()!=Phase::departing)return {};
     return run->pin_input(slot);
 }
 bool arrival_input_consumed(const char* slot)noexcept{
+    if(menu_run)return expected_departure&&slot&&*expected_departure==slot&&scenes.destination(actual_scene())&&menu_run->consumed();
     return expected_departure&&slot&&*expected_departure==slot&&
         run&&run->owner_thread()&&run->expected_slot(slot)&&scenes.destination(actual_scene())&&run->phase()==Phase::read;
 }
 bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noexcept{
+    if(menu_run){
+        if(!expected_departure||!slot||*expected_departure!=slot){abandon_arrival_input();return true;}
+        if(tagged||!scenes.destination(actual_scene())||!menu_run->input(slot,bytes,n,party_rollback::impl::now())){invalidate();return false;}
+        return true;
+    }
     if(follow){abandon_arrival_input();return true;} // a different actual native load ends this writer intent
     if(!run){
         if(expected_departure&&slot&&*expected_departure==slot)return false;
@@ -144,6 +173,12 @@ bool load_input(const char* slot,const void* bytes,std::size_t n,bool tagged)noe
 }
 bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>& actual,
                        const char* level_name,std::uint32_t graph,std::uint32_t node)noexcept{
+    if(menu_run){
+        if(expected_departure&&scenes.destination(actual_scene())&&actual&&menu_run->loaded(*actual,graph,node,party_rollback::impl::now())){
+            expected_departure.reset();return true;
+        }
+        abandon_arrival_input();return false;
+    }
     if(!run){
         const bool unrelated=!expected_departure;
         expected_departure.reset();return unrelated;
@@ -160,6 +195,40 @@ bool loaded_checkpoint(const std::optional<pending_inventory::LoadedCheckpoint>&
     }catch(...){}
     abandon_arrival_input();return false;
 }
+bool menu_rejoin_waiting()noexcept{return menu_run&&menu_run->waiting();}
+bool menu_rejoin_expired(std::uint64_t now)noexcept{return !menu_run||menu_run->expired(now);}
+namespace {
+std::optional<save_world_witness::Scope> menu_fresh_scope(){
+    if(!menu_run||!scenes.destination(actual_scene())||!party_rollback::menu_host_marked()||!native::session_ready()||
+       native::ordinary_host_pending()||!native::sync_members().empty()||!party_rollback::impl::private_owner_retired()||
+       !party_rollback::impl::safe_save()||!native::companion_authority().open()||!Level().Server||!g_actor||g_actor->ID()!=0)return {};
+    const auto scope=party_rollback::host_writer_scope();if(!scope.valid()||scope.actor!=0||scope.members.size()!=1)return {};
+    auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
+    if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+       !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+       !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story)return {};
+    return scope;
+}
+}
+std::optional<std::string> prepare_menu_rejoin(std::uint32_t generation)noexcept{
+    try{
+        if(!menu_rejoin_waiting())return {};
+        const auto owner=menu_fresh_scope();const auto loaded=party_rollback::host_loaded_checkpoint();
+        if(!owner||!loaded)return {};
+        auto slot=menu_run->prepare(*owner,*loaded,party_rollback::host_package_directory(),generation,party_rollback::impl::now());
+        menu_writing=slot.has_value();return slot;
+    }catch(...){return {};}
+}
+bool menu_rejoin_writing()noexcept{return menu_writing&&menu_run.has_value();}
+bool enter_menu_rejoin_writer(const char* slot)noexcept{
+    try{
+        if(!menu_rejoin_writing())return false;
+        const auto owner=menu_fresh_scope();const auto loaded=party_rollback::host_loaded_checkpoint();
+        return owner&&loaded&&menu_run->enter(slot,*owner,*loaded,party_rollback::host_package_directory(),party_rollback::impl::now());
+    }catch(...){return false;}
+}
+bool menu_rejoin_entered()noexcept{return menu_run&&menu_run->entered();}
+void finish_menu_rejoin()noexcept{menu_run.reset();menu_writing=false;scenes.clear();}
 bool arrival_rejoin_waiting()noexcept{
     return !follow&&run&&run->phase()==Phase::loaded&&pending_inventory::managed_requested();
 }

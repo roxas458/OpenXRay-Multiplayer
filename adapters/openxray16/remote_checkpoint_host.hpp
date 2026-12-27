@@ -4,6 +4,7 @@
 #include "party_rollback_hooks.hpp"
 #include "bridge.hpp"
 #include "remote_host_transport.hpp"
+#include "remote_native_owner_startup.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/local_lifetime.hpp"
@@ -37,6 +38,9 @@ class HostTransfer final {
     std::array<bool,invitation_count> copied_{},fresh_{};
     unsigned next_invite_{};
     std::vector<remote_member_auth::CredentialPtr> approved_;
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    remote_native_owner_startup::Bank startup_;
+#endif
     std::string ip_;std::uint16_t port_{};
     HostState state_=HostState::off;
     Clock::time_point checked_{};
@@ -52,6 +56,9 @@ class HostTransfer final {
         }catch(...){return false;}
     }
     void close(HostState result)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+        startup_.clear();
+#endif
         if(source_life_)source_life_->retire();
         if(listener_life_){
             native::stop_remote_checkpoint_listener(connection_,listener_life_->mark());
@@ -159,6 +166,19 @@ public:
                    !native::pump_remote_checkpoint_listener(connection_,listener_life_->mark())){
                     close(HostState::refused);return;
                 }
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+                // Independently prepare a bounded member-specific custody
+                // source once per authenticated request. A ready source
+                // does not activate a CActor, lease, or multiplayer Ready.
+                if(mounted_&&party_rollback::menu_host_package_requested()&&
+                   startup_.begin(listener_life_->mark(),mounted_->witness().digest,true)){
+                    const bool visited=native::visit_remote_checkpoint_native_requests(connection_,listener_life_->mark(),
+                        [this](const Endpoint& actual,const checkpoint_transfer::NativeRequest& request){
+                            startup_.observe(actual,request);return true;
+                        });
+                    if(visited)startup_.finish();else startup_.clear();
+                }else startup_.clear();
+#endif
             }
         }catch(...){close(HostState::refused);}
     }
@@ -167,6 +187,13 @@ public:
     unsigned waiting_for_native_owner()const noexcept{
         if(state_!=HostState::offering||!listener_life_||!source_current())return 0;
         return native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
+    }
+    unsigned prepared_member_sources()const noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+        return state_==HostState::offering&&listener_life_&&source_current()?startup_.count():0;
+#else
+        return 0;
+#endif
     }
     unsigned invitation_index()const noexcept{return next_invite_;}
     static constexpr unsigned guest_slots()noexcept{return invitation_count;}

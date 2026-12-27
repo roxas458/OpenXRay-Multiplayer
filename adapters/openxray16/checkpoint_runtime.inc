@@ -27,7 +27,7 @@ struct State {
     checkpoint::Host host; checkpoint::Guest guest; std::optional<Exit> exit;
     std::optional<SyncFrame> arrival_frame;
     Clock::time_point until{},queued_at{},last_guest_save{};
-    std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false,private_carry=false;
+    std::string slot; bool permit=false,replaying=false,frozen=false,unaccompanied=false,native_started=false,private_carry=false,menu_carry=false;
     std::uint64_t epoch=0;
 };
 State s;
@@ -81,7 +81,7 @@ std::optional<native_arrival_writer::Live> arrival_live(){
     // The exact same local provider that captured the private route must
     // authorize its native writer. Do not separately re-parse legacy item
     // modes: that excluded actual managed-first/managed-returning arrivals.
-    if(!pending_inventory::route_enabled()||
+    if((!pending_inventory::route_enabled()&&!s.menu_carry)||
        !s.unaccompanied||!s.frozen||!s.replaying||!s.native_started||!s.exit||!s.arrival_frame||
        s.epoch!=native::connection_epoch()||!party_rollback::arrival_owner_frame()||!local_ready()||
        native::ordinary_host_pending()||!native::sync_members().empty()||native::campaign_level()!=s.exit->level||
@@ -101,7 +101,7 @@ std::optional<native_arrival_writer::Live> arrival_live(){
     const auto at=campaign_level_id(std::string("openxray16:")+point->second.name().c_str());
     const auto world=campaign_world::capture();const auto manifest=native::campaign_manifest();const auto colon=manifest.rfind(':');
     if(!at||!world.valid()||colon==std::string::npos||party_profile::manifest(world,manifest.substr(colon+1))!=manifest)return {};
-    const auto dir=dropin_local::configured();const auto campaign=dropin_local::marker(dir);const auto lineage=party_rollback::local_lineage_for_write(false);
+    const auto dir=party_rollback::host_package_directory();const auto campaign=dropin_local::marker(dir);const auto lineage=party_rollback::local_lineage_for_write(false);
     if(!campaign||!lineage||*lineage!=dropin_lineage::encode(*campaign))return {}; // never seed a route's lineage
     const auto& registry=sim.registry(static_cast<CGameTaskRegistry*>(nullptr));
     auto& manager=Level().GameTaskManager();const auto* canonical=stock_quest::owner_rows(registry);
@@ -138,7 +138,7 @@ void send_all(const SyncFrame& f){
     for(auto& row:s.host.peers)if(!native::sync_send(row.first,f)&&f.verb!=SyncVerb::commit)row.second=SyncVerb::failed;
 }
 void release_fence() {
-    arrival_pass.reset();s.arrival_frame.reset();private_route_native::cancel_before_writer();s.private_carry=false;
+    arrival_pass.reset();s.arrival_frame.reset();private_route_native::cancel_before_writer();s.private_carry=false;s.menu_carry=false;
     if(s.frozen && s.epoch==native::connection_epoch())native::sync_thaw_travel();
     s.frozen=false;s.unaccompanied=false;s.native_started=false;
 }
@@ -212,6 +212,12 @@ bool gate_exit(NET_Packet& p) {
     if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle){
         if(!native::shared_campaign())return false;
         if(!x||sequence==UINT32_MAX){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
+        // A marked launcherless host must preserve the exact campaign
+        // namespace across a verified native arrival, even with no guests.
+        const bool menu_carry=party_rollback::menu_host_marked();
+        if(menu_carry&&!menu_host_route::no_private_members(party_rollback::host_package_directory())){
+            notice("Marked host campaign directory or private group cannot be safely carried; load its verified checkpoint before travel.");return true;
+        }
         std::optional<SyncFrame> private_frame;
         if(private_mode){
             private_frame=SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
@@ -230,7 +236,7 @@ bool gate_exit(NET_Packet& p) {
         const SyncFrame f=private_frame?*private_frame:SyncFrame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
         ++sequence;
         s.exit=*x;s.slot=slot_for(f,true);s.queued_at=Clock::now();s.arrival_frame=f;
-        s.unaccompanied=true;s.replaying=true;
+        s.unaccompanied=true;s.replaying=true;s.menu_carry=menu_carry;
         return false;
     }
     if(!x){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
@@ -262,7 +268,15 @@ bool confirmed_route(NET_Packet& p) {
 bool begin_native_route(NET_Packet& p) {
     if(!requires_shared_world())return true;
     if(s.native_started || !confirmed_route(p))return false;
-    s.native_started=true;prepare_arrival_witness();return true;
+    s.native_started=true;if(!s.menu_carry)prepare_arrival_witness();return true;
+}
+bool after_native_route_callback() noexcept{
+    // The original guide/level transition callback may legitimately update
+    // stock task phases. For a launcherless, no-private-member host, witness
+    // that actual post-callback source before the stock actor moves graph.
+    if(!s.menu_carry)return true;
+    if(!s.native_started||arrival_pass)return false;
+    prepare_arrival_witness();return bool(arrival_pass);
 }
 // All following hooks are diagnostic and side-effect free except allocation of
 // ONE immutable verified byte image. The stock exclusive writer's actual bool
@@ -294,7 +308,8 @@ bool finish_arrival_witness(bool native_success) noexcept{
     const bool custody=party_rollback::native_custody_clear()&&!party_rollback::native_write_blocked();
     if(!custody)proof.reset();
     const bool group_accepted=!s.private_carry||private_route_native::seal(proof);
-    const bool accepted=custody&&group_accepted;
+    const bool menu_accepted=!s.menu_carry||private_route_native::seal_menu_host(proof);
+    const bool accepted=custody&&group_accepted&&menu_accepted;
     if(s.private_carry&&!accepted)Msg("! OXRMP: private destination group not sealed; stock departure vetoed");
     else if(proof)Msg("OXRMP: verified stock exclusive arrival writer: target %llu, graph %u node %u, %llu bytes, receipt %llu, journal digest %llu (%s)",
         static_cast<unsigned long long>(proof->scope.level),unsigned(proof->target.graph),unsigned(proof->target.node),
@@ -303,8 +318,8 @@ bool finish_arrival_witness(bool native_success) noexcept{
     return accepted;
 }
 void travel_outcome(bool ok) {
-    if(s.private_carry)private_route_native::departed(ok);
-    s.private_carry=false;arrival_pass.reset();s.arrival_frame.reset();
+    if(s.private_carry||s.menu_carry)private_route_native::departed(ok);
+    s.private_carry=false;s.menu_carry=false;arrival_pass.reset();s.arrival_frame.reset();
     if(s.unaccompanied){
         s.replaying=false;s.permit=false;s.slot.clear();s.exit.reset();
         if(!ok){release_fence();notice("Host arrival save failed; staying on the source level.");}

@@ -498,6 +498,25 @@ unsigned remote_checkpoint_native_waiting(std::uint64_t expected,const lifetime:
     (void)expected;(void)listener;return 0;
 #endif
 }
+bool visit_remote_checkpoint_native_requests(std::uint64_t expected,const lifetime::Mark& listener,
+    const RemoteCheckpointRequestVisitor& visit)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        if(!visit||!remote_checkpoint_listener_current(expected,listener))return false;
+        const auto* actual=endpoint.get();
+        const auto requests=actual->checkpoint_native_guest_requests();
+        if(requests.size()>bootstrap::max_managed_guests)return false;
+        for(const auto& row:requests){
+            if(!row.live()||endpoint.get()!=actual||!remote_checkpoint_listener_current(expected,listener)||
+               !visit(*actual,row))return false;
+            if(endpoint.get()!=actual||!row.live()||!remote_checkpoint_listener_current(expected,listener))return false;
+        }
+        return true;
+    }catch(...){return false;}
+#else
+    (void)expected;(void)listener;(void)visit;return false;
+#endif
+}
 void stop_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
     if(expected&&expected==epoch&&remote_checkpoint_attachment&&remote_checkpoint_attachment->same_retirement_origin(listener))
         retire_remote_checkpoint_attachment();

@@ -240,7 +240,8 @@ class Dialog final: public CUIDialogWnd {
             if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
             const auto waiting=host.waiting_for_native_owner();
             if(state==remote_join_menu::HostState::offering&&waiting)
-                map_assets_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3").c_str());
+                map_assets_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3"+
+                    remote_join_menu::profiles_prepared(ru_)+std::to_string(host.prepared_member_sources())+"/3").c_str());
             else map_assets_->SetText("");
         }
     }

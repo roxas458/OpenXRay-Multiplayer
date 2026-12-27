@@ -1,6 +1,7 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "remote_host_campaign.hpp"
+#include "menu_host_route.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -357,6 +358,14 @@ bool native_custody_clear() noexcept {
 }
 bool menu_host_package_requested() noexcept{return menu_session::native_menu_host_requested();}
 bool host_package_requested() noexcept{return dropin_local::opt_in()||menu_host_package_requested();}
+bool menu_host_marked() noexcept{return menu_host_package_requested()&&impl::loaded_lineage.kind==dropin_lineage::Kind::marked;}
+bool requires_loaded_roster(const void* bytes,std::size_t n)noexcept{
+    return host_package_requested()||(CallOfPripyatMode&&dropin_lineage::inspect(bytes,n).kind==dropin_lineage::Kind::marked);
+}
+bool preserve_marked_lineage()noexcept{
+    return CallOfPripyatMode&&menu_session::wants_campaign()&&menu_host_package_requested()&&
+        (impl::loaded_lineage.kind==dropin_lineage::Kind::marked||impl::loaded_lineage.kind==dropin_lineage::Kind::broken);
+}
 std::filesystem::path host_package_directory() noexcept{
     using namespace impl;
     try{
@@ -402,9 +411,11 @@ void local_lineage_new_game() noexcept {
 void local_lineage_loaded(const void* bytes,std::size_t n,bool exact_registry) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
     // NOT evidence that a guest has loaded/applied the correct world or gear.
-    impl::loaded_lineage=host_package_requested()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
-    const auto* role=menu_session::launch_value("OXRMP_MODE");
-    impl::loaded_registry_bad=role&&!std::strcmp(role,"host")&&impl::loaded_lineage.kind==dropin_lineage::Kind::marked&&!exact_registry;
+    // A normal title/solo stock load may precede the explicit Host menu.
+    // Retain its inert local marker and actual registry result now; no
+    // private directory claim, network publication or solo save write.
+    impl::loaded_lineage=CallOfPripyatMode?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
+    impl::loaded_registry_bad=impl::loaded_lineage.kind==dropin_lineage::Kind::marked&&!exact_registry;
     if(impl::loaded_registry_bad)Msg("! OXRMP: actual native ALife registry does not match marked save; shared rejoin and new shared writes fenced");
     managed_guest_attribution::stage_loaded(bytes,n); // parse the very same decompressed native reader, inert until loaded graph
 }
@@ -413,8 +424,15 @@ bool managed_attribution_load_completed() noexcept {
     try{
         std::optional<managed_guest_attribution::Context> actual;
         if(!loaded_registry_bad&&loaded_lineage.kind==dropin_lineage::Kind::marked){
-            const auto world=campaign_world::capture();const auto marked=dropin_local::marker(host_package_directory());
-            if(world.valid()&&marked&&*marked==loaded_lineage.id)actual=managed_guest_attribution::Context{world,loaded_lineage.id};
+            const auto world=campaign_world::capture();
+            // Actual stock reader history can be retained inert while Solo;
+            // later Host still requires its independently resolved private
+            // namespace. Existing selected host modes require it now.
+            if(world.valid()){
+                if(!host_package_requested())actual=managed_guest_attribution::Context{world,loaded_lineage.id};
+                else if(const auto marked=dropin_local::marker(host_package_directory());marked&&*marked==loaded_lineage.id)
+                    actual=managed_guest_attribution::Context{world,loaded_lineage.id};
+            }
         }
         return managed_guest_attribution::complete_native_load(actual);
     }catch(...){return managed_guest_attribution::complete_native_load({});}
@@ -493,7 +511,8 @@ save_world_witness::Scope host_writer_scope() noexcept{
 }
 bool arrival_owner_frame() noexcept{
     using namespace impl;
-    return owner_epoch&&owner_epoch==native::connection_epoch()&&owner_epoch==r.epoch&&native::is_host()&&native::shared_campaign()&&dropin_local::opt_in();
+    return owner_epoch&&owner_epoch==native::connection_epoch()&&owner_epoch==r.epoch&&native::is_host()&&native::shared_campaign()&&
+        (dropin_local::opt_in()||menu_host_marked());
 }
 std::optional<save_world_witness::Proof> host_world_proof() noexcept{
     using namespace impl;
@@ -669,6 +688,7 @@ bool publish_local()noexcept{
         const auto dir=host_package_directory();
         if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
             loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return false;
+        if(menu_host_package_requested()&&!menu_host_route::no_private_members(dir))return false;
         const auto ctx=host_context();if(!ctx.valid())return false;
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
         return r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
@@ -985,6 +1005,7 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
     using namespace impl;
     try{
         if(!r.rejoin_writing||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
+        if(private_route_native::menu_rejoin_writing())return private_route_native::enter_menu_rejoin_writer(local_slot);
         if(!r.rejoin&&!r.manual_rejoin)return private_route_native::enter_arrival_rejoin_writer(local_slot);
         const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
         if(!ctx||!loaded)return false;
@@ -993,6 +1014,32 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
     }catch(...){return false;}
 }
 namespace impl {
+void menu_rejoin_export(std::uint64_t t){
+    if(!private_route_native::menu_rejoin_waiting())return;
+    const auto fail=[](){private_route_native::finish_menu_rejoin();r.rejoin_writing=false;
+        notify("New location host snapshot not verified. Save a new marked host checkpoint manually.",
+            u8"Снимок новой локации не подтверждён. Сохраните новую общую точку вручную.");};
+    try{
+        if(r.package){private_route_native::finish_menu_rejoin();return;}
+        if(private_route_native::menu_rejoin_expired(t)||!menu_host_marked()||loaded_registry_bad||r.managed_frozen){fail();return;}
+        if(!session()||native::ordinary_host_pending()||native_write_blocked()||!native_custody_clear()||
+           !safe_save()||Device.Paused()||r.busy||r.committed||r.ticket||manual.held||!native::sync_members().empty())return;
+        if(baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
+        const auto slot=private_route_native::prepare_menu_rejoin(baseline_sequence+1);
+        if(!slot){if(!private_route_native::menu_rejoin_waiting())fail();return;} // actual owner may not be ready yet
+        const auto* path=FS.get_path("$game_saves$")->m_Path;
+        if(!path||std::strlen(path)+slot->size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)){fail();return;}
+        r.rejoin_writing=true;const auto generation=baseline_sequence;
+        host_save_started();
+        const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot->c_str(),true);
+        const bool entered=private_route_native::menu_rejoin_entered();
+        if(wrote&&entered)host_save_completed();else personal_checkpoint_native::finish(false);
+        if(!r.package||r.package->base.generation<=generation){fail();return;}
+        private_route_native::finish_menu_rejoin();r.rejoin_writing=false;
+        notify("New native host location checkpoint verified. A fresh remote offer may be opened.",
+            u8"Новая общая точка хоста подтверждена. Можно открыть новый снимок входа.");
+    }catch(...){personal_checkpoint_native::finish(false);fail();}
+}
 void rejoin_export(std::uint64_t t){
     const bool manual_ready=!r.rejoin&&r.manual_rejoin&&r.manual_rejoin->ready();
     const bool arrival=!r.rejoin&&!manual_ready&&private_route_native::arrival_rejoin_waiting();
@@ -1109,12 +1156,12 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     private_loaded.clear();
     const auto* role=menu_session::launch_value("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
-    const bool native_input=private_input&&dropin_local::opt_in()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n,native_reader_world());
+    const bool native_input=private_input&&host_package_requested()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n,native_reader_world());
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission
     // to use the newest disk candidate. Require the exact existing group
     // or an explicit first mode with no private namespace at reader start.
-    if(native_input&&!tagged&&!native::session_ready()&&!r.manual_rejoin&&!cross_load&&
+    if(native_input&&dropin_local::opt_in()&&!tagged&&!native::session_ready()&&!r.manual_rejoin&&!cross_load&&
        pending_inventory::managed_requested()&&menu_session::wants_campaign()&&checkpoint_options::shared()){
         try{
             const auto transfer=dropin_local::configured();
@@ -1404,6 +1451,7 @@ void tick(){
             }
         }
     }
+    menu_rejoin_export(t);
     rejoin_export(t);
     if(!std::isfinite(hp))return;
     const bool alive=g_actor->g_Alive()&&hp>0.f;

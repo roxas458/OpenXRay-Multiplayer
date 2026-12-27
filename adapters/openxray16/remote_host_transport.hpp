@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/endpoint.hpp"
+#include <functional>
 
 // Narrow owner-thread operations on the actual native host's bridge.
 // The menu may not retain, delete, or poll the ordinary Endpoint itself.
@@ -15,5 +16,9 @@ bool publish_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark
     std::shared_ptr<const Bytes> image,const lifetime::Mark& source)noexcept;
 bool pump_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 unsigned remote_checkpoint_native_waiting(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
+// Read-only, synchronous owner-frame visit of the exact current attached
+// requests. The callback may not retain an Endpoint pointer/reference.
+using RemoteCheckpointRequestVisitor=std::function<bool(const Endpoint&,const checkpoint_transfer::NativeRequest&)>;
+bool visit_remote_checkpoint_native_requests(std::uint64_t epoch,const lifetime::Mark& listener,const RemoteCheckpointRequestVisitor&)noexcept;
 void stop_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 }

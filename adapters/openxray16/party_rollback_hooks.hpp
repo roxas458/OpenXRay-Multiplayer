@@ -97,6 +97,10 @@ void local_lineage_new_game() noexcept;
 // hosts export a real stock checkpoint without enabling local guest fixtures.
 bool menu_host_package_requested() noexcept;
 bool host_package_requested() noexcept;
+// Exact native reader/marker continuity, not an ordinary guest admission.
+bool menu_host_marked() noexcept;
+bool requires_loaded_roster(const void*,std::size_t) noexcept;
+bool preserve_marked_lineage() noexcept;
 std::filesystem::path host_package_directory() noexcept;
 std::optional<dropin_local::Manifest> host_local_package() noexcept;
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept;

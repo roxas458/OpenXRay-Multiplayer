@@ -16,6 +16,14 @@ std::optional<personal_checkpoint_native::Capture> capture_for_writer() noexcept
 // The exact loaded destination scene can generate a single new common
 // writer, after its private arrival group and native graph were verified.
 bool arrival_rejoin_waiting() noexcept;
+// Separate launcherless, no-private-member route receipt and writer.
+bool menu_rejoin_waiting() noexcept;
+bool menu_rejoin_expired(std::uint64_t) noexcept;
+std::optional<std::string> prepare_menu_rejoin(std::uint32_t) noexcept;
+bool menu_rejoin_writing() noexcept;
+bool enter_menu_rejoin_writer(const char*) noexcept;
+bool menu_rejoin_entered() noexcept;
+void finish_menu_rejoin() noexcept;
 std::optional<std::string> prepare_arrival_rejoin(std::uint32_t generation) noexcept;
 bool enter_arrival_rejoin_writer(const char* local_slot) noexcept;
 bool arrival_rejoin_entered() noexcept;

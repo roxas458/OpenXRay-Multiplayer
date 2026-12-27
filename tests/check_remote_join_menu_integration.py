@@ -25,6 +25,11 @@ assert 'remote_checkpoint_attachment->same(listener)' in bridge
 assert 'void fence_dropin_base() noexcept {\n    retire_remote_checkpoint_attachment();' in bridge
 assert 'source.same(listener)' in bridge
 assert 'native::pump_remote_checkpoint_listener(' in host
+assert 'startup_.observe(actual,request)' in host
+assert 'native::visit_remote_checkpoint_native_requests(' in host
+assert 'startup_.clear()' in host
+assert 'host.prepared_member_sources()' in menu
+assert 'approve_checkpoint_native_guest(' not in host
 assert 'invitation_count=bootstrap::max_managed_guests' in host
 assert 'approved_.push_back(std::move(approved))' in host
 assert 'session,ip_.c_str(),approved_,listener_life_->mark(),true)' in host

@@ -100,3 +100,10 @@ if(TARGET xrLuaJIT)
     COMMAND $<TARGET_FILE:oxrmp_native_stock_script_shape>
     DEPENDS oxrmp_native_stock_script_shape VERBATIM)
 endif()
+
+if(OXRMP_TESTS)
+  add_executable(oxrmp_remote_native_owner_startup tests/remote_native_owner_startup.cpp)
+  target_include_directories(oxrmp_remote_native_owner_startup PRIVATE adapters/openxray16)
+  target_link_libraries(oxrmp_remote_native_owner_startup PRIVATE oxrmp_core Threads::Threads)
+  add_test(NAME remote_native_owner_group_contract COMMAND oxrmp_remote_native_owner_startup)
+endif()

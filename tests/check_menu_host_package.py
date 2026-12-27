@@ -16,10 +16,11 @@ assert 'remote_host_campaign::create(' in runtime and 'loaded_lineage.kind!=drop
 assert 'remote_host_campaign::resolve(' in runtime and 'loaded_lineage.kind==dropin_lineage::Kind::marked' in runtime
 assert 'first=may_enroll&&bind()&&host_context().valid()' in runtime
 assert 'if(!owner_epoch||!host_package_requested()' in runtime
-assert 'host_package_requested()?dropin_lineage::inspect' in runtime
+assert 'CallOfPripyatMode?dropin_lineage::inspect' in runtime
+assert 'bool requires_loaded_roster(' in runtime and 'loaded_registry_bad=impl::loaded_lineage.kind==dropin_lineage::Kind::marked&&!exact_registry' in runtime
 assert 'if(!r.package||!host_package_requested()' in runtime
 assert 'if(host_package_requested()&&native::is_host())' in runtime
-assert 'party_rollback::host_package_requested()' in (root/'tools/patch_save_world_witness.py').read_text()
+assert 'party_rollback::requires_loaded_roster(source.begin(),source.length())' in (root/'tools/patch_save_world_witness.py').read_text()
 assert 'party_rollback::menu_host_package_requested()' in (root/'tools/patch_registry_origin.py').read_text()
 # Legacy local fixture gates remain exact, no use of remote credential as
 # gameplay proof or synthetic inventory state.

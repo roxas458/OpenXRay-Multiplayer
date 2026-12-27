@@ -11,6 +11,7 @@ const char* travel_slot();  // nonnull only for this process's authorized transi
 bool requires_shared_world();
 bool begin_native_route(NET_Packet&);
 bool confirmed_route(NET_Packet&);
+bool after_native_route_callback() noexcept;
 void travel_outcome(bool);
 // Hold only the stock M_CHANGE_LEVEL reconnect for a locally staged arrival.
 bool hold_reconnect();

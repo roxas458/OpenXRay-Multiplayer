@@ -32,7 +32,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     // Only the owner-frame, exact post-load receipt may turn this one
     // exclusive write into a fresh shared baseline. No network slot name.
     const bool rejoin=exclusive && verify && oxrmp::party_rollback::enter_rejoin_writer(save_name_no_check);
-    if (exclusive && save_name_no_check && !std::strncmp(save_name_no_check,"oxrmp_cp_153_",13) && !rejoin) return false;''')
+    if (exclusive && save_name_no_check && (!std::strncmp(save_name_no_check,"oxrmp_cp_153_",13)||
+        !std::strncmp(save_name_no_check,"oxrmp_cp_154_",13)) && !rejoin) return false;''')
     change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    string_path oxrmp_prior_last; xr_strcpy(oxrmp_prior_last,g_last_saved_game);\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
     change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
     change(c,'    u32 source_count;', '''    static_assert(ALIFE_VERSION == 7 && ALIFE_CHUNK_DATA == 0 && SPAWN_CHUNK_DATA == 1 &&
@@ -46,6 +47,13 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change(c,'        registry().save(stream);','''        registry().save(stream);
         oxrmp::handoff_runtime::save_chunk(stream);
         const auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && !exclusive);
+        if (!lineage && oxrmp::party_rollback::preserve_marked_lineage())
+        {
+            Msg("! OXRMP: marked campaign cannot lose its native save lineage");
+            xr_strcpy(m_save_name, saveBackup);
+            xr_strcpy(g_last_saved_game, oxrmp_prior_last);
+            return false;
+        }
         if (lineage) stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
         const auto attribution=oxrmp::party_rollback::managed_attribution_for_write(lineage);
         if (!attribution)
@@ -179,7 +187,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         }''')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
     change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
-    change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;')
+    change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;\n    if (!oxrmp::checkpoints::after_native_route_callback()) return false;')
     change(u,'    strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");','''    const char* coop_slot=oxrmp::checkpoints::travel_slot();
     if (coop_slot) xr_strcpy(autoave_name,coop_slot);
     else strconcat(sizeof(autoave_name), autoave_name, Core.UserName, " - ", "autosave");''')
