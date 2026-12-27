@@ -18,3 +18,11 @@ order(static,'class RemoteRejoinRunner final','optional<remote_join_menu::Resume
 assert 'resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member())' in static
 assert 'static_surface::cancel_rejoin(); // an explicit fresh guest selection' in (a/'coop_menu.hpp').read_text()
 print('REMOTE_GUEST_RESUME_SOURCE_OK exact durable prior admitted member, fresh signed token/world/profile/private import, actual old scene inverse, bounded cold title retry and explicit cancellation')
+
+# Only loss of current signed OR / actor+Game feedback on a genuinely
+# admitted exact local owner may cause a fresh retry. Installed resource or
+# integrity failure remains non-retryable.
+order(scene,'bool established_feedback_owner()','!motion_accepted_','!continuation_armed_','!motion_ack_','source_.resume->matches','persistent_.active()','source_.installed_map(level_)','source_.scope_current()','source_.imported.isolated_from','renderer_.live()','persistent_.remote_source()','own->alive()','own->scene.same(install_.mark())','own->socket.same(source_.reservation.link_lifetime())','remote_native_motion::valid(*motion_ack_)','motion_ack_->grant.scope.identity.member','motion_ack_->grant.scope.token==live_offer_->token','bool feedback_wait','now>=motion_progress_&&now-motion_progress_<limit','absent_wire_proof&&established_feedback_owner()','bool remote_movement_frame','authority_lost=false','persistent_.remote_suspend()','if(!offered)','if(!live_offer_)return true','authority_lost=established_feedback_owner()','checkpoint_native_motion_view(*own)','const bool missing=!exact','checkpoint_native_actor_view(exact->grant.scope)','checkpoint_native_game_view(exact->grant.scope)','feedback_wait(now,age_limit,missing,authority_lost)','persistent_.remote_frame','persistent_.remote_exact_feedback','acknowledge_checkpoint_native_motion','feedback_wait(now,age_limit,true,authority_lost)','motion_ack_=*exact','feedback_wait(now,remote_native_motion::source_ttl,true,authority_lost)')
+assert 'if(!remote_movement_frame(approved,now,feedback_lost)){close(feedback_lost);return;}' in scene
+assert 'if(!persistent_.remote_frame([&]{return native_receipt(*exact);},now)||' in scene
+assert 'offer.base.epoch>previous.base.epoch' in origin and 'offer.base.generation>=minimum_generation' in origin

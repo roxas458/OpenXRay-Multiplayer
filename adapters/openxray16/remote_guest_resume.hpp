@@ -31,8 +31,16 @@ struct ResumeOrigin final {
         return valid()&&bootstrap::wire::codec::offer_ok(offer)&&offer.basis==bootstrap::Basis::checkpoint_bound&&
             offer.campaign==previous.campaign&&bootstrap::compatible_world(offer.target,previous.target)&&actual==world&&
             !(offer.token==previous.token)&&(minimum_generation?
-                (offer.base.epoch==previous.base.epoch&&offer.base.level==previous.base.level&&offer.base.generation>=minimum_generation&&
-                 bootstrap::newer(offer.base,previous.base)):(offer.base==previous.base||bootstrap::newer(offer.base,previous.base)));
+                // A just-enrolled late member may still be rejoining while
+                // the host performs another real save/level transition. In
+                // the same epoch only that actual map is eligible; a newer
+                // native scene epoch can name another verified campaign map,
+                // but cannot drop the signed monotonically increasing
+                // writer-generation floor. The host still independently
+                // proves the actual enrolled profile, never a fake starter.
+                ((offer.base.epoch>previous.base.epoch||
+                  (offer.base.epoch==previous.base.epoch&&offer.base.level==previous.base.level))&&
+                 offer.base.generation>=minimum_generation&&bootstrap::newer(offer.base,previous.base)):(offer.base==previous.base||bootstrap::newer(offer.base,previous.base)));
     }
     bool durable()const noexcept{
         try{

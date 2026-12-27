@@ -1,4 +1,5 @@
 #include "saved_guest_profiles.hpp"
+#include "remote_guest_resume.hpp"
 #include <iostream>
 using namespace oxrmp;
 using remote_join_menu::SavedGuestProfiles;
@@ -28,5 +29,20 @@ int main(){
     picker.clear();CHECK(!picker.staged()&&picker.choices(1,selection).empty());
     CHECK(picker.begin(2,selection,all)&&picker.choose(2,selection,third,all,true)&&picker.selected(2,selection,all)==third);
     CHECK(remote_join_menu::profile_display_code({0x123456789abcdef0ull,22})=="123456789ABC");
+    const auto member=personal::bind_guest(profile,campaign,first);CHECK(member);
+    remote_join_menu::ResumeOrigin origin{"192.168.1.5",29860,offer,world,*member};
+    auto next=offer;next.token.serial=5;
+    CHECK(origin.candidate(next,world)&&!origin.candidate(offer,world));
+    origin.minimum_generation=2;
+    CHECK(!origin.candidate(next,world));next.base.generation=2;
+    CHECK(origin.candidate(next,world));
+    auto travelled=next;travelled.target.adapter="openxray16:jupiter";
+    travelled.base.level=campaign_level_id(travelled.target.adapter);
+    CHECK(!origin.candidate(travelled,world)); // impossible same native epoch cross-map
+    ++travelled.token.epoch;++travelled.base.epoch;
+    CHECK(origin.candidate(travelled,world)); // actual newer epoch and promised floor
+    --travelled.base.generation;CHECK(!origin.candidate(travelled,world)); // no skipped enrollment generation
+    travelled.base.generation=3;travelled.campaign={55,66};
+    CHECK(!origin.candidate(travelled,world));
     std::cout<<"SAVED_GUEST_PROFILES_OK\n";
 }

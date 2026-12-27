@@ -348,7 +348,33 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         return true;
     }
 #endif
-    bool remote_movement_frame(const std::optional<checkpoint_transfer::NativeReceipt>& approval,Clock::time_point now){
+    // Distinguish an exhausted authenticated feedback lane from a local
+    // renderer, model, protected-body/Game or identity failure. The former
+    // may use the existing bounded fresh rejoin, but ONLY after an actually
+    // installed/ACKed role with its exact durable saved member. No old
+    // motion, role, input, socket or local resource authority is revived.
+    bool established_feedback_owner()const noexcept{
+        try{
+            if(!motion_accepted_||!continuation_armed_||!motion_ack_||!live_offer_||!source_.resume||
+               !source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,source_.imported.member())||
+               !persistent_.active()||!source_.installed_map(level_)||!source_.scope_current()||
+               !source_.imported.isolated_from(RemotePending::saves())||!renderer_.live()||
+               !remote_native_motion::matched_offer(source_.imported.offer(),*live_offer_))return false;
+            const auto own=persistent_.remote_source();
+            return own&&own->alive()&&own->scene.same(install_.mark())&&own->socket.same(source_.reservation.link_lifetime())&&
+                remote_native_motion::valid(*motion_ack_)&&motion_ack_->grant.scope.identity.member==source_.imported.member().player()&&
+                motion_ack_->grant.scope.token==live_offer_->token;
+        }catch(...){return false;}
+    }
+    bool feedback_wait(Clock::time_point now,Clock::duration limit,bool absent_wire_proof,bool& authority_lost)const noexcept{
+        if(now>=motion_progress_&&now-motion_progress_<limit)return true;
+        // A backwards local clock or malformed local/native resource is
+        // not an authenticated reconnect reason.
+        authority_lost=now>=motion_progress_&&absent_wire_proof&&established_feedback_owner();
+        return false;
+    }
+    bool remote_movement_frame(const std::optional<checkpoint_transfer::NativeReceipt>& approval,Clock::time_point now,bool& authority_lost){
+        authority_lost=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
         cop_surge_av::Display::FrameScope surge_frame(remote_surge_av_);
 #endif
@@ -360,7 +386,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!motion_accepted_)inventory_actions_.update({},false); // no capability before the actual role
 #endif
         const auto offered=source_.socket->checkpoint_native_live_offer();
-        if(!offered)return !live_offer_; // exact prior admitted scope lost, not a new wait
+        if(!offered){
+            if(!live_offer_)return true;
+            authority_lost=established_feedback_owner(); // exact prior signed live scope lost, not a new wait
+            return false;
+        }
         if(!remote_native_motion::matched_offer(source_.imported.offer(),*offered)||
            (live_offer_&&!bootstrap::same(*live_offer_,*offered)))return false;
         live_offer_=*offered;(void)progress(1,now);
@@ -452,7 +482,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
             // Never replay keys or render a stale native pose. The same
             // post-handoff feedback stream has its own strict freshness.
-            return now>=motion_progress_&&now-motion_progress_<age_limit;
+            // Signed OR feedback itself, or its independently signed actor/
+            // Game context, may expire while the outer checkpoint receipt is
+            // still current. A present but invalid/mismatched context is NOT
+            // a network gap and must not enter automatic recovery.
+            const bool missing=!exact||
+                (live_offer_current()&&source_.current_receipt()&&
+                 (!source_.socket->checkpoint_native_actor_view(exact->grant.scope)||
+                  !source_.socket->checkpoint_native_game_view(exact->grant.scope)));
+            return feedback_wait(now,age_limit,missing,authority_lost);
         }
         if(!persistent_.remote_frame([&]{return native_receipt(*exact);},now)||
            !persistent_.remote_exact_feedback(exact->grant,exact->body))return false;
@@ -460,9 +498,10 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // locally installed/previously queued feedback between new samples;
         // never re-arm a different or expired view from that cached ACK.
         if(!motion_ack_||!remote_native_motion::same(*motion_ack_,*exact)){
-            if(!source_.socket->acknowledge_checkpoint_native_motion(*own,*exact))return now>=motion_progress_&&now-motion_progress_<age_limit;
+            if(!source_.socket->acknowledge_checkpoint_native_motion(*own,*exact))
+                return feedback_wait(now,age_limit,true,authority_lost);
             motion_ack_=*exact;motion_progress_=now;
-        }else if(now<motion_progress_||now-motion_progress_>=remote_native_motion::source_ttl)return false;
+        }else if(!feedback_wait(now,remote_native_motion::source_ttl,true,authority_lost))return false;
         if(!persistent_.remote_acknowledged(exact->grant,exact->body))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
         (void)source_.socket->request_checkpoint_native_journal(*own);
@@ -876,7 +915,8 @@ public:
                 }
             }else if(accepted_){close(true);return;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
-            if(!remote_movement_frame(approved,now)){close();return;}
+            bool feedback_lost=false;
+            if(!remote_movement_frame(approved,now,feedback_lost)){close(feedback_lost);return;}
             if(render_frame_!=Device.dwFrame){
                 input_.suspend(false);
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
