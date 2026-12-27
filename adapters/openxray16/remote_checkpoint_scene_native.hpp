@@ -12,7 +12,8 @@ namespace oxrmp::static_surface {
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT)
 bool queue_remote(std::unique_ptr<Endpoint>,remote_checkpoint::VerifiedImport,mounted_content::Match,
     checkpoint_transfer::LoadReservation,lifetime::Owner reservation_owner,bool explicit_intent,
-    std::optional<remote_join_menu::ResumeOrigin> resume={}) noexcept;
+    std::optional<remote_join_menu::ResumeOrigin> resume={},
+    std::optional<remote_join_menu::ResumeOrigin> prior_retry={}) noexcept;
 #endif
 bool remote_map_available()noexcept;
 }

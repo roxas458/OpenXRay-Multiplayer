@@ -971,33 +971,33 @@ class RemoteRejoinRunner final{
     remote_join_menu::Flow<remote_join_menu::Probe> flow_{probe_};
     remote_join_menu::InviteEntry empty_;
     using Clock=std::chrono::steady_clock;
-    Clock::time_point deadline_{},next_{};
-    unsigned attempts_{};
+    Clock::time_point next_{};
     bool reserving_{};
     void reset_attempt()noexcept{reserving_=false;flow_.cancel();probe_.stop();empty_.clear();}
     void finish()noexcept{cancel();Msg("OXRMP: automatic authenticated reconnect ended; use the cooperative menu for another join");}
 public:
     void arm(remote_join_menu::ResumeOrigin origin){
         cancel();
-        if(!origin.durable()||!probe_.valid_endpoint(origin.host))return;
-        origin_.emplace(std::move(origin));
-        deadline_=Clock::now()+std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);next_=Clock::now();
+        const auto now=Clock::now();
+        if(!origin.durable()||!probe_.valid_endpoint(origin.host)||!origin.begin_retry(now))return;
+        origin_.emplace(std::move(origin));next_=now;
         Msg("OXRMP: reconnecting the same saved cooperative member after authoritative link loss; any title action cancels");
     }
-    void cancel()noexcept{reset_attempt();origin_.reset();deadline_=next_={};attempts_=0;}
+    void cancel()noexcept{reset_attempt();origin_.reset();next_={};}
     void tick(){
         if(!origin_)return;
         const auto now=Clock::now();
-        if(now>=deadline_||Engine.Event.Peek("KERNEL:quit")){finish();return;}
+        if(!origin_->retry_live(now)||Engine.Event.Peek("KERNEL:quit")){finish();return;}
         if(loading||disconnect_requested)return; // actual old actor/Game/input/render inverse still owns the Level
         if(g_pGameLevel||pending||remote_pending||Engine.Event.Peek("KERNEL:start")){cancel();return;}
         if(!g_pGamePersistent||!g_pGamePersistent->IsMainMenuActive()||Engine.Event.Peek("KERNEL:disconnect")||!Device.b_is_Ready)return;
         if(reserving_){
-            const auto outcome=probe_.poll_verified_scene();
+            const auto outcome=probe_.poll_verified_scene(&*origin_);
             if(outcome==remote_join_menu::SceneQueueStatus::waiting)return;
             if(outcome==remote_join_menu::SceneQueueStatus::queued){
-                // The exact fresh candidate now owns the complete native map
-                // lifecycle. Never automatically retry an uncertain load.
+                // The exact fresh candidate owns the native map lifecycle
+                // and carries ONLY the old admitted value retry budget.
+                // Local resource failure is still non-retryable.
                 cancel();Msg("OXRMP: reconnect candidate verified; reopening native cooperative scene");return;
             }
             reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
@@ -1017,8 +1017,8 @@ public:
             reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
         }
         if(now<next_)return;
-        if(attempts_>=managed_rejoin_timing::total_attempts||!origin_->durable()){finish();return;}
-        ++attempts_;probe_.require_resume(*origin_);
+        if(!origin_->durable()||!origin_->next_attempt(now)){finish();return;}
+        probe_.require_resume(*origin_);
         flow_.start({true,true,true,origin_->host,origin_->port,true},empty_,dropin_menu::time_ms());
         if(!flow_.busy()){reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);}
     }
@@ -1057,13 +1057,15 @@ bool remote_map_available()noexcept{
 #if defined(OXRMP_REMOTE_STATIC_SCENE)
 bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,
     checkpoint_transfer::LoadReservation reservation,lifetime::Owner reservation_owner,bool explicit_intent,
-    std::optional<remote_join_menu::ResumeOrigin> resume) noexcept{
+    std::optional<remote_join_menu::ResumeOrigin> resume,std::optional<remote_join_menu::ResumeOrigin> prior_retry) noexcept{
     try{
         if(!explicit_intent||!remote_map_available()||!socket||loading||pending||remote_pending||g_pGameLevel||
            !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||
            Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
         if(resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member()))return false;
-        RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner),std::move(resume));
+        if(prior_retry&&(!resume||!prior_retry->observed_candidate(imported.offer(),imported.manifest().world,imported.member(),
+               remote_join_menu::ResumeOrigin::Clock::now())))return false;
+        RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner),std::move(resume),std::move(prior_retry));
         if(!source.reservation_current()||!source.imported.isolated_from(RemotePending::saves()))return false;
         const auto fresh=source.current();
         if(!fresh||!source.imported.receipt_bytes_current(*fresh)||!source.reservation_current()||
@@ -1121,13 +1123,29 @@ bool start(CLevel& level,const char* server,const char* client){
                 // No Endpoint poll or generic Completed during the blocking
                 // load. The bounded single-use reservation grants only local
                 // static acquisition, not restored transport authority.
-                if(source->reservation_current()&&source->reserved_disk()&&source->mounted.current_serverless(&level)){
+                if(!source->reserved_disk()){
+                    // A host may retire this exact reservation while the
+                    // genuine replacement is starting. Retry only after
+                    // independently proving local private bytes/resources;
+                    // a corrupted or missing local file is not link loss.
+                    if(!source->reservation_current()&&source->imported.private_source_current(RemotePending::saves())&&
+                       source->mounted.current_serverless(&level))(void)source->retry_prior_load();
+                }else if(source->mounted.current_serverless(&level)){
                     const auto id=mounted_index(source->level());
-                    if(id>=0&&source->reservation_current()&&acquire_static(level,u32(id))&&source->reservation_current()&&source->map_current(level)&&
-                       level.OXRMP_SetPreparedLevelName(source->level().c_str())&&source->mounted.current_serverless(&level)){
-                        remote_scene=std::make_unique<RemoteScene>(level,std::move(*source));
-                        if(remote_scene->open()){outcome=Outcome::loaded;return true;}
-                        remote_scene.reset();
+                    if(id>=0){
+                        if(!source->reservation_current())(void)source->retry_prior_load();
+                        else if(acquire_static(level,u32(id))&&source->map_current(level)&&
+                                level.OXRMP_SetPreparedLevelName(source->level().c_str())&&source->mounted.current_serverless(&level)){
+                            // Reached the actual expected map and local
+                            // resources. A lost wire reservation here is
+                            // distinct from a failed stock map acquisition.
+                            if(!source->reservation_current())(void)source->retry_prior_load();
+                            else{
+                                remote_scene=std::make_unique<RemoteScene>(level,std::move(*source));
+                                if(remote_scene->open()){outcome=Outcome::loaded;return true;}
+                                remote_scene.reset();
+                            }
+                        }
                     }
                 }
             }

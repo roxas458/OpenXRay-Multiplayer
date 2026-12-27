@@ -44,5 +44,24 @@ int main(){
     --travelled.base.generation;CHECK(!origin.candidate(travelled,world)); // no skipped enrollment generation
     travelled.base.generation=3;travelled.campaign={55,66};
     CHECK(!origin.candidate(travelled,world));
+    travelled.campaign=campaign;
+    const auto now=remote_join_menu::ResumeOrigin::Clock::time_point{}+std::chrono::seconds(1);
+    CHECK(origin.begin_retry(now)&&origin.next_attempt(now));
+    const auto original_deadline=origin.retry_deadline;
+    auto stale=next;CHECK(origin.candidate(stale,world));
+    CHECK(origin.note_candidate(travelled,world,*member,now));
+    CHECK(origin.observed_candidate(travelled,world,*member,now)&&!origin.candidate(travelled,world)&&!origin.candidate(stale,world));
+    auto newer=travelled;++newer.token.serial;++newer.base.generation;
+    CHECK(origin.candidate(newer,world));
+    auto retry=origin;
+    CHECK(retry.begin_retry(now+std::chrono::seconds(10))&&retry.retry_deadline==original_deadline&&retry.retry_attempts==1);
+    CHECK(retry.next_attempt(now+std::chrono::seconds(10))&&retry.retry_attempts==2&&retry.note_candidate(newer,world,*member,now+std::chrono::seconds(10)));
+    CHECK(!retry.candidate(travelled,world));
+    remote_join_menu::ResumeOrigin replacement{"192.168.1.5",29860,newer,world,*member};
+    CHECK(replacement.inherit_retry(retry,now+std::chrono::seconds(11))&&replacement.retry_deadline==original_deadline&&replacement.retry_attempts==2);
+    CHECK(!replacement.begin_retry(original_deadline)&&!replacement.next_attempt(original_deadline));
+    replacement.reset_retry();
+    CHECK(replacement.begin_retry(original_deadline)&&replacement.retry_deadline>original_deadline&&replacement.retry_attempts==0);
+
     std::cout<<"SAVED_GUEST_PROFILES_OK\n";
 }

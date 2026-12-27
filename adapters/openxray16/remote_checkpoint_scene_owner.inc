@@ -11,15 +11,33 @@ struct RemotePending final {
     checkpoint_transfer::LoadReservation reservation;
     lifetime::Owner reservation_owner;
     std::optional<remote_join_menu::ResumeOrigin> resume;
+    // Previously admitted exact value origin, advanced to this actual
+    // verified candidate, only during a finite replacement map attempt.
+    std::optional<remote_join_menu::ResumeOrigin> prior_retry;
     guest_frontend::Reservation frontend{true};
     const std::thread::id thread=std::this_thread::get_id();
     RemotePending(std::unique_ptr<Endpoint> endpoint,remote_checkpoint::VerifiedImport receipt,mounted_content::Match resources,
-        checkpoint_transfer::LoadReservation load,lifetime::Owner owner,std::optional<remote_join_menu::ResumeOrigin> continuation)
-        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)),reservation(std::move(load)),reservation_owner(std::move(owner)),resume(std::move(continuation)){}
+        checkpoint_transfer::LoadReservation load,lifetime::Owner owner,std::optional<remote_join_menu::ResumeOrigin> continuation,
+        std::optional<remote_join_menu::ResumeOrigin> prior)
+        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)),reservation(std::move(load)),reservation_owner(std::move(owner)),resume(std::move(continuation)),prior_retry(std::move(prior)){}
     RemotePending(RemotePending&&)=default;
     RemotePending(const RemotePending&)=delete;
     bool owner()const noexcept{return thread==std::this_thread::get_id();}
     std::string level()const{return imported.offer().target.adapter.substr(11);}
+    bool retry_prior_authority()const noexcept{
+        try{
+            if(!owner()||!socket||!prior_retry||!resume||Engine.Event.Peek("KERNEL:quit")||Engine.Event.Peek("KERNEL:disconnect")||
+               !resume->matches(imported.offer(),imported.manifest().world,imported.member())||
+               !prior_retry->observed_candidate(resume->previous,resume->world,resume->member,
+                   remote_join_menu::ResumeOrigin::Clock::now())||!imported.private_source_current(saves()))return false;
+            // A present contradictory selection is not a lost link. No
+            // different token, world, digest or local file starts recovery.
+            if(const auto selected=socket->checkpoint_transfer_selection())
+                if(!checkpoint_transfer::valid(*selected)||!bootstrap::same(selected->offer,imported.offer())||
+                   selected->digest!=imported.digest()||selected->content!=imported.content_digest())return false;
+            arm_remote_rejoin(*prior_retry);return true; // bounded value-only; old map must be inversed before it runs
+        }catch(...){return false;}
+    }
     static std::filesystem::path saves(){
         string_path local{};
         if(!FS.path_exist("$game_saves$")||!FS.update_path(local,"$game_saves$","oxrmp.remote",false))return {};
@@ -48,6 +66,22 @@ struct RemotePending final {
                 remote_checkpoint::same_member(live->member(),reservation.member())&&remote_checkpoint::same_member(reservation.member(),imported.member())&&
                 live->digest()==reservation.digest()&&reservation.digest()==imported.digest()&&
                 live->content_digest()==reservation.content_digest()&&reservation.content_digest()==imported.content_digest();
+        }catch(...){return false;}
+    }
+    bool retry_prior_load()const noexcept{
+        try{
+            // The local route still owns its precise reservation mark. Loss
+            // of that local owner, or a present but contradictory signed
+            // reservation, is not a network retry condition.
+            if(!owner()||!socket||!reservation_owner.mark().same(reservation.owner_lifetime()))return false;
+            if(!socket->active()||!reservation.link_lifetime().alive())return retry_prior_authority();
+            if(const auto selected=socket->checkpoint_transfer_selection()){
+                if(!checkpoint_transfer::valid(*selected)||!bootstrap::same(selected->offer,imported.offer())||
+                   selected->digest!=imported.digest()||selected->content!=imported.content_digest())return false;
+            }else return retry_prior_authority();
+            if(!reservation.live())return retry_prior_authority();
+            if(!socket->checkpoint_native_load_reservation())return retry_prior_authority();
+            return false; // still-present exact/different reservation, never speculate
         }catch(...){return false;}
     }
     bool reserved_disk()const noexcept{
@@ -355,7 +389,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     // motion, role, input, socket or local resource authority is revived.
     bool established_feedback_owner()const noexcept{
         try{
-            if(!motion_accepted_||!continuation_armed_||!motion_ack_||!live_offer_||!source_.resume||
+            if(!motion_accepted_||(!continuation_armed_&&!source_.prior_retry)||!motion_ack_||!live_offer_||!source_.resume||
                !source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,source_.imported.member())||
                !persistent_.active()||!source_.installed_map(level_)||!source_.scope_current()||
                !source_.imported.isolated_from(RemotePending::saves())||!renderer_.live()||
@@ -447,6 +481,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                 if(!continuation_armed_){
                     (void)source_.socket->persist_checkpoint_transfer_member(true);
                     if(!source_.resume->durable())return true;
+                    if(source_.prior_retry&&!source_.resume->inherit_retry(*source_.prior_retry,Clock::now()))return false;
                     if(!source_.socket->acknowledge_checkpoint_native_late_first(*own,*late))return true;
                     source_.resume->minimum_generation=late->minimum_generation();continuation_armed_=true;
                 }
@@ -642,9 +677,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
         if(!motion_accepted_){
             motion_accepted_=true;
+            if(source_.resume)source_.resume->reset_retry();
+            if(continuation_armed_)source_.prior_retry.reset(); // exact replacement role owns its new durable origin
+
             old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);input_.focus(input_active_);
             Msg("OXRMP: exact remote native movement installed and acknowledged on local prepared CActor (not stock Ready)");
         }
+        if(motion_accepted_&&continuation_armed_)source_.prior_retry.reset();
         const auto actual=persistent_.camera();const auto installed=persistent_.motion_receipt();
         if(!actual||!installed||!input_.activate(*installed)||
            !camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual)||
@@ -806,10 +845,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     void close(bool authority_lost=false)noexcept{
         if(closing_)return;
         closing_=true;
-        if(authority_lost&&continuation_armed_&&source_.resume&&!Engine.Event.Peek("KERNEL:quit")){
-            try{arm_remote_rejoin(*source_.resume);}catch(...){}
+        if(authority_lost&&!Engine.Event.Peek("KERNEL:quit")){
+            if(continuation_armed_&&source_.resume){
+                try{arm_remote_rejoin(*source_.resume);}catch(...){}
+            }else (void)source_.retry_prior_authority();
         }
-        continuation_armed_=false;
+        continuation_armed_=false;source_.prior_retry.reset();
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
         remote_surge_av_.clear(); // no lingering sound while a native owner is closing
 #endif
@@ -827,8 +868,13 @@ public:
     RemoteScene(const RemoteScene&)=delete;
     ~RemoteScene(){clear();}
     bool open(){
-        if(!source_.reservation_current()||!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||!pInput||!Device.b_is_Ready||
-            Device.dwPrecacheFrame||load_screen_renderer.IsActive()||!renderer_.acquire_remote_map())return false;
+        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||!pInput||!Device.b_is_Ready||
+            Device.dwPrecacheFrame||load_screen_renderer.IsActive())return false;
+        if(!source_.reservation_current()){
+            if(source_.imported.private_source_current(RemotePending::saves()))(void)source_.retry_prior_load();
+            return false;
+        }
+        if(!renderer_.acquire_remote_map())return false;
         acquired_=true;
         if(!renderer_.camera_ready(false))return false;
         // Existing stock texture finalization, with no stock Game.Load,
@@ -838,8 +884,15 @@ public:
         // 2.5 second network proof. Verify exact local map/disk custody
         // under the separate bounded reservation and send a fresh signed
         // challenge BEFORE reading any queued network packet.
-        if(!source_.reserved_disk()||!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_)||
-           !source_.reservation_current()||!source_.socket->resume_checkpoint_native_load(source_.reservation,install_.mark(),true))return false;
+        if(!source_.installed_map(level_)||!source_.mounted.current_serverless(&level_))return false;
+        if(!source_.reserved_disk()){
+            if(!source_.reservation_current()&&source_.imported.private_source_current(RemotePending::saves()))
+                (void)source_.retry_prior_load();
+            return false;
+        }
+        if(!source_.reservation_current()||!source_.socket->resume_checkpoint_native_load(source_.reservation,install_.mark(),true)){
+            (void)source_.retry_prior_load();return false; // exact local resources, signed resume no longer available
+        }
         resuming_=true;
         Device.seqFrame.Add(this,REG_PRIORITY_NORMAL+1);Device.seqRender.Add(this,REG_PRIORITY_NORMAL);registered_=true;
         IR_Capture();captured_=true;
@@ -855,22 +908,36 @@ public:
             const auto now=std::chrono::steady_clock::now();
             if(!resuming_||!install_.mark().alive()||!source_.installed_map(level_)||!renderer_.live()||
                 !Device.b_is_Ready||Device.dwPrecacheFrame||!pInput||pInput->CurrentIR()!=this||
-                Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")||
-#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
-                (!motion_accepted_&&now>=deadline_)||
-#else
-                (!accepted_&&now>=deadline_)||
-#endif
-                false){close();return;}
+                Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit")){close();return;}
             if(!source_.poll_link()){close(true);return;}
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+            const bool setup_expired=!motion_accepted_&&now>=deadline_;
+#else
+            const bool setup_expired=!accepted_&&now>=deadline_;
+#endif
+            if(setup_expired){
+                bool lost=!source_.current_receipt()&&!source_.reservation_current();
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                if(waiting_for_setup_challenge())lost=false;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+                if(accepted_&&!source_.socket->checkpoint_native_guest_receipt())lost=true;
+#endif
+                close(lost);return; // present current authority but no real setup is not transport loss
+            }
             // Old in-flight signed pulses cannot create Completed while the
             // challenge is pending. No peer packet or elapsed local time
             // alone can reopen the native prepare path.
             const auto done=source_.current_receipt();
             if(!requested_){
-                if(!done){if(!source_.reservation_current())close();return;}
-                if(!source_.installed_receipt(*done)||!source_.installed_map(level_)||
-                    !source_.socket->prepare_checkpoint_native_guest(*done,install_.mark(),true)){close();return;}
+                if(!done){
+                    if(!source_.reservation_current()){(void)source_.retry_prior_load();close();}
+                    return;
+                }
+                if(!source_.installed_receipt(*done)||!source_.installed_map(level_)){close();return;}
+                if(!source_.socket->prepare_checkpoint_native_guest(*done,install_.mark(),true)){
+                    close(!source_.current_receipt());return;
+                }
                 requested_=true;deadline_=now+std::chrono::seconds(30);
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
                 hard_deadline_=now+checkpoint_transfer::native_request_timeout;
@@ -883,7 +950,7 @@ public:
                 // prepared frontend quarantined, with camera/input denied.
                 if(waiting_for_setup_challenge())return;
 #endif
-                close(accepted_||continuation_armed_);return;
+                close(accepted_||continuation_armed_||bool(source_.prior_retry));return;
             }
             if(now>=assets_at_
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)

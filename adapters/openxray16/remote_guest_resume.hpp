@@ -1,6 +1,8 @@
 #pragma once
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/remote_member_auth.hpp"
+#include "managed_rejoin_timing.hpp"
+#include <chrono>
 #include <string>
 
 namespace oxrmp::remote_join_menu {
@@ -14,6 +16,15 @@ struct ResumeOrigin final {
     party_profile::World world;
     personal::Binding member;
     std::uint32_t minimum_generation{}; // actual signed supplemental trial retry requires a strictly newer writer
+    // Process-local bounded retry continuation. These values may survive
+    // only a replacement map attempt derived from this previously admitted
+    // member, never confer any new role/ready or extend a deadline.
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point retry_deadline{};
+    unsigned retry_attempts{};
+    std::optional<bootstrap::BaselineId> retry_floor;
+    std::optional<bootstrap::Token> retry_token;
+
     bool valid()const noexcept{
         return !host.empty()&&host.size()<=15&&host.find('\0')==std::string::npos&&port&&world.valid()&&
             previous.basis==bootstrap::Basis::checkpoint_bound&&bootstrap::wire::codec::offer_ok(previous)&&
@@ -30,7 +41,8 @@ struct ResumeOrigin final {
     bool candidate(const bootstrap::Offer& offer,const party_profile::World& actual)const noexcept{
         return valid()&&bootstrap::wire::codec::offer_ok(offer)&&offer.basis==bootstrap::Basis::checkpoint_bound&&
             offer.campaign==previous.campaign&&bootstrap::compatible_world(offer.target,previous.target)&&actual==world&&
-            !(offer.token==previous.token)&&(minimum_generation?
+            !(offer.token==previous.token)&&(!retry_token||!(*retry_token==offer.token))&&
+            (!retry_floor||offer.base==*retry_floor||bootstrap::newer(offer.base,*retry_floor))&&(minimum_generation?
                 // A just-enrolled late member may still be rejoining while
                 // the host performs another real save/level transition. In
                 // the same epoch only that actual map is eligible; a newer
@@ -42,6 +54,51 @@ struct ResumeOrigin final {
                   (offer.base.epoch==previous.base.epoch&&offer.base.level==previous.base.level))&&
                  offer.base.generation>=minimum_generation&&bootstrap::newer(offer.base,previous.base)):(offer.base==previous.base||bootstrap::newer(offer.base,previous.base)));
     }
+    bool retry_live(Clock::time_point now)const noexcept{
+        return valid()&&retry_deadline!=Clock::time_point{}&&
+            now>=retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms)&&
+            now<retry_deadline&&retry_attempts<=managed_rejoin_timing::total_attempts;
+    }
+    bool begin_retry(Clock::time_point now)noexcept{
+        if(!valid())return false;
+        if(retry_deadline==Clock::time_point{}){
+            if(retry_attempts||retry_floor||retry_token)return false;
+            retry_deadline=now+std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);
+        }
+        return retry_live(now);
+    }
+    bool next_attempt(Clock::time_point now)noexcept{
+        if(!retry_live(now)||retry_attempts>=managed_rejoin_timing::total_attempts)return false;
+        ++retry_attempts;return true;
+    }
+    bool same_retry(const ResumeOrigin& b)const noexcept{
+        return host==b.host&&port==b.port&&world==b.world&&bootstrap::same(previous,b.previous)&&
+            member.player()==b.member.player()&&member.campaign()==b.member.campaign()&&member.manifest()==b.member.manifest()&&
+            minimum_generation==b.minimum_generation&&retry_deadline==b.retry_deadline&&retry_attempts==b.retry_attempts&&
+            retry_floor==b.retry_floor&&retry_token==b.retry_token;
+    }
+    // Called only after the actual verified immutable import and signed
+    // native load reservation for this exact same durable member. Merely
+    // seeing a remote unauthenticated offer cannot raise this floor.
+    bool note_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)noexcept{
+        if(!retry_live(now)||!retry_attempts||!candidate(verified,actual)||exact.player()!=member.player()||
+           exact.campaign()!=member.campaign()||exact.manifest()!=member.manifest())return false;
+        retry_floor=verified.base;retry_token=verified.token;return true;
+    }
+    bool observed_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)const noexcept{
+        return retry_live(now)&&retry_attempts&&retry_floor&&*retry_floor==verified.base&&retry_token&&*retry_token==verified.token&&
+            bootstrap::wire::codec::offer_ok(verified)&&verified.basis==bootstrap::Basis::checkpoint_bound&&
+            verified.campaign==previous.campaign&&bootstrap::compatible_world(verified.target,previous.target)&&actual==world&&
+            exact.player()==member.player()&&exact.campaign()==member.campaign()&&exact.manifest()==member.manifest();
+    }
+    // A real subsequent supplemental-trial notice can replace the selected
+    // offer, but not get a fresh timeout until a real role is installed.
+    bool inherit_retry(const ResumeOrigin& prior,Clock::time_point now)noexcept{
+        if(host!=prior.host||port!=prior.port||!prior.observed_candidate(previous,world,member,now))return false;
+        retry_deadline=prior.retry_deadline;retry_attempts=prior.retry_attempts;
+        retry_floor=prior.retry_floor;retry_token=prior.retry_token;return true;
+    }
+    void reset_retry()noexcept{retry_deadline={};retry_attempts=0;retry_floor.reset();retry_token.reset();}
     bool durable()const noexcept{
         try{
             if(!valid())return false;

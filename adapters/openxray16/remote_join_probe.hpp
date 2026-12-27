@@ -264,7 +264,7 @@ public:
             route_deadline_=Clock::now()+std::chrono::seconds(15);return true;
         }catch(...){if(route_owner_)route_owner_->retire();route_owner_.reset();return false;}
     }
-    SceneQueueStatus poll_verified_scene(){
+    SceneQueueStatus poll_verified_scene(ResumeOrigin* runner_owned=nullptr){
         try{
             if(!route_owner_||!route_owner_->mark().alive()||g_pGameLevel||!socket_||!verified_||!credential_||
                !mounted_||!world_||mounted_->witness().world!=world_->world()||Clock::now()>=route_deadline_)return SceneQueueStatus::refused;
@@ -286,12 +286,21 @@ public:
             ResumeOrigin origin{host_,port_,verified_->offer(),world_->world(),credential_->binding()};
             if(!origin.matches(verified_->offer(),world_->world(),verified_->member())||
                (resume_required_&&!resume_required_->candidate(origin.previous,origin.world)))return SceneQueueStatus::refused;
+            std::optional<ResumeOrigin> fallback;
+            if(resume_required_){
+                // The caller's exact previously admitted retry budget
+                // advances before moving the verified candidate. If the
+                // queue fails, the same title runner keeps this newer floor.
+                if(!runner_owned||!runner_owned->same_retry(*resume_required_)||
+                   !runner_owned->note_candidate(origin.previous,origin.world,origin.member,Clock::now()))return SceneQueueStatus::refused;
+                fallback=*runner_owned;
+            }else if(runner_owned)return SceneQueueStatus::refused;
             auto socket=std::move(socket_);
             auto imported=std::move(*verified_);
             auto resources=std::move(*mounted_);
             auto route=std::move(*route_owner_);
             stop();
-            return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),std::move(*reservation),std::move(route),true,std::move(origin))?
+            return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),std::move(*reservation),std::move(route),true,std::move(origin),std::move(fallback))?
                 SceneQueueStatus::queued:SceneQueueStatus::refused;
         }catch(...){return SceneQueueStatus::refused;}
     }
