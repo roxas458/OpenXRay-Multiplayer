@@ -27,7 +27,7 @@ inline bool valid(const Source& s){
        s.solved.solved.step<s.acknowledged.solved.step||!ns::valid(s.solved.sample,s.solved.solved.step)||
        !(s.solved.sample.body==s.actor.body)||s.solved.sample.pitch!=s.actor.pitch||!s.model||
        s.direction>Direction::right)return false;
-    if(!native_pm_presentation::valid(s.action)||(s.action.serial&&(!s.gear||s.gear->held!=section_id("wpn_pm")||
+    if(!native_pm_presentation::valid(s.action)||(s.action.serial&&(!s.gear||s.gear->held!=native_pm_presentation::held_section(s.action)||
        s.gear->stock.held_model!=s.action.held_model||s.gear->addons)))return false;
     if(s.gear){
         const auto& g=*s.gear;
@@ -79,7 +79,7 @@ inline bool valid(const Frame& f){
     for(std::size_t n=0;n<f.stamps.size();++n)if(f.stamps[n].action.serial){
         const auto& cue=f.stamps[n].action;
         const auto gear=std::find_if(f.gear->rows.begin(),f.gear->rows.end(),[&](const auto& g){return g.id==f.poses->rows[n].visual;});
-        if(gear==f.gear->rows.end()||gear->held!=section_id("wpn_pm")||gear->stock.held_model!=cue.held_model||gear->addons)return false;
+        if(gear==f.gear->rows.end()||gear->held!=native_pm_presentation::held_section(cue)||gear->stock.held_model!=cue.held_model||gear->addons)return false;
         if(gear->stock.kind!=nc::Kind::idle&&gear->stock.kind!=(cue.kind==native_pm_presentation::Kind::fire?nc::Kind::fire:nc::Kind::reload))return false;
     }
     for(const auto& name:f.names->rows)if(name.visual&&!index(name.visual,name.model))return false;
@@ -89,24 +89,26 @@ inline unsigned channel(Op op)noexcept{return op==Op::snapshot?2u:0u;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
-constexpr std::size_t cue_width=20,stamp_width=25+cue_width,limit=1199;
+constexpr std::size_t cue_width=20,typed_cue_width=cue_width+2,stamp_width=25+cue_width,limit=1199;
 static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
-    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*stamp_width+cue_width<=limit,
+    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+2)+typed_cue_width<=limit,
     "Whole companion view must fit an unsequenced MTU packet");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&d[2]==2;}
-inline void cue_put(Bytes& out,const native_pm_presentation::Cue& cue){
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3);}
+inline void cue_put(Bytes& out,const native_pm_presentation::Cue& cue,bool typed){
     c::put(out,cue.serial,8);c::put(out,cue.held_model,8);out.push_back(std::uint8_t(cue.kind));
-    c::put(out,cue.age_ms,2);out.push_back(cue.empty_reload?1:0);
+    c::put(out,cue.age_ms,2);out.push_back(cue.empty_reload?1:0);if(typed)c::put(out,std::uint16_t(cue.section),2);
 }
-inline std::optional<native_pm_presentation::Cue> cue_get(c::Reader& r){
-    if(r.n<cue_width)return {};
+inline std::optional<native_pm_presentation::Cue> cue_get(c::Reader& r,bool typed){
+    if(r.n<(typed?typed_cue_width:cue_width))return {};
     native_pm_presentation::Cue cue{r.get(8),r.get(8),native_pm_presentation::Kind(r.get(1)),std::uint16_t(r.get(2))};
     const auto flag=r.get(1);if(flag>1)return {};cue.empty_reload=flag!=0;
+    if(typed)cue.section=native_weapon::Section(r.get(2));
     return native_pm_presentation::valid(cue)?std::optional<native_pm_presentation::Cue>{cue}:std::nullopt;
 }
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
-    Bytes b{'O','G',2,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const bool typed=f.own_action.section!=native_weapon::Section::none||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.action.section!=native_weapon::Section::none;});
+    Bytes b{'O','G',std::uint8_t(typed?3:2),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
     const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
     const auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;
         c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
@@ -114,8 +116,8 @@ inline Bytes payload(const Frame& f){
     if(f.op==Op::snapshot){
         c::put(b,f.source_age_ms,2);b.push_back(f.complete?1u:0u);
         if(!append(os::wire::encode(*f.poses))||!append(nc::wire::encode(*f.gear)))return {};
-        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action);}
-        cue_put(b,f.own_action);
+        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action,typed);}
+        cue_put(b,f.own_action,typed);
     }
     return b.size()+32<=limit?std::move(b):Bytes{};
 }
@@ -133,12 +135,13 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         if(r.n<3)return {};f.source_age_ms=std::uint16_t(r.get(2));const auto complete=r.get(1);if(complete>1)return {};f.complete=complete!=0;
         const auto poses=take();if(!poses)return {};f.poses=os::wire::decode(poses->d,poses->n);
         const auto gear=take();if(!gear)return {};f.gear=nc::wire::decode(gear->d,gear->n);
-        if(!f.poses||f.poses->rows.size()>max_others||r.n!=stamp_width*f.poses->rows.size()+cue_width)return {};
+        const bool typed=d[2]==3;
+        if(!f.poses||f.poses->rows.size()>max_others||r.n!=(stamp_width+(typed?2:0))*f.poses->rows.size()+(typed?typed_cue_width:cue_width))return {};
         for(std::size_t i=0;i<f.poses->rows.size();++i){
             Stamp stamp{std::uint8_t(r.get(1)),r.get(8),r.get(8),r.get(8)};
-            const auto cue=cue_get(r);if(!cue)return {};stamp.action=*cue;f.stamps.push_back(stamp);
+            const auto cue=cue_get(r,typed);if(!cue)return {};stamp.action=*cue;f.stamps.push_back(stamp);
         }
-        const auto own=cue_get(r);if(!own)return {};f.own_action=*own;
+        const auto own=cue_get(r,typed);if(!own)return {};f.own_action=*own;
     }
     if(r.n)return {};
     std::copy(d+n-32,d+n,f.tag.begin());if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
@@ -151,7 +154,7 @@ class Mirror final{
     static bool follows_action(const native_pm_presentation::Cue& old,const native_pm_presentation::Cue& newer){
         if(!newer.serial)return true; // explicit withdrawal retains highwater
         return newer.serial>old.serial||(newer.serial==old.serial&&newer.held_model==old.held_model&&
-            newer.kind==old.kind&&newer.empty_reload==old.empty_reload&&newer.age_ms>=old.age_ms);
+            newer.kind==old.kind&&newer.empty_reload==old.empty_reload&&newer.section==old.section&&newer.age_ms>=old.age_ms);
     }
     std::array<Subject,bootstrap::max_managed_guests> seen_{};
     std::optional<Frame> frame_;Clock::time_point received_{};native_pm_presentation::Cue own_action_seen_{};

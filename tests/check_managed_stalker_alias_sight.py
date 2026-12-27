@@ -26,7 +26,7 @@ assert 'source.owns(obj,stalker)' in direct and 'canonical_incarnation(obj,stalk
 alias=native.split('std::uint64_t stalker_sight_incarnation(',1)[1].split('bool relation_current(',1)[0]
 ordered(alias,'current_incarnation(npc,true,source,observed_epoch)','purpose!=policy::Purpose::stock_sight',
         'typeid(npc)!=typeid(CAI_Stalker)','npc.GetClassId()!=xray::make_clsid("AI_STL_S")',
-        'idle(npc)','npc.animation_movement_controlled()','npc.getVisible()',
+        'idle(npc,purpose)','npc.animation_movement_controlled()','npc.getVisible()',
         'dynamic_cast<const CSE_ALifeHumanStalker*>','entity->m_tClassID!=npc.GetClassId()',
         'entity->owner!=&source.local','entity->m_bALifeControl','entity->m_bOnline',
         'source.sim.objects().object(npc.ID(),true)!=entity','census_entity(*entity,AgentKind::stalker)',

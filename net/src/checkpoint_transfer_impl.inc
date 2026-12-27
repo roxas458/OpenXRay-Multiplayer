@@ -103,6 +103,8 @@ struct CheckpointMotionPeer{
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
     std::optional<CheckpointMotionHostLane> lane;
     std::optional<native_guest_role::Frame> scene_subscription;
+    std::optional<native_guest_role::Frame> artifact_subscription;
+    std::uint64_t artifact_sequence{},artifact_request_serial{};
     std::optional<native_guest_role::Frame> weather_subscription;
     std::uint64_t weather_sequence{},weather_request_serial{};std::uint32_t weather_revision{};bool weather_stage_protocol{},weather_av_protocol{};
     std::uint32_t scene_sequence{};std::uint64_t scene_request_serial{};Clock::time_point scene_sent{};bool scene_complete{};
@@ -128,6 +130,8 @@ struct CheckpointMotionGuest{
     struct Watch{std::uint64_t request{},received{};bool joined{},skipping{};remote_dialogue_watch::Mirror mirror;} watch;
 
     std::optional<native_guest_role::Frame> scene_subscription;remote_live_scene::Mirror scene_mirror;
+    std::optional<native_guest_role::Frame> artifact_subscription;remote_artifacts::Mirror artifact_mirror;
+    std::uint64_t artifact_request_serial{};Clock::time_point artifact_requested_at{};
     std::optional<native_guest_role::Frame> weather_subscription;remote_live_weather::Mirror weather_mirror;
     std::uint64_t weather_request_serial{};Clock::time_point weather_requested_at{};
     std::uint64_t scene_request_serial{};Clock::time_point scene_requested_at{};
@@ -1176,6 +1180,7 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
 }
 #include "checkpoint_native_scene_impl.inc"
 #include "checkpoint_native_weather_impl.inc"
+#include "checkpoint_native_artifacts_impl.inc"
 #include "checkpoint_native_scene_detail_impl.inc"
 #include "checkpoint_native_scene_death_impl.inc"
 #include "checkpoint_native_party_impl.inc"
@@ -1263,6 +1268,10 @@ bool service_checkpoint_transfer(const ENetEvent& e){
         }
         if(remote_native_dialogue::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_dialogue(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_artifacts::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_artifacts(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
         if(remote_live_weather::wire::prefix(packet->data,packet->dataLength)){

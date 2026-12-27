@@ -134,3 +134,27 @@ observer cannot satisfy it. The current isolated checkpoint-transfer
 Endpoint has no such native Registry row or observer lease. Its request
 therefore remains pending; this does not promote the lane into normal
 play or authorize a synthetic mark.
+
+### Explicit saved member selection on one Windows PC
+
+Use **My saved member** in the existing cold-title Cooperative join panel.
+The local mounted campaign/map identity is compared with the current
+offered host snapshot before the local Windows credential roster is
+enumerated. If exactly one verified saved member exists, that explicit
+button selects it. If two or three different saved identities exist,
+choose the corresponding individual button. The displayed short ID
+matches the first twelve hexadecimal characters of the stable public
+member portion of its invitation (not its secret key); the same ID is
+shown when remembering the profile. The exact full member identity, not
+the displayed ordinal or short string, is retained on click.
+
+The actual offered campaign, mounted proof and local credential roster
+must still match at selection and authentication. No first/random
+profile is substituted on failure. Only the chosen credential enters
+the actual signed handshake. A same-member duplicate connection is
+still refused by the host. An involuntary automatic reconnect instead
+continues using the exact previously admitted member and never displays
+the chooser or selects another person's local identity. Closing the
+panel, cancellation, endpoint/campaign changes or timeout discards the
+unconsumed selection. Source guards and fixture cases cover this choice;
+Windows native menu/runtime validation remains manual.

@@ -77,6 +77,18 @@ class Pool final {
     std::map<std::uint64_t,Entry> entries_;std::optional<Scope> scope_;Models models_;
 public:
     void clear(){entries_.clear();scope_.reset();models_.clear();submitted_.store(0,std::memory_order_relaxed);reported_=false;}
+    // A renderer cadence may skip the prop creation lane. Withdrawal never
+    // waits for that budget: absent/replaced/expired actual source is hidden
+    // on every owner frame before native spatial rows are published.
+    void withdraw_missing(const View& view){
+        if(!view||!scope_||!native_npc_identity::same_owner(*scope_,view->scope)){entries_.clear();return;}
+        for(auto it=entries_.begin();it!=entries_.end();){
+            const auto row=std::lower_bound(view->rows.begin(),view->rows.end(),it->first,
+                [](const auto& a,std::uint64_t id){return a.pose.id<id;});
+            if(row==view->rows.end()||row->pose.id!=it->first||
+               (it->second.previous&&!same_layout(*it->second.previous,*row)))it=entries_.erase(it);else ++it;
+        }
+    }
     void update(const View& view,const Fvector& eye,const Fbox& bounds,unsigned& created){
         if(!view||!GEnv.Render||!g_pGamePersistent||!valid(view->rows,max_rows)){entries_.clear();return;}
         if(!Models::current()){clear();return;}

@@ -283,7 +283,7 @@ inline bool confirm_loose_echo(CActor& actor,CGameObject& obj,const CSE_Abstract
 // current guest bodies first, then read the genuine palette only for their
 // nearby union. Unsupported, missing or hidden render sources are omitted;
 // no substitute mesh or gameplay authority is derived from the visual lane.
-inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32_t world,const std::vector<corpse_pose::Position>& interests,VisibleIds& visible){
+inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32_t world,const std::vector<corpse_pose::Position>& interests,VisibleIds& visible,bool only_artifacts=false){
     visible.clear();
     auto& owner=state();if(owner.epoch!=epoch||owner.world!=world)owner=State{epoch,0,world,{}};
     if(!epoch||!world||interests.empty()||interests.size()>bootstrap::max_guests)return {};
@@ -306,6 +306,7 @@ inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32
         std::uint64_t id{};if(admission==SlotAdmission::retain)id=prior->second.id;
         else{if(issued==UINT64_MAX)return {};id=++issued;}
         const Slot slot{*birth,id};if(!next.emplace(local,slot).second)return {};
+        if(only_artifacts&&*k!=SourceKind::artefact)continue;
         if(!visual_current(*obj,*k)||!obj->Visual()->dcast_PKinematics())continue;
         if(const auto cm=root(*obj))candidates.push_back({local,slot,*cm});
     }

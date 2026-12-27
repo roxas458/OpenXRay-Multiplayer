@@ -324,6 +324,17 @@ int main(){
     wrong_paid.stamps[0].action=paid.stamps[0].action;wrong_paid.own_action.serial--;CHECK(!paid_mirror.apply(wrong_paid,receive+milliseconds(100)));
     wrong_paid.own_action=paid.own_action;wrong_paid.own_action.age_ms++;wrong_paid.stamps[0].action.age_ms++;
     CHECK(paid_mirror.apply(wrong_paid,receive+milliseconds(100)));
+    auto fort=paid;fort.gear->rows[0].held=section_id("wpn_fort");fort.stamps[0].action.section=native_weapon::Section::fort;
+    fort.own_action.section=native_weapon::Section::fort;
+    CHECK(rp::valid(fort));const auto fort_bytes=rp::wire::encode(fort);CHECK(fort_bytes[2]==3&&paid_bytes[2]==2&&fort_bytes.size()==paid_bytes.size()+2*(fort.stamps.size()+1));
+    const auto fort_read=rp::wire::decode(fort_bytes.data(),fort_bytes.size());CHECK(fort_read&&fort_read->stamps[0].action==fort.stamps[0].action&&fort_read->own_action==fort.own_action);
+    auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
+    wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74;CHECK(!rp::valid(wrong_section));
+    auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;
+    changed_type.stamps[0].action.age_ms+=2;changed_type.own_action.age_ms+=2;
+    CHECK(!paid_mirror.apply(changed_type,receive+milliseconds(200))); // old serial cannot change stock section
+    ++changed_type.stamps[0].action.serial;++changed_type.own_action.serial;
+    CHECK(paid_mirror.apply(changed_type,receive+milliseconds(200)));
     CHECK(!rp::wire::decode(party_bytes.data(),party_bytes.size()-1));
     auto bad_party=party_frame;bad_party.poses->rows[0].visual=grant.scope.grant;CHECK(!rp::valid(bad_party));
     bad_party=party_frame;bad_party.stamps[1].slot=bad_party.stamps[0].slot;CHECK(!rp::valid(bad_party));

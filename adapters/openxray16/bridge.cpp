@@ -964,6 +964,11 @@ void publish_visual_overlay(std::vector<visual_overlay::Row> rows){if(endpoint)e
 bool capture_corpse_scene() noexcept{return endpoint&&endpoint->capture_corpse_scene();}
 std::vector<corpse_pose::Position> corpse_scene_interests(){return endpoint&&hosting?endpoint->corpse_scene_interests():std::vector<corpse_pose::Position>{};}
 void publish_corpse_scene(corpse_pose::Rows rows){if(endpoint)endpoint->publish_corpse_scene(std::move(rows));}
+bool capture_checkpoint_native_artifacts() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_artifacts();}
+std::vector<corpse_pose::Position> checkpoint_native_artifact_interests(){return endpoint&&is_host()&&shared_campaign()?endpoint->checkpoint_native_artifact_interests():std::vector<corpse_pose::Position>{};}
+void publish_checkpoint_native_artifacts(bool complete,const native_world_props::Rows& rows,const native_world_props::VisibleIds& visible){
+    if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_artifacts(complete,rows,visible);
+}
 bool capture_native_world_props() noexcept{return endpoint&&hosting&&endpoint->capture_native_world_props();}
 std::vector<corpse_pose::Position> world_props_interests(){return endpoint&&hosting?endpoint->native_world_props_interests():std::vector<corpse_pose::Position>{};}
 void publish_native_world_props(bool complete,native_world_props::Rows rows,native_world_props::VisibleIds visible){if(endpoint&&hosting)endpoint->observe_native_world_props(endpoint->ground_generation(),std::move(rows),complete,std::move(visible));}

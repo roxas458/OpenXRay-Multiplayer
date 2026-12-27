@@ -296,9 +296,10 @@ void HostParticipant::note_paid_pm(u64 step,bool reload,bool empty_reload)noexce
         u64 still{};if(!resources_||!actor_||!actor_->g_Alive()||!active_role_.alive()||!body_native_exact(still)||still!=step||
            !active_body_intact()||resources_->paid_pm_sequence==UINT64_MAX)return;
         const auto held=managed_weapon_visual::sample(*actor_,identity_);
-        if(!held||!held->private_pm||!held->held||held->held->held!=section_id("wpn_pm")||!held->held->model)return;
+        if(!held||!held->private_pm||!held->held||!held->held->model)return;
         auto& r=*resources_;using namespace native_pm_presentation;
-        Cue cue{++r.paid_pm_sequence,held->held->model,reload?Kind::reload:Kind::fire,0,reload&&empty_reload};
+        const auto section=section_from_held(held->held->held);if(!section)return;
+        Cue cue{++r.paid_pm_sequence,held->held->model,reload?Kind::reload:Kind::fire,0,reload&&empty_reload,*section};
         r.paid_pm=Resources::PaidPM{cue,std::chrono::steady_clock::now(),held->held->native_item,actor_->Visual()};
         r.paid_pm_sound.play(cue,actor_->Position()); // actual stock installed original sound, no AI side effect
     }catch(...){}
@@ -311,7 +312,7 @@ std::optional<native_pm_presentation::Sample> HostParticipant::paid_pm_presentat
         const auto& paid=*resources_->paid_pm;const auto now=std::chrono::steady_clock::now();
         if(now<paid.at||now-paid.at>=std::chrono::milliseconds(lifetime_ms))return {};
         const auto held=managed_weapon_visual::sample(*actor_,identity_);
-        if(!held||!held->private_pm||!held->held||held->held->held!=section_id("wpn_pm")||
+        if(!held||!held->private_pm||!held->held||held->held->held!=held_section(paid.cue)||
            held->held->native_item!=paid.item||held->held->model!=paid.cue.held_model)return {};
         auto cue=paid.cue;cue.age_ms=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-paid.at).count());
         auto state=held->held->state;

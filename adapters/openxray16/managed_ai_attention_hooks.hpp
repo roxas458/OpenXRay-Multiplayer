@@ -15,6 +15,8 @@ bool look(CAI_Stalker&,Fvector&) noexcept;
 // Native free-idle head sight only. Real neutral/friendly relations can
 // glance at a nearby body, never authorize a weapon goal or enemy selection.
 bool sight_look(CAI_Stalker&,Fvector&) noexcept;
+// Exact original SmartTerrain task walking head look, never weapon control.
+bool patrol_sight_look(CAI_Stalker&,Fvector&) noexcept;
 // Native stock weapon goal only, no target pointer stored in the planner.
 enum class WeaponGoal {none,ready,fire};
 struct ShotPermit {

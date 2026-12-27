@@ -93,6 +93,12 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         const auto props=native_world_props::collect(actor,s.epoch,native::ground_generation(),native::world_props_interests(),visible);
         native::publish_native_world_props(bool(props),props?*props:native_world_props::Rows{},std::move(visible));
     }
+    if(host&&shared&&native::capture_checkpoint_native_artifacts()){
+        native_world_props::VisibleIds visible;
+        const auto actual=native_world_props::collect(actor,s.epoch,native::ground_generation(),
+            native::checkpoint_native_artifact_interests(),visible,true); // actual visible stock artifacts only
+        native::publish_checkpoint_native_artifacts(bool(actual),actual?*actual:native_world_props::Rows{},visible);
+    }
     const bool remote_scene=host&&shared&&native::capture_checkpoint_native_scene();
     if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(remote_scene)native::publish_checkpoint_native_scene(false,{},{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
     bool complete=true;

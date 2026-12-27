@@ -1,5 +1,6 @@
 #pragma once
 #include "remote_join_flow.hpp"
+#include "saved_guest_profiles.hpp"
 #include "mounted_content_native.hpp"
 #include "remote_checkpoint_import.hpp"
 #include "remote_checkpoint_scene_native.hpp"
@@ -77,6 +78,7 @@ class Probe final {
     ra::CredentialPtr credential_;
     bool invited_{},saved_member_{};
     std::optional<ResumeOrigin> resume_required_;
+    SavedGuestProfiles saved_picker_;
     std::optional<cp::VerifiedImport> verified_;
     std::optional<lifetime::Owner> route_owner_;
     Clock::time_point route_deadline_{};
@@ -123,7 +125,7 @@ public:
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
         host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};
-        resume_required_.reset();
+        resume_required_.reset();saved_picker_.clear();
     }
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
@@ -159,9 +161,30 @@ public:
         }
         return mounted_current()&&mounted_->witness().world==world_->world()&&mounted_->witness().digest==selected.content;
     }
+    std::vector<personal::Guid> saved_choices()const{
+        if(!saved_member_||resume_required_||invited_||!socket_||!owner_)return {};
+        const auto selected=offer();
+        return selected?saved_picker_.choices(owner_,*selected):std::vector<personal::Guid>{};
+    }
+    bool choose_saved_member(personal::Guid member,bool consent){
+        if(!consent||!saved_member_||resume_required_||invited_||g_pGameLevel||!owner_||!socket_||!world_||!mounted_||
+           !mounted_current(true))return false;
+        const auto selected=offer();
+        if(!selected||!exact(*selected)||!saved_picker_.current(owner_,*selected))return false;
+        const auto ids=ra::members(ra::Role::guest,selected->offer.target,selected->offer.campaign,true);
+        return ids&&saved_picker_.choose(owner_,*selected,member,*ids,true);
+    }
+    std::string current_member_code()const{
+        return credential_?profile_display_code(credential_->binding().player()):std::string{};
+    }
     std::optional<bool> authenticated(std::uint64_t owner,const Offer& selected){
         if(owner!=owner_||!exact(selected)||!mounted_||!mounted_current())return false;
         if(!invited_){
+            // During an explicit choice wait, use the normal periodic
+            // mounted/current proof above, not a full forced recheck of all
+            // installed VFS pins every UI frame. Force at click/auth below.
+            if(saved_member_&&!resume_required_&&saved_picker_.staged()&&!saved_picker_.has_choice())
+                return saved_picker_.current(owner,selected)?std::optional<bool>{}:std::optional<bool>{false};
             if(!mounted_current(true))return false;
             if(saved_member_){
                 // Explicit saved-profile button: resolve only this mounted,
@@ -174,9 +197,27 @@ public:
                     credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,resume_required_->member.player(),true);
                     if(!credential_||!observer_action::same(credential_->binding(),resume_required_->member))return false;
                 }else{
-                    const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
-                    if(!ids||ids->size()!=1)return false;
-                    credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,ids->front(),true);
+                    // An explicit saved-profile check with more than one
+                    // durable identity pauses before any credential can be
+                    // loaded/sent. Keep the exact offered campaign and local
+                    // roster until the user actually chooses a member.
+                    if(saved_picker_.staged()){
+                        if(!saved_picker_.current(owner,selected))return false;
+                        const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                        if(!ids)return false;
+                        const auto chosen=saved_picker_.selected(owner,selected,*ids);if(!chosen)return false;
+                        credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,*chosen,true);
+                    }else{
+                        const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                        if(!ids||ids->empty())return false;
+                        if(ids->size()>1){
+                            if(!saved_picker_.begin(owner,selected,*ids))return false;
+                            return {};
+                        }
+                        // Explicit saved-profile button for exactly one
+                        // actual local member needs no ambiguous selection.
+                        credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,ids->front(),true);
+                    }
                 }
             }else{
                 if(!invite_.complete())return false;
@@ -184,7 +225,7 @@ public:
             }
             invite_.clear();
             if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
-            invited_=true;
+            invited_=true;saved_picker_.clear();
         }
         const auto proof=socket_->checkpoint_transfer_offer();
         return proof?std::optional<bool>(bootstrap::same(*proof,selected.offer)):std::nullopt;

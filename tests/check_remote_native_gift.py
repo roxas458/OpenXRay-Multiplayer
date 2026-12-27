@@ -12,7 +12,7 @@ ordered(core,"struct Target","birth{},role{}","struct Choice","basis{},edition{}
         "f.choice.target.birth==f.ack.scope.identity.birth","f.choice.target.role==f.ack.solved.role",
         "Bytes b{'O','P',1","choice.basis","choice.edition","choice.logical","choice.target.slot",
         "choice.target.birth","choice.target.role","canonical=payload(f)")
-assert sum("d[1]=='P'&&d[2]==1" in p.read_text(encoding="utf-8") for p in (ROOT/"core/include/oxrmp").glob("*.hpp"))==1
+assert sum("d[0]=='O'&&d[1]=='P'&&d[2]==1" in p.read_text(encoding="utf-8") for p in (ROOT/"core/include/oxrmp").glob("*.hpp"))==1
 net=read("net/src/checkpoint_native_gift_impl.inc")
 ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to_host","grant.verify",
         "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",

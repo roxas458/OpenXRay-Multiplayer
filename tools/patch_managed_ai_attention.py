@@ -27,6 +27,31 @@ def edits(engine, prior):
             object().sight().SetPointLookAngles(oxrmp_point, object().movement().m_head.target.yaw,
                 object().movement().m_head.target.pitch, m_object->eye_matrix.c);
     }''')
+    # Original SmartTerrain path direction is computed first. Only the
+    # free native task's visible guest head glance is admitted, within a
+    # conservative angle of BOTH actual path/body headings. Never change
+    # the stock path destination, body target, movement or weapon goal.
+    replace(b'''void CSightAction::execute_path_direction()
+{
+    object().sight().SetDirectionLook();''',b'''void CSightAction::execute_path_direction()
+{
+    object().sight().SetDirectionLook();
+    if(!m_torso_look)
+    {
+        Fvector oxrmp_point{};
+        if(oxrmp::managed_ai_attention_native::patrol_sight_look(object(),oxrmp_point))
+        {
+            float yaw{},pitch{};
+            object().sight().SetPointLookAngles(oxrmp_point,yaw,pitch,m_object->eye_matrix.c);
+            const auto& body=object().movement().m_body;
+            if(_valid(yaw)&&_valid(pitch)&&angle_difference(yaw,body.target.yaw)<=PI_DIV_6&&
+               angle_difference(yaw,body.current.yaw)<=PI_DIV_6&&_abs(pitch)<=PI_DIV_6)
+            {
+                object().movement().m_head.target.yaw=yaw;
+                if(!m_no_pitch)object().movement().m_head.target.pitch=pitch;
+            }
+        }
+    }''')
     out={path:data}
     game=engine/'src/xrGame'
     def edit(name, pairs):
@@ -171,6 +196,36 @@ MotionID CStalkerAnimationManager::assign_torso_animation()''')])
     // cancels a stale pending single shot before stock OnShot.
     if(object().OXRMP_ManagedWeaponThreat())object().inventory().Action(kWPN_FIRE,CMD_STOP);
     object().sound().play(eStalkerSoundHumming, 60000, 10000);''')])
+    # Original ALife free zone-puzzle action uses the same stock cover,
+    # weapon idle/strap and native game path as free_no_alife. Only that
+    # exact ordinary action receives a checked weapon goal; SmartTerrain
+    # and scripted actions keep their own untouched stock control.
+    edit('stalker_alife_task_actions.cpp',[
+        (b'#include "stalker_alife_task_actions.h"',b'#include "stalker_alife_task_actions.h"\n#include "managed_ai_attention_hooks.hpp"\n#include "xrEngine/xr_level_controller.h"'),
+        (b'void CStalkerActionSolveZonePuzzle::initialize()\n{',b'void CStalkerActionSolveZonePuzzle::initialize()\n{\n    object().OXRMP_ManagedWeaponThreat(false);'),
+        (b'void CStalkerActionSolveZonePuzzle::finalize()\n{',b'''void CStalkerActionSolveZonePuzzle::finalize()
+{
+    if(object().OXRMP_ManagedWeaponThreat()&&object().g_Alive())object().inventory().Action(kWPN_FIRE,CMD_STOP);
+    object().OXRMP_ManagedWeaponThreat(false);'''),
+        (b'void CStalkerActionSolveZonePuzzle::execute()\n{\n    inherited::execute();\n\n#ifndef GRENADE_TEST',b'''void CStalkerActionSolveZonePuzzle::execute()
+{
+    inherited::execute();
+
+#ifndef GRENADE_TEST
+    if(auto* oxrmp_item=object().best_weapon())
+    {
+        const auto reaction=oxrmp::managed_ai_attention_native::weapon_goal(object(),oxrmp_item);
+        if(reaction!=oxrmp::managed_ai_attention_native::WeaponGoal::none)
+        {
+            object().OXRMP_ManagedWeaponThreat(true);
+            if(reaction==oxrmp::managed_ai_attention_native::WeaponGoal::ready)
+                object().inventory().Action(kWPN_FIRE,CMD_STOP);
+            object().CObjectHandler::set_goal(reaction==oxrmp::managed_ai_attention_native::WeaponGoal::fire?
+                eObjectActionFire1:eObjectActionAimReady1,oxrmp_item,1,1,300,300);
+            return;
+        }
+    }
+    if(object().OXRMP_ManagedWeaponThreat())object().inventory().Action(kWPN_FIRE,CMD_STOP);''')])
     edit('object_actions.cpp',[(b'#include "WeaponMagazined.h"',b'#include "WeaponMagazined.h"\n#include "managed_ai_attention_hooks.hpp"')])
     # Only the actual CObjectActionFire start sites, not FireNoReload or other
     # stock actions. Preserve the actual stock squad member safety check.

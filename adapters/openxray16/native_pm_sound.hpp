@@ -24,13 +24,14 @@ class Sound final {
         return s;
     }
     static std::optional<Recipe> recipe(const Cue& c){
-        if(!valid(c)||!c.serial||!pSettings||!pSettings->section_exist("wpn_pm")||
-           !pSettings->line_exist("wpn_pm","visual")||!FS.path_exist("$game_sounds$"))return {};
-        const auto* model=pSettings->r_string("wpn_pm","visual");
+        const auto* section=stock_section(c);
+        if(!valid(c)||!c.serial||!section||!pSettings||!pSettings->section_exist(section)||
+           !pSettings->line_exist(section,"visual")||!FS.path_exist("$game_sounds$"))return {};
+        const auto* model=pSettings->r_string(section,"visual");
         if(!model||model_id(normalize_model(model))!=c.held_model)return {};
-        const char* key=c.kind==Kind::fire?"snd_shoot":c.empty_reload&&pSettings->line_exist("wpn_pm","snd_reload_empty")?"snd_reload_empty":"snd_reload";
-        if(!pSettings->line_exist("wpn_pm",key))return {};
-        const auto* raw=pSettings->r_string("wpn_pm",key);
+        const char* key=c.kind==Kind::fire?"snd_shoot":c.empty_reload&&pSettings->line_exist(section,"snd_reload_empty")?"snd_reload_empty":"snd_reload";
+        if(!pSettings->line_exist(section,key))return {};
+        const auto* raw=pSettings->r_string(section,key);
         if(!raw||!*raw||xr_strlen(raw)>220)return {};
         std::string_view text(raw);
         Recipe out;

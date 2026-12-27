@@ -9,6 +9,9 @@
 #include "ai/monsters/fracture/fracture.h"
 #include "ai/monsters/flesh/flesh.h"
 #include "ai/monsters/tushkano/tushkano.h"
+#include "ai/monsters/pseudogigant/pseudo_gigant.h"
+#include "ai/monsters/pseudogigant/pseudogigant_state_manager.h"
+#include "object_factory.h"
 #include "ai/monsters/controlled_entity.h"
 #include "ai/monsters/monster_home.h"
 #include "ai/monsters/ai_monster_squad_manager.h"
@@ -59,6 +62,15 @@ inline std::optional<Species> ready(CBaseMonster& monster){
     else if(typeid(monster)==typeid(CFracture)&&host_contact_class(OXRMPHostContactKind::fracture).matches(cls))kind=Species::fracture;
     else if(typeid(monster)==typeid(CAI_Flesh)&&host_contact_class(OXRMPHostContactKind::flesh).matches(cls))kind=Species::flesh;
     else if(typeid(monster)==typeid(CTushkano)&&host_contact_class(OXRMPHostContactKind::tushkano).matches(cls))kind=Species::tushkano;
+    else if(typeid(monster)==typeid(CPseudoGigant)&&(cls==CLSID_AI_GIANT||cls==xray::make_clsid("SM_GIANT"))){
+        // Native eAnimAttack is stand_attack_, distinct from the original
+        // stand_kick_0 eControlThreaten, rotation-jump and run attack.
+        // Never start/rebind any special controller or its actor0 effect.
+        if(static_cast<CPseudoGigant&>(monster).is_under_control()||!monster.StateMan||
+           typeid(*monster.StateMan)!=typeid(CStateManagerGigant)||monster.animation_movement_controlled()||
+           monster.anim().has_override_animation())return {};
+        kind=Species::gigant;
+    }
     if(!kind||(monster.m_controlled&&monster.m_controlled->is_under_control())||
        monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home)return {};
     return kind;
@@ -73,6 +85,7 @@ inline HostContactClass source_class(Species kind)noexcept{
     case Species::fracture:return host_contact_class(OXRMPHostContactKind::fracture);
     case Species::flesh:return host_contact_class(OXRMPHostContactKind::flesh);
     case Species::tushkano:return host_contact_class(OXRMPHostContactKind::tushkano);
+    case Species::gigant:return {CLSID_AI_GIANT,xray::make_clsid("SM_GIANT")}; // source only, not a new physics contact class
     default:return {};
     }
 }
@@ -103,6 +116,17 @@ inline std::uint64_t source_incarnation(CBaseMonster& monster,Species expected,
     // this proof never calls its Lua callbacks or directly writes its CSE/body.
     // Only the original exact C++ source's ordinary registered contact
     // controller can start/continue the existing managed melee action.
+    if(expected==Species::gigant){
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+        const auto* sect=monster.cNameSect().c_str();
+        if(!sect||!pSettings||!pSettings->section_exist(sect)||!pSettings->line_exist(sect,"class"))return 0;
+        const auto* raw=pSettings->r_string(sect,"class");
+        if(!raw||!*raw||xr_strlen(raw)>8||pSettings->r_clsid(sect,"class")!=cls||!g_object_factory||
+           !g_object_factory->OXRMP_MatchesScriptPair(cls,"CPseudoGigant","se_monster.se_monster","gigant_s"))return 0;
+#else
+        return 0;
+#endif
+    }
     if(!campaign_native::HostAgentSource::census_entity(*cse,AgentKind::mutant)||
        monster.control().is_captured_pure()||monster.com_man().ta_is_active()||monster.com_man().is_jumping()||
        (monster.m_controlled&&monster.m_controlled->is_under_control())||monster.anim().has_override_animation()||
@@ -120,7 +144,7 @@ inline bool engage(CBaseMonster& monster,Species expected,const Fvector& actual_
     const auto kind=ready(monster);if(!kind||*kind!=expected||!_valid(actual_target))return false;
     if(*kind==Species::boar||*kind==Species::zombie)return true; // existing closed native paths
     if(*kind!=Species::blind_dog){
-        // CStateManagerSnork/Pseudodog/Fracture/Tushkano and Flesh choose
+        // CStateManagerSnork/Pseudodog/Fracture/Tushkano/Gigant and Flesh choose
         // ordinary eStateAttack for eWeak (Flesh only panics for an unhit
         // eStrong enemy). The original dwfChooseAction zero
         // threshold branch returns 0 (eWeak) before touching global EF.

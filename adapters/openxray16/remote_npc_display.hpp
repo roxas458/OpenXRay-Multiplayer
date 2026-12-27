@@ -474,6 +474,9 @@ class Scene final {
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
     u32 remote_rows_frame_=u32(-1);
     std::uint32_t remote_snapshot_sequence_{},remote_sequence_floor_{};
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+    native_world_props::View remote_artifacts_;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
     std::optional<remote_live_scene::DetailProjection> remote_detail_;
 #endif
@@ -808,6 +811,9 @@ public:
     void clear(){
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
         remote_rows_frame_=u32(-1);remote_snapshot_sequence_=remote_sequence_floor_=0;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+        remote_artifacts_.reset();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
         remote_detail_.reset();
 #endif
@@ -1183,7 +1189,7 @@ private:
             const auto stamp=p.stamps.find(row.visual);if(stamp==p.stamps.end()||stamp->second.slot<2||stamp->second.slot>bootstrap::max_managed_guests+1)continue;
             const auto& id=stamp->second;const auto index=std::size_t(id.slot-2);present[index]=true;
             const auto* gear=native_combat::match(p.gear,native_combat::Domain::companion,row.visual,row.model);
-            const auto cue=gear&&gear->held==section_id("wpn_pm")&&gear->stock.held_model==id.action.held_model?id.action:av::Cue{};
+            const auto cue=gear&&gear->held==av::held_section(id.action)&&gear->stock.held_model==id.action.held_model?id.action:av::Cue{};
             Fvector pos;pos.set(row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f);
             if(Level().ObjectSpace.GetBoundingVolume().contains(pos))play(paid_audio_[index],id.role,id.birth,cue,pos,false);
         }
@@ -1208,6 +1214,9 @@ public:
     void withdraw_remote_scene(){
         clear_presentation();roster_required_=true;roster_.reset();
         roster_frame_=Device.dwFrame;remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=0;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+        remote_artifacts_.reset();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
         remote_detail_.reset();
 #endif
@@ -1231,6 +1240,11 @@ public:
         if(!image){withdraw_remote_scene();return true;}
         if(!valid_remote_image(*image,offer,installed.grant.scope,now))return false;
         if(remote_sequence_floor_&&image->roster->sequence<remote_sequence_floor_)return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+        (void)peer.request_checkpoint_native_artifacts(owner);
+        remote_artifacts_=peer.checkpoint_native_artifacts_view(owner);
+        world_props_.withdraw_missing(remote_artifacts_);
+#endif
         // No prop identity or inferred action is assumed. The signed
         // independent party projection carries only actual other native roles.
         // Separate native death projection owns only actual canonical
@@ -1299,7 +1313,13 @@ public:
 #endif
             break;
         case npc_scene::RenderLane::ground:ground_.clear();break;
-        case npc_scene::RenderLane::props:world_props_.clear();break;
+        case npc_scene::RenderLane::props:
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+            world_props_.update(remote_artifacts_,Device.vCameraPosition,Level().ObjectSpace.GetBoundingVolume(),created);
+#else
+            world_props_.clear();
+#endif
+            break;
         }
         // Reuse the same eye ray, nearest actual detached mesh, stock
         // blocked-by-geometry and original yellow font. Host and companion
@@ -1337,6 +1357,14 @@ public:
             else if(!remote_party_||!same_remote_party(*remote_party_,current_remote_party(*still,installed.grant)))withdraw_remote_scene();
 #endif
         }
+#if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
+        // The signed view can expire between update and native row receipt.
+        // Never allow a previous artifact palette to outlive its exact
+        // current host observation.
+        if(remote_artifacts_!=peer.checkpoint_native_artifacts_view(owner)){
+            world_props_.withdraw_missing({});remote_artifacts_.reset();
+        }
+#endif
         auto rows=collect_registered_rows();
         if(!rows||(!remote_snapshot_sequence_&&!rows->empty()))return {};
         return rows;

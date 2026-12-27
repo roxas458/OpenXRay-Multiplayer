@@ -33,7 +33,7 @@ int main(){
     different.npc=different.guest;assert(!intent.arm(different)&&!intent.active());
     auto dog=key;dog.species=melee::MeleeSpecies::blind_dog;auto zombie=key;zombie.species=melee::MeleeSpecies::zombie;
     assert(intent.arm(dog)&&!intent.same(old));const auto dog_intent=intent;assert(intent.arm(zombie)&&!intent.same(dog_intent));
-    for(auto species:{melee::MeleeSpecies::snork,melee::MeleeSpecies::pseudodog,melee::MeleeSpecies::fracture,melee::MeleeSpecies::flesh,melee::MeleeSpecies::tushkano}){
+    for(auto species:{melee::MeleeSpecies::snork,melee::MeleeSpecies::pseudodog,melee::MeleeSpecies::fracture,melee::MeleeSpecies::flesh,melee::MeleeSpecies::tushkano,melee::MeleeSpecies::gigant}){
         const auto previous=intent;auto next=key;next.species=species;
         assert(intent.arm(next)&&intent.active()&&!intent.same(previous)&&!intent.same(dog_intent));
         assert(intent.arm(next)&&intent.key.same(next));

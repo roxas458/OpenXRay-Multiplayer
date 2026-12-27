@@ -105,6 +105,9 @@ bool record_native_combat_shot(std::uint32_t world,const native_combat::Row& act
 bool capture_corpse_scene() noexcept;
 std::vector<corpse_pose::Position> corpse_scene_interests();
 void publish_corpse_scene(corpse_pose::Rows);
+bool capture_checkpoint_native_artifacts() noexcept;
+std::vector<corpse_pose::Position> checkpoint_native_artifact_interests();
+void publish_checkpoint_native_artifacts(bool complete,const native_world_props::Rows&,const native_world_props::VisibleIds&);
 bool capture_native_world_props() noexcept;
 std::vector<corpse_pose::Position> world_props_interests();
 void publish_native_world_props(bool complete,native_world_props::Rows rows,native_world_props::VisibleIds visible);

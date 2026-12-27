@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <tuple>
+#include "oxrmp/native_weapon_catalog.hpp"
+#include "oxrmp/equipment.hpp"
 
 namespace oxrmp::native_pm_presentation {
 // Value-only presentation of an already settled native PM action. Never
@@ -12,11 +14,23 @@ struct Cue {
     Kind kind{};
     std::uint16_t age_ms{};
     bool empty_reload{};
-    bool operator==(const Cue& b)const{return std::tie(serial,held_model,kind,age_ms,empty_reload)==std::tie(b.serial,b.held_model,b.kind,b.age_ms,b.empty_reload);}
+    native_weapon::Section section{}; // none is the unchanged original PM cue; Fort uses explicit stock identity
+    bool operator==(const Cue& b)const{return std::tie(serial,held_model,kind,age_ms,empty_reload,section)==std::tie(b.serial,b.held_model,b.kind,b.age_ms,b.empty_reload,b.section);}
 };
+inline const char* stock_section(const Cue& c)noexcept{
+    if(c.section==native_weapon::Section::none)return "wpn_pm";
+    if(c.section==native_weapon::Section::fort)return "wpn_fort";
+    return nullptr; // value-only catalogue rows are not AV permission
+}
+inline std::uint64_t held_section(const Cue& c)noexcept{const auto* name=stock_section(c);return name?section_id(name):0;}
+inline std::optional<native_weapon::Section> section_from_held(std::uint64_t id)noexcept{
+    if(id==section_id("wpn_pm"))return native_weapon::Section::none;
+    if(id==section_id("wpn_fort"))return native_weapon::Section::fort;
+    return {};
+}
 inline bool valid(const Cue& c)noexcept{
-    if(!c.serial)return !c.held_model&&c.kind==Kind::none&&!c.age_ms&&!c.empty_reload;
-    return c.held_model&&(c.kind==Kind::fire||c.kind==Kind::reload)&&c.age_ms<lifetime_ms&&(!c.empty_reload||c.kind==Kind::reload);
+    if(!c.serial)return !c.held_model&&c.kind==Kind::none&&!c.age_ms&&!c.empty_reload&&c.section==native_weapon::Section::none;
+    return stock_section(c)&&c.held_model&&(c.kind==Kind::fire||c.kind==Kind::reload)&&c.age_ms<lifetime_ms&&(!c.empty_reload||c.kind==Kind::reload);
 }
 struct Sample {Cue cue;std::uint64_t clip{};};
 }

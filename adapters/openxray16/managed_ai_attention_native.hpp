@@ -43,6 +43,13 @@
 #include "stalker_alife_planner.h"
 #include "stalker_movement_manager_smart_cover.h"
 #include "stalker_alife_actions.h"
+#include "stalker_alife_task_actions.h"
+#include "ai/monsters/chimera/chimera.h"
+#include "ai/monsters/burer/burer.h"
+#include "ai/monsters/controller/controller.h"
+#include "ai/monsters/bloodsucker/bloodsucker.h"
+#include "ai/monsters/pseudodog/psy_dog.h"
+
 #include "memory_manager.h"
 #include "enemy_manager.h"
 #include "visual_memory_manager.h"
@@ -129,16 +136,33 @@ CStalkerActionNoALife* idle_action(CAI_Stalker& npc){
     return alife&&alife->initialized()&&alife->current_action_id()==StalkerDecisionSpace::eWorldOperatorALifeEmulation?
         dynamic_cast<CStalkerActionNoALife*>(&alife->current_action()):nullptr;
 }
-bool idle(CAI_Stalker& npc){
+// Original ALife stock fallback movement and weapon loop, not an
+// arbitrary scripted action. SmartTerrain movement is head-only; its
+// task destination, original path and stock weapon goal remain untouched.
+bool stock_alife_action(CAI_Stalker& npc,bool sight_only,bool smart_only=false){
+    if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy())return false;
+    if(!smart_only&&idle_action(npc))return true;
+    auto& brain=npc.brain();
+    if(!brain.initialized()||brain.current_action_id()!=StalkerDecisionSpace::eWorldOperatorALifePlanner)return false;
+    auto* alife=dynamic_cast<CStalkerALifePlanner*>(&brain.current_action());
+    if(!alife||!alife->initialized())return false;
+    if(sight_only&&alife->current_action_id()==StalkerDecisionSpace::eWorldOperatorSmartTerrainTask)
+        return typeid(alife->current_action())==typeid(CStalkerActionSmartTerrain);
+    if(smart_only)return false;
+    return alife->current_action_id()==StalkerDecisionSpace::eWorldOperatorSolveZonePuzzle&&
+        typeid(alife->current_action())==typeid(CStalkerActionSolveZonePuzzle);
+}
+bool idle(CAI_Stalker& npc,policy::Purpose purpose=policy::Purpose::hostile_action){
     if(!npc.g_Alive()||!npc.getReady()||npc.getDestroy()||npc.H_Parent()||npc.GetScriptControl()||npc.IsTalking()||npc.IsTrading()||npc.GetTalkPartner()||npc.wounded()||
        npc.movement().mental_state()!=MonsterSpace::eMentalStateFree||npc.memory().enemy().selected())return false;
-    return idle_action(npc)!=nullptr;
+    return stock_alife_action(npc,purpose==policy::Purpose::stock_sight);
 }
 // This pinned stock script-factory alias may own a Lua-derived server CSE.
 // Friendly head-only sight retains its original read-only gate. Hostile
 // stock magazine fire has its separate stricter installed factory/body
 // provenance; neither gives a script entity generic mutation authority.
 std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::HostAgentSource& source,policy::Purpose purpose,std::uint64_t observed_epoch=0){
+    if(purpose==policy::Purpose::hostile_action&&npc.memory().visual().visible_right_now(g_actor))return 0;
     if(const auto direct=current_incarnation(npc,true,source,observed_epoch))return direct;
     if(purpose==policy::Purpose::hostile_action){
         // Keep the stock ordinary actor already visible to this NPC in
@@ -148,7 +172,7 @@ std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::
             observed_epoch?observed_epoch:native::connection_epoch(),native::campaign_level());
     }
     if(purpose!=policy::Purpose::stock_sight||typeid(npc)!=typeid(CAI_Stalker)||
-       npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc)||npc.animation_movement_controlled()||
+       npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc,purpose)||npc.animation_movement_controlled()||
        !npc.getVisible()||!npc.Visual()||!npc.GetCForm()||!npc.memory().visual().enabled())return 0;
     const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(source.host.ID_to_entity(npc.ID()));
     if(!entity||entity->m_tClassID!=npc.GetClassId()||entity->owner!=&source.local||
@@ -182,7 +206,7 @@ bool exact_frame_body(const CActor& guest,const CSE_ALifeCreatureActor& entity,c
 std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const CSE_ALifeCreatureActor& entity,
     const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,const Frame& frame,
     policy::Purpose purpose=policy::Purpose::hostile_action,bool* noticed_hostile=nullptr){
-    if(!exact_frame_body(guest,entity,pose,solved,frame)||!relation_current(guest,entity,frame)||!idle(npc))return {};
+    if(!exact_frame_body(guest,entity,pose,solved,frame)||!relation_current(guest,entity,frame)||!idle(npc,purpose))return {};
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose,frame.epoch):0;if(!incarnation)return {};
     // A prepared private native ID may have been used by some earlier
@@ -206,13 +230,13 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
     // competing dialogue is created, and no friendly weapon goal is legal.
     if(nonhostile&&(!npc.getVisible()||!npc.memory().visual().enabled()))return {};
     const bool primary_visible=nonhostile&&npc.memory().visual().visible_right_now(g_actor);
-    const policy::IdleFacts facts{allowed_world(),incarnation!=0,idle(npc),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
+    const policy::IdleFacts facts{allowed_world(),incarnation!=0,idle(npc,purpose),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
         !npc.IsTalking()&&!npc.IsTrading()&&!npc.GetTalkPartner(),hostile,exact_frame_body(guest,entity,pose,solved,frame),nonhostile,primary_visible};
     const auto hit=direct_guest_view(npc,guest,facts,hostile?24.:8.,purpose);
     if(hit&&noticed_hostile)*noticed_hostile=hostile;
     return hit;
 }
-bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&!sensory_hints.empty()&&idle_action(npc);}
+bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&!sensory_hints.empty()&&idle(npc);}
 std::uint64_t source_incarnation(CAI_Stalker& npc){
     if(sensory_hints.empty()||!g_actor)return 0;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
@@ -431,7 +455,7 @@ template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster&
     return selected?std::optional<Fvector>(selected->point):std::nullopt;
 }
 bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point,policy::Purpose purpose=policy::Purpose::stock_sight){
-    if(!sensory_near(npc)||!idle(npc))return false;
+    if(!sensory_near(npc)||!idle(npc,purpose))return false;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     const auto epoch=native::connection_epoch();
     const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose,epoch):0;if(!incarnation)return false;
@@ -440,7 +464,7 @@ bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point,policy::Purpose purpos
         bool hostile=false;const auto hit=attention(npc,guest,entity,pose,solved,frame,purpose,&hostile);
         return hit?candidate(npc,frame,*hit,vector(*hit),hostile):std::optional<VisualCandidate>{};
     });
-    if(!result||!allowed_world()||Level().Objects.net_Find(id)!=&npc||!idle(npc)||epoch!=native::connection_epoch())return false;
+    if(!result||!allowed_world()||Level().Objects.net_Find(id)!=&npc||!idle(npc,purpose)||epoch!=native::connection_epoch())return false;
     const auto proof=campaign_native::HostAgentSource::bind(*g_actor);
     if(!proof||stalker_sight_incarnation(npc,*proof,purpose,epoch)!=incarnation)return false;
     point=*result;return _valid(point);
@@ -463,6 +487,19 @@ bool look(CAI_Stalker& npc,Fvector& point) noexcept{
 bool sight_look(CAI_Stalker& npc,Fvector& point) noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     return look_current(npc,point,policy::Purpose::stock_sight);
+#else
+    (void)npc;(void)point;return false;
+#endif
+}
+bool patrol_sight_look(CAI_Stalker& npc,Fvector& point) noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        const auto walking=[&]{return stock_alife_action(npc,true,true)&&
+            npc.movement().movement_type()==MonsterSpace::eMovementTypeWalk&&
+            !npc.movement().detail().path().empty()&&!npc.animation_movement_controlled();};
+        if(!walking()||!look_current(npc,point,policy::Purpose::stock_sight))return false;
+        return walking(); // stock exact task path must remain current
+    }catch(...){return false;}
 #else
     (void)npc;(void)point;return false;
 #endif
@@ -526,11 +563,35 @@ std::uint64_t monster_incarnation(CBaseMonster& monster,MeleeSpecies kind){
     return source?monster_incarnation(monster,kind,*source):0;
 }
 std::uint64_t notice_incarnation(CBaseMonster& monster,const campaign_native::HostAgentSource& source,std::uint64_t epoch){
-    // Preserve other ordinary direct stock look-only classes. An alias
-    // notice must be one of the specifically admitted native species.
+    const auto cls=monster.GetClassId();
+    // A real psydog and the transient phantom are distinct stock native
+    // owners. Never create an independent canonical phantom target.
+    if(typeid(monster)==typeid(CPsyDogPhantom)||cls==CLSID_AI_DOG_PSY_PHANTOM||cls==xray::make_clsid("SM_DOG_F"))return 0;
+    if(typeid(monster)==typeid(CAI_Bloodsucker)){
+        auto& b=static_cast<CAI_Bloodsucker&>(monster);
+        if(!b.can_be_seen()||b.is_drag_anim_jump()||b.is_animated())return 0;
+    }
+    if(typeid(monster)==typeid(CController)&&static_cast<CController&>(monster).HasUnderControl())return 0;
+    if(typeid(monster)==typeid(CBurer)&&!static_cast<CBurer&>(monster).need_shotmark())return 0;
     if(const auto direct=current_incarnation(monster,false,source,epoch))return direct;
     const auto kind=managed_melee_species_native::ready(monster);
-    return kind?managed_melee_species_native::source_incarnation(monster,*kind,source,epoch,native::campaign_level()):0;
+    if(kind)if(const auto proof=managed_melee_species_native::source_incarnation(monster,*kind,source,epoch,native::campaign_level()))return proof;
+    // These canonical CoP script-factory aliases have exact actual C++
+    // source classes, but no ordinary managed melee admission. Only a
+    // current visible idle stock look can reborrow their real CSE; no psy
+    // attack, grab, leap, telekinesis, special animation or memory target.
+    const bool native_alias=(typeid(monster)==typeid(CPseudoGigant)&&cls==xray::make_clsid("SM_GIANT"))||
+        (typeid(monster)==typeid(CChimera)&&cls==xray::make_clsid("SM_CHIMS"))||
+        (typeid(monster)==typeid(CBurer)&&cls==xray::make_clsid("SM_BURER"))||
+        (typeid(monster)==typeid(CController)&&cls==xray::make_clsid("SM_CONTR"))||
+        (typeid(monster)==typeid(CAI_Bloodsucker)&&cls==xray::make_clsid("SM_BLOOD"))||
+        (typeid(monster)==typeid(CPsyDog)&&cls==xray::make_clsid("SM_DOG_P"));
+    if(!native_alias||!managed_npc_fire_stock::configured_class(monster,cls))return 0;
+    const auto* cse=dynamic_cast<const CSE_ALifeMonsterBase*>(source.host.ID_to_entity(monster.ID()));
+    if(!cse||cse->m_tClassID!=cls||!cse->m_bALifeControl||!cse->m_bOnline||!cse->g_Alive()||
+       cse->owner!=&source.local||source.sim.objects().object(monster.ID(),true)!=cse||
+       !campaign_native::HostAgentSource::census_entity(*cse,AgentKind::mutant))return 0;
+    return canonical_incarnation(monster,false,source,epoch); // read-only native birth
 }
 thread_local std::uint64_t melee_serial{};
 }

@@ -6,6 +6,7 @@
 #include "oxrmp/remote_native_motion.hpp"
 #include "oxrmp/remote_native_scene.hpp"
 #include "oxrmp/remote_live_weather.hpp"
+#include "oxrmp/remote_artifact_projection.hpp"
 #include "oxrmp/remote_native_scene_detail.hpp"
 #include "oxrmp/remote_native_scene_death.hpp"
 #include "oxrmp/remote_native_party.hpp"
@@ -255,6 +256,12 @@ public:
     bool checkpoint_native_load_vote_active()const noexcept; // local stock mutation guard, not consent or permission
     std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_view(const native_guest_role::LocalSource&)const;
     bool answer_checkpoint_native_load_vote(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);
+#define OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT 1
+    bool capture_checkpoint_native_artifacts()const noexcept;
+    std::vector<corpse_pose::Position> checkpoint_native_artifact_interests()const;
+    void publish_checkpoint_native_artifacts(bool complete,const native_world_props::Rows&,const native_world_props::VisibleIds&);
+    bool request_checkpoint_native_artifacts(const native_guest_role::LocalSource&);
+    native_world_props::View checkpoint_native_artifacts_view(const native_guest_role::LocalSource&)const;
     bool request_checkpoint_native_weather(const native_guest_role::LocalSource&);
     std::optional<remote_live_weather::Presentation> checkpoint_native_weather_view(const native_guest_role::LocalSource&)const;
 

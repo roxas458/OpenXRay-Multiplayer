@@ -23,6 +23,8 @@
 #include "xrUICore/EditBox/UIEditBox.h"
 #include <string>
 #include <chrono>
+#include <array>
+#include <vector>
 namespace oxrmp::coop_menu {
 using menu_session::Role;
 inline void restore_root();
@@ -42,6 +44,9 @@ class Dialog final: public CUIDialogWnd {
     CUI3tButton* surface_=nullptr;
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
     CUI3tButton *remote_button_=nullptr,*invite_button_=nullptr,*local_surface_button_=nullptr,*saved_member_button_=nullptr;
+    std::array<CUI3tButton*,bootstrap::max_managed_guests> saved_choice_buttons_{};
+    std::vector<personal::Guid> displayed_saved_members_;
+
     remote_join_menu::Probe remote_probe_;
     remote_join_menu::Flow<remote_join_menu::Probe> remote_flow_{remote_probe_};
     remote_join_menu::InviteEntry remote_invite_;
@@ -111,6 +116,8 @@ class Dialog final: public CUIDialogWnd {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
     void stop_remote_guest(){
         remote_load_wait_=false;remote_flow_.cancel();remote_invite_.clear();remote_address_.clear();remote_port_=0;
+        displayed_saved_members_.clear();
+        for(auto* row:saved_choice_buttons_)if(row){row->Show(false);row->Enable(false);}
         remote_shown_=remote_join_menu::Result::off;
     }
     void remote_status(const char* line){status_->SetTextColor(0xffe9cf95);status_->SetText(line);}
@@ -140,6 +147,14 @@ class Dialog final: public CUIDialogWnd {
         }
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
         invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
+        const bool previously_choosing=!displayed_saved_members_.empty();
+        displayed_saved_members_=panel==1&&!remote_load_wait_?remote_probe_.saved_choices():std::vector<personal::Guid>{};
+        const bool choosing=!displayed_saved_members_.empty();
+        for(unsigned n=0;n<saved_choice_buttons_.size();++n){
+            auto* row=saved_choice_buttons_[n];const bool shown=n<displayed_saved_members_.size();
+            row->Show(shown);row->Enable(shown);
+            if(shown)row->SetText((std::to_string(n+1)+"  "+remote_join_menu::profile_display_code(displayed_saved_members_[n])).c_str());
+        }
         const bool saved_available=panel==1&&!remote_load_wait_&&!remote_flow_.busy()&&!remote_flow_.verified_only();
         saved_member_button_->Show(saved_available);saved_member_button_->Enable(saved_available);
         if(panel==1){
@@ -155,7 +170,12 @@ class Dialog final: public CUIDialogWnd {
             if(verified&&!can_open)help_->SetText(remote_join_menu::map_renderer_needed(ru_));
             else help_->SetText(remote_join_menu::guest_hint(ru_));
             invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):remote_join_menu::paste_label(ru_));
-            invite_button_->Enable(!remote_load_wait_&&!remote_flow_.busy());
+            invite_button_->Show(!choosing);invite_button_->Enable(!choosing&&!remote_load_wait_&&!remote_flow_.busy());
+            if(choosing){
+                world_assets_->SetText(remote_join_menu::choose_saved_label(ru_));
+                map_assets_->SetText("");help_->SetText(remote_join_menu::choose_saved_hint(ru_));
+                remote_status(remote_join_menu::choose_saved_label(ru_));
+            }else if(previously_choosing)world_assets_->SetText(remote_join_menu::choose_saved_confirmed(ru_));
         }else if(panel==2){
             const auto state=remote_join_menu::host_transfer().state();
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume;
@@ -172,7 +192,9 @@ class Dialog final: public CUIDialogWnd {
         if(remote_load_wait_||remote_flow_.busy())return;
         if(remote_flow_.verified_only()){
             const bool ok=remote_probe_.remember_member(true);
-            remote_status(ok?remote_join_menu::remembered(ru_):remote_join_menu::remember_failed(ru_));return;
+            if(ok)remote_status((std::string(remote_join_menu::remembered(ru_))+" ID: "+remote_probe_.current_member_code()).c_str());
+            else remote_status(remote_join_menu::remember_failed(ru_));
+            return;
         }
         remote_invite_.clear();
         // This is the explicit Paste button; never read the clipboard from
@@ -468,6 +490,10 @@ public:
         invite_button_=button(540,430,190,remote_join_menu::paste_label(ru_));
         saved_member_button_=button(225,430,300,remote_join_menu::saved_label(ru_));
         saved_member_button_->Show(false);saved_member_button_->Enable(false);
+        for(unsigned n=0;n<saved_choice_buttons_.size();++n){
+            auto* row=button(225.f+175.f*n,430,165,"");
+            row->Show(false);row->Enable(false);saved_choice_buttons_[n]=row;
+        }
         remote_button_->Show(false);remote_button_->Enable(false);
         invite_button_->Show(false);invite_button_->Enable(false);
 #endif
@@ -533,7 +559,18 @@ public:
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+            const auto actually_displayed=displayed_saved_members_; // exact rendered row, never a new ordinal after refresh
             remote_controls();
+            for(unsigned n=0;n<saved_choice_buttons_.size();++n)if(from==saved_choice_buttons_[n]){
+                menu_session::Settings cfg;
+                if(remote_panel_==1&&n<actually_displayed.size()&&remote_endpoint(cfg)&&
+                   remote_address_==cfg.address&&remote_port_==cfg.port&&remote_probe_.choose_saved_member(actually_displayed[n],true)){
+                    world_assets_->SetText(remote_join_menu::choose_saved_confirmed(ru_));
+                    remote_status(remote_join_menu::choose_saved_confirmed(ru_));
+                    remote_controls();
+                }else{stop_remote_guest();remote_status(remote_join_menu::text(remote_join_menu::Result::changed,ru_));}
+                return;
+            }
             if(remote_panel_==1&&from==saved_member_button_){start_remote_guest(true);return;}
             if((remote_panel_==1||remote_panel_==2)&&from==remote_button_){if(remote_panel_==1)start_remote_guest();else remote_host_button();return;}
             if((remote_panel_==1||remote_panel_==2)&&from==invite_button_){if(remote_panel_==1)paste_remote_invitation();else copy_remote_invitation();return;}
