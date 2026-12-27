@@ -489,12 +489,14 @@ private:
             const auto current=endpoint_.native_guest_actor_binding(lease);
             if(!current||!observer_action::same(*current,binding)||!verify(h,lease,binding))return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-            // The currently audited physical/stock-story owner remains
-            // single-active. An independently prepared second actor may keep
-            // its native row and descriptor, but must not synthesize an ACK
-            // or enter the active singleton Handoff/Controller/story scope.
-            if(managed_hooks_&&allow_managed&&!has_managed_role()&&managed_hooks_.available(lease)){
-                if(const auto request=endpoint_.native_guest_role_request(lease))return begin_managed(h,lease,binding,*request);
+            // Additional roles are only staged after real independent
+            // custody/Handoff, already-held ACK/solver and prospective
+            // physical ownership proof. An unavailable prerequisite leaves
+            // this exact dormant descriptor pending, not a failed inverse.
+            if(managed_hooks_&&allow_managed){
+                if(const auto request=endpoint_.native_guest_role_request(lease)){
+                    if(managed_admission_ready(h,lease,binding,*request))return begin_managed(h,lease,binding,*request);
+                }
             }
 #else
             (void)allow_managed;
@@ -1272,6 +1274,15 @@ public:
             if(!erase_prepared(h)){fault_=true;return false;}
             if(!gate_ready())return false;
         }
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // Sample actual existing managed bodies before considering pending
+        // admissions. A candidate listed first by the transport must not
+        // keep seeing last-frame solved steps while its actual physics peers
+        // have already advanced. A newly staged body remains in the second
+        // partition only and is never driven twice in this same owner frame.
+        try{std::stable_partition(live.begin(),live.end(),[&](const CurrentMember& item){return has_managed_role(item.frame.lease);});}
+        catch(...){return false;}
+#endif
         bool kept=false;
         for(const auto& item:live){
             const auto& lease=item.frame.lease;const auto& binding=item.binding;

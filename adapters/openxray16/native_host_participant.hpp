@@ -158,6 +158,7 @@ class HostParticipant final {
     std::optional<ActiveSample> observe_body(const guest_motion::SolvedBody&);
     std::optional<float> private_weapon_accuracy(u64 step)const noexcept; // exact current readback, not shot authority
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool managed_admission_preflight(HostParticipant* const*,u32)const noexcept;
     bool primary_motion_pair(bool arm)const noexcept;
 #endif
     bool close_body()noexcept;

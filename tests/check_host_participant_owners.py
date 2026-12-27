@@ -45,5 +45,6 @@ assert 'active_body_intact()||!resource_owners_distinct()||!level->bReady' in ac
 pool=(engine/'src/Layers/xrRender/ModelPool.cpp').read_text(encoding='utf-8-sig')
 ordered(pool[pool.index('dxRender_Visual* CModelPool::Instance_Duplicate'):],'Instance_Create(V->Type)','N->Copy(V)','N->Spawn()','return N;')
 ordered(pool[pool.index('dxRender_Visual* CModelPool::Create('):],'Pool.find(low_name)','Pool.erase(it)','return Model;','Instance_Duplicate(Base)','Registry.emplace(Model','return Model;')
-assert 'managed_hooks_&&allow_managed&&!has_managed_role()' in read('adapters/openxray16/native_guest_registry.hpp')
+assert 'managed_hooks_&&allow_managed' in read('adapters/openxray16/native_guest_registry.hpp')
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 print('HOST_PARTICIPANT_PER_OWNER_SOURCE_OK')

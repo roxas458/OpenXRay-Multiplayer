@@ -86,6 +86,37 @@ bool CPHWorld::HostPairBothCurrent(HostBodyRow& a,HostBodyRow& b)noexcept{
     return p.cold==q.cold&&p.object==q.object&&p.owner==q.owner&&p.body==q.body&&p.ode==q.ode&&p.creation==q.creation&&
         HostActor0PairCurrent(a,p)&&HostActor0PairCurrent(b,q);
 }
+// Admission preflight proves the complete actual held native body bank,
+// not merely a Registry count or a network ACK. The candidate must still
+// be a dormant separate native actor with real model, static clearance and
+// an unused slot; nothing here allocates, moves, arms or steps a body.
+bool CPHWorld::PreflightHostBodyParty(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* candidate,IPhysicsShellHolder* owner,
+    const OXRMPPreparedBodyParams& params,CPHCharacter* story,IPhysicsShellHolder* story_owner,const OXRMPHostBodyOwner* existing,u32 count)noexcept{
+    try{
+        if(!HostBodyWorldExact(os,lo)||!candidate||!owner||!story||!story_owner||candidate==story||owner==story_owner||
+           count>=sizeof(oxrmp_host_bodies)/sizeof(oxrmp_host_bodies[0])||(count&&!existing)||
+           !owner->ObjectCollisionModel()||!owner->ObjectKinematics()||!PreflightHostBodyCore(os,lo,candidate,owner,params))return false;
+        auto* story_body=story->CastActorCharacter();
+        if(!story_body||!HostPrimaryBodyCurrent(story_body,story_owner,false,false))return false;
+        for(u32 n=0;n<count;++n){
+            if(!existing[n].body||!existing[n].owner||existing[n].body==candidate||existing[n].owner==owner)return false;
+            for(u32 i=0;i<n;++i)if(existing[i].body==existing[n].body||existing[i].owner==existing[n].owner)return false;
+        }
+        u32 actual=0;
+        for(auto& prior:oxrmp_host_bodies)if(prior.phase!=HostBodyPhase::empty){
+            if(prior.phase!=HostBodyPhase::held||!HostBodyCurrent(prior))return false;
+            unsigned matches=0;for(u32 n=0;n<count;++n)if(existing[n].body==prior.body&&existing[n].owner==prior.owner)++matches;
+            if(matches!=1)return false;
+            auto* bank=HostContactFor(prior);if(!bank)return false;
+            // Re-read the exact same real actor0 pair without revoking or
+            // altering the existing native owner's receipt during preflight.
+            auto pair=bank->pair;
+            if(pair.cold||pair.body!=story_body||pair.owner!=story_owner||!HostActor0PairCurrent(prior,pair))return false;
+            ++actual;
+        }
+        return actual==count;
+    }catch(...){return false;}
+}
 // The exact ordinary living supported creatures are supplied separately by
 // each actual xrGame host owner frame after ALife/CSE proof. Physics never
 // creates or registers an NPC or extends this witness to other guests.
@@ -371,8 +402,12 @@ bool oxrmp_try_host_primary_stance(const CObjectSpace* os,const CObjectList* lo,
     CPHCharacter* story_body,IPhysicsShellHolder* story_owner,const Fvector& old_size,const Fvector& next_size)noexcept{
     return ph_world&&ph_world->TryHostPrimaryStance(os,lo,b,owner,story_body,story_owner,old_size,next_size);
 }
-// Explicit local native APIs only. No runtime automatically arms this stage;
-// the private cold friend below is not available through these exports.
+// Explicit local native APIs only. No preflight grants a native role or
+// invokes the private cold-test route.
+bool oxrmp_preflight_host_body_party(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* candidate,IPhysicsShellHolder* owner,
+    const OXRMPPreparedBodyParams& params,CPHCharacter* story,IPhysicsShellHolder* story_owner,const OXRMPHostBodyOwner* existing,u32 count)noexcept{
+    return ph_world&&ph_world->PreflightHostBodyParty(os,lo,candidate,owner,params,story,story_owner,existing,count);
+}
 bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* managed,IPhysicsShellHolder* owner,
     CPHCharacter* story,IPhysicsShellHolder* story_owner)noexcept{
     u64 step{};return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)&&ph_world->ArmHostPrimaryPair(managed,owner,story,story_owner);

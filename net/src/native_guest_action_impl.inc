@@ -64,7 +64,19 @@ bool action_dialogue_blocks_host(const Probe& p)const{
 }
 // A fresh native provider stamp is specific to this role, not the global
 // inventory mask. New/pending sockets immediately withdraw eligibility.
+bool action_shared_single_current(ENetPeer* peer,const Probe& p)const{
+    // One global legacy action capability value is insufficient to identify
+    // an independent native owner. Deny new mutations immediately even if a
+    // second socket is only preparing. Historical receipts remain valid.
+    if(native_guest_action_readonly||!host||!members.empty()||probes.size()!=1||!p.control)return false;
+    bool exact=false;
+    for(std::size_t n=0;n<host->peerCount;++n){const auto* other=&host->peers[n];
+        if(other==peer){if(other->state!=ENET_PEER_STATE_CONNECTED)return false;exact=true;}
+        else if(other->state!=ENET_PEER_STATE_DISCONNECTED)return false;
+    }return exact;
+}
 bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     if(!host||!members.empty()||probes.size()!=1||a.recovery||a.combat_ready_at==Clock::time_point{}||
        now<a.combat_ready_at||now-a.combat_ready_at>=std::chrono::milliseconds(250)||!action_host_ack(peer,p,now))return false;
@@ -73,56 +85,67 @@ bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)c
     }return true;
 }
 bool action_treatment_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return !a.recovery&&a.treatment_ready_at!=Clock::time_point{}&&now>=a.treatment_ready_at&&
         now-a.treatment_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 std::uint8_t action_extended_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.extended_protocol&&!a.recovery&&a.extended_ready_at!=Clock::time_point{}&&now>=a.extended_ready_at&&
         now-a.extended_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.extended_ready_mask:0;
 }
 std::uint8_t action_consumption_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.consumption_protocol&&!a.recovery&&a.consumption_ready_at!=Clock::time_point{}&&now>=a.consumption_ready_at&&
         now-a.consumption_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.consumption_ready_mask:0;
 }
 bool action_jacket_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.gear_protocol&&!a.recovery&&a.jacket_ready_at!=Clock::time_point{}&&now>=a.jacket_ready_at&&
         now-a.jacket_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 std::uint8_t action_expanded_boxes_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.expanded_boxes_protocol&&!a.recovery&&a.expanded_boxes_ready_at!=Clock::time_point{}&&now>=a.expanded_boxes_ready_at&&
         now-a.expanded_boxes_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.expanded_boxes_ready_mask:0;
 }
 bool action_jacket_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.jacket_drop_protocol&&!a.recovery&&a.jacket_drop_ready_at!=Clock::time_point{}&&now>=a.jacket_drop_ready_at&&
         now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_protocol&&!a.recovery&&a.echo_ready_at!=Clock::time_point{}&&now>=a.echo_ready_at&&
         now-a.echo_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_drop_protocol&&!a.recovery&&a.echo_drop_ready_at!=Clock::time_point{}&&now>=a.echo_drop_ready_at&&
         now-a.echo_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_active_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_active_protocol&&!a.recovery&&a.echo_active_ready_at!=Clock::time_point{}&&now>=a.echo_active_ready_at&&
         now-a.echo_active_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_medusa_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.medusa_protocol&&!a.recovery&&a.medusa_ready_at!=Clock::time_point{}&&now>=a.medusa_ready_at&&
         now-a.medusa_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_shared_single_current(peer,p))return 0;
     namespace na=native_guest_action;const auto& a=p.control->native_guest.managed_action;
     auto caps=native_guest_action_enabled;
     if(a.combat_protocol&&action_combat_current(peer,p,now)){caps|=na::fire_pm_cap;if(a.flight_protocol&&a.flight_ready)caps|=na::flight_pm_cap;}
@@ -260,7 +283,7 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
         // fresh ACK; never silently lose the ordinal or execute it later.
         if(!ack||!exact_ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}
         if(a.recovery){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::recovery});return true;}
-        if(sleep_blocks_host(p)||action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
+        if(!action_shared_single_current(e.peer,p)||sleep_blocks_host(p)||action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
         if((!na::extended_provider_verb(req->verb)&&!(action_caps(e.peer,p,now)&na::capability(req->verb)))||
            (na::consume_verb(req->verb)&&!(action_consumption_mask(e.peer,p,now)&na::consume_bit(req->verb)))||
            (na::jacket_verb(req->verb)&&!action_jacket_current(e.peer,p,now))||

@@ -97,7 +97,7 @@ bool CPHWorld::PrepareHostBody(const CObjectSpace* os,const CObjectList* lo,CPHC
     if(!owner||!owner->ObjectCollisionModel()||!owner->ObjectKinematics())return false;
     return PrepareHostBodyCore(os,lo,body,owner,p);
 }
-bool CPHWorld::PrepareHostBodyCore(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p){
+CPHWorld::HostBodyRow* CPHWorld::PreflightHostBodyCore(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p){
     if(!HostBodyWorldExact(os,lo)||!body||!owner||
        body->PhysicsRefObject()!=owner||!owner->IsActor()||!owner->IObject()||
        !lo->OXRMP_ExactHostParticipant(owner->IObject())||lo->net_Find(owner->IObject()->ID())||body->b_exist||body->get_body()||
@@ -107,30 +107,37 @@ bool CPHWorld::PrepareHostBodyCore(const CObjectSpace* os,const CObjectList* lo,
        !std::isfinite(p.collision_damage_squared)||p.collision_damage_squared<0||p.collision_damage_squared>1||
        !std::isfinite(p.jump_speed)||p.jump_speed<.01f||p.jump_speed>20.f||
        !finite_vector(p.restrictor_radii)||p.restrictor_radii.x<.01f||p.restrictor_radii.x>3.f||
-       p.restrictor_radii.y<.01f||p.restrictor_radii.y>3.f||p.restrictor_radii.z<.01f||p.restrictor_radii.z>3.f)return false;
-    auto* a=body->CastActorCharacter();if(!a||!a->prepared_single_mode())return false;
-    auto* object=owner->IObject();if(!object||object->ID()==0||object->ID()==u16(-1))return false;
+       p.restrictor_radii.y<.01f||p.restrictor_radii.y>3.f||p.restrictor_radii.z<.01f||p.restrictor_radii.z>3.f)return nullptr;
+    auto* a=body->CastActorCharacter();if(!a||!a->prepared_single_mode())return nullptr;
+    auto* object=owner->IObject();if(!object||object->ID()==0||object->ID()==u16(-1))return nullptr;
     HostBodyRow* row=nullptr;
     for(auto& prior:oxrmp_host_bodies){
         if(prior.phase==HostBodyPhase::empty){if(!row)row=&prior;continue;}
-        if(prior.body==body||prior.owner==owner||prior.object==object||prior.id==object->ID()||!HostBodyCurrent(prior))return false;
+        if(prior.body==body||prior.owner==owner||prior.object==object||prior.id==object->ID()||!HostBodyCurrent(prior))return nullptr;
     }
-    if(!row)return false;
+    if(!row)return nullptr;
     // Reuse only the pure pinned CDB standing-volume/floor proof, populated
     // from the exact actually running host assets. Never install or relabel
     // the global PreparedOnly world or require its empty scene/solver.
-    const auto* model=const_cast<CObjectSpace*>(os)->GetStaticModel();if(!model)return false;
+    const auto* model=const_cast<CObjectSpace*>(os)->GetStaticModel();if(!model)return nullptr;
     PreparedWorldCapture geometry{};geometry.space=const_cast<CObjectSpace*>(os);geometry.objects=const_cast<CObjectList*>(lo);
     geometry.triangles=model->get_tris();geometry.vertices=model->get_verts();geometry.triangle_count=model->get_tris_count();geometry.vertex_count=model->get_verts_count();
     geometry.bounds=os->GetBoundingVolume();geometry.material_count=GMLib.CountMaterial();
     if(!geometry.triangles||!geometry.vertices||!geometry.triangle_count||!geometry.vertex_count||!finite_bounds(geometry.bounds)||
-       !geometry.material_count||p.material>=geometry.material_count||!GMLib.GetMaterialByIdx(p.material)||!body_clearance(geometry,p.foot,p.size))return false;
+       !geometry.material_count||p.material>=geometry.material_count||!GMLib.GetMaterialByIdx(p.material)||!body_clearance(geometry,p.foot,p.size))return nullptr;
     // Exact current native broadphase, using actual configured standing size.
     // Deny even a conservative overlap during bootstrap, never relocate or
     // sweep a new body through an ordinary host actor/NPC/door.
     Fvector half,center;half.mul(p.size,.5f);center.set(p.foot);center.y+=half.y;
     xr_vector<ISpatial*> nearby;g_pGamePersistent->SpatialSpacePhysic.q_box(nearby,0,STYPE_PHYSIC,center,half);
-    if(!nearby.empty())return false;
+    if(!nearby.empty())return nullptr;
+    return row;
+}
+bool CPHWorld::PrepareHostBodyCore(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner,const OXRMPPreparedBodyParams& p){
+    // Repeat the exact prospective physical test immediately before taking
+    // a slot or creating any ODE geometry; a prior read is not permission.
+    auto* row=PreflightHostBodyCore(os,lo,body,owner,p);if(!row)return false;
+    auto* a=body->CastActorCharacter();auto* object=owner->IObject();
     row->body=a;row->owner=owner;row->object=object;row->id=object->ID();row->birth=m_steps_num;
     row->params=p;row->phase=HostBodyPhase::adding;
     dVector3 size={p.size.x,p.size.y,p.size.z};bool created=false;

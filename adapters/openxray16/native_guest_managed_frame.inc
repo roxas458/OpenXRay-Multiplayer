@@ -214,8 +214,88 @@ static Direction solved_direction(const guest_motion::SolvedBody& solved){
     const auto forward=sn*solved.velocity[0]+cs*solved.velocity[2],side=cs*solved.velocity[0]-sn*solved.velocity[2];
     return std::abs(side)>std::abs(forward)?(side<0?Direction::left:Direction::right):(forward<0?Direction::backward:Direction::forward);
 }
+// A prepared descriptor is not a native role. In particular a multi-peer
+// pending cohort must never consume durable inventory or install a story
+// scope merely because there is a free numeric slot. This read-only gate
+// checks a prospective body and every already-live independent owner first.
+bool managed_admission_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const native_guest_role::Scope& request){
+    if(!managed_hooks_||!gate_ready()||!frame_active_||staging_||!verify(h,lease,binding)||!prepared_clients_exact()||
+       managed_generation_==UINT64_MAX||managed_clock_change::checkpoint_blocked()||party_rollback::actions_blocked())return false;
+    auto* candidate=find(h);if(!candidate||candidate->managed||!candidate->participant||!candidate->owned_client)return false;
+    const bool durable=pending_inventory::managed_requested();
+    // The independently restored immutable checkpoint cohort is supplied by
+    // the actual custody/recovery owner. A nonintegrated or movement-only
+    // development fixture must remain single-active.
+#if defined(OXRMP_MANAGED_ADMISSION_READY_PRESENT)
+    if(durable&&!pending_inventory::managed_admission_ready(lease,binding))return false;
+#endif
+    if(!managed_hooks_.available(lease)||!verify(h,lease,binding))return false;
+    candidate=find(h);if(!candidate||candidate->managed||!candidate->participant||!candidate->owned_client)return false;
+    const auto actual=native_observation(*candidate);const auto current_request=endpoint_.native_guest_role_request(lease);
+    if(!actual||!current_request||!native_guest_role::valid(request)||!native_guest_role::same_owner(request,*current_request)||
+       request.actor_sequence!=current_request->actor_sequence||request.game_sequence!=current_request->game_sequence||
+       !(request.token==lease.offer().token)||request.world!=scope_.world||!(request.identity==native_guest_actor::game_identity(*actual)))return false;
+    const auto previous=std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return row&&row->managed;});
+    if(previous>=bootstrap::max_managed_guests)return false;
+    if(previous){
+#if defined(OXRMP_MANAGED_ADMISSION_READY_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(!durable||!managed_motion_)return false;
+#else
+        return false;
+#endif
+    }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_){
+        struct Prior {Handle h;Lease lease;personal::Binding binding;StoryScope exact;lifetime::Mark role;u64 step{};};
+        std::vector<Prior> witnessed;witnessed.reserve(bootstrap::max_managed_guests);
+        for(auto& row:rows_)if(row&&row->managed){
+            const auto& m=*row->managed;
+            if(!m.held||!m.started||m.closing||!m.story||!m.solved||!m.ruck||!row->participant||!m.role_life.mark().alive())return false;
+            witnessed.push_back({handle(*row),row->lease,row->member,m.exact,m.role_life.mark(),m.solved->step});
+        }
+        if(witnessed.size()!=std::size_t(previous)||pending_inventory::managed_world_drop_blocked()||managed_sleep::busy()
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+           ||typed_stock_quest::native::transaction_active()
+#endif
+           )return false;
+        for(const auto& w:witnessed){
+            if(!acknowledged_motion(w.h,w.lease,w.binding,w.exact))return false;
+            auto* r=find(w.h);u64 step{};
+            if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(w.role)||!r->managed->solved||
+               r->managed->solved->step!=w.step||!r->participant->body_native_exact(step)||step!=w.step)return false;
+            const auto& m=*r->managed;
+            // Do not change the body cohort while an already-authorized
+            // native effect, item promotion or wound treatment is unresolved.
+            if(!m.wound_bound||m.wound_capture_fault||m.medkit_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
+               m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_request||m.action_receipt||m.drop_pending||
+               !r->participant->checkpoint_resources_clear()||!complete_supply_scene(*r)||!checkpoint_wounds(*r,step)||!checkpoint_clock_clear(*r,step))return false;
+        }
+        if(!verify(h,lease,binding)||!gate_ready()||pending_inventory::managed_world_drop_blocked())return false;
+        // Prior checks may synchronously hit a native boundary. Borrow only
+        // exact still-current owner pointers after all witness callbacks.
+        std::array<HostParticipant*,bootstrap::max_managed_guests> exact{};u32 count=0;
+        for(const auto& w:witnessed){
+            auto* r=find(w.h);
+            if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(w.role)||!r->managed->solved||
+               r->managed->solved->step!=w.step||!guest_story::same_owner_scope(r->managed->exact,w.exact))return false;
+            exact[count++]=r->participant.get();
+        }
+        candidate=find(h);
+        if(!candidate||candidate->managed||!candidate->participant||
+           !candidate->participant->managed_admission_preflight(exact.data(),count))return false;
+        if(!gate_ready()||!find(h))return false;
+        for(const auto& w:witnessed){const auto* r=find(w.h);if(!r||!r->managed||!r->managed->role_life.mark().same(w.role))return false;}
+        return std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return row&&row->managed;})==previous;
+    }
+#endif
+    return !previous; // the original explicit body-only development fixture
+}
 bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& binding,const native_guest_role::Scope& request){
     if(!managed_hooks_||!verify(h,lease,binding)||managed_generation_==UINT64_MAX)return false;
+    // Recheck immediately before the first local mutation; an unavailable
+    // independent body/ACK/custody prerequisite simply leaves the dormant
+    // candidate pending. Never consume a role or recovery reservation.
+    if(!managed_admission_ready(h,lease,binding,request))return true;
     auto* r=find(h);if(!r||r->managed||!r->participant||!r->owned_client)return false;
     const auto actual=native_observation(*r);auto& p=*r->participant;
     const auto actor_mark=p.actor_witness(),controller=p.controller_resource_witness();
@@ -264,6 +344,10 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     // First step is driven neutral; the solver must really advance.
     u64 before{},after{};if(!r->participant->body_native_exact(before)||!r->managed->controller.drive(*claim,witness)||!r->participant->body_native_exact(after)||after!=before)return false;
     r->managed->applied_step=after;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(managed_motion_&&std::count_if(rows_.begin(),rows_.end(),[](const auto& owner){return owner&&owner->managed;})>1)
+        if(!endpoint_.enable_native_guest_action_readonly_host())return false;
+#endif
     Msg("OXRMP fixture: actual host native solver body provisioned; no stock gameplay grant");return true;
 }
 // Observation only: this actual native sample is independent of OV4 role
@@ -419,6 +503,23 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
     }
     return true;
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+void managed_readonly_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    namespace na=native_guest_action;
+    if(!managed_action_context()||!endpoint_.enable_native_guest_action_readonly_host())return;
+    (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
+        auto* row=find(h);if(!row||!row->managed||!row->managed->story||!row->managed->ruck||
+           !accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
+        if(!na::subscription(accepted.request().verb))return {na::Status::denied};
+        const auto mark=row->managed->role_life.mark();
+        const auto exact=guest_story::native::verified_managed_motion_scope(*row->managed->story,controller_witness(h,lease,binding));
+        if(!exact||!acknowledged_motion(h,lease,binding,*exact))return {na::Status::stale};
+        row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(mark)||
+           !guest_story::same_owner_scope(*exact,row->managed->exact))return {na::Status::stale};
+        const auto state=managed_medkit_inventory(*row);return state?known_supply_outcome(na::Status::idle,*state,0):na::Outcome{na::Status::denied};
+    });
+}
+#endif
 bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& binding){
     if(!verify(h,lease,binding))return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->managed->started||!r->managed->held||!r->participant)return false;
@@ -456,7 +557,9 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         publish_movement_grant(h,lease,binding);
         r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
         if(solved&&!r->managed->controller.stamina(story,witness,solved->step))return false;
-        managed_action_frame(h,lease,binding);
+        if(std::count_if(rows_.begin(),rows_.end(),[](const auto& owner){return owner&&owner->managed;})>1)
+            managed_readonly_action_frame(h,lease,binding);
+        else managed_action_frame(h,lease,binding);
         if(const auto input=endpoint_.take_native_guest_motion(lease)){
             r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
             // A stale/displaced receipt is disposable, not a session fault.

@@ -69,11 +69,16 @@ prepared rows. Each row has a fresh native client, CSE ID and birth mark,
 exactly paired to its own socket/body/member. Stale or departing members
 are removed individually before a successor can use the same local member.
 A remaining member preserves its native row and descriptor, and a fresh
-reconnect requires a new lease/native lifecycle. Current gameplay-role
-activation is deliberately still single-active: the physical controller,
-story Handoff and durable inventory/rollback ownership are not yet a full
-multi-actor simulation. No Ready or gameplay permission is inferred from
-these prepared rows.
+reconnect requires a new lease/native lifecycle. The matched native
+developer path now stages additional managed bodies only with the exact
+sealed configured party, durable admission evidence, current independent
+previous-body ACK/solver/custody and prospective physical ownership checks.
+A third body waits for the second body's actual solve and acknowledgement.
+Legacy and body-only paths remain single-active; shared legacy action
+mutations are fenced when multiple guests are present (read-only
+inventory remains separate). No Ready or complete gameplay permission is
+inferred from a prepared row. This is not a verified retail four-player
+simulation.
 
 The Level owner calls the new runtime after the current native
 `PendingResidents` collision/feedback step. The nomination must be the same

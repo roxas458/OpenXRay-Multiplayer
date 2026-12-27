@@ -18,7 +18,8 @@ ordered(runtime,"std::optional<Nomination> nomination", "prepared_seed(lease)", 
 ordered(runtime,"const auto n=nomination(lease)", "const auto n=context_observation(lease)", "native_guest_game_host::capture")
 stage=registry[registry.index("std::optional<Handle> stage_prepared"):registry.index("std::optional<Observation> native_observation")]
 ordered(stage,"const auto seed=pose_(lease)", "!valid_seed(seed)", "!attempt_frame(lease)", "++prepared_client_serial_")
-assert "managed_hooks_&&allow_managed&&!has_managed_role()" in registry
+assert "managed_hooks_&&allow_managed" in registry
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 assert "desired.size()>bootstrap::max_managed_guests" in registry
 ordered(bridge,"paired_preparations(", "native_guest_actor_binding(l)", "rows.size()>=bootstrap::max_managed_guests", "rows.push_back")
 roster=read("adapters/openxray16/managed_guest_party.hpp")

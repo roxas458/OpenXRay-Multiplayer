@@ -1,7 +1,13 @@
 bool Endpoint::enable_native_guest_action_host(native_guest_action::Caps capabilities){
     if(!capabilities||(capabilities&~native_guest_action::weapon_caps))return false;
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
-    p_->native_guest_action_enabled=capabilities;return true;
+    p_->native_guest_action_enabled=capabilities;p_->native_guest_action_readonly=false;return true;
+}
+bool Endpoint::enable_native_guest_action_readonly_host(){
+    if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
+    // Keep ACK/ordinal history and read-only inventory subscriptions alive.
+    // The global ordinary capability mask is not a per-role authority.
+    p_->native_guest_action_enabled=native_guest_action::use_medkit_cap;p_->native_guest_action_readonly=true;return true;
 }
 bool Endpoint::set_native_guest_combat_host(const observer_control::Lease& lease,bool ready,bool flight_ready){
     if(!lease.alive()||!p_->server)return false;
@@ -175,6 +181,9 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
         p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol)))return false;
+        if(!na::subscription(a.pending->verb)&&!p_->action_shared_single_current(row.first,row.second)){
+            a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;
+        }
         if(na::combat_verb(a.pending->verb)&&(!p_->action_combat_current(row.first,row.second,now)||!a.combat_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(a.pending->verb==na::Verb::fire_pm_flight&&(!a.flight_protocol||!a.flight_ready)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}
         if(na::bandage_treatment(a.pending->verb)&&(!p_->action_treatment_current(row.first,row.second,now)||!a.treatment_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}

@@ -33,5 +33,6 @@ fixture=read('tests/native_host_primary_contact.cpp')
 assert '!oxrmp_commit_host_stalker_census(&space_,&list_,1)' in fixture
 assert '!oxrmp_commit_host_stalker_census(&space_,&list_,3)' in fixture
 assert 'oxrmp_clear_host_stalker_contacts();' in fixture
-assert 'managed_hooks_&&allow_managed&&!has_managed_role()' in read('adapters/openxray16/native_guest_registry.hpp')
+assert 'managed_hooks_&&allow_managed' in read('adapters/openxray16/native_guest_registry.hpp')
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 print('HOST_CONTACT_COHORT_SOURCE_OK')

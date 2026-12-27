@@ -33,6 +33,7 @@ CHECKS = (
     ("check_observer_feedback_crossing.py", ""),
     ("check_managed_host_frame.py", ""),
     ("check_native_managed_admission_lanes.py", ""),
+    ("check_managed_party_admission.py", ""),
     ("check_managed_inventory_commands.py", ""),
     ("check_managed_pm_native.py", "positional"),
     ("check_managed_pm_slot.py", "positional"),

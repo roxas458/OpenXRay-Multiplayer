@@ -57,6 +57,7 @@ XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const
     HostBodyRow* FindHostBody(const CPHObject*) noexcept;
     bool HostBodyCurrent(const HostBodyRow&) noexcept;
     void HostBodyPathTick(bool finished) noexcept;
+    HostBodyRow* PreflightHostBodyCore(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
     bool PrepareHostBodyCore(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&);
     friend class oxrmp::native_guest::HostBodyColdFixture;
     bool HostBodyWorldExact(const CObjectSpace*,const CObjectList*) noexcept;'''+('' if has_mt else '\n    bool oxrmp_frame_mt{};'),'three independent protected ordinary host body owners')

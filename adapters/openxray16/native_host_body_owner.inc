@@ -260,6 +260,41 @@ std::optional<float> HostParticipant::private_weapon_accuracy(u64 step)const noe
     }catch(...){return {};}
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostParticipant::managed_admission_preflight(HostParticipant* const* prior,u32 count)const noexcept{
+    try{
+        auto* level=anchor();const auto actor_mark=actor_witness(),controller_mark=controller_resource_witness();
+        if(!level||!actor_mark||!controller_mark||!resources_intact()||!resource_owners_distinct()||
+           active_body_bound_||active_body_life_||active_role_.alive()||resource_busy_||!condition_config()||
+           count>=bootstrap::max_managed_guests||(count&&!prior)||!level->bReady||!level->game||
+           !g_actor||g_actor==actor_||level->CurrentControlEntity()!=g_actor||!g_actor->g_Alive()||!g_actor->getReady()||
+           g_actor->getDestroy()||g_actor->Holder()||g_actor->physics_shell()||Device.Paused())return false;
+        auto& a=*actor_;const auto& r=*resources_;auto* movement=r.movement;auto* body=movement?movement->PHCharacter():nullptr;
+        if(!body||!movement->host_resource_dormant(&a,a.Position())||!guest_actor::body_config::current_local(r.config))return false;
+        auto* support=g_actor->character_physics_support();auto* story_move=support?support->movement():nullptr;
+        auto* story_body=story_move?story_move->PHCharacter():nullptr;
+        if(!story_body||story_move->ParentObject()!=static_cast<IGameObject*>(g_actor)||story_move->PHCapture())return false;
+        // Same exact installed standing capsule/material/controller values as
+        // actual activate_body(), which independently repeats clearance.
+        const auto& config=r.config.value;const auto size=config.standing_size();
+        const auto radii=Fvector().set(config.restrictor_radius[0].value_or(.1f),config.restrictor_radius[1].value_or(.1f),config.restrictor_radius[2].value_or(.1f));
+        const OXRMPPreparedBodyParams params{a.Position(),Fvector().set(size[0],size[1],size[2]),radii,
+            r.config.actor_material,config.mass,config.air_control,movement->prepared_collision_factor(),config.jump_speed};
+        std::array<OXRMPHostBodyOwner,bootstrap::max_managed_guests> exact{};
+        // Registry has independently sampled each existing role. Resolve
+        // retained pointers against the current owner bank after candidate
+        // resource reads, and collect only trivial native pointer identities
+        // without an engine callback across the array.
+        const auto owners=owner_bank().snapshot();if(!owners)return false;
+        for(u32 n=0;n<count;++n){
+            auto* p=prior[n];if(!p||p==this||std::find(owners->begin(),owners->end(),p)==owners->end()||
+               !p->owner_claimed_||!p->actor_||!p->active_body_bound_||!p->active_body_life_||!p->active_body_life_->mark().alive()||
+               !p->active_role_.alive()||!p->resources_||!p->resources_->complete)return false;
+            auto* other=p->resources_->movement?p->resources_->movement->PHCharacter():nullptr;
+            if(!other)return false;exact[n]={other,p->actor_};
+        }
+        return oxrmp_preflight_host_body_party(&level->ObjectSpace,&level->Objects,body,&a,params,story_body,g_actor,exact.data(),count);
+    }catch(...){return false;}
+}
 bool HostParticipant::primary_motion_pair(bool arm)const noexcept{
     auto* level=anchor();if(!level||!active_body_intact()||!resource_owners_distinct()||!level->bReady||!level->game||
        !g_actor||g_actor==actor_||level->CurrentControlEntity()!=g_actor||!g_actor->g_Alive()||!g_actor->getReady()||

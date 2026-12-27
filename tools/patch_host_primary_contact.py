@@ -7,6 +7,8 @@ def edits(root,prior):
     anchor='XRPHYSICS_API bool oxrmp_destroy_host_participant_body(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*) noexcept;'
     out[path]=replace(prior[path],anchor,anchor+'''
 struct OXRMPHostPrimaryContactSample {u64 joints,last_step;};
+struct OXRMPHostBodyOwner {CPHCharacter* body;IPhysicsShellHolder* owner;};
+XRPHYSICS_API bool oxrmp_preflight_host_body_party(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&,CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostBodyOwner*,u32) noexcept;
 XRPHYSICS_API bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
 enum class OXRMPHostContactKind : u8 {stalker,boar,flesh,blind_dog,zombie,snork,pseudodog,fracture,tushkano};
 struct OXRMPHostStalkerContact {CPHCharacter* body;IPhysicsShellHolder* owner;OXRMPHostContactKind kind{OXRMPHostContactKind::stalker};u64 cls{};};
@@ -47,6 +49,7 @@ XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,co
     bool HostPrimaryBodyCurrent(CPHActorCharacter*, IPhysicsShellHolder*, bool managed,bool cold) noexcept;
     bool HostPrimaryPairResourcesCurrent(const HostBodyRow&,const HostContactPair&) noexcept;''','exact private current ordinary actor0 native contact pair')
     data=replace(data,'    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;', '''    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;
+    bool PreflightHostBodyParty(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPPreparedBodyParams&,CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostBodyOwner*,u32) noexcept;
     bool ArmHostPrimaryPair(CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
     bool TryHostPrimaryStance(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*,const Fvector&,const Fvector&) noexcept;
     bool BeginHostStalkerCensus(const CObjectSpace*,const CObjectList*) noexcept;

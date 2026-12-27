@@ -36,7 +36,8 @@ assert 'closest>nominal_shell_sum*.60f&&dynamic_callbacks==0' in fixture
 assert 'left.joints==0' in fixture and 'right.joints==0' in fixture and 'idle_pair.joints==0' in fixture
 assert 'remove_extra(extra_[0])' in fixture and 'oxrmp_read_host_foot_path(&space_,&list_,extra_[0].body' in fixture
 assert 'return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)' in contact
-# Public game/Registry admission is not widened by this source-only stage.
+# Public admission still requires independent preflight; a capacity alone is not authority.
 registry=(root/'adapters/openxray16/native_guest_registry.hpp').read_text()
-assert 'managed_hooks_&&allow_managed&&!has_managed_role()' in registry
+assert 'managed_hooks_&&allow_managed' in registry
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 print('HOST_BODY_PARTY_BANK_SOURCE_OK')

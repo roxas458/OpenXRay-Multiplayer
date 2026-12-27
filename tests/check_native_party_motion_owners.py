@@ -35,7 +35,8 @@ close=native.split('bool HostController::close(',1)[1].split('bool HostControlle
 ordered(close,'oxrmp_active_guest_body_stop','active_owners.release(this)','state_->input.retire()','state_.reset()')
 detach=native.split('bool HostController::retire_after_detach()',1)[1]
 ordered(detach,'state_->scope.actor_life.alive()','OXRMP_IsHostParticipantID','s.scene_life.alive()','active_owners.release(this)','state_.reset()')
-assert read(directory+'native_guest_registry.hpp').count('managed_hooks_&&allow_managed&&!has_managed_role()')==1
+assert read(directory+'native_guest_registry.hpp').count('managed_hooks_&&allow_managed')==1
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 fixture=read('tests/native_guest_motion.cpp')
 ordered(fixture,'m::ControllerOwners<3> owners','owners.claim(&owner1,a)','owners.claim(&owner2,b)&&owners.claim(&owner3,c)&&!owners.claim(&owner4,d)',
     'std::thread intrusive','l1.retire()','owners.release(&owner1)','owners.claim(&owner4,d)&&owners.owns_exact(&owner4,d)&&owners.owns_exact(&owner2,b)&&owners.owns_exact(&owner3,c)')

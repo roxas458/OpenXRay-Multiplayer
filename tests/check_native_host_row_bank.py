@@ -61,7 +61,8 @@ assert 'level->Objects.OXRMP_HasHostParticipantRow()' not in owner
 assert 'OXRMP_CanRegisterHostParticipantID' in owner and 'OXRMP_HostParticipantsMatch' in owner
 assert 'owner_bank().claim(this,owner_source())' in owner
 registry=read('adapters/openxray16/native_guest_registry.hpp')
-assert 'managed_hooks_&&allow_managed&&!has_managed_role()' in registry
+assert 'managed_hooks_&&allow_managed' in registry
+assert 'managed_admission_ready(h,lease,binding,*request)' in (Path(__file__).resolve().parents[1]/'adapters/openxray16/native_guest_registry.hpp').read_text()
 fixture=read('tests/native_host_participant_row.cpp')
 ordered(fixture,'list.OXRMP_RegisterHostParticipant(&participant)','list.OXRMP_RegisterHostParticipant(&second)&&list.OXRMP_RegisterHostParticipant(&third)',
     '!list.OXRMP_RegisterHostParticipant(&fourth)','std::thread foreign','!second.imports&&!third.imports',

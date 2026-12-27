@@ -214,7 +214,7 @@ void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_quest_marker_source={};
-    native_guest_action_enabled=false;
+    native_guest_action_enabled=false;native_guest_action_readonly=false;
     native_ground_rows.reset();native_ground_sampled={};
     native_world_props_source.reset();native_world_props_visible.clear();native_world_props_world=0;native_world_props_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};
