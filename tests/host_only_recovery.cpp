@@ -383,12 +383,29 @@ int main(int argc,char** argv){
     CHECK(party_gate.arm(owner,hor::Life::alive,party_case));
     CHECK(party_gate.managed_checkpoint_ready(owner,party_case.package.base,*secondary));
     auto secondary_scope=exact;secondary_scope.identity.member=secondary->player();
-    auto secondary_ack=ack;secondary_ack.scope=secondary_scope;
+    secondary_scope.token.peer=4;secondary_scope.token.serial=8;secondary_scope.grant=100;
+    secondary_scope.identity.id=18;secondary_scope.identity.native_client=19;secondary_scope.identity.birth=20;
+    auto secondary_ack=ack;secondary_ack.scope=secondary_scope;secondary_ack.solved.role=18;
     hor::ManagedLife secondary_life;lifetime::Owner secondary_role,secondary_body,secondary_link;
-    CHECK(!secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,17,
+    CHECK(!secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,18,
         secondary_role.mark(),secondary_body.mark(),secondary_ack,31,true,1.f));
     CHECK(party_gate.present(secondary_life,secondary_link.mark(),1000));
-    auto party_edge=secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,17,
+    // Actual host-death rollback may remain automatic if any independently
+    // acknowledged managed guest is fresh, even after another peer ACK gap.
+    {
+        hor::Gate concurrent;hor::Recovery host_recovery;
+        CHECK(concurrent.arm(owner,hor::Life::alive,party_case));
+        hor::ManagedLife primary_life,guest_life;
+        lifetime::Owner p_role,p_body,p_link,g_role,g_body,g_link;
+        CHECK(!primary_life.observe(party_case.package.base,*member,world,exact,17,p_role.mark(),p_body.mark(),ack,31,true,1.f));
+        CHECK(!guest_life.observe(party_case.package.base,*secondary,world,secondary_scope,18,g_role.mark(),g_body.mark(),secondary_ack,31,true,1.f));
+        CHECK(concurrent.present(primary_life,p_link.mark(),1000));
+        CHECK(concurrent.present(guest_life,g_link.mark(),1001));
+        guest_life.ack_gap();CHECK(!concurrent.present(guest_life,g_link.mark(),1002));
+        const auto notice=concurrent.observe(owner,hor::Life::dead,1003);auto death=concurrent.take_death();
+        CHECK(notice&&notice->eligible&&death&&host_recovery.offer(std::move(*death))&&host_recovery.automatic()); // a fresh guest survives another guest ACK gap
+    }
+    auto party_edge=secondary_life.observe(party_case.package.base,*secondary,world,secondary_scope,18,
         secondary_role.mark(),secondary_body.mark(),secondary_ack,32,false,0.f);
     CHECK(party_edge&&party_gate.confirm_managed(owner,hor::Life::alive,*party_edge));
     auto party_death=party_gate.take_death();CHECK(party_death&&party_restore.offer(std::move(*party_death)));

@@ -119,8 +119,9 @@ class Gate final {
     std::optional<First> first_;
     std::optional<ConfirmedDeath> confirmed_;
     std::uint32_t greatest_generation_{};
-    struct Present {lifetime::Mark role,body,link;std::uint64_t at;};
-    std::optional<Present> present_;
+    struct Present {personal::Guid player;native_guest_role::Scope scope;std::uint64_t role_id;lifetime::Mark role,body,link;std::uint64_t at;};
+    std::array<std::optional<Present>,pending_inventory::managed_party_limit> present_{};
+    void forget_presence()noexcept{for(auto& row:present_)row.reset();}
     bool positive_{};
     bool enrolled(personal::Guid campaign,personal::Guid player)const noexcept{
         if(!armed_||campaign==personal::Guid{}||player==personal::Guid{})return false;
@@ -132,7 +133,7 @@ public:
     // A native fence, invalid observation, actor replacement or roster change
     // invalidates both life continuity and the candidate. Keep the generation
     // high water across fences: a used image cannot silently be armed again.
-    void fence() noexcept{present_.reset();owner_.reset();armed_.reset();first_.reset();confirmed_.reset();positive_=false;}
+    void fence() noexcept{forget_presence();owner_.reset();armed_.reset();first_.reset();confirmed_.reset();positive_=false;}
     bool arm(const Owner& owner,Life life,const Candidate& c)noexcept{
         try{
             fence();
@@ -223,13 +224,38 @@ public:
     }
     std::optional<ConfirmedDeath> take_death()noexcept{auto out=std::move(confirmed_);confirmed_.reset();return out;}
     bool present(const ManagedLife& life,const lifetime::Mark& link,std::uint64_t now)noexcept{
-        present_.reset();
-        if(!armed_||!owner_||!life.last_||!link.alive()||!now)return false;
+        // A missing ACK invalidates exactly that independently owned lease.
+        // Another guest's still-fresh native life proof must survive.
+        const auto forget_link=[&]{for(auto& row:present_)if(row&&row->link.same(link))row.reset();};
+        if(!armed_||!owner_||!life.last_||!link.alive()||!now){forget_link();return false;}
         const auto& a=*life.last_;const auto& c=armed_->candidate;
         if(!a.role.alive()||!a.body.alive()||a.role.same(link)||a.body.same(link)||
            !(a.base==c.package.base)||!(a.world==owner_->world)||a.scope.world!=owner_->world_epoch||
-           !enrolled(a.campaign,a.scope.identity.member))return false;
-        present_=Present{a.role,a.body,link,now};return true;
+           a.scope.token.epoch!=owner_->epoch||a.scope.identity.id==owner_->actor_id||
+           !enrolled(a.campaign,a.scope.identity.member)){forget_link();return false;}
+        std::optional<Present>* current=nullptr;std::optional<Present>* empty=nullptr;
+        for(auto& row:present_){
+            if(row&&(!row->role.alive()||!row->body.alive()||!row->link.alive()))row.reset();
+            if(!row){if(!empty)empty=&row;continue;}
+            if(row->link.same(link)){
+                if(row->player!=a.scope.identity.member||!native_guest_role::same_owner(row->scope,a.scope)||row->role_id!=a.role_id||
+                    !row->role.same(a.role)||!row->body.same(a.body)||now<row->at){row.reset();return false;}
+                current=&row;continue;
+            }
+            // Duplicate member or any shared resource mark is ambiguous.
+            // Do not preserve an automatic recovery authorization from it.
+            if(row->player==a.scope.identity.member||row->scope.token.peer==a.scope.token.peer||
+               row->scope.identity.id==a.scope.identity.id||row->scope.identity.native_client==a.scope.identity.native_client||
+               row->scope.identity.birth==a.scope.identity.birth||row->role_id==a.role_id||
+               row->role.same(a.role)||row->role.same(a.body)||row->role.same(link)||
+               row->body.same(a.role)||row->body.same(a.body)||row->body.same(link)||
+               row->link.same(a.role)||row->link.same(a.body)){
+                row.reset();forget_link();return false;
+            }
+        }
+        auto* slot=current?current:empty;
+        if(!slot)return false;
+        slot->emplace(Present{a.scope.identity.member,a.scope,a.role_id,a.role,a.body,link,now});return true;
     }
     bool confirm_managed(const Owner& owner,Life story,ManagedEdge& edge)noexcept{
         if(std::exchange(edge.spent_,true)||!owner_||!owner_->same(owner)||story==Life::unknown||!armed_||
@@ -238,7 +264,7 @@ public:
            !(edge.base_==armed_->candidate.package.base)||!enrolled(edge.campaign_,edge.player_)||edge.scope_.identity.member!=edge.player_)return false;
         // An exact death consumes the candidate even if its durable state no
         // longer matches. It cannot be made valid later by restoring files.
-        auto saved=std::move(*armed_);armed_.reset();positive_=false;
+        auto saved=std::move(*armed_);armed_.reset();positive_=false;forget_presence();
         try{
             pending_inventory::Members party;
             const auto group=local_checkpoint(saved.candidate,&party);
@@ -264,10 +290,10 @@ public:
             pending_inventory::Members party;
             const auto group=local_checkpoint(c,&party);
             result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group)&&pending_inventory::same_members(saved->party,party);
-            const bool automatic=present_&&present_->role.alive()&&present_->body.alive()&&present_->link.alive()&&
-                now>=present_->at&&now-present_->at<250;
+            const bool automatic=std::any_of(present_.begin(),present_.end(),[&](const auto& row){return row&&row->role.alive()&&
+                row->body.alive()&&row->link.alive()&&now>=row->at&&now-row->at<250;});
             if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member),std::move(saved->party),false,automatic);
-            present_.reset();
+            forget_presence();
         }catch(...){result.eligible=false;}
         return result;
     }

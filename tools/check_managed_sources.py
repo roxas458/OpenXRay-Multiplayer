@@ -247,6 +247,7 @@ CHECKS = (
     ("check_long_managed_rejoin.py", ""),
     ("check_first_managed_enrollment.py", ""),
     ("check_secondary_first_enrollment.py", ""),
+    ("check_party_death_presence.py", ""),
     ("check_passive_pm_checkpoint.py", ""),
     ("check_cold_shared_rejoin.py", ""),
     ("check_canonical_registry_checkpoint.py", "positional"),
