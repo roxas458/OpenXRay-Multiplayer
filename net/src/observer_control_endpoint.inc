@@ -115,3 +115,12 @@ std::optional<observer_scene::Frame> Endpoint::observer_scene_view(const bootstr
          p_->observer_permit&&view->grant==p_->observer_permit->key.serial&&
          Clock::now()-p_->companion_scene_received<std::chrono::milliseconds(750)?view:std::nullopt;
 }
+
+std::optional<observer_scene::TimedFrame> Endpoint::observer_scene_presentation(const bootstrap::Offer& verified)const{
+    // Same owner-thread exact current offer/permit/fresh membership check as
+    // the existing scene view. Nothing arrives or is polled during this read.
+    auto frame=observer_scene_view(verified);if(!frame)return {};
+    const auto received=p_->companion_scene_received,now=Clock::now();
+    if(received==Clock::time_point{}||now<received||now-received>=std::chrono::milliseconds(750))return {};
+    return observer_scene::TimedFrame{std::move(*frame),received};
+}

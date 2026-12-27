@@ -4,6 +4,7 @@
 // script, hitbox, AI, Level.Objects registration, control entity or stock spawn.
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/companion_scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include "visual_overlay_native.hpp"
 #include "native_creature_cycle.hpp"
@@ -339,11 +340,12 @@ public:
 };
 class Scene final {
     struct Entry {std::uint64_t model{},visual_clip{};npc_scene::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
+    struct CompanionEntry {std::uint64_t model{};observer_scene::presentation::Track pose;std::unique_ptr<Mesh> mesh;Clock::time_point retry_at{};};
     // Counter's lifetime strictly encloses all mesh references.
     std::atomic<std::uint64_t> submitted_{0},submitted_host_{0},submitted_companions_{0},submitted_corpses_{0};
     struct CorpseEntry{std::optional<corpse_pose::Snapshot> pose;std::unique_ptr<CorpseMesh> mesh;Clock::time_point retry_at{};};
     std::map<std::uint64_t,CorpseEntry> corpses_;
-    std::map<std::uint64_t,Entry> pool_,companions_,deaths_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
+    std::map<std::uint64_t,Entry> pool_,deaths_;std::map<std::uint64_t,CompanionEntry> companions_;Entry host_;Models models_;std::optional<bootstrap::Token> token_;lifetime::Mark link_;
     using LifePhase=npc_scene::LifePhase;
     npc_scene::LifeFence npc_life_;npc_scene::RenderSchedule render_schedule_;
     bool roster_required_=false;native_agent_roster::View roster_;u32 roster_frame_=u32(-1);
@@ -500,26 +502,28 @@ class Scene final {
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
     }
     void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
-        const auto image=peer.observer_scene_view(verified);
+        const auto image=peer.observer_scene_presentation(verified);
         if(!image){companions_.clear();return;}
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();const auto& eye=Device.vCameraPosition;
         const std::array<float,3> camera{eye.x,eye.y,eye.z};
         std::set<std::uint64_t> seen;
-        for(const auto& row:image->rows){
+        for(const auto& row:image->frame.rows){
             // Distinct private-body identity, never share the ordinary NPC or
             // host mesh map. The receiver's own grant cannot be present.
-            if(row.visual==image->grant)continue;
+            if(row.visual==image->frame.grant)continue;
             const npc_scene::Pose target{{row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f},row.yaw*npc_scene::radians_per_cdeg,0};
             const auto p=position(target);
             if(!bounds.contains(p)||eye.distance_to_sqr(p)>22500.f)continue;
             seen.insert(row.visual);auto& e=companions_[row.visual];
             if(e.model!=row.model&&e.model)e={};
-            e.pose.accept(image->sequence,target,now);
+            // Track model identity even before its first visible allocation;
+            // an off-screen outfit replacement must not retain old legs.
+            if(e.model!=row.model)e.model=row.model;
+            if(!e.pose.accept(image->frame.sequence,row,image->received,now)){if(e.mesh)e.mesh->hide();continue;}
             const auto shown=e.pose.sample(now);
-            if(!bounds.contains(position(shown))||!npc_scene::host_body_visible(shown,camera)){
+            if(!shown||!bounds.contains(position(shown->pose))||!npc_scene::host_body_visible(target,camera)||!npc_scene::host_body_visible(shown->pose,camera)){
                 if(e.mesh)e.mesh->hide();continue;
             }
-            if(e.model!=row.model)e.model=row.model;
             if(!e.mesh&&created<2&&now>=e.retry_at){
                 e.retry_at=now+std::chrono::seconds(2);
                 const auto path=npc_scene::host_model(models_.get(row.model));
@@ -531,7 +535,7 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            if(e.mesh)e.mesh->place(position(shown),shown.yaw,e.pose.moving(now),e.pose.direction(now),exact?&*exact:nullptr);
+            if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);

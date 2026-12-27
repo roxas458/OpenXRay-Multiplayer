@@ -3,6 +3,7 @@
 #include "oxrmp/appearance.hpp"
 #include "oxrmp/motion.hpp"
 #include <vector>
+#include <chrono>
 
 namespace oxrmp::observer_scene {
 // NPS8 is movement-only controlled scene: NPC, host body, read-only journal,
@@ -28,6 +29,9 @@ struct Row {
 };
 using Rows=std::vector<Row>;
 struct Frame {bootstrap::Token token;std::uint64_t grant{};std::uint32_t sequence{};Rows rows;};
+// Local presentation receipt only. Never encoded: this is the exact
+// accepted complete frame's local transport arrival, not a wire timestamp.
+struct TimedFrame {Frame frame;std::chrono::steady_clock::time_point received;};
 inline bool valid(const Frame& f){
     if(!bootstrap::wire::codec::token_ok(f.token)||!f.grant||!f.sequence||f.rows.size()>max_others)return false;
     std::uint64_t prev=0;

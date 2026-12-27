@@ -1,5 +1,6 @@
 #include <limits>
 #include "oxrmp/scene_motion.hpp"
+#include "oxrmp/companion_scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include <chrono>
 #include <cstdio>
@@ -138,6 +139,70 @@ int main() {
     CHECK(!angles.accept(2,{{0,0,0},0,0},t+milliseconds(100),nan));
     CHECK(angles.sequence()==1&&angles.accept(2,{{0,0,0},-tau*.5f,0},t+milliseconds(100)));
     CHECK(std::abs(angles.sample(t+milliseconds(150)).yaw-tau*.25f)<.001f);
+    // Actual independent companion presentation: received packets can arrive
+    // in the same native render frame after jitter; play the active real leg
+    // and pace later endpoints instead of restarting or accelerating it.
+    using CompanionTrack=observer_scene::presentation::Track;
+    auto companion_row=[](int x,int yaw,bool moving,Direction d){
+        return observer_scene::Row{88,2,{x,0,0},std::int16_t(yaw),moving,d};};
+    const auto c0=companion_row(0,17900,false,Direction::forward);
+    const auto c1=companion_row(40,-17900,true,Direction::left);
+    const auto c2=companion_row(80,-17800,true,Direction::right);
+    CompanionTrack companion_burst;
+    CHECK(companion_burst.accept(1,c0,t,t));
+    CHECK(companion_burst.accept(2,c1,t+milliseconds(80),t+milliseconds(80)));
+    const auto actual_gait=companion_burst.sample(t+milliseconds(100));
+    CHECK(actual_gait&&actual_gait->moving&&actual_gait->direction==Direction::left&&
+          std::abs(actual_gait->pose.metres[0]-.1f)<.001f&&std::abs(actual_gait->pose.yaw)>3.f);
+    CHECK(companion_burst.accept(3,c2,t+milliseconds(82),t+milliseconds(100)));
+    CHECK(companion_burst.sample(t+milliseconds(100))->pose.metres==actual_gait->pose.metres);
+    auto idle2=c2;idle2.moving=false;
+    CHECK(companion_burst.accept(4,idle2,t+milliseconds(101),t+milliseconds(101)));
+    CHECK(companion_burst.accept(4,idle2,t+milliseconds(101),t+milliseconds(103)));
+    CHECK(!companion_burst.accept(4,c2,t+milliseconds(101),t+milliseconds(103))&&
+          !companion_burst.accept(4,idle2,t+milliseconds(103),t+milliseconds(103)));
+    const auto second_leg=companion_burst.sample(t+milliseconds(170));
+    CHECK(second_leg&&second_leg->moving&&second_leg->direction==Direction::right&&
+          std::abs(second_leg->pose.metres[0]-.45f)<.001f);
+    CHECK(!companion_burst.sample(t+milliseconds(241))->moving&&
+          std::abs(companion_burst.sample(t+milliseconds(241))->pose.metres[0]-.8f)<.001f);
+    // Missing ON4 sequences stretch the actual segment, not extrapolated
+    // motion. Different players keep independent samples and lifetime.
+    CompanionTrack companion_gap;
+    CHECK(companion_gap.accept(1,c0,t,t));
+    CHECK(companion_gap.accept(3,c2,t+milliseconds(200),t+milliseconds(200)));
+    const auto gap_mid=companion_gap.sample(t+milliseconds(280));
+    CHECK(gap_mid&&gap_mid->moving&&std::abs(gap_mid->pose.metres[0]-.4f)<.001f&&
+          !companion_burst.sample(t+milliseconds(280))->moving);
+    CHECK(!companion_gap.accept(2,c1,t+milliseconds(210),t+milliseconds(210)));
+    // A higher sequence still cannot substitute another native body/model.
+    auto wrong=c2;wrong.visual=89;CHECK(!companion_gap.accept(4,wrong,t+milliseconds(210),t+milliseconds(210)));
+    wrong=c2;wrong.model=3;CHECK(!companion_gap.accept(4,wrong,t+milliseconds(210),t+milliseconds(210)));
+    // Same physical yaw with signed 180-degree encoding is a heartbeat,
+    // not a fabricated turn leg. Actual source idle displacement is not gait.
+    CompanionTrack angles_native;
+    auto half=companion_row(0,-18000,false,Direction::forward);
+    CHECK(angles_native.accept(1,half,t,t));half.yaw=18000;
+    CHECK(angles_native.accept(2,half,t+milliseconds(80),t+milliseconds(80)));
+    const auto slide=companion_row(10,18000,false,Direction::forward);
+    CHECK(angles_native.accept(3,slide,t+milliseconds(160),t+milliseconds(160)));
+    CHECK(!angles_native.sample(t+milliseconds(200))->moving&&angles_native.sample(t+milliseconds(200))->pose.metres[0]>.04f);
+    // Many queued real poses still cannot exceed the finite playout horizon.
+    CompanionTrack bounded;
+    CHECK(bounded.accept(1,c0,t,t)&&bounded.accept(2,c1,t+milliseconds(80),t+milliseconds(80)));
+    const auto anchored=bounded.sample(t+milliseconds(100));
+    for(std::uint32_t i=3;i<21;++i){
+        const auto row=companion_row(int(40+(i-2)*4),-17900,true,Direction::left);
+        CHECK(bounded.accept(i,row,t+milliseconds(82),t+milliseconds(100)));
+        CHECK(bounded.sample(t+milliseconds(100))->pose.metres==anchored->pose.metres);
+    }
+    CHECK(!bounded.sample(t+milliseconds(421))->moving&&std::abs(bounded.sample(t+milliseconds(421))->pose.metres[0]-1.12f)<.001f);
+    const auto companion_teleport=companion_row(1500,0,true,Direction::left);
+    CHECK(bounded.accept(21,companion_teleport,t+milliseconds(430),t+milliseconds(430)));
+    CHECK(bounded.sample(t+milliseconds(430))->pose.metres[0]==15.f&&!bounded.sample(t+milliseconds(430))->moving);
+    CHECK(!bounded.sample(t+milliseconds(1180))); // unchanged source expiry: local presentation is gone
+    const auto companion_withdraw=companion_row(1,0,false,Direction::forward);
+    bounded.clear();CHECK(!bounded.sample(t+milliseconds(1181))&&bounded.accept(1,companion_withdraw,t+milliseconds(1181),t+milliseconds(1181)));
     // Actual renderer lanes all have high demand. Each gets the first two
     // real allocation opportunities in turn, not starvation behind props.
     RenderSchedule schedule;std::array<unsigned,render_lanes.size()> allocations{};

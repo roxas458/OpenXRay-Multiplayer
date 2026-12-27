@@ -256,6 +256,7 @@ CHECKS = (
     ("check_native_stock_shot_source.py", ""),
     ("check_remote_animation_handover.py", "positional"),
     ("check_scene_motion_burst.py", ""),
+    ("check_companion_native_motion.py", ""),
     ("check_scene_motion_integrity.py", ""),
     ("check_buffered_gait_source.py", ""),
     ("check_ranked_prefix_source.py", ""),

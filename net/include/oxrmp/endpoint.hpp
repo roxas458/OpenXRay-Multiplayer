@@ -214,6 +214,7 @@ public:
     std::optional<observer_control::View> observer_control_view(const bootstrap::Offer& verified) const;
     bool publish_observer_scene(const std::vector<observer_scene::Observation>& actual);
     std::optional<observer_scene::Frame> observer_scene_view(const bootstrap::Offer& verified)const;
+    std::optional<observer_scene::TimedFrame> observer_scene_presentation(const bootstrap::Offer& verified)const;
     // Distinct explicitly local pairing. Host config must come from its local
     // package/profile, never from the claim. A callback runs on the owner
     // thread only, after exact pending body/offer/permit checks.
