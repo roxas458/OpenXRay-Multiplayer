@@ -7,6 +7,8 @@
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include <bcrypt.h>
+#include <array>
+#include <vector>
 #include <chrono>
 #include <future>
 #include <memory>
@@ -28,8 +30,11 @@ class HostTransfer final {
     std::future<party_disk::Pinned> disk_;
     std::unique_ptr<Endpoint> socket_;
     std::optional<lifetime::Owner> source_life_;
-    std::optional<remote_member_auth::Invitation> invite_;
-    remote_member_auth::CredentialPtr approved_;
+    static constexpr unsigned invitation_count=bootstrap::max_managed_guests;
+    std::array<std::optional<remote_member_auth::Invitation>,invitation_count> invites_{};
+    std::array<bool,invitation_count> copied_{};
+    unsigned next_invite_{};
+    std::vector<remote_member_auth::CredentialPtr> approved_;
     std::string ip_;std::uint16_t port_{};
     HostState state_=HostState::off;
     Clock::time_point checked_{};
@@ -47,7 +52,15 @@ class HostTransfer final {
     void close(HostState result)noexcept{
         if(source_life_)source_life_->retire();
         try{if(socket_)socket_->fence_checkpoint_transfer();}catch(...){}
-        socket_.reset();source_life_.reset();invite_.reset();approved_.reset();
+        socket_.reset();source_life_.reset();approved_.clear();
+        // Keep only credentials that the owner actually exported. Unused
+        // locally generated invitations are not durable party approvals.
+        for(unsigned n=0;n<invitation_count;++n){
+            if(source_&&invites_[n]&&!copied_[n])
+                (void)remote_member_auth::revoke(remote_member_auth::Role::host,source_->target,source_->campaign,invites_[n]->member,true);
+            invites_[n].reset();
+        }
+        copied_.fill(false);next_invite_=0;
         if(content_id_)mounted_content::host_job().cancel();
         content_id_=connection_=0;mounted_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};
@@ -101,21 +114,29 @@ public:
                    !mounted_->current(scene_)||mounted_->witness().world!=source_->world||!source_current()){
                     close(HostState::refused);return;
                 }
-                // Owner expressly requested an invitation. Do not write a
-                // credential before the native checkpoint and content proof.
-                auto invitation=remote_member_auth::enroll_host(source_->target,source_->campaign,true);
-                if(!invitation){close(HostState::refused);return;}
-                auto approved=remote_member_auth::load(remote_member_auth::Role::host,source_->target,source_->campaign,invitation->member,true);
-                if(!approved){(void)remote_member_auth::revoke(remote_member_auth::Role::host,source_->target,source_->campaign,invitation->member,true);close(HostState::refused);return;}
+                // Explicit owner action creates one unique invitation for
+                // each of the three guest slots. Enrolment is all-or-nothing:
+                // a failed row is revoked together with every unpublished row.
+                approved_.reserve(invitation_count);
+                for(unsigned n=0;n<invitation_count;++n){
+                    auto invitation=remote_member_auth::enroll_host(source_->target,source_->campaign,true);
+                    if(!invitation){close(HostState::refused);return;}
+                    invites_[n].emplace(std::move(*invitation));
+                    auto approved=remote_member_auth::load(remote_member_auth::Role::host,source_->target,source_->campaign,invites_[n]->member,true);
+                    if(!approved){close(HostState::refused);return;}
+                    for(const auto& previous:approved_)
+                        if(previous->binding().player()==approved->binding().player()){close(HostState::refused);return;}
+                    approved_.push_back(std::move(approved));
+                }
                 bool published=false;
                 try{
                     source_life_.emplace();socket_=std::make_unique<Endpoint>();
                     auto bytes=std::shared_ptr<const Bytes>(image,&image->bytes);
-                    published=socket_->listen_checkpoint_transfer(port_,source_->target,session,ip_.c_str(),{approved},true)&&
+                    published=socket_->listen_checkpoint_transfer(port_,source_->target,session,ip_.c_str(),approved_,true)&&
                         socket_->publish_checkpoint_transfer(source_->target,source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
                 }catch(...){published=false;}
-                if(!published){(void)remote_member_auth::revoke(remote_member_auth::Role::host,source_->target,source_->campaign,invitation->member,true);close(HostState::refused);return;}
-                invite_.emplace(std::move(*invitation));approved_=std::move(approved);state_=HostState::offering;checked_=Clock::now();
+                if(!published){close(HostState::refused);return;}
+                state_=HostState::offering;checked_=Clock::now();
             }
             if(state_==HostState::offering){
                 const auto now=Clock::now();
@@ -132,9 +153,18 @@ public:
     }
     // Called only on an explicit local copy action. The caller must wipe
     // this temporary string and never put it in status text or logs.
-    std::optional<std::string> invitation(bool consent)const noexcept{
-        if(!consent||state_!=HostState::offering||!invite_||!source_current())return {};
-        return remote_member_auth::export_invitation(*invite_,true);
+    unsigned invitation_index()const noexcept{return next_invite_;}
+    static constexpr unsigned guest_slots()noexcept{return invitation_count;}
+    std::optional<std::string> invitation(unsigned index,bool consent)const noexcept{
+        if(!consent||state_!=HostState::offering||index!=next_invite_||index>=invitation_count||
+           !invites_[index]||!source_current())return {};
+        return remote_member_auth::export_invitation(*invites_[index],true);
+    }
+    // Only the result of the explicitly requested clipboard write advances
+    // the slot. The next click copies the next distinct guest's credential.
+    void invitation_copied(unsigned index,bool success)noexcept{
+        if(!success||state_!=HostState::offering||index!=next_invite_||index>=invitation_count||!invites_[index])return;
+        copied_[index]=true;next_invite_=(index+1)%invitation_count;
     }
 };
 inline HostTransfer& host_transfer(){static HostTransfer transfer;return transfer;}

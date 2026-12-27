@@ -130,7 +130,7 @@ class Dialog final: public CUIDialogWnd {
             const auto state=remote_join_menu::host_transfer().state();
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering;
             remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
-            invite_button_->SetText(remote_join_menu::copy_label(ru_));invite_button_->Enable(state==remote_join_menu::HostState::offering);
+            invite_button_->SetText(remote_join_menu::copy_label(ru_,remote_join_menu::host_transfer().invitation_index()));invite_button_->Enable(state==remote_join_menu::HostState::offering);
         }
     }
     void paste_remote_invitation(){
@@ -170,10 +170,13 @@ class Dialog final: public CUIDialogWnd {
         host_shown_=host.state();remote_status(remote_join_menu::text(host_shown_,ru_));
     }
     void copy_remote_invitation(){
-        auto code=remote_join_menu::host_transfer().invitation(true);
+        auto& host=remote_join_menu::host_transfer();
+        const auto index=host.invitation_index();
+        auto code=host.invitation(index,true);
         if(!code){remote_status(remote_join_menu::copy_failed(ru_));return;}
         const bool ok=SDL_SetClipboardText(code->c_str())==0;
         volatile char* wipe=code->data();for(std::size_t i=0;i<code->size();++i)wipe[i]=0;code->clear();
+        host.invitation_copied(index,ok);
         remote_status(ok?remote_join_menu::copied(ru_):remote_join_menu::copy_failed(ru_));
     }
     void tick_remote(){

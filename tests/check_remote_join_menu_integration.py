@@ -18,6 +18,14 @@ assert 'remote_join_menu::host_transfer().tick()' in runtime
 assert 'party_rollback::host_world_proof()' in host
 assert 'dropin_local::same(*actual,*source_)' in host
 assert 'listen_checkpoint_transfer(' in host and 'publish_checkpoint_transfer(' in host
+assert 'invitation_count=bootstrap::max_managed_guests' in host
+assert 'approved_.push_back(std::move(approved))' in host
+assert 'session,ip_.c_str(),approved_,true)' in host
+assert 'previous->binding().player()==approved->binding().player()' in host
+assert 'if(source_&&invites_[n]&&!copied_[n])' in host
+assert 'host.invitation_copied(index,ok)' in menu
+assert 'next_invite_=(index+1)%invitation_count' in host
+assert 'copy_label(ru_,remote_join_menu::host_transfer().invitation_index())' in menu
 assert 'cp::stage(' in probe and 'connect_checkpoint_transfer(' in probe
 assert 'mounted_->witness().digest==selected.content' in probe
 assert 'socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest' in probe
