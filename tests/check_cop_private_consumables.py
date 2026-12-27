@@ -51,7 +51,7 @@ ordered(items, 'NativeSupply::private_recipe(kind)','ordinary_script_domain()','
         'if(timed||stock->cls!=','kind==personal::Kind::antirad&&booster.m_type==eBoostRadiationRestore',
         'effect.radiation_rate','kind!=personal::Kind::antirad&&booster.m_type==eBoostHpRestore','effect.rate','else return {}','managed_medkit::valid(effect)')
 apply=(q/'managed_consumable_native.inc').read_text()
-ordered(apply, 'HostParticipant::apply_metabolism_supply','if(r.timed&&!paid.begin(*r.timed))return false','OXRMP_CommitMetabolismSupply','if(r.timed)wound_medicine_=paid')
+ordered(apply, 'HostParticipant::apply_metabolism_supply','if(r.timed&&!paid.apply_stock(*r.timed))return false','OXRMP_CommitMetabolismSupply','if(r.timed)wound_medicine_=paid')
 stock=(a.engine/'src/xrGame/ActorCondition.cpp').read_text(encoding='utf-8-sig')
 assert 'BoostRadiationRestore(const float value) { m_change_v.m_fV_Radiation += value; }' in stock
 w=(q/'managed_wound_native.inc').read_text()

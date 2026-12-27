@@ -107,7 +107,7 @@ std::uint8_t managed_consumption_mask(const Handle& h,const Lease& lease,const p
     if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return 0;
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->metabolism_known||
        !r->managed->wound_known||r->managed->wound_capture_fault||r->managed->medkit.active()||r->managed->medkit_fault||
-       r->managed->drop_pending||r->participant->wound_medicine_.active())return 0;
+       r->managed->drop_pending)return 0;
     const auto state=managed_medkit_inventory(*r);u64 step{};
     if(!state||!state->metabolism||!state->wounds||!r->participant->body_native_exact(step)||!r->participant->wound_clock_current(step))return 0;
     std::uint8_t mask=0;
@@ -686,7 +686,8 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
             const bool bandage=na::bandage_treatment(verb);
             const auto treatment=bandage?personal::Kind::bandage:personal::Kind::medkit;
             if((bandage&&(!(caps&na::use_bandage_cap)||!before->wounds||before->wounds->rows.empty()))||
-               !managed_supply::world_drop::count_kind(*before,treatment)||row->participant->wound_medicine_.active())return denied;
+               !managed_supply::world_drop::count_kind(*before,treatment)||
+               (!row->managed->wound_known&&row->participant->wound_medicine_.active()))return denied;
             row->managed->medkit_request.emplace(accepted);return {na::Status::pending};
         }
         // Negotiated R/equip/holster are actual owner-only stock magazine
@@ -796,7 +797,7 @@ native_guest_action::Outcome consume_managed_medkit(Row& r,personal::Kind kind=p
     // A real bandage is available only for this native owner's verified
     // currently durable wounds. Legacy unknown or already clear refuses
     // without touching the actual carried bandage or issuing a receipt.
-    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&(!known||!before->wounds||before->wounds->rows.empty()||count>UINT8_MAX))||!count||r.managed->medkit.active()||r.participant->wound_medicine_.active()||!r.participant->medkit_condition(known)||
+    if((kind!=personal::Kind::medkit&&!bandage)||(bandage&&(!known||!before->wounds||before->wounds->rows.empty()||count>UINT8_MAX))||!count||r.managed->medkit.active()||(!known&&r.participant->wound_medicine_.active())||!r.participant->medkit_condition(known)||
        known!=before->wounds.has_value()||(known&&!r.participant->damage_wound_owner()))return denied;
     auto& bag=*r.managed->ruck;
     auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -865,7 +866,7 @@ MetabolismSupplyResult consume_managed_metabolism_supply(Row& r,personal::Kind k
     if(!managed_consumable::supported(kind)||!before->metabolism||!before->wounds||
        !r.managed||!r.managed->metabolism_known||!r.managed->wound_known||r.managed->wound_capture_fault||
        r.managed->medkit.active()||r.managed->medkit_fault||r.managed->drop_pending||!r.participant||
-       !r.participant->metabolism_clock_bound_||r.participant->wound_medicine_.active()||!r.participant->damage_wound_owner()||
+       !r.participant->metabolism_clock_bound_||!r.participant->damage_wound_owner()||
        pending_inventory::managed_world_drop_blocked())return denied;
     const auto count=managed_supply::world_drop::count_kind(*before,kind);if(!count||count>UINT8_MAX)return denied;
     auto& bag=*r.managed->ruck;

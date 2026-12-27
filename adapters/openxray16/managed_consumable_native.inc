@@ -53,8 +53,9 @@ std::optional<managed_metabolism::SupplyEffect> HostParticipant::preview_metabol
     const managed_consumable::Recipe& r)const noexcept{
     auto* level=anchor();u64 actual{};
     if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!actor_||!ruck_||!metabolism_clock_bound_||
-       !body_native_exact(actual)||actual!=step||!wound_clock_current(step)||wound_medicine_.active())return {};
-    if(r.timed&&!managed_medkit::valid(*r.timed))return {};
+       !body_native_exact(actual)||actual!=step||!wound_clock_current(step))return {};
+    auto staged=wound_medicine_;
+    if(r.timed&&!staged.apply_stock(*r.timed))return {};
     return actor_->conditions().OXRMP_PreviewMetabolismSupply(actor_,r.values,
         r.timed?r.timed->rate:0.f,r.timed?r.timed->radiation_rate:0.f);
 }
@@ -62,8 +63,8 @@ bool HostParticipant::apply_metabolism_supply(u64 step,const managed_consumable:
     const managed_metabolism::SupplyEffect& expected)noexcept{
     const auto preview=preview_metabolism_supply(step,r);
     if(!preview||!(*preview==expected))return false;
-    managed_medkit::WoundRestore paid;
-    if(r.timed&&!paid.begin(*r.timed))return false;
+    auto paid=wound_medicine_;
+    if(r.timed&&!paid.apply_stock(*r.timed))return false;
     if(!actor_->conditions().OXRMP_CommitMetabolismSupply(actor_,r.values,r.section,expected))return false;
     // The exact count is already debited. Install this exact real owner's
     // paid timer only after its full instantaneous native readback succeeds.

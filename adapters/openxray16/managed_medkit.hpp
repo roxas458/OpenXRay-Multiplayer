@@ -56,9 +56,19 @@ class WoundRestore final {
 public:
     bool active()const noexcept{return hp_left_>0.f||bleeding_left_>0.f||radiation_left_>0.f;}
     void cancel()noexcept{hp_left_=bleeding_left_=radiation_left_=0.f;rates_={};}
+    // Stock CActorCondition::ApplyBooster replaces only a positive booster
+    // of the same type; a zero value neither disables nor extends another
+    // already paid type. Validate the entire recipe before changing any.
+    bool apply_stock(const Recipe& r)noexcept{
+        if(!valid(r))return false;
+        if(r.rate>0.f){hp_left_=r.seconds;rates_.hp=r.rate;}
+        if(r.bleeding_rate>0.f){bleeding_left_=r.bleeding_seconds;rates_.bleeding=r.bleeding_rate;}
+        if(r.radiation_rate>0.f){radiation_left_=r.radiation_seconds;rates_.radiation=r.radiation_rate;}
+        return true;
+    }
     bool begin(const Recipe& r)noexcept{
-        if(active()||!valid(r))return false;
-        hp_left_=r.seconds;bleeding_left_=r.bleeding_seconds;radiation_left_=r.radiation_seconds;rates_={r.rate,r.bleeding_rate,r.radiation_rate};return true;
+        if(active())return false;
+        return apply_stock(r);
     }
     std::optional<Rates> advance(float game_seconds,float factor,bool tick)noexcept{
         if(!active())return Rates{};

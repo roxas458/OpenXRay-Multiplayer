@@ -36,6 +36,28 @@ int main(){
     auto pause=band.advance(5.f,1.f,false);assert(pause&&pause->radiation==.01f&&band.active());
     auto end=band.advance(5.f,1.f,true);assert(end&&!end->radiation&&!band.active());
     antirad.radiation_seconds=0.f;assert(!valid(antirad)&&!band.begin(antirad));
+    // Independent stock positive types: a new HP boost replaces the old
+    // one, not its unrelated wound/radiation durations. The instant-only
+    // recipe and an invalid recipe do not alter any recorded paid type.
+    WoundRestore overlap;
+    Recipe health_and_wounds{0.f,.02f,4.f,0.f,.08f,8.f};
+    Recipe radiation{0.f,0.f,0.f,0.f,0.f,0.f,.03f,6.f};
+    Recipe replace_hp{0.f,.04f,2.f};
+    assert(overlap.apply_stock(health_and_wounds));
+    auto initial=overlap.advance(1.f,1.f,true);
+    assert(initial&&initial->hp==.02f&&initial->bleeding==.08f&&!initial->radiation);
+    assert(overlap.apply_stock(radiation)&&overlap.apply_stock(replace_hp));
+    assert(overlap.apply_stock(instant)&&!overlap.apply_stock(invalid));
+    auto all=overlap.advance(1.f,1.f,true);
+    assert(all&&all->hp==.04f&&all->bleeding==.08f&&all->radiation==.03f);
+    auto stopped_hp=overlap.advance(1.f,1.f,true);
+    assert(stopped_hp&&!stopped_hp->hp&&stopped_hp->bleeding==.08f&&stopped_hp->radiation==.03f);
+    auto still=overlap.advance(4.f,1.f,false);
+    assert(still&&!still->hp&&still->bleeding==.08f&&still->radiation==.03f);
+    auto stopped_rad=overlap.advance(4.f,1.f,true);
+    assert(stopped_rad&&!stopped_rad->hp&&stopped_rad->bleeding==.08f&&!stopped_rad->radiation);
+    auto all_expired=overlap.advance(1.f,1.f,true);
+    assert(all_expired&&!all_expired->hp&&!all_expired->bleeding&&!all_expired->radiation&&!overlap.active());
     Restore effect;
     assert(effect.begin(timed,10000)&&effect.active()&&!effect.begin(timed,10000));
     // Stock boost timer uses game_delta / game_factor. Actual HP restoration

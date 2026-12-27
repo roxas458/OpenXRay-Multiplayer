@@ -70,6 +70,7 @@ CHECKS = (
     ("check_multi_live_member_sources.py", ""),
     ("check_managed_consumable_source.py", "flag"),
     ("check_cop_private_consumables.py", "flag"),
+    ("check_native_consumable_overlap.py", "flag"),
     ("check_cop_ground_supply.py", "flag"),
     ("check_managed_terminal_wound_source.py", ""),
     ("check_managed_ruck_layout.py", "flag"),
