@@ -211,6 +211,19 @@ public:
            (carried&&!jacket_recipe::item(*jacket)))return false;
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
     }
+    bool sunrise_pickup_source(lifetime::Mark owner,const personal::State& audited)const{
+        return owns(owner)&&!jacket_expected_&&!worn_expected_&&!audited.outfit&&!audited.native_worn&&
+            pending_inventory::managed_state(audited)&&!world_drop::count_kind(audited,personal::Kind::jacket);
+    }
+    bool note_sunrise_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!sunrise_pickup_source(owner,before)||key.kind!=personal::Kind::jacket||
+           key.outfit!=personal::OutfitSection::sunrise||!key.serial||!key.bag.alive()||key.box||key.host_ruck)return false;
+        const auto expected=world_pickup::project(before,key);
+        if(!expected||!(*expected==audited)||!base_||!snapshot_live(*base_,owner,before))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+        if(row==audited.items.end()||row->native_outfit!=key.outfit||!jacket_recipe::owned_item(*row))return false;
+        jacket_expected_=*row;captured_=audited;return true;
+    }
     // A genuine temporary native slot/skin trial supplies both actual
     // before/after state values. Verify this exact owner's immutable base
     // and jacket custody; no group publication, slot grant or persisted
@@ -234,7 +247,7 @@ public:
         if(!(expected==worn))return false; // every other item/slot/condition/currency unchanged
         const auto& member=base_->member;
         const auto bytes=personal::encode(member.key,{member.expected_revision,worn});
-        if(bytes.size()<8||(bytes[4]!=9&&(bytes[4]!=10||!(bytes[7]&16))))return false;
+        if(bytes.size()<8||(bytes[4]!=9&&((bytes[4]!=10&&bytes[4]!=11)||!(bytes[7]&16))))return false;
         const auto decoded=personal::decode(member.key,bytes);
         return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
             pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;

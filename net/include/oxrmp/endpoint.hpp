@@ -174,7 +174,7 @@ public:
 #define OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT 1
     // Exact authenticated owner-frame callbacks only. No ordinary Probe
     // alias, generic stock packet or pre-role state can stamp this lane.
-    bool stamp_checkpoint_native_inventory_host(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome& actual_idle);
+    bool stamp_checkpoint_native_inventory_host(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome& actual_idle,std::uint64_t box_edition=0);
     bool handle_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
         const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>&);
     bool complete_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome&);

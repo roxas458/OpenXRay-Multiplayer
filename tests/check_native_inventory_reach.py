@@ -36,7 +36,7 @@ ordered(handler,'bool managed_echo_ready','managed_pickup_origin(*r)','bool mana
 ground=read(src+'ground_loot_native.inc')
 ordered(ground,'begin_pickup(CActor&','actor.cam_FirstEye()','eye.foot=eye.origin=actor.Position()',
         'geom::in_range(eye,obj->Position())','geom::visible','selected->DestroyObject()',
-        'begin_box_pickup(CActor&','eye.foot=eye.origin=actor.Position()','geom::in_range(eye,box->Position())','geom::visible','item->DestroyObject()')
+        'box_offer(CActor&','eye.foot=eye.origin=actor.Position()','geom::in_range(eye,box->Position())','geom::visible','begin_box_pickup(CActor&','offer->same(*prior)','item->DestroyObject()')
 reach=read(src+'pending_observer_reach.hpp')
 assert 'reach_metres=2.f' in reach and 'eye.foot.distance_to_sqr(target_foot)<=reach_metres*reach_metres' in reach
 stock=(a.engine/'src/xrGame/alife_dynamic_object.cpp').read_text()

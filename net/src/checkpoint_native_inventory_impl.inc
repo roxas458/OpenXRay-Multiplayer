@@ -75,12 +75,13 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
     // A signed zero-ordinal read-only subscription may refresh a completed
     // bag after an external host gift; it never resets or advances seen.
     inv.received=packet.serial;
-    CheckpointInventoryPeer::Pending p{packet,inv.published.value_or(na::Outcome{}),now};
+    CheckpointInventoryPeer::Pending p{packet,inv.published.value_or(na::Outcome{}),now,inv.published_box_edition};
     // A valid signed but stale request is only a definite no-effect outcome.
     // The local native provider is never invoked by this receive function.
     if(!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(checkpoint_dialogue_blocks_inventory(row,now)||(checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row))))||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&row.gift.busy())||
+       (req.ordinal&&ri::box_action(req.verb)&&(!p.box_edition||inv.stamp->box_edition!=p.box_edition))||
        (req.ordinal&&(!inv.published||packet.basis!=inv.sent||!ri::available(req.verb,*inv.published)||
           !ri::available(req.verb,inv.stamp->value)||(req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(*inv.published,inv.stamp->value))))){
         inv.response=CheckpointInventoryPeer::Completed{std::move(p),na::Outcome{inv.recovery?na::Status::recovery:na::Status::denied}};
@@ -128,13 +129,15 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
 
     // At delivery advertise only a fresh provider stamp on this same
     // role. An uncertain/older native result is never a new capability.
-    value.capabilities=0;value.jacket_activation_available=false;
+    value.capabilities=0;value.box_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
+    std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false;
     value.weapon_pickup_available=value.weapon_cycle_available=false;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
         value.capabilities=inv.stamp->value.capabilities&na::refresh_weapon_cap;
         if(ri::same_bag(value,inv.stamp->value)){
-            value.capabilities=inv.stamp->value.capabilities;value.jacket_activation_available=inv.stamp->value.jacket_activation_available;
+            value.capabilities=inv.stamp->value.capabilities;value.box_mask=inv.stamp->value.box_mask;box_edition=inv.stamp->box_edition;value.jacket_activation_available=inv.stamp->value.jacket_activation_available;
+            value.jacket_pickup_available=inv.stamp->value.jacket_pickup_available;
             value.echo_activation_available=inv.stamp->value.echo_activation_available;
             value.echo_pickup_available=inv.stamp->value.echo_pickup_available;
             value.medusa_pickup_available=inv.stamp->value.medusa_pickup_available;
@@ -147,6 +150,6 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     ri::Frame packet{ri::Op::receipt,row.selected->offer.token,ack->scope.token,row.native.request_serial,inv.sent+1,original.serial};
     packet.result=reply;bool sent=false;
     if(!checkpoint_inventory_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++inv.sent;inv.published=value;inv.response.reset();}
+    if(sent){++inv.sent;inv.published=value;inv.published_box_edition=ri::box_ready(value)?box_edition:0;inv.response.reset();}
     return true;
 }

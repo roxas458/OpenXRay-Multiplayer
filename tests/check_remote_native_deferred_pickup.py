@@ -5,10 +5,12 @@ R=Path(__file__).resolve().parents[1]
 proto=(R/"core/include/oxrmp/remote_native_inventory.hpp").read_text()
 allow=proto[proto.index("constexpr bool deferred("):proto.index("// Closed inventory vocabulary")]
 assert set(re.findall(r"na::Verb::(\w+)",allow))=={"pickup_medkit","use_medkit","pickup_weapon"}
-assert "na::echo_verb(op)" in allow and "na::medusa_verb(op)" in allow
+assert "na::echo_verb(op)" in allow and "na::medusa_verb(op)" in allow and "na::jacket_verb(op)" in allow and "box_action(op)" in allow
+box=proto[proto.index("constexpr bool box_action("):proto.index("constexpr personal::Kind box_kind(")]
+assert set(re.findall(r"na::Verb::(\w+)",box))=={"take_box_medkit","take_box_bandage"} and "na::expanded_box_verb(op)" in box
 assert all(x not in allow for x in ("supported(op)","world_verb(op)","combat_verb(op)","subscribe","equip_pm","cycle_weapon","refresh_weapon","reload_pm","drop_"))
 verbs=(R/"core/include/oxrmp/native_guest_action.hpp").read_text()
-assert "constexpr bool echo_verb(Verb v){return v==Verb::pickup_echo;}" in verbs and "constexpr bool medusa_verb(Verb v){return v==Verb::pickup_medusa;}" in verbs
+assert "constexpr bool echo_verb(Verb v){return v==Verb::pickup_echo;}" in verbs and "constexpr bool medusa_verb(Verb v){return v==Verb::pickup_medusa;}" in verbs and "constexpr bool jacket_verb(Verb v){return v==Verb::pickup_jacket;}" in verbs
 endpoint=(R/"net/src/checkpoint_native_inventory_endpoint.inc").read_text()
 block=endpoint[endpoint.index("if(actual.status==na::Status::pending)"):endpoint.index("return complete_checkpoint_native_inventory(receipt,lease,actual)")]
 for x in ("empty.status=na::Status::denied","ri::deferred(req.verb)&&ri::restricted(empty)","na::wire::encode(ri::receipt(req.ack,req.ordinal,empty))","na::wire::encode(ri::receipt(req.ack,req.ordinal,{na::Status::denied}))","!expected.empty()&&observed==expected","actual={na::Status::recovery}"):

@@ -4,6 +4,7 @@
 #include "oxrmp/remote_native_party.hpp"
 #include "xrEngine/xr_input.h"
 #include "observer_action_display.hpp"
+#include "managed_action_panel.hpp"
 #include "ui/UIInventoryUtilities.h"
 #include "xrUICore/Static/UIStatic.h"
 #include "xrEngine/StringTable/StringTable.h"
@@ -105,6 +106,7 @@ inline const char* original_section(const personal::Item& row){
 #if defined(OXRMP_PRIVATE_BAG_WEAPON_DISPLAY_PRESENT)
     if(row.kind==personal::Kind::weapon)return original_weapon_section(row);
 #endif
+    if(row.native_outfit)return row.kind==personal::Kind::jacket&&*row.native_outfit==personal::OutfitSection::sunrise?"stalker_outfit":nullptr;
     return section(row.kind);
 }
 inline unsigned loaded_capacity(const personal::Item& row)noexcept{
@@ -282,4 +284,39 @@ public:
         font->SetColor(old);
     }
 };
+// Native original use-binding loot overlay. Rows represent the host's
+// exact confirmed eligible stock types, not fabricated quantities, IDs,
+// local CInventoryItem instances or a copied actor0 CUIActorMenu.
+inline void draw_box_menu(const static_surface::ManagedActionPanel& panel,CGameFont* font){
+    namespace na=native_guest_action;
+    if(!panel.box_visible()||!font||Device.dwWidth<640||Device.dwHeight<480)return;
+    const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
+    const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
+    const float sx=float(Device.dwWidth)/UI_BASE_WIDTH,sy=float(Device.dwHeight)/UI_BASE_HEIGHT;
+    auto line=[&](float x,float y,const std::string& value){const auto bytes=journal_view::font_bytes(value,multi,ru);font->Out(x*sx,y*sy,"%s",bytes.c_str());};
+    line(360.f,120.f,journal_view::tr(ru,"Nearby container: available items",u8"Контейнер рядом: доступные предметы"));
+    CUIStatic icon("OXRMP native loot icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
+    unsigned shown=0;
+    for(unsigned n=0;n<6;++n){
+        if(!panel.box_slot_available(n))continue;
+        const auto kind=n==0?personal::Kind::medkit:n==1?personal::Kind::bandage:na::extended_kinds[n-2];
+        const auto* sect=section(kind);const auto rect=icon_rect(sect);const float y=170.f+65.f*shown++;
+        if(rect){const float scale=(std::min)(104.f/rect->width(),48.f/rect->height());
+            icon.SetTextureRect(*rect);icon.SetWndPos(Fvector2().set(360.f,y));icon.SetWndSize(Fvector2().set(rect->width()*scale,rect->height()*scale));icon.DrawTexture();}
+        font->Out(478.f*sx,(y+2.f)*sy,"%u.",n+1);
+        if(sect&&pSettings&&pSettings->section_exist(sect)&&pSettings->line_exist(sect,"inv_name")){
+            const auto name=StringTable().translate(pSettings->r_string(sect,"inv_name"));
+            if(name.c_str())font->Out(510.f*sx,(y+2.f)*sy,"%s",name.c_str());
+        }
+    }
+    if(!shown)line(360.f,175.f,journal_view::tr(ru,"Waiting for host / no supported item",u8"Ожидание хоста / нет доступного предмета"));
+    if(panel.view()&&panel.last()&&(na::box_verb(*panel.last())||na::expanded_box_verb(*panel.last()))){
+        const auto status=panel.view()->status;
+        if(status==na::Status::applied)line(360.f,606.f,journal_view::tr(ru,"Item taken (host confirmed)",u8"Предмет взят (хост подтвердил)"));
+        else if(status==na::Status::denied||status==na::Status::stale)line(360.f,606.f,journal_view::tr(ru,"Item not taken / source changed",u8"Предмет не взят / источник изменился"));
+    }
+    line(360.f,640.f,journal_view::tr(ru,"1-6: take one item | ESC: close",u8"1-6: взять один предмет | ESC: закрыть"));
+    font->SetColor(old);
+}
+
 }

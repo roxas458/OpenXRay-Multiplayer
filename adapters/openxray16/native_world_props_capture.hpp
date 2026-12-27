@@ -46,7 +46,7 @@ inline bool artefact_class(CLASS_ID cls)noexcept{
 }
 inline bool jacket_section(CGameObject& obj){
     const auto section=obj.cNameSect();return obj.GetClassId()==CLSID_EQUIPMENT_STALKER&&section.c_str()&&
-        !std::strcmp(section.c_str(),managed_supply::jacket_recipe::section);
+        (!std::strcmp(section.c_str(),managed_supply::jacket_recipe::section)||!std::strcmp(section.c_str(),managed_supply::jacket_recipe::sunrise_section));
 }
 inline bool echo_section(CGameObject& obj){
     const auto section=obj.cNameSect();return obj.GetClassId()==CLSID_DETECTOR_SIMPLE&&section.c_str()&&
@@ -83,7 +83,7 @@ inline bool loose_weapon_source(CGameObject& obj){
 // visible native mesh, never promote/copy/transfer the scripted CSE.
 inline std::optional<SourceKind> retail_gear_object(CGameObject& obj){
     const auto section=obj.cNameSect();if(!section.c_str())return {};
-    if(obj.GetClassId()==xray::make_clsid("E_STLK  ")&&!std::strcmp(section.c_str(),managed_supply::jacket_recipe::section)&&
+    if(obj.GetClassId()==xray::make_clsid("E_STLK  ")&&(!std::strcmp(section.c_str(),managed_supply::jacket_recipe::section)||!std::strcmp(section.c_str(),managed_supply::jacket_recipe::sunrise_section))&&
        dynamic_cast<CStalkerOutfit*>(&obj))return SourceKind::retail_jacket;
     if(obj.GetClassId()==xray::make_clsid("DET_SIMP")&&!std::strcmp(section.c_str(),managed_supply::echo_recipe::section)&&
        dynamic_cast<CSimpleDetector*>(&obj))return SourceKind::retail_echo;
@@ -309,7 +309,8 @@ inline std::optional<Rows> collect(CActor& actor,std::uint64_t epoch,std::uint32
         // Include actual visible loose stock Echo meshes in the same
         // narrow discovery scene. The private detector's slot and hidden
         // artifact policy are unchanged. Neither mesh grants pickup.
-        if(artifact_and_echo&&*k!=SourceKind::artefact&&*k!=SourceKind::echo&&*k!=SourceKind::retail_echo)continue;
+        if(artifact_and_echo&&*k!=SourceKind::artefact&&*k!=SourceKind::echo&&*k!=SourceKind::retail_echo&&
+           *k!=SourceKind::jacket&&*k!=SourceKind::retail_jacket)continue;
         if(!visual_current(*obj,*k)||!obj->Visual()->dcast_PKinematics())continue;
         if(const auto cm=root(*obj))candidates.push_back({local,slot,*cm});
     }

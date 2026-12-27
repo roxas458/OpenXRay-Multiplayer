@@ -65,8 +65,8 @@ struct Reader {
 // native class or the exact registered script pair. No other section,
 // shape, type, or registration tuple is admitted. Public stock spawning
 // requires its own separate direct-native class proof.
-inline std::optional<CLASS_ID> jacket_class(const Reader& r){
-    const auto* s=jacket_recipe::section;
+inline std::optional<CLASS_ID> jacket_class(const Reader& r,std::optional<personal::OutfitSection> value={}){
+    const auto* s=jacket_recipe::section_for(value);if(!s)return {};
     if(!r.ini||!g_object_factory||item_script_policy::protected_section(r.ini,s))return {};
     return r.stock_class(s,CLSID_EQUIPMENT_STALKER,xray::make_clsid("E_STLK  "),"CStalkerOutfit","se_item.se_outfit","equ_stalker_s");
 }
@@ -78,9 +78,11 @@ inline std::optional<CLASS_ID> echo_class(const Reader& r){
 // Cross-slot checks cannot substitute a native-only constant for a local
 // alias. The full actual C++ object/CSE/provider proof remains in StockRuck.
 inline bool matches_jacket(const CInventoryItem& item){
-    const auto cls=jacket_class(Reader{});
-    return cls&&item.object().GetClassId()==*cls&&item.object().cNameSect().c_str()&&
-        !std::strcmp(item.object().cNameSect().c_str(),jacket_recipe::section);
+    const auto* actual=item.object().cNameSect().c_str();if(!actual)return false;
+    const auto value=std::strcmp(actual,jacket_recipe::sunrise_section)==0?std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}:std::nullopt;
+    const auto cls=jacket_class(Reader{},value);
+    return cls&&item.object().GetClassId()==*cls&&jacket_recipe::section_for(value)&&
+        !std::strcmp(actual,jacket_recipe::section_for(value));
 }
 inline bool matches_echo(const CInventoryItem& item){
     const auto cls=echo_class(Reader{});

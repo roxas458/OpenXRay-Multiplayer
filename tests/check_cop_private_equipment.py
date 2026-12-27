@@ -26,19 +26,19 @@ for name,legacy,alias,client,server,script,se,curr in (
     ordered(func,f'{name}_recipe::section','!g_object_factory','item_script_policy::protected_section(r.ini,s)',
         f'return r.stock_class(s,{legacy},xray::make_clsid("{alias}"),"{client}","{server}","{script}");')
     slot=view(cartridge,f'inline bool matches_{name}(', '\n}\n')
-    ordered(slot,f'{name}_class(Reader{{}})','item.object().GetClassId()==*cls',
-        f'!std::strcmp(item.object().cNameSect().c_str(),{name}_recipe::section)')
+    ordered(slot,(f'{name}_class(Reader{{}},value)' if name=='jacket' else f'{name}_class(Reader{{}})'),'item.object().GetClassId()==*cls',
+        ('!std::strcmp(actual,jacket_recipe::section_for(value))' if name=='jacket' else f'!std::strcmp(item.object().cNameSect().c_str(),{name}_recipe::section)'))
     fn=directory+f'managed_stock_{name}.hpp'
     s=text(fn)
-    ordered(s,'struct Config {','CLASS_ID class_id{};','std::tie(class_id,','std::tie(b.class_id,',
-        f'cartridge_recipe::{name}_class(r)','if(!cls||','Config c;c.class_id=*cls',
+    ordered(s,'struct Config {','CLASS_ID class_id{};',('std::tie(section,class_id,' if name=='jacket' else 'std::tie(class_id,'),('std::tie(b.section,b.class_id,' if name=='jacket' else 'std::tie(b.class_id,'),
+        (f'cartridge_recipe::{name}_class(r,section)' if name=='jacket' else f'cartridge_recipe::{name}_class(r)'),'if(!cls||',('Config c;c.section=section;c.class_id=*cls' if name=='jacket' else 'Config c;c.class_id=*cls'),
         'inline bool native_entity(',f'dynamic_cast<const {se}*>(&base)',f'typeid(*e)==typeid({se})',
-        'e->m_tClassID==c.class_id',f'!std::strcmp(e->s_name.c_str(),{name}_recipe::section)',
-        'const auto now='+name+'_native::config()','!(*now==config_)',
-        'GetClassId()=config_.class_id;',f'cNameSect_set({name}_recipe::section)',
+        'e->m_tClassID==c.class_id',('!std::strcmp(e->s_name.c_str(),jacket_recipe::section_for(c.section))' if name=='jacket' else f'!std::strcmp(e->s_name.c_str(),{name}_recipe::section)'),
+        ('const auto now=jacket_native::config(row_.native_outfit)' if name=='jacket' else 'const auto now='+name+'_native::config()'),'!(*now==config_)',
+        'GetClassId()=config_.class_id;',('cNameSect_set(section)' if name=='jacket' else f'cNameSect_set({name}_recipe::section)'),
         f'm_ItemCurrPlace.base_slot_id={curr}','exact(const CSE_ALifeItem& e','GetClassId()!=config_.class_id',
         f'{name}_native::native_entity(e,config_', 'public_drop_ready(',f'return config_.class_id=={legacy}&&',
-        f'create_{name}_entity(',f'xr_new<{se}>({name}_recipe::section)','e->init()',f'{name}_native::native_entity(*e,*cfg')
+        f'create_{name}_entity(',(f'xr_new<{se}>(section)' if name=='jacket' else f'xr_new<{se}>({name}_recipe::section)'),'e->init()',f'{name}_native::native_entity(*e,*cfg')
     # Exact CSE constructor result, never overwrite a mounted class ID to
     # native or use the script factory to fabricate an owned row.
     assert 'm_tClassID=' not in s.replace('m_tClassID==','')
@@ -50,7 +50,7 @@ for name,legacy,alias,client,server,script,se,curr in (
     # Original public aliases may now be removed only with their precise
     # original script cleanup proof; direct promotion remains unavailable.
     ground=view(directory+'ground_loot_native.inc',f'ordinary_{name}_source(', '\n}\n')
-    ordered(ground,f'{name}_native::config()', f'xray::make_clsid("{alias}")','obj.GetClassId()!=config->class_id',
+    ordered(ground,(f'{name}_native::config(value)' if name=='jacket' else f'{name}_native::config()'), f'xray::make_clsid("{alias}")','obj.GetClassId()!=config->class_id',
         f'cop_equipment::ordinary(personal::Kind::{name},*e)',f'{name}_native::native_entity(*e,*config)')
     assert f'obj.GetClassId()=={legacy}' in text(directory+'native_world_props_capture.hpp')
     assert f'e.m_tClassID!={legacy}' in text(directory+'managed_world_drop_registry.inc')

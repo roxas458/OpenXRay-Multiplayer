@@ -2,8 +2,8 @@
 // address or numeric player/actor ID. One retained intent and one final
 // receipt per exact link; no unbounded queue or replay across a new role.
 struct CheckpointInventoryPeer{
-    struct Stamp{native_guest_role::Frame ack;native_guest_action::Outcome value;Clock::time_point at;};
-    struct Pending{remote_native_inventory::Frame frame;native_guest_action::Outcome before;Clock::time_point at;};
+    struct Stamp{native_guest_role::Frame ack;native_guest_action::Outcome value;Clock::time_point at;std::uint64_t box_edition{};};
+    struct Pending{remote_native_inventory::Frame frame;native_guest_action::Outcome before;Clock::time_point at;std::uint64_t box_edition{};};
     struct Completed{Pending request;native_guest_action::Outcome value;};
     std::uint64_t received{},sent{},last_discharge{};
     std::uint32_t seen{};
@@ -11,6 +11,7 @@ struct CheckpointInventoryPeer{
     std::optional<Pending> pending,inflight;
     std::optional<Completed> response;
     std::optional<native_guest_action::Outcome> published;
+    std::uint64_t published_box_edition{};
     bool recovery{};
 };
 struct CheckpointInventoryGuest{

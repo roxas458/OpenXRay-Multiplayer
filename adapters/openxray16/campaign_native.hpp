@@ -96,7 +96,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     if(host&&shared&&native::capture_checkpoint_native_artifacts()){
         native_world_props::VisibleIds visible;
         const auto actual=native_world_props::collect(actor,s.epoch,native::ground_generation(),
-            native::checkpoint_native_artifact_interests(),visible,true); // actual visible stock artifacts and loose Echo detectors only
+            native::checkpoint_native_artifact_interests(),visible,true); // actual visible stock artifacts, loose Echo and outfit meshes only
         native::publish_checkpoint_native_artifacts(bool(actual),actual?*actual:native_world_props::Rows{},visible);
     }
     const bool remote_scene=host&&shared&&native::capture_checkpoint_native_scene();

@@ -25,7 +25,7 @@ ordered(reg,'apply_jacket_activation','jacket_party','independent_equipment_peer
 panel=read('adapters/openxray16/managed_action_panel.hpp')
 ordered(panel,'jacket_active_held_','jacket_active_key','if(!down)','if(jacket_active_held_)return','view_->jacket_active?Verb::deactivate_jacket:Verb::activate_jacket','allowed(verb)&&!queued_')
 assert 'SDL_SCANCODE_APOSTROPHE' in read('adapters/openxray16/static_surface_native.inc')
-assert 'Novice outfit: worn on host' in read('adapters/openxray16/managed_action_display.hpp')
+assert 'Outfit: worn on host' in read('adapters/openxray16/managed_action_display.hpp')
 assert 'armor17_jacket_bytes[3]==17' in read('tests/native_guest_action.cpp')
 assert 'jacket_slot.note_jacket_activation' in read('tests/personal_pm_condition.cpp')
 print('NATIVE_JACKET_ACTIVE_SOURCE_OK exact owned manual equip and inverse, native V9 and per-owner slot/readback; negotiated op17 plus edge-only action')

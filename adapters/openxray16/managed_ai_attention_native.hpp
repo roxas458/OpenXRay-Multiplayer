@@ -6,6 +6,7 @@
 #include "host_agent_source.hpp"
 #include "managed_relation_native.hpp"
 #include "managed_melee_species_native.hpp"
+#include "managed_gigant_stomp_native.hpp"
 #include "managed_npc_fire_stock.hpp"
 #include "managed_guest_contact_threat.hpp"
 #include "managed_projectile.hpp"
@@ -720,6 +721,82 @@ bool monster_threat(CBaseMonster& monster,MonsterThreat& out) noexcept {
     }catch(...){return false;}
 #else
     (void)monster;(void)out;return false;
+#endif
+}
+
+// Original Pseudogigant special action has its own cooldown/range and
+// actual global animation controller; no stock EnemyMan or fake Actor().
+// Initial selection may choose one visible hostile private owner. An active
+// clip may ONLY reborrow that same numeric role, never select another body.
+bool gigant_stomp_target(CPseudoGigant& giant,const MeleeKey* expected,StompTarget& out) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        out={};
+        if(!sensory_near(giant))return false;
+        const auto origin=managed_gigant_stomp::canonical(giant);if(!origin)return false;
+        const auto idle_source=[&](){
+            if(!allowed_world()||!giant.g_Alive()||giant.getDestroy()||giant.GetScriptControl()||giant.is_under_control()||
+               giant.EnemyMan.get_enemy()||giant.memory().enemy().selected()||giant.HitMemory.is_hit()||giant.hear_dangerous_sound||giant.hear_interesting_sound||
+               giant.com_man().ta_is_active()||giant.com_man().is_jumping()||giant.anim().has_override_animation()||!giant.Home||!giant.StateMan)return false;
+            const auto state=giant.StateMan->get_state_type();
+            if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
+            if(!expected)return managed_melee_species_native::ready(giant)==MeleeSpecies::gigant;
+            auto* control=dynamic_cast<CControlThreaten*>(giant.control().get_capturer(ControlCom::eControlAnimation));
+            return expected->active()&&expected->species==MeleeSpecies::gigant&&expected->epoch==origin->epoch&&
+                expected->incarnation==origin->birth&&expected->npc==giant.ID()&&control&&control->is_active()&&
+                control->OXRMP_ManagedTarget(*expected)&&giant.control().check_capturer(control,ControlCom::eControlDir);
+        };
+        if(!idle_source())return false;
+        const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
+        if(!count||!giant.monster_community||giant.monster_community->index()<0||std::size_t(giant.monster_community->index())>=count)return false;
+        const auto matches=[&](const native_guest_actor::Observation& pose){return !expected||
+            (pose.id==expected->guest&&pose.birth==expected->birth&&pose.native_client==expected->client);};
+        const auto hostile=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity){
+            const auto relation=managed_relation::monster_source(entity);const auto threshold=giant.panic_threshold();
+            // Same original eWeak/home condition as the independently
+            // supported ordinary attack, without a new squad/EF target.
+            return relation&&managed_relation::monster_matches(guest,*relation)&&giant.EnemyMan.is_enemy(&guest)&&
+                !guest.GetOutfit()&&_valid(guest.Position())&&std::isfinite(threshold)&&threshold>=0.f&&threshold<=1.f&&fis_zero(threshold)&&
+                giant.Home&&giant.at_home()&&giant.Home->at_home()&&giant.Home->at_home(guest.Position())&&!giant.Morale.is_despondent()&&
+                (expected||giant.OXRMP_ManagedStompRange(guest.Position())); // start-only stock interval; the committed marker computes the real impact distance
+        };
+        struct Pick {observer_control::Lease lease;native_guest_actor::Observation pose;Frame frame;Fvector point;};
+        std::vector<Pick> candidates;
+        const auto best=select_sensory_candidate(giant,[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,
+            const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,const Frame& frame)->std::optional<VisualCandidate>{
+            if(!matches(pose)||!exact_frame_body(guest,entity,pose,solved,frame)||!hostile(guest,entity))return {};
+            const policy::IdleFacts facts{true,true,true,true,true,true,true,true};
+            const auto visible=direct_guest_view(giant,guest,facts,26.);if(!visible)return {};
+            const auto ranked=candidate(giant,frame,*visible,guest.Position(),true);if(!ranked)return {};
+            candidates.push_back({lease,pose,frame,guest.Position()});return ranked;
+        });
+        if(!best||!idle_source())return false;
+        const Pick* pick=nullptr;
+        for(const auto& candidate:candidates)if(candidate.pose.member==best->rank.member){if(pick)return false;pick=&candidate;}
+        if(!pick)return false;
+        // Separately borrow the real native Strike owner, after the entire
+        // sensory/occlusion cohort has unwound; no readiness from visuals.
+        bool verified=false;
+        const bool current=native_guest_host_runtime::with_managed_zone_member(pick->lease,[&](auto& registry,const CActor& guest,
+            const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+            u64 role{};
+            if(!lease.same_lifetime(pick->lease)||!matches(pose)||!sensory_current(pick->frame)||
+               !exact_frame_body(guest,entity,pose,solved,pick->frame)||!native_guest_actor::same_identity(pick->pose,pose)||
+               !(pick->pose.body==pose.body)||pick->pose.pitch!=pose.pitch||!idle_source()||!hostile(guest,entity)||
+               guest.Position().x!=pick->point.x||guest.Position().y!=pick->point.y||guest.Position().z!=pick->point.z||
+               !registry.managed_gigant_stomp_role(guest,pose,solved.step,role))return;
+            const MeleeKey key{origin->epoch,pose.birth,origin->birth,role,pose.native_client,pose.id,giant.ID(),MeleeSpecies::gigant};
+            if(!key.active()||(expected&&!expected->same(key)))return;
+            out={key,guest.Position()};verified=true;
+        });
+        const auto after=managed_gigant_stomp::canonical(giant);
+        if(!current||!verified||!after||after->epoch!=origin->epoch||after->birth!=origin->birth||after->entity!=origin->entity||!idle_source()){
+            out={};return false;
+        }
+        return true;
+    }catch(...){out={};return false;}
+#else
+    (void)giant;(void)expected;out={};return false;
 #endif
 }
 

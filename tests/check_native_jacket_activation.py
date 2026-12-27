@@ -13,7 +13,7 @@ ordered(reg,'set_native_guest_jacket_host','poll_managed_world_drop(*admitted)',
 registry=read('adapters/openxray16/native_guest_registry.hpp');assert 'drop_pending{},jacket_pending{}' in registry
 panel=read('adapters/openxray16/managed_action_panel.hpp');ordered(panel,'jacket_held_','jacket_key(bool down)','if(jacket_held_)return','allowed(Verb::pickup_jacket)','queued_=Verb::pickup_jacket')
 ui=read('adapters/openxray16/static_surface_native.inc');ordered(ui,'persistent_mode_&&key==SDL_SCANCODE_0','motion_receipt()||dialogue_.active()','jacket_key(down)','SDL_SCANCODE_P:actions_.key(ActionPanel::pair','SDL_SCANCODE_I:actions_.key(ActionPanel::inventory')
-display=read('adapters/openxray16/managed_action_display.hpp');assert all(x in display for x in ('native_jacket_pickup','Novice outfit picked up (carried)','carried, not worn','0: pick up nearby in view'))
+display=read('adapters/openxray16/managed_action_display.hpp');assert all(x in display for x in ('native_jacket_pickup','Outfit picked up (carried)','carried, not worn','0: pick up supported nearby outfit'))
 # The separate native provider from the prior stage remains authoritative;
 # no new stock outfit slot/model operation is permitted by this UI.
 stock=read('adapters/openxray16/managed_stock_jacket.hpp');assert 'CurrPlace()==eItemPlaceRuck' in stock and 'ApplySkinModel(' not in stock

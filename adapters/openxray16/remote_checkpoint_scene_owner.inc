@@ -137,6 +137,38 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
+    bool box_press(int key){
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(inventory_actions_.box_visible()&&((load_vote_&&remote_native_load_vote::active(load_vote_->phase))||
+            (sleep_vote_&&native_party_sleep::active(sleep_vote_->vote)))){
+            inventory_actions_.close_box();input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!closing_);return false;
+        }
+#endif
+        if(inventory_actions_.box_visible()){
+            if(key==SDL_SCANCODE_ESCAPE||IsBinded(kUSE,key)){
+                inventory_actions_.close_box();input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!closing_);
+            }else if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_6)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),true);
+            return true; // modal: no gameplay or dialogue keys
+        }
+        if(!IsBinded(kUSE,key)||closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        if(dialogue_.active())return false;
+#endif
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+        if(watch_.joined())return false;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+        if(journal_.visible())return false;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(bag_visible())return false;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if((load_vote_&&remote_native_load_vote::active(load_vote_->phase))||(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote)))return false;
+#endif
+        if(!inventory_actions_.open_box())return false;
+        input_.focus(false);return true;
+    }
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
     remote_bag_display::Page bag_page_;
     bool bag_visible()const noexcept{return bag_page_.visible();}
@@ -525,6 +557,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             }
         }
 #endif
+        const bool box_was=inventory_actions_.box_visible();
         const bool inventory_focus=input_active_
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
             &&!bag_visible()
@@ -535,8 +568,21 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
             &&!dialogue_.active()
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            &&!(load_vote_&&remote_native_load_vote::active(load_vote_->phase))&&!(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))
+#endif
             ;
         inventory_actions_.focus(inventory_focus);inventory_actions_.update(inventory,bool(inventory)&&inventory_focus);
+        if(box_was&&!inventory_actions_.box_visible()){
+            input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!closing_
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+                &&!bag_visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+                &&!journal_.visible()
+#endif
+            );
+        }
         if(const auto verb=inventory_actions_.take()){
             if(source_.socket->submit_checkpoint_native_inventory(*own,*verb))inventory_actions_.sent(*verb);
         }else
@@ -682,7 +728,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
            ||dialogue_.active()
 #endif
            )inventory_actions_.update({},false);
+        if(key==SDL_SCANCODE_C){inventory_actions_.cycle_extended(down);return;}
+        if(key==SDL_SCANCODE_Q){inventory_actions_.expanded_box_key(down);return;}
+        if(key==SDL_SCANCODE_V){inventory_actions_.key(na::Verb::take_box_medkit,down);return;}
+        if(key==SDL_SCANCODE_M){inventory_actions_.key(na::Verb::take_box_bandage,down);return;}
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
+        if(key==SDL_SCANCODE_0){inventory_actions_.jacket_key(down);return;}
         if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
         if(key==SDL_SCANCODE_X){inventory_actions_.weapon_cycle_key(down);return;}
         if(key==SDL_SCANCODE_BACKSLASH){inventory_actions_.echo_active_key(down);return;}
@@ -934,6 +985,10 @@ public:
 #endif
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+                if(inventory_actions_.box_visible())remote_bag_display::draw_box_menu(inventory_actions_,font);
+                else
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
                 managed_action_display::draw(inventory_actions_,font,journal_bottom);
 #else
@@ -968,6 +1023,9 @@ public:
         }
     }
     void IR_OnKeyboardPress(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+        if(box_press(key))return;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(bag_press(key))return;
 #endif
@@ -990,8 +1048,19 @@ public:
 #endif
     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
-    void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
+    void IR_OnKeyboardRelease(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(inventory_actions_.box_visible()){
+            if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_6)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),false);
+            return;
+        }
+#endif
+        keyboard(key,false);
+    }
     void IR_OnMouseMove(int x,int y)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(inventory_actions_.box_visible())return;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(bag_visible()){bag_page_.move(x,y);return;}
 #endif
@@ -1001,6 +1070,9 @@ public:
 #endif
         )input_.mouse(x,y);}
     void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        &&!inventory_actions_.box_visible()
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
         &&!journal_.visible()
 #endif
@@ -1023,6 +1095,9 @@ public:
 #endif
         IInputReceiver::IR_OnDeactivate();}
     void IR_OnMousePress(int key)override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(inventory_actions_.box_visible())return;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(bag_visible()){bag_page_.mouse(key);return;} // a gift click is never a gameplay/PM input edge
 #endif

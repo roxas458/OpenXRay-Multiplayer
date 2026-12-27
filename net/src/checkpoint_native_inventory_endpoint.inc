@@ -1,13 +1,13 @@
 bool Endpoint::stamp_checkpoint_native_inventory_host(const checkpoint_transfer::NativeReceipt& receipt,
-        const observer_control::Lease& lease,const native_guest_action::Outcome& actual_idle){
+        const observer_control::Lease& lease,const native_guest_action::Outcome& actual_idle,std::uint64_t box_edition){
     namespace ri=remote_native_inventory;namespace na=native_guest_action;
     try{
         auto* row=p_->checkpoint_inventory_owner(receipt,lease);
         if(!row)return false;
         auto& inv=row->inventory;inv.stamp.reset();
         const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now());const auto value=ri::project(actual_idle);
-        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_active())return false;
-        inv.stamp=Impl::CheckpointInventoryPeer::Stamp{*ack,*value,Clock::now()};return true;
+        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_active()||ri::box_ready(*value)!=bool(box_edition))return false;
+        inv.stamp=Impl::CheckpointInventoryPeer::Stamp{*ack,*value,Clock::now(),box_edition};return true;
     }catch(...){return false;}
 }
 bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt& receipt,
@@ -25,6 +25,7 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
         if(!p_->checkpoint_inventory_stamp_current(*row,now)||now<pending.at||
            (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(p_->checkpoint_dialogue_blocks_inventory(*row,now)||(p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_sleep_blocks(*row))||row->gift.busy()))||
            now-pending.at>=std::chrono::milliseconds(na::request_ttl_ms(req.verb))||
+           (req.ordinal&&ri::box_action(req.verb)&&(!pending.box_edition||inv.stamp->box_edition!=pending.box_edition))||
            (req.ordinal&&(!ri::available(req.verb,inv.stamp->value)||
             (req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(pending.before,inv.stamp->value))))){
             inv.response=Impl::CheckpointInventoryPeer::Completed{pending,na::Outcome{na::Status::denied}};
@@ -99,7 +100,9 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         // Retain known display counts during a periodic read. No capability
         // or former mutation marker may become a new action permission.
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
+        value.box_mask=value.native_box_code=value.native_box_before=0;
         value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
+        value.jacket_pickup_available=value.native_jacket_pickup=false;
         value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=false;
         value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=false;
         value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;

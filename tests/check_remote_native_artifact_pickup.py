@@ -14,7 +14,7 @@ ordered(r,"remote_artifact_pickup_ready","!remote_condition_mutation_ready","man
         "medusa_native::config","medusa_native::mesh_exists","medusa_pickup_source","remote_inventory_outcome",
         "value.echo_pickup_available","value.medusa_pickup_available","remote_inventory_mutation_ready")
 ordered(r,"remote_inventory_pickup_begin","na::echo_verb(verb)","na::medusa_verb(verb)","remote_artifact_pickup_ready",
-        "bag.can_pickup","ground_native::begin_pickup(*r.participant->actor_,mark,kind)","inventory_pickup.emplace",
+        "bag.can_pickup","ground_native::begin_pickup(*r.participant->actor_,mark,kind,{},outfit)","inventory_pickup.emplace",
         "remote_inventory_pickup_step","remote_inventory_capture","current->detector!=before.detector","wp::project(*current,key)",
         "ground_native::poll_pickup","grant_removed_supply","complete_supply_scene",
         "if(key.kind==personal::Kind::echo||key.kind==personal::Kind::medusa)","bag.capture",

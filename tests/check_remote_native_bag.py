@@ -16,7 +16,7 @@ ordered(core,"struct Image","personal::valid(s)","personal::condition_value(row)
         "units[n].born.same(b.units[n].born)","class Editions","last_->same(s)","++id_")
 ordered(core,"enum class Op","subscribe=1,snapshot","checkpoint==f.ack.scope.token","nr::Op::acknowledge",
         "!f.basis&&!f.edition&&!f.source_age_ms&&!f.image","f.image?f.edition","source_age_ms<provider_ttl",
-        "header=4+32","row_size=13","static_assert","Bytes b{'O','H',std::uint8_t(weapons?2:1)","row.condition_bits?1u:0u",
+        "header=4+32","row_size=13","static_assert","Bytes b{'O','H',std::uint8_t(outfits?3:weapons?2:1)","row.condition_bits?1u:0u",
         "row.condition_bits.value_or(0)","n<header+32","count>personal::capacity","r.n!=count*row_size+32",
         "exact>1||(!exact&&bits)","r.n!=32","canonical=payload(f)")
 ordered(core,"class Mirror","packet.serial<=serial_","!follows(role_,packet.ack)","packet.edition<last_->edition",

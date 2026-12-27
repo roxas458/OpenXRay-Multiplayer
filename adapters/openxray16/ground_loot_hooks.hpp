@@ -40,8 +40,18 @@ bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem&)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag,personal::Kind kind)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit,
-    const std::function<bool(const personal::Item&)>& weapon_preflight={}) noexcept;
-std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;
+    const std::function<bool(const personal::Item&)>& weapon_preflight={},std::optional<personal::OutfitSection> outfit={}) noexcept;
+struct BoxOffer{
+    const void* scene{};const void* server{};const void* registry{};
+    managed_supply::world_pickup::Box box;
+    std::vector<managed_supply::world_pickup::BoxChild> children;
+    bool same(const BoxOffer& other)const noexcept{return scene==other.scene&&server==other.server&&registry==other.registry&&
+        managed_supply::world_pickup::same(box,other.box)&&children==other.children;}
+};
+// Actual eye ray and complete original native box roster. No peer can
+// choose a stock object/box ID or manufacture this local witness.
+std::optional<BoxOffer> box_offer(CActor&) noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior=nullptr) noexcept;
 // Exact ordinary host box stays unavailable to host loot UI while a guest's
 // own queued detach/destruction is in flight. All unrelated boxes unchanged.
 bool managed_box_locked(const CInventoryBox*) noexcept;

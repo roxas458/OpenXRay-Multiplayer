@@ -214,12 +214,14 @@ struct Key {
     bool cop_gear_alias{};
     std::shared_ptr<const HostRuck> host_ruck; // independent immutable original source roster
     std::optional<personal::Item> weapon{}; // actual loose native source value, id is a placeholder not a NETID
+    std::optional<personal::OutfitSection> outfit{}; // exact closed actual native original stock section
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&a.weapon==b.weapon&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&a.weapon==b.weapon&&a.outfit==b.outfit&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
 // Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
-inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={}){
+inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={}){
+    if(outfit&&(kind!=personal::Kind::jacket||*outfit!=personal::OutfitSection::sunrise))return {};
     if(!supported(kind)||!pending_inventory::managed_state(before)||bool(weapon)!=(kind==personal::Kind::weapon))return {};
     if(weapon&&(!pm_recipe::item(*weapon)||weapon->kind!=kind||!weapon->native_weapon||
        std::count_if(before.items.begin(),before.items.end(),[](const auto& row){return personal::weapon_kind(row.kind); })>=native_weapon::max_private_sidearms))return {};
@@ -230,11 +232,13 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
         if(at==next.items.end()||at->id!=id){
-            auto row=weapon.value_or(personal::Item{id,kind,1,1000,0});row.id=id;next.items.insert(at,row);
+            auto row=weapon.value_or(personal::Item{id,kind,1,1000,0});row.id=id;
+            if(outfit){row.native_outfit=outfit;if(!personal::exact_jacket_condition(row,1.f))return {};}
+            next.items.insert(at,row);
             return pending_inventory::managed_state(next)?std::optional<personal::State>{next}:std::nullopt;}
     }return {};
 }
-inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon);}
+inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon,key.outfit);}
 // A generic weapon is a new independent physical row, NOT a stack or an
 // overwrite of an existing legacy PM. Resolve the exact newly allocated ID
 // solely from the proved complete before/after projection.
@@ -253,7 +257,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||k.host_ruck||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;

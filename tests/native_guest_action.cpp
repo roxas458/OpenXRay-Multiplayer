@@ -674,6 +674,18 @@ int main(){
     const auto bag_bytes=rb::wire::encode(snapshot);CHECK(!bag_bytes.empty()&&bag_bytes[2]==2);
     const auto bag_read=rb::wire::decode(bag_bytes.data(),bag_bytes.size());CHECK(bag_read&&bag_read->image&&*bag_read->image==*image);
     auto corrupt_bag=bag_bytes;corrupt_bag[2]=1;CHECK(!rb::wire::decode(corrupt_bag.data(),corrupt_bag.size()));
+    auto sunrise_bag=snapshot;
+    personal::Item sunrise_item{50,personal::Kind::jacket,1,1000,0};
+    sunrise_item.native_outfit=personal::OutfitSection::sunrise;
+    CHECK(personal::exact_jacket_condition(sunrise_item,1.f));
+    sunrise_bag.image->rows.push_back(sunrise_item);
+    const auto outfit_bytes=rb::wire::encode(sunrise_bag);
+    CHECK(!outfit_bytes.empty()&&outfit_bytes[2]==3);
+    const auto outfit_read=rb::wire::decode(outfit_bytes.data(),outfit_bytes.size());
+    CHECK(outfit_read&&outfit_read->image&&*outfit_read->image==*sunrise_bag.image);
+    auto wrong_outfit=sunrise_bag;wrong_outfit.image->rows.back().native_outfit=personal::OutfitSection(2);
+    CHECK(rb::wire::encode(wrong_outfit).empty());
+
     // The remote wire accepts only the closed typed signed lane; the tag is
     // a synthetic nonzero parser fixture, not an authenticated grant.
     namespace ri=remote_native_inventory;

@@ -18,7 +18,7 @@ ui=(stock/'UIGameSP.cpp').read_text(encoding='utf-8-sig');ordered(ui[ui.index('v
 patch=(root/'tools'/'patch_ground_loot.py').read_text();assert 'managed_box_locked(pBox)' in patch and 'stock_parent_changing(*this,new_parent,just_before_destroy)' in patch
 native=source('ground_loot_native.inc');proof=native[native.index('CSE_ALifeInventoryBox* ordinary_box'):native.index('Status poll_pickup(')]
 for token in ('CLSID_INVENTORY_BOX','handoff::generated_name','box.GetScriptBinderObject()','box.spawn_ini()','box.closed()','box.can_take()','box.in_use()','OXRMP_NoBoundCallback(GameObject::eUseObject)','m_tSpawnID!=ALife::_SPAWN_ID(-1)','sim.graph().level().object','server_custody(*e,*container.owner','m_items.size()!=container->children.size()','local_children!=ids','alife_children!=ids'): assert token in proof, token
-ordered(proof,'begin_box_pickup(CActor&','pickup::journal().blocked()','psNET_direct_connect','geom::visible','selected->m_items','box_item(*selected,*container','source.box=pickup::Box','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server(*key)')
+ordered(proof,'box_offer(CActor&','pickup::journal().blocked()','psNET_direct_connect','geom::visible','selected->m_items','box_item(*selected,*container','begin_box_pickup(CActor&','offer->same(*prior)','source.box=offer->box','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server(*key)')
 for forbidden in ('u_EventGen(', 'Process_spawn(', 'H_SetParent(', 'u_EventSend('): assert forbidden not in proof, forbidden
 parent=native[native.index('void stock_parent_changing('):native.index('void stock_destroying(')]
 ordered(parent,'pending_box(g_pGameLevel,obj.ID())','box_after_server(*k)','obj.H_Parent()==box&&!target&&just_before_destroy','std::count(box->m_items.begin(),box->m_items.end(),obj.ID())==0','box_detach(*k,exact')
@@ -39,7 +39,7 @@ item=proof[proof.index('CSE_ALifeItem* box_item('):proof.index('bool box_roster_
 for token in ('world_drop::box_supported(recipe.kind)','obj.is_spawned()','!exact_antirad(obj,*item,*e)','!exact_food(obj,*item,*e,recipe)',
               'item->GetCondition()!=1.f','e->m_fCondition!=1.f','GetRemainingUses()!=1','GetMaxUses()!=1','e->m_tSpawnID!=ALife::_SPAWN_ID(-1)'):
     assert token in item, token
-ordered(proof,'begin_box_pickup(CActor&','world_drop::box_supported(kind)','world_drop::box_supported(row->kind)','box_item(*selected,*container','children.push_back','source.box=pickup::Box','selected->spawn_time()','std::sort(children.begin()', 'source.box->remaining[source.box->remaining_count++]=child','pickup::valid(*source.box)','pickup::journal().begin_box','item->DestroyObject()')
+ordered(proof,'box_offer(CActor&','world_drop::box_supported(row->kind)','box_item(*selected,*container','children.push_back','std::sort(children.begin()','selected->spawn_time()','begin_box_pickup(CActor&','world_drop::box_supported(kind)','offer->same(*prior)','source.box=offer->box','source.box->remaining[source.box->remaining_count++]=child','pickup::valid(*source.box)','pickup::journal().begin_box','item->DestroyObject()')
 # The actual stock target callback can span a transient server/client
 # parent mismatch for that target only. Every other child is immutable
 # until full private credit, and unrelated changes fence the journal.

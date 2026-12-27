@@ -547,4 +547,158 @@ void CControlAnimationBase::check_hit(MotionID motion, float time_perc)''')])
 }
 
 void CPseudoGigant::on_threaten_execute()''')])
+    # Participate in the original stock special-control scheduler only when
+    # it has no ordinary foe. The original controller itself captures pure
+    # direction/path/animation and pays its actual activation cooldown.
+    edit('ai/monsters/control_threaten.h',[
+        (b'#include "control_combase.h"',b'#include "control_combase.h"\n#include "managed_ai_attention_hooks.hpp"'),
+        (b'    bool m_oxrmp_stomp_consumed{};',b'''    bool m_oxrmp_stomp_consumed{};
+    oxrmp::managed_ai_attention_native::StompTarget m_oxrmp_stomp_target;
+public:
+    bool OXRMP_PrepareManaged();
+    bool OXRMP_ManagedTarget(const oxrmp::managed_ai_attention_native::MeleeKey& key)const noexcept
+    {return m_oxrmp_stomp_target.key.same(key);}''')])
+    edit('ai/monsters/control_manager_custom.cpp',[
+        (b'''void CControlManagerCustom::check_threaten()
+{
+    if (!m_man->check_start_conditions(ControlCom::eControlThreaten))
+        return;
+    if (!m_object->check_start_conditions(ControlCom::eControlThreaten))
+        return;''',b'''void CControlManagerCustom::check_threaten()
+{
+    const bool managed=m_threaten_anim&&!xr_strcmp(m_threaten_anim,"stand_kick_0")&&m_threaten_time==.43f&&m_threaten->OXRMP_PrepareManaged();
+    if(!managed)
+    {
+        if (!m_man->check_start_conditions(ControlCom::eControlThreaten))
+            return;
+        if (!m_object->check_start_conditions(ControlCom::eControlThreaten))
+            return;
+    }''')])
+    edit('ai/monsters/control_threaten.cpp',[
+        (b'void CControlThreaten::reinit() { inherited::reinit(); }',b'''void CControlThreaten::reinit() { inherited::reinit();m_oxrmp_stomp_target={};m_oxrmp_stomp_consumed=false; }
+bool CControlThreaten::OXRMP_PrepareManaged()
+{
+    if(is_active())return false; // do not replace the target of an active clip
+    m_oxrmp_stomp_target={};
+    if(m_man->is_captured_pure()||m_object->EnemyMan.get_enemy())return false;
+    auto* giant=dynamic_cast<CPseudoGigant*>(m_object);
+    oxrmp::managed_ai_attention_native::StompTarget selected{};
+    if(!giant||!oxrmp::managed_ai_attention_native::gigant_stomp_target(*giant,nullptr,selected)||
+       !selected.key.active()||!giant->OXRMP_ManagedStompCanStart(selected.foot)||
+       !m_man->direction().is_face_target(selected.foot,PI_DIV_6))return false;
+    m_oxrmp_stomp_target=selected;return true;
+}'''),
+        (b'    ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(m_object->EnemyMan.get_enemy()->Position());\n\n    //////////////////////////////////////////////////////////////////////////',
+         b'''    ctrl_dir->heading.target_angle = m_man->direction().angle_to_target(m_oxrmp_stomp_target.key.active()?
+        m_oxrmp_stomp_target.foot:m_object->EnemyMan.get_enemy()->Position());
+
+    //////////////////////////////////////////////////////////////////////////'''),
+        (b'void CControlThreaten::update_schedule()\n{',b'''void CControlThreaten::update_schedule()
+{
+    if(m_oxrmp_stomp_target.key.active())
+    {
+        // Ordinary enemies and script control have priority. End through
+        // the original controller owner, never swap an active guest clip
+        // to an ordinary victim or another guest.
+        if(m_object->EnemyMan.get_enemy()||m_object->GetScriptControl())
+        {m_man->notify(ControlCom::eventThreatenEnd,0);return;}
+        auto* giant=dynamic_cast<CPseudoGigant*>(m_object);
+        oxrmp::managed_ai_attention_native::StompTarget current{};
+        if(giant&&oxrmp::managed_ai_attention_native::gigant_stomp_target(*giant,&m_oxrmp_stomp_target.key,current)&&
+           m_oxrmp_stomp_target.key.same(current.key))
+        {
+            auto* ctrl_dir=(SControlDirectionData*)m_man->data(this,ControlCom::eControlDir);
+            if(ctrl_dir){m_oxrmp_stomp_target.foot=current.foot;ctrl_dir->heading.target_angle=m_man->direction().angle_to_target(current.foot);}
+        }
+        // A missing current proof grants no new direction or hit. The stock
+        // animation can still end naturally; its marker MUST reborrow again.
+        return;
+    }'''),
+        (b'void CControlThreaten::on_release()\n{',b'void CControlThreaten::on_release()\n{\n    m_oxrmp_stomp_target={};'),
+        (b'''            if(exact)m_oxrmp_stomp_consumed=true;
+            m_object->on_threaten_execute(); // preserve original stock victim and world effects''',b'''            if(exact)m_oxrmp_stomp_consumed=true;
+            if(m_oxrmp_stomp_target.key.active())
+            {
+                // A failed/old/foreign marker can never hit actor0; a jump
+                // dodges the actual Strike separately at the native owner.
+                oxrmp::managed_ai_attention_native::StompTarget current{};
+                if(exact&&oxrmp::managed_ai_attention_native::gigant_stomp_target(*giant,&m_oxrmp_stomp_target.key,current)&&
+                   m_oxrmp_stomp_target.key.same(current.key)&&!giant->EnemyMan.get_enemy())
+                    giant->OXRMP_ManagedGuestStompExecute();
+                return;
+            }
+            m_object->on_threaten_execute(); // preserve original stock victim and world effects''')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.h',[
+        (b'    void OXRMP_ManagedStompPulse() noexcept;',b'''    void OXRMP_ManagedStompPulse() noexcept;
+    bool m_oxrmp_stomp_world_only{};
+    void OXRMP_ManagedGuestStompExecute();'''),
+        (b'    bool OXRMP_ManagedStompWitness(',b'''    bool OXRMP_ManagedStompRange(const Fvector&)const noexcept;
+    bool OXRMP_ManagedStompCanStart(const Fvector&);
+    bool OXRMP_ManagedStompWitness(''')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.cpp',[
+        (b'#include "managed_zone_hooks.hpp"',b'#include "managed_zone_hooks.hpp"\n#include <cmath>'),
+        (b'void CPseudoGigant::OXRMP_ManagedStompPulse() noexcept',b'''bool CPseudoGigant::OXRMP_ManagedStompRange(const Fvector& point)const noexcept
+{
+    if(!_valid(point)||!_valid(Position())||!std::isfinite(m_threaten_dist_min)||!std::isfinite(m_threaten_dist_max)||
+       m_threaten_dist_min<0.f||m_threaten_dist_max<=m_threaten_dist_min||m_threaten_dist_max>1000.f||
+       !std::isfinite(m_kick_damage)||m_kick_damage<=0.f||m_kick_damage>1000.f)return false;
+    const float dist=point.distance_to(Position());
+    return std::isfinite(dist)&&dist>=m_threaten_dist_min&&dist<=m_threaten_dist_max;
+}
+bool CPseudoGigant::OXRMP_ManagedStompCanStart(const Fvector& point)
+{
+    // Same original StateMan ability, cooldown and range, with a verified
+    // numeric point instead of inventing an EnemyMan entry.
+    return !EnemyMan.get_enemy()&&inherited::check_start_conditions(ControlCom::eControlThreaten)&&
+        m_time_next_threaten<=time()&&OXRMP_ManagedStompRange(point);
+}
+void CPseudoGigant::OXRMP_ManagedGuestStompExecute()
+{
+    if(m_oxrmp_stomp_world_only||EnemyMan.get_enemy()||!g_Alive())return;
+    // Exact original world sound/particle and shell effects. Its actor0
+    // camera, slowdown and ordinary hit must NOT run for this private target,
+    // even if an ordinary enemy appeared during stock world callbacks.
+    struct Scope {bool& flag;~Scope(){flag=false;}} scope{m_oxrmp_stomp_world_only};
+    m_oxrmp_stomp_world_only=true;
+    on_threaten_execute();
+    OXRMP_ManagedStompPulse();
+}
+
+void CPseudoGigant::OXRMP_ManagedStompPulse() noexcept'''),
+        (b'    CActor* pA = const_cast<CActor*>(smart_cast<const CActor*>(EnemyMan.get_enemy()));',b'''    if(m_oxrmp_stomp_world_only)return; // only actual private-target native marker
+    CActor* pA = const_cast<CActor*>(smart_cast<const CActor*>(EnemyMan.get_enemy()));''')])
+    edit('ai/monsters/basemonster/base_monster.h',[
+        (b'    const oxrmp::managed_ai_attention_native::MeleeIntent& OXRMP_MeleeIntent()const noexcept{return m_oxrmp_melee;}',b'''    const oxrmp::managed_ai_attention_native::MeleeIntent& OXRMP_MeleeIntent()const noexcept{return m_oxrmp_melee;}
+    void OXRMP_HandoffSpecial()noexcept
+    {
+        // Clear only the old point-only approach/clip authority before the
+        // actual Threaten capture stops its native path. No stock FSM change.
+        m_oxrmp_managed_threat_path=false;m_oxrmp_managed_retreat=false;
+        m_oxrmp_managed_threat_epoch=0;m_oxrmp_managed_threat_birth=0;m_oxrmp_melee.clear();
+    }''')])
+    edit('ai/monsters/control_manager_custom.cpp',[
+        (b'    m_man->capture(this, ControlCom::eControlThreaten);',b'    if(managed)m_object->OXRMP_HandoffSpecial();\n    m_man->capture(this, ControlCom::eControlThreaten);')])
+    edit('ai/monsters/control_threaten.cpp',[
+        (b'    if(!giant||!oxrmp::managed_ai_attention_native::gigant_stomp_target(*giant,nullptr,selected)||',b'''    auto* skeleton=giant&&giant->Visual()?giant->Visual()->dcast_PKinematicsAnimated():nullptr;
+    if(!giant||!skeleton||!skeleton->ID_Cycle_Safe("stand_kick_0").valid()||!giant->OXRMP_ManagedStompCooldownReady()||
+       !oxrmp::managed_ai_attention_native::gigant_stomp_target(*giant,nullptr,selected)||''')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.h',[
+        (b'    bool OXRMP_ManagedStompCanStart(const Fvector&);',b'    bool OXRMP_ManagedStompCooldownReady();\n    bool OXRMP_ManagedStompCanStart(const Fvector&);')])
+    edit('ai/monsters/pseudogigant/pseudo_gigant.cpp',[
+        (b'''bool CPseudoGigant::OXRMP_ManagedStompCanStart(const Fvector& point)
+{
+    // Same original StateMan ability, cooldown and range, with a verified
+    // numeric point instead of inventing an EnemyMan entry.
+    return !EnemyMan.get_enemy()&&inherited::check_start_conditions(ControlCom::eControlThreaten)&&
+        m_time_next_threaten<=time()&&OXRMP_ManagedStompRange(point);
+}''',b'''bool CPseudoGigant::OXRMP_ManagedStompCooldownReady()
+{
+    return g_Alive()&&StateMan&&!EnemyMan.get_enemy()&&inherited::check_start_conditions(ControlCom::eControlThreaten)&&m_time_next_threaten<=time();
+}
+bool CPseudoGigant::OXRMP_ManagedStompCanStart(const Fvector& point)
+{
+    // Same original StateMan ability, cooldown and range, with a verified
+    // numeric point instead of inventing an EnemyMan entry.
+    return OXRMP_ManagedStompCooldownReady()&&OXRMP_ManagedStompRange(point);
+}''')])
     return out

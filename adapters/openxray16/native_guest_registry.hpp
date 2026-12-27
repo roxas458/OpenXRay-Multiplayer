@@ -185,6 +185,7 @@ private:
         struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;personal::Kind kind{};};
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
+        std::optional<ground_native::BoxOffer> box_offer;std::uint64_t box_edition{},box_probe_at{};
         struct HostCreditPeer{Lease lease;lifetime::Mark role,bag;remote_native_bag::Source source;const void* visual{};const void* form{};};
         struct HostCredit{
             ground_native::HostCreditKey key;managed_supply::StockRuck::Withdrawal withdrawal;
@@ -1701,6 +1702,16 @@ public:
 #endif
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    bool managed_gigant_stomp_role(const CActor& target,const Observation& pose,u64 step,u64& role){
+        role=0;
+        if(target.GetOutfit())return false;
+        const auto* r=zone_owner(target,pose,step,ALife::eHitTypeStrike);
+        if(!r||!r->managed||!r->managed->exact.managed||!r->managed->solved||r->managed->solved->step!=step||
+           !r->participant||!r->participant->melee_motion_ready(step))return false;
+        auto* rig=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
+        if(!rig||!rig->LL_BoneCount()||rig->LL_GetBoneRoot()!=0)return false;
+        role=r->managed->exact.managed->role;return role!=0;
+    }
     bool record_managed_gigant_stomp(const CActor& target,const Observation& pose,u64 step,u64 serial,
             const managed_gigant_stomp::Source& source){
         return queue_managed_gigant_stomp(target,pose,step,serial,source);

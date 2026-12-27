@@ -49,7 +49,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(verb==na::Verb::drop_jacket&&view->status==na::Status::applied&&view->native_jacket_drop)
         text=journal_view::tr(ru,"Novice outfit dropped (actual world confirmed)",u8"Куртка новичка выброшена (мир подтверждён)");
     else if(verb==na::Verb::pickup_jacket&&view->status==na::Status::applied&&view->native_jacket_pickup)
-        text=journal_view::tr(ru,"Novice outfit picked up (carried)",u8"Куртка новичка подобрана (в рюкзаке)");
+        text=journal_view::tr(ru,"Outfit picked up (carried)",u8"Костюм подобран (в рюкзаке)");
     else if(verb&&na::consume_verb(*verb)&&view->status==na::Status::applied&&view->native_consumed_code==na::consume_code(*verb))
         text=extended_label(ru,na::consume_index(*verb))+" | "+journal_view::tr(ru,"Used (native effect confirmed)",u8"Использовано (штатный эффект подтверждён)");
     else if(verb&&na::expanded_box_verb(*verb)&&view->status==na::Status::applied&&view->native_box_code==na::expanded_box_code(*verb))
@@ -89,7 +89,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     std::string boxes;
     if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");
     if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
-    if(!boxes.empty())line(std::move(boxes),top+3.f*spacing);
+    if(!boxes.empty()||view->box_mask){
+        if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"Use: inspect container",u8"Действие: обыск контейнера");
+        line(std::move(boxes),top+3.f*spacing);
+    }
     if(view->weapon.known&&view->weapon.present){
         const bool fort=view->weapon.section==native_weapon::Section::fort;
         std::string weapon=fort?journal_view::tr(ru,view->weapon.hand?"Fort in hand: ":"Fort carried: ",view->weapon.hand?u8"Форт в руке: ":u8"Форт в рюкзаке: "):
@@ -133,10 +136,10 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
             journal_view::tr(ru,"power ",u8"выносливость ")+perc(m.power_bits)+"% | "+journal_view::tr(ru,"HP ",u8"здоровье ")+std::to_string((view->metabolic_health+5u)/10u)+"%",top+9.f*spacing);
     }
     if(view->jacket_known){
-        std::string jacket=view->jacket_active?journal_view::tr(ru,"Novice outfit: worn on host",u8"Куртка новичка: надета на хосте"):
-            view->jacket_carried?journal_view::tr(ru,"Novice outfit: carried, not worn",u8"Куртка новичка: в рюкзаке, не надета"):
-            journal_view::tr(ru,"Novice outfit: none",u8"Куртка новичка: нет");
-        if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up nearby in view",u8"0: подобрать рядом по направлению взгляда");
+        std::string jacket=view->jacket_active?journal_view::tr(ru,"Outfit: worn on host",u8"Костюм: надета на хосте"):
+            view->jacket_carried?journal_view::tr(ru,"Outfit: carried, not worn",u8"Костюм: в рюкзаке, не надета"):
+            journal_view::tr(ru,"Outfit: none",u8"Костюм: нет");
+        if(na::jacket_available(na::Verb::pickup_jacket,*view))jacket+=" | "+journal_view::tr(ru,"0: pick up supported nearby outfit",u8"0: подобрать подходящий костюм рядом");
         if(na::jacket_drop_available(na::Verb::drop_jacket,*view))jacket+=" | "+journal_view::tr(ru,"9: drop carried outfit",u8"9: выбросить куртку из рюкзака");
         if(na::jacket_active_available(view->jacket_active?na::Verb::deactivate_jacket:na::Verb::activate_jacket,*view))
             jacket+=" | "+std::string(view->jacket_active?journal_view::tr(ru,"Apostrophe: remove",u8"Апостроф: снять"):journal_view::tr(ru,"Apostrophe: wear",u8"Апостроф: надеть"));

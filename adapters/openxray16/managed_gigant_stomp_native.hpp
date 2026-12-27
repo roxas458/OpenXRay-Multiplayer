@@ -32,17 +32,12 @@ inline std::optional<float> power(float kick,float range,float distance,bool jum
     float hit=kick-kick*distance/range;clamp(hit,0.f,1.f);
     return std::isfinite(hit)&&hit>0.f?std::optional<float>(hit):std::nullopt;
 }
-inline std::optional<Source> proof(CPseudoGigant& giant){
+struct Origin {u64 epoch{},birth{};std::uintptr_t entity{};};
+inline std::optional<Origin> canonical(CPseudoGigant& giant){
     if(!g_actor||!g_pGameLevel||!g_pGamePersistent||!native::is_host()||!native::shared_campaign()||!OnServer()||
        !IsGameTypeSingle()||!giant.g_Alive()||!giant.getReady()||giant.getDestroy()||giant.H_Parent()||giant.GetScriptControl()||
        giant.is_under_control()||!giant.StateMan||typeid(giant)!=typeid(CPseudoGigant)||typeid(*giant.StateMan)!=typeid(CStateManagerGigant)||
        giant.PPhysicsShell()||!giant.Visual()||!giant.GetCForm()||!_valid(giant.Position()))return {};
-    u64 marker{};u32 frame{};float kick{},range{};
-    if(!giant.OXRMP_ManagedStompWitness(marker,frame,kick,range)||frame!=Device.dwFrame||!power(kick,range,0.f,false))return {};
-    // The marker is produced by the actual captured global Threaten control,
-    // not an arbitrary call to the original virtual attack method.
-    auto* controller=dynamic_cast<CControlThreaten*>(giant.control().get_capturer(ControlCom::eControlAnimation));
-    if(!controller||!controller->is_active()||!giant.control().check_capturer(controller,ControlCom::eControlDir))return {};
     const auto host=campaign_native::HostAgentSource::bind(*g_actor);
     const auto epoch=native::connection_epoch();const auto& scan=campaign_native::state();
     if(!host||!epoch||!scan.local_scan_complete||scan.epoch!=epoch||scan.level!=native::campaign_level())return {};
@@ -71,7 +66,17 @@ inline std::optional<Source> proof(CPseudoGigant& giant){
     const auto& spatial=body->GetSpatialData();
     if(spatial.space!=&g_pGamePersistent->SpatialSpacePhysic||!spatial.node_ptr||
        (spatial.type&~u32(STYPEFLAG_INVALIDSECTOR))!=STYPE_PHYSIC)return {};
-    return Source{giant.ID(),reinterpret_cast<std::uintptr_t>(&giant),reinterpret_cast<std::uintptr_t>(cse),epoch,row->second.id,marker,frame,giant.Position(),kick,range};
+    return Origin{epoch,row->second.id,reinterpret_cast<std::uintptr_t>(cse)};
+}
+inline std::optional<Source> proof(CPseudoGigant& giant){
+    const auto origin=canonical(giant);if(!origin)return {};
+    u64 marker{};u32 frame{};float kick{},range{};
+    if(!giant.OXRMP_ManagedStompWitness(marker,frame,kick,range)||frame!=Device.dwFrame||!power(kick,range,0.f,false))return {};
+    // The marker is produced by the actual captured global Threaten control,
+    // not an arbitrary call to the original virtual attack method.
+    auto* controller=dynamic_cast<CControlThreaten*>(giant.control().get_capturer(ControlCom::eControlAnimation));
+    if(!controller||!controller->is_active()||!giant.control().check_capturer(controller,ControlCom::eControlDir))return {};
+    return Source{giant.ID(),reinterpret_cast<std::uintptr_t>(&giant),origin->entity,origin->epoch,origin->birth,marker,frame,giant.Position(),kick,range};
 }
 inline std::optional<Source> current(const Source& expected){
     if(!g_pGameLevel||expected.frame!=Device.dwFrame||expected.epoch!=native::connection_epoch())return {};
