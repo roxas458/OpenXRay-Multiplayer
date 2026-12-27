@@ -163,6 +163,27 @@ int main(){
         CHECK(!persisted.empty()&&persisted[4]==2&&decoded&&decoded->revision==state->front().expected_revision&&decoded->state==changed);
         auto duplicate=changed;duplicate.items.push_back({7,personal::Kind::pm,1,900,0});CHECK(!pi::managed_state(duplicate));
         auto equipped=changed;equipped.hand=6;CHECK(pi::managed_state(equipped)&&!pi::legacy_state(equipped)&&pi::managed_carry_units(equipped)==pi::managed_carry_units(changed));
+        // Mode is mutable only through this exact live native custody
+        // receipt; generic knowledge and a claimed next index alone cannot
+        // advance Handoff, alter other members, debit or restore ammo.
+        auto mode_before=equipped;auto& mode_item=mode_before.items.back();
+        mode_item.kind=personal::Kind::weapon;
+        mode_item.native_weapon=native_weapon::Record{native_weapon::Section::mp5,native_weapon::Family::magazined,native_weapon::Slot::primary,native_weapon::Ammo::fmj9x19,30,0,2,false};
+        CHECK(personal::exact_pm_condition(mode_item,.537f)&&pi::managed_state(mode_before));
+        const auto mode_after=managed_supply::hand::project_mode(mode_before);CHECK(mode_after&&mode_after->items.back().native_weapon->fire_mode==0);
+        CHECK(personal::retains_condition_knowledge(mode_before,*mode_after)&&!managed_supply::closed_pm_continuity(mode_before,*mode_after));
+        CHECK(managed_supply::hand::project_mode(*mode_after,false)==std::optional<personal::State>(mode_before));
+        auto mode_source=previous;mode_source.member.state=mode_before;
+        managed_supply::Handoff mode_custody;lifetime::Owner mode_owner;
+        CHECK(mode_custody.acquire(mode_source,mode_owner.mark())==std::optional<personal::State>(mode_before));
+        CHECK(!mode_custody.snapshot_live(mode_source,mode_owner.mark(),*mode_after));
+        auto wrong_mode=*mode_after;wrong_mode.items.back().rounds++;
+        CHECK(!mode_custody.note_weapon_mode(mode_owner.mark(),mode_before,wrong_mode));
+        CHECK(!mode_custody.note_weapon_mode(other.mark(),mode_before,*mode_after));
+        CHECK(mode_custody.note_weapon_mode(mode_owner.mark(),mode_before,*mode_after));
+        CHECK(mode_custody.snapshot_live(mode_source,mode_owner.mark(),*mode_after)&&!mode_custody.snapshot_live(mode_source,mode_owner.mark(),mode_before));
+        CHECK(!mode_custody.note_weapon_mode(mode_owner.mark(),mode_before,*mode_after)&&mode_custody.retire(mode_owner.mark(),*mode_after));
+        CHECK(mode_custody.acquire(mode_source,other.mark())==*mode_after);
         auto wrong_hand=equipped;wrong_hand.hand=3;CHECK(!pi::managed_state(wrong_hand));
         wrong_hand.hand=99;CHECK(!pi::managed_state(wrong_hand));
         // Old logical book cannot distinguish a known-money legacy equipped

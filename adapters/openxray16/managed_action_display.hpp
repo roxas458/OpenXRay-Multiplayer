@@ -30,6 +30,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
     else if(verb==na::Verb::cycle_weapon&&view->status==na::Status::applied&&view->native_weapon_cycle)
         text=journal_view::tr(ru,"Weapon switched (actual native slot)",u8"Оружие сменено (штатный слот)");
+    else if(verb==na::Verb::cycle_weapon_mode&&view->status==na::Status::applied&&view->native_weapon_mode)
+        text=journal_view::tr(ru,"Original weapon mode selected (host confirmed)",u8"Режим оружия выбран (подтверждён хостом)");
     else if(verb==na::Verb::pickup_ammo&&view->status==na::Status::applied&&view->native_ammo_pickup!=native_weapon::Ammo::none)
         text=journal_view::tr(ru,"Ammunition acquired",u8"Боеприпасы получены");
     else if(verb==na::Verb::pickup_weapon&&view->status==na::Status::applied&&view->native_weapon_pickup)
@@ -114,17 +116,23 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
             (!view->weapon.reserves_known&&spec&&spec->ammo!=native_weapon::Ammo::fmj9x18?journal_view::tr(ru," 9x18 reserve (different ammo)",u8" запас 9x18 (не подходит)"):
             journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)"));
         if(view->weapon.owned)weapon+=" | "+journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")+std::to_string(view->weapon.owned);
+        if(spec&&spec->mode_count>1&&view->weapon.fire_mode<spec->mode_count){
+            const auto mode=spec->modes[view->weapon.fire_mode];
+            weapon+=" | "+journal_view::tr(ru,"selected mode: ",u8"режим: ")+(mode==1?journal_view::tr(ru,"single",u8"одиночный"):
+                mode<0?journal_view::tr(ru,"auto",u8"авто"):journal_view::tr(ru,"burst",u8"очередь"));
+        }
         line(std::move(weapon),top+4.f*spacing);
         std::string keys;
         if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");
         if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip weapon",u8"T: взять оружие в руки");}
         if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster weapon",u8"Y: убрать оружие");}
         if(view->weapon_cycle_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"X: switch carried weapon",u8"X: сменить оружие");}
+        if(view->weapon_mode_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"B: select mode",u8"B: выбрать режим");}
         if(!keys.empty())line(std::move(keys),top+5.f*spacing);
     }
     if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),top+6.f*spacing);
-    if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: experimental PM (flight; hit may be unconfirmed)",u8"ЛКМ: ПМ (эксперимент; попадание может быть не подтверждено)"),top+7.f*spacing);
-    else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: experimental PM (supported native mutant hit)",u8"ЛКМ: ПМ (эксперимент; проверенное попадание в мутанта)"),top+7.f*spacing);
+    if((view->capabilities&na::flight_pm_cap)&&na::weapon_available(na::Verb::fire_pm_flight,*view))line(journal_view::tr(ru,"LMB: one native shot (hit may be unconfirmed)",u8"ЛКМ: одиночный выстрел (попадание может быть не подтверждено)"),top+7.f*spacing);
+    else if((view->capabilities&na::fire_pm_cap)&&na::weapon_available(na::Verb::fire_pm,*view))line(journal_view::tr(ru,"LMB: one native shot (supported mutant hit)",u8"ЛКМ: одиночный выстрел (проверенное попадание в мутанта)"),top+7.f*spacing);
     if(view->extended.known&&((view->capabilities&na::extended_direction_caps)||view->consume_mask||view->box_mask)&&(view->extended_mask|view->consume_mask|view->box_mask)){
         const auto selected=panel.selected_extended();const auto drop=na::extended_action(selected,true),pick=na::extended_action(selected,false);
         if(selected<view->extended.counts.size()&&((view->extended_mask|view->consume_mask|view->box_mask)&na::extended_bit(drop))){

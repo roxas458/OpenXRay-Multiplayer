@@ -487,7 +487,9 @@ CSE_ALifeItem* ordinary_echo_source(CGameObject& obj,CInventoryItem& supply,std:
 // Only an already visible, ordinary native pristine Jellyfish can be
 // removed. Use the same exact Level/ALife/CSE source lifecycle as the
 // existing loose equipment transactions; no guessed detector row.
-CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at){
+CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,std::array<std::int32_t,3>& at,
+        std::shared_ptr<const pickup::AnomalySource>* anomaly=nullptr){
+    if(anomaly)anomaly->reset();
     using namespace managed_supply;
     const auto config=medusa_native::config();
     if(!config||(config->class_id==medusa_native::cop_class?typeid(obj)!=typeid(CGraviArtefact):typeid(obj)!=typeid(CElectricBall))||
@@ -511,7 +513,10 @@ CSE_ALifeItem* ordinary_medusa_source(CGameObject& obj,CInventoryItem& supply,st
     // Original native ARTEFACT may have the ordinary client binder. Prove
     // its actual loaded removal callback and exact no-story/no-anomaly
     // ownership before the stock destruction, never bypass the binder.
-    if(config->script_binding&&!cop_medusa::ordinary(obj.ID(),&obj))return nullptr;
+    if(config->script_binding&&!cop_medusa::ordinary(obj.ID(),&obj)){
+        const auto managed=cop_medusa::anomaly_source(obj.ID(),obj);if(!managed)return nullptr;
+        if(anomaly)*anomaly=std::make_shared<const pickup::AnomalySource>(*managed);
+    }
     const auto& points=sim.graph().objects();return e->match_configuration()&&e->m_tGraphID<points.size()&&
         !points[e->m_tGraphID].objects().objects().count(e->ID)?e:nullptr;
 }
@@ -688,6 +693,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         }
         if(!selected||!entity)return {};
         std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
+        std::shared_ptr<const pickup::AnomalySource> anomaly;
         if(weapon||ammo){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
@@ -720,7 +726,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         }else if(medusa){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             auto* item=smart_cast<CInventoryItem*>(selected);std::array<std::int32_t,3> checked{};
-            if(!item||ordinary_medusa_source(*selected,*item,checked)!=entity||checked!=position)return {};
+            if(!item||ordinary_medusa_source(*selected,*item,checked,&anomaly)!=entity||checked!=position)return {};
             private_placement.emplace();placement=private_placement->mark();
 #else
             return {};
@@ -733,7 +739,7 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         pickup::Key source{g_pGameLevel,Level().Server,&sim.objects(),selected,static_cast<const CSE_Abstract*>(entity),selected->ID(),entity->m_tGraphID,bag,0,kind};
         source.cop_gear_alias=(jacket&&selected->GetClassId()==xray::make_clsid("E_STLK  "))||
             (echo&&selected->GetClassId()==xray::make_clsid("DET_SIMP"))||(weapon&&chosen_weapon&&chosen_weapon->native_weapon&&selected->GetClassId()!=managed_supply::pm_native::direct_class(chosen_weapon->native_weapon->family));
-        source.weapon=weapon?chosen_weapon:std::nullopt;source.ammo=ammo?chosen_weapon:std::nullopt;source.outfit=outfit;
+        source.weapon=weapon?chosen_weapon:std::nullopt;source.ammo=ammo?chosen_weapon:std::nullopt;source.outfit=outfit;source.anomaly=std::move(anomaly);
         if(ammo)source.cop_gear_alias=selected->GetClassId()==xray::make_clsid("AMMO_S  ");
         // Reborrow the same actual public object and recheck the original
         // script identity before opening the irreversible consume journal.
@@ -744,6 +750,13 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         if(!placement)return {};const auto key=pickup::journal().begin(source,*placement,pickup::Clock::now());if(!key)return {};
         // Actual stock action on the ordinary world item owned by actor0's
         // local server client, NOT a protected participant receiving GE_*.
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        // Take from the original actual anomaly controller BEFORE public
+        // destruction. A failed/uncertain script bookkeeping write cannot
+        // issue another credit; the shared pickup journal remains faulted.
+        if(key->anomaly&&(!cop_medusa::anomaly_take(key->id,*selected,*key->anomaly)||
+           !pickup::journal().anomaly_taken(*key,true,pickup::Clock::now()))){pickup::journal().fail();return {};}
+#endif
         selected->DestroyObject();
         // Direct send may have deleted entity. Never dereference it here.
         if(!pickup::journal().server_returned(*key,pickup_server_absent(*key),pickup::Clock::now()))return {};
@@ -1064,7 +1077,11 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         // after the stock net_Destroy also removed its actual db row.
         if(k.kind==personal::Kind::medusa){
             const auto config=managed_supply::medusa_native::config();
-            if(!config||(config->script_binding&&!cop_medusa::ordinary(k.id,nullptr))){pickup::journal().fail();return S::recovery;}
+            if(!config||(k.anomaly&&!config->script_binding)||(!k.anomaly&&config->script_binding&&!cop_medusa::ordinary(k.id,nullptr))){pickup::journal().fail();return S::recovery;}
+            if(k.anomaly){
+                if(!pickup::journal().anomaly_removal_ready(k,pickup::Clock::now()))return S::pending;
+                if(!cop_medusa::anomaly_finish(k.id,*k.anomaly)||!pickup::journal().anomaly_retired(k,true,pickup::Clock::now())){pickup::journal().fail();return S::recovery;}
+            }
         }
 #endif
         return pickup::journal().complete_removal(k,true,pickup::Clock::now())?S::applied:S::pending;

@@ -6,7 +6,7 @@ A=r/'adapters/openxray16'
 n=(A/'remote_active_role_registry.inc').read_text()
 for expected in ['managed_supply::Source durable','managed_supply::TransportWorld world','personal::Store(root).load_checkpoint',
   'pending_inventory::exact_group','managed_supply::same_stock_world','active->custody.acquire',
-  'receipt.consume(active->durable.checkpoint,active->durable.member)','expect_first_survival',
+  'receipt->consume(actual_active.durable.checkpoint,actual_active.durable.member)','expect_first_survival',
   'managed->ruck=std::move(r->remote_prepared->bag)','guest_story::native::claim_managed',
   'hold_authenticated_body','activate_body(role)','bind_profile_wounds','primary_motion_pair(true)',
   'controller.open','controller.drive','controller.observe','participant->observe_body',

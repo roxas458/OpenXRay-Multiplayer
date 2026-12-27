@@ -3,6 +3,7 @@
 #include "personal_checkpoint_native.hpp"
 #include "managed_world_drop.hpp"
 #include "managed_pm_recipe.hpp"
+#include "managed_pm_hand.hpp"
 #include "managed_jacket_wear_receipt.hpp"
 #include "managed_echo_active.hpp"
 #include "oxrmp/campaign.hpp"
@@ -456,6 +457,13 @@ public:
         if(!owns(owner)||!base_||key.kind!=personal::Kind::ammo||!key.ammo||!key.serial||!key.bag.alive()||
            !snapshot_live(*base_,owner,before))return false;
         const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
+        captured_=audited;return true;
+    }
+    bool note_weapon_mode(lifetime::Mark owner,const personal::State& before,const personal::State& audited){
+        if(!owns(owner)||!base_||!snapshot_live(*base_,owner,before))return false;
+        const auto next=hand::project_mode(before);if(!next||!(*next==audited))return false;
+        // All other immutable descriptors, condition, ammo and custody
+        // remain exact. Passive readback still rejects unreceipted changes.
         captured_=audited;return true;
     }
     bool retire(lifetime::Mark owner,const personal::State& audited){

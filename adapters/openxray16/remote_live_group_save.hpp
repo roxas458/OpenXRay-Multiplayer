@@ -50,7 +50,32 @@ public:
         if(free==slots_.end())return false;
         free->emplace(std::move(value));key=exact;load=history;return true;
     }
+    // The genuine authenticated pristine first publication may have 1–3
+    // actual joined stock kits. Validate all issued receipts against that
+    // exact complete immutable group before moving ANY receipt into this
+    // bank. Legacy/pristine-looking restored rows cannot use this lane.
+    bool remember_cohort(personal::CheckpointKey exact,std::uint64_t history,const pending_inventory::Members& sealed,
+            std::vector<std::optional<pending_inventory::FirstEnrollment>>& receipts)noexcept{
+        try{
+            if(!empty()||!can_add(exact,history)||receipts.empty()||receipts.size()!=sealed.size()||receipts.size()>slots_.size())return false;
+            for(const auto& receipt:receipts){
+                if(!receipt||!receipt->authenticated_)return false;
+                const auto* row=pending_inventory::select_member(sealed,receipt->binding());
+                if(!row||row->expected_revision!=1||!(row->state==personal::managed_armed_starter())||
+                   !receipt->matches_unspent(exact,*row)||std::count_if(receipts.begin(),receipts.end(),[&](const auto& sibling){
+                       return sibling&&pending_inventory::same(sibling->binding(),receipt->binding());
+                   })!=1)return false;
+            }
+            for(std::size_t n=0;n<receipts.size();++n){slots_[n].emplace(std::move(*receipts[n]));receipts[n].reset();}
+            key=exact;load=history;return true;
+        }catch(...){return false;}
+    }
     void discard_older(std::uint64_t history)noexcept{if(!empty()&&history>load)clear();}
+    bool ready(const managed_supply::Source& source,std::uint64_t history)const noexcept{
+        if(!matches_scope(source.checkpoint,history))return false;
+        const auto it=std::find_if(slots_.begin(),slots_.end(),[&](const auto& row){return row&&pending_inventory::same(row->binding(),source.member.key);});
+        return it!=slots_.end()&&(*it)->matches_unspent(source.checkpoint,source.member);
+    }
     std::optional<pending_inventory::FirstEnrollment> take(const managed_supply::Source& source,std::uint64_t history){
         discard_older(history); // a real newer stock reader, not new socket
         if(!matches_scope(source.checkpoint,history))return {};
@@ -245,7 +270,7 @@ public:
 
     std::optional<pending_inventory::FirstEnrollment> take_first_receipt(personal::CheckpointKey key){
         if(!sealed_||!first_||!sealed_key_||!resident_inventory::same_checkpoint(*sealed_key_,key))return {};
-        pending_inventory::FirstEnrollment receipt(key,*first_,true);first_.reset();return std::optional<pending_inventory::FirstEnrollment>(std::move(receipt));
+        pending_inventory::FirstEnrollment receipt(key,*first_,true,true);first_.reset();return std::optional<pending_inventory::FirstEnrollment>(std::move(receipt));
     }
     const Source& source()const noexcept{return source_;}
     const Images& images()const noexcept{return images_;}

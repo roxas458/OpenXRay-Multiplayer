@@ -110,4 +110,16 @@ inline bool private_supported(const Record& r)noexcept{
     return valid(r)&&stock&&r.family==stock->family&&r.slot==stock->slot&&r.ammo==stock->ammo&&r.capacity==stock->capacity&&
         !r.addons&&r.fire_mode<stock->mode_count&&!r.misfire;
 }
+inline std::optional<std::uint8_t> next_private_mode(Record r,bool forward=true)noexcept{
+    const auto* stock=private_spec(r.section);if(!private_supported(r)||!stock||stock->mode_count<2)return {};
+    const auto n=stock->mode_count;
+    return std::uint8_t((unsigned(r.fire_mode)+(forward?1u:unsigned(n)-1u))%n);
+}
+// Mode is a retained, observed mutable field. Knowledge about every other
+// stock descriptor remains exact, including unsupported/unique variants.
+inline bool retains_identity(std::optional<Record> before,std::optional<Record> after)noexcept{
+    if(before==after)return true;
+    if(!before||!after||!private_supported(*before)||!private_supported(*after))return false;
+    before->fire_mode=after->fire_mode;return before==after;
+}
 }

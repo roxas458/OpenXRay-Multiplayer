@@ -1063,6 +1063,33 @@ public:
             return deny();
         }catch(...){return {S::recovery,{}};}
     }
+    bool can_cycle_weapon_mode(const personal::State& expected,const Exact& actual,const Own& owned){
+        if(!actual||!owned||pending_)return false;
+        const auto before=capture(actual);if(!before||!(*before==expected)||!hand::project_mode(*before))return false;
+        const auto layout=stock_layout();if(!layout||!layout->held)return false;
+        auto& u=units_[*layout->held];const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
+        const auto row=pm&&u.entity?pm_exact(*u.local,*u.entity,u.logical):std::nullopt;
+        return pm&&row&&u.logical==before->hand&&u.ticket&&actual(*u.entity)&&owned(*u.entity,*u.ticket,u.born.mark())&&pm->mode_ready(*u.entity,*row);
+    }
+    hand::Outcome cycle_carried_weapon_mode(const personal::State& expected,const Exact& actual,const Own& owned){
+        using S=hand::Status;
+        if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        try{
+            const auto before=capture(actual);if(!before||!(*before==expected))return {};
+            const auto projected=hand::project_mode(*before);if(!projected)return {S::denied,before};
+            const auto layout=stock_layout();if(!layout||!layout->held)return {};
+            auto& u=units_[*layout->held];auto* pm=dynamic_cast<LocalPM*>(u.local.get());
+            if(!pm||u.logical!=before->hand||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
+            const auto prior=pm_exact(*u.local,*u.entity,u.logical);if(!prior)return {};
+            const auto deny=[&](){auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};};
+            if(!pm->set_mode(*u.entity,*prior,true))return deny();
+            auto after=capture(actual);
+            if(after&&*after==*projected&&actual(*u.entity)&&owned(*u.entity,*u.ticket,u.born.mark()))return {S::applied,std::move(after)};
+            const auto changed=pm_exact(*u.local,*u.entity,u.logical);
+            if(!changed||!pm->set_mode(*u.entity,*changed,false))return {S::recovery,{}};
+            return deny();
+        }catch(...){return {S::recovery,{}};}
+    }
     bool can_change_echo(const personal::State& expected,bool equip,const Exact& actual,const Own& owned){
         if(!actual||!owned||pending_)return false;
         const auto before=capture(actual);if(!before||!(*before==expected)||!echo_active::project(*before,equip))return false;

@@ -44,6 +44,37 @@ int main(){
     fresh.ordinal=12;CHECK(!b.push(fresh,499));CHECK(b.push(fresh,540));CHECK(!b.take(760));
     fresh.ordinal=13;fresh.scope.identity.birth++;CHECK(!b.push(fresh,780));fresh.scope.identity.birth--;CHECK(b.push(fresh,780));
     b.retire();CHECK(!b.take(780)&&!b.push(fresh,800));
+    // Two 50ms-spaced guest datagrams can be dispatched in the same native
+    // poll. Keep the latest axes/release in the already admitted unconsumed
+    // slot, with no second rate admission or regenerated jump edge.
+    nm::Buffer burst_release;
+    auto pressed=f;pressed.wish=move;pressed.wish.axes.forward=100;pressed.wish.axes.side=0;
+    auto neutral=pressed;neutral.ordinal=2;neutral.wish.axes.forward=0;neutral.wish.axes.yaw=1500;
+    CHECK(burst_release.push(pressed,100));CHECK(!burst_release.push(neutral,101));
+    got=burst_release.take(102);
+    CHECK(got&&got->frame.ordinal==neutral.ordinal&&got->frame.wish.axes.forward==0&&
+          got->frame.wish.axes.yaw==1500&&got->received_at==101&&!got->jump_at);
+    CHECK(!burst_release.take(103));
+    auto already_consumed=neutral;already_consumed.ordinal=3;already_consumed.wish.axes.forward=100;
+    CHECK(!burst_release.push(already_consumed,103)&&!burst_release.take(104));
+    // A rate-rejected jump changes the real held-button history only. It
+    // cannot fire when the new continuous release/axes use the first slot,
+    // or when the still-held key reaches the next allowed rate interval.
+    nm::Buffer burst_rejected_jump;
+    auto burst_press=pressed;burst_press.ordinal=1;
+    auto burst_jump=burst_press;burst_jump.ordinal=2;burst_jump.wish.jump=true;
+    CHECK(burst_rejected_jump.push(burst_press,200));CHECK(!burst_rejected_jump.push(burst_jump,201));
+    got=burst_rejected_jump.take(202);CHECK(got&&got->frame.ordinal==2&&!got->jump_at);
+    ++burst_jump.ordinal;CHECK(burst_rejected_jump.push(burst_jump,220));
+    got=burst_rejected_jump.take(221);CHECK(got&&!got->jump_at);
+    // Conversely a previously ACCEPTED pulse keeps its exact original
+    // arrival even if a coalesced packet reports the already released key.
+    nm::Buffer accepted_edge;
+    CHECK(accepted_edge.push(f,300));auto edge_release=f;edge_release.ordinal=2;edge_release.wish=move;
+    CHECK(!accepted_edge.push(edge_release,301));got=accepted_edge.take(302);
+    CHECK(got&&got->frame.ordinal==2&&got->jump_at==300&&got->received_at==301&&!accepted_edge.take(303));
+    accepted_edge.suspend_through(grant.sequence);++edge_release.ordinal;
+    CHECK(!accepted_edge.push(edge_release,304)&&!accepted_edge.take(305));
     // Actual channel-two movement can overtake its separately issued
     // reliable role ACK. No sample or edge is usable before the exact ACK.
     nm::Buffer crossing;

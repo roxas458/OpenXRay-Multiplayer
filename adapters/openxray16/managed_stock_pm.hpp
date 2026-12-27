@@ -316,6 +316,8 @@ public:
     virtual bool native_muzzle_ready(const CActor&,const CSE_ALifeItem&)const=0;
 protected:
     virtual std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem&)=0;
+    virtual bool mode_ready(const CSE_ALifeItem&,const personal::Item&)const=0;
+    virtual bool set_mode(CSE_ALifeItem&,const personal::Item&,bool)=0;
     virtual bool set_rounds(CSE_ALifeItem&,const personal::Item&,u8)=0;
     virtual bool set_hand(CInventory&,CSE_ALifeItem&,const personal::Item&,bool,std::size_t,std::size_t)=0;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -628,6 +630,37 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         return mirror_stock_pop(base,proof);
     }
 #endif
+    // Real pinned stock mode selection only. OnNextFireMode/OnPrevFireMode
+    // touch the local selected index and authored queue size in eIdle;
+    // neither starts a firing state nor calls global HUD/sound/event code.
+    bool mode_ready(const CSE_ALifeItem& base,const personal::Item& expected)const override{
+        if(!equipped_||!row_.native_weapon||!config_.explicit_mode||config_.modes.count<2||!(expected==row_)||
+           !owner_context()||!this->H_Parent()||!this->m_pInventory||!base.owner||base.ID_Parent!=this->H_Parent()->ID())return false;
+        try{return bool(const_cast<LocalStock*>(this)->exact(base,row_.id))&&stock_mode_exact();}catch(...){return false;}
+    }
+    bool set_mode(CSE_ALifeItem& base,const personal::Item& expected,bool forward)override{
+        if(!mode_ready(base,expected))return false;
+        auto* entity=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(&base);
+        const auto next=native_weapon::next_private_mode(*row_.native_weapon,forward);
+        if(!entity||!next)return false;
+        auto updated=row_;updated.native_weapon->fire_mode=*next;
+        const auto original=row_;
+        const auto transition=[&](bool advance,const personal::Item& observed){
+            if(advance)this->OnNextFireMode();else this->OnPrevFireMode();
+            const auto index=pm_recipe::mode_index(observed);
+            if(this->m_iCurFireMode!=int(index)||this->m_iQueueSize!=config_.modes.values[index])return false;
+            entity->m_u8CurFireMode=u8(index);row_=observed;
+            return bool(exact(base,observed.id));
+        };
+        try{if(transition(forward,updated))return true;}catch(...){ }
+        // If the original stock call never moved, retain the exact original
+        // row. Otherwise the real opposite idle action must restore it.
+        try{
+            if(this->m_iCurFireMode==int(pm_recipe::mode_index(original))&&row_==original&&exact(base,original.id))return false;
+            if(this->m_iCurFireMode==int(*next)&&transition(!forward,original))return false;
+        }catch(...){ }
+        std::terminate();
+    }
     // StockRuck must prove the current owned bag and paired actual cartridge
     // debit before calling this private credit (or its exact inverse). The
     // weapon alone is not permission to load ammo or a remotely callable

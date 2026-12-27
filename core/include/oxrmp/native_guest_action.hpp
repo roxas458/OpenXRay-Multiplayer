@@ -6,7 +6,7 @@ namespace oxrmp::native_guest_action {
 // OV11 is a dedicated managed participant's self-use request. There is no
 // target/item ID, amount, health value, slot, stock event or script payload.
 namespace nr=native_guest_role;
-enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage,subscribe_flight,fire_pm_flight,subscribe_extended,drop_antirad,pickup_antirad,drop_bread,pickup_bread,drop_sausage,pickup_sausage,drop_tin,pickup_tin,subscribe_consumption,consume_antirad,consume_bread,consume_sausage,consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,take_box_antirad,take_box_bread,take_box_sausage,take_box_tin,subscribe_jacket_drop,drop_jacket,subscribe_echo,pickup_echo,subscribe_echo_drop,drop_echo,subscribe_echo_active,activate_echo,deactivate_echo,subscribe_medusa,pickup_medusa,subscribe_jacket_active,activate_jacket,deactivate_jacket,pickup_weapon,cycle_weapon,pickup_ammo,belt_medusa,unbelt_medusa,take_corpse_echo=0x70,take_corpse_sunrise=0x71,take_corpse_medusa=0x72};
+enum class Verb:std::uint8_t {subscribe=1,use_medkit,drop_medkit,pickup_medkit,subscribe_pickup,subscribe_supplies,drop_bandage,pickup_bandage,subscribe_boxes,take_box_medkit,take_box_bandage,subscribe_weapon,reload_pm,equip_pm,holster_pm,refresh_weapon,subscribe_combat,fire_pm,subscribe_treatment,use_bandage,subscribe_flight,fire_pm_flight,subscribe_extended,drop_antirad,pickup_antirad,drop_bread,pickup_bread,drop_sausage,pickup_sausage,drop_tin,pickup_tin,subscribe_consumption,consume_antirad,consume_bread,consume_sausage,consume_tin,subscribe_gear,pickup_jacket,subscribe_expanded_boxes,take_box_antirad,take_box_bread,take_box_sausage,take_box_tin,subscribe_jacket_drop,drop_jacket,subscribe_echo,pickup_echo,subscribe_echo_drop,drop_echo,subscribe_echo_active,activate_echo,deactivate_echo,subscribe_medusa,pickup_medusa,subscribe_jacket_active,activate_jacket,deactivate_jacket,pickup_weapon,cycle_weapon,pickup_ammo,belt_medusa,unbelt_medusa,take_corpse_echo=0x70,take_corpse_sunrise=0x71,take_corpse_medusa=0x72,cycle_weapon_mode=0x74};
 // all_caps is the already deployed use/drop provider mask. Pickup needs a
 // separate explicit native-provider opt-in; existing host code never gains
 // its bit from a header-only update.
@@ -73,7 +73,8 @@ constexpr bool corpse_medusa_verb(Verb v){return v==Verb::take_corpse_medusa;}
 constexpr std::uint8_t corpse_echo_bit=16,corpse_echo_code=5,corpse_sunrise_bit=32,corpse_sunrise_code=6,corpse_medusa_bit=64,corpse_medusa_code=7;
 constexpr bool corpse_gear_verb(Verb v){return corpse_echo_verb(v)||corpse_sunrise_verb(v)||corpse_medusa_verb(v);}
 constexpr std::uint8_t loot_receipt_code(Verb v){return corpse_echo_verb(v)?corpse_echo_code:corpse_sunrise_verb(v)?corpse_sunrise_code:corpse_medusa_verb(v)?corpse_medusa_code:expanded_box_code(v);}
-constexpr bool extended_provider_verb(Verb v){return corpse_gear_verb(v)||consume_verb(v)||jacket_verb(v)||expanded_box_verb(v)||jacket_drop_verb(v)||echo_verb(v)||echo_drop_verb(v)||echo_active_verb(v)||medusa_verb(v)||medusa_belt_verb(v)||jacket_active_verb(v)||v==Verb::pickup_weapon||v==Verb::cycle_weapon||v==Verb::pickup_ammo;}
+constexpr bool weapon_mode_verb(Verb v)noexcept{return v==Verb::cycle_weapon_mode;}
+constexpr bool extended_provider_verb(Verb v){return weapon_mode_verb(v)||corpse_gear_verb(v)||consume_verb(v)||jacket_verb(v)||expanded_box_verb(v)||jacket_drop_verb(v)||echo_verb(v)||echo_drop_verb(v)||echo_active_verb(v)||medusa_verb(v)||medusa_belt_verb(v)||jacket_active_verb(v)||v==Verb::pickup_weapon||v==Verb::cycle_weapon||v==Verb::pickup_ammo;}
 
 
 // Each older receipt vocabulary keeps its exact format/mask. The ordinal-zero
@@ -132,6 +133,11 @@ inline bool valid(WeaponState w){
     return w.known?(w.rounds<=magazine_capacity(w)&&w.reserve<=4096&&(w.present||(!w.hand&&!w.rounds))):
         !w.present&&!w.hand&&!w.rounds&&!w.reserve;
 }
+inline std::optional<std::uint8_t> next_mode(WeaponState weapon)noexcept{
+    const auto* stock=native_weapon::private_spec(weapon.section);
+    if(!stock||!valid(weapon)||!weapon.hand)return {};
+    return native_weapon::next_private_mode({weapon.section,stock->family,stock->slot,stock->ammo,weapon.capacity,0,weapon.fire_mode,false});
+}
 inline std::optional<WeaponState> weapon_state(const personal::State& state){
     if(!personal::valid(state))return {};
     WeaponState w{true};unsigned count=0;std::array<std::uint16_t,native_weapon::private_cartridges.size()> reserves{};const personal::Item* choice=nullptr;
@@ -187,6 +193,8 @@ struct Outcome{Status status=Status::denied;std::uint8_t medkits{};bool inventor
     bool weapon_cycle_available{},native_weapon_cycle{}; // exact real stock slot swap, never a synthetic equip
     bool ammo_pickup_available{};native_weapon::Ammo native_ammo_pickup{};std::uint16_t native_ammo_count{};
     bool medusa_belt_active{},medusa_belt_available{},native_medusa_belt{},native_medusa_unbelt{}; // actual native slot and durable receipt
+    // OI-only actual stock idle mode selection, not a trigger or queue grant.
+    bool weapon_mode_available{},native_weapon_mode{};
 
 
 };
@@ -298,6 +306,10 @@ inline bool valid(Outcome o){
        o.native_ammo_pickup!=native_weapon::Ammo::none||o.native_weapon_pickup||o.native_weapon_cycle||o.native_discharge||o.native_bandage_before||
        o.native_box_code||o.native_extended_code||o.native_consumed_code||o.native_jacket_pickup||o.native_jacket_drop||o.native_jacket_activate||
        o.native_jacket_deactivate||o.native_echo_pickup||o.native_echo_drop||o.native_echo_activate||o.native_echo_deactivate||o.native_medusa_pickup))return false;
+    if((o.weapon_mode_available||o.native_weapon_mode)&&(!o.inventory_known||!o.weapon.known||!o.weapon.hand||o.jacket_active||o.echo_active||!next_mode(o.weapon)))return false;
+    if(o.native_weapon_mode&&(o.status!=Status::applied||o.native_ammo_pickup!=native_weapon::Ammo::none||o.native_weapon_pickup||o.native_weapon_cycle||o.native_discharge||o.native_bandage_before||
+       o.native_box_code||o.native_consumed_code||o.native_extended_code||o.native_jacket_pickup||o.native_jacket_drop||o.native_jacket_activate||o.native_jacket_deactivate||
+       o.native_echo_pickup||o.native_echo_drop||o.native_echo_activate||o.native_echo_deactivate||o.native_medusa_pickup||o.native_medusa_belt||o.native_medusa_unbelt))return false;
     if(o.native_discharge_flight&&!o.native_discharge)return false;
     if(o.native_discharge&&(o.status!=Status::applied||!o.inventory_known||!o.weapon.known||!o.weapon.present||!o.weapon.hand))return false;
     if(o.status==Status::stale||o.status==Status::recovery)return !o.inventory_known;
@@ -305,6 +317,7 @@ inline bool valid(Outcome o){
     return o.status==Status::denied||o.inventory_known;
 }
 inline bool weapon_available(Verb v,const Outcome& o){
+    if(weapon_mode_verb(v))return valid(o)&&o.weapon_mode_available&&bool(next_mode(o.weapon));
     if(!weapon_verb(v)&&!combat_verb(v))return true;
     if(!valid(o)||!o.inventory_known||!o.weapon.known||!o.weapon.present)return false;
     return combat_verb(v)?o.weapon.hand&&o.weapon.rounds!=0:v==Verb::reload_pm?(o.weapon.reserves_known||reserve_channel(o.weapon)==0)&&o.weapon.rounds<magazine_capacity(o.weapon)&&o.weapon.reserve!=0:v==Verb::equip_pm?!o.weapon.hand&&!o.echo_active:o.weapon.hand;
@@ -358,16 +371,17 @@ inline bool corpse_medusa_available(Verb v,const Outcome& o){
     return !corpse_medusa_verb(v)||(valid(o)&&o.medusa_known&&!o.medusa_carried&&(o.box_mask&corpse_medusa_bit)&&extended_units(o)<personal::capacity);
 }
 inline bool action_available(Verb v,const Outcome& o){
-    return corpse_medusa_verb(v)?corpse_medusa_available(v,o):corpse_sunrise_verb(v)?corpse_sunrise_available(v,o):corpse_echo_verb(v)?corpse_echo_available(v,o):medusa_belt_verb(v)?medusa_belt_available(v,o):v==Verb::pickup_ammo?(valid(o)&&o.ammo_pickup_available):v==Verb::cycle_weapon?(valid(o)&&o.weapon_cycle_available):v==Verb::pickup_weapon?(valid(o)&&o.weapon_pickup_available):consume_verb(v)?consume_available(v,o):jacket_verb(v)?jacket_available(v,o):expanded_box_verb(v)?expanded_box_available(v,o):jacket_drop_verb(v)?jacket_drop_available(v,o):echo_verb(v)?echo_available(v,o):echo_drop_verb(v)?echo_drop_available(v,o):echo_active_verb(v)?echo_active_available(v,o):medusa_verb(v)?medusa_available(v,o):jacket_active_verb(v)?jacket_active_available(v,o):bool(o.capabilities&capability(v));
+    return weapon_mode_verb(v)?weapon_available(v,o):corpse_medusa_verb(v)?corpse_medusa_available(v,o):corpse_sunrise_verb(v)?corpse_sunrise_available(v,o):corpse_echo_verb(v)?corpse_echo_available(v,o):medusa_belt_verb(v)?medusa_belt_available(v,o):v==Verb::pickup_ammo?(valid(o)&&o.ammo_pickup_available):v==Verb::cycle_weapon?(valid(o)&&o.weapon_cycle_available):v==Verb::pickup_weapon?(valid(o)&&o.weapon_pickup_available):consume_verb(v)?consume_available(v,o):jacket_verb(v)?jacket_available(v,o):expanded_box_verb(v)?expanded_box_available(v,o):jacket_drop_verb(v)?jacket_drop_available(v,o):echo_verb(v)?echo_available(v,o):echo_drop_verb(v)?echo_drop_available(v,o):echo_active_verb(v)?echo_active_available(v,o):medusa_verb(v)?medusa_available(v,o):jacket_active_verb(v)?jacket_active_available(v,o):bool(o.capabilities&capability(v));
 }
 inline bool matches_verb(Verb v,Outcome o){
-    if(!valid(o)||(o.native_medusa_belt&&v!=Verb::belt_medusa)||(o.native_medusa_unbelt&&v!=Verb::unbelt_medusa)||(o.native_ammo_pickup!=native_weapon::Ammo::none&&v!=Verb::pickup_ammo)||(o.native_weapon_pickup&&v!=Verb::pickup_weapon)||(o.native_weapon_cycle&&v!=Verb::cycle_weapon)||(o.native_jacket_activate&&v!=Verb::activate_jacket)||(o.native_jacket_deactivate&&v!=Verb::deactivate_jacket)||(o.native_medusa_pickup&&!medusa_verb(v)&&!corpse_medusa_verb(v))||(o.native_echo_activate&&v!=Verb::activate_echo)||(o.native_echo_deactivate&&v!=Verb::deactivate_echo)||(o.native_echo_drop&&!echo_drop_verb(v))||(o.native_echo_pickup&&!echo_verb(v)&&!corpse_echo_verb(v))||(o.native_jacket_drop&&!jacket_drop_verb(v))||(o.native_jacket_pickup&&!jacket_verb(v)&&!corpse_sunrise_verb(v))||(o.native_box_code&&o.native_box_code!=loot_receipt_code(v))||(o.native_consumed_code&&o.native_consumed_code!=consume_code(v))||(o.native_extended_code&&o.native_extended_code!=extended_code(v))||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
+    if(!valid(o)||(o.native_weapon_mode&&!weapon_mode_verb(v))||(o.native_medusa_belt&&v!=Verb::belt_medusa)||(o.native_medusa_unbelt&&v!=Verb::unbelt_medusa)||(o.native_ammo_pickup!=native_weapon::Ammo::none&&v!=Verb::pickup_ammo)||(o.native_weapon_pickup&&v!=Verb::pickup_weapon)||(o.native_weapon_cycle&&v!=Verb::cycle_weapon)||(o.native_jacket_activate&&v!=Verb::activate_jacket)||(o.native_jacket_deactivate&&v!=Verb::deactivate_jacket)||(o.native_medusa_pickup&&!medusa_verb(v)&&!corpse_medusa_verb(v))||(o.native_echo_activate&&v!=Verb::activate_echo)||(o.native_echo_deactivate&&v!=Verb::deactivate_echo)||(o.native_echo_drop&&!echo_drop_verb(v))||(o.native_echo_pickup&&!echo_verb(v)&&!corpse_echo_verb(v))||(o.native_jacket_drop&&!jacket_drop_verb(v))||(o.native_jacket_pickup&&!jacket_verb(v)&&!corpse_sunrise_verb(v))||(o.native_box_code&&o.native_box_code!=loot_receipt_code(v))||(o.native_consumed_code&&o.native_consumed_code!=consume_code(v))||(o.native_extended_code&&o.native_extended_code!=extended_code(v))||(o.native_discharge&&!combat_verb(v))||(o.native_discharge_flight&&v!=Verb::fire_pm_flight)||(o.native_bandage_before&&!bandage_treatment(v)))return false;
     if(subscription(v))return o.status!=Status::applied;
     if((!capability(v)&&!extended_provider_verb(v))||o.status==Status::idle||(o.status==Status::applied&&bandage_verb(v)&&!o.bandages_known))return false;
     if(o.status==Status::applied&&medusa_belt_verb(v))return v==Verb::belt_medusa?o.native_medusa_belt:o.native_medusa_unbelt;
     if(o.status==Status::applied&&v==Verb::pickup_ammo)return o.native_ammo_pickup!=native_weapon::Ammo::none;
     if(o.status==Status::applied&&v==Verb::pickup_weapon)return o.native_weapon_pickup;
     if(o.status==Status::applied&&v==Verb::cycle_weapon)return o.native_weapon_cycle;
+    if(o.status==Status::applied&&weapon_mode_verb(v))return o.native_weapon_mode;
     if(o.status==Status::applied&&jacket_active_verb(v))return v==Verb::activate_jacket?o.native_jacket_activate:o.native_jacket_deactivate;
     if(o.status==Status::applied&&corpse_medusa_verb(v))return o.native_medusa_pickup&&o.native_box_code==corpse_medusa_code;
     if(o.status==Status::applied&&medusa_verb(v))return o.native_medusa_pickup;
@@ -389,11 +403,17 @@ inline bool matches_verb(Verb v,Outcome o){
     return true;
 }
 inline bool weapon_follows(Verb verb,const Outcome& before,const Outcome& after){
-    if((!weapon_verb(verb)&&!combat_verb(verb)&&verb!=Verb::cycle_weapon)||after.status!=Status::applied)return true;
+    if((!weapon_verb(verb)&&!combat_verb(verb)&&verb!=Verb::cycle_weapon&&!weapon_mode_verb(verb))||after.status!=Status::applied)return true;
     if(!weapon_available(verb,before)||!matches_verb(verb,after))return false;
     const auto& a=before.weapon;const auto& b=after.weapon;
     if(weapon_count(a)!=weapon_count(b))return false;
     if(verb==Verb::cycle_weapon)return before.weapon_cycle_available&&after.native_weapon_cycle&&a.hand&&b.hand&&a.selected!=b.selected&&same_reserves(a,b);
+    if(weapon_mode_verb(verb)){
+        const auto next=next_mode(a);
+        return before.weapon_mode_available&&after.native_weapon_mode&&next&&b.fire_mode==*next&&a.hand&&b.hand&&
+            a.known==b.known&&a.present==b.present&&a.section==b.section&&a.capacity==b.capacity&&a.owned==b.owned&&a.selected==b.selected&&
+            a.rounds==b.rounds&&a.reserve==b.reserve&&a.reserves_known==b.reserves_known&&same_reserves(a,b);
+    }
     // Holstering a second sidearm returns the summary to the first real row;
     // actual native full-bag equality is verified by the host transaction.
     if(verb==Verb::holster_pm&&a.owned)return a.hand&&!b.hand&&same_reserves(a,b);
@@ -409,10 +429,10 @@ inline bool weapon_follows(Verb verb,const Outcome& before,const Outcome& after)
 }
 struct Request{nr::Frame ack;Verb verb;std::uint32_t ordinal{};};
 inline bool valid(const Request& r){return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&
-    ((subscription(r.verb)&&!r.ordinal)||((capability(r.verb)||consume_verb(r.verb)||jacket_verb(r.verb)||expanded_box_verb(r.verb)||jacket_drop_verb(r.verb)||echo_verb(r.verb)||echo_drop_verb(r.verb)||echo_active_verb(r.verb)||medusa_verb(r.verb)||medusa_belt_verb(r.verb)||jacket_active_verb(r.verb)||r.verb==Verb::pickup_weapon||r.verb==Verb::cycle_weapon||r.verb==Verb::pickup_ammo||corpse_gear_verb(r.verb))&&r.ordinal));}
+    ((subscription(r.verb)&&!r.ordinal)||((capability(r.verb)||consume_verb(r.verb)||jacket_verb(r.verb)||expanded_box_verb(r.verb)||jacket_drop_verb(r.verb)||echo_verb(r.verb)||echo_drop_verb(r.verb)||echo_active_verb(r.verb)||medusa_verb(r.verb)||medusa_belt_verb(r.verb)||jacket_active_verb(r.verb)||r.verb==Verb::pickup_weapon||r.verb==Verb::cycle_weapon||r.verb==Verb::pickup_ammo||corpse_gear_verb(r.verb)||weapon_mode_verb(r.verb))&&r.ordinal));}
 struct Receipt{nr::Frame ack;std::uint32_t ordinal{};Outcome value;bool supplies{},weapon{},combat{},treatment{},flight{},extended{},consumption{},gear{},expanded_boxes{},jacket_drop{},echo{},echo_drop{},echo_active{},medusa{},jacket_active{};};
 inline bool valid(const Receipt& r){
-    if((r.value.weapon.fire_mode||r.value.weapon.reserves_known||r.value.ammo_pickup_available||r.value.native_ammo_pickup!=native_weapon::Ammo::none)&&!r.jacket_active)return false;
+    if((r.value.weapon.fire_mode||r.value.weapon.reserves_known||r.value.ammo_pickup_available||r.value.native_ammo_pickup!=native_weapon::Ammo::none||r.value.weapon_mode_available||r.value.native_weapon_mode)&&!r.jacket_active)return false;
     if((r.value.weapon.section!=native_weapon::Section::none||r.value.weapon_pickup_available||r.value.native_weapon_pickup||r.value.weapon.owned||r.value.weapon_cycle_available||r.value.native_weapon_cycle)&&!r.jacket_active)return false;
     if((r.value.medusa_belt_active||r.value.medusa_belt_available||r.value.native_medusa_belt||r.value.native_medusa_unbelt)&&!r.jacket_active)return false;
     if(r.jacket_active&&!r.medusa)return false;
@@ -672,10 +692,11 @@ inline std::optional<Request> request(const std::uint8_t* d,std::size_t n){
     const auto ordinal=std::uint32_t(r.get(4));Request out{*ack,Verb(r.get(1)),ordinal};return valid(out)?std::optional<Request>(out):std::nullopt;
 }
 inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.value.medusa_belt_active||r.value.medusa_belt_available||r.value.native_medusa_belt||r.value.native_medusa_unbelt;
+    const bool mode_extension=r.value.weapon_mode_available||r.value.native_weapon_mode;
     const bool fifth_reserve=r.value.weapon.reserves[4]!=0;
-    const bool primary_extension=belt||fifth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3];
+    const bool primary_extension=belt||fifth_reserve||mode_extension||r.value.weapon.fire_mode||r.value.weapon.reserves[3];
     const bool ammo=primary_extension||r.value.weapon.reserves_known||r.value.ammo_pickup_available||r.value.native_ammo_pickup!=native_weapon::Ammo::none;
-    auto b=start(fifth_reserve?24:belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+    auto b=start(mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
@@ -711,10 +732,13 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.v
     // V22 extends the exact old three-box receipt. Last byte is reserved
     // and canonical zero until a separately reviewed native mode action.
     if(primary_extension){c::put(b,r.value.weapon.reserves[3],2);c::put(b,r.value.weapon.fire_mode,1);c::put(b,0,1);}
-    if(belt||fifth_reserve)c::put(b,(r.value.medusa_belt_active?1u:0u)|(r.value.medusa_belt_available?2u:0u)|(r.value.native_medusa_belt?4u:0u)|(r.value.native_medusa_unbelt?8u:0u),1);
+    if(belt||fifth_reserve||mode_extension)c::put(b,(r.value.medusa_belt_active?1u:0u)|(r.value.medusa_belt_available?2u:0u)|(r.value.native_medusa_belt?4u:0u)|(r.value.native_medusa_unbelt?8u:0u),1);
     // V24 extends the complete V23 layout. Its optional belt flags and
     // fourth reserve/mode may all be zero, but its fifth count may not.
-    if(fifth_reserve)c::put(b,r.value.weapon.reserves[4],2);
+    if(fifth_reserve||mode_extension)c::put(b,r.value.weapon.reserves[4],2);
+    // V25 alone carries actual stock mode readiness/settlement. Its older
+    // fifth/belt fields may be zero; no absent flags may force this edition.
+    if(mode_extension)c::put(b,(r.value.weapon_mode_available?1u:0u)|(r.value.native_weapon_mode?2u:0u),1);
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     auto ack=read(d,n,2);bool supplies=false,weapon=false,combat=false,treatment=false,flight=false,extended=false,consumption=false,gear=false,expanded_boxes=false,jacket_drop=false,echo=false,echo_drop=false,echo_active=false,medusa=false,jacket_active=false;if(!ack){ack=read(d,n,3);supplies=bool(ack);}
@@ -746,7 +770,9 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(!ack){ack=read(d,n,23);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=bool(ack);}
     bool fifth_reserve=false;
     if(!ack){ack=read(d,n,24);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0)+(fifth_reserve?2:0))return {};c::Reader r{d+header,n-header};
+    bool mode_extension=false;
+    if(!ack){ack=read(d,n,25);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=mode_extension=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0)+(fifth_reserve?2:0)+(mode_extension?1:0))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
@@ -799,7 +825,8 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(native_belt){const auto flags=r.get(1);if((!flags&&!fifth_reserve)||flags>15)return {};
         out.value.medusa_belt_active=bool(flags&1u);out.value.medusa_belt_available=bool(flags&2u);
         out.value.native_medusa_belt=bool(flags&4u);out.value.native_medusa_unbelt=bool(flags&8u);}
-    if(fifth_reserve){out.value.weapon.reserves[4]=std::uint16_t(r.get(2));if(!out.value.weapon.reserves[4])return {};}
+    if(fifth_reserve){out.value.weapon.reserves[4]=std::uint16_t(r.get(2));if(!mode_extension&&!out.value.weapon.reserves[4])return {};}
+    if(mode_extension){const auto flags=r.get(1);if(!flags||flags>3)return {};out.value.weapon_mode_available=bool(flags&1u);out.value.native_weapon_mode=bool(flags&2u);}
     return extra_known<=1&&source_flight<=1&&known<=1&&bandages_known<=1&&flags<=7&&!r.n&&valid(out)?std::optional<Receipt>(out):std::nullopt;
 }
 }

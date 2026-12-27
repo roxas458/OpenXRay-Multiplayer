@@ -65,7 +65,16 @@ public:
         seen_=f.ordinal;seen_at_=now;
         if(before_ack_&&f.ordinal>=before_ack_->frame.ordinal)before_ack_.reset();
         const bool edge=f.wish.jump&&!held_;held_=f.wish.jump;
-        if(accepted_&&now-accepted_at_<20)return false;
+        if(accepted_&&now-accepted_at_<20){
+            // Network polling can deliver normally spaced wishes together.
+            // If that already accepted slot is STILL unconsumed, retain its
+            // single newest real continuous intent (including releases/yaw).
+            // This creates no additional rate slot, no delayed action, and
+            // no jump edge from the rejected pulse. A consumed slot stays
+            // consumed. The original host receipt time is not synthesized.
+            if(sample_)sample_=Sample{f,now,{}};
+            return false;
+        }
         if(jump_at_&&(now<*jump_at_||now-*jump_at_>=companion_input::hold_ms))jump_at_.reset();
         if(edge)jump_at_=now;
         sample_=Sample{f,now,{}};accepted_at_=now;accepted_=true;return true;

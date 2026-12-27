@@ -110,6 +110,11 @@ bool begin_authenticated_managed(const Handle& h,const Lease& lease,const person
     const auto source=remote_native_owner_startup::inspect(endpoint_,remote_listener_,pending,installed_content,true);
     const auto durable=source?remote_durable(*source):std::nullopt;
     if(!source||!durable||!source->current(pending)||!remote_stock_ready(h,lease,binding))return true;
+    auto& first_bank=remote_live_group_save::first_bank();first_bank.discard_older(durable->second.stock_load);
+    // An existing exact once-issued first proof is stronger than a merely
+    // similar restored starter. An incompatible still-present row is not
+    // returning/no-proof permission, and it must not be consumed yet.
+    if(first_bank.contains(binding)&&!first_bank.ready(durable->first,durable->second.stock_load))return false;
     r=find(h);if(!r||!r->participant||!r->remote_prepared||!r->remote_prepared->bag||r->managed)return false;
     const auto actual=native_observation(*r);const auto current=endpoint_.native_guest_role_request(lease);
     if(!actual||!current||!native_guest_role::same_owner(request,*current)||
@@ -147,16 +152,6 @@ bool begin_authenticated_managed(const Handle& h,const Lease& lease,const person
     const auto state=active->custody.acquire(active->durable,role);
     if(!state||!(*state==r->remote_prepared->plan.state))return false;
     managed->wound_seed=*state;
-    if(!r->remote_prepared->first){
-        if(auto first=remote_live_group_save::first_bank().take(active->durable,active->world.stock_load))
-            r->remote_prepared->first.emplace(std::move(*first));
-    }
-    if(r->remote_prepared->first){
-        auto& receipt=*r->remote_prepared->first;
-        if(!receipt.consume(active->durable.checkpoint,active->durable.member)||
-           !active->custody.expect_first_survival(role,active->durable,*state,receipt,managed_pstor::installed_functions().has_value()))return false;
-        managed->wound_fresh=true; // actual immutable first group + real stock trial receipt
-    }
     // Move the existing real stock ruck into the existing ManagedState.
     // No second bag, no new PM/medkit, no duplicate CSE children.
     managed->ruck=std::move(r->remote_prepared->bag);
@@ -177,7 +172,24 @@ bool begin_authenticated_managed(const Handle& h,const Lease& lease,const person
     r->managed->held=true;
     if(!r->participant->activate_body(role)||!r->participant->active_body_witness())return false;
     u64 wound_step{};
-    if(!r->participant->body_native_exact(wound_step)||!bind_profile_wounds(*r,wound_step)){
+    if(!r->participant->body_native_exact(wound_step)){
+        r->managed->wound_capture_fault=true;return false;
+    }
+    // Only the actual ready physical CActor/owner can now take its exact
+    // historical proof immediately before real condition binding. Earlier
+    // staging/lease/claim/activation failure leaves the unspent bank row
+    // untouched. If this native binding fails after entering, preserve the
+    // existing uncertain-custody fault rather than reissue the spent proof.
+    auto& actual_active=*r->managed->remote_active;
+    if(first_bank.contains(binding)){
+        auto receipt=first_bank.take(actual_active.durable,actual_active.world.stock_load);
+        if(!receipt||!receipt->consume(actual_active.durable.checkpoint,actual_active.durable.member)||
+           !actual_active.custody.expect_first_survival(role,actual_active.durable,*state,*receipt,managed_pstor::installed_functions().has_value())){
+            r->managed->wound_capture_fault=true;return false;
+        }
+        r->managed->wound_fresh=true; // actual immutable first group + real stock trial receipt
+    }
+    if(!bind_profile_wounds(*r,wound_step)){
         r->managed->wound_capture_fault=true;return false;
     }
     if(!r->participant->primary_motion_pair(true)||!r->managed->controller.open(*claim,witness))return false;
@@ -471,7 +483,7 @@ std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images
     if(!remote_stock_ready(h,lease,member))return {};
     const auto role=endpoint_.native_guest_role_request(lease);
     row=find(h);if(!role||!row||!row->remote_prepared||!row->participant||!row->remote_prepared->bag||
-        row->remote_prepared->first||row->remote_prepared->plan.expected_revision||
+        row->remote_prepared->plan.expected_revision||
         !(row->remote_prepared->plan.state==personal::managed_armed_starter())||!native_guest_role::valid(*role))return {};
     const auto actual=native_observation(*row);if(!actual||!(role->token==lease.offer().token)||
        role->world!=scope_.world||!(role->identity==native_guest_actor::game_identity(*actual)))return {};

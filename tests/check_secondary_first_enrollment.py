@@ -6,7 +6,7 @@ a=r/'adapters/openxray16'
 s=(a/'pending_inventory_activation.hpp').read_text()
 g=(a/'host_only_rollback.hpp').read_text()
 n=(a/'pending_inventory_native.inc').read_text()
-assert 'FirstEnrollment(key,row,true)' in s, 'freshly created party does not receive individual native receipts'
+assert 'FirstEnrollment(key,row,true,authenticated_cohort!=nullptr)' in s, 'freshly created party does not receive individual native receipts'
 assert 'first_siblings_' in n, 'independent secondary native first receipts are discarded'
 assert 'bool confirm_secondary_first(' in g, 'secondary readback cannot establish genuine fresh native conditions'
 assert 'same_members(first_siblings_->source.group,base->group)' in n

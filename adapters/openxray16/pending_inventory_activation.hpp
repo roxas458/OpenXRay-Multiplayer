@@ -159,8 +159,9 @@ public:
 class FirstEnrollment final{
     personal::CheckpointKey key_;
     personal::CheckpointMember member_;
-    bool spent_{},confirmed_{},secondary_{};
-    FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false):key_(key),member_(std::move(member)),secondary_(secondary){}
+    bool spent_{},confirmed_{},secondary_{},authenticated_{};
+    FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false,bool authenticated=false)
+        :key_(key),member_(std::move(member)),secondary_(secondary),authenticated_(authenticated){}
     friend class oxrmp::managed_supply::Handoff;
     friend class oxrmp::remote_live_group_save::Capture;
     friend struct oxrmp::remote_live_group_save::FirstBank;
@@ -168,7 +169,7 @@ class FirstEnrollment final{
     // same exact immutable row has been independently carried by a native
     // checkpoint writer/reader. This is not a second FirstEnrollment.
     bool matches_unspent(personal::CheckpointKey key,const personal::CheckpointMember& member)const noexcept{
-        return !spent_&&!confirmed_&&secondary_&&resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
+        return !spent_&&!confirmed_&&(secondary_||authenticated_)&&resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
     }
     // The successful original checkpoint arm can additionally authorize
@@ -185,7 +186,7 @@ public:
     FirstEnrollment(const FirstEnrollment&)=delete;
     FirstEnrollment& operator=(const FirstEnrollment&)=delete;
     FirstEnrollment(FirstEnrollment&& old) noexcept:key_(old.key_),member_(std::move(old.member_)),spent_(std::exchange(old.spent_,true)),
-        confirmed_(std::exchange(old.confirmed_,false)),secondary_(old.secondary_){}
+        confirmed_(std::exchange(old.confirmed_,false)),secondary_(old.secondary_),authenticated_(old.authenticated_){}
     bool secondary()const noexcept{return secondary_;}
     void invalidate()noexcept{spent_=true;confirmed_=false;}
     const personal::Binding& binding()const noexcept{return member_.key;}
@@ -254,12 +255,12 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     const auto* selected=select_member(group.members,member);
     if(initial&&managed&&sealed.status==personal::Status::created&&selected&&selected->expected_revision==1&&
        selected->state==personal::managed_recipe(kit)){
-        initial->emplace(FirstEnrollment(key,*selected));
+        initial->emplace(FirstEnrollment(key,*selected,false,authenticated_cohort!=nullptr));
         // Sibling receipts exist only in the actual first publication call.
         // Restoring an identical looking legacy starter never produces one.
         if(siblings&&party.size()>1&&(kit==personal::StarterKit::managed_supplies||authenticated_cohort))
             for(const auto& row:group.members)if(!same(row.key,selected->key))
-                siblings->emplace_back(FirstEnrollment(key,row,true));
+                siblings->emplace_back(FirstEnrollment(key,row,true,authenticated_cohort!=nullptr));
     }
     return std::move(group.members);
 }

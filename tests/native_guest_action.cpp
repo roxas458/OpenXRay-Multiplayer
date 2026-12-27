@@ -722,6 +722,33 @@ int main(){
     const auto mode22_bytes=na::wire::encode(mode22);CHECK(!mode22_bytes.empty()&&mode22_bytes[3]==22);
     CHECK(na::wire::receipt(mode22_bytes.data(),mode22_bytes.size())->value.weapon.fire_mode==2);
     auto wrong_mode22=mode22;wrong_mode22.value.weapon.fire_mode=3;CHECK(na::wire::encode(wrong_mode22).empty());
+    auto mode_before=mode22.value;mode_before.weapon_mode_available=true;
+    CHECK(remote_native_inventory::available(na::Verb::cycle_weapon_mode,mode_before));
+    const na::Request mode_request{ack,na::Verb::cycle_weapon_mode,120};
+    auto mode_ready=remote_native_inventory::receipt(ack,0,mode_before);
+    const auto ov25_ready=na::wire::encode(mode_ready);CHECK(!ov25_ready.empty()&&ov25_ready[3]==25);
+    const auto ready25_read=na::wire::receipt(ov25_ready.data(),ov25_ready.size());
+    CHECK(ready25_read&&ready25_read->value.weapon_mode_available&&!ready25_read->value.native_weapon_mode);
+    auto mode_applied=remote_native_inventory::receipt(ack,120,mode_before);mode_applied.value.status=na::Status::applied;
+    mode_applied.value.weapon.fire_mode=0;mode_applied.value.native_weapon_mode=true;
+    const auto ov25=na::wire::encode(mode_applied);CHECK(!ov25.empty()&&ov25[3]==25&&ov25.size()==ov22.size()+4);
+    const auto mode25_read=na::wire::receipt(ov25.data(),ov25.size());
+    CHECK(mode25_read&&remote_native_inventory::follows(mode_request,*mode25_read,mode_before));
+    CHECK(!na::matches_verb(na::Verb::cycle_weapon,mode_applied.value)&&!na::matches_verb(na::Verb::fire_pm_flight,mode_applied.value));
+    auto skipped_mode=mode_applied;skipped_mode.value.weapon.fire_mode=1;CHECK(!remote_native_inventory::follows(mode_request,skipped_mode,mode_before));
+    auto forged_mode=mode_applied;forged_mode.value.native_weapon_mode=false;CHECK(!remote_native_inventory::follows(mode_request,forged_mode,mode_before));
+    forged_mode=mode_applied;forged_mode.value.weapon.rounds--;CHECK(!remote_native_inventory::follows(mode_request,forged_mode,mode_before));
+    forged_mode=mode_applied;forged_mode.value.weapon.reserves[4]=1;CHECK(!remote_native_inventory::follows(mode_request,forged_mode,mode_before));
+    forged_mode=mode_applied;forged_mode.value.native_discharge=1;CHECK(na::wire::encode(forged_mode).empty());
+    auto bad25=ov25;bad25.back()=0;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
+    bad25=ov25;bad25.back()=4;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
+    CHECK(!na::wire::receipt(ov25.data(),ov25.size()-1)&&na::wire::encode(mode22)==mode22_bytes);
+    auto one_mode=mode_before;one_mode.weapon.section=nw::Section::fort;one_mode.weapon.capacity=12;one_mode.weapon.rounds=4;one_mode.weapon.fire_mode=0;one_mode.weapon.reserve=one_mode.weapon.reserves[0];
+    CHECK(!na::valid(one_mode)); // cannot grant mode control to a single-mode row
+    panel.clear();panel.focus(true);panel.update(mode_before,true);panel.weapon_mode_key(true);CHECK(panel.take()==na::Verb::cycle_weapon_mode);
+    panel.sent(na::Verb::cycle_weapon_mode);panel.update(mode_applied.value,true);panel.weapon_mode_key(true);CHECK(!panel.take());
+    panel.weapon_mode_key(false);panel.weapon_mode_key(true);CHECK(panel.take()==na::Verb::cycle_weapon_mode);
+
     auto original_ak=ammo_before;original_ak.weapon.section=nw::Section::ak74u;original_ak.weapon.capacity=30;original_ak.weapon.rounds=12;
     original_ak.weapon.fire_mode=1;original_ak.weapon.reserves[3]=18;original_ak.weapon.reserve=18;original_ak.capabilities|=na::reload_pm_cap;
     CHECK(na::weapon_available(na::Verb::reload_pm,original_ak));

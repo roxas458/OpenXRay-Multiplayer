@@ -39,6 +39,6 @@ fixture=read("tests/native_guest_action.cpp")
 assert "forged_medusa.value.echo_active=false" in fixture
 stock=read(a+"ground_loot_native.inc")
 ordered(stock,"ordinary_medusa_source","obj.getVisible()","OXRMP_DetectorRevealOwner","medusa_native::native_entity",
-        "cop_medusa::ordinary","ordinary_medusa_source(*obj,*kit,at)","ordinary_medusa_source(*selected,*item,checked)",
+        "cop_medusa::ordinary","ordinary_medusa_source(*obj,*kit,at)","ordinary_medusa_source(*selected,*item,checked,&anomaly)",
         "selected->DestroyObject()","poll_pickup","cop_medusa::ordinary(k.id,nullptr)","complete_removal(k,true")
-print("REMOTE_NATIVE_ARTIFACT_PICKUP_SOURCE_OK actual visible ordinary original source, exact private single credit, active Echo retained and all other bags unchanged; no belt/anomaly-script custody claim")
+print("REMOTE_NATIVE_ARTIFACT_PICKUP_SOURCE_OK actual visible ordinary original source, exact private single credit, active Echo retained and all other bags unchanged; loose and exactly reviewed original anomaly source; no general anomaly/achievement claim")

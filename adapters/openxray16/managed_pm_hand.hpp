@@ -26,6 +26,18 @@ inline std::optional<personal::State> project_cycle(const personal::State& befor
     auto after=before;after.hand=(next?next:first)->id;
     return after.hand!=before.hand&&pending_inventory::managed_state(after)?std::optional<personal::State>{after}:std::nullopt;
 }
+// One targetless next authored stock mode on the exact held row. This is
+// NOT a shot, magazine transfer, timer, queue start or new weapon. Only the
+// native transaction may commit this projected mutable field.
+inline std::optional<personal::State> project_mode(const personal::State& before,bool forward=true){
+    if(!pending_inventory::managed_state(before)||!before.hand||before.detector||before.native_worn)return {};
+    auto after=before;
+    auto row=std::find_if(after.items.begin(),after.items.end(),[&](const auto& item){return item.id==before.hand;});
+    if(row==after.items.end()||!pm_recipe::item(*row)||!row->native_weapon)return {};
+    const auto next=native_weapon::next_private_mode(*row->native_weapon,forward);if(!next)return {};
+    row->native_weapon->fire_mode=*next;
+    return pending_inventory::managed_state(after)?std::optional<personal::State>(std::move(after)):std::nullopt;
+}
 // A known native armor descriptor and the independent actual PM slot may
 // coexist. This permits exactly idle hand/holster, not reload, fire, detector
 // activation or replacement of any previously owned item.

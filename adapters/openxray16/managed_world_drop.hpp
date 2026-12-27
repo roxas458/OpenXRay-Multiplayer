@@ -221,6 +221,34 @@ inline bool retained(const HostRuck& host,std::uint16_t id)noexcept{
     const auto at=std::lower_bound(host.remaining.begin(),host.remaining.end(),id,[](const auto& row,auto value){return row.id<value;});
     return at!=host.remaining.end()&&at->id==id;
 }
+// Exact original anomaly-controller roster for one loose public artefact.
+// Local native identities are retained only by this removal journal, never
+// serialized, supplied by a guest, or assigned to a replacement item.
+struct AnomalyRow {
+    std::uint16_t id{};std::uint8_t point{};std::string way;
+    bool operator==(const AnomalyRow& other)const noexcept{return id==other.id&&point==other.point&&way==other.way;}
+};
+struct AnomalySource {
+    const void* vm{};const void* zone_object{};const void* zone_entity{};const void* binder{};
+    const void* global_ways{};const void* global_points{};const void* parents{};const void* fields{};
+    const void* local_ways{};const void* local_points{};
+    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;
+    bool same_owner(const AnomalySource& b)const noexcept{
+        return vm==b.vm&&zone_object==b.zone_object&&zone_entity==b.zone_entity&&binder==b.binder&&global_ways==b.global_ways&&
+            global_points==b.global_points&&parents==b.parents&&fields==b.fields&&local_ways==b.local_ways&&local_points==b.local_points&&zone==b.zone&&spawned==b.spawned;
+    }
+};
+inline bool valid(const AnomalySource& source,std::uint16_t target)noexcept{
+    const std::array<const void*,10> identities{source.vm,source.zone_object,source.zone_entity,source.binder,
+        source.global_ways,source.global_points,source.parents,source.fields,source.local_ways,source.local_points};
+    if(!source.zone||source.zone==UINT16_MAX||source.zone==target||source.roster.size()>64||
+       std::any_of(identities.begin(),identities.end(),[](const auto* p){return p==nullptr;}))return false;
+    for(std::size_t n=0;n<identities.size();++n)for(std::size_t j=0;j<n;++j)if(identities[n]==identities[j])return false;
+    std::uint16_t prior=0;unsigned found=0;
+    for(const auto& row:source.roster){if(!row.id||row.id==UINT16_MAX||row.id<=prior||row.id==source.zone||row.way.empty()||row.way.size()>128||row.way.find('\0')!=std::string::npos)return false;
+        prior=row.id;if(row.id==target)++found;}
+    return target?found==1:true;
+}
 // Exact ordinary native source + private destination. No network target.
 struct Key {
     const void* scene{};const void* server{};const void* registry{};
@@ -234,9 +262,10 @@ struct Key {
     std::optional<personal::Item> weapon{}; // actual loose native source value, id is a placeholder not a NETID
     std::optional<personal::OutfitSection> outfit{}; // exact closed actual native original stock section
     std::optional<personal::Item> ammo{}; // actual native loose stock box/count, not peer input
+    std::shared_ptr<const AnomalySource> anomaly; // original actual loose artefact controller only
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&a.weapon==b.weapon&&a.ammo==b.ammo&&a.outfit==b.outfit&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&a.anomaly==b.anomaly&&a.weapon==b.weapon&&a.ammo==b.ammo&&a.outfit==b.outfit&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
 // Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
 inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={},const std::optional<personal::Item>& ammo={}){
@@ -281,16 +310,16 @@ inline const personal::Item* acquired_ammo(const personal::State& before,const p
 class Journal final {
     enum class Phase{idle,requesting,waiting,ready,crediting,fault};
     mutable std::mutex m_;Phase phase_=Phase::idle;Key key_{};std::uint64_t serial_{};
-    Clock::time_point deadline_{};bool registry_removed_{},local_destroyed_{},box_detached_{},host_detached_{};
+    Clock::time_point deadline_{};bool registry_removed_{},local_destroyed_{},box_detached_{},host_detached_{},anomaly_taken_{},anomaly_retired_{};
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
            (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
-        registry_removed_=local_destroyed_=false;box_detached_=host_detached_=false;return key_;
+        registry_removed_=local_destroyed_=false;box_detached_=host_detached_=anomaly_taken_=anomaly_retired_=false;return key_;
     }
 public:
     std::optional<Key> begin(Key k,lifetime::Mark placement,Clock::time_point t)noexcept{
@@ -342,15 +371,35 @@ public:
     bool box_locked(const void* scene,std::uint16_t id,const void* object)const noexcept{
         try{std::lock_guard<std::mutex> l(m_);return phase_!=Phase::idle&&key_.box&&key_.scene==scene&&key_.box->id==id&&key_.box->object==object;}catch(...){return true;}
     }
+    // Distinct exact stock-script settlement. Actual source count/path
+    // must be paid before stock native removal, then the obsolete parent
+    // row is retired only after both native removal callbacks completed.
+    bool anomaly_taken(const Key& k,bool exact,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(!matches(k))return false;
+            if(!key_.anomaly||phase_!=Phase::requesting||registry_removed_||anomaly_taken_||!fresh(t)||!exact){phase_=Phase::fault;return false;}
+            anomaly_taken_=true;return true;
+        }catch(...){return false;}
+    }
+    bool anomaly_removal_ready(const Key& k,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);return matches(k)&&key_.anomaly&&phase_==Phase::waiting&&
+            anomaly_taken_&&!anomaly_retired_&&registry_removed_&&local_destroyed_&&fresh(t);}
+        catch(...){return false;}
+    }
+    bool anomaly_retired(const Key& k,bool exact,Clock::time_point t)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(!matches(k))return false;
+            if(!key_.anomaly||phase_!=Phase::waiting||!anomaly_taken_||anomaly_retired_||!registry_removed_||!local_destroyed_||!fresh(t)||!exact){phase_=Phase::fault;return false;}
+            anomaly_retired_=true;return true;
+        }catch(...){return false;}
+    }
     void removing(const void* registry,std::uint16_t id)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.registry!=registry)return;
-            if((key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
-            if(phase_!=Phase::requesting||registry_removed_)phase_=Phase::fault;else registry_removed_=true;}catch(...){}
+            if((key_.anomaly&&key_.anomaly->zone==id)||(key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if(phase_!=Phase::requesting||registry_removed_||(key_.anomaly&&!anomaly_taken_))phase_=Phase::fault;else registry_removed_=true;}catch(...){}
     }
     // Called at the real CGameObject::net_Destroy edge, not its request.
     void destroying(const void* scene,std::uint16_t id,const void* object)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(phase_==Phase::idle||key_.scene!=scene)return;
-            if((key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
+            if((key_.anomaly&&key_.anomaly->zone==id)||(key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&(key_.box->id==id||retained(*key_.box,id)))){phase_=Phase::fault;return;}if(key_.id!=id)return;
             if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_||(key_.host_ruck&&!host_detached_)||(key_.box&&!box_detached_))phase_=Phase::fault;
             else local_destroyed_=true;}catch(...){}
     }
@@ -375,7 +424,7 @@ public:
     // call; asynchronous server absence alone is never sufficient.
     bool server_returned(const Key& k,bool absent,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);if(!matches(k))return false;
-            if(phase_!=Phase::requesting||!registry_removed_||!absent||!fresh(t)){phase_=Phase::fault;return false;}
+            if(phase_!=Phase::requesting||!registry_removed_||(key_.anomaly&&!anomaly_taken_)||!absent||!fresh(t)){phase_=Phase::fault;return false;}
             phase_=Phase::waiting;return true;}catch(...){return false;}
     }
     Status state(const Key& k,Clock::time_point t)noexcept{
@@ -384,7 +433,7 @@ public:
             return phase_==Phase::fault?Status::recovery:Status::pending;}catch(...){return Status::recovery;}
     }
     bool complete_removal(const Key& k,bool absent,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!matches(k)||phase_!=Phase::waiting||!fresh(t)||!local_destroyed_||(key_.host_ruck&&!host_detached_)||(key_.box&&!box_detached_)||!absent)return false;
+        try{std::lock_guard<std::mutex> l(m_);if(!matches(k)||phase_!=Phase::waiting||!fresh(t)||!local_destroyed_||(key_.host_ruck&&!host_detached_)||(key_.box&&!box_detached_)||(key_.anomaly&&(!anomaly_taken_||!anomaly_retired_))||!absent)return false;
             phase_=Phase::ready;return true;}catch(...){return false;}
     }
     bool claim(const Key& k,const lifetime::Mark& bag,Clock::time_point t)noexcept{

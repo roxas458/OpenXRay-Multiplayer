@@ -56,6 +56,23 @@ int main(){
         CHECK(j.complete_removal(*held,true,now)&&!j.claim(direct,bag.mark(),now)&&!j.claim(*held,wrong.mark(),now));
         CHECK(j.claim(*held,bag.mark(),now)&&j.credited(*held,now)&&!j.credited(*held,now));
     }
+    // Actual anomaly binder settlement has separate irreversible pre-take
+    // and post-destruction edges. Native CSE absence alone never grants it.
+    int anomaly_ids[10]{};p::AnomalySource anomaly{&anomaly_ids[0],&anomaly_ids[1],&anomaly_ids[2],&anomaly_ids[3],
+        &anomaly_ids[4],&anomaly_ids[5],&anomaly_ids[6],&anomaly_ids[7],&anomaly_ids[8],&anomaly_ids[9],81,123,{{73,0,"ordinary_path"},{89,1,"remaining_path"}}};
+    CHECK(p::valid(anomaly,73));auto duplicate_path=anomaly;duplicate_path.roster[1].id=73;CHECK(!p::valid(duplicate_path,73));
+    auto managed_art=source;managed_art.kind=personal::Kind::medusa;managed_art.anomaly=std::make_shared<const p::AnomalySource>(anomaly);
+    auto fake_kind=managed_art;fake_kind.kind=personal::Kind::echo;CHECK(!j.begin(fake_kind,placement.mark(),now));
+    auto anomaly_key=j.begin(managed_art,placement.mark(),now);CHECK(anomaly_key&&anomaly_key->anomaly);
+    j.removing(&registry,73);CHECK(j.state(*anomaly_key,now)==p::Status::recovery);j.reset_world(); // no original count debit witnessed
+    anomaly_key=j.begin(managed_art,placement.mark(),now);CHECK(anomaly_key&&j.anomaly_taken(*anomaly_key,true,now));
+    j.removing(&registry,81);CHECK(j.state(*anomaly_key,now)==p::Status::recovery);j.reset_world(); // actual zone lost
+    anomaly_key=j.begin(managed_art,placement.mark(),now);CHECK(anomaly_key&&j.anomaly_taken(*anomaly_key,true,now));
+    j.removing(&registry,73);CHECK(j.server_returned(*anomaly_key,true,now)&&!j.anomaly_removal_ready(*anomaly_key,now));
+    j.destroying(&scene,73,&object);CHECK(j.anomaly_removal_ready(*anomaly_key,now)&&!j.complete_removal(*anomaly_key,true,now));
+    auto forged_anomaly=*anomaly_key;forged_anomaly.anomaly=std::make_shared<const p::AnomalySource>(anomaly);
+    CHECK(!p::same(*anomaly_key,forged_anomaly)&&!j.anomaly_retired(forged_anomaly,true,now));
+    CHECK(j.anomaly_retired(*anomaly_key,true,now)&&j.complete_removal(*anomaly_key,true,now)&&j.claim(*anomaly_key,bag.mark(),now)&&j.credited(*anomaly_key,now));
     auto unsupported=source;unsupported.kind=personal::Kind::pm;CHECK(!j.begin(unsupported,placement.mark(),now));
     j.reset_world();second=j.begin(source,placement.mark(),now);CHECK(second);j.registry_gone(&registry);
     CHECK(j.state(*second,now)==p::Status::recovery);j.reset_world();placement.retire();CHECK(!j.begin(source,placement.mark(),now));

@@ -22,7 +22,7 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
             for(auto& candidate:rows_)if(candidate&&candidate->lease.same_lifetime(lease))row=&*candidate;
             if(!row||!row->remote_prepared||row->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::pristine_first||row->managed)return true;
             const auto h=handle(*row);const auto& member=request.member();
-            if(row->remote_prepared->first||row->remote_prepared->plan.expected_revision||
+            if(row->remote_prepared->plan.expected_revision||
                !remote_stock_ready(h,lease,member))return true;
             // Wait for this exact actual guest's independently acknowledged
             // native actor/game setup. Neither an unused invitation nor a
@@ -62,13 +62,18 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
                row.source.custody().origin!=remote_native_owner_startup::Origin::pristine_first)return true;
             joined.push_back(row.trial.member);trials.push_back(row.trial);
         }
-        if(!pending_inventory::same_roster(joined,joined)||!remote_native_owner_startup::detail::pristine_namespace(directory))return true;
+        if(!pending_inventory::same_roster(joined,joined)||!remote_native_owner_startup::detail::pristine_namespace(directory)||!g_pGameLevel)return true;
+        const auto scene_birth=private_route_native::scene_serial(&Level());
+        const auto stock_load=managed_scripted_emission::native_load_serial();
+        auto& first_bank=remote_live_group_save::first_bank();first_bank.discard_older(stock_load);
+        if(!scene_birth||!stock_load||!first_bank.empty())return true; // pristine actual native reader, no prior bank
         // This runs synchronously on the actual native owner thread before
         // and after each Store operation. Once the first profile is created
         // the namespace is no longer pristine; recheck the same native
         // writer/rows/stock readback rather than pretending it is empty.
         const auto current=[&]{
-            if(!gate_ready()||!remote_pending_mode_||!remote_listener_.alive()||!remote_writer_.alive())return false;
+            if(!gate_ready()||!remote_pending_mode_||!remote_listener_.alive()||!remote_writer_.alive()||!g_pGameLevel||
+               private_route_native::scene_serial(&Level())!=scene_birth||managed_scripted_emission::native_load_serial()!=stock_load||!first_bank.empty())return false;
             const auto live=endpoint_.checkpoint_native_guest_requests();
             if(live.size()!=cohort.size())return false;
             for(const auto& entry:cohort){
@@ -81,7 +86,7 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
                 auto* row=find(entry.handle);
                 if(!role||!native_guest_role::valid(*role)||!native_guest_role::same_owner(*role,entry.role)||
                    role->actor_sequence!=entry.role.actor_sequence||role->game_sequence!=entry.role.game_sequence||
-                   !row||!row->participant||!row->remote_prepared||row->remote_prepared->first||
+                   !row||!row->participant||!row->remote_prepared||
                    row->remote_prepared->plan.returning()||row->remote_prepared->plan.expected_revision||
                    !(row->remote_prepared->plan.state==entry.trial.audited)||
                    !row->mark.mark().same(entry.trial.row)||!row->remote_prepared->bag->pickup_bag().same(entry.trial.bag))return false;
@@ -102,30 +107,54 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
         const auto group=pending_inventory::prepare(personal::Store(directory.parent_path()),package.target,package.campaign,key,
             joined.front(),pending_inventory::Approval::first,current,true,&primary,personal::StarterKit::managed_armed,
             current,joined,&siblings,&proof);
-        if(!group||!primary||siblings.size()+1!=joined.size()||!current())return true;
-        if(!pending_inventory::exact_group({personal::Status::restored,*group},joined,true))return true;
+        if(!group||!primary||siblings.size()+1!=joined.size()){
+            // No full actual first proof was issued. An interrupted durable
+            // profile prefix is not a second first-enrollment opportunity.
+            if(!remote_native_owner_startup::detail::pristine_namespace(directory)){
+                Msg("! OXRMP: first private group write interrupted without complete authenticated cohort receipts; native admission withheld");return false;
+            }
+            return true;
+        }
+        if(!pending_inventory::exact_group({personal::Status::restored,*group},joined,true))return false;
+        // prepare() already rechecked the whole real authenticated cohort
+        // after complete immutable disk publication and issued the actual
+        // one-use proofs. A subsequent socket timeout cannot erase those
+        // historical values. Recheck only the actual independent local
+        // stock writer/scene/load for bank custody; no admission privilege.
+        const auto sealed_host=party_rollback::host_live_package_proof();
+        if(!g_pGameLevel||private_route_native::scene_serial(&Level())!=scene_birth||
+           managed_scripted_emission::native_load_serial()!=stock_load||!sealed_host||
+           !original.same_native_writer({sealed_host->package,sealed_host->proof,party_rollback::host_package_directory()}))return false;
         // Each receipt is the real first publication's exact immutable state.
-        // Transfer it once to the same actual native stock row; nothing here
-        // consumes a gameplay role or advances/overwrites the common save.
+        // Keep the entire joined cohort independently of the ephemeral native
+        // row/socket: a member who disconnects before activation still owns
+        // this exact unused trial. Nothing here consumes a gameplay role.
         std::vector<std::optional<pending_inventory::FirstEnrollment>> receipts;
         receipts.emplace_back(std::move(*primary));for(auto& receipt:siblings)if(receipt)receipts.emplace_back(std::move(*receipt));
-        if(receipts.size()!=cohort.size())return true;
+        if(receipts.size()!=cohort.size())return false;
         for(const auto& entry:cohort){
-            auto* row=find(entry.handle);const auto* sealed=pending_inventory::select_member(*group,entry.trial.member);
-            if(!row||!row->remote_prepared||!sealed||sealed->expected_revision!=1||
-               !(sealed->state==row->remote_prepared->plan.state)||
+            const auto* sealed=pending_inventory::select_member(*group,entry.trial.member);
+            if(!sealed||sealed->expected_revision!=1||!(sealed->state==entry.trial.audited)||
                std::count_if(receipts.begin(),receipts.end(),[&](const auto& receipt){
                    return receipt&&pending_inventory::same(receipt->binding(),entry.trial.member);
                })!=1)return false;
         }
-        // All rows passed before any receipt or native plan is changed.
+        // All issued original values and the same actual reader passed
+        // before any proof changes owner. Publish the move-only bank once.
+        if(!first_bank.remember_cohort(key,stock_load,*group,receipts))return false;
         for(const auto& entry:cohort){
             auto* row=find(entry.handle);const auto* sealed=pending_inventory::select_member(*group,entry.trial.member);
-            auto it=std::find_if(receipts.begin(),receipts.end(),[&](const auto& receipt){
-                return receipt&&pending_inventory::same(receipt->binding(),entry.trial.member);
-            });
-            if(!row||!row->remote_prepared||!sealed||it==receipts.end())return false;
-            row->remote_prepared->first.emplace(std::move(**it));it->reset();
+            if(!row)continue; // actual lost row: its bank receipt survives
+            // Mark only the same retained physical stock row returning; this
+            // is not a role grant and cannot revive an expired socket. The
+            // normal active admission independently revalidates the new or
+            // original current signed request and actual native actor.
+            if(!row->remote_prepared||!row->remote_prepared->bag||!row->participant||row->managed||!sealed||
+               !row->lease.same_lifetime(entry.lease)||!row->mark.mark().same(entry.trial.row)||
+               !row->remote_prepared->bag->pickup_bag().same(entry.trial.bag)||
+               !(sealed->state==row->remote_prepared->plan.state))return false;
+            const auto actor=row->participant->actor_witness(),controller=row->participant->controller_resource_witness();
+            if(!actor||!controller||!actor->same(entry.trial.actor)||!controller->same(entry.trial.controller))return false;
             row->remote_prepared->plan.expected_revision=sealed->expected_revision;
             row->remote_prepared->plan.origin=remote_native_owner_startup::Origin::returning_checkpoint;
         }

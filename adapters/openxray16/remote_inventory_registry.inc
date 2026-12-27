@@ -267,6 +267,8 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
     value.ammo_pickup_available=!worn&&!actual.detector&&value.weapon.reserves_known&&
         na::reserve_boxes(value.weapon)<native_weapon::private_cartridges.size()&&pending_inventory::managed_carry_units(actual)<personal::capacity&&managed_pickup_origin(r);
     value.weapon_cycle_available=!worn&&!p.wound_medicine_.active()&&bool(managed_supply::hand::project_cycle(actual));
+    value.weapon_mode_available=!worn&&!p.wound_medicine_.active()&&r.managed->ruck->can_cycle_weapon_mode(actual,
+        [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);});
     if(!worn&&!p.wound_medicine_.active())remote_box_readiness(r,actual,step,value);
     return na::valid(value)?value:na::Outcome{na::Status::recovery};
 }
@@ -369,19 +371,21 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
     const auto peers=remote_inventory_peers(r,step);if(!peers)return denied;
     const auto role=r.managed->role_life.mark();const auto bag=r.managed->ruck->pickup_bag();
     const bool jacket=na::jacket_active_verb(verb),equip=verb==na::Verb::activate_jacket||verb==na::Verb::equip_pm;
-    const bool reload=verb==na::Verb::reload_pm,cycle=verb==na::Verb::cycle_weapon;
-    if(!belt&&!echo&&!jacket&&!reload&&!cycle&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
-    if((reload||cycle)&&before.native_worn)return denied;
+    const bool reload=verb==na::Verb::reload_pm,cycle=verb==na::Verb::cycle_weapon,mode=na::weapon_mode_verb(verb);
+    if(!belt&&!echo&&!jacket&&!reload&&!cycle&&!mode&&verb!=na::Verb::equip_pm&&verb!=na::Verb::holster_pm)return denied;
+    if((reload||cycle||mode)&&before.native_worn)return denied;
     const auto prior=remote_inventory_capture(r,step);if(!prior||!(*prior==before)||!gear::journal().begin(role))return denied;
     try{
         auto& stock=*r.managed->ruck;auto* visual=r.participant->actor_->Visual();auto* form=r.participant->actor_->GetCForm();
-        const auto result=belt?remote_medusa_belt_slot(r,before,belt_equip,step):echo?remote_echo_slot(r,before,echo_equip,step):jacket?remote_jacket_slot(r,before,equip,step):cycle?stock.cycle_carried_weapon(before,
+        const auto result=belt?remote_medusa_belt_slot(r,before,belt_equip,step):echo?remote_echo_slot(r,before,echo_equip,step):jacket?remote_jacket_slot(r,before,equip,step):mode?stock.cycle_carried_weapon_mode(before,
+            [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);}):cycle?stock.cycle_carried_weapon(before,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);}):reload?stock.reload_carried_pm(before,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);},
             [&](auto& e,const auto& t){return remove_supply(r,e,t);}):stock.set_carried_pm_hand(before,equip,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
         if(result.status==gear::Status::recovery||!result.state||!gear::journal().owns(role)||!r.managed->role_life.mark().same(role)||
            !r.managed->ruck->pickup_bag().same(bag)||(!jacket&&(r.participant->actor_->Visual()!=visual||r.participant->actor_->GetCForm()!=form)))return remote_inventory_fault(r);
+        if(mode&&result.status==gear::Status::applied&&!r.managed->remote_active->custody.note_weapon_mode(role,before,*result.state))return remote_inventory_fault(r);
         const auto after=remote_inventory_capture(r,step);const auto others=remote_inventory_peers(r,step);
         if(!after||!(*after==*result.state)||!others||!same_independent_equipment_peers(*peers,*others)||
            (result.status==gear::Status::denied&&!(*after==before))||!gear::journal().finish(role))return remote_inventory_fault(r);
@@ -390,7 +394,7 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
         if(jacket){reply.native_jacket_activate=equip;reply.native_jacket_deactivate=!equip;}
         else if(belt){reply.native_medusa_belt=belt_equip;reply.native_medusa_unbelt=!belt_equip;}
         else if(echo){reply.native_echo_activate=echo_equip;reply.native_echo_deactivate=!echo_equip;}
-        else{if(cycle)reply.native_weapon_cycle=true;if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);}
+        else{if(cycle)reply.native_weapon_cycle=true;if(mode)reply.native_weapon_mode=true;if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);}
         if(!na::matches_verb(verb,reply))return remote_inventory_fault(r);
         if(reload)r.participant->note_paid_pm(step,true,denied.weapon.rounds==0);
         return reply;
@@ -650,7 +654,7 @@ void remote_inventory_frame(Row& r,u64 step){
         if(verb==na::Verb::refresh_weapon)return remote_inventory_outcome(r,*now,step,na::Status::applied);
         if(!remote_native_inventory::available(verb,readiness))return remote_inventory_outcome(r,*now,step,na::Status::denied);
         if(verb==na::Verb::fire_pm_flight)return remote_pm_discharge(r,*now,step,accepted);
-        if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::jacket_active_verb(verb)||na::echo_active_verb(verb)||na::medusa_belt_verb(verb))return remote_inventory_gear(r,*now,step,verb);
+        if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::weapon_mode_verb(verb)||na::jacket_active_verb(verb)||na::echo_active_verb(verb)||na::medusa_belt_verb(verb))return remote_inventory_gear(r,*now,step,verb);
         if(verb==na::Verb::pickup_medkit)return remote_inventory_pickup_begin(r,*now,step);
         if(verb==na::Verb::pickup_weapon||verb==na::Verb::pickup_ammo)return remote_inventory_pickup_begin(r,*now,step,verb);
         if(na::echo_verb(verb)||na::medusa_verb(verb)||remote_native_inventory::box_action(verb))return remote_inventory_pickup_begin(r,*now,step,verb);

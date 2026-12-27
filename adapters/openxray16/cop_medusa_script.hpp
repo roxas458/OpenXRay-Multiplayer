@@ -2,6 +2,20 @@
 #include "cop_world_supply_script.hpp"
 #include "script_binder_object.h"
 #include "script_game_object.h"
+#include "managed_world_drop.hpp"
+#include "stock_level_condition_native.hpp"
+#include "stock_alife_info_binding_native.hpp"
+#include "stock_quest_witness.hpp"
+#include "Actor.h"
+#include "Level.h"
+#include "xrServer.h"
+#include "alife_simulator.h"
+#include "alife_graph_registry.h"
+#include "alife_level_registry.h"
+#include "alife_object_registry.h"
+#include "alife_registry_container.h"
+#include "alife_registry_wrappers.h"
+#include <set>
 
 // Original CoP uses a native CGraviArtefact AND a Lua frontend binder.
 // Keep ordinary loose items eligible only after proving the actual loaded
@@ -157,5 +171,215 @@ inline bool ordinary(u16 id,CGameObject* object)noexcept{
         lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
         return !result&&out.ok;
     }catch(...){return false;}
+}
+
+// Anomaly-owned artefacts are not ordinary loose objects. The actual original
+// binder owns their path/point rows and counted population until stock take.
+// This closed lane reproduces only the exact original removal bookkeeping,
+// in a verified PDA no-op branch (Zaton/Pripyat, scanner flag absent). We do
+// not invoke the canonical actor's pickup callback or fabricate its statistics.
+namespace wp=managed_supply::world_pickup;
+struct AnomalyOriginal{Original ordinary;std::array<Bytes,3> codes;};
+inline constexpr Pin pda_input{"pda.script",12588,UINT64_C(0xe235710ca756d20),{{0xe8,0xdb,0xe6,0x84,0xe2,0xd5,0x0f,0xd8,0x3e,0x2c,0x5a,0x64,0xf2,0x6c,0x70,0xca,0x3d,0x3d,0x04,0x15}}};
+inline std::optional<std::string> anomaly_slice(const Pin& pin,unsigned begin,unsigned end){
+    if(begin>=end||end>pin.length||end-begin>1200||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
+    string_path file{};if(!FS.update_path(file,"$game_scripts$",pin.name,false))return {};
+    const auto* desc=FS.GetFileDesc(file);if(!desc||desc->size_real!=pin.length||!desc->size_compressed)return {};
+    struct Close{IReader* p;~Close(){if(p)FS.r_close(p);}} in{FS.r_open(file)};
+    if(!in.p||in.p->length()!=pin.length||!in.p->pointer())return {};
+    const auto* bytes=static_cast<const u8*>(in.p->pointer());u64 digest=UINT64_C(14695981039346656037);
+    for(std::size_t n=0;n<pin.length;++n){digest^=bytes[n];digest*=UINT64_C(1099511628211);}
+    if(digest!=pin.stamp||crypto::xr_sha1::calculate(bytes,static_cast<u32>(pin.length))!=pin.sha)return {};
+    return std::string(reinterpret_cast<const char*>(bytes+begin),end-begin);
+}
+inline std::optional<AnomalyOriginal> anomaly_installed()noexcept{
+    try{
+        const auto ordinary=cop_medusa::installed();if(!ordinary)return {};
+        // Precise local source ranges of the installed originals. No retail
+        // function body is shipped or executed. Compile three lone leaves.
+        const auto take=anomaly_slice(inputs[2],13160,13478);
+        const auto pda=anomaly_slice(pda_input,11444,12586);
+        const auto info=anomaly_slice(cop_supply::inputs[3],4703,4783);
+        if(!take||!pda||!info)return {};
+        struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+        if(!scratch.vm)return {};AnomalyOriginal out{*ordinary,{}};
+        const std::array<std::string,3> bodies{{"return function(self,obj)"+*take,"local change_objects_tbl;return function()"+*pda,"local aa;return function(info_id)"+*info}};
+        for(unsigned n=0;n<bodies.size();++n){lua_settop(scratch.vm,0);
+            if(luaL_loadbuffer(scratch.vm,bodies[n].data(),bodies[n].size(),"=oxrmp_anomaly_take_shape")||lua_pcall(scratch.vm,0,1,0))return {};
+            const auto leaf=code(scratch.vm,1,n?1:0);if(!leaf)return {};out.codes[n]=*leaf;}
+        return out;
+    }catch(...){return {};}
+}
+inline bool exact_anomaly_code(lua_State* vm,int fn,const AnomalyOriginal& source,unsigned which){
+    const auto actual=code(vm,fn,which?1:0);return actual&&*actual==source.codes[which];
+}
+inline std::optional<unsigned> exact_uint(lua_State* vm,int at,unsigned max){
+    if(lua_type(vm,at)!=LUA_TNUMBER)return {};const auto n=lua_tonumber(vm,at);
+    return std::isfinite(n)&&n>=0&&n<=max&&n==std::floor(n)?std::optional<unsigned>(unsigned(n)):std::nullopt;
+}
+inline std::optional<std::string> exact_way(lua_State* vm,int at){
+    if(lua_type(vm,at)!=LUA_TSTRING)return {};std::size_t size{};const auto* raw=lua_tolstring(vm,at,&size);
+    if(!raw||!size||size>128||std::memchr(raw,0,size))return {};return std::string(raw,size);
+}
+inline int exact_table(lua_State* vm,int fields,const char* key){
+    return raw_member(vm,fields,key)&&plain(vm,lua_gettop(vm))?lua_gettop(vm):0;
+}
+inline int row(lua_State* vm,int table,u16 id){lua_pushinteger(vm,id);lua_rawget(vm,table);return lua_gettop(vm);}
+inline bool absent(lua_State* vm,int table,u16 id){const bool empty=lua_isnil(vm,row(vm,table,id));lua_pop(vm,1);return empty;}
+inline void erase(lua_State* vm,int table,u16 id){lua_pushinteger(vm,id);lua_pushnil(vm);lua_rawset(vm,table);}
+inline bool scanner_flag_absent()noexcept{
+    try{
+        if(!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||!g_actor||g_actor!=Actor()||g_actor->ID()!=0||!g_actor->getReady()||g_actor->getDestroy()||!g_actor->g_Alive()||
+           !g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife()||!ai().alife().initialized()||!Level().Server)return false;
+        const auto& sim=ai().alife();const auto* entity=sim.graph().actor();const auto* host=Level().Server->GetServerClient();
+        if(!entity||entity->ID!=0||!host||entity->owner!=host||host->owner!=entity||host->ID.value()!=1||!host->flags.bLocal||!host->flags.bConnected||Level().Server->ID_to_client(host->ID)!=host||
+           Level().Server->ID_to_entity(0)!=entity||sim.objects().object(0,true)!=entity||Level().Objects.net_Find(0)!=g_actor)return false;
+        const auto& registry=sim.registry(static_cast<CInfoPortionRegistry*>(nullptr));
+        const auto* canonical=stock_quest::owner_rows(registry);const auto* installed=g_actor->m_known_info_registry->registry().objects_ptr();
+        if(canonical!=installed||(canonical&&canonical->size()>8192))return false;
+        std::set<std::string> seen;
+        if(canonical)for(const auto& item:*canonical){const auto* flag=item.info_id.c_str();if(!flag||!*flag||std::strlen(flag)>128||!seen.insert(flag).second||!std::strcmp(flag,"jup_b32_scanner_reward"))return false;}
+        const auto* level=Level().name().c_str();return level&&(!std::strcmp(level,"zaton")||!std::strcmp(level,"pripyat"));
+    }catch(...){return false;}
+}
+inline bool pda_noop(lua_State* vm,int method,const AnomalyOriginal& original){
+    if(!scanner_flag_absent()||!resolve(vm,method,"pda"))return false;const int module_index=lua_gettop(vm);
+    if(!module(vm,"pda")||!lua_rawequal(vm,module_index,-1)||!raw_member(vm,module_index,"change_anomalies_names"))return false;
+    const int pda=lua_gettop(vm);if(!exact_anomaly_code(vm,pda,original,1)||!environment(vm,pda,"pda")||!resolve(vm,pda,"has_alife_info"))return false;
+    const int helper=lua_gettop(vm);if(!exact_anomaly_code(vm,helper,original,2)||!environment(vm,helper,nullptr))return false;
+    const auto* up=lua_getupvalue(vm,helper,1);
+    if(!up||std::strcmp(up,"aa")||!stock_alife_condition::binding::exact_binding(vm,lua_gettop(vm),ai().get_alife())||lua_getupvalue(vm,helper,2))return false;
+    lua_settop(vm,pda);const auto* pda_up=lua_getupvalue(vm,pda,1);
+    if(!pda_up||std::strcmp(pda_up,"change_objects_tbl")||!plain(vm,lua_gettop(vm))||lua_getupvalue(vm,pda,2))return false;
+    lua_settop(vm,pda);if(!resolve(vm,pda,"level"))return false;const int level=lua_gettop(vm);
+    namespace names=stock_level_condition::detail;
+    const auto& registered=names::registered;if(registered.vm!=vm||!names::rooted(vm,level,1)||!raw_member(vm,level,"name"))return false;
+    const int name=lua_gettop(vm);if(!names::rooted(vm,name,2)||lua_tocfunction(vm,name)!=registered.function)return false;
+    for(unsigned n=1;n<=registered.upvalues;++n){if(!lua_getupvalue(vm,name,int(n))||!names::rooted(vm,lua_gettop(vm),int(2+n)))return false;lua_pop(vm,1);}
+    return !lua_getupvalue(vm,name,int(registered.upvalues+1));
+}
+enum class AnomalyPhase{observe,take,after_take,finish};
+struct AnomalyQuery{
+    u16 id{};CGameObject* object{};const AnomalyOriginal* original{};const wp::AnomalySource* prior{};
+    AnomalyPhase phase{};wp::AnomalySource result;bool ok{};
+};
+inline int inspect_anomaly(lua_State* vm){
+    auto* out=static_cast<AnomalyQuery*>(lua_touserdata(vm,1));
+    if(!out||!out->original||!out->id||out->id==UINT16_MAX||!lua_checkstack(vm,384)||!g_pGameLevel||!Level().Server||!g_ai_space||!ai().get_alife())return 0;
+    const bool present=out->phase==AnomalyPhase::observe||out->phase==AnomalyPhase::take;
+    if(out->object){auto* binder=out->object->GetScriptBinderObject();
+        if(!binder||!binder->m_object||&binder->m_object->object()!=out->object||out->object->ID()!=out->id)return 0;
+        const auto* cls=klass(vm,"bind_artefact","artefact_binder");
+        if(!cls||!luabind::get_back_reference(vm,binder)||!exact_instance(vm,lua_gettop(vm),cls,"artefact_binder")||
+           !native_cleanup(vm,lua_gettop(vm),out->original->ordinary))return 0;
+        lua_settop(vm,1);if(!storage(vm,out->id,binder->m_object))return 0;
+    }else if(present||!storage(vm,out->id,nullptr))return 0;
+    lua_settop(vm,1);if(!story_absent(vm,out->id,out->original->ordinary))return 0;
+    lua_settop(vm,1);if(!treasure_absent(vm,out->id,out->original->ordinary))return 0;
+    lua_settop(vm,1);if(!module(vm,"bind_anomaly_zone"))return 0;const int mod=lua_gettop(vm);
+    const int ways=exact_table(vm,mod,"artefact_ways_by_id"),points=exact_table(vm,mod,"artefact_points_by_id"),parents=exact_table(vm,mod,"parent_zones_by_artefact_id");
+    if(!ways||!points||!parents)return 0;
+    const int parent=row(vm,parents,out->id);const auto* cls=klass(vm,"bind_anomaly_zone","anomaly_zone_binder");
+    if(!cls||!exact_instance(vm,parent,cls,"anomaly_zone_binder"))return 0;
+    const auto* instance=luabind::detail::get_instance(vm,parent);
+    auto* native=instance?static_cast<CScriptBinderObject*>(instance->get_instance(luabind::detail::registered_class<CScriptBinderObject>::id).first):nullptr;
+    if(!native)return 0;
+    // The global parent map may retain an old Lua userdata even after its
+    // former stock zone unloads. Locate the actual live native binder by
+    // pointer comparison BEFORE dereferencing its script or object pointer.
+    auto& objects=Level().Objects;const auto total=objects.o_count();if(total>8192)return 0;
+    CGameObject* zone_owner=nullptr;
+    for(u32 n=0;n<total;++n){auto* candidate=smart_cast<CGameObject*>(objects.o_get_by_iterator(n));
+        if(candidate&&candidate->GetScriptBinderObject()==native){if(zone_owner)return 0;zone_owner=candidate;}}
+    if(!zone_owner||!native->m_object||&native->m_object->object()!=zone_owner||
+       !luabind::get_back_reference(vm,native)||!lua_rawequal(vm,parent,-1))return 0;
+    auto& zone=*zone_owner;const auto zone_id=zone.ID();auto& sim=ai().alife();auto* host=Level().Server->GetServerClient();
+    auto* entity=dynamic_cast<CSE_ALifeObject*>(Level().Server->ID_to_entity(zone_id));
+    if(!zone_id||zone_id==UINT16_MAX||zone_id==out->id||zone.GetScriptBinderObject()!=native||!zone.Local()||!zone.getReady()||!zone.is_spawned()||zone.getDestroy()||zone.object_removed()||
+       Level().Objects.net_Find(zone_id)!=&zone||!host||!host->flags.bLocal||!host->flags.bConnected||host->ID.value()!=1||!entity||entity->owner!=host||
+       entity->ID!=zone_id||!entity->m_bALifeControl||!entity->m_bOnline||entity->m_alife_simulator!=&sim||sim.objects().object(zone_id,true)!=entity||sim.graph().level().object(zone_id,true)!=entity)return 0;
+    const int safe_top=lua_gettop(vm);if(!storage(vm,zone_id,native->m_object))return 0;
+    lua_settop(vm,safe_top);const auto* zone_name=zone.cName().c_str();if(!zone_name||!*zone_name||std::strlen(zone_name)>128||!module(vm,"db"))return 0;
+    const int db_table=exact_table(vm,lua_gettop(vm),"anomaly_by_name");if(!db_table||!raw_member(vm,db_table,zone_name)||!lua_rawequal(vm,parent,-1))return 0;
+    lua_settop(vm,safe_top);lua_getfenv(vm,parent);const int fields=lua_gettop(vm);
+    if(!lua_istable(vm,fields)||!lua_getmetatable(vm,fields))return 0;instance->crep()->get_table(vm);
+    if(!lua_rawequal(vm,-1,-2))return 0;lua_pop(vm,2);
+    const int local_ways=exact_table(vm,fields,"artefact_ways_by_id"),local_points=exact_table(vm,fields,"artefact_points_by_id");
+    if(!local_ways||!local_points||!raw_member(vm,fields,"spawned_count"))return 0;
+    const auto count=exact_uint(vm,lua_gettop(vm),64);lua_pop(vm,1);if(!count)return 0;
+    if(!raw_member(vm,fields,"disabled")||!lua_isboolean(vm,-1)||lua_toboolean(vm,-1))return 0;lua_pop(vm,1);
+    if(!raw_member(vm,fields,"turned_off")||!lua_isboolean(vm,-1)||lua_toboolean(vm,-1))return 0;lua_pop(vm,1);
+    if(!member(vm,parent,"on_artefact_take"))return 0;const int take=lua_gettop(vm);
+    if(!exact_anomaly_code(vm,take,*out->original,0)||!environment(vm,take,"bind_anomaly_zone"))return 0;
+    if(present&&!pda_noop(vm,take,*out->original))return 0;
+    lua_settop(vm,local_points);
+    wp::AnomalySource source{vm,&zone,static_cast<const CSE_Abstract*>(entity),native,lua_topointer(vm,ways),lua_topointer(vm,points),lua_topointer(vm,parents),
+        lua_topointer(vm,fields),lua_topointer(vm,local_ways),lua_topointer(vm,local_points),zone_id,zone.spawn_time(),{}};
+    // Compare the entire original zone roster to both global maps and real
+    // ALife artefact objects. No phantom count or stale path entry qualifies.
+    lua_pushnil(vm);while(lua_next(vm,local_ways)){
+        if(source.roster.size()>=64)return 0;const auto id=exact_uint(vm,lua_gettop(vm)-1,UINT16_MAX-1);
+        const auto way=exact_way(vm,lua_gettop(vm));if(!id||!*id||!way)return 0;const auto art_id=u16(*id);const int top=lua_gettop(vm);
+        const auto point=exact_uint(vm,row(vm,local_points,art_id),255);const auto global_way=exact_way(vm,row(vm,ways,art_id));
+        const auto global_point=exact_uint(vm,row(vm,points,art_id),255);row(vm,parents,art_id);
+        auto* art=dynamic_cast<CSE_ALifeItemArtefact*>(sim.objects().object(art_id,true));
+        if(!point||global_way!=way||global_point!=point||!lua_rawequal(vm,parent,-1)||!art||art->ID!=art_id||
+           !art->m_bALifeControl||art->m_alife_simulator!=&sim||art->ID_Parent!=UINT16_MAX)return 0;
+        source.roster.push_back({art_id,std::uint8_t(*point),*way});lua_settop(vm,top);lua_pop(vm,1);
+    }
+    std::sort(source.roster.begin(),source.roster.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    if(source.roster.size()!=*count||!wp::valid(source,present?out->id:0))return 0;
+    const auto has=[&](u16 id){return std::any_of(source.roster.begin(),source.roster.end(),[&](const auto& a){return a.id==id;});};
+    unsigned seen=0;lua_pushnil(vm);while(lua_next(vm,local_points)){
+        const auto id=exact_uint(vm,lua_gettop(vm)-1,UINT16_MAX-1);if(!id||!*id||!has(u16(*id))||++seen>*count)return 0;lua_pop(vm,1);}
+    if(seen!=*count)return 0;
+    // Original stock take intentionally retains a parent reference for its
+    // surviving public inventory ID. Stale parent-only entries are legal;
+    // a global path/point owned by this zone but omitted locally is NOT.
+    seen=0;lua_pushnil(vm);while(lua_next(vm,parents)){
+        if(++seen>65534)return 0;
+        if(lua_rawequal(vm,parent,-1)){const auto id=exact_uint(vm,lua_gettop(vm)-1,UINT16_MAX-1);if(!id||!*id)return 0;
+            const bool w=absent(vm,ways,u16(*id)),p=absent(vm,points,u16(*id));if(w!=p||(!w&&!has(u16(*id)))||(w&&has(u16(*id))))return 0;}
+        lua_pop(vm,1);
+    }
+    if(present!=has(out->id)||(!present&&(!absent(vm,ways,out->id)||!absent(vm,points,out->id)||!absent(vm,local_ways,out->id)||!absent(vm,local_points,out->id))))return 0;
+    if(out->prior&&!source.same_owner(*out->prior))return 0;
+    if(out->phase==AnomalyPhase::take){
+        if(!out->prior||source.roster!=out->prior->roster||!present||!*count)return 0;
+        // Same original on_artefact_take writes, after exact loaded method
+        // and no-op PDA branch are proved. Existing keys only, no Lua hooks
+        // or actor-zero quest/statistics callback. One pickup journal owns it.
+        erase(vm,ways,out->id);erase(vm,points,out->id);erase(vm,local_ways,out->id);erase(vm,local_points,out->id);
+        lua_pushliteral(vm,"spawned_count");lua_pushinteger(vm,int(*count)-1);lua_rawset(vm,fields);
+    }else if(out->phase==AnomalyPhase::finish){
+        if(present||out->object||!out->prior||Level().Objects.net_Find(out->id)||Level().Server->ID_to_entity(out->id)||sim.objects().object(out->id,true))return 0;
+        // Actual native public ID is now destroyed, not retained in actor0's
+        // ordinary inventory. Retire only that exact orphan parent record.
+        erase(vm,parents,out->id);if(!absent(vm,parents,out->id))return 0;
+    }
+    out->result=std::move(source);out->ok=true;return 0;
+}
+inline std::optional<wp::AnomalySource> anomaly_read(u16 id,CGameObject* object,AnomalyPhase phase,const wp::AnomalySource* before=nullptr)noexcept{
+    try{
+        if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return {};
+        auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return {};
+        const auto expected=anomaly_installed();if(!expected)return {};
+        AnomalyQuery out{id,object,&*expected,before,phase,{},false};const int top=lua_gettop(vm);
+        const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
+        const auto rc=lua_cpcall(vm,inspect_anomaly,&out);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+        return !rc&&out.ok?std::optional<wp::AnomalySource>(std::move(out.result)):std::nullopt;
+    }catch(...){return {};}
+}
+inline std::optional<wp::AnomalySource> anomaly_source(u16 id,CGameObject& object)noexcept{return anomaly_read(id,&object,AnomalyPhase::observe);}
+inline bool anomaly_take(u16 id,CGameObject& object,const wp::AnomalySource& prior)noexcept{
+    try{const auto paid=anomaly_read(id,&object,AnomalyPhase::take,&prior);if(!paid)return false;
+    auto expected=prior.roster;const auto row=std::find_if(expected.begin(),expected.end(),[&](const auto& item){return item.id==id;});
+    if(row==expected.end())return false;expected.erase(row);
+    const auto after=anomaly_read(id,&object,AnomalyPhase::after_take,&prior);
+    return after&&after->roster==expected;
+    }catch(...){return false;}
+}
+inline bool anomaly_finish(u16 id,const wp::AnomalySource& prior)noexcept{
+    return anomaly_read(id,nullptr,AnomalyPhase::finish,&prior).has_value()&&ordinary(id,nullptr);
 }
 }

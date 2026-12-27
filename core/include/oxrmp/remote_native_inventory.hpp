@@ -17,7 +17,7 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
 constexpr bool supported(na::Verb op)noexcept{
     return op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||
-        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
+        op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::weapon_mode_verb(op)||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
@@ -92,7 +92,7 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
     }
     else if(req.verb==na::Verb::equip_pm||req.verb==na::Verb::holster_pm){
         if(!na::weapon_follows(req.verb,before,reply.value))return false;projected.weapon=reply.value.weapon;
-    }else if(req.verb==na::Verb::reload_pm||req.verb==na::Verb::fire_pm_flight||req.verb==na::Verb::cycle_weapon){
+    }else if(req.verb==na::Verb::reload_pm||req.verb==na::Verb::fire_pm_flight||req.verb==na::Verb::cycle_weapon||na::weapon_mode_verb(req.verb)){
         // No requested ammo amount, target, muzzle, hit or damage. The
         // actual settled stock source is the only evidence for one spend.
         if(!na::weapon_follows(req.verb,before,reply.value))return false;

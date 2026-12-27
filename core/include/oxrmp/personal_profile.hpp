@@ -165,7 +165,7 @@ inline bool retains_condition_knowledge(const State& before,const State& after) 
     if(before.native_worn&&after.outfit==before.native_worn->logical&&!after.native_worn)return false;
     for(const auto& old:before.items)if(old.condition_bits){
         const auto item=std::find_if(after.items.begin(),after.items.end(),[&](const auto& row){return row.id==old.id;});
-        if(item!=after.items.end()&&(item->kind!=old.kind||!item->condition_bits||!(item->native_weapon==old.native_weapon)||!(item->native_outfit==old.native_outfit)))return false;
+        if(item!=after.items.end()&&(item->kind!=old.kind||!item->condition_bits||!native_weapon::retains_identity(old.native_weapon,item->native_weapon)||!(item->native_outfit==old.native_outfit)))return false;
     }
     return true; // an actually removed item has no condition to retain
 }

@@ -227,8 +227,13 @@ int main(){
         const auto* second_row=pi::select_member(*group,secondary[1]->binding());CHECK(first_row&&second_row);
         const managed_supply::Source first{profile,*campaign,key,*first_row,*group},second{profile,*campaign,key,*second_row,*group};
         CHECK(bank.empty()&&bank.can_add(key,7));
-        CHECK(!bank.remember(key,7,std::move(*primary))&&bank.empty()); // only a secondary proof
-        CHECK(bank.remember(key,7,std::move(*secondary[0]))&&bank.remember(key,7,std::move(*secondary[1]))&&bank.size()==2);
+        std::vector<std::optional<pi::FirstEnrollment>> legacy;
+        legacy.emplace_back(std::move(*primary));legacy.emplace_back(std::move(*secondary[0]));legacy.emplace_back(std::move(*secondary[1]));
+        // A non-authenticated cohort's genuine legacy first receipts are
+        // still not proof of an actual authenticated armed stock cohort.
+        CHECK(!bank.remember_cohort(key,7,*group,legacy)&&bank.empty()&&legacy[0]&&legacy[1]&&legacy[2]);
+        CHECK(!bank.remember(key,7,std::move(*legacy[0]))&&bank.empty()); // legacy primary is not remotely bankable
+        CHECK(bank.remember(key,7,std::move(*legacy[1]))&&bank.remember(key,7,std::move(*legacy[2]))&&bank.size()==2);
         CHECK(bank.contains(first.member.key)&&bank.contains(second.member.key));
         auto wrong=second;++wrong.checkpoint.receipt;
         CHECK(!bank.can_add(wrong.checkpoint,7)&&!bank.take(wrong,7)&&bank.size()==2);

@@ -273,7 +273,6 @@ private:
     struct RemotePrepared{
         remote_prepared_ruck::Plan plan;
         std::unique_ptr<managed_supply::StockRuck> bag;
-        std::optional<pending_inventory::FirstEnrollment> first;
         explicit RemotePrepared(remote_prepared_ruck::Plan p):plan(std::move(p)){}
     };
 #endif
