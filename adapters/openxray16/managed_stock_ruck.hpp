@@ -962,9 +962,10 @@ public:
     // witnesses are required for every one of the selected existing objects.
     std::optional<debit::Plan> debit_plan(const personal::State& expected,personal::Kind kind,u16 count,
                                          const Exact& actual,const Own& owned,debit::Mode mode=debit::Mode::ordinary) const{
-        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine))return {};
+        if(!owned||(mode!=debit::Mode::ordinary&&mode!=debit::Mode::worn_medicine&&mode!=debit::Mode::worn_consumable))return {};
         const auto before=capture(actual);if(!before||!(*before==expected))return {};
-        const auto after=mode==debit::Mode::worn_medicine?debit::project_worn_medicine(*before,kind,count):debit::project(*before,kind,count);if(!after)return {};
+        const auto after=mode==debit::Mode::worn_consumable?debit::project_worn_consumable(*before,kind,count):
+            mode==debit::Mode::worn_medicine?debit::project_worn_medicine(*before,kind,count):debit::project(*before,kind,count);if(!after)return {};
         debit::Plan plan{kind,count,*before,*after,{},identity_.mark(),mode};plan.units.reserve(count);
         for(const auto& u:units_){
             if(u.kind!=kind)continue;

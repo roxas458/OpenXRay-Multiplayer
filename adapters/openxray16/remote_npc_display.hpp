@@ -12,6 +12,7 @@
 #include "native_pm_sound.hpp"
 #endif
 #include "native_creature_cycle.hpp"
+#include "stock_party_gait_native.hpp"
 #include "native_stalker_sight.hpp"
 #include "corpse_rig_native.hpp"
 #include "held_visual.hpp"
@@ -83,6 +84,8 @@ inline std::optional<float> pick_render_mesh(SpatialBase& spatial,IRenderable& r
 #endif
 class Mesh final:public SpatialBase,public RenderableBase {
     bool animated_=false,gait_attempted_=false,moving_=false;Direction moving_direction_=Direction::forward;
+    party_gait::Gait party_gait_=party_gait::Gait::unknown;Direction party_gait_direction_=Direction::forward;
+    visual_overlay::PartMask party_leg_parts_{};
     const bool monster_model_;
     std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
@@ -138,6 +141,32 @@ class Mesh final:public SpatialBase,public RenderableBase {
         const auto authored=motion_parts(anim,bones,motion);if(!authored)return false;
         const auto playable=visual_overlay::PartMask(observed_.gait_parts(authored)&~creature_cycle_.active_parts());if(!playable)return false;
         play_parts(anim,motion,playable,mixing);return true;
+    }
+
+    bool play_party_gait(IKinematicsAnimated& anim,IKinematics& bones,party_gait::Gait gait,Direction direction){
+        const auto clip=stock_party_gait::resolve(anim,bones,gait,direction);if(!clip)return false;
+        const auto part=visual_overlay::PartMask(1u<<clip->part);
+        if(motion_parts(anim,bones,clip->id)!=part||(observed_.active_parts()&part)||(creature_cycle_.active_parts()&part))return false;
+        // Exact stock lower-body loop only; a paid weapon/torso action
+        // change must not restart this same already playing leg clip.
+        const auto count=anim.LL_PartBlendsCount(clip->part);if(count>32)return false;
+        bool playing=false;
+        for(u32 n=0;n<count;++n){
+            const auto* blend=anim.LL_PartBlend(clip->part,n);
+            if(!blend||blend->Callback||blend->CallbackParam)return false;
+            if(blend->playing&&blend->blend_state()==CBlend::eAccrue&&blend->motionID==clip->id)playing=true;
+        }
+        if(!playing){
+            const auto* blend=anim.PlayCycle(clip->part,clip->id,animated_?TRUE:FALSE,nullptr,nullptr);
+            if(!blend||blend->motionID!=clip->id||blend->Callback||blend->CallbackParam)return false;
+        }
+        party_leg_parts_=part;return true;
+    }
+    void retire_party_gait(IKinematicsAnimated& anim){
+        // No callback-bearing/paid action ownership is retired by loss of
+        // an optional gait witness. The normal fallback owns only free legs.
+        retire_parts(anim,visual_overlay::PartMask(party_leg_parts_&~observed_.active_parts()&~creature_cycle_.active_parts()));
+        party_leg_parts_=0;
     }
 
     // Correct only an already started renderer-owned ordinary finite
@@ -259,7 +288,8 @@ public:
     void place(const Fvector& position,float yaw,bool moving,Direction direction=Direction::forward,const visual_overlay::Row* overlay=nullptr,std::uint64_t actual_shot=0,
         const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0,
         const native_npc_perception::ExtraCycles* extra=nullptr,const native_npc_perception::SightPose* sight=nullptr,
-        const remote_live_scene::DeathPresentation* remote_death=nullptr){
+        const remote_live_scene::DeathPresentation* remote_death=nullptr,
+        party_gait::Gait gait=party_gait::Gait::unknown,Direction gait_direction=Direction::forward){
         if(!skeletal()||(remote_death&&(!overlay||!supports_remote_death(*overlay,*remote_death)))){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -311,9 +341,11 @@ public:
             if(retired_native||(previously_native&&!native_cycle))gait_attempted_=false;
             if(native_cycle)animated_=true;
             const bool native_full=native_cycle&&monster_model_;
+            if(!party_gait::looping_move(gait))gait_direction=Direction::forward;
+            const bool gait_changed=gait!=party_gait_||gait_direction!=party_gait_direction_;
             // Real humanoid pairs own only their respective authored parts. Preserve
             // exact held/action torso parts and the old disjoint gait fallback.
-            if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed)){
+            if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed||gait_changed)){
                 bool started=false;
                 const auto try_cycles=[&](const auto& cycles){
                     for(auto* cycle:cycles){
@@ -330,10 +362,14 @@ public:
                     if(moving){const char* cycles[]={"stand_walk_fwd_0","stand_walk_0"};started=try_cycles(cycles);}
                     else{const char* cycles[]={"stand_idle_0"};started=try_cycles(cycles);}
                 }else{
-                    const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
-                    const std::string walk=std::string("norm_walk_")+suffix+"_0";
-                    const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
-                    started=try_cycles(cycles);
+                    if(gait!=party_gait::Gait::unknown)started=play_party_gait(*anim,*bones,gait,gait_direction);
+                    if(!started){
+                        if(party_leg_parts_)retire_party_gait(*anim);
+                        const auto* suffix=direction==Direction::backward?"back":direction==Direction::left?"ls":direction==Direction::right?"rs":"fwd";
+                        const std::string walk=std::string("norm_walk_")+suffix+"_0";
+                        const char* cycles[]={moving?walk.c_str():"norm_idle_0",moving?"norm_walk_fwd_0":"stand_idle_0",moving?"walk_0":"idle_0","idle_0"};
+                        started=try_cycles(cycles);
+                    }
                 }
                 // Only a locally available stock humanoid aim/idle fallback.
                 // Never impose actor torso partitions on a mutant skeleton.
@@ -343,7 +379,7 @@ public:
                     const auto idle=anim->ID_Cycle_Safe(name.c_str());started=play_gait(*anim,*bones,idle,TRUE)||started;
                 }
                 if(started)animated_=true;
-                gait_attempted_=true;moving_=moving;moving_direction_=direction;
+                gait_attempted_=true;moving_=moving;moving_direction_=direction;party_gait_=gait;party_gait_direction_=gait_direction;
             }
             // Play only on observed state/clip change; repeated reliable
             // snapshots must not retrigger a one-shot reload/death animation.
@@ -658,13 +694,17 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            std::uint64_t paid=0;
-            if(paid_party&&exact&&exact->clip){
+            std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;
+            if(paid_party){
                 const auto stamp=paid_party->stamps.find(row.visual);
-                if(stamp!=paid_party->stamps.end()&&stamp->second.action.serial&&
-                   exact->actual&&exact->actual->held_model==stamp->second.action.held_model)paid=stamp->second.action.serial;
+                if(stamp!=paid_party->stamps.end()){
+                    if(party_gait::matches(stamp->second.gait,row.moving,row.direction))gait=stamp->second.gait;
+                    if(exact&&exact->clip&&stamp->second.action.serial&&
+                       exact->actual&&exact->actual->held_model==stamp->second.action.held_model)paid=stamp->second.action.serial;
+                }
             }
-            if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid);
+            if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid,
+                nullptr,0,0,nullptr,nullptr,nullptr,gait,row.direction);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
@@ -1149,7 +1189,8 @@ private:
             if(s==p.stamps.end()||slot==p.slots.end()||slot->second!=s->second.slot||
                slot->second<2||slot->second>bootstrap::max_managed_guests+1||!slots.insert(slot->second).second||
                !s->second.birth||!s->second.role||!s->second.step||s->second.birth==installed.scope.identity.birth||
-               s->second.role==installed.solved.role||!native_pm_presentation::valid(s->second.action))return {};
+               s->second.role==installed.solved.role||!native_pm_presentation::valid(s->second.action)||
+               !party_gait::matches(s->second.gait,row.moving,row.direction))return {};
         }
         if(p.gear){
             if(!nc::valid(*p.gear)||!nc::timed_snapshot(p.gear->op)||p.gear->sequence!=p.serial||

@@ -108,6 +108,7 @@ class HostParticipant final {
     managed_medkit::WoundRestore wound_medicine_;
     const CCustomOutfit* worn_medicine_armor_{}; // pointer identity only, always reborrow committed_jacket()
     lifetime::Mark worn_medicine_role_;
+    bool worn_medicine_radiation_paid_{}; // actual stock antirad timer, never a belt dose
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
     bool prepare_damage_bones(const CCustomOutfit* armor=nullptr);
@@ -146,8 +147,8 @@ class HostParticipant final {
     std::optional<std::optional<managed_survival::Snapshot>> capture_survival_info(u64 step)const noexcept;
     bool bind_survival_info(u64 step,const std::optional<managed_survival::Snapshot>& saved,bool fresh)noexcept;
     void reset_survival_info()noexcept;
-    std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&)const noexcept;
-    bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&)noexcept;
+    std::optional<managed_metabolism::SupplyEffect> preview_metabolism_supply(u64 step,const managed_consumable::Recipe&,const CCustomOutfit* armor=nullptr)const noexcept;
+    bool apply_metabolism_supply(u64 step,const managed_consumable::Recipe&,const managed_metabolism::SupplyEffect&,const CCustomOutfit* armor=nullptr)noexcept;
     // One staged private sleep receipt. No arbitrary clock, power or health
     // write API: only Registry's exact original stock clock transaction calls.
     struct SleepCondition {

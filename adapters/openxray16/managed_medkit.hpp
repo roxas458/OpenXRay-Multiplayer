@@ -55,6 +55,7 @@ class WoundRestore final {
     float hp_left_{},bleeding_left_{},radiation_left_{};Rates rates_;
 public:
     bool active()const noexcept{return hp_left_>0.f||bleeding_left_>0.f||radiation_left_>0.f;}
+    bool radiation_active()const noexcept{return radiation_left_>0.f;}
     void cancel()noexcept{hp_left_=bleeding_left_=radiation_left_=0.f;rates_={};}
     // Stock CActorCondition::ApplyBooster replaces only a positive booster
     // of the same type; a zero value neither disables nor extends another

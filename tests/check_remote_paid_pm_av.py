@@ -27,6 +27,6 @@ print('REMOTE_PAID_PM_AV_SOURCE_OK actual stock paid source/refill, installed fi
 
 cue=read('core/include/oxrmp/native_pm_presentation.hpp')
 ordered(cue,'native_weapon::Section section','stock_section(const Cue& c)','Section::none)return "wpn_pm"','!native_weapon::private_spec(c.section))return nullptr','native_weapon::find(c.section)','held_section','section_from_held','native_weapon::private_specs','section_id(stock->name)','valid(const Cue& c)','stock_section(c)&&c.held_model')
-ordered(core,'typed_cue_width=cue_width+2','d[2]==2||d[2]==3','cue_put','std::uint16_t(cue.section)','cue_get','native_weapon::Section(r.get(2))','typed=f.own_action.section','typed?3:2','const bool typed=d[2]==3','newer.section==old.section')
+ordered(core,'typed_cue_width=cue_width+2','d[2]==2||d[2]==3','cue_put','std::uint16_t(cue.section)','cue_get','native_weapon::Section(r.get(2))','typed=gait_wire||f.own_action.section','gait_wire?4:typed?3:2','const bool typed=d[2]>=3','newer.section==old.section')
 assert 'gear->held==av::held_section(id.action)' in view
-print('REMOTE_PAID_NATIVE_SIDEARM_AV_SOURCE_OK explicit Fort cue carries exact actual stock section; canonical OG2 unchanged and bounded OG3 only for a proven different original item')
+print('REMOTE_PAID_NATIVE_SIDEARM_AV_SOURCE_OK explicit Fort cue carries exact actual stock section; canonical OG2/OG3 unchanged, exact typed cue retained in bounded OG4 gait')

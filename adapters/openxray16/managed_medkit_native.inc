@@ -5,7 +5,7 @@ bool HostParticipant::medkit_condition(bool continuation,const CCustomOutfit* ar
     auto* level=anchor();if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!active_body_intact()||!actor_)return false;
     if(armor&&(!continuation||committed_jacket()!=armor||!ruck_||actor_->GetOutfit()!=armor||
        !actor_->inventory().m_belt.empty()||ruck_->medusa_delta_pending()||!active_role_.alive()||GodMode()))return false;
-    if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||(armor&&!worn_medicine_role_.same(active_role_))))return false;
+    if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||(armor&&(!worn_medicine_role_.same(active_role_)||worn_medicine_radiation_paid_!=wound_medicine_.radiation_active()))))return false;
     return (!continuation||!wound_clock_bound_||damage_wound_owner(armor))&&
         actor_->conditions().OXRMP_MedkitCondition(actor_,continuation&&wound_clock_bound_,armor);
 }
@@ -21,6 +21,7 @@ bool HostParticipant::apply_medkit_treatment(const managed_medkit::Recipe& r,con
     wound_medicine_=next;
     worn_medicine_armor_=armor&&next.active()?armor:nullptr;
     worn_medicine_role_=worn_medicine_armor_?active_role_:lifetime::Mark{};
+    worn_medicine_radiation_paid_=worn_medicine_armor_&&next.radiation_active();
     return true;
 }
 bool HostParticipant::apply_managed_medkit_health(float amount,bool continuation){

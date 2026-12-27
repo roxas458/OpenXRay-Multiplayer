@@ -960,6 +960,15 @@ int main(){
     CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
     auto unavailable_food=*remote_food_before;unavailable_food.consume_mask=0;
     CHECK(!ri::follows(consume_request,remote_food_receipt,unavailable_food));
+    auto worn_food_before=*remote_food_before;worn_food_before.jacket_known=worn_food_before.jacket_carried=worn_food_before.jacket_active=true;
+    worn_food_before.jacket_pickup_available=worn_food_before.echo_active=worn_food_before.echo_activation_available=worn_food_before.echo_pickup_available=false;
+    worn_food_before.medusa_pickup_available=false;worn_food_before.box_mask=0;worn_food_before.capabilities=0;
+    auto worn_food_after=*remote_food_after;worn_food_after.jacket_known=worn_food_after.jacket_carried=worn_food_after.jacket_active=true;
+    worn_food_after.jacket_pickup_available=worn_food_after.echo_active=worn_food_after.echo_activation_available=worn_food_after.echo_pickup_available=false;
+    worn_food_after.medusa_pickup_available=false;worn_food_after.box_mask=0;worn_food_after.capabilities=0;
+    CHECK(ri::available(consume_request.verb,worn_food_before)&&ri::follows(consume_request,ri::receipt(ack,consume_request.ordinal,worn_food_after),worn_food_before));
+    auto unsafe_belt_food=worn_food_before;unsafe_belt_food.echo_known=unsafe_belt_food.medusa_known=unsafe_belt_food.medusa_carried=unsafe_belt_food.medusa_belt_active=true;
+    CHECK(!ri::available(consume_request.verb,unsafe_belt_food));
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

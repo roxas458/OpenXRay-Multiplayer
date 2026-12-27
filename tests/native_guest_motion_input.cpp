@@ -423,6 +423,31 @@ int main(){
     fort.own_action.section=native_weapon::Section::fort;
     CHECK(rp::valid(fort));const auto fort_bytes=rp::wire::encode(fort);CHECK(fort_bytes[2]==3&&paid_bytes[2]==2&&fort_bytes.size()==paid_bytes.size()+2*(fort.stamps.size()+1));
     const auto fort_read=rp::wire::decode(fort_bytes.data(),fort_bytes.size());CHECK(fort_read&&fort_read->stamps[0].action==fort.stamps[0].action&&fort_read->own_action==fort.own_action);
+    // Genuine stock leg observation is an optional presentation field,
+    // independent of the paid stock action on the other authored part.
+    using Gait=party_gait::Gait;
+    auto gait_frame=fort;
+    gait_frame.stamps[0].gait=Gait::crouch_run;gait_frame.stamps[1].gait=Gait::standing_air;
+    CHECK(rp::valid(gait_frame)&&party_gait::cycle_name(Gait::crouch_run,Direction::left)=="cr_run_ls_0");
+    CHECK(party_gait::cycle_name(Gait::sprint,Direction::forward)=="norm_escape_00");
+    CHECK(party_gait::cycle_name(Gait::standing_air,Direction::forward)=="norm_jump_idle");
+    CHECK(!party_gait::matches(Gait::crouch_run,true,Direction::left,true,true,true,false));
+    CHECK(!party_gait::matches(Gait::standing_air,true,Direction::forward,false,false,true,false));
+    const auto gait_bytes=rp::wire::encode(gait_frame);
+    CHECK(gait_bytes[2]==4&&gait_bytes.size()==fort_bytes.size()+gait_frame.stamps.size());
+    const auto gait_read=rp::wire::decode(gait_bytes.data(),gait_bytes.size());
+    CHECK(gait_read&&gait_read->stamps==gait_frame.stamps&&gait_read->own_action==fort.own_action);
+    auto wrong_gait=gait_frame;wrong_gait.stamps[0].gait=Gait::sprint;
+    CHECK(!rp::valid(wrong_gait)); // cannot sprint sideways
+    wrong_gait=gait_frame;wrong_gait.stamps[0].gait=Gait(255);CHECK(!rp::valid(wrong_gait));
+    rp::Mirror gait_mirror;CHECK(gait_mirror.apply(gait_frame,receive));
+    CHECK(gait_mirror.fresh(receive)->stamps.at(21).gait==Gait::crouch_run);
+    auto withdrawn_gait=gait_frame;
+    withdrawn_gait.serial=2;withdrawn_gait.poses->sequence=withdrawn_gait.gear->sequence=withdrawn_gait.names->sequence=2;
+    withdrawn_gait.stamps[0].gait=withdrawn_gait.stamps[1].gait=Gait::unknown;
+    const auto withdrawn_bytes=rp::wire::encode(withdrawn_gait);CHECK(withdrawn_bytes[2]==3);
+    CHECK(gait_mirror.apply(withdrawn_gait,receive+milliseconds(100)));
+    CHECK(gait_mirror.fresh(receive+milliseconds(100))->stamps.at(21).gait==Gait::unknown);
     auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
     wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74;CHECK(!rp::valid(wrong_section));
     auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;

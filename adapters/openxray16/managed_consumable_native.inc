@@ -1,14 +1,14 @@
 #include "managed_consumable_native.hpp"
 
 std::optional<oxrmp::managed_metabolism::SupplyEffect> CActorCondition::OXRMP_PreviewMetabolismSupply(
-    const CActor* owner,const SMedicineInfluenceValues& value,float hp_restore,float rad_restore)const noexcept{
+    const CActor* owner,const SMedicineInfluenceValues& value,float hp_restore,float rad_restore,const CCustomOutfit* armor)const noexcept{
     namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
     try{
-        const auto before=OXRMP_CaptureMetabolism(owner);auto wounds=OXRMP_CaptureWounds(owner);
+        const auto before=OXRMP_CaptureMetabolism(owner,armor);auto wounds=OXRMP_CaptureWounds(owner,armor);
         if(!std::isfinite(hp_restore)||hp_restore<0.f||hp_restore>1.f||!std::isfinite(rad_restore)||rad_restore<0.f||rad_restore>1.f||
            !std::isfinite(m_change_v.m_fV_HealthRestore+hp_restore)||std::abs(m_change_v.m_fV_HealthRestore+hp_restore)>100.f||
            !std::isfinite(m_change_v.m_fV_Radiation+rad_restore)||m_change_v.m_fV_Radiation+rad_restore>100.f||
-           !before||!wounds||!OXRMP_MetabolismClockReady(owner)||!oxrmp::managed_consumable::instant(value)||
+           (armor&&(!owner||!owner->inventory().m_belt.empty()))||!before||!wounds||!OXRMP_MetabolismClockReady(owner,armor)||!oxrmp::managed_consumable::instant(value)||
            GodMode()||m_fAlcohol!=0.f||m_fDeltaCircumspection!=0.f||m_fDeltaEntityMorale!=0.f||
            !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||Device.fTimeGlobal<=m_fInvulnerableTime)return {};
         // Actual stock ApplyInfluence performs these calculations before the
@@ -33,9 +33,9 @@ std::optional<oxrmp::managed_metabolism::SupplyEffect> CActorCondition::OXRMP_Pr
     }catch(...){return {};}
 }
 bool CActorCondition::OXRMP_CommitMetabolismSupply(CActor* owner,const SMedicineInfluenceValues& v,const shared_str& section,
-    const oxrmp::managed_metabolism::SupplyEffect& expected)noexcept{
+    const oxrmp::managed_metabolism::SupplyEffect& expected,const CCustomOutfit* armor)noexcept{
     namespace mw=oxrmp::managed_wound;
-    const auto preview=OXRMP_PreviewMetabolismSupply(owner,v);
+    const auto preview=OXRMP_PreviewMetabolismSupply(owner,v,0.f,0.f,armor);
     if(!preview||!(*preview==expected))return false;
     // Execute the actual pinned local stock effect. Qualified base call
     // intentionally excludes the derived timed medicine/sound path; the
@@ -44,31 +44,42 @@ bool CActorCondition::OXRMP_CommitMetabolismSupply(CActor* owner,const SMedicine
     CEntityCondition::UpdateWounds();
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     m_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax);
-    const auto metabolism=OXRMP_CaptureMetabolism(owner);const auto wounds=OXRMP_CaptureWounds(owner);
+    const auto metabolism=OXRMP_CaptureMetabolism(owner,armor);const auto wounds=OXRMP_CaptureWounds(owner,armor);
     return metabolism&&wounds&&*metabolism==expected.metabolism&&*wounds==expected.wounds&&
         mw::bits(GetHealth())==expected.health_bits&&m_fAlcohol==0.f;
 }
 namespace oxrmp::native_guest {
 std::optional<managed_metabolism::SupplyEffect> HostParticipant::preview_metabolism_supply(u64 step,
-    const managed_consumable::Recipe& r)const noexcept{
+    const managed_consumable::Recipe& r,const CCustomOutfit* armor)const noexcept{
     auto* level=anchor();u64 actual{};
     if(!level||!level->game||!OnServer()||GameID()!=eGameIDSingle||!actor_||!ruck_||!metabolism_clock_bound_||
        !body_native_exact(actual)||actual!=step||!wound_clock_current(step))return {};
+    if(armor&&(committed_jacket()!=armor||actor_->GetOutfit()!=armor||!active_role_.alive()||
+       !actor_->inventory().m_belt.empty()||ruck_->medusa_delta_pending()))return {};
+    if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||
+       (armor&&(!worn_medicine_role_.same(active_role_)||worn_medicine_radiation_paid_!=wound_medicine_.radiation_active()))))return {};
+    if(r.timed&&r.timed->radiation_rate>0.f&&r.kind!=personal::Kind::antirad)return {};
     auto staged=wound_medicine_;
     if(r.timed&&!staged.apply_stock(*r.timed))return {};
     return actor_->conditions().OXRMP_PreviewMetabolismSupply(actor_,r.values,
-        r.timed?r.timed->rate:0.f,r.timed?r.timed->radiation_rate:0.f);
+        r.timed?r.timed->rate:0.f,r.timed?r.timed->radiation_rate:0.f,armor);
 }
 bool HostParticipant::apply_metabolism_supply(u64 step,const managed_consumable::Recipe& r,
-    const managed_metabolism::SupplyEffect& expected)noexcept{
-    const auto preview=preview_metabolism_supply(step,r);
+    const managed_metabolism::SupplyEffect& expected,const CCustomOutfit* armor)noexcept{
+    const auto preview=preview_metabolism_supply(step,r,armor);
     if(!preview||!(*preview==expected))return false;
     auto paid=wound_medicine_;
     if(r.timed&&!paid.apply_stock(*r.timed))return false;
-    if(!actor_->conditions().OXRMP_CommitMetabolismSupply(actor_,r.values,r.section,expected))return false;
+    if(!actor_->conditions().OXRMP_CommitMetabolismSupply(actor_,r.values,r.section,expected,armor))return false;
     // The exact count is already debited. Install this exact real owner's
     // paid timer only after its full instantaneous native readback succeeds.
     if(r.timed)wound_medicine_=paid;
+    if(armor&&wound_medicine_.active()){
+        worn_medicine_armor_=armor;worn_medicine_role_=active_role_;
+        // A positive radiation timer can only be installed by the exact
+        // paid original anti-rad recipe above, never by an artifact dose.
+        worn_medicine_radiation_paid_=wound_medicine_.radiation_active();
+    }
     return true;
 }
 }

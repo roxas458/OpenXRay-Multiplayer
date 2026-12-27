@@ -25,7 +25,9 @@ med=read('managed_medkit_native.inc')
 ordered(med,'HostParticipant::medkit_treatment_ready','auto staged=wound_medicine_','staged.apply_stock(r)','OXRMP_MedkitWoundReady','HostParticipant::apply_medkit_treatment','auto next=wound_medicine_','next.apply_stock(r)','OXRMP_CommitMedkitWounds','wound_medicine_=next')
 preview=read('managed_consumable_native.inc').split('HostParticipant::preview_metabolism_supply',1)[1]
 ordered(preview,'wound_clock_current(step)','auto staged=wound_medicine_','staged.apply_stock(*r.timed)','OXRMP_PreviewMetabolismSupply','HostParticipant::apply_metabolism_supply','auto paid=wound_medicine_','paid.apply_stock(*r.timed)','OXRMP_CommitMetabolismSupply','if(r.timed)wound_medicine_=paid')
-assert 'wound_medicine_.active()' not in preview
+assert 'if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||' in preview
+assert 'worn_medicine_role_.same(active_role_)' in preview and 'worn_medicine_radiation_paid_!=wound_medicine_.radiation_active()' in preview
+assert 'if(wound_medicine_.active())return' not in preview
 reg=read('managed_medkit_registry.inc')
 mask=reg.split('std::uint8_t managed_consumption_mask',1)[1].split('bool managed_jacket_ready',1)[0]
 assert 'wound_medicine_.active()' not in mask and 'medkit.active()' in mask

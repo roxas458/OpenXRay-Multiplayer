@@ -31,6 +31,11 @@ int main(){
     // The CoP antirad removes accumulated dose over ten seconds; it does not
     // grant an immediate cure. God-mode freeze and final tick follow stock.
     Recipe antirad{};antirad.radiation_rate=.01f;antirad.radiation_seconds=10.f;
+    WoundRestore radiation_paid;assert(!radiation_paid.radiation_active()&&radiation_paid.apply_stock(antirad)&&radiation_paid.radiation_active());
+    const auto rad_tick=radiation_paid.advance(1.f,1.f,true);assert(rad_tick&&rad_tick->radiation==antirad.radiation_rate&&radiation_paid.radiation_active());
+    for(unsigned n=0;n<9;++n)assert(radiation_paid.advance(1.f,1.f,true));
+    assert(!radiation_paid.radiation_active());
+
     assert(valid(antirad)&&band.begin(antirad)&&band.active()&&!band.begin(antirad));
     auto tick=band.advance(5.f,1.f,true);assert(tick&&tick->radiation==.01f&&!tick->hp&&!tick->bleeding);
     auto pause=band.advance(5.f,1.f,false);assert(pause&&pause->radiation==.01f&&band.active());

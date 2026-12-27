@@ -289,6 +289,12 @@ int main(){
     const auto wound_bandage=debit::project_worn_medicine(*worn_held,p::Kind::bandage,1);CHECK(wound_bandage&&wound_bandage->wounds==worn_held->wounds);
     auto unwounded=*worn_held;unwounded.wounds=managed_wound::Snapshot{};
     CHECK(!debit::project_worn_medicine(unwounded,p::Kind::bandage,1)); // no actual wounds
+    const auto worn_food=debit::project_worn_consumable(*worn_held,p::Kind::bread,1);
+    CHECK(worn_food&&worn_food->native_worn==worn.native_worn&&worn_food->hand==worn_held->hand&&
+          worn_food->metabolism==worn.metabolism&&worn_food->health==worn.health);
+    CHECK(!debit::project_worn_consumable(*worn_held,p::Kind::medkit,1)&&
+          !debit::project_worn_consumable(*worn_held,p::Kind::bread,2)&&!debit::project_worn_consumable(active_belt,p::Kind::bread,1));
+
 
     auto unknown=worn;unknown.psy_health_bits.reset();CHECK(!p::valid(unknown));
     const p::CheckpointKey worn_key{campaign_level_id(profile.adapter),166,500};

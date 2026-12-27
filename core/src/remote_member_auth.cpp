@@ -76,7 +76,9 @@ void guid(Bytes& out,personal::Guid id){for(auto x:id)codec::put(out,x,8);}
 void digest(Bytes& out,const Digest& bytes){out.insert(out.end(),bytes.begin(),bytes.end());}
 Digest read_digest(codec::Reader& in){Digest out{};std::copy_n(in.d,out.size(),out.begin());in.d+=out.size();in.n-=out.size();return out;}
 void domain(Bytes& out,std::string_view purpose){
-    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-v1";
+    // Bind the entire mutual proof and application lane to the current
+    // checkpoint build contract. Durable invitation/vault identity is unchanged.
+    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-OCP4-v1";
     out.insert(out.end(),name.begin(),name.end());out.push_back(0);
     out.insert(out.end(),purpose.begin(),purpose.end());out.push_back(0);
 }

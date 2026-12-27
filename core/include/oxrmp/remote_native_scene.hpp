@@ -7,6 +7,7 @@
 #include "oxrmp/native_npc_perception.hpp"
 #include "oxrmp/native_player_names.hpp"
 #include "oxrmp/native_pm_presentation.hpp"
+#include "oxrmp/party_gait.hpp"
 
 namespace oxrmp::remote_live_scene {
 // Closed host-authored display stream, separate from ordinary ON/OV ingress
@@ -46,7 +47,8 @@ struct DeathProjection {
 struct PartyVisualStamp {
     std::uint8_t slot{};std::uint64_t birth{},role{},step{};
     native_pm_presentation::Cue action{};
-    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action)==std::tie(b.slot,b.birth,b.role,b.step,b.action);}
+    party_gait::Gait gait=party_gait::Gait::unknown;
+    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait);}
 };
 struct PartyProjection {
     std::optional<observer_scene::TimedFrame> poses; // actual other-role render serials

@@ -11,6 +11,7 @@
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
 #include "managed_weapon_visual_native.hpp"
+#include "stock_party_gait_native.hpp"
 #include <cstring>
 #endif
 
@@ -86,7 +87,11 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                     cue=paid->cue;
                     if(paid->clip){gear->stock.kind=cue.kind==native_pm_presentation::Kind::fire?vo::Kind::fire:vo::Kind::reload;gear->stock.clip=paid->clip;}
                 }
-                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue};
+                auto gait=party_gait::Gait::unknown;
+                if(auto* anim=actor.Visual()->dcast_PKinematicsAnimated())
+                    if(auto* bones=actor.Visual()->dcast_PKinematics())
+                        gait=stock_party_gait::observe(*anim,*bones,initial.sample,direction);
+                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue,gait};
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();
