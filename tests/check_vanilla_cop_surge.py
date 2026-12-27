@@ -28,7 +28,7 @@ ordered(installed,'bool cop_resource(','FS.GetFileDesc(file)','desc->size_real!=
     'std::strcmp(path,path2)','!installed_cop_sources()','cop::adapt({bytes,size}')
 ordered(adapter,'local function oxrmp_cop_roster','candidate','zone:id()','zone.condlist==nil','count~=manager.count','#ids==0',
     'local function oxrmp_cop_lookup','local ok, result=pcall(original)','oxrmp_surge_watch=nil','return result,w.roster','local function oxrmp_cop_event',
-    'e.manager~=manager','manager~=surge_manager','manager.finished or e.spent','if final then e.spent=true','manager.ui_disabled','phase<141','phase>=190','level.oxrmp_cop_surge_event(roster')
+    'e.manager~=manager','manager~=surge_manager','not restored and (not manager.started or manager.finished)','e.spent','if final then e.spent=true','manager.ui_disabled','phase<141','phase>=190','level.oxrmp_cop_surge_event(roster')
 assert 'db.actor' not in adapter and ':hit(' not in adapter and ':kill(' not in adapter
 assert 'exact_original_surge_callsite(original_surge_task::cop::native_line' in native
 p=native[native.index('inline int observe_cop_surge_party('):native.index('// Exact original first-wave birth:')]
@@ -136,6 +136,35 @@ shelter=read(a+'original_surge_shelter_roster.hpp')
 ordered(shelter,'party_status(const PartyCoverage&','if(!count||count>rows.size())','case Guest::outside','case Guest::unconditional',
     'case Guest::conditional_unknown','default:return Guest::unavailable',
     'return outside?Guest::outside:(conditional?Guest::conditional_unknown:Guest::unconditional)')
+# Restored stock end_surge final does not borrow active WFX, does not
+# re-run the original stock callbacks, and cannot use t185 same-solve proof.
+ordered(adapter,'local function oxrmp_loaded_final','e.from_load and e.end_loaded and not e.spent',
+    'manager.loaded and not manager.started and manager.finished','local function oxrmp_cop_end_begin',
+    'e.from_load and not e.spent and manager.loaded and manager.started and not manager.finished and not manager.ui_disabled',
+    'local function oxrmp_cop_lookup','if oxrmp_loaded_final(manager) then','level.oxrmp_cop_loaded_final_ready()~=1',
+    'elseif level.oxrmp_surge_party_active()~=1','local function oxrmp_cop_event','local restored=final and oxrmp_loaded_final(manager)',
+    'not restored and (not manager.started or manager.finished)','if final then e.spent=true; e.end_loaded=false',
+    'level.oxrmp_cop_surge_event(roster')
+assert 'if self.started and not self.finished and not self.ui_disabled and self.inited_time then oxrmp_episode={manager=self,spent=false,from_load=true}' in adapter
+ordered(native,'int loaded_end_call_line=0','bool native_line=false,update_line=false','frame.currentline!=native_call_line',
+    'frame.currentline==update_call_line','if(!loaded_end_call_line)return true','update_line=true','frame.currentline==loaded_end_call_line')
+ordered(native,'inline bool original_surge_host_ready()','native::is_host()','native::shared_campaign()','native::session_ready()',
+    'inline bool cop_loaded_weather_current','!env.bWFX||','fx_surge_day_3','std::isfinite(env.wfx_time)',
+    'inline int original_surge_party_active()','!original_surge_host_ready()','!env.bWFX','inline int cop_loaded_final_ready()',
+    'original_surge_task::enabled()','exact_original_surge_callsite(loaded_ready_line,loaded_lookup_line,loaded_end_line)',
+    'original_surge_host_ready()&&cop_loaded_weather_current')
+ordered(p,'bool final,bool restored','restored?!final||!original_surge_host_ready()', 'restored?!cop_loaded_weather_current(env)',
+    'remaining=active?env.wfx_time:0.f','env.bWFX==active&&(!active||env.wfx_time==remaining)',
+    'restored?"fx_surge_day_3":effect','stock_game,0,{},restored','native_guest_host_runtime::apply_cop_party',
+    'const bool restored=final&&exact_original_surge_callsite','original_surge_task::cop::loaded_end_line',
+    'auto scope=[restored]','if(restored)','!original_surge_host_ready()||!cop_loaded_weather_current',
+    'observe_cop_surge_party(manifest,initial,static_cast<u32>(serial),phase,final,restored)',
+    'const bool prior=!restored&&se::cop_repeat_party().precedes_final','unresolved_final_survival(initial.load)')
+ordered(receipt,'bool restored_final{}','restored_final==b.restored_final','restored_final==b.restored_final',
+    'if(p.restored_final&&p.kind!=Kind::cop_final)return false','personal.restored_final==base.restored_final',
+    'event.kind!=Kind::cop_final||event.restored_final')
+assert 'def("oxrmp_cop_loaded_final_ready", +[]() -> int' in read('tools/patch_openxray.py')
+print('VANILLA_COP_LOADED_FINAL_SOURCE_OK exact saved unspent original end branch, actual per-owner final independent of ended WFX, no replay or new timer')
 print('VANILLA_COP_PARTY_TASK_SOURCE_OK original task description/marker uses complete native cover status, no task mutation or generic Lua widening')
 print('VANILLA_COP_GROUP_SURGE_SOURCE_OK complete 1..3 actual owner cover roster, independent effect receipts and real terminal common recovery')
 print('VANILLA_COP_SURGE_SOURCE_OK exact vanilla stage + guest-only cover, native PSI/marked HP/terminal actor edge or unresolved hold')
@@ -191,7 +220,7 @@ if args.scripts or args.configs:
     chunks=dict(re.findall(r'inline constexpr std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S))
     wrapper=re.search(r'inline constexpr std::string_view wrappers=R"LUA\((.*?)\)LUA";',old,re.S).group(1).encode()
     inserts=[(int(o),int(h,16),k) for o,h,k in re.findall(r'\{(\d+),UINT64_C\((0x[0-9a-f]+)\),(\w+)\}',adapter)]
-    assert len(inserts)==17 and sorted(inserts)==inserts
+    assert len(inserts)==18 and sorted(inserts)==inserts
     new=b'';last=0;segments=[]
     for o,h,k in inserts:
         assert o>=last and fnv(src[o-16:o+16])==h
@@ -205,6 +234,15 @@ if args.scripts or args.configs:
     assert 'level.oxrmp_cop_surge_event(roster' in lines[native_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,diff_sec,false)' in lines[update_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,0,true)' in lines[final_line-1]
+    loaded_ready,loaded_lookup,loaded_end=map(int,re.search(r'loaded_ready_line=(\d+),loaded_lookup_line=(\d+),loaded_end_line=(\d+)',adapter).groups())
+    assert 'level.oxrmp_cop_loaded_final_ready()~=1' in lines[loaded_ready-1]
+    assert 'oxrmp_cop_lookup(self, function() return self:get_nearest_cover() end)' in lines[loaded_lookup-1]
+    assert 'self:kill_all_unhided()' in lines[loaded_end-1] and 'if self.loaded then' in lines[loaded_end-2]
+    end_start=next(i for i,line in enumerate(lines) if 'function CSurgeManager:end_surge(' in line)
+    stock_end='\n'.join(lines[end_start:loaded_end])
+    ordered(stock_end,'oxrmp_cop_end_begin(self)','self.started','self.finished','level.stop_weather_fx()',
+        'self.ui_disabled','if self.loaded then','self:kill_all_unhided()')
+    assert 'function CSurgeManager:end_surge' in lines[end_start] and 'oxrmp_cop_end_begin(self)' in lines[end_start+1]
     task_native,task_descr,task_target=map(int,re.search(r'task_native_line=(\d+),task_descr_line=(\d+),task_target_line=(\d+)',adapter).groups())
     assert 'level.oxrmp_surge_roster_status(w.roster,w.nearest)' in lines[task_native-1]
     assert 'task_observation(original_descr)' in lines[task_descr-1]

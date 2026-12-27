@@ -1,0 +1,136 @@
+#pragma once
+#include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/native_agent_roster.hpp"
+#include "oxrmp/npc_scene.hpp"
+
+namespace oxrmp::remote_live_scene {
+// Closed host-authored display stream, separate from ordinary ON/OV ingress
+// and from checkpoint/role commands. Subscription is only a typed read intent.
+namespace nr=native_guest_role;namespace census=native_agent_roster;
+using Clock=std::chrono::steady_clock;
+using Digest=checkpoint_transfer::Digest;
+constexpr auto period=std::chrono::milliseconds(200);
+constexpr std::size_t max_living=40;
+enum class Op:std::uint8_t {subscribe=1,snapshot=2};
+struct Presentation {
+    npc_scene::View living;Clock::time_point received;census::View roster;
+    std::optional<npc_scene::HostImage> host;
+};
+inline census::Scope scope(const nr::Scope& role){return {role.token,role.grant,role.world,role.actor_sequence,role.identity};}
+inline bool same_grant(const nr::Frame& a,const nr::Frame& b){
+    return nr::valid(a)&&nr::valid(b)&&a.op==nr::Op::grant&&b.op==nr::Op::grant&&a.sequence==b.sequence&&
+        a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);
+}
+inline bool follows_grant(const nr::Frame& a,const nr::Frame& b){
+    return nr::valid(a)&&nr::valid(b)&&a.op==nr::Op::grant&&b.op==nr::Op::grant&&b.sequence>=a.sequence&&
+        a.solved.role==b.solved.role&&b.solved.step>=a.solved.step&&nr::follows(a.scope,b.scope)&&
+        (a.sequence!=b.sequence||same_grant(a,b));
+}
+struct Frame {
+    Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{};
+    nr::Frame role;std::optional<census::Frame> roster;
+    npc_scene::Rows living;std::optional<npc_scene::HostActor> host;Digest tag{};
+};
+inline bool valid(const Frame& f){
+    if(!bootstrap::wire::codec::token_ok(f.checkpoint)||f.checkpoint==f.role.scope.token||!f.request||!f.serial||
+       !nr::valid(f.role)||f.role.op!=nr::Op::grant)return false;
+    if(f.op==Op::subscribe)return !f.roster&&f.living.empty()&&!f.host;
+    if(f.op!=Op::snapshot||!f.roster||f.serial>UINT32_MAX||!census::valid(*f.roster)||
+       f.roster->op!=census::Op::snapshot||f.roster->sequence!=f.serial||f.living.size()>max_living||
+       !native_npc_identity::same_owner(f.roster->scope,scope(f.role.scope))||
+       f.roster->scope.actor_sequence!=f.role.scope.actor_sequence)return false;
+    if(!f.roster->complete)return f.living.empty()&&!f.host;
+    if(f.host&&!npc_scene::valid_host(*f.host))return false;
+    const auto& rows=f.roster->rows;std::uint64_t previous=0;
+    for(const auto& row:f.living){
+        if(!npc_scene::valid(row)||row.id<=previous)return false;
+        const auto i=std::lower_bound(rows.begin(),rows.end(),row.id,[](const auto& a,std::uint64_t id){return a.first<id;});
+        if(i==rows.end()||i->first!=row.id||i->second!=AgentLife::alive)return false;
+        previous=row.id;
+    }
+    return true;
+}
+inline unsigned channel(Op op)noexcept{return op==Op::snapshot?1u:0u;}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+32+8+8+nr::wire::size;
+constexpr std::size_t limit=checkpoint_transfer::packet_limit;
+static_assert(header+32+2+census::wire::limit+2+63+2*2+2*44+max_living*30<=limit,
+              "complete scene must fit the dedicated checkpoint packet bound");
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&d[2]==1;}
+inline Bytes payload(const Frame& f){
+    if(!valid(f))return {};
+    Bytes b{'O','Y',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
+    auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
+    if(f.op==Op::snapshot){
+        if(!append(census::wire::encode(*f.roster))||!append(npc_scene::wire::host_encode({f.role.scope.token,f.roster->sequence,f.host})))return {};
+        for(std::size_t offset=0;;offset+=npc_scene::page_size){
+            const auto count=std::min<std::size_t>(npc_scene::page_size,f.living.size()-offset);
+            npc_scene::Page page{f.role.scope.token,f.roster->sequence,std::uint16_t(f.living.size()),std::uint16_t(offset),
+                npc_scene::Rows(f.living.begin()+offset,f.living.begin()+offset+count)};
+            if(!append(npc_scene::wire::encode(page)))return {};
+            if(offset+count==f.living.size())break;
+        }
+    }
+    return b.size()+32<=limit?std::move(b):Bytes{};
+}
+inline Bytes encode(const Frame& f){auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};
+    b.insert(b.end(),f.tag.begin(),f.tag.end());return b;}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header+32||n>limit||d[3]<1||d[3]>2)return {};
+    c::Reader r{d+4,n-4-32};const auto checkpoint=r.token();const auto request=r.get(8),serial=r.get(8);
+    const auto role=nr::wire::decode(r.d,nr::wire::size);if(!role)return {};
+    r.d+=nr::wire::size;r.n-=nr::wire::size;Frame f{Op(d[3]),checkpoint,request,serial,*role};
+    auto take=[&]()->std::optional<c::Reader>{if(r.n<2)return {};const auto size=r.get(2);if(!size||size>r.n)return {};
+        c::Reader part{r.d,std::size_t(size)};r.d+=size;r.n-=size;return part;};
+    if(f.op==Op::snapshot){
+        const auto roster_part=take();if(!roster_part)return {};f.roster=census::wire::decode(roster_part->d,roster_part->n);
+        if(!f.roster)return {};
+        const auto host_part=take();if(!host_part)return {};const auto host=npc_scene::wire::host_decode(host_part->d,host_part->n);
+        if(!host||!(host->token==f.role.scope.token)||host->sequence!=f.serial)return {};f.host=host->actor;
+        std::optional<unsigned> size;
+        do {
+            const auto part=take();if(!part)return {};const auto page=npc_scene::wire::decode(part->d,part->n);
+            if(!page||!(page->token==f.role.scope.token)||page->sequence!=f.serial||page->size>max_living||
+               page->offset!=f.living.size()||(size&&*size!=page->size))return {};
+            size=page->size;f.living.insert(f.living.end(),page->rows.begin(),page->rows.end());
+        }while(f.living.size()<*size);
+    }
+    if(r.n)return {};
+    std::copy(d+n-32,d+n,f.tag.begin());if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
+    const auto canonical=payload(f);if(canonical.size()!=n-32||!std::equal(canonical.begin(),canonical.end(),d))return {};
+    return f;
+}
+}
+// Even a newer authenticated generation cannot resurrect a retired/dead
+// slot, forget its high-water token, or combine a partial roster with poses.
+class Mirror final {
+    std::array<std::pair<std::uint64_t,AgentLife>,max_campaign_agents> slots_{};
+    std::optional<nr::Frame> role_;std::optional<Presentation> shown_;std::uint64_t sequence_{};
+public:
+    std::uint64_t sequence()const noexcept{return sequence_;}
+    bool apply(const Frame& f,std::uint64_t level,Clock::time_point now){
+        if(!valid(f)||f.op!=Op::snapshot||f.roster->level!=level||f.serial<=sequence_||
+           (role_&&!follows_grant(*role_,f.role))||(shown_&&now<shown_->received))return false;
+        auto next=slots_;
+        if(f.roster->complete){
+            std::bitset<max_campaign_agents> seen;
+            for(const auto& row:f.roster->rows){const auto k=campaign_agent_slot(row.first);const auto& old=slots_[k];
+                if(row.first<old.first||(row.first==old.first&&row.second<old.second))return false;
+                next[k]=row;seen.set(k);}
+            for(std::size_t k=0;k<slots_.size();++k)if(slots_[k].first&&!seen.test(k))return false;
+        }
+        Presentation fresh{std::make_shared<const npc_scene::Image>(npc_scene::Image{std::uint32_t(f.serial),f.living}),now,
+            std::make_shared<const census::Frame>(*f.roster),{}};
+        if(f.host)fresh.host=npc_scene::HostImage{std::uint32_t(f.serial),*f.host};
+        slots_=next;role_=f.role;shown_=std::move(fresh);sequence_=f.serial;return true;
+    }
+    std::optional<Presentation> fresh(Clock::time_point now)const{
+        if(!shown_||!shown_->roster->complete||now<shown_->received||now-shown_->received+
+           std::chrono::milliseconds(shown_->roster->source_age_ms)>=std::chrono::milliseconds(census::ttl_ms))return {};
+        return shown_;
+    }
+};
+}

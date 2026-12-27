@@ -29,13 +29,13 @@ namespace {
 // label. The pinned source loader adds no Lua line break to its namespace
 // preamble. Only the exact independently inserted repeat callback line and
 // the enclosing original update call site can reach this provider.
-bool exact_original_surge_callsite(int native_call_line,int update_call_line)noexcept{
+bool exact_original_surge_callsite(int native_call_line,int update_call_line,int loaded_end_call_line=0)noexcept{
     try{
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!xr_FS||!FS.path_exist("$game_scripts$"))return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         string_path effective{};if(!FS.update_path(effective,"$game_scripts$","surge_manager.script",false))return false;
         const std::string source_name=std::string("@")+effective;
-        bool native_line=false;
+        bool native_line=false,update_line=false;
         for(int depth=0;depth<16;++depth){
             lua_Debug frame{};if(!lua_getstack(vm,depth,&frame))break;
             if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return false;
@@ -43,7 +43,10 @@ bool exact_original_surge_callsite(int native_call_line,int update_call_line)noe
             if(!native_line){
                 if(source_name!=frame.source||frame.currentline!=native_call_line)return false;
                 native_line=true;
-            }else if(source_name==frame.source&&frame.currentline==update_call_line)return true;
+            }else if(!update_line&&source_name==frame.source&&frame.currentline==update_call_line){
+                if(!loaded_end_call_line)return true;
+                update_line=true;
+            }else if(update_line&&source_name==frame.source&&frame.currentline==loaded_end_call_line)return true;
         }
         return false;
     }catch(...){return false;}
@@ -208,19 +211,47 @@ inline int party_restrictor_status(double id) noexcept{
 // original cover roster can keep a party task marked as not yet sheltered.
 // This is not a damage/survival decision and does not change story actor UI,
 // wave/NPC effects, the original manager, or party campaign information.
-inline int original_surge_party_active()noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+inline bool original_surge_host_ready()noexcept{
     try{
         if(!native::is_host()||!native::shared_campaign()||!native::session_ready()||
            !g_pGameLevel||!Level().bReady||!Level().Server||!Level().game||!Level().IsServer()||!OnServer()||!IsGameTypeSingle()||!psNET_direct_connect||
            !g_pGamePersistent||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->getDestroy()||
            Level().Objects.net_Find(0)!=g_actor||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
-           Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return -1;
+           Device.Paused()||g_bRendering||runtime::campaign_actions_blocked()||native::ordinary_host_pending()||checkpoints::travel_active())return false;
+        return true;
+    }catch(...){return false;}
+}
+// After stock end_surge the saved event, not active WFX, is the source.
+// Never read wfx_time in ordinary weather: stock only assigns it for WFX.
+inline bool cop_loaded_weather_current(const CEnvironment& env)noexcept{
+    return env.CurrentWeather&&env.Current[0]&&env.Current[1]&&!env.CurrentWeatherName.empty()&&
+        (!env.bWFX||(std::string_view(env.CurrentWeatherName.c_str())=="fx_surge_day_3"&&
+            std::isfinite(env.wfx_time)&&env.wfx_time>=-86400.f&&env.wfx_time<=86400.f));
+}
+#endif
+inline int original_surge_party_active()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!original_surge_host_ready())return -1;
         const auto& env=g_pGamePersistent->Environment();
         if(!env.bWFX||!env.CurrentWeather||!env.Current[0]||!env.Current[1]||env.CurrentWeatherName.empty()||
            !std::isfinite(env.wfx_time)||env.wfx_time<=0.f||env.wfx_time>86400.f)return -1;
         const std::string_view effect(env.CurrentWeatherName.c_str());
         return effect=="fx_blowout_day"||effect=="fx_blowout_night"||effect=="fx_surge_day_3"?1:-1;
+    }catch(...){return -1;}
+#else
+    return -1;
+#endif
+}
+// A distinct read-only stock stack lane. Not exported as a general bypass
+// for a missing WFX: exact loader, kill_all_unhided and end_surge frames.
+inline int cop_loaded_final_ready()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        using namespace original_surge_task::cop;
+        return original_surge_task::enabled()&&exact_original_surge_callsite(loaded_ready_line,loaded_lookup_line,loaded_end_line)&&
+            original_surge_host_ready()&&cop_loaded_weather_current(g_pGamePersistent->Environment())?1:-1;
     }catch(...){return -1;}
 #else
     return -1;
@@ -452,25 +483,28 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
 }
 // Vanilla only: one exact installed manager callback observes the entire
 // original cover roster for every actually acknowledged guest.
-inline int observe_cop_surge_party(const char* manifest,const managed_scripted_emission::World& world,u32 serial,double phase,bool final)noexcept{
+inline int observe_cop_surge_party(const char* manifest,const managed_scripted_emission::World& world,u32 serial,double phase,bool final,bool restored)noexcept{
     namespace se=managed_scripted_emission;namespace sr=original_surge_shelter;
     const auto unavailable=static_cast<int>(se::Result::unavailable);
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        if(!manifest||!world.valid()||original_surge_party_active()!=1)return unavailable;
+        if(!manifest||!world.valid()||(restored?!final||!original_surge_host_ready():original_surge_party_active()!=1))return unavailable;
         std::size_t bytes=0;while(bytes<=sr::max_text&&manifest[bytes])++bytes;
         if(bytes>sr::max_text)return unavailable;
         auto roster=sr::parse(std::string_view(manifest,bytes),true);if(!roster)return unavailable;
         cop_shared_cover_roster(*roster);
         const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
-        const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];const auto remaining=env.wfx_time;
-        if(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"||!_valid(story->Position()))return unavailable;
+        if(restored?!cop_loaded_weather_current(env):(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"))return unavailable;
+        const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];
+        const auto active=env.bWFX;const auto remaining=active?env.wfx_time:0.f;
+        const std::string effect=env.CurrentWeatherName.c_str();if(!_valid(story->Position()))return unavailable;
         const auto stock_game=Level().GetGameTime();const auto stock_position=story->Position();
         const auto source_current=[&]{
-            return original_surge_party_active()==1&&g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
+            return (restored?original_surge_host_ready():original_surge_party_active()==1)&&
+                g_pGameLevel==scene&&g_actor==story&&Level().Server==server&&
                 same_vec(story->Position(),stock_position)&&&g_pGamePersistent->Environment()==&env&&env.CurrentWeather==weather&&
-                env.Current[0]==first&&env.Current[1]==second&&env.wfx_time==remaining&&
-                std::string_view(env.CurrentWeatherName.c_str())=="fx_surge_day_3"&&Level().GetGameTime()==stock_game&&
+                env.Current[0]==first&&env.Current[1]==second&&env.bWFX==active&&(!active||env.wfx_time==remaining)&&
+                (!restored||cop_loaded_weather_current(env))&&effect==env.CurrentWeatherName.c_str()&&Level().GetGameTime()==stock_game&&
                 native::connection_epoch()==world.epoch&&native::campaign_level()==world.level&&native::ground_generation()==world.generation&&
                 private_route_native::scene_serial(scene)==world.scene&&se::native_load_serial()==world.load;
         };
@@ -478,8 +512,10 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
         // Pinned stock Lua computes in double, then writes hit.power (float).
         const double ramp=1.-(185.-phase)/45.;
         const float amount=final?1.f:static_cast<float>(ramp*ramp*ramp*0.3);
-        const se::Pulse pulse{world,serial,0,env.CurrentWeatherName.c_str(),amount,
-            final?se::Kind::cop_final:se::Kind::cop_repeat,original_surge_task::fingerprint(std::string_view(manifest,bytes)),stock_game};
+        // The restored final names the actual stock script episode even
+        // after visible weather ended; keep its distinct receipt source.
+        const se::Pulse pulse{world,serial,0,restored?"fx_surge_day_3":effect,amount,
+            final?se::Kind::cop_final:se::Kind::cop_repeat,original_surge_task::fingerprint(std::string_view(manifest,bytes)),stock_game,0,{},restored};
         if(!se::valid(pulse))return unavailable;
         struct CoverSample{std::uintptr_t body{},cse{};u32 spawned{};bool inside{};};
         struct Target{
@@ -534,7 +570,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
         return static_cast<int>(native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current));
     }catch(...){return unavailable;}
 #else
-    (void)manifest;(void)world;(void)serial;(void)phase;(void)final;return unavailable;
+    (void)manifest;(void)world;(void)serial;(void)phase;(void)final;(void)restored;return unavailable;
 #endif
 }
 // Only reached from our two pin-checked insertions in the installed vanilla
@@ -549,19 +585,23 @@ inline int cop_surge_event(const char* manifest,double serial,double phase,bool 
            !std::isfinite(phase)||std::floor(phase)!=phase||(final?phase!=0.:(phase<141.||phase>=190.))||
            !exact_original_surge_callsite(original_surge_task::cop::native_line,
                final?original_surge_task::cop::final_line:original_surge_task::cop::update_line))return unavailable;
-        auto scope=[]() -> se::World {
-            if(original_surge_party_active()!=1||
+        const bool restored=final&&exact_original_surge_callsite(original_surge_task::cop::native_line,
+            original_surge_task::cop::final_line,original_surge_task::cop::loaded_end_line);
+        auto scope=[restored]() -> se::World {
+            if(restored){
+                if(!original_surge_task::enabled()||!original_surge_host_ready()||!cop_loaded_weather_current(g_pGamePersistent->Environment()))return {};
+            }else if(original_surge_party_active()!=1||
                std::string_view(g_pGamePersistent->Environment().CurrentWeatherName.c_str())!="fx_surge_day_3")return {};
             return {native::connection_epoch(),native::campaign_level(),native::ground_generation(),
                 private_route_native::scene_serial(g_pGameLevel),se::native_load_serial()};
         };
         const auto initial=scope();if(!initial.valid())return unavailable;
-        const int observation=observe_cop_surge_party(manifest,initial,static_cast<u32>(serial),phase,final);
+        const int observation=observe_cop_surge_party(manifest,initial,static_cast<u32>(serial),phase,final,restored);
         if(!final||observation!=unavailable||!(scope()==initial))return observation;
         // An unavailable or malformed final cover list is NOT a survival
         // result. Only a stable, actually admitted guest in this same stock
         // phase can fence future checkpoints. Do not disturb a solo actor.
-        const bool prior=se::cop_repeat_party().precedes_final(initial,static_cast<u32>(serial),Level().GetGameTime());
+        const bool prior=!restored&&se::cop_repeat_party().precedes_final(initial,static_cast<u32>(serial),Level().GetGameTime());
         bool witnessed=false;
         const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){

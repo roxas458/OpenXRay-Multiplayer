@@ -90,5 +90,5 @@ perception=(r/'adapters/openxray16/native_npc_perception_capture.hpp').read_text
 assert 'scan.agents.same_birth(id,birth)' in perception and 'model&&campaign_native::visible_model(*obj)' in perception
 runtime=(r/'adapters/openxray16/runtime_impl.hpp').read_text()
 assert 'census.local_scan_complete=false' in runtime and 'census.next=failed+std::chrono::milliseconds(250)' in runtime
-assert 'native::publish_agent_scan(false,{});native::publish_npc_models({});' in runtime
+assert 'native::publish_agent_scan(false,{});native::publish_checkpoint_native_scene(false,{},{});native::publish_npc_models({});' in runtime
 print('canonical bidirectional stock scene/server/ALife census, actual birth/life and visibility, no partial false completion')

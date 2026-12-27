@@ -107,6 +107,7 @@ bool campaign_actions_blocked() noexcept {
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 int cop_surge_event(const char* roster,double serial,double phase,bool final) noexcept {return managed_shelter_native::cop_surge_event(roster,serial,phase,final);}
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
+int cop_loaded_final_ready() noexcept {return managed_shelter_native::cop_loaded_final_ready();}
 int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
 int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept { return managed_shelter_native::original_surge_telepatic_pulse(manifest,serial,power); }
 bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept{return managed_shelter_native::original_first_wave_birth(serial,tick,origin,prior,phase);}
@@ -423,7 +424,7 @@ void frame(CActor* actor,const char* level) {
             if(native::is_host()&&native::shared_campaign()){
                 const auto failed=campaign_native::Clock::now();census.next=failed+std::chrono::milliseconds(250);
                 census.corpse_settled.clear();
-                try{native::publish_agent_scan(false,{});native::publish_npc_models({});
+                try{native::publish_agent_scan(false,{});native::publish_checkpoint_native_scene(false,{},{});native::publish_npc_models({});
                     native::publish_visual_overlay({});native::publish_corpse_scene({});}catch(...){}
                 if(failed-census.last_error>=std::chrono::seconds(2)){
                     census.last_error=failed;diagnostic("OXRMP: canonical campaign census deferred; exact previous incarnations retained");

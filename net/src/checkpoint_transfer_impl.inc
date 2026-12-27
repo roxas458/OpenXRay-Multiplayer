@@ -87,6 +87,8 @@ struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
     std::optional<CheckpointMotionHostLane> lane;
+    std::optional<native_guest_role::Frame> scene_subscription;
+    std::uint32_t scene_sequence{};std::uint64_t scene_request_serial{};Clock::time_point scene_sent{};bool scene_complete{};
 };
 struct CheckpointMotionGuest{
     bootstrap::Offer admitted;native_guest_role::LocalSource owner;native_guest_role::Scope local_scope;
@@ -95,6 +97,8 @@ struct CheckpointMotionGuest{
     std::uint32_t wish_ordinal{},continuity_sequence{};std::uint64_t continuity_role{},continuity_step{};
     std::optional<remote_native_motion::Feedback> feedback,acknowledged;
     native_solved_body::Mirror mirror;
+    std::optional<native_guest_role::Frame> scene_subscription;remote_live_scene::Mirror scene_mirror;
+    std::uint64_t scene_request_serial{};Clock::time_point scene_requested_at{};
     bool current(Clock::time_point now)const noexcept{
         if(!owner.alive()||now<started)return false;
         return feedback?now>=received&&now-received<remote_native_motion::source_ttl:now-started<remote_native_motion::subscribe_timeout;
@@ -857,6 +861,7 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
     }else return false;
     checkpoint_received_serial=frame->serial;checkpoint_activity=Clock::now();return true;
 }
+#include "checkpoint_native_scene_impl.inc"
 bool service_checkpoint_transfer(const ENetEvent& e){
     namespace ct=checkpoint_transfer;
     try{
@@ -886,6 +891,10 @@ bool service_checkpoint_transfer(const ENetEvent& e){
         }
         if(remote_native_motion::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_motion(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(remote_live_scene::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_native_scene(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
         if(e.channelID!=0){if(server){checkpoint_drop(e.peer);return true;}return false;}

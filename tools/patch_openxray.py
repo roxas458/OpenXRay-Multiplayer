@@ -501,6 +501,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     lua_source=lua_source.replace(registration,
         b'        def("oxrmp_party_restrictor_status", +[](double id) -> int { return oxrmp::runtime::party_restrictor_status(id); }),'+nl+
         b'        def("oxrmp_surge_party_active", +[]() -> int { return oxrmp::runtime::original_surge_party_active(); }),'+nl+
+        b'        def("oxrmp_cop_loaded_final_ready", +[]() -> int { return oxrmp::runtime::cop_loaded_final_ready(); }),'+nl+
         b'        def("oxrmp_surge_roster_status", +[](const char* roster,double nearest) -> int { return oxrmp::runtime::original_surge_roster_status(roster,nearest); }),'+nl+
         b'        def("oxrmp_original_surge_telepatic", +[](const char* roster,double serial,double power) -> int { return oxrmp::runtime::original_surge_telepatic_pulse(roster,serial,power); }),'+nl+
         b'        def("oxrmp_original_first_wave_birth", +[](double serial,double tick,double origin,double prior,double phase) -> bool { return oxrmp::runtime::original_first_wave_birth(serial,tick,origin,prior,phase); }),'+nl+

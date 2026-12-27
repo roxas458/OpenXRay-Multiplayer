@@ -4,6 +4,7 @@
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/remote_native_motion.hpp"
+#include "oxrmp/remote_native_scene.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
@@ -135,6 +136,13 @@ public:
     std::optional<remote_native_motion::Feedback> checkpoint_native_motion_view(const native_guest_role::LocalSource&)const;
     bool acknowledge_checkpoint_native_motion(const native_guest_role::LocalSource&,const remote_native_motion::Feedback& installed);
     bool submit_checkpoint_native_motion(const native_guest_role::LocalSource&,const native_guest_motion::Wish&);
+
+#define OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT 1
+    bool capture_checkpoint_native_scene()const noexcept;
+    void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
+        const std::optional<npc_scene::HostActor>& host);
+    bool request_checkpoint_native_scene(const native_guest_role::LocalSource&);
+    std::optional<remote_live_scene::Presentation> checkpoint_native_scene_view(const native_guest_role::LocalSource&)const;
 
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);

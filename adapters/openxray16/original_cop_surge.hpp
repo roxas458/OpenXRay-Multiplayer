@@ -125,9 +125,25 @@ local function oxrmp_cop_roster(manager, candidates)
     end)
     if ok then w.roster=result end
 end
+-- Only an actually loaded, still unfinished save episode may reach the
+-- special stock end_surge final after its original flags/WFX changed.
+local function oxrmp_loaded_final(manager)
+    local e=oxrmp_episode
+    return e and e.manager==manager and manager==surge_manager and e.from_load and e.end_loaded and not e.spent and
+        manager.loaded and not manager.started and manager.finished
+end
+local function oxrmp_cop_end_begin(manager)
+    local e=oxrmp_episode
+    if e and e.manager==manager then
+        e.end_loaded=e.from_load and not e.spent and manager.loaded and manager.started and not manager.finished and not manager.ui_disabled
+    end
+end
 local function oxrmp_cop_lookup(manager, original)
     if oxrmp_surge_watch or not oxrmp_episode or oxrmp_episode.manager~=manager or not level or
-       type(level.oxrmp_cop_surge_event)~='function' or level.oxrmp_surge_party_active()~=1 then return original(), nil end
+       type(level.oxrmp_cop_surge_event)~='function' then return original(), nil end
+    if oxrmp_loaded_final(manager) then
+        if type(level.oxrmp_cop_loaded_final_ready)~='function' or level.oxrmp_cop_loaded_final_ready()~=1 then return original(), nil end
+    elseif level.oxrmp_surge_party_active()~=1 then return original(), nil end
     local w={manager=manager}
     oxrmp_surge_watch=w
     local ok, result=pcall(original)
@@ -137,9 +153,10 @@ local function oxrmp_cop_lookup(manager, original)
 end
 local function oxrmp_cop_event(manager, roster, phase, final)
     local e=oxrmp_episode
-    if not e or e.manager~=manager or manager~=surge_manager or not manager.started or
-       manager.finished or e.spent or (not final and not roster) or not level or type(level.oxrmp_cop_surge_event)~='function' or oxrmp_sequence>=4294967295 then return end
-    if final then e.spent=true
+    local restored=final and oxrmp_loaded_final(manager)
+    if not e or e.manager~=manager or manager~=surge_manager or (not restored and (not manager.started or manager.finished)) or
+       e.spent or (not final and not roster) or not level or type(level.oxrmp_cop_surge_event)~='function' or oxrmp_sequence>=4294967295 then return end
+    if final then e.spent=true; e.end_loaded=false
     elseif manager.ui_disabled or type(phase)~='number' or phase<141 or phase>=190 then return end
     oxrmp_sequence=oxrmp_sequence+1
     pcall(function()
@@ -162,21 +179,24 @@ inline constexpr std::string_view event=R"LUA(            oxrmp_cop_event(self,o
 )LUA";
 inline constexpr std::string_view reset=R"LUA(        oxrmp_episode={manager=self,spent=false}
 )LUA";
+inline constexpr std::string_view end_begin=R"LUA(    oxrmp_cop_end_begin(self)
+)LUA";
 inline constexpr std::string_view final=R"LUA(    oxrmp_cop_event(self,oxrmp_cop_raw,0,true)
 )LUA";
 inline constexpr std::string_view restored=R"LUA(    -- Stock load has read both start and final-applied fields. Never replay a final already settled in the save.
     oxrmp_episode=nil
-    if self.started and not self.finished and not self.ui_disabled and self.inited_time then oxrmp_episode={manager=self,spent=false} end
+    if self.started and not self.finished and not self.ui_disabled and self.inited_time then oxrmp_episode={manager=self,spent=false,from_load=true} end
 )LUA";
 inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=true; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
-constexpr int native_line=209,update_line=341,final_line=657;
+constexpr int native_line=226,update_line=358,final_line=675;
+constexpr int loaded_ready_line=208,loaded_lookup_line=674,loaded_end_line=518;
 // Exact appended stock task wrappers, validated against the installed
 // vanilla manager. They are read-only and never enter a surge damage lane.
-constexpr int task_native_line=913,task_descr_line=917,task_target_line=922;
-inline constexpr std::array<Insertion,17> additions{{
+constexpr int task_native_line=931,task_descr_line=935,task_target_line=940;
+inline constexpr std::array<Insertion,18> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},
     {3314,UINT64_C(0x423cedc73531d340),cover_result_first},
@@ -187,6 +207,7 @@ inline constexpr std::array<Insertion,17> additions{{
     {5541,UINT64_C(0xb1a838a5e9357139),lookup_after},
     {7067,UINT64_C(0xbd1a2878b45bfb3d),event},
     {10494,UINT64_C(0xe430b387bacda26a),reset},
+    {11691,UINT64_C(0x20016ec2fa4ecf8a),end_begin},
     {17126,UINT64_C(0x818a8f4d7f7d2cf8),lookup_names},
     {17129,UINT64_C(0x591106e189c7aaac),lookup_before},
     {17153,UINT64_C(0xbb411778225e13d2),lookup_after},

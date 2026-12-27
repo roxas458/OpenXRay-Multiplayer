@@ -44,6 +44,7 @@ CHECKS = (
     ("check_checkpoint_native_load_source.py", ""),
     ("check_checkpoint_attached_listener_source.py", ""),
     ("check_checkpoint_native_motion_source.py", ""),
+    ("check_checkpoint_native_scene_source.py", ""),
     ("check_checkpoint_native_pending_link_source.py", ""),
     ("check_checkpoint_native_pending_feedback_source.py", ""),
     ("check_checkpoint_native_role_transport_source.py", ""),

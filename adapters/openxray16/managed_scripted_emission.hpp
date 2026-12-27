@@ -31,12 +31,13 @@ inline void native_load_completed()noexcept{
 inline std::uint64_t native_load_serial()noexcept{const auto n=load_sequence().load(std::memory_order_acquire);return n==UINT64_MAX?0:n;}
 enum class Kind:std::uint8_t {direct_health,original_telepatic,original_first_wave,cop_repeat,cop_final};
 struct Pulse {
-    World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};Kind kind=Kind::direct_health;std::uint64_t roster{},stock_game{};std::uint32_t wave_birth{};std::array<std::uint64_t,2> guest{};
-    bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game&&wave_birth==b.wave_birth&&guest==b.guest;}
-    bool same_event(const Pulse& b)const noexcept{return world.same_history(b.world)&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game&&wave_birth==b.wave_birth&&guest==b.guest;}
+    World world;std::uint32_t serial{};std::uint16_t shelter{};std::string effect;float loss{};Kind kind=Kind::direct_health;std::uint64_t roster{},stock_game{};std::uint32_t wave_birth{};std::array<std::uint64_t,2> guest{};bool restored_final{};
+    bool operator==(const Pulse& b)const noexcept{return world==b.world&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game&&wave_birth==b.wave_birth&&guest==b.guest&&restored_final==b.restored_final;}
+    bool same_event(const Pulse& b)const noexcept{return world.same_history(b.world)&&serial==b.serial&&shelter==b.shelter&&effect==b.effect&&loss==b.loss&&kind==b.kind&&roster==b.roster&&stock_game==b.stock_game&&wave_birth==b.wave_birth&&guest==b.guest&&restored_final==b.restored_final;}
 };
 inline bool valid(const Pulse& p)noexcept{
     if(!p.world.valid()||!p.serial||p.effect.empty()||p.effect.size()>128||!std::isfinite(p.loss)||p.loss<=0.f)return false;
+    if(p.restored_final&&p.kind!=Kind::cop_final)return false;
     const bool no_wave=!p.wave_birth&&p.guest==std::array<std::uint64_t,2>{};
     if(p.kind==Kind::direct_health)return p.loss<=1.f&&p.shelter&&p.shelter!=UINT16_MAX&&!p.roster&&!p.stock_game&&no_wave;
     if(p.kind==Kind::cop_repeat||p.kind==Kind::cop_final)return !p.shelter&&p.roster&&p.stock_game&&!p.wave_birth&&p.effect=="fx_surge_day_3"&&
@@ -220,7 +221,7 @@ public:
         for(std::size_t n=0;n<count_;++n)if(ledger==&receipts_[n]&&personal.guest==plan_[n].member&&owner==plan_[n]){
             const auto& base=*last_;
             return personal.world==base.world&&personal.serial==base.serial&&personal.shelter==base.shelter&&personal.effect==base.effect&&
-                personal.loss==base.loss&&personal.kind==base.kind&&personal.roster==base.roster&&personal.stock_game==base.stock_game&&personal.wave_birth==base.wave_birth;
+                personal.loss==base.loss&&personal.kind==base.kind&&personal.roster==base.roster&&personal.stock_game==base.stock_game&&personal.wave_birth==base.wave_birth&&personal.restored_final==base.restored_final;
         }
         return false;
     }
@@ -236,7 +237,7 @@ public:
     // Genuine t185 repeat and final happen in the same update/physics solve.
     // Only the exact prior settled repeat receipt can bridge changed HP.
     std::optional<Readback> final_followup(const Pulse& event,const CopMemberPlan& owner)const{
-        if(event.kind!=Kind::cop_final||event.guest!=CopMember{}||!valid(event)||
+        if(event.kind!=Kind::cop_final||event.restored_final||event.guest!=CopMember{}||!valid(event)||
            !precedes_final(event.world,event.serial,event.stock_game)||result_!=Result::applied)return {};
         for(std::size_t i=0;i<count_;++i){const auto& member=plan_[i];
             if(member.member==owner.member&&member.birth==owner.birth&&member.step==owner.step&&member.client==owner.client&&member.actor==owner.actor&&

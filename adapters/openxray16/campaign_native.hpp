@@ -92,10 +92,13 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         const auto props=native_world_props::collect(actor,s.epoch,native::ground_generation(),native::world_props_interests(),visible);
         native::publish_native_world_props(bool(props),props?*props:native_world_props::Rows{},std::move(visible));
     }
-    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
+    const bool remote_scene=host&&shared&&native::capture_checkpoint_native_scene();
+    if(count>8192){if(host&&shared){native::publish_agent_scan(false,{});if(remote_scene)native::publish_checkpoint_native_scene(false,{},{});if(native::capture_npc_models()){native::publish_npc_models({});native::publish_npc_camera(std::nullopt);}if(native::capture_npc_host())native::publish_npc_host(std::nullopt);if(native::capture_visual_overlay())native::publish_visual_overlay({});if(native::capture_corpse_scene())native::publish_corpse_scene({});}s.corpse_settled.clear();return;}
     bool complete=true;
     agent_roster::List roster;
-    const bool render_scan=host&&shared&&native::capture_npc_models();
+    const bool legacy_render_scan=host&&shared&&native::capture_npc_models();
+    const bool render_scan=legacy_render_scan||remote_scene;
+    std::optional<npc_scene::HostActor> remote_host;
     std::map<std::uint64_t,std::uint64_t> models;
     const bool animation_scan=host&&shared&&native::capture_visual_overlay();
     std::vector<visual_overlay::Row> observed_actions;
@@ -105,7 +108,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     if(!corpse_scan)s.corpse_settled.clear();
 
 
-    if(render_scan){
+    if(legacy_render_scan){
         // This is a read-only view of the actual story actor camera, not an
         // arbitrary peer-supplied point, freelook or independently spawned actor.
         std::optional<npc_scene::Camera> shot;
@@ -116,7 +119,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
             shot=npc_scene::capture_camera({p.x,p.y,p.z},{d.x,d.y,d.z});
         native::publish_npc_camera(std::move(shot));
     }
-    if(host&&shared&&native::capture_npc_host()){
+    const bool legacy_host_scan=host&&shared&&native::capture_npc_host();
+    if(legacy_host_scan||remote_scene){
         // Actual native story actor visual; do not put the singleton into the
         // A-Life incarnation roster or CObjectList on the other process.
         std::optional<npc_scene::HostActor> shot;
@@ -128,7 +132,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         }
         if(animation_scan&&shot)if(const auto row=visual_overlay::observe(actor,{0,shot->model,0,0,shot->cm,shot->yaw},true))
             observed_actions.push_back(*row);
-        native::publish_npc_host(std::move(shot));
+        if(remote_scene)remote_host=shot;
+        if(legacy_host_scan)native::publish_npc_host(std::move(shot));
     }
     const auto source=host&&shared?HostAgentSource::bind(actor):std::nullopt;
     if(host&&shared&&!source)complete=false;
@@ -202,7 +207,11 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
         Msg("OXRMP: same-image provenance preflight: %u non-story agents, no AI/transform/health write",unsigned(origin_matches));
     }
     s.local_scan_complete=complete;
-    if(host&&shared){native::publish_agent_scan(complete,std::move(roster));if(render_scan)native::publish_npc_models(models);}
+    if(host&&shared){
+        const bool published=native::publish_agent_scan(complete,std::move(roster));
+        if(legacy_render_scan)native::publish_npc_models(models);
+        if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host);
+    }
     if(animation_scan){
         // This is a bounded actual local census (not a packet). The endpoint
         // keeps the legacy 16-row projection but retains exact OV9 source

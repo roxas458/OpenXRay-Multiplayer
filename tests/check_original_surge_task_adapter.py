@@ -51,7 +51,7 @@ roster=read('adapters/openxray16/original_surge_shelter_roster.hpp')
 assert 'max_rows=64,max_text=max_rows*8' in roster and 'id<=prior||id>=65535' in roster
 assert 'inside_unconditional?Guest::unconditional:(inside_conditional?Guest::conditional_unknown:Guest::outside)' in roster
 native=read('adapters/openxray16/managed_shelter_native.hpp')
-q=native[native.index('inline int original_surge_party_active()'):native.index('inline int original_surge_telepatic_pulse(')]
+q=native[native.index('inline bool original_surge_host_ready()'):native.index('inline int original_surge_telepatic_pulse(')]
 ordered(q,'native::is_host()', 'native::shared_campaign()', 'Level().IsServer()', 'g_actor->ID()!=0', 'env.bWFX',
         'effect=="fx_blowout_day"||effect=="fx_blowout_night"','sr::parse(std::string_view(manifest,bytes))',
         'roster->contains(host_cover)','private_route_native::scene_serial(scene)','managed_scripted_emission::native_load_serial()',

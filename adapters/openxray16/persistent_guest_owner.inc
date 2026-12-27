@@ -229,6 +229,11 @@ public:
         const native_guest_role::LocalSource own{scene_mark(),actor_birth_,game_birth_,socket_birth_};
         return remote_&&context(&level_)&&own.alive()?std::optional<native_guest_role::LocalSource>(own):std::nullopt;
     }
+    bool remote_matches_context(const Receipt& exact)const noexcept{
+        return remote_source()&&last_host_&&camera_&&last_game_sequence_==exact.game.sequence&&
+            last_host_->sequence==exact.actor.host.sequence&&native_guest_actor::same_identity(*last_host_,exact.actor.host)&&
+            last_host_->grant==exact.actor.host.grant&&last_host_->body==exact.actor.host.body&&last_host_->pitch==exact.actor.host.pitch;
+    }
     // A grant can be acknowledged only after the actual local CActor/Game
     // and solved native body have been refreshed/read back through the
     // shared install routine. The first ACK alone NEVER arms motion.

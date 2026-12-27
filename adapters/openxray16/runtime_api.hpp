@@ -28,6 +28,7 @@ bool campaign_actions_blocked() noexcept;
 int party_restrictor_status(double id) noexcept;
 // Exact original AtmosFear task-roster compatibility; read-only.
 int original_surge_party_active() noexcept;
+int cop_loaded_final_ready() noexcept;
 int cop_surge_event(const char*,double,double,bool) noexcept;
 int original_surge_roster_status(const char* manifest,double nearest) noexcept;
 int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept;

@@ -895,6 +895,9 @@ std::vector<RemoteView> visible() {
     return result;
 }
 std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_id(profile.adapter):0; }
+bool capture_checkpoint_native_scene() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_scene();}
+void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
+    const std::optional<npc_scene::HostActor>& host){if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_scene(complete,models,host);}
 bool capture_npc_models() noexcept{return endpoint&&endpoint->capture_npc_models();}
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models){if(endpoint)endpoint->observe_npc_models(models);}
 void publish_npc_camera(std::optional<npc_scene::Camera> shot){if(endpoint)endpoint->observe_npc_camera(std::move(shot));}

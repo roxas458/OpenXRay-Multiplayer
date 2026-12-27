@@ -110,6 +110,12 @@ int main(){
     final_cop_event.loss=1.f;CHECK(valid(final_cop_event)&&final_cop.begin(final_cop_event));
     CHECK(!final_cop.applied(final_cop_event,{.8f,0.f,0.f})&&final_cop.applied(final_cop_event,{.8f,-1.f,0.f}));
     CHECK(!final_cop.begin(final_cop_event)&&final_cop.replay(final_cop_event)==Result::applied);
+    auto already_settled=final_cop_event;already_settled.restored_final=true;
+    CHECK(valid(already_settled)&&!already_settled.same_event(final_cop_event)&&
+          final_cop.replay(already_settled)==Result::unavailable&&!final_cop.begin(already_settled));
+    auto restored_new=already_settled;++restored_new.world.load;
+    CHECK(final_cop.begin(restored_new)&&final_cop.sheltered(restored_new));
+    auto bad_restore=cop;bad_restore.restored_final=true;CHECK(!valid(bad_restore));
     // Marked-only final uses the real signed stock health setter argument;
     // not damage, absolute HP, a fake flag/counter or a death receipt.
     auto marked_expected=cop_marked_expected(.6f,12.f,0.f,false);
@@ -143,6 +149,8 @@ int main(){
     CHECK(continuation&&continuation->before==.7f&&continuation->after==.5f);
     CHECK(party_cop.precedes_final(same_tick_final.world,same_tick_final.serial,same_tick_final.stock_game));
     CHECK(!party_cop.final_followup(same_tick_final,group_plan[0]));
+    auto restored_final=same_tick_final;restored_final.restored_final=true;
+    CHECK(valid(restored_final)&&!party_cop.final_followup(restored_final,group_plan[1]));
     auto stale_final=same_tick_final;++stale_final.stock_game;CHECK(!party_cop.final_followup(stale_final,group_plan[1]));
     stale_final=same_tick_final;++stale_final.world.epoch;CHECK(!party_cop.final_followup(stale_final,group_plan[1]));
     auto replaced_owner=group_plan[1];++replaced_owner.birth;CHECK(!party_cop.final_followup(same_tick_final,replaced_owner));

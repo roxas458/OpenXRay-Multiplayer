@@ -250,6 +250,13 @@ int main()try{
         CHECK(owner.remote_frame(read,now)&&owner.context(&level)&&!owner.motion_receipt());
         CHECK(owner.remote_source()&&owner.remote_source()->scene.same(install.mark())&&owner.remote_source()->socket.same(p.link->socket.mark()));
         CHECK(guest_actor::Prepared::alloc==actors+1&&guest_game::Prepared::alloc==games+1);
+        const auto retained_setup=read();CHECK(retained_setup&&owner.remote_matches_context(*retained_setup));
+        // After the held setup the fresh signed host context must actually
+        // refresh the retained native body and Game before requesting role.
+        ++p.link->host.sequence;++p.link->view.sequence;++p.link->view.actor_sequence;++p.link->view.clock.game_ms;
+        CHECK(owner.remote_frame(read,now)&&owner.remote_matches_context(*read())&&!owner.remote_matches_context(*retained_setup));
+        CHECK(!owner.motion_receipt()&&guest_actor::Prepared::alloc==actors+1&&guest_game::Prepared::alloc==games+1);
+        p.link->role_sequence=p.link->host.sequence;
         const auto source=*owner.remote_source();
         CHECK(p.link->request_native_role(16,source));
         p.link->role_available=p.link->solved_available=true;

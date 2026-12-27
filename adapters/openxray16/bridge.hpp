@@ -80,6 +80,9 @@ std::optional<NativeItem> native_item(std::uint64_t token);
 // Bounded, read-only host campaign snapshots. No native object IDs on the wire.
 std::uint64_t campaign_level() noexcept;
 bool publish_agent_scan(bool complete,agent_roster::List rows);
+bool capture_checkpoint_native_scene() noexcept;
+void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
+    const std::optional<npc_scene::HostActor>& host);
 bool capture_npc_models() noexcept;
 void publish_npc_models(const std::map<std::uint64_t,std::uint64_t>& models);
 void publish_npc_camera(std::optional<npc_scene::Camera>);

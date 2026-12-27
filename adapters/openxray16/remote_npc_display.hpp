@@ -406,6 +406,10 @@ class Scene final {
         aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
     }
 #endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
+    u32 remote_rows_frame_=u32(-1);
+    std::uint32_t remote_snapshot_sequence_{},remote_sequence_floor_{};
+#endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};render_schedule_.reset();roster_frame_=u32(-1);
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -444,6 +448,29 @@ class Scene final {
         }
         return true;
     }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+    // The remote checkpoint link has its own authenticated canonical live
+    // Offer. Never synthesize a legacy dropin_offer or grant an unsigned
+    // observer scene subscription. Only an independently confirmed real
+    // native frontend can bind these exact renderer resource lifetimes.
+    bool remote_ticket(const Endpoint& peer,const bootstrap::Offer& verified,const lifetime::Mark& link)const{
+        const auto live=peer.checkpoint_native_live_offer();const auto admitted=peer.checkpoint_native_guest_receipt();
+        return link.alive()&&peer.checkpoint_native_live_link_lifetime().same(link)&&live&&bootstrap::same(*live,verified)&&admitted&&admitted->live()&&
+            admitted->link_lifetime().same(link)&&remote_native_motion::matched_offer(admitted->offer(),verified);
+    }
+    bool bind_remote(const Endpoint& peer,const bootstrap::Offer& verified,const lifetime::Mark& link){
+        const bool same=token_&&*token_==verified.token&&link_.same(link)&&native_level_==g_pGameLevel&&
+            native_persistent_==g_pGamePersistent&&native_renderer_==GEnv.Render;
+        if(!native_safe()||!remote_ticket(peer,verified,link)){
+            if(same)withdraw_view();else clear();return false;
+        }
+        if(!same){
+            clear();token_=verified.token;link_=link;native_level_=g_pGameLevel;
+            native_persistent_=g_pGamePersistent;native_renderer_=GEnv.Render;
+        }
+        return true;
+    }
+#endif
     static Fvector position(const npc_scene::Pose& p){Fvector v;v.set(p.metres[0],p.metres[1],p.metres[2]);return v;}
     bool current_life(std::uint64_t id,LifePhase phase)const noexcept{
         return npc_life_.visible(id,phase,roster_required_,native_agent_roster::life(roster_,id));
@@ -476,8 +503,8 @@ class Scene final {
         };
         retire(pool_,LifePhase::living);retire(deaths_,LifePhase::dying);retire(corpses_,LifePhase::corpse);
     }
-    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
-        const auto shot=peer.npc_host_view(verified);
+    void update_host(const std::optional<npc_scene::HostImage>& shot,Clock::time_point now,unsigned& created,
+                     const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
         if(!shot){host_={};return;}
         const auto& h=shot->actor;const auto target=npc_scene::pose(h);
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();
@@ -502,6 +529,10 @@ class Scene final {
         if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
         if(host_.mesh)host_.mesh->place(position(p),p.yaw,host_.pose.moving(now),host_.pose.direction(now),overlay,native_combat::matching_shot(actual,shots));
+    }
+    void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,
+                     const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
+        update_host(peer.npc_host_view(verified),now,created,actions,combat,shots);
     }
     void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
         const auto image=peer.observer_scene_presentation(verified);
@@ -665,6 +696,9 @@ class Scene final {
 public:
     // clear BEFORE destroying the stage's SpatialSpace or unloading the renderer.
     void clear(){
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
+        remote_rows_frame_=u32(-1);remote_snapshot_sequence_=remote_sequence_floor_=0;
+#endif
         clear_presentation();npc_life_={};roster_required_=false;roster_.reset();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
         last_reported_=0;last_host_reported_=0;last_companion_reported_=0;last_corpse_reported_=0;shot_seen_=0;submitted_.store(0,std::memory_order_relaxed);submitted_host_.store(0,std::memory_order_relaxed);submitted_companions_.store(0,std::memory_order_relaxed);submitted_corpses_.store(0,std::memory_order_relaxed);
     }
@@ -716,9 +750,7 @@ public:
     // granting the unsigned legacy NPC scene streams to the remote link.
     bool apply_remote_prepared_camera(const Endpoint& peer,const bootstrap::Offer& verified,
         const lifetime::Mark& link,const guest_actor::view_contract::CameraFrame& frame){
-        const auto live=peer.checkpoint_native_live_offer();const auto admitted=peer.checkpoint_native_guest_receipt();
-        if(!native_safe()||!g_pGameLevel||!Level().game||!link.alive()||!live||!bootstrap::same(*live,verified)||
-           !admitted||!admitted->live()||!admitted->link_lifetime().same(link))return false;
+        if(!native_safe()||!g_pGameLevel||!Level().game||!bind_remote(peer,verified,link))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
         const auto at=v(frame.position);if(!Level().ObjectSpace.GetBoundingVolume().contains(at)){withdraw_view();return false;}
         return present_camera_basis(at,v(frame.direction),v(frame.top),g_fov);
@@ -786,13 +818,11 @@ public:
         }
         font->Out(20,115,"HOST NPC CENSUS: ALIVE %u | DEAD %u | RETIRED %u",living,dead,retired);
     }
-    std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
+private:
+    std::optional<std::vector<const ISpatial*>> collect_registered_rows()const{
         namespace sr=guest_actor::scene_rows;
         static_assert(sr::max_rows>=sr::max_native_living+visual_overlay::max_rows+corpse_pose::max_rows+
             1+observer_scene::max_others+ground_loot::max_drops+native_world_props::max_rows,"complete bounded native spatial budget");
-        const auto ticket=peer.dropin_offer();const auto link=peer.dropin_link_lifetime();
-        if(!token_||!(*token_==verified.token)||!link_.same(link)||!ticket||!bootstrap::same(*ticket,verified)||!peer.dropin_snapshot_complete()||
-           !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render)return {};
         sr::Inventory<const ISpatial*> owned;
         auto add=[&](sr::Kind kind,std::uint64_t id,std::uint64_t model,auto* mesh){
             if(!mesh||!mesh->spatial.node_ptr)return true; // hidden/offscreen model has no native row
@@ -809,6 +839,107 @@ public:
         if(!ground_.registered([&](std::uint32_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::ground,id,model,mesh);}))return {};
         if(!world_props_.registered([&](std::uint64_t id,std::uint64_t model,auto* mesh){return add(sr::Kind::prop,id,model,mesh);}))return {};
         return owned.pointers();
+    }
+public:
+    std::optional<std::vector<const ISpatial*>> registered_rows(const Endpoint& peer,const bootstrap::Offer& verified)const{
+        const auto ticket=peer.dropin_offer();const auto link=peer.dropin_link_lifetime();
+        if(!token_||!(*token_==verified.token)||!link_.same(link)||!ticket||!bootstrap::same(*ticket,verified)||!peer.dropin_snapshot_complete()||
+           !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||native_renderer_!=GEnv.Render)return {};
+        return collect_registered_rows();
+    }
+#endif
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
+private:
+    // The local movement feedback was actually installed on this exact
+    // prepared body. Scene rendering never upgrades or creates that role.
+    bool remote_scene_owner(const Endpoint& peer,const bootstrap::Offer& offer,
+            const native_guest_role::LocalSource& owner,const remote_native_motion::Feedback& installed)const{
+        const auto admitted=peer.checkpoint_native_guest_receipt();const auto live=peer.checkpoint_native_motion_view(owner);
+        return owner.alive()&&remote_ticket(peer,offer,owner.socket)&&admitted&&admitted->install_lifetime().same(owner.scene)&&
+            installed.grant.scope.token==offer.token&&installed.grant.scope.identity.member==admitted->member().player()&&
+            live&&remote_native_motion::same(*live,installed);
+    }
+    static bool valid_remote_image(const remote_live_scene::Presentation& image,const bootstrap::Offer& offer,
+            const native_guest_role::Scope& role,Clock::time_point now){
+        // Complete same-publication host census and living image. Host may
+        // supply an explicit absent story-body pose, never an old fallback.
+        if(!image.living||!image.roster||!image.roster->complete||!native_agent_roster::valid(*image.roster)||
+           image.roster->op!=native_agent_roster::Op::snapshot||image.roster->level!=offer.base.level||
+           image.roster->sequence!=image.living->sequence||
+           !(image.roster->scope.token==role.token)||image.roster->scope.grant!=role.grant||
+           image.roster->scope.world!=role.world||!(image.roster->scope.identity==role.identity)||
+           now<image.received||now-image.received+std::chrono::milliseconds(image.roster->source_age_ms)>=
+               std::chrono::milliseconds(native_agent_roster::ttl_ms)||image.living->rows.size()>max_campaign_agents||
+           (image.host&&(image.host->sequence!=image.roster->sequence||!npc_scene::valid_host(image.host->actor))))return false;
+        // A sparse living pose is allowed only for a member of this complete
+        // actual canonical lifetime census. Nonrenderable alive rows are
+        // not missing NPCs; a dead/retired row can never be made to stand up.
+        std::uint64_t last=0;
+        for(const auto& row:image.living->rows){
+            if(!npc_scene::valid(row)||row.id<=last||native_agent_roster::life(image.roster,row.id)!=AgentLife::alive)return false;
+            last=row.id;
+        }
+        return true;
+    }
+public:
+    // Caller has begun the existing exact prepared spatial update seam.
+    // Unknown or expired signed rows are withdrawn, not inferred empty
+    // authoritative world and never synthesized as local stock NPCs.
+    void withdraw_remote_scene(){
+        clear_presentation();roster_required_=true;roster_.reset();
+        roster_frame_=Device.dwFrame;remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=0;
+    }
+    bool update_remote(Endpoint& peer,const bootstrap::Offer& offer,const native_guest_role::LocalSource& owner,
+            const remote_native_motion::Feedback& installed){
+        if(!native_safe()||!camera_valid_||!remote_scene_owner(peer,offer,owner,installed)||
+           !token_||!(*token_==offer.token)||!link_.same(owner.socket))return false;
+        const auto now=Clock::now();
+        // This explicitly requests only the signed read-only live scene on
+        // the acknowledged role/socket. Pending send pressure is unavailable
+        // presentation, never an old unsigned stream or mutation authority.
+        if(!peer.request_checkpoint_native_scene(owner)){withdraw_remote_scene();return true;}
+        const auto image=peer.checkpoint_native_scene_view(owner);
+        if(!image){withdraw_remote_scene();return true;}
+        if(!valid_remote_image(*image,offer,installed.grant.scope,now))return false;
+        if(remote_sequence_floor_&&image->roster->sequence<remote_sequence_floor_)return false;
+        // No companion/corpse/prop/combat/cycle identity is assumed from
+        // this narrow complete living snapshot. Those separate typed live
+        // streams must have their own signed current receipts.
+        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        observe_lifecycle(image->living,{},nullptr,{},true,image->roster);
+        const auto schedule=render_schedule_.frame(Device.dwFrame);auto& created=render_schedule_.created();
+        for(const auto lane:schedule)switch(lane){
+        case npc_scene::RenderLane::host:
+            update_host(image->host,now,created,nullptr,{},{});break;
+        case npc_scene::RenderLane::living:
+            // Same installed actor/mutant model catalog, native bounds,
+            // receipt-age interpolation and shared per-frame creation budget.
+            update_living(image->living,image->received,nullptr,{}, {},{},0,now,created,true);break;
+        case npc_scene::RenderLane::companions:companions_.clear();break;
+        case npc_scene::RenderLane::corpse:corpses_.clear();break;
+        case npc_scene::RenderLane::dying:deaths_.clear();break;
+        case npc_scene::RenderLane::ground:ground_.clear();break;
+        case npc_scene::RenderLane::props:world_props_.clear();break;
+        }
+        remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=remote_sequence_floor_=image->roster->sequence;
+        return true;
+    }
+    std::optional<std::vector<const ISpatial*>> registered_remote_rows(const Endpoint& peer,const bootstrap::Offer& offer,
+            const native_guest_role::LocalSource& owner,const remote_native_motion::Feedback& installed){
+        // The native tree's prior expected row set is intentionally stale
+        // now; validate exact socket/scene and the actual owned mesh set,
+        // then the enclosing prepared world verifies all native rows anew.
+        if(remote_rows_frame_!=Device.dwFrame||!token_||!(*token_==offer.token)||!link_.same(owner.socket)||
+           !g_pGameLevel||!Level().game||native_level_!=g_pGameLevel||native_persistent_!=g_pGamePersistent||
+           native_renderer_!=GEnv.Render||!remote_scene_owner(peer,offer,owner,installed))return {};
+        if(remote_snapshot_sequence_){
+            const auto still=peer.checkpoint_native_scene_view(owner);
+            if(!still||!valid_remote_image(*still,offer,installed.grant.scope,Clock::now())||
+               still->roster->sequence!=remote_snapshot_sequence_)withdraw_remote_scene();
+        }
+        auto rows=collect_registered_rows();
+        if(!rows||(!remote_snapshot_sequence_&&!rows->empty()))return {};
+        return rows;
     }
 #endif
     void update(const Endpoint& peer,const bootstrap::Offer& verified){

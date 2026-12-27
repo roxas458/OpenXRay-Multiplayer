@@ -395,6 +395,7 @@ struct Endpoint::Impl {
 #include "dropin_endpoint.inc"
 #include "checkpoint_transfer_endpoint.inc"
 #include "checkpoint_native_motion_endpoint.inc"
+#include "checkpoint_native_scene_endpoint.inc"
 #include "checkpoint_native_pending_endpoint.inc"
 #include "checkpoint_native_role_endpoint.inc"
 #include "companion_endpoint.inc"

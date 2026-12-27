@@ -114,6 +114,10 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     std::optional<native_guest_role::Frame> initial_ack_;
     std::optional<remote_native_motion::Feedback> motion_ack_;
     bool native_mount_checked_{},role_requested_{},motion_bound_{},motion_accepted_{},grab_saved_{},old_grab_{},input_active_{};
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+    std::optional<checkpoint_transfer::ContextReservation> context_hold_;
+    bool context_requested_{},context_resuming_{},context_ready_{};
+#endif
     u32 render_frame_=u32(-1);
     Clock::time_point next_input_{},hard_deadline_{},motion_progress_{};
     unsigned stage_{};
@@ -126,22 +130,103 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(!live_offer_||!source_.scope_current()||!install_.mark().alive()||!source_.installed_geometry(level_)||
                !source_.reservation.link_lifetime().alive())return false;
             const auto actual=source_.socket->checkpoint_native_live_offer();
-            return actual&&bootstrap::same(*actual,*live_offer_)&&remote_native_motion::matched_offer(source_.imported.offer(),*actual);
+            return actual&&bootstrap::same(*actual,*live_offer_)&&remote_native_motion::matched_offer(source_.imported.offer(),*actual)&&
+                source_.reservation.link_lifetime().same(source_.socket->checkpoint_native_live_link_lifetime());
         }catch(...){return false;}
     }
     std::optional<PersistentFrontend::Receipt> native_receipt(const std::optional<remote_native_motion::Feedback>& solved={}){
         if(!live_offer_current()||!source_.current_receipt())return {};
-        const auto host=solved?source_.socket->checkpoint_native_actor_view(solved->grant.scope):source_.socket->checkpoint_native_actor_view();
-        const auto game=solved?source_.socket->checkpoint_native_game_view(solved->grant.scope):source_.socket->checkpoint_native_game_view();
-        if(!host||!game||!host->id||!host->body.health||game->clock.paused||
-           !(host->offer==live_offer_->token)||host->member!=source_.imported.member().player())return {};
-        PersistentFrontend::Scope scope{*live_offer_,source_.imported.manifest().world,source_.level(),source_.imported.member(),
-            source_.reservation.link_lifetime(),install_.mark(),&level_,host->grant,*host};
-        if(!guest_game::binding::capture(scope,*game))return {};
-        if(solved&&(!remote_native_motion::valid(*solved)||!native_solved_body::matches(*host,*game,solved->body)||
-           host->sequence!=solved->grant.scope.actor_sequence||game->sequence!=solved->grant.scope.game_sequence))return {};
-        return PersistentFrontend::Receipt{std::move(scope),*game,solved?std::optional<native_solved_body::Frame>(solved->body):std::nullopt};
+        auto host=solved?source_.socket->checkpoint_native_actor_view(solved->grant.scope):source_.socket->checkpoint_native_actor_view();
+        auto game=solved?source_.socket->checkpoint_native_game_view(solved->grant.scope):source_.socket->checkpoint_native_game_view();
+        // The latest unscoped descriptor getters name a candidate context,
+        // not an independently fresh actor/Game pair. Even initial resource
+        // allocation must re-read the exact bounded authenticated context.
+        if(!solved&&host&&game){
+            const auto context=native_guest_role::scope(*host,*game);if(!context)return {};
+            host=source_.socket->checkpoint_native_actor_view(*context);
+            game=source_.socket->checkpoint_native_game_view(*context);
+        }
+        return host&&game?receipt_values(*host,*game,solved):std::nullopt;
     }
+    std::optional<PersistentFrontend::Receipt> receipt_values(const native_guest_actor::View& host,const native_guest_actor::GameView& game,
+        const std::optional<remote_native_motion::Feedback>& solved={}){
+        if(!live_offer_||!host.id||!host.body.health||game.clock.paused||
+           !(host.offer==live_offer_->token)||host.member!=source_.imported.member().player())return {};
+        PersistentFrontend::Scope scope{*live_offer_,source_.imported.manifest().world,source_.level(),source_.imported.member(),
+            source_.reservation.link_lifetime(),install_.mark(),&level_,host.grant,host};
+        if(!guest_game::binding::capture(scope,game))return {};
+        if(solved&&(!remote_native_motion::valid(*solved)||!native_solved_body::matches(host,game,solved->body)||
+           host.sequence!=solved->grant.scope.actor_sequence||game.sequence!=solved->grant.scope.game_sequence))return {};
+        return PersistentFrontend::Receipt{std::move(scope),game,solved?std::optional<native_solved_body::Frame>(solved->body):std::nullopt};
+    }
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+    bool setup_hold_current(const checkpoint_transfer::ContextReservation& hold)const noexcept{
+        try{
+            if(!live_offer_current()||!hold.live()||!hold.scene_lifetime().same(install_.mark())||
+               !hold.link_lifetime().same(source_.reservation.link_lifetime())||
+               !bootstrap::same(hold.offer(),source_.imported.offer())||!bootstrap::same(hold.live_offer(),*live_offer_)||
+               !remote_checkpoint::same_member(hold.member(),source_.imported.member()))return false;
+            const auto actual=source_.socket->checkpoint_native_context_reservation();
+            return actual&&hold.same(*actual)&&actual->reservation_serial()==hold.reservation_serial();
+        }catch(...){return false;}
+    }
+    std::optional<PersistentFrontend::Receipt> held_setup_receipt(){
+        // Only this bounded, still-current setup reservation may keep its
+        // immutable actor/Game pair during synchronous native construction.
+        // Never consult generic Completed or ordinary short-lived getters.
+        if(!context_hold_||context_resuming_||!setup_hold_current(*context_hold_))return {};
+        return receipt_values(context_hold_->actor(),context_hold_->game());
+    }
+    bool prepare_held_context(Clock::time_point now){
+        if(now>=hard_deadline_||persistent_.active()||context_resuming_||context_ready_||role_requested_)return false;
+        if(!context_requested_){
+            if(!native_receipt())return true; // actual fresh pair, not pending stationary pose
+            if(!source_.socket->reserve_checkpoint_native_context(install_.mark(),true))return true;
+            context_requested_=true;return true;
+        }
+        auto hold=source_.socket->checkpoint_native_context_reservation();
+        if(!hold)return true; // signed independent grant, inside existing bounded wait
+        if(!setup_hold_current(*hold)||!receipt_values(hold->actor(),hold->game())||!source_.current_receipt()||
+           !source_.socket->begin_checkpoint_native_context(*hold,true))return false;
+        context_hold_.emplace(std::move(*hold));
+        // Begin retired ordinary context/Completed liveness. The complete
+        // local descriptor census and actual existing native actor factory
+        // may take much longer than their normal receipt TTL. No Endpoint
+        // polling, role request, input, or renderer activation during hold.
+        if(!setup_hold_current(*context_hold_)||!source_.mounted.current_serverless(&level_)||
+           !source_.imported.isolated_from(RemotePending::saves())||!setup_hold_current(*context_hold_))return false;
+        if(!persistent_.remote_frame([&]{return held_setup_receipt();},Clock::now())||!persistent_.active())return false;
+        const auto actual=persistent_.remote_source();const auto installed=held_setup_receipt();
+        if(!actual||!actual->scene.same(install_.mark())||!actual->socket.same(context_hold_->link_lifetime())||
+           !installed||!persistent_.remote_matches_context(*installed)||!setup_hold_current(*context_hold_)||
+           !source_.socket->resume_checkpoint_native_context(*context_hold_,true))return false;
+        context_resuming_=true;native_mount_checked_=true;
+        const auto after=Clock::now();assets_at_=after+std::chrono::seconds(2);
+        // Actual native resource setup is progress, never a new proof of
+        // live host role. The fixed original request + bounded challenge
+        // remain; queued old pulses cannot extend either.
+        (void)progress(3,after);deadline_=std::min(hard_deadline_,after+std::chrono::seconds(12));
+        return true;
+    }
+    bool refresh_after_setup(Clock::time_point now){
+        if(context_ready_)return true;
+        if(!context_resuming_||!context_hold_||!persistent_.active()||role_requested_)return false;
+        const auto fresh=native_receipt();if(!fresh)return true; // wait for exact fresh challenge actor+Game pair
+        const auto old=native_guest_role::scope(context_hold_->actor(),context_hold_->game());
+        const auto actual=native_guest_role::scope(fresh->actor.host,fresh->game);
+        // Retained setup evidence is not alive authority after resume.
+        // Require the independent fresh signed pair from the SAME current
+        // native Registry and exact scene/socket, with actual new sequences.
+        if(!old||!actual||!native_guest_role::follows(*old,*actual)||actual->actor_sequence<=old->actor_sequence||
+           actual->game_sequence<=old->game_sequence||
+           !persistent_.remote_frame([&]{return native_receipt();},now)||!persistent_.remote_matches_context(*fresh))return false;
+        context_ready_=true;context_resuming_=false;context_hold_.reset();(void)progress(4,now);
+        return true;
+    }
+    bool waiting_for_setup_challenge()const noexcept{
+        return context_resuming_&&context_hold_&&persistent_.active()&&setup_hold_current(*context_hold_);
+    }
+#endif
     bool remote_movement_frame(const std::optional<checkpoint_transfer::NativeReceipt>& approval,Clock::time_point now){
         persistent_.remote_suspend();render_frame_=u32(-1);
         const auto offered=source_.socket->checkpoint_native_live_offer();
@@ -155,6 +240,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(!checkpoint_transfer::valid(*pending)||!(pending->live==live_offer_->token))return false;
             (void)progress(2,now);
         }
+#if defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)
+        if(!persistent_.active())return prepare_held_context(now);
+        if(!context_ready_){
+            if(!refresh_after_setup(now))return false;
+            if(!context_ready_)return true;
+        }
+#else
         if(!persistent_.active()){
             // No local actor is constructed from a pending pose or a
             // checkpoint acknowledgement. Only the authenticated native
@@ -174,11 +266,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(!persistent_.active())return true;
             (void)progress(3,now);
         }
+#endif
         const auto own=persistent_.remote_source();
         if(!own||!own->scene.same(install_.mark())||!own->socket.same(source_.reservation.link_lifetime()))return false;
         if(!role_requested_){
             if(!source_.socket->request_checkpoint_native_role(*own))return true;
-            role_requested_=true;(void)progress(4,now);
+            role_requested_=true;(void)progress(5,now);
         }
         if(!approval){
             if(motion_bound_||motion_accepted_)return false;
@@ -190,14 +283,14 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(!native_receipt(exact))return true; // bounded stream skew; do not install standing fallback
             if(!persistent_.remote_frame([&]{return native_receipt(exact);},now)||!persistent_.remote_exact_feedback(*role,*body))return false;
             if(source_.socket->acknowledge_checkpoint_native_role(*own,*role,*body)){
-                initial_ack_=*role;(void)progress(5,now);
+                initial_ack_=*role;(void)progress(6,now);
             }
             return true; // ACK queued; NOT native handoff or input
         }
         if(!initial_ack_)return false; // no receipt can skip the actual local inverse/ACK
         if(!motion_bound_){
             if(!source_.socket->bind_checkpoint_native_motion_guest(*approval,*live_offer_,*own,initial_ack_->scope))return false;
-            motion_bound_=true;motion_progress_=now;(void)progress(6,now);
+            motion_bound_=true;motion_progress_=now;(void)progress(7,now);
         }
         const auto exact=source_.socket->checkpoint_native_motion_view(*own);
         const auto age_limit=motion_accepted_?remote_native_motion::source_ttl:
@@ -226,6 +319,14 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!actual||!installed||!input_.activate(*installed)||
            !camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual)||
            !renderer_.camera_ready(true))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
+        // The very same actual private body/CFORM/renderer owns these
+        // detached live NPC meshes. No client ALife, Spawn, duplicate
+        // actor, unsigned Ticket or disconnected cached roster may add rows.
+        if(!persistent_.begin_scene_rows()||!camera_scene_.update_remote(*source_.socket,*live_offer_,*own,*exact))return false;
+        auto rows=camera_scene_.registered_remote_rows(*source_.socket,*live_offer_,*own,*exact);
+        if(!rows||!guest_actor::scene_rows::normalize(*rows)||!persistent_.publish_scene_rows(*rows))return false;
+#endif
         if(now>=next_input_){
             next_input_=now+remote_native_motion::wish_period;
             const auto intent=input_.sample();
@@ -325,8 +426,20 @@ public:
                 hard_deadline_=now+checkpoint_transfer::native_request_timeout;
 #endif
                 Msg("OXRMP: fresh post-load authenticated receipt verified; checkpoint-native handoff requested");
-            }else if(!done){close();return;}
-            if(now>=assets_at_){
+            }else if(!done){
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                // No ordinary proof is intentionally available while this
+                // exact context reservation is resuming. Keep the actual
+                // prepared frontend quarantined, with camera/input denied.
+                if(waiting_for_setup_challenge())return;
+#endif
+                close();return;
+            }
+            if(now>=assets_at_
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+                &&(!requested_||context_ready_)
+#endif
+            ){
                 // No image reads or full content hash per frame. The actual
                 // scene checked byte/readback under the loading reservation;
                 // during this waiting stage periodically recheck the exact
@@ -356,6 +469,16 @@ public:
             if(render_frame_!=Device.dwFrame){
                 input_.suspend(false);
                 if(!renderer_.camera_ready(false)){close();return;}
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
+                // No rendering or input while exact movement authority is
+                // skewed; retire scene rows immediately, even if the last
+                // received host NPC census has not itself expired yet.
+                if(motion_accepted_){
+                    if(!persistent_.begin_scene_rows()){close();return;}
+                    camera_scene_.withdraw_remote_scene();
+                    if(!persistent_.publish_scene_rows({})){close();return;}
+                }
+#endif
             }
 #endif
 #endif
@@ -373,7 +496,13 @@ public:
                 const auto label=journal_view::tr(ru,"Remote native movement | WASD + mouse | ESC: menu",
                     u8"Удалённое движение | WASD и мышь | ESC: меню");
                 const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
-                font->Out(20,25,"%s",bytes.c_str());font->SetColor(old);UI().RenderFont();
+                font->Out(20,25,"%s",bytes.c_str());
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
+                camera_scene_.draw_census_status(font);
+#else
+                font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");
+#endif
+                font->SetColor(old);UI().RenderFont();
             }
             return;
         }
