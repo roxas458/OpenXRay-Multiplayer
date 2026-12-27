@@ -83,6 +83,7 @@ struct CheckpointMotionHostLane{
             now-verified_at<remote_native_motion::source_ttl&&now-step_at<remote_native_motion::source_ttl;
     }
 };
+#include "checkpoint_native_inventory_state.inc"
 struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
@@ -99,6 +100,7 @@ struct CheckpointMotionGuest{
     native_solved_body::Mirror mirror;
     std::optional<native_guest_role::Frame> scene_subscription;remote_live_scene::Mirror scene_mirror;
     std::uint64_t scene_request_serial{};Clock::time_point scene_requested_at{};
+    CheckpointInventoryGuest inventory;
     bool current(Clock::time_point now)const noexcept{
         if(!owner.alive()||now<started)return false;
         return feedback?now>=received&&now-received<remote_native_motion::source_ttl:now-started<remote_native_motion::subscribe_timeout;
@@ -161,7 +163,7 @@ struct CheckpointPeer{
     std::optional<checkpoint_transfer::Selection> selected;
     std::unique_ptr<remote_member_auth::Host> auth;
     std::uint64_t serial{},offset{},received_serial{};bool confirmed{};
-    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;
+    CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;
     std::optional<CheckpointPendingLink> pending_link;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
@@ -336,6 +338,7 @@ bool checkpoint_motion_host_open(const CheckpointPeer& row,Clock::time_point now
         lane.role.role_lifetime_matches(row.native.owner)&&lane.body.role_lifetime_matches(row.native.owner)&&
         lane.lease.world()==ground_generation&&row.selected&&remote_native_motion::matched_offer(row.selected->offer,lane.lease.offer());
 }
+#include "checkpoint_native_inventory_impl.inc"
 bool checkpoint_motion_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_native_motion::Frame frame){
     namespace rm=remote_native_motion;namespace ra=remote_member_auth;
     if(!peer)return false;
@@ -897,6 +900,10 @@ bool service_checkpoint_transfer(const ENetEvent& e){
             if(service_checkpoint_native_scene(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
+        if(remote_native_inventory::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_inventory(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
         if(e.channelID!=0){if(server){checkpoint_drop(e.peer);return true;}return false;}
         if(server){
             const auto it=checkpoint_peers.find(e.peer);
@@ -971,6 +978,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
             auto& native=row.native;
             if(row.phase==ct::Phase::complete&&row.confirmed){
                 if(!flush_checkpoint_pending_link(peer,row,*grant)){checkpoint_drop(peer);continue;}
+                if(!flush_checkpoint_inventory(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 auto& load=row.load;
                 if(load.phase==CheckpointLoadPhase::grant_pending){
                     if(!checkpoint_signed_send(peer,row,*grant,ct::Op::load_granted,{},sent)){checkpoint_drop(peer);continue;}

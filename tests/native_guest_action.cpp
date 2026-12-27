@@ -1,4 +1,5 @@
 #include "managed_action_panel.hpp"
+#include "oxrmp/remote_native_inventory.hpp"
 #include <iostream>
 using namespace oxrmp;namespace na=native_guest_action;namespace nr=native_guest_role;
 #define CHECK(x) do{if(!(x)){std::cerr<<"line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
@@ -609,5 +610,26 @@ int main(){
     panel.clear();panel.focus(true);panel.update(armor17_jacket_before,true);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::activate_jacket);
     panel.sent(na::Verb::activate_jacket);panel.update(armor17_worn,true);panel.jacket_active_key(true);CHECK(!panel.take());
     panel.jacket_active_key(false);panel.jacket_active_key(true);CHECK(panel.take()==na::Verb::deactivate_jacket);
+    // The remote wire accepts only the closed typed signed lane; the tag is
+    // a synthetic nonzero parser fixture, not an authenticated grant.
+    namespace ri=remote_native_inventory;
+    const bootstrap::Token checkpoint_token{45,72,3,8};
+    ri::Frame remote_intent{ri::Op::intent,checkpoint_token,token,9,10,3};
+    remote_intent.intent=armor17_jacket_on;remote_intent.tag.fill(1);
+    const auto remote_bytes=ri::wire::encode(remote_intent);
+    CHECK(!remote_bytes.empty()&&ri::wire::decode(remote_bytes.data(),remote_bytes.size())->intent->verb==na::Verb::activate_jacket);
+    auto remote_bad=remote_intent;remote_bad.intent->verb=na::Verb::fire_pm;CHECK(ri::wire::encode(remote_bad).empty());
+    remote_bad=remote_intent;remote_bad.basis=0;CHECK(!ri::valid(remote_bad));
+    remote_bad=remote_intent;remote_bad.checkpoint=token;CHECK(!ri::valid(remote_bad));
+    auto remote_before=ri::project(armor17_jacket_before),remote_after=ri::project(armor17_worn);
+    CHECK(remote_before&&remote_after);
+    ri::Frame remote_result{ri::Op::receipt,checkpoint_token,token,9,4,remote_intent.serial};
+    remote_result.result=ri::receipt(ack,armor17_jacket_on.ordinal,*remote_after);remote_result.tag.fill(2);
+    const auto remote_receipt=ri::wire::encode(remote_result);CHECK(!remote_receipt.empty());
+    const auto remote_decoded=ri::wire::decode(remote_receipt.data(),remote_receipt.size());
+    CHECK(remote_decoded&&ri::follows(armor17_jacket_on,*remote_decoded->result,*remote_before));
+    remote_bad=remote_result;++remote_bad.result->value.medkits;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
+    remote_bad=remote_result;++remote_bad.result->ack.scope.identity.birth;CHECK(!ri::follows(armor17_jacket_on,*remote_bad.result,*remote_before));
+    auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

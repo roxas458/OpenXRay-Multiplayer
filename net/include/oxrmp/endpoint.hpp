@@ -18,6 +18,7 @@
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/native_guest_action.hpp"
+#include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/native_npc_identity.hpp"
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/native_world_props.hpp"
@@ -136,6 +137,17 @@ public:
     std::optional<remote_native_motion::Feedback> checkpoint_native_motion_view(const native_guest_role::LocalSource&)const;
     bool acknowledge_checkpoint_native_motion(const native_guest_role::LocalSource&,const remote_native_motion::Feedback& installed);
     bool submit_checkpoint_native_motion(const native_guest_role::LocalSource&,const native_guest_motion::Wish&);
+#define OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT 1
+    // Exact authenticated owner-frame callbacks only. No ordinary Probe
+    // alias, generic stock packet or pre-role state can stamp this lane.
+    bool stamp_checkpoint_native_inventory_host(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome& actual_idle);
+    bool handle_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
+        const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>&);
+    bool complete_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,const native_guest_action::Outcome&);
+    bool subscribe_checkpoint_native_inventory(const native_guest_role::LocalSource&);
+    std::optional<native_guest_action::Outcome> checkpoint_native_inventory_view(const native_guest_role::LocalSource&)const;
+    bool submit_checkpoint_native_inventory(const native_guest_role::LocalSource&,native_guest_action::Verb);
+
 
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT 1
     bool capture_checkpoint_native_scene()const noexcept;

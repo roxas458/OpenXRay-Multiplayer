@@ -1,0 +1,25 @@
+"""Authenticated signed OI1, exact OR member and actual owner callback only."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(n):return (r/n).read_text()
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:
+        i=s.find(token,at);assert i>=0,token;at=i+len(token)
+core=read('core/include/oxrmp/remote_native_inventory.hpp')
+ordered(core,'supported_caps=na::refresh_weapon_cap','supported(na::Verb','na::Verb::pickup_medkit','na::jacket_active_verb','restricted(const na::Outcome','!o.native_discharge','!o.native_jacket_pickup','!o.native_echo_activate','project(na::Outcome','o.capabilities&=supported_caps','same_bag','a.jacket_active==b.jacket_active','follows(const na::Request','exact_receipt(reply)','req.ordinal!=reply.ordinal','nr::follows','reply.value.status!=na::Status::applied','na::weapon_follows','na::jacket_active_receipt_follows','same_bag(projected,reply.value)','struct Frame','f.checkpoint==f.native','supported(f.intent->verb)','bool(f.basis)==bool(f.intent->ordinal)','exact_receipt(*f.result)','header=4+32+32+8+8+8','limit=512',"Bytes b{'O','I',1",'na::wire::encode(*f.intent)','na::wire::encode(*f.result)','na::wire::request(r.d,size)','na::wire::receipt(r.d,size)','canonical=payload(f)')
+impl=read('net/src/checkpoint_native_inventory_impl.inc')
+ordered(impl,'checkpoint_inventory_host_ack','pending_link->armed','checkpoint_motion_host_open','checkpoint_host_grant(row)','same_lifetime(lane.lease)','lane.acknowledged','nr::valid(ack)','checkpoint_inventory_guest_ack','local.feedback','local.acknowledged','rm::same','checkpoint_inventory_stamp_current','provider_ttl','checkpoint_inventory_send','bulk_room','grant.sign','Direction::host_to_guest','frame' if False else 'send_bytes','checkpoint_inventory_verify','grant.verify')
+ordered(impl,'checkpoint_inventory_owner','receipt.side()!=checkpoint_transfer::NativeSide::host','receipt.live()','lease.control_lifetime','matched_offer','grant->binding(),receipt.member()','current.native.owner.same(receipt.owner_lifetime())','current.native.request_serial!=receipt.request_serial()','checkpoint_inventory_host_frame','checkpoint_inventory_verify(*grant,packet,true)','packet.serial!=inv.received+1','identity.member!=grant->binding().player()','inv.pending||inv.inflight||inv.response','req.ordinal!=inv.seen+1','na::same_ack(req.ack,*ack)','checkpoint_inventory_stamp_current','packet.basis!=inv.sent','ri::available','ri::same_bag','inv.pending=std::move(p)')
+ordered(impl,'checkpoint_inventory_guest_frame','checkpoint_inventory_verify(*grant,packet,false)','packet.serial!=inventory.received+1','packet.basis!=inventory.pending->serial','ri::follows','inventory.pending.reset()','service_checkpoint_inventory','flush_checkpoint_inventory','request_ttl_ms','value.capabilities=0','ri::same_bag','ri::receipt','ri::follows','checkpoint_inventory_send','if(sent)')
+host=read('net/src/checkpoint_native_inventory_endpoint.inc')
+ordered(host,'stamp_checkpoint_native_inventory_host','checkpoint_inventory_owner(receipt,lease)','inv.stamp.reset()','ri::project(actual_idle)','actual_idle.status!=na::Status::idle','inv.stamp=','handle_checkpoint_native_inventory','checkpoint_inventory_owner','checkpoint_inventory_stamp_current','request_ttl_ms','ri::same_bag','inv.inflight=pending','const na::Accepted accepted','accepted.live','handle(accepted)','checkpoint_inventory_owner(receipt,lease,false)','complete_checkpoint_native_inventory','ri::follows','inv.response','inv.inflight.reset()')
+ordered(host,'subscribe_checkpoint_native_inventory','owner.same(owner)','checkpoint_native_guest_receipt','checkpoint_inventory_guest_ack','checkpoint_inventory_send','inv.pending=packet','checkpoint_native_inventory_view','checkpoint_inventory_guest_ack','submit_checkpoint_native_inventory','ri::available','inv.pending','inv.ordinal+1','checkpoint_inventory_send')
+transport=read('net/src/checkpoint_transfer_impl.inc')
+assert 'CheckpointInventoryPeer inventory' in transport and 'CheckpointInventoryGuest inventory' in transport
+ordered(transport,'remote_native_motion::wire::prefix','remote_native_inventory::wire::prefix','service_checkpoint_inventory','flush_checkpoint_inventory(peer,row,*grant,now)')
+assert 'handle(accepted)' not in impl and 'native_guest_action_host_enabled' not in impl
+guest=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
+ordered(guest,'ManagedActionPanel inventory_actions_','persistent_.remote_acknowledged(exact->grant,exact->body)','subscribe_checkpoint_native_inventory(*own)','checkpoint_native_inventory_view(*own)','inventory_actions_.take()','submit_checkpoint_native_inventory(*own,*verb)','SDL_SCANCODE_APOSTROPHE','inventory_actions_.jacket_active_key(down)','managed_action_display::draw(inventory_actions_,font)')
+assert 'remote_bad.intent->verb=na::Verb::fire_pm' in read('tests/native_guest_action.cpp')
+print('REMOTE_NATIVE_INVENTORY_SOURCE_OK closed OI1, independent signed serial/ordinal/basis, exact real OR role and owner callback; no pending role mutation or generic packet dispatch')

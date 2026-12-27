@@ -1,0 +1,107 @@
+bool Endpoint::stamp_checkpoint_native_inventory_host(const checkpoint_transfer::NativeReceipt& receipt,
+        const observer_control::Lease& lease,const native_guest_action::Outcome& actual_idle){
+    namespace ri=remote_native_inventory;namespace na=native_guest_action;
+    try{
+        auto* row=p_->checkpoint_inventory_owner(receipt,lease);
+        if(!row)return false;
+        auto& inv=row->inventory;inv.stamp.reset();
+        const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now());const auto value=ri::project(actual_idle);
+        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_ticket)return false;
+        inv.stamp=Impl::CheckpointInventoryPeer::Stamp{*ack,*value,Clock::now()};return true;
+    }catch(...){return false;}
+}
+bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt& receipt,
+        const observer_control::Lease& lease,const std::function<native_guest_action::Outcome(const native_guest_action::Accepted&)>& handle){
+    namespace ri=remote_native_inventory;namespace na=native_guest_action;
+    try{
+        if(!handle)return false;
+        auto* row=p_->checkpoint_inventory_owner(receipt,lease);
+        if(!row)return false;
+        auto& inv=row->inventory;if(!inv.pending||inv.inflight||inv.response)return false;
+        const auto now=Clock::now();const auto pending=*inv.pending;const auto& req=*pending.frame.intent;
+        inv.pending.reset();
+        // Recheck actual owner-frame readiness. No repeated begin, even
+        // when the role or inventory stamp changed since packet arrival.
+        if(!p_->checkpoint_inventory_stamp_current(*row,now)||now<pending.at||
+           now-pending.at>=std::chrono::milliseconds(na::request_ttl_ms(req.verb))||
+           (req.ordinal&&(!ri::available(req.verb,inv.stamp->value)||
+            (req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(pending.before,inv.stamp->value))))){
+            inv.response=Impl::CheckpointInventoryPeer::Completed{pending,na::Outcome{na::Status::denied}};
+            return false;
+        }
+        inv.inflight=pending;
+        // Only this exact owner callback consumes the same accepted token
+        // type as ordinary OV11; network receive never executes stock code.
+        const na::Accepted accepted(lease,req,Impl::millis(pending.at),false);
+        na::Outcome actual{na::Status::stale};
+        try{if(accepted.live(Impl::millis(Clock::now())))actual=handle(accepted);}catch(...){actual={na::Status::recovery};}
+        row=p_->checkpoint_inventory_owner(receipt,lease,false);if(!row||!row->inventory.inflight||
+           row->inventory.inflight->frame.serial!=pending.frame.serial)return false;
+        if(actual.status==na::Status::pending){
+            // Only reviewed asynchronous native debit/pickup may defer.
+            // There is no applied marker or inventory value in this phase.
+            auto empty=actual;empty.status=na::Status::denied;
+            if(ri::restricted(empty)&&(req.verb==na::Verb::pickup_medkit||req.verb==na::Verb::use_medkit)&&!actual.inventory_known&&!actual.medkits&&
+               !actual.capabilities&&!actual.weapon.known&&!actual.jacket_known&&!actual.native_discharge&&!actual.native_jacket_activate&&!actual.native_jacket_deactivate)return true;
+            actual={na::Status::recovery};
+        }
+        return complete_checkpoint_native_inventory(receipt,lease,actual);
+    }catch(...){return false;}
+}
+bool Endpoint::complete_checkpoint_native_inventory(const checkpoint_transfer::NativeReceipt& receipt,
+        const observer_control::Lease& lease,const native_guest_action::Outcome& actual){
+    namespace ri=remote_native_inventory;namespace na=native_guest_action;
+    try{
+        auto* row=p_->checkpoint_inventory_owner(receipt,lease,false);
+        if(!row||!row->inventory.inflight||row->inventory.response)return false;
+        auto& inv=row->inventory;const auto pending=*inv.inflight;
+        const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now(),false);if(!ack)return false;
+        const auto value=ri::project(actual);
+        auto result=value&&ri::follows(*pending.frame.intent,ri::receipt(*ack,pending.frame.intent->ordinal,*value),pending.before)?
+            *value:na::Outcome{na::Status::recovery};
+        inv.recovery=inv.recovery||result.status==na::Status::recovery;
+        inv.response=Impl::CheckpointInventoryPeer::Completed{pending,std::move(result)};inv.inflight.reset();return true;
+    }catch(...){return false;}
+}
+bool Endpoint::subscribe_checkpoint_native_inventory(const native_guest_role::LocalSource& owner){
+    namespace ri=remote_native_inventory;namespace na=native_guest_action;
+    try{
+        if(!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner)||!checkpoint_native_guest_receipt())return false;
+        const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
+        if(!ack||!grant||!p_->checkpoint_selected||!p_->remote)return false;
+        auto& inv=p_->checkpoint_motion_guest->inventory;
+        if(inv.ordinal||inv.pending)return true; // periodic read-only refresh before the first admitted action
+        if(inv.sent==UINT64_MAX||(inv.sent_at!=Clock::time_point{}&&now-inv.sent_at<ri::subscription_period))return false;
+        ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,0};
+        packet.intent=na::Request{*ack,na::Verb::subscribe,0};bool sent=false;
+        if(!p_->checkpoint_inventory_send(p_->remote,*grant,packet,sent)||!sent)return false;
+        ++inv.sent;inv.pending=packet;inv.sent_at=now;return true;
+    }catch(...){return false;}
+}
+std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventory_view(const native_guest_role::LocalSource& owner)const{
+    namespace na=native_guest_action;
+    const auto now=Clock::now();
+    if(!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner)||!checkpoint_native_guest_receipt()||
+       !p_->checkpoint_inventory_guest_ack(now))return {};
+    const auto& inv=p_->checkpoint_motion_guest->inventory;
+    if(inv.pending&&!inv.ordinal&&!inv.reply)return {}; // no unsupported wait label before actual inventory
+    if(inv.pending)return na::Outcome{now-inv.sent_at<(inv.pending->intent->verb==na::Verb::pickup_medkit?
+        std::chrono::seconds(10):std::chrono::seconds(3))?na::Status::waiting:na::Status::recovery};
+    return inv.reply&&(inv.ordinal||inv.reply->value.inventory_known)?std::optional<na::Outcome>{inv.reply->value}:std::nullopt;
+}
+bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
+    namespace ri=remote_native_inventory;namespace na=native_guest_action;
+    try{
+        if(verb==na::Verb::subscribe||!ri::supported(verb))return false;
+        const auto view=checkpoint_native_inventory_view(owner);
+        if(!view||!ri::available(verb,*view)||!p_->checkpoint_selected)return false;
+        auto& inv=p_->checkpoint_motion_guest->inventory;const auto now=Clock::now();
+        const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
+        if(!ack||!grant||inv.pending||!inv.reply||!inv.received||inv.sent==UINT64_MAX||inv.ordinal==UINT32_MAX||
+           (inv.ordinal&&(now<inv.sent_at||now-inv.sent_at<std::chrono::milliseconds(150))))return false;
+        ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,inv.received};
+        packet.intent=na::Request{*ack,verb,inv.ordinal+1};bool sent=false;
+        if(!p_->checkpoint_inventory_send(p_->remote,*grant,packet,sent)||!sent)return false;
+        ++inv.sent;++inv.ordinal;inv.pending=packet;inv.sent_at=now;return true;
+    }catch(...){return false;}
+}

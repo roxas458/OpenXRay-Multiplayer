@@ -110,6 +110,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     PersistentFrontend persistent_;
     remote_npc_display::Scene camera_scene_;
     ManagedViewInput input_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+    ManagedActionPanel inventory_actions_;
+#endif
     std::optional<bootstrap::Offer> live_offer_;
     std::optional<native_guest_role::Frame> initial_ack_;
     std::optional<remote_native_motion::Feedback> motion_ack_;
@@ -229,6 +232,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
     bool remote_movement_frame(const std::optional<checkpoint_transfer::NativeReceipt>& approval,Clock::time_point now){
         persistent_.remote_suspend();render_frame_=u32(-1);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        if(!motion_accepted_)inventory_actions_.update({},false); // no capability before the actual role
+#endif
         const auto offered=source_.socket->checkpoint_native_live_offer();
         if(!offered)return !live_offer_; // exact prior admitted scope lost, not a new wait
         if(!remote_native_motion::matched_offer(source_.imported.offer(),*offered)||
@@ -296,6 +302,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         const auto age_limit=motion_accepted_?remote_native_motion::source_ttl:
             std::chrono::duration_cast<std::chrono::milliseconds>(remote_native_motion::subscribe_timeout);
         if(!exact||!native_receipt(*exact)){
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+            inventory_actions_.update({},false);
+#endif
             // Never replay keys or render a stale native pose. The same
             // post-handoff feedback stream has its own strict freshness.
             return now>=motion_progress_&&now-motion_progress_<age_limit;
@@ -310,6 +319,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             motion_ack_=*exact;motion_progress_=now;
         }else if(now<motion_progress_||now-motion_progress_>=remote_native_motion::source_ttl)return false;
         if(!persistent_.remote_acknowledged(exact->grant,exact->body))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        // The signed OR feedback has really been installed and its actual
+        // local owner ACK sent. Inventory has its own typed exact channel.
+        (void)source_.socket->subscribe_checkpoint_native_inventory(*own);
+        const auto inventory=source_.socket->checkpoint_native_inventory_view(*own);
+        inventory_actions_.focus(input_active_);inventory_actions_.update(inventory,bool(inventory)&&input_active_);
+        if(const auto verb=inventory_actions_.take())
+            if(source_.socket->submit_checkpoint_native_inventory(*own,*verb))inventory_actions_.sent(*verb);
+#endif
         if(!motion_accepted_){
             motion_accepted_=true;
             old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);input_.focus(input_active_);
@@ -344,6 +362,14 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     }
     void keyboard(int key,bool down)noexcept{
         using K=ManagedViewInput;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        namespace na=native_guest_action;
+        if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())inventory_actions_.update({},false);
+        if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
+        const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
+            key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
+        if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}
+#endif
         switch(key){
         case SDL_SCANCODE_W:input_.key(K::forward,down);break;
         case SDL_SCANCODE_S:input_.key(K::back,down);break;
@@ -468,6 +494,9 @@ public:
             if(!remote_movement_frame(approved,now)){close();return;}
             if(render_frame_!=Device.dwFrame){
                 input_.suspend(false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                inventory_actions_.update({},false);
+#endif
                 if(!renderer_.camera_ready(false)){close();return;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
                 // No rendering or input while exact movement authority is
@@ -502,7 +531,11 @@ public:
 #else
                 font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");
 #endif
-                font->SetColor(old);UI().RenderFont();
+                font->SetColor(old);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                managed_action_display::draw(inventory_actions_,font);
+#endif
+                UI().RenderFont();
             }
             return;
         }
@@ -535,7 +568,11 @@ public:
     void IR_OnKeyboardRelease(int key)override{keyboard(key,false);}
     void IR_OnMouseMove(int x,int y)override{if(!closing_)input_.mouse(x,y);}
     void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_);}
-    void IR_OnDeactivate()override{input_active_=false;input_.focus(false);IInputReceiver::IR_OnDeactivate();}
+    void IR_OnDeactivate()override{input_active_=false;input_.focus(false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        inventory_actions_.focus(false);
+#endif
+        IInputReceiver::IR_OnDeactivate();}
     void IR_OnMousePress(int key)override{if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);}
     void IR_OnMouseRelease(int key)override{if(key==MOUSE_2)input_.key(ManagedViewInput::precision,false);}
 #endif

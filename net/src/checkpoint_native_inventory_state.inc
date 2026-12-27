@@ -1,0 +1,22 @@
+// The inventory lane is bound to the existing signed OR owner, not to an
+// address or numeric player/actor ID. One retained intent and one final
+// receipt per exact link; no unbounded queue or replay across a new role.
+struct CheckpointInventoryPeer{
+    struct Stamp{native_guest_role::Frame ack;native_guest_action::Outcome value;Clock::time_point at;};
+    struct Pending{remote_native_inventory::Frame frame;native_guest_action::Outcome before;Clock::time_point at;};
+    struct Completed{Pending request;native_guest_action::Outcome value;};
+    std::uint64_t received{},sent{};
+    std::uint32_t seen{};
+    std::optional<Stamp> stamp;
+    std::optional<Pending> pending,inflight;
+    std::optional<Completed> response;
+    std::optional<native_guest_action::Outcome> published;
+    bool recovery{};
+};
+struct CheckpointInventoryGuest{
+    std::uint64_t sent{},received{};
+    std::uint32_t ordinal{};
+    std::optional<remote_native_inventory::Frame> pending;
+    std::optional<native_guest_action::Receipt> reply;
+    Clock::time_point sent_at{};
+};

@@ -305,6 +305,7 @@ CHECKS = (
     ("check_dropin_cache_retention.py", ""),
     ("check_remote_checkpoint_import.py", ""),
     ("check_remote_checkpoint_scene.py", ""),
+    ("check_remote_native_inventory.py", ""),
     ("check_observer_journal_supersession.py", ""),
     ("journal_clear_fence.py", ""),
 )
