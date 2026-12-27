@@ -29,6 +29,25 @@ protected:''')
     const auto& OXRMP_TypedFailInfos() const noexcept { return m_failInfos; }
     const auto& OXRMP_TypedCompleteEffects() const noexcept { return m_infos_on_complete; }
     const auto& OXRMP_TypedFailEffects() const noexcept { return m_infos_on_fail; }
+    // Passive observer of actual script-driven roots. No functor execution,
+    // conversion into a typed predicate or callback replacement.
+    const auto& OXRMP_PassiveScriptNames(unsigned n) const noexcept
+    {
+        switch (n) { case 0: return m_pScriptHelper.m_s_complete_lua_functions;
+            case 1: return m_pScriptHelper.m_s_fail_lua_functions;
+            case 2: return m_pScriptHelper.m_s_lua_functions_on_complete;
+            default: return m_pScriptHelper.m_s_lua_functions_on_fail; }
+    }
+    size_t OXRMP_PassiveFunctorCount(unsigned n) const noexcept
+    {
+        switch (n) { case 0: return m_complete_lua_functions.size(); case 1: return m_fail_lua_functions.size();
+            case 2: return m_lua_functions_on_complete.size(); default: return m_lua_functions_on_fail.size(); }
+    }
+    const void* OXRMP_PassiveFunctorStorage(unsigned n) const noexcept
+    {
+        switch (n) { case 0: return m_complete_lua_functions.data(); case 1: return m_fail_lua_functions.data();
+            case 2: return m_lua_functions_on_complete.data(); default: return m_lua_functions_on_fail.data(); }
+    }
     // Exact original terminal-info lists have their own bounded proof. All
     // actual Lua effects and predicates remain excluded.
     bool OXRMP_TypedOpaqueSideEffects() const noexcept
@@ -47,12 +66,13 @@ protected:''')
     change('GameTask.cpp','#include "map_manager.h"','#include "map_manager.h"\n#include "stock_task_marker_lookup.hpp"')
     change('GameTask.cpp','            const ALife::_STORY_ID _sid = story_id(object_story_id);','''            const auto verified_story = oxrmp::typed_stock_quest::marker::GrantLookup::resolve(id.c_str(), object_story_id);
             const ALife::_STORY_ID _sid = verified_story ? *verified_story : story_id(object_story_id);''')
-    change('script_game_object_script.cpp','#include "script_game_object.h"','#include "script_game_object.h"\n#include "stock_actor_wallet_binding_native.hpp"')
+    change('script_game_object_script.cpp','#include "script_game_object.h"','#include "script_game_object.h"\n#include "stock_actor_wallet_binding_native.hpp"\n#include "stock_actor_info_binding_native.hpp"')
     change('script_game_object_script.cpp','''        def("show_condition", &::show_condition)
     ];
 }''','''        def("show_condition", &::show_condition)
     ];
     oxrmp::stock_actor_wallet_condition::capture_registered_actor_money(luaState);
+    oxrmp::stock_actor_info_callback::capture_registered_actor_name(luaState);
 }''')
     change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"\n#include "stock_alife_info_binding_native.hpp"')
     change('alife_simulator_script.cpp','''    class CALifeSimulatorExporter1''','''    oxrmp::stock_alife_condition::capture_registered_alife_info(luaState);
@@ -90,7 +110,7 @@ protected:''')
     change('../xrScriptEngine/script_callback_ex.h','    CScriptCallbackEx() {}',
            '    const luabind::object& OXRMP_CallbackFunctor() const noexcept { return m_functor; }\n    const luabind::object& OXRMP_CallbackReceiver() const noexcept { return m_object; }\n    CScriptCallbackEx() {}')
     change('GameObject.h','    void clear_callbacks() const;',
-           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    bool OXRMP_EmptyItemDropCallback() const noexcept;\n    const CScriptGameObject* OXRMP_ExistingLuaGameObject() const noexcept { return m_lua_game_object; }\n    void clear_callbacks() const;')
+           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    bool OXRMP_StockInfoCallback() const noexcept;\n    bool OXRMP_EmptyItemDropCallback() const noexcept;\n    const CScriptGameObject* OXRMP_ExistingLuaGameObject() const noexcept { return m_lua_game_object; }\n    void clear_callbacks() const;')
     change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }
     shared_str Profile() const;''')
     for f,anchor in [('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()'),('ini_id_loader.h','    static const T_INDEX GetMaxIndex()')]:

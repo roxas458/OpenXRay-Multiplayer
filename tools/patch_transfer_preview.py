@@ -39,5 +39,5 @@ def transfer_preview_edits(engine, prior=None):
       ('void CALifeUpdateManager::new_game(LPCSTR save_name)\n{',
        'void CALifeUpdateManager::new_game(LPCSTR save_name)\n{\n    oxrmp::handoff_receipts::replace({}, false);\n    oxrmp::reserve::local_store().loaded({});\n    oxrmp::party_rollback::local_lineage_new_game();'),
       ('    Msg("* New game is successfully created!");',
-       '    Msg("* New game is successfully created!");\n    oxrmp::party_rollback::managed_emission_native_history_loaded();')])
+       '    Msg("* New game is successfully created!");\n    oxrmp::party_rollback::managed_emission_native_history_loaded();\n    oxrmp::party_rollback::local_lineage_new_game_completed();')])
     return result

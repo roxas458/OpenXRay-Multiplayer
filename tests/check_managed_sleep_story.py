@@ -37,8 +37,9 @@ quest=read('adapters/openxray16/typed_stock_quest.hpp')
 for target in ('d.give_info','d.replacement->flag','addition.flag','signal'):
     assert 'managed_sleep_story::reserved('+target+')' in quest
 owner=read('adapters/openxray16/typed_stock_native.inc')
-callbacks=owner[owner.index('bool callbacks_clear('):owner.index('bool stock_story_queue_idle(')]
+callbacks=owner[owner.index('bool story_callbacks_readable('):owner.index('bool stock_story_queue_idle(')]
 assert 'managed_sleep_story::flags()' in callbacks and 'sleep->idle()' in callbacks
+assert 'story_callbacks_readable(story)&&story.OXRMP_NoBoundCallback(GameObject::eTaskStateChange)' in callbacks
 execute=owner[owner.index('Status execute('):owner.index('bool journal_unchanged(')]
 ordered(execute,'managed_sleep_story::flags()','!sleep->idle()','gate().deny_unstarted(receipt)','EffectWindow effect','story->TransferInfo(d.give_info.c_str(),true)')
 fixture=read('tests/typed_stock_quest.cpp')

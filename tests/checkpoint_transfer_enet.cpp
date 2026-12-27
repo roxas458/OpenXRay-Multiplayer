@@ -440,6 +440,29 @@ int main(int argc,char** argv){
     CHECK(continued_or&&reader.acknowledge_checkpoint_native_motion(source_local,*continued_or)&&
           attached_receipt.live()&&primary.active()&&reader.active());
 
+    // Existing standard active socket must outlive the redundant OT
+    // admission role's TTL while actual owner samples + installed OR ACKs
+    // continue. The old pre-admission getter is closed, no old role re-ACK.
+    if(argc==2&&std::string_view(argv[1])=="--or-steady"){
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        auto installed=continued_or->grant.sequence;
+        while(std::chrono::steady_clock::now()<until){
+            CHECK(primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark()));
+            native_tick();reader.poll();
+            CHECK(reader.active()&&reader.checkpoint_native_guest_receipt()&&attached_receipt.live()&&
+                  !reader.checkpoint_native_role_view(source_local)&&!reader.checkpoint_native_solved_body_view(source_local));
+            if(const auto next=reader.checkpoint_native_motion_view(source_local);next&&next->grant.sequence>installed){
+                CHECK(reader.checkpoint_native_actor_view(next->grant.scope)&&reader.checkpoint_native_game_view(next->grant.scope)&&
+                      reader.acknowledge_checkpoint_native_motion(source_local,*next));
+                installed=next->grant.sequence;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        CHECK(installed>continued_or->grant.sequence+5&&reader.submit_checkpoint_native_motion(source_local,walk));
+        CHECK(attached_wait([&]{native_tick();return primary.take_native_guest_motion(*lease).has_value();}));
+        std::cout<<"CHECKPOINT_OR_STEADY_OK exact active receipt beyond redundant setup TTL\n";return 0;
+    }
+
     // Actual attached native owner proof, separate authenticated typed OL
     // dialogue. Fixture provider is deterministic, not a retail CoP quest.
     namespace nd=native_guest_dialogue;

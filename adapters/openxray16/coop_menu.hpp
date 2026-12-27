@@ -643,6 +643,7 @@ inline void finish_host_route(Dialog& d,Entry entry) {
     auto* menu=underlying;
     if(!menu)return;
     d.HideDialog(); // returns stock focus and magnifier before navigation
+    menu_session::native_create_entry(entry==Entry::create&&!g_pGameLevel);
     if(entry==Entry::continue_campaign)menu->OXRMPShowStockLoad();
     else if(entry==Entry::create&&!g_pGameLevel)menu->ShowPage(CUIMMShniaga::epi_new_game);
 }

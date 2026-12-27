@@ -389,6 +389,27 @@ bool checkpoint_guest_actor_open(Clock::time_point now)const noexcept{
     if(guest.context&&(!fresh(guest.context->at)||!checkpoint_native.owner.alive()))return false;
     if(guest.local&&(!guest.local->alive()||!checkpoint_link||!guest.local->socket.same(checkpoint_link->mark())||
         !guest.local->scene.same(checkpoint_native.owner)))return false;
+    // The local actual OR installation is a separate, newer receipt.
+    // Do not demand redundant pre-admission OT role/body traffic forever,
+    // but do not switch on a subscription or a merely received feedback.
+    if(checkpoint_motion_guest&&checkpoint_motion_guest->acknowledged){
+        namespace rm=remote_native_motion;namespace rw=checkpoint_native_role_wire;
+        const auto& c=*checkpoint_motion_guest;const auto& ack=*c.acknowledged;
+        if(!checkpoint_motion_guest_open(now)||!checkpoint_native.current(now)||!checkpoint_live||!checkpoint_live->live()||
+           !checkpoint_selected||!checkpoint_guest_link||!checkpoint_guest_link->confirmed||!guest.local||!guest.context||
+           !c.owner.same(*guest.local)||!guest.ack_role||!guest.ack_body||!c.feedback||
+           !bootstrap::same(c.admitted,checkpoint_guest_link->offer)||!rm::matched_offer(checkpoint_selected->offer,c.admitted)||
+           !rm::installed_role_fresh({*guest.ack_role,*guest.ack_body},ack,*c.feedback,now,c.ack_at,c.received))return false;
+        // Exact fresh paired native descriptor/clock for the already
+        // installed body's ordinal. Merely receiving OR cannot bootstrap
+        // or substitute a different actor, member, or body.
+        for(const auto& context:guest.contexts)if(context&&fresh(context->at)){
+            const auto scope=rw::scope(context->frame);
+            if(scope&&native_guest_motion::exact_scope(*scope,ack.grant.scope)&&
+               native_solved_body::matches(rw::actor(context->frame),rw::game(context->frame),ack.body))return true;
+        }
+        return false;
+    }
     if(guest.role&&(!fresh(guest.role->at)||!guest.role_body||!fresh(guest.role_body->at)))return false;
     return true;
 }

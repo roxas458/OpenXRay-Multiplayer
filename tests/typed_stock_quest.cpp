@@ -55,6 +55,24 @@ int main(){
         {"phrase","caption","pure_original_info","story_ready","0","later_topic"}};
     narrative.story_info=tq::StoryInfo{&story_index,&story_data,{"later_topic"}};
     CHECK(tq::valid(narrative)&&tq::compatible(narrative,before())&&tq::transition(narrative,before(),before()));
+    // Real scripted/timed sibling remains entirely passive. No typed root
+    // claim, task reward, host task callback or arbitrary script inference.
+    const auto scripted_view=granted();auto passive=narrative;
+    tq::PassiveObjective native_objective{new_root,0,1,1,{102,0,103,103}};
+    native_objective.source[4]={"task_manager.task_complete"};native_objective.counts[0]=1;native_objective.storage[0]=old_root;
+    tq::PassiveRoot native_task{new_key,new_root,"test_stock_task",1,0,false,{native_objective}};
+    passive.passive_roots=std::vector<tq::PassiveRoot>{native_task};
+    CHECK(tq::valid(passive)&&tq::compatible(passive,scripted_view)&&tq::transition(passive,scripted_view,scripted_view));
+    auto later_native=scripted_view;later_native.book.rows.back().phase=QuestPhase::completed;
+    CHECK(!tq::transition(passive,scripted_view,later_native)); // later stock completion isn't this choice's receipt
+    CHECK(!tq::compatible(passive,before()));
+    auto changed=passive;changed.passive_roots->front().objectives[0].source[4]={"other_callback"};
+    CHECK(tq::valid(changed)&&!tq::same_definition(passive,changed));
+    changed=passive;changed.passive_roots->front().task=old_root;CHECK(!tq::compatible(changed,scripted_view));
+    changed=passive;changed.siblings={{old_key,"other_complete"}};CHECK(!tq::valid(changed));
+    changed=passive;changed.reward=tq::MintReward{"unreviewed_double_reward",100};CHECK(!tq::valid(changed));
+    changed=grant;changed.passive_roots=passive.passive_roots;CHECK(!tq::valid(changed));
+
     // Independent canonical sleep observation. The actual tutorial flag
     // may remain forever; only the two transient flags close this gate.
     namespace sleep_story=oxrmp::managed_sleep_story;

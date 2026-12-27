@@ -67,3 +67,24 @@ fails, the previous immutable group and audited detached source bags remain;
 a manual fresh common save on the original level may be required before
 reopening admission. Source guards and fixture cases cover this lane; the
 user's manual Windows x64 paired campaign/travel test remains required.
+
+### First shared snapshot after Create Game
+
+The native Cooperative → Create Game entry retains the original stock
+difficulty/new-game page. It now issues a single local Create intent. Only
+the actual original stock `new_only` path may consume it, and only the
+successful genuine new-game completion on that native scene/load birth
+permits an automatic initial writer. Selecting Continue, another role,
+or processing an unrelated stock reader discards it; a failed stock load
+that falls back to a new game cannot use it.
+
+After the actual actor 0, server, ALife story graph, native owner and
+complete world remain stable and all mutation/condition/custody gates
+permit a stock save, an owner-frame writer attempts one unique exclusive
+private checkpoint (no ordinary save basename is overwritten). The exact
+entered writer alone may seed the new local campaign identity. Canonical
+stock registry, journal, disk bytes and marker still undergo the ordinary
+common snapshot verification before the invite pane becomes ready. A
+failed attempt does not create a Ready role or retry indefinitely; the
+user can perform a normal original save later. The source guards and
+menu intent fixture are not Windows/game-runtime validation.

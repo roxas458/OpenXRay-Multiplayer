@@ -43,6 +43,24 @@ struct Sibling {
     bool operator==(const Sibling& b)const{return key==b.key&&complete_info==b.complete_info&&fail_info==b.fail_info&&completion==b.completion&&failure==b.failure&&signals==b.signals;}
 };
 constexpr std::size_t sibling_limit=64;
+// Real native active roots whose stock Lua/timer predicates must be left
+// to the ordinary Level::UpdateTasks owner frame. No authored condition
+// or actual reward is inferred from these observer-only identities.
+struct PassiveObjective {
+    const void* native{};std::uint32_t index{},state{},type{};
+    std::array<std::uint64_t,4> times{};
+    std::array<std::vector<std::string>,8> source{}; // actual native flags + registered script names
+    std::array<std::size_t,4> counts{};std::array<const void*,4> storage{};
+    const void* marker{};std::uint16_t map_object{};bool marker_enabled{};
+    std::array<std::string,7> presentation{}; // exact local raw title/description/map/article/icon names
+    bool operator==(const PassiveObjective& b)const{return std::tie(native,index,state,type,times,source,counts,storage,marker,map_object,marker_enabled,presentation)==
+        std::tie(b.native,b.index,b.state,b.type,b.times,b.source,b.counts,b.storage,b.marker,b.map_object,b.marker_enabled,b.presentation);}
+};
+struct PassiveRoot {
+    JournalKey key;const void* task{};std::string id;std::uint32_t priority{},active{};bool read{};
+    std::vector<PassiveObjective> objectives;
+    bool operator==(const PassiveRoot& b)const{return std::tie(key,task,id,priority,active,read,objectives)==std::tie(b.key,b.task,b.id,b.priority,b.active,b.read,b.objectives);}
+};
 // Exact original terminal member-spoken money effect. Mint for a completed
 // task, finite NPC reward or finite player payment. Source/destination are
 // part of the one-shot original definition; never take a peer amount.
@@ -183,6 +201,10 @@ struct Definition{
     // Every prefix flag is independently pure and cannot affect any task.
     std::vector<StoryAddition> grant_prefix{};
     std::optional<bool> close_member_first{}; // actual terminal stock close after the XML give; false = NPC first
+    // When present, do not classify any opaque stock task as a typed
+    // terminal reward. The actual original pure InfoPortion is committed
+    // once and the stock game subsequently evaluates its real tasks.
+    std::optional<std::vector<PassiveRoot>> passive_roots{};
 };
 inline const std::string& selected_signal(const Definition& d){
     static const std::string empty;
@@ -414,6 +436,21 @@ inline bool valid(const Definition& d){
     for(const auto& row:d.have)if(!id(row)||(!disable&&row==d.give_info)||!seen.insert(row).second)return false;
     for(const auto& row:d.lacks)if(!id(row)||(disable&&row==d.give_info)||(replace&&row==d.replacement->flag)||!seen.insert(row).second)return false;
     if(d.siblings.size()>sibling_limit)return false;
+    if(d.passive_roots){
+        if(!story||!d.siblings.empty()||d.reward||d.item_payment||d.passive_roots->size()>sibling_limit)return false;
+        const JournalKey* prior=nullptr;std::size_t total=0;
+        for(const auto& row:*d.passive_roots){
+            if(!row.task||!id(row.id)||row.key.task!=journal_capture::content(row.id.c_str())||row.key.occurrence||
+               (prior&&!(*prior<row.key))||row.objectives.empty()||row.active>=row.objectives.size()||row.objectives.size()>journal_rows_max-total)return false;
+            total+=row.objectives.size();prior=&row.key;
+            for(std::size_t i=0;i<row.objectives.size();++i){const auto& obj=row.objectives[i];
+                if(!obj.native||obj.index!=i)return false;
+                for(const auto& list:obj.source){if(list.size()>64)return false;for(const auto& item:list)if(item.empty()||item.size()>512)return false;}
+                for(std::size_t n=0;n<obj.counts.size();++n)if(obj.counts[n]>64||(obj.counts[n]&&!obj.storage[n]))return false;
+                for(const auto& item:obj.presentation)if(item.size()>1024)return false;
+            }
+        }
+    }
     if(d.reward&&((d.kind!=Kind::finish&&!d.reward->to_contact)||(d.reward->from_contact&&d.reward->to_contact)||
                   !id(d.reward->action)||!d.reward->amount||d.reward->amount>20000u))return false;
     if(d.info_action&&(d.item_payment||!id(d.info_action->action)||d.info_action->info!=d.give_info||d.info_action->disable!=disable||
@@ -451,7 +488,7 @@ inline bool valid(const Definition& d){
         failure_partial_missing(d.fail_info,d.failure,d.give_info);
     return d.kind==Kind::fail&&failure_last_missing(d.fail_info,d.failure,d.give_info);
 }
-inline bool same_definition(const Definition& a,const Definition& b){return a.close_member_first==b.close_member_first&&std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions,a.conjunction_source,a.outcome_additions,a.grant_prefix)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions,b.conjunction_source,b.outcome_additions,b.grant_prefix);}
+inline bool same_definition(const Definition& a,const Definition& b){return a.close_member_first==b.close_member_first&&a.passive_roots==b.passive_roots&&std::tie(a.kind,a.dialogue,a.phrase,a.give_info,a.task,a.complete_info,a.label,a.have,a.lacks,a.root,a.source_identity,a.siblings,a.reward,a.item_payment,a.info_action,a.fail_info,a.completion,a.icon,a.map,a.map_grant,a.failure,a.story_info,a.replacement,a.symbolic_effect,a.signals,a.outcome_source,a.story_additions,a.conjunction_source,a.outcome_additions,a.grant_prefix)==std::tie(b.kind,b.dialogue,b.phrase,b.give_info,b.task,b.complete_info,b.label,b.have,b.lacks,b.root,b.source_identity,b.siblings,b.reward,b.item_payment,b.info_action,b.fail_info,b.completion,b.icon,b.map,b.map_grant,b.failure,b.story_info,b.replacement,b.symbolic_effect,b.signals,b.outcome_source,b.story_additions,b.conjunction_source,b.outcome_additions,b.grant_prefix);}
 // Verify actual canonical info readback after the sole original mutation.
 // A completion must satisfy the entire conjunction; every still-dormant
 // unrelated condition (and the failure flag) must be exactly unchanged.
@@ -523,6 +560,19 @@ inline bool progress_delta(const Definition& d,const std::set<std::string>& befo
 }
 inline bool compatible(const Definition& d,const stock_quest::View& v){
     if(!valid(d)||!v.valid())return false;
+    if(d.passive_roots){
+        std::size_t count=0;
+        for(const auto& row:v.book.rows)if(!row.objective&&row.phase==QuestPhase::active){
+            const auto found=std::lower_bound(d.passive_roots->begin(),d.passive_roots->end(),row.key,
+                [](const PassiveRoot& s,const JournalKey& k){return s.key<k;});
+            const auto native=v.roots.find(row.key);
+            if(found==d.passive_roots->end()||found->key!=row.key||native==v.roots.end()||native->second!=found->task)return false;
+            const auto objectives=std::count_if(v.book.rows.begin(),v.book.rows.end(),[&](const JournalRow& obj){return obj.key==row.key;});
+            if(std::size_t(objectives)!=found->objectives.size())return false;
+            ++count;
+        }
+        return count==d.passive_roots->size();
+    }
     std::size_t active_siblings=0,matched=0;const auto hash=journal_capture::content(d.task.c_str());
     for(const auto& row:v.book.rows){
         if(row.key.task==hash){

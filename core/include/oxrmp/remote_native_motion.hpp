@@ -65,6 +65,25 @@ inline bool same(const Feedback& a,const Feedback& b){
         a.grant.solved==b.grant.solved&&a.body.sequence==b.body.sequence&&
         a.body.psyche_protocol==b.body.psyche_protocol&&a.body.sample==b.body.sample;
 }
+// Admission OT and established OR describe the same actual native owner,
+// but are independent sequence streams. Once the first newer OR body was
+// actually installed and acknowledged, its own fresh source is the live
+// witness; an expired, redundant OT setup observation must not kill it.
+// The caller still proves exact physical/local ownership and actor+Game.
+inline bool installed_role_fresh(const Feedback& setup,const Feedback& acknowledged,const Feedback& live,
+        Clock::time_point now,Clock::time_point installed_at,Clock::time_point received_at)noexcept{
+    return ack_fresh(now,installed_at,received_at)&&valid(setup)&&valid(acknowledged)&&valid(live)&&
+        nr::follows(setup.grant.scope,acknowledged.grant.scope)&&nr::follows(acknowledged.grant.scope,live.grant.scope)&&
+        acknowledged.grant.solved.role==setup.grant.solved.role&&live.grant.solved.role==setup.grant.solved.role&&
+        acknowledged.grant.sequence>setup.grant.sequence&&acknowledged.body.sequence>setup.body.sequence&&
+        acknowledged.grant.sequence==acknowledged.body.sequence&&live.grant.sequence==live.body.sequence&&
+        acknowledged.grant.scope.actor_sequence>setup.grant.scope.actor_sequence&&
+        acknowledged.grant.scope.game_sequence>setup.grant.scope.game_sequence&&
+        acknowledged.grant.solved.step>setup.grant.solved.step&&
+        live.grant.sequence>=acknowledged.grant.sequence&&live.grant.solved.step>=acknowledged.grant.solved.step&&
+        (live.grant.sequence==acknowledged.grant.sequence?same(acknowledged,live):
+         live.grant.solved.step>acknowledged.grant.solved.step);
+}
 inline bool matched_offer(const bootstrap::Offer& selected,const bootstrap::Offer& admitted){
     return checkpoint_transfer::offer_ok(selected)&&bootstrap::wire::codec::offer_ok(admitted)&&
         admitted.basis==bootstrap::Basis::live_after_save&&!(selected.token==admitted.token)&&selected.base==admitted.base&&

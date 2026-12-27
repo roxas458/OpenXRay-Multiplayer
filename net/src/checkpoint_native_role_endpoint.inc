@@ -182,6 +182,16 @@ bool Endpoint::publish_checkpoint_native_role(const native_guest_role::HostEvide
         if(row->native.phase==Impl::CheckpointNativePhase::active&&row->control.subscribed&&solved->sample)
             (void)p_->checkpoint_motion_publish_verified(peer,*row,proof.lease_,proof.member_,proof.source_,*stage.solved_source,
                 *actual,*solved->sample,now);
+        // A live independently acknowledged OR role already carries this
+        // exact solver/body information. Retain the OT admission stamp
+        // (never retime it); no redundant reliable role grant at 4Hz.
+        if(row->native.phase==Impl::CheckpointNativePhase::active&&row->control.lane&&p_->checkpoint_motion_host_open(*row,now)){
+            const auto& lane=*row->control.lane;
+            if(lane.acknowledged&&rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at)&&
+               lane.role.same(proof.source_)&&lane.body.same(*stage.solved_source)&&
+               nr::follows(lane.acknowledged->frame.scope,solved->scope)&&
+               lane.acknowledged->frame.solved.role==actual->role&&lane.acknowledged->frame.solved.step<=actual->step)return true;
+        }
         if(stage.role_sent&&(now-stage.role_sent_at<rm::feedback_period||actual->step<=stage.role_sent->frame.solved.step))return true;
         if(stage.role_sent&&stage.role_sent->frame.sequence==UINT32_MAX){stage.retired=true;return false;}
         const nr::Frame frame{nr::Op::grant,solved->scope,stage.role_sent?stage.role_sent->frame.sequence+1:1,*actual};
@@ -262,7 +272,7 @@ bool Endpoint::request_checkpoint_native_role(const native_guest_role::LocalSour
     }catch(...){return false;}
 }
 std::optional<native_guest_role::Frame> Endpoint::checkpoint_native_role_view(const native_guest_role::LocalSource& owner)const{
-    if(!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.local||!p_->checkpoint_guest_actor.local->same(owner)||
+    if((p_->checkpoint_motion_guest&&p_->checkpoint_motion_guest->acknowledged)||!checkpoint_native_live_offer()||!p_->checkpoint_guest_actor.local||!p_->checkpoint_guest_actor.local->same(owner)||
        !p_->checkpoint_guest_actor.role||!p_->checkpoint_guest_actor.role_body||
        !p_->checkpoint_guest_context(p_->checkpoint_guest_actor.role->frame.scope,Clock::now()))return {};
     return p_->checkpoint_guest_actor.role->frame;

@@ -135,6 +135,21 @@ int main(){
         ns::Stance::standing,false,false,true,false,true};
     const rm::Feedback feedback{grant,ns::Frame{ns::Op::snapshot,s,grant.sequence,grant.solved,solved}};
     CHECK(rm::valid(feedback));
+    // Admission may now be far older than the 750ms interval. Its original
+    // identity remains immutable; only a newer installed OR receipt and
+    // currently received OR feedback provide freshness. No synthetic time.
+    const auto at=ack_epoch+std::chrono::seconds(4),installed_at=at-std::chrono::milliseconds(200);
+    auto active=feedback;++active.grant.sequence;++active.grant.scope.actor_sequence;++active.grant.scope.game_sequence;++active.grant.solved.step;
+    active.body.scope=active.grant.scope;active.body.sequence=active.grant.sequence;active.body.solved=active.grant.solved;
+    ++active.body.sample->body_step;active.body.sample->elapsed_seconds+=.02f;
+    CHECK(rm::valid(active)&&rm::installed_role_fresh(feedback,active,active,at,installed_at,at));
+    CHECK(!rm::installed_role_fresh(feedback,feedback,active,at,installed_at,at));
+    CHECK(!rm::installed_role_fresh(feedback,active,active,at,at-rm::source_ttl,at));
+    CHECK(!rm::installed_role_fresh(feedback,active,active,at,installed_at,at-rm::source_ttl));
+    auto other_role=active;++other_role.grant.scope.identity.birth;other_role.body.scope=other_role.grant.scope;
+    CHECK(!rm::installed_role_fresh(feedback,other_role,other_role,at,installed_at,at));
+    auto mismatched_active=active;++mismatched_active.grant.solved.role;mismatched_active.body.solved=mismatched_active.grant.solved;
+    CHECK(!rm::installed_role_fresh(feedback,active,mismatched_active,at,installed_at,at));
     rm::Frame outer{rm::Op::feedback,checkpoint,token,2,1};outer.feedback=feedback;outer.tag.fill(0x5a);
     const auto signed_body=rm::wire::encode(outer);const auto decoded_body=rm::wire::decode(signed_body.data(),signed_body.size());
     CHECK(decoded_body&&decoded_body->feedback&&rm::same(*decoded_body->feedback,feedback)&&rm::host_to_guest(decoded_body->op)&&rm::channel(decoded_body->op)==0);

@@ -364,6 +364,42 @@ template<class Known>std::optional<TaskFlags> dormant_info(const CGameTask& task
     if(!flags)return {};
     return dormant_flags(*flags,std::forward<Known>(known));
 }
+// Only preserve actual native scripted/timed roots for a pure InfoPortion
+// write. The ordinary Level::UpdateTasks owns every later Lua invocation.
+inline std::optional<PassiveRoot> passive_task(const CGameTask& task){
+    const auto count=task.GetObjectivesCount(false);
+    if(!task.m_ID.c_str()||!id(task.m_ID.c_str())||!count||count>journal_rows_max||
+       task.GetTaskState()!=eTaskStateInProgress||task.ActiveObjectiveIdx()>=count)return {};
+    PassiveRoot result{{journal_capture::content(task.m_ID.c_str()),task.m_ReceiveTime,0},&task,task.m_ID.c_str(),task.m_priority,
+        task.ActiveObjectiveIdx(),task.m_read,{}};
+    const auto raw_text=[](const shared_str& value){return std::string(value.c_str()?value.c_str():"");};
+    const auto copy=[](const auto& values,std::vector<std::string>& out){
+        if(values.size()>64)return false;
+        for(const auto& item:values){if(!item.c_str()||!item.size()||item.size()>512)return false;out.emplace_back(item.c_str());}
+        return true;
+    };
+    result.objectives.reserve(count);
+    for(unsigned n=0;n<count;++n){const auto& obj=task.Objective(static_cast<TASK_OBJECTIVE_ID>(n));
+        if(obj.m_idx!=n)return {};
+        PassiveObjective value{&obj,n,std::uint32_t(obj.GetTaskState()),std::uint32_t(obj.GetTaskType()),
+            {obj.m_ReceiveTime,obj.m_FinishTime,obj.m_TimeToComplete,obj.m_timer_finish}};
+        if(!copy(obj.OXRMP_TypedCompleteInfos(),value.source[0])||!copy(obj.OXRMP_TypedFailInfos(),value.source[1])||
+           !copy(obj.OXRMP_TypedCompleteEffects(),value.source[2])||!copy(obj.OXRMP_TypedFailEffects(),value.source[3]))return {};
+        for(unsigned i=0;i<4;++i){
+            if(!copy(obj.OXRMP_PassiveScriptNames(i),value.source[4+i]))return {};
+            value.counts[i]=obj.OXRMP_PassiveFunctorCount(i);value.storage[i]=obj.OXRMP_PassiveFunctorStorage(i);
+            if(value.counts[i]>64||(value.counts[i]&&!value.storage[i]))return {};
+        }
+        value.marker=obj.m_linked_map_location;value.map_object=obj.m_map_object_id;value.marker_enabled=obj.m_def_location_enabled;
+        value.presentation={raw_text(obj.m_Title),raw_text(obj.m_Description),raw_text(obj.m_article_id),raw_text(obj.m_article_key),raw_text(obj.m_icon_texture_name),raw_text(obj.m_map_hint),raw_text(obj.m_map_location)};
+        for(const auto& text:value.presentation)if(text.size()>1024)return {};
+        // Stock SGameTaskObjective can have an uninitialized icon rectangle
+        // until XML/load/set_icon_name. Do not read it for passive native
+        // tasks; the actual icon name and full canonical rows are retained.
+        result.objectives.push_back(std::move(value));
+    }
+    return result;
+}
 // Metadata of the actual existing/just granted native task, not just its XML.
 // A Lua-created or modified task must never inherit an XML proof by matching id.
 inline bool loaded_map_fields(const CGameTask& task,const TaskXml& x,const std::optional<TaskMap>& map,bool settled){

@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""A real explicit native New Game may publish one safe first host checkpoint."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]; a=r/'adapters/openxray16'
+def order(s,*xs):
+    n=0
+    for x in xs:n=s.index(x,n)+len(x)
+menu=(a/'coop_menu.hpp').read_text()
+order(menu,'inline void finish_host_route(Dialog& d,Entry entry) {','d.HideDialog()', 'native_create_entry(entry==Entry::create&&!g_pGameLevel)', 'entry==Entry::continue_campaign','OXRMPShowStockLoad()','entry==Entry::create&&!g_pGameLevel','epi_new_game')
+session=(a/'menu_session.inc').read_text()
+order(session,'bool native_menu_host_requested()', 'selected.role==Role::host&&selected.shared_campaign','void native_create_entry(bool requested)', 'requested&&native_menu_host_requested()', 'bool take_native_create_entry()', 'native_create_pending&&native_menu_host_requested()', 'native_create_pending=false;return requested;', 'void select(', 'native_create_pending=false;')
+native=(a/'party_rollback_runtime.inc').read_text(encoding='utf-8-sig')
+order(native,'struct MenuNewGame','pending_inventory::ReaderWorld before,complete;', 'std::optional<MenuNewGame> menu_new_game','reject_native_create_fallback()', 'take_native_create_entry()', 'local_lineage_new_game()', 'menu_new_game.reset()', 'take_native_create_entry()', 'native_reader_world()', 'MenuNewGame{before,{}', 'local_lineage_new_game_completed()', 'Kind::unmarked', 'history.scene!=menu_new_game->before.scene', 'history.load<=menu_new_game->before.load','menu_new_game->complete=history')
+order(native,'bool first_host_writer_entered()', 'r.first_writer->entered', 'r.first_writer->history==native_reader_world()', 'r.first_writer->generation==baseline_sequence+1', 'bool enter_rejoin_writer(', 'if(r.first_writer)', 'r.first_writer->slot!=local_slot', 'Kind::unmarked', 'r.first_writer->owner==host_writer_scope()', 'private_owner_retired()', 'return r.first_writer->entered=true')
+order(native,'void menu_first_export(', 'Kind::unmarked','native_reader_world()==pending.complete', 'native_write_blocked()', 'native_custody_clear()', 'safe_save()', 'Device.Paused()', 'pending_inventory::managed_requested()', 'private_owner_retired()', 'matching_host_actor()', 'host_writer_scope()', 'server.ID_to_entity(0)!=story', 'pending.stable=owner', 't-pending.since<1500', 'menu_new_game.reset(); // one attempt','std::random_device', 'slot="oxrmp_cp_154_', 'valid_slot(slot)', 'Runtime::FirstWriter', 'host_save_started()', 'oxrmp_checkpoint(slot.c_str(),true)', 'r.first_writer->entered', 'host_save_completed()', 'r.first_writer.reset()')
+order(native,'bool recovery_image(', 'menu_new_game.reset()', 'take_native_create_entry()', 'private_loaded.clear()')
+order(native,'remote_manual_tick(t);','menu_first_export(t);','menu_rejoin_export(t);')
+patch=(r/'tools/patch_checkpoints.py').read_text()
+order(patch,'oxrmp_cp_154_', '!rejoin', 'firstHost=exclusive && rejoin && oxrmp::party_rollback::first_host_writer_entered()', 'local_lineage_for_write(verify && (!exclusive || firstHost))', '!lineage && (firstHost || oxrmp::party_rollback::preserve_marked_lineage())', 'stream.w_chunk(oxrmp::dropin_lineage::tag', 'if (!new_only) oxrmp::party_rollback::reject_native_create_fallback()')
+completion=(r/'tools/patch_transfer_preview.py').read_text()
+order(completion,'local_lineage_new_game()', 'New game is successfully created!', 'managed_emission_native_history_loaded()', 'local_lineage_new_game_completed()')
+print('MENU_FIRST_HOST_WRITER_SOURCE_OK explicit stock Create/new-only intent, exact actual scene/read completion, one safe exclusive common first writer; no Continue or failed load fallback')

@@ -18,8 +18,8 @@ inline constexpr Pin inputs[]{
 inline constexpr const char* modules[]{"dialogs","dialogs_jupiter","dialogs_zaton"};
 inline constexpr unsigned getter_begin=4703,getter_end=4783;
 struct Expected{Bytes helper,predicate;std::optional<Bytes> delegate;};
-inline std::optional<std::string> mounted_slice(const Pin& pin,unsigned begin,unsigned end){
-    if(begin>=end||end>pin.length||end-begin>512)return {};
+inline std::optional<std::string> mounted_slice(const Pin& pin,unsigned begin,unsigned end,unsigned bound=512){
+    if(begin>=end||end>pin.length||bound>1024||end-begin>bound)return {};
     string_path file{};if(!FS.update_path(file,"$game_scripts$",pin.name,false))return {};
     const auto* desc=FS.GetFileDesc(file);if(!desc||desc->size_real!=pin.length||!desc->size_compressed)return {};
     struct Close{IReader* p;~Close(){if(p)FS.r_close(p);}} in{FS.r_open(file)};

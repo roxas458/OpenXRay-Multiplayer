@@ -46,8 +46,9 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);''')
     change(c,'        registry().save(stream);','''        registry().save(stream);
         oxrmp::handoff_runtime::save_chunk(stream);
-        const auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && !exclusive);
-        if (!lineage && oxrmp::party_rollback::preserve_marked_lineage())
+        const bool firstHost=exclusive && rejoin && oxrmp::party_rollback::first_host_writer_entered();
+        const auto lineage=oxrmp::party_rollback::local_lineage_for_write(verify && (!exclusive || firstHost));
+        if (!lineage && (firstHost || oxrmp::party_rollback::preserve_marked_lineage()))
         {
             Msg("! OXRMP: marked campaign cannot lose its native save lineage");
             xr_strcpy(m_save_name, saveBackup);
@@ -202,6 +203,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             R_ASSERT2(false, "OXRMP private arrival not verified; load the previous common checkpoint");
             return;
         }''')
+    change(u,'        new_game(game_name);','        if (!new_only) oxrmp::party_rollback::reject_native_create_fallback();\n        new_game(game_name);')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'
     change(u,route_entry,route_entry+'\n    if (!oxrmp::checkpoints::begin_native_route(net_packet)) return false;')
     change(u,'        funct(&net_packet);','        funct(&net_packet);\n    if (!oxrmp::checkpoints::confirmed_route(net_packet)) return false;\n    if (!oxrmp::checkpoints::after_native_route_callback()) return false;')

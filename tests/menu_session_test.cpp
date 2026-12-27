@@ -61,5 +61,14 @@ int main() {
     if(!peer.connect(port,p)||!until([&]{return peer.id()&&peer.is_ready();}))return 19;
     if(!role(Role::solo))return 20;
     peer.close(); if(!peer.listen(port,p)) return 21; // old port released
+    // Explicit native Create intent is single-use, cannot be inherited by
+    // solo/client or a different menu choice.
+    native_create_entry(true);if(take_native_create_entry())return 22;
+    Settings native_host;native_host.role=Role::host;native_host.shared_campaign=true;select(native_host);
+    if(native_menu_host_requested()){
+        native_create_entry(true);if(!take_native_create_entry()||take_native_create_entry())return 23;
+        native_create_entry(true);native_create_entry(false);if(take_native_create_entry())return 24;
+        native_create_entry(true);select(native_host);if(take_native_create_entry())return 25;
+    }
     std::cout<<"MENU_SESSION_OK"<<std::endl;
 }

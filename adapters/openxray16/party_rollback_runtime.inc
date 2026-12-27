@@ -94,6 +94,9 @@ struct Runtime {
     bool remote_packet_owner{}; // actual native local stock packet save stack only
     struct LateWriter{std::string slot;std::uint32_t generation{};std::uint64_t prior{};bool entered{},marked{};};
     std::optional<LateWriter> late_writer;
+    struct FirstWriter{std::string slot;save_world_witness::Scope owner;pending_inventory::ReaderWorld history;
+        const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool entered{};};
+    std::optional<FirstWriter> first_writer;
 
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
@@ -127,6 +130,16 @@ pending_inventory::ReaderWorld native_reader_world() noexcept{
     const auto* scene=g_pGameLevel?static_cast<const void*>(&Level()):nullptr;
     return {private_route_native::scene_serial(scene),managed_scripted_emission::native_load_serial()};
 }
+// This survives the initial endpoint bind (Runtime is replaced then), but
+// never another actual stock reader or a different native scene/load birth.
+struct MenuNewGame {
+    pending_inventory::ReaderWorld before,complete;
+    std::optional<save_world_witness::Scope> stable;
+    const void* actor{};const void* story{};const void* server{};
+    std::uint64_t since{},deadline{};
+};
+std::optional<MenuNewGame> menu_new_game;
+
 // Unlike Runtime (which dies with the old transport), this receipt carries
 // only scalar native scene/session identities, selected slot, verified loaded
 // key and independent group. Its local console dispatch tag cannot be sent.
@@ -616,7 +629,13 @@ void host_save_failed() noexcept {
     personal_checkpoint_native::finish(false);
     r.incoming.reset();r.baseline.clear();fence_local();
 }
+void reject_native_create_fallback() noexcept{impl::menu_new_game.reset();(void)menu_session::take_native_create_entry();}
 void local_lineage_new_game() noexcept {
+    impl::menu_new_game.reset();
+    if(menu_session::take_native_create_entry()&&!dropin_local::opt_in()&&CallOfPripyatMode){
+        const auto before=impl::native_reader_world();
+        if(before.scene)impl::menu_new_game=impl::MenuNewGame{before,{}};
+    }
     impl::cancel_remote_manual();
     managed_guest_attribution::new_native_game(); // actual stock new-game entry, never a transport reset
     ground_native::reset_stock_world();
@@ -627,6 +646,14 @@ void local_lineage_new_game() noexcept {
     impl::r.rejoin.reset();impl::r.manual_rejoin.reset();impl::r.rejoin_writing=false;impl::r.rejoin_until=0;
     manual_cross_load_cancel();impl::cold_load.reset();
     impl::private_loaded.clear();impl::loaded_registry_bad=false;impl::loaded_lineage={dropin_lineage::Kind::unmarked,{}};
+}
+void local_lineage_new_game_completed() noexcept{
+    using namespace impl;
+    if(!menu_new_game)return;
+    const auto history=native_reader_world();
+    if(!menu_host_package_requested()||loaded_lineage.kind!=dropin_lineage::Kind::unmarked||
+       !history.load||history.scene!=menu_new_game->before.scene||history.load<=menu_new_game->before.load){menu_new_game.reset();return;}
+    menu_new_game->complete=history;menu_new_game->deadline=now()+managed_rejoin_timing::native_load_ms+managed_rejoin_timing::host_export_ms;
 }
 void local_lineage_loaded(const void* bytes,std::size_t n,bool exact_registry) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
@@ -1415,10 +1442,25 @@ void managed_emission_fault(std::uint64_t epoch,std::uint64_t level,std::uint32_
 }
 // Called only by the checked stock writer. An unrelated exclusive travel
 // or legacy rescue write may never consume this post-load authorization.
+bool first_host_writer_entered()noexcept{
+    using namespace impl;
+    return r.first_writer&&r.first_writer->entered&&r.rejoin_writing&&r.first_writer->history==native_reader_world()&&
+        r.first_writer->generation==baseline_sequence+1;
+}
 bool enter_rejoin_writer(const char* local_slot) noexcept{
     using namespace impl;
     try{
         if(!r.rejoin_writing||r.managed_frozen||typed_story_unsafe()||native_write_blocked()||!native_custody_clear())return false;
+        if(r.first_writer){
+            if(!local_slot||r.first_writer->entered||r.first_writer->slot!=local_slot||
+               loaded_lineage.kind!=dropin_lineage::Kind::unmarked||r.package||
+               !menu_host_package_requested()||dropin_local::opt_in()||r.first_writer->generation!=baseline_sequence+1||
+               !(r.first_writer->history==native_reader_world())||!(r.first_writer->owner==host_writer_scope())||
+               !g_actor||g_actor!=r.first_writer->actor||!Level().Server||Level().Server!=r.first_writer->server||
+               !ai().get_alife()||ai().alife().graph().actor()!=r.first_writer->story||
+               !private_owner_retired()||!native::sync_members().empty())return false;
+            return r.first_writer->entered=true;
+        }
         if(r.late_writer){
             if(!local_slot||r.late_writer->entered||r.late_writer->slot!=local_slot||!r.remote_save||!r.remote_save->late()||
                !private_owner_retired()||r.late_writer->generation!=baseline_sequence+1)return false;
@@ -1472,6 +1514,52 @@ void remote_manual_tick(std::uint64_t t){
         if(r.package&&r.package->base.generation>generation)notify("Voted common save restored and a fresh join snapshot verified.",u8"Общее сохранение загружено, новый снимок входа подтверждён.");
         else notify("Loaded common save; save again to verify a new join snapshot.",u8"Общее сохранение загружено. Сохраните игру снова для нового снимка входа.");
     }catch(...){personal_checkpoint_native::finish(false);r.rejoin_writing=false;cancel_remote_manual();}
+}
+void menu_first_export(std::uint64_t t){
+    if(!menu_new_game||!menu_new_game->complete.load)return;
+    try{
+        auto& pending=*menu_new_game;
+        if(!menu_host_package_requested()||dropin_local::opt_in()||r.package||
+           loaded_lineage.kind!=dropin_lineage::Kind::unmarked||loaded_registry_bad||
+           !(native_reader_world()==pending.complete)||t>=pending.deadline){menu_new_game.reset();return;}
+        if(!session()||!native::is_host()||!native::shared_campaign()||native::ordinary_host_pending()||
+           native_write_blocked()||!native_custody_clear()||!safe_save()||Device.Paused()||
+           r.remote_save||r.remote_packet_owner||r.first_writer||r.late_writer||remote_manual||r.rejoin||r.manual_rejoin||
+           r.busy||r.committed||r.ticket||manual.held||r.managed_frozen||!native::sync_members().empty()||
+           pending_inventory::managed_requested()||pending_inventory::route_enabled()||!private_owner_retired()||
+           !native::companion_authority().open()||!matching_host_actor()){
+            pending.stable.reset();pending.since=0;return;
+        }
+        const auto owner=host_writer_scope();
+        if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0){pending.stable.reset();return;}
+        auto& server=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=server.GetServerClient();
+        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+           !local->flags.bLocal||!local->flags.bConnected||server.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
+           Level().Objects.net_Find(0)!=g_actor||server.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story){pending.stable.reset();return;}
+        if(!pending.stable||!(*pending.stable==owner)||pending.actor!=g_actor||pending.story!=story||pending.server!=&server){
+            pending.stable=owner;pending.actor=g_actor;pending.story=story;pending.server=&server;pending.since=t;return;
+        }
+        if(t<pending.since||t-pending.since<1500)return; // actual stable native owner, not timer alone
+        const auto history=pending.complete;
+        menu_new_game.reset(); // one attempt for this explicit actual new-game receipt, including failure
+        if(baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$"))return;
+        std::random_device random;const auto nonce=(std::uint64_t(random())<<32)^std::uint64_t(random());
+        if(!nonce)return;
+        const auto generation=baseline_sequence+1;
+        const auto slot="oxrmp_cp_154_"+std::to_string(nonce)+"_"+std::to_string(history.load)+"_"+std::to_string(generation);
+        const auto* path=FS.get_path("$game_saves$")->m_Path;
+        if(!checkpoint_file::valid_slot(slot)||!path||std::strlen(path)+slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return;
+        r.first_writer=Runtime::FirstWriter{slot,owner,history,g_actor,story,&server,generation,false};r.rejoin_writing=true;
+        host_save_started();
+        const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot.c_str(),true);
+        const bool entered=r.first_writer&&r.first_writer->entered;
+        if(wrote&&entered)host_save_completed();else personal_checkpoint_native::finish(false);
+        r.first_writer.reset();r.rejoin_writing=false;
+        if(r.package&&r.package->base.generation==generation)
+            notify("First shared campaign checkpoint verified. Open Cooperative to invite players.",u8"Первая общая точка подтверждена. Откройте «Кооператив», чтобы пригласить игроков.");
+        else notify("First shared checkpoint was not verified. Save the original game to prepare invitations.",u8"Первая общая точка не подтверждена. Сохраните игру, чтобы подготовить приглашения.");
+    }catch(...){menu_new_game.reset();r.first_writer.reset();r.rejoin_writing=false;personal_checkpoint_native::finish(false);}
 }
 void menu_rejoin_export(std::uint64_t t){
     if(!private_route_native::menu_rejoin_waiting())return;
@@ -1598,6 +1686,8 @@ party_disk::Pinned loading(const char* slot) noexcept {
 }
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
+    menu_new_game.reset(); // actual unrelated stock reader cannot become first-new-game authority
+    (void)menu_session::take_native_create_entry();
     // Only the pinned host-only event can carry this one-use authorization
     // through native load. All other actual native loads discard its offer.
     if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
@@ -1935,6 +2025,7 @@ void tick(){
         }
     }
     remote_manual_tick(t);
+    menu_first_export(t);
     menu_rejoin_export(t);
     rejoin_export(t);
     if(!std::isfinite(hp))return;
