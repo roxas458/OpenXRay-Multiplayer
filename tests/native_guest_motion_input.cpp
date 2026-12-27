@@ -196,7 +196,7 @@ int main(){
     namespace nc=native_combat;namespace np=native_npc_perception;namespace vo=visual_overlay;
     rd::Frame detail_request{rd::Op::subscribe,checkpoint,2,1,1,grant};detail_request.tag.fill(0x5a);
     const auto detail_request_bytes=rd::wire::encode(detail_request);
-    CHECK(rd::wire::decode(detail_request_bytes.data(),detail_request_bytes.size())&&rd::channel(detail_request.op)==0);
+    CHECK(rd::wire::decode(detail_request_bytes.data(),detail_request_bytes.size())&&rd::channel(detail_request.op,detail_request.serial)==0);
     rd::Frame detail{rd::Op::snapshot,checkpoint,2,1,1,grant};detail.host_model=23;detail.tag.fill(0x5a);
     detail.identity=ni::Page{ni::Op::snapshot,rs::scope(grant.scope),1,1,0,{{1,19,29,AgentKind::stalker,UINT32_MAX,"Actual name"}}};
     nc::Row host_gear{nc::Domain::host,0,0,0,0,23,65,{vo::Kind::idle,0,77,1000,false},3,{1,2,3},0};
@@ -210,7 +210,7 @@ int main(){
     const auto detail_bytes=rd::wire::encode(detail);
     const auto decoded_detail=rd::wire::decode(detail_bytes.data(),detail_bytes.size());
     CHECK(decoded_detail&&decoded_detail->identity->rows==detail.identity->rows&&decoded_detail->gear->rows==detail.gear->rows&&
-        decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op)==checkpoint_transfer::detail_channel);
+        decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op,detail.serial)==checkpoint_transfer::detail_channel);
     CHECK(!rd::wire::decode(detail_bytes.data(),detail_bytes.size()-1));
     auto wrong_detail=detail;wrong_detail.identity->rows[0].kind=AgentKind::mutant;CHECK(!rd::valid(wrong_detail));
     wrong_detail=detail;wrong_detail.motion->rows[0].engagement=np::Engagement::self;CHECK(!rd::valid(wrong_detail));
@@ -234,6 +234,43 @@ int main(){
     auto not_yet=crossed.fresh(*initial,receive+milliseconds(100));CHECK(not_yet&&not_yet->names->rows.empty());
     CHECK(parents.apply(scene_after,42,receive+milliseconds(200)));
     auto parent=parents.fresh(receive+milliseconds(200));CHECK(parent&&crossed.on_scene(parent,2,receive+milliseconds(200)));
+    // Two disjoint pages of the same actual OY image arrive in reverse
+    // order, even while the parent is not yet available. Their authenticated
+    // ordinals occupy distinct ENet lanes and both retain original age.
+    auto earlier_detail=detail;earlier_detail.serial=11;
+    earlier_detail.identity->sequence=earlier_detail.gear->sequence=earlier_detail.motion->sequence=11;
+    auto later_detail=earlier_detail;later_detail.serial=12;
+    later_detail.identity->sequence=later_detail.gear->sequence=later_detail.motion->sequence=12;
+    later_detail.host_model=0;later_detail.identity->rows[0].id=2;later_detail.identity->rows[0].name="Second native NPC";
+    later_detail.gear->rows.clear();later_detail.gear->source_age_ms.clear();later_detail.motion->rows.clear();
+    CHECK(rd::channel(earlier_detail.op,earlier_detail.serial)!=rd::channel(later_detail.op,later_detail.serial));
+    for(std::size_t n=1;n<rd::max_pages;++n)
+        CHECK(rd::channel(rd::Op::snapshot,n)==rd::channel(rd::Op::snapshot,n+rd::max_pages));
+    CHECK(rd::page_rank(0,4,5)==0&&rd::page_rank(1,4,5)==4&&rd::page_rank(2,4,5)==1&&rd::page_rank(4,4,5)==3);
+    rd::Mirror reordered;
+    CHECK(reordered.receive(later_detail,*initial,1,receive+milliseconds(100)));
+    CHECK(reordered.receive(earlier_detail,*initial,1,receive+milliseconds(150)));
+    CHECK(reordered.sequence()==12);
+    CHECK(reordered.on_scene(parent,2,receive+milliseconds(200)));
+    const auto both=reordered.fresh(*parent,receive+milliseconds(220));
+    CHECK(both&&both->names->rows.size()==2&&both->names->rows[0].id==1&&both->names->rows[1].id==2&&
+        both->cycles.at(1).age_ms==150&&both->combat.count(1));
+    CHECK(!reordered.receive(earlier_detail,*parent,2,receive+milliseconds(230)));
+    auto delayed_same_row=earlier_detail;delayed_same_row.serial=10;
+    delayed_same_row.identity->sequence=delayed_same_row.gear->sequence=delayed_same_row.motion->sequence=10;
+    delayed_same_row.identity->rows[0].name="older name";
+    delayed_same_row.gear->rows.clear();delayed_same_row.gear->source_age_ms.clear();delayed_same_row.motion->rows.clear();
+    CHECK(reordered.receive(delayed_same_row,*parent,2,receive+milliseconds(230)));
+    const auto unchanged=reordered.fresh(*parent,receive+milliseconds(240));
+    CHECK(unchanged&&unchanged->names->rows[0].name==earlier_detail.identity->rows[0].name&&
+        unchanged->cycles.at(1).age_ms==170&&unchanged->combat.count(1));
+    auto obsolete_parent=earlier_detail;obsolete_parent.scene=1;obsolete_parent.serial=13;
+    obsolete_parent.identity->sequence=obsolete_parent.gear->sequence=obsolete_parent.motion->sequence=13;
+    obsolete_parent.identity->rows[0].name="obsolete parent";
+    CHECK(reordered.receive(obsolete_parent,*parent,2,receive+milliseconds(250)));
+    const auto no_revival=reordered.fresh(*parent,receive+milliseconds(260));
+    CHECK(no_revival&&no_revival->names->rows[0].name==earlier_detail.identity->rows[0].name&&
+        no_revival->cycles.at(1).age_ms==190);
     projection=crossed.fresh(*parent,receive+milliseconds(220));
     CHECK(projection&&projection->cycles.at(1).age_ms==200);
     wrong_detail=detail;wrong_detail.serial=3;wrong_detail.identity->sequence=wrong_detail.gear->sequence=wrong_detail.motion->sequence=3;

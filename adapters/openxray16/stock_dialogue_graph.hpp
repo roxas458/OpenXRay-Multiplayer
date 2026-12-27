@@ -123,6 +123,13 @@ inline bool pure_staged_replies(const Graph& g,const Node& n){
     }
     return first!=nullptr;
 }
+// The stock NPC can itself give an original pure story flag while
+// answering. Its parent's selected member utterance must be side-effect
+// free, and npc_after() must find that exact unique actual eligible reply.
+inline bool pure_staged_npc(const Graph& g,const Node& n){
+    return g.conditions.empty()&&!n.info.empty()&&n.disable.empty()&&n.action.empty()&&
+        n.conditions.empty()&&!n.text.empty()&&!n.next.empty();
+}
 inline bool stageable(const tq::Definition& d){
     return (d.kind==tq::Kind::story||d.kind==tq::Kind::story_sequence||d.kind==tq::Kind::grant)&&
         !d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement;
@@ -215,7 +222,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
-        if(!parity.at(n.id)||(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)))return {};
+        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)):!pure_staged_npc(g,n))return {};
     }
     return parity;
 }
@@ -267,7 +274,7 @@ inline bool valid(const Frame& f){
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!f.graph.conditions.empty()||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
-            for(const auto& n:f.graph.nodes)if(pure_staged_replies(f.graph,n)&&parity->at(n.id)&&
+            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?pure_staged_replies(f.graph,n):pure_staged_npc(f.graph,n))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
@@ -291,7 +298,8 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
-        if(!n->next.empty()&&pure_staged_replies(f.graph,*n)&&(!f.scope.managed||!stageable(d)))return false;
+        if(!n->next.empty()&&(parity->at(id)?pure_staged_replies(f.graph,*n):pure_staged_npc(f.graph,*n))&&
+           (!f.scope.managed||!stageable(d)))return false;
         if(d.close_member_first){
             if(!f.scope.managed||*d.close_member_first!=parity->at(id)||!terminal_close_effect(*n,d))return false;
             continue; // compatible() already verified every independently derived original effect
@@ -311,7 +319,7 @@ inline bool valid(const Frame& f){
             // reorder the original list or attach a scripted effect.
             if(n->info!=d.grant_prefix.front().flag||n->more_info.size()!=d.grant_prefix.size()||
                n->more_info.back()!=d.give_info||!n->action.empty()||!n->disable.empty()||
-               (!n->next.empty()&&!pure_closing_replies(f.graph,*n)&&!pure_staged_replies(f.graph,*n)))return false;
+               (!n->next.empty()&&(parity->at(id)?(!pure_closing_replies(f.graph,*n)&&!pure_staged_replies(f.graph,*n)):!pure_staged_npc(f.graph,*n))))return false;
             for(std::size_t i=1;i<d.grant_prefix.size();++i)if(d.grant_prefix[i].flag!=n->more_info[i-1])return false;
             continue;
         }
@@ -348,7 +356,7 @@ inline bool same(const Frame& a,const Frame& b){
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
-struct Continuation{std::uint64_t origin{};std::string selected,reply;std::vector<std::string> successors;std::set<std::string> gives;};
+struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;};
 struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};};
 class Session final{
     using Time=tq::Clock::time_point;
@@ -392,7 +400,9 @@ class Session final{
                 const bool native_money=closing!=f.effects.end()&&closing->second.reward&&
                     tq::original_money_helper(*closing->second.reward)&&!(*closing->second.reward->stock_member_first)&&npc->next.empty()&&
                     closing->second.reward->action==npc->action;
-                if(native_money)ok=!info_effect(n)&&n.action.empty(); // exact actual NPC's original payout, no other member mutation
+                if(pure_staged_npc(f.graph,*npc))ok=!info_effect(n)&&n.action.empty()&&effect==f.effects.end()&&
+                    f.scope.managed&&closing!=f.effects.end()&&stageable(closing->second);
+                else if(native_money)ok=!info_effect(n)&&n.action.empty(); // exact actual NPC's original payout, no other member mutation
                 else if(!npc->action.empty()&&!proven_close&&!pure_close)ok=false; // never skip an original eligible NPC alternative
                 else if(pure_close)ok=!info_effect(n)&&n.action.empty(); // no silently dropped member effect
                 else if(npc->next.empty())ok=(info_effect(n)||reviewed_action)?f.effects.count(n.id)!=0:(!info_effect(*npc)||f.effects.count(npc->id));
@@ -455,10 +465,13 @@ public:
             if(!valid(before)||!valid(fresh)||!tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||
                before.npc_label!=fresh.npc_label||fresh.resumed_gives!=next.gives)return {};
             const auto* selected=before.graph.get(next.selected);const auto* reply=before.graph.get(next.reply);
-            const auto effect=before.effects.find(next.selected);
-            if(!selected||!reply||!pure_staged_replies(before.graph,*selected)||effect==before.effects.end()||!stageable(effect->second)||
-               std::find(selected->next.begin(),selected->next.end(),next.reply)==selected->next.end()||reply->next!=next.successors)return {};
-            auto grants=before.resumed_gives;grants.insert(selected->info);grants.insert(selected->more_info.begin(),selected->more_info.end());
+            const auto* giving=before.graph.get(next.effect);const auto effect=before.effects.find(next.effect);
+            const auto parity=roles(before.graph);
+            if(!selected||!reply||!giving||!parity||!parity->at(selected->id)||parity->at(reply->id)||!eligible(before,*selected)||
+               npc_after(before,*selected)!=reply||effect==before.effects.end()||!stageable(effect->second)||reply->next!=next.successors)return {};
+            if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
+            else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||!pure_staged_npc(before.graph,*reply))return {};
+            auto grants=before.resumed_gives;grants.insert(giving->info);grants.insert(giving->more_info.begin(),giving->more_info.end());
             if(grants!=next.gives)return {};
             frame_=fresh;until_=now+std::chrono::seconds(20);auto offer=choices(fresh,next.successors);if(!offer)clear();return offer;
         }catch(...){clear();return {};}
@@ -518,11 +531,18 @@ public:
                 else if(info_effect(*selected)||!selected->action.empty()||info_effect(*terminal)||!terminal->action.empty()){clear();return {};}
                 clear();return result;
             }
-            const auto intermediate=f.effects.find(selected->id);
-            if(info_effect(*selected)){
-                if(intermediate==f.effects.end()||!f.scope.managed||!stageable(intermediate->second)||!pure_staged_replies(f.graph,*selected)){clear();return {};}
-                auto gives=f.resumed_gives;gives.insert(selected->info);gives.insert(selected->more_info.begin(),selected->more_info.end());
-                result.quest=intermediate->second;result.resume=Continuation{token,selected->id,terminal->id,terminal->next,std::move(gives)};
+            if(info_effect(*selected)||info_effect(*terminal)){
+                // The offered player line and the unique actual eligible
+                // NPC answer may supply exactly ONE reviewed pure give.
+                // Never combine two actions or hide a different NPC branch.
+                const bool member_gives=info_effect(*selected);
+                if(member_gives?(info_effect(*terminal)||!pure_staged_replies(f.graph,*selected)):
+                    (!selected->action.empty()||f.effects.count(selected->id)||!pure_staged_npc(f.graph,*terminal))){clear();return {};}
+                const auto* giving=member_gives?selected:terminal;
+                const auto intermediate=f.effects.find(giving->id);
+                if(intermediate==f.effects.end()||!f.scope.managed||!stageable(intermediate->second)){clear();return {};}
+                auto gives=f.resumed_gives;gives.insert(giving->info);gives.insert(giving->more_info.begin(),giving->more_info.end());
+                result.quest=intermediate->second;result.resume=Continuation{token,selected->id,terminal->id,giving->id,terminal->next,std::move(gives)};
                 clear();return result;
             }
             // Only unique, previously verified NPC reply; only original next

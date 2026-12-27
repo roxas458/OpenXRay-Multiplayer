@@ -109,7 +109,7 @@ struct CheckpointMotionPeer{
     std::uint64_t weather_sequence{},weather_request_serial{};std::uint32_t weather_revision{};bool weather_stage_protocol{},weather_av_protocol{};
     std::uint32_t scene_sequence{};std::uint64_t scene_request_serial{};Clock::time_point scene_sent{};bool scene_complete{};
     std::optional<native_guest_role::Frame> detail_subscription;
-    std::uint64_t detail_request_serial{};std::uint32_t detail_sequence{};
+    std::uint64_t detail_request_serial{};std::uint32_t detail_sequence{};std::size_t detail_next_page{1};
     std::optional<native_guest_role::Frame> death_subscription;
     std::uint64_t death_request_serial{};std::uint32_t death_sequence{};
     std::optional<native_player_names::Frame> party_subscription;

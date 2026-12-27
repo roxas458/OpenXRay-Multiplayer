@@ -468,6 +468,44 @@ int main(){
         bad=staged;bad.graph.nodes[0].action="unknown_effect";CHECK(!sd::valid(bad));
         bad=staged;bad.scope.managed.reset();CHECK(!sd::valid(bad));
     }
+    {
+        // Actual original Zaton B7 Sultan topic: the first actual NPC
+        // answer remembers that he has explained the raid, then the member
+        // can accept the actual original raider plan or decline. The stock
+        // already-told branch is separate and cannot be randomly substituted.
+        int told_index=0,told_data=0,plan_index=0,plan_data=0;
+        auto npc=f;npc.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        npc.graph.id="zat_b7_bandit_boss_sultan_b7_give_task_dialog";
+        const std::string told="zat_b7_bandit_boss_sultan_b7_give_task_dialog_told",plan="zat_b7_raider_plan";
+        npc.graph.lacks={plan,"zat_b7_task_end"};
+        npc.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","2"},false},
+            {"1","Explain","Explain",{},{told},{},told,{"11","12"},false},
+            {"2","Reminder","Reminder",{told},{},{},"",{"11","12"},false},
+            {"11","Accept","Accept",{},{},{},"",{"111"},false},
+            {"12","Decline","Decline",{},{},{},"",{"121"},false},
+            {"111","Agreed","Agreed",{},{},{},plan,{},false},
+            {"121","Leave","Leave",{},{},{},"",{},false}};
+        auto explain=flag;explain.dialogue=npc.graph.id;explain.phrase="1";explain.give_info=told;explain.label="Explain";explain.lacks={told};
+        explain.story_info=tq::StoryInfo{&told_index,&told_data,{}};explain.source_identity={"fixture","fixture","pure_original_info",told,"0"};
+        auto agree=flag;agree.dialogue=npc.graph.id;agree.phrase="111";agree.give_info=plan;agree.label="Agreed";
+        agree.story_info=tq::StoryInfo{&plan_index,&plan_data,{}};agree.source_identity={"fixture","fixture","pure_original_info",plan,"0"};
+        npc.eligible={"0","1","11","12","111","121"};npc.effects={{"1",explain},{"111",agree}};
+        npc.info_reads={{told,false},{plan,false},{"zat_b7_task_end",false}};
+        CHECK(sd::valid(npc));auto ambiguous=npc;ambiguous.eligible.insert("2");CHECK(sd::valid(ambiguous)&&!s.begin(ambiguous,now));
+        auto initial=s.begin(npc,now);CHECK(initial);
+        auto choice=s.choose(npc,initial->token,"0",now);
+        CHECK(choice&&choice->quest&&choice->quest->give_info==told&&choice->resume&&choice->resume->effect=="1"&&choice->npc_reply=="Explain"&&!s.active());
+        auto after=npc;after.effects.erase("1");after.eligible.erase("1");after.eligible.insert("2");after.resumed_gives={told};after.info_reads[told]=true;
+        auto fabricated=*choice->resume;fabricated.effect="111";CHECK(!s.resume(npc,after,fabricated,now));
+        auto wrong=after;wrong.scope.peer=6;CHECK(!s.resume(npc,wrong,*choice->resume,now));
+        auto follow=s.resume(npc,after,*choice->resume,now);CHECK(follow&&follow->options.size()==2);
+        auto task=s.choose(after,follow->token,"11",now);CHECK(task&&task->quest&&task->quest->give_info==plan&&task->npc_reply=="Agreed"&&!s.active());
+        CHECK(!s.resume(npc,after,*choice->resume,now));
+        auto bad=npc;bad.graph.nodes[1].action="unknown.extra";
+        // An unknown action is not the reviewed pure NPC memory.
+        CHECK(!s.begin(bad,now));
+    }
     // Exact direct stock give_info_portion on the guest's own utterance
     // is the same real flag effect, not an added XML give_info.
     auto direct_narrative=narrative_frame;direct_narrative.graph.nodes[4].info.clear();

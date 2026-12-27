@@ -8,7 +8,8 @@ r=lambda n:(ROOT/n).read_text()
 g=r('adapters/openxray16/stock_dialogue_graph.hpp');n=r('adapters/openxray16/typed_stock_native.inc');party=r('adapters/openxray16/stock_dialogue_party.hpp')
 for want in ['pure_staged_replies(const Graph& g,const Node& n)', 'reply->next.empty()', '!reply->have.empty()', '!reply->lacks.empty()', '!reply->conditions.empty()', 'info_effect(*reply)||!reply->action.empty()',
              'stageable(const tq::Definition& d)', '!d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement', 'if(!valid(f)||!f.resumed_gives.empty())return {}',
-             'proof=f.info_reads.find(id)', 'proof==f.info_reads.end()||!proof->second', 'next.origin!=next_', '!(before.graph==fresh.graph)', 'reply->next!=next.successors',
+             'proof=f.info_reads.find(id)', 'proof==f.info_reads.end()||!proof->second', 'next.origin!=next_', '!(before.graph==fresh.graph)', 'reply->next!=next.successors', 'pure_staged_npc(const Graph& g,const Node& n)', 'npc_after(before,*selected)!=reply',
+             'giving!=reply||info_effect(*selected)', 'before.effects.find(next.effect)', 'stageable(closing->second)',
              'grants!=next.gives', 'choices(fresh,next.successors)', 'f.resumed_gives!=frame_->resumed_gives', 'current[n].id!=offer_->options[n].id', 'candidate',
              'result.quest=intermediate->second;result.resume=Continuation{token', 'pure_closing_replies(f.graph,*n)']:
  assert want in g,want
@@ -36,4 +37,22 @@ if args.private_input:
    assert not selected.findall('action') and not selected.findall('disable_info')
    assert {x.tag for x in response}=={'text','next'} and response.findtext('next')==successor
    assert dialog.find('.//phrase[@id="'+successor+'"]') is not None
+  for file,topic,phrase,flag,successors in [
+   ('dialogs_zaton.xml','zat_b7_bandit_boss_sultan_b7_give_task_dialog','1','zat_b7_bandit_boss_sultan_b7_give_task_dialog_told',['11','12']),
+   ('dialogs_zaton.xml','zat_a2_stalker_barmen_b30_about_compass','1','zat_b30_about_compass_told',['11','12']),
+   ('dialogs_jupiter.xml','jup_b220_trapper_burers_hunt','1','jup_b208_burers_hunt_about',['11','12']),
+   ('dialogs_jupiter.xml','jup_b43_stalker_assistant_bunker_contract','111','jup_b43_contract_told',['1111','1112']),
+   ('dialogs_jupiter.xml','jup_b4_monolith_squad_leader_need_help','111','jup_b4_monolith_squad_leader_need_help_told',['1111','1112'])]:
+   root=ET.fromstring(archive.read('configs/gameplay/'+file).decode('cp1251'))
+   dialog=root.find('.//dialog[@id="'+topic+'"]');assert dialog is not None and not dialog.findall('precondition')
+   nodes={n.attrib['id']:n for n in dialog.findall('phrase_list/phrase')};roles={};pending=[('0',True)]
+   while pending:
+    id,member=pending.pop()
+    if id in roles:
+     assert roles[id]==member;continue
+    roles[id]=member;pending.extend((x.text.strip(),not member) for x in nodes[id].findall('next'))
+   response=nodes[phrase]
+   assert not roles[phrase] and [x.text.strip() for x in response.findall('give_info')]==[flag]
+   assert [x.text.strip() for x in response.findall('next')]==successors and not response.findall('action') and not response.findall('precondition')
+   assert all(roles[id] for id in successors)
 print('PASS: intermediate original canonical story give, fresh exact authored continuation and single-write gate (source only)')

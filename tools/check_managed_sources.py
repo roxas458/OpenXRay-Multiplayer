@@ -61,6 +61,7 @@ CHECKS = (
     ("check_host_live_source_cost.py", ""),
     ("check_checkpoint_transfer_source.py", ""),
     ("check_checkpoint_presentation_channels.py", ""),
+    ("check_checkpoint_detail_reordering.py", ""),
     ("check_checkpoint_native_handoff_source.py", ""),
     ("check_checkpoint_native_load_source.py", ""),
     ("check_checkpoint_attached_listener_source.py", ""),

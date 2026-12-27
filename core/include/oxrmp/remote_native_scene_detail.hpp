@@ -1,11 +1,20 @@
 #pragma once
 #include "oxrmp/remote_native_scene.hpp"
+#include <array>
 
 namespace oxrmp::remote_live_scene::detail {
 // OD: one bounded, only host-authored slice of an exact complete OY image.
 // Existing typed OV3/9/10 codecs are used, never a generic inner dispatcher.
 namespace names=native_npc_identity;namespace combat=native_combat;namespace cycles=native_npc_perception;
 constexpr std::size_t page_size=8;
+constexpr auto max_pages=(max_living+page_size-1)/page_size;
+static_assert(max_pages==checkpoint_transfer::detail_channels,"One independent lane per page of the exact host scene bound");
+constexpr std::size_t lane(std::uint64_t serial)noexcept{return serial?(serial-1)%max_pages:0;}
+// Nearest page is always offered first. The remaining bounded pages rotate
+// after a busy queue limits a publication, rather than starving farther NPCs.
+constexpr std::size_t page_rank(std::size_t order,std::size_t start,std::size_t count)noexcept{
+    return !order||count<=1?0:1+((start-1)+(order-1))%(count-1);
+}
 constexpr std::uint16_t name_ttl_ms=1400;
 enum class Op:std::uint8_t {subscribe=1,snapshot=2};
 struct Frame {
@@ -45,7 +54,7 @@ inline bool valid(const Frame& f){
     } // actual cycle only, not inferred target/AI
     return true;
 }
-inline constexpr unsigned channel(Op op)noexcept{return op==Op::snapshot?checkpoint_transfer::detail_channel:checkpoint_transfer::control_channel;}
+inline constexpr unsigned channel(Op op,std::uint64_t serial)noexcept{return op==Op::snapshot?checkpoint_transfer::detail_channel+lane(serial):checkpoint_transfer::control_channel;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+4+nr::wire::size;
@@ -100,11 +109,12 @@ class Mirror final{
     // incompatible wire frames into fabricated oversized OV9/10 snapshots.
     struct Entry {
         std::uint64_t model{};std::optional<names::Row> name;
-        combat::View gear;cycles::View motion;Clock::time_point received;
+        combat::View gear;cycles::View motion;Clock::time_point received;std::uint64_t serial{};
     };
     std::map<std::uint64_t,Entry> entries_;std::uint64_t sequence_{};
+    std::array<std::uint64_t,max_pages> lane_seen_{};
     struct Pending{Frame frame;Clock::time_point received;};
-    std::vector<Pending> pending_;std::uint32_t pending_scene_{};
+    std::array<std::optional<Pending>,max_pages> pending_{};std::uint32_t pending_scene_{};
     void prune(const std::optional<Presentation>& image){
         for(auto i=entries_.begin();i!=entries_.end();)if(!image||!member(*image,i->first,i->second.model))i=entries_.erase(i);else ++i;
     }
@@ -123,39 +133,42 @@ class Mirror final{
         }
         const auto gear=std::make_shared<const combat::Frame>(*f.gear);
         const auto motion=std::make_shared<const cycles::Frame>(*f.motion);
-        for(const auto& name:f.identity->rows)
-            entries_[name.id]=Entry{name.model,name,gear,motion,received};
-        if(f.host_model)entries_[0]=Entry{f.host_model,{},gear,{},received};
+        const auto current=[&](std::uint64_t id){const auto previous=entries_.find(id);
+            return previous==entries_.end()||previous->second.serial<f.serial;};
+        // Independent pages can cross. A lower exact ordinal may contribute
+        // different rows, but never replace a newer row or refresh its age.
+        for(const auto& name:f.identity->rows)if(current(name.id))
+            entries_[name.id]=Entry{name.model,name,gear,motion,received,f.serial};
+        if(f.host_model&&current(0))entries_[0]=Entry{f.host_model,{},gear,{},received,f.serial};
         return true;
     }
 public:
     std::uint64_t sequence()const noexcept{return sequence_;}
-    // OD has a distinct channel; neither corpse/prop/weather nor OY can
-    // displace its incomplete fragments, and OD cannot displace theirs.
-    // It may arrive BEFORE the parent; keep at most one future OY generation
-    // and original arrival stamps, never reveal any row until that parent
-    // actually arrives and its full canonical roster passes validation.
+    bool seen(std::uint64_t serial)const noexcept{return !serial||serial<=lane_seen_[lane(serial)];}
+    // Each OD page has its own sequence lane. Another page's completed
+    // fragment cannot displace this one, either in ENet or this mirror.
+    // Keep at most one future OY generation and one exact packet per lane;
+    // no row appears before its matching complete parent, or gains new age.
     bool receive(const Frame& f,const std::optional<Presentation>& image,std::uint32_t scene,Clock::time_point now){
-        if(!valid(f)||f.op!=Op::snapshot||f.serial<=sequence_)return false;
+        if(!valid(f)||f.op!=Op::snapshot||seen(f.serial))return false;
         if(f.scene==scene&&image){
             prune(image);if(!install(f,*image,now))return false;
         }else if(f.scene>scene){
-            if(f.scene>pending_scene_){pending_.clear();pending_scene_=f.scene;}
-            constexpr auto max_pages=(max_living+page_size-1)/page_size;
-            if(f.scene==pending_scene_&&pending_.size()<max_pages)pending_.push_back(Pending{f,now});
+            if(f.scene>pending_scene_){pending_={};pending_scene_=f.scene;}
+            if(f.scene==pending_scene_)pending_[lane(f.serial)]=Pending{f,now};
         }
-        // Old/unavailable parent or an exhausted staging budget does not
-        // refresh the presentation. Still consume the authenticated serial.
-        sequence_=f.serial;return true;
+        // Old/unavailable parent does not refresh presentation. Consume the
+        // exact lane's ordinal while remembering the highest overall receipt.
+        lane_seen_[lane(f.serial)]=f.serial;sequence_=(std::max)(sequence_,f.serial);return true;
     }
     bool on_scene(const std::optional<Presentation>& image,std::uint32_t scene,Clock::time_point now){
         prune(image);
         if(pending_scene_&&pending_scene_<=scene){
             auto pending=std::move(pending_);const auto generation=pending_scene_;
-            pending_.clear();pending_scene_=0;
+            pending_={};pending_scene_=0;
             if(image&&generation==scene)for(const auto& row:pending){
-                if(now<row.received||now-row.received>=std::chrono::milliseconds(name_ttl_ms))continue;
-                if(!install(row.frame,*image,row.received))return false;
+                if(!row||now<row->received||now-row->received>=std::chrono::milliseconds(name_ttl_ms))continue;
+                if(!install(row->frame,*image,row->received))return false;
             }
         }
         return true;
