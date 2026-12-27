@@ -30,7 +30,7 @@ bool checkpoint_load_vote_roster_current(const CheckpointHostLoadVote& vote,Cloc
     if(!checkpoint_source_current()||!checkpoint_attachment||!checkpoint_listener||!host||!vote.pin.alive()||
        !vote.attachment.same(checkpoint_attachment->owner)||!vote.source.same(checkpoint_source->native)||
        !(vote.current==checkpoint_source->base)||vote.campaign!=checkpoint_source->campaign||vote.world!=ground_generation||
-       !bootstrap::valid_base(profile,vote.ballot.target())||vote.ballot.target().level!=vote.current.level||
+       !remote_native_load_vote::campaign_target(profile,vote.ballot.target())||
        !members.empty()||!probes.empty()||checkpoint_peers.size()!=vote.members.size()||vote.members.empty())return false;
     for(std::size_t n=0;n<host->peerCount;++n)if(host->peers[n].state!=ENET_PEER_STATE_DISCONNECTED)return false;
     std::array<bool,bootstrap::max_managed_guests> seen{};std::size_t count=0;
@@ -114,7 +114,7 @@ bool service_checkpoint_load_vote(const ENetEvent& event,const std::uint8_t* d,s
     if(event.peer!=remote||packet->op!=rv::Op::state||!checkpoint_motion_guest||!checkpoint_selected)return false;
     const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!(packet->checkpoint==checkpoint_selected->offer.token)||packet->request!=checkpoint_native.request_serial||
-       !bootstrap::valid_base(checkpoint_selected->offer.target,packet->state.target)||packet->state.target.level!=local.admitted.base.level||
+       !rv::campaign_target(checkpoint_selected->offer.target,packet->state.target)||
        !rv::follows_ack(packet->ack,*ack)||!grant->verify(ra::Direction::host_to_guest,packet->serial,payload.data(),payload.size(),packet->tag))return false;
     auto& vote=local.load_vote;if(vote.received==UINT64_MAX||packet->serial!=vote.received+1)return false;
     const bool newer=!vote.last||packet->state.ticket>vote.last->state.ticket;

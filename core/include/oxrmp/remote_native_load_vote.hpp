@@ -15,6 +15,18 @@ struct State{
     bool operator==(const State& b)const noexcept{return ticket==b.ticket&&target==b.target&&phase==b.phase&&local==b.local&&accepted==b.accepted&&required==b.required;}
 };
 inline bool target_ok(const bootstrap::BaselineId& b){return b.epoch&&b.level&&b.receipt&&checkpoint_size::valid_image(b.byte_count)&&b.generation;}
+// Only the three original CoP campaign maps; the selected target is a
+// host-local immutable checkpoint, not a network route command.
+inline const char* stock_map(std::uint64_t level)noexcept{
+    if(level==campaign_level_id("openxray16:zaton"))return "zaton";
+    if(level==campaign_level_id("openxray16:jupiter"))return "jupiter";
+    if(level==campaign_level_id("openxray16:pripyat"))return "pripyat";
+    return nullptr;
+}
+inline bool campaign_target(const Profile& current,const bootstrap::BaselineId& b)noexcept{
+    return current.game==Game::call_of_pripyat&&bootstrap::campaign_profile(current)&&
+        stock_map(campaign_level_id(current.adapter))&&stock_map(b.level)&&target_ok(b);
+}
 inline bool active(Phase p)noexcept{return p==Phase::voting||p==Phase::unanimous;}
 inline bool valid(const State& s){
     if(!s.ticket||!target_ok(s.target)||s.phase<Phase::voting||s.phase>Phase::cancelled||s.local>Choice::no||

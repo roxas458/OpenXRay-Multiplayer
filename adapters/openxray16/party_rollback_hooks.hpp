@@ -23,6 +23,11 @@ bool host_pinned_required() noexcept;
 bool manual_remote_load_requested(const char* local_slot) noexcept;
 bool manual_remote_load_server_blocked() noexcept;
 bool manual_remote_load_event(const char* local_slot,std::uint64_t event) noexcept;
+bool manual_remote_cross_event(const char* local_slot,std::uint64_t event) noexcept;
+bool manual_remote_load_stock_allowed(const char* slot,std::uint32_t sender) noexcept;
+bool manual_remote_load_ignore_cancelled_reply(const char* slot) noexcept;
+bool manual_remote_load_client_expected(const char* slot) noexcept;
+bool manual_remote_load_cross_departing(const char* slot,const char* level,const char* options) noexcept;
 bool manual_remote_load_native_allowed() noexcept;
 bool manual_remote_load_input_ok() noexcept;
 // Untagged local stock QuickLoad only; no network request and no new player.

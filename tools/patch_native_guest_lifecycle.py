@@ -49,7 +49,8 @@ def edits(engine, staged):
     require("Level_network.cpp", "void CLevel::remove_objects()", "level(this)", "level_remove")
     include("GamePersistent.cpp", '#include "party_rollback_hooks.hpp"')
     key = "    if (E == eQuickLoad)\n    {"
-    change("GamePersistent.cpp", key, key + "\n        if (!oxrmp::party_rollback::manual_remote_load_event(reinterpret_cast<const char*>(P1),P2))" \
+    change("GamePersistent.cpp", key, key + "\n        if (oxrmp::party_rollback::manual_remote_cross_event(reinterpret_cast<const char*>(P1),P2))" \
+           "\n        { pstr handled=reinterpret_cast<pstr>(P1); xr_free(handled); return; }" + "\n        if (!oxrmp::party_rollback::manual_remote_load_event(reinterpret_cast<const char*>(P1),P2))" \
            "\n        { pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return; }" + f"\n        if (g_pGameLevel && !{ns}engine_before({ns}Target::level(&Level()), {ns}Boundary::quickload))"
            '\n        {\n            Msg("! OXRMP fixture: staged native guest retirement refused QuickLoad");'
            "\n            pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return;\n        }")

@@ -166,7 +166,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change('game_sv_single.cpp','    alife().save(net_packet);','''    if (!oxrmp::party_rollback::begin_remote_stock_save(net_packet,sender.value())) return;
     struct OXRMPStockSaveRequest { NET_Packet& packet; ~OXRMPStockSaveRequest(){ oxrmp::party_rollback::end_remote_stock_save(packet); } } oxrmp_stock_save{net_packet};
     alife().save(net_packet);''')
-    change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    if (oxrmp::party_rollback::manual_remote_load_server_blocked()) return false;
+    change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    if (!oxrmp::party_rollback::manual_remote_load_stock_allowed(game_name.c_str(),sender.value())) return false;
     const bool loaded=alife().load_game(game_name.c_str(), true);
     if (loaded) oxrmp::party_rollback::manual_cross_load_accepted(game_name.c_str(),sender.value());
     return loaded;''')
@@ -237,9 +237,14 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
 #include "xrEngine/IGame_Persistent.h"''')
     m='Level_network_messages.cpp'
     change(m,'#include "Level.h"', '#include "Level.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
-    change(m,'            if (m_type == M_LOAD_GAME)\n            {', '            if (m_type == M_LOAD_GAME)\n            {\n                if (oxrmp::party_rollback::manual_remote_load_server_blocked()) break;')
+    change(m,'            if (m_type == M_LOAD_GAME)\n            {',
+        '            if (m_type == M_RELOAD_GAME && oxrmp::party_rollback::manual_remote_load_server_blocked()) break;\n            if (m_type == M_LOAD_GAME)\n            {')
+    change(m,'                P->r_stringZ_s(saved_name);','''                P->r_stringZ_s(saved_name);
+                if (oxrmp::party_rollback::manual_remote_load_ignore_cancelled_reply(saved_name)) break;
+                if (oxrmp::party_rollback::manual_remote_load_server_blocked() &&
+                    !oxrmp::party_rollback::manual_remote_load_client_expected(saved_name)) break;''')
     change(m,'                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);',
-        '                        oxrmp::party_rollback::manual_cross_load_cancel();\n                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);')
+        '                        if (oxrmp::party_rollback::manual_remote_load_server_blocked()) break;\n                        oxrmp::party_rollback::manual_cross_load_cancel();\n                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);')
     # Only the existing stock cross-level M_LOAD_GAME branch can carry a
     # previously dispatched request into the actual MakeReconnect. Match the
     # native server options which its successful server load just selected.
@@ -249,7 +254,12 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             }
             MakeReconnect();''','''                        break;
                     }
-                    if (!Engine.Event.Peek("KERNEL:disconnect"))
+                    if (oxrmp::party_rollback::manual_remote_load_server_blocked())
+                    {
+                        if (Engine.Event.Peek("KERNEL:disconnect") ||
+                            !oxrmp::party_rollback::manual_remote_load_cross_departing(saved_name,wrapper.level_name(),m_caServerOptions.c_str())) break;
+                    }
+                    else if (!Engine.Event.Peek("KERNEL:disconnect"))
                         oxrmp::party_rollback::manual_cross_load_departing(saved_name,wrapper.level_name(),m_caServerOptions.c_str());
                     else oxrmp::party_rollback::manual_cross_load_cancel();
                 }

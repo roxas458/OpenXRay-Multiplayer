@@ -18,7 +18,7 @@ order(rb,'void managed_presence(', 'life.observed_positive()', 'link.alive()', '
 order(rb,'bool host_recovery_key()', 'recovery_context()', 'observer_recovery.prepare(', 'Engine.Event.Defer("Game:QuickLoad"', 'bool authorize(', 'recovery_context()', 'observer_recovery.authorize(', 'native::ordinary_load_begin()', 'bool recovery_image(', 'observer_recovery.input(', 'void loaded(', 'observer_recovery.stock_loaded(', 'native::ordinary_load_verified()')
 tick=rb[rb.index('void tick(){'):]
 order(tick,'if(r.managed_revoke)', 'if(r.managed_schedule)cancel_remote_manual()', 'fence_local()', 'observer_recovery.awaiting_live()', 'recovery_context(true)', 'private_owner_retired()&&observer_recovery.finish', 'take_resume()', 'native::ordinary_load_actor(true)', 'if(r.managed_schedule)', 'retire_for_recovery()', 'observer_recovery.automatic()', 'host_recovery_key()', 'observer_owner(false,remote_death_mode())', 'observer_checkpoint.observe', 'take_death()', 'cancel_remote_manual()', 'observer_recovery.offer', 'r.managed_frozen=r.managed_schedule=true')
-manual=rb[rb.index('bool manual_remote_load_event('):rb.index('void manual_load_requested(')]
+manual=rb[rb.index('bool authorize_remote_manual_event('):rb.index('void manual_load_requested(')]
 order(manual,'if(tagged(event))return !remote_vote_event(event)', 'native::consume_remote_load_vote', 'manual_remote_load_native_allowed()', 'observer_recovery.requires_pinned()')
 assert 'consume_remote_load_vote' not in tick
 order(rb,'void rejoin_export(', 'r.rejoin&&r.rejoin->authenticated_remote()', 'host_loaded_checkpoint()', 'private_owner_retired()', 'r.rejoin->prepare', 'host_save_started()', 'host_save_completed()')

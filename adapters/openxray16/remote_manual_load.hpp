@@ -1,12 +1,17 @@
 #pragma once
 #include "menu_host_loaded_group.hpp"
 #include "managed_rejoin_timing.hpp"
+#include "stock_save_request.hpp"
+#include "oxrmp/remote_native_load_vote.hpp"
 #include <thread>
 
 namespace oxrmp::remote_manual_load {
 // This object is created only from the host's *local stock save selector*.
 // A guest receives only the exact existing baseline value, never a basename,
 // filesystem path, save bytes, console command, or actual load capability.
+inline bool local_slot_ok(std::string_view slot){
+    return slot.size()<=95&&(stock_save_request::valid_slot(slot)||checkpoint_file::valid_slot(std::string(slot)));
+}
 class Target final {
     dropin_local::Manifest package_;
     std::filesystem::path transfer_,stock_;
@@ -22,15 +27,15 @@ public:
     static std::optional<Target> select(const dropin_local::Manifest& live,const std::filesystem::path& transfer,
         const std::filesystem::path& stock_root,const std::filesystem::path& selected,std::string slot)noexcept{
         try{
-            if(!dropin_local::valid(live)||!dropin_local::io::separate(transfer,stock_root)||selected.parent_path()!=stock_root||
-               slot.empty()||slot.size()>95||slot.find_first_of("/\\:\r\n")!=std::string::npos||
+            if(!dropin_local::valid(live)||!remote_native_load_vote::campaign_target(live.target,live.base)||!dropin_local::io::separate(transfer,stock_root)||selected.parent_path()!=stock_root||
+               !local_slot_ok(slot)||
                !dropin_local::detail::single_cache_file(selected)||dropin_local::marker(transfer)!=live.campaign)return {};
             const auto stock=dropin_local::io::read(selected,checkpoint_size::compressed_max+checkpoint_size::header_bytes);
             if(!stock||!checkpoint_size::valid_image(stock->size()))return {};
             const auto receipt=checkpoint_file::fingerprint(stock->data(),stock->size());if(!receipt)return {};
             // Locate only exact immutable already published shared saves in
-            // our bounded local transfer store. Same-level only for this
-            // first manual restore lane; do not guess a cross-map target.
+            // our bounded local transfer store. The target's own verified
+            // profile identifies one of the original three campaign maps.
             std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
             {
                 dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
@@ -41,8 +46,9 @@ public:
                        !dropin_local::detail::single_cache_file(item.path()))continue;
                     const auto label=dropin_local::io::read(item.path(),dropin_local::format::max_bytes);
                     const auto m=label?dropin_local::format::decode(*label):std::nullopt;
-                    if(!m||m->campaign!=live.campaign||!(m->world==live.world)||m->target.adapter!=live.target.adapter||
-                       m->target.manifest!=live.target.manifest||m->base.level!=live.base.level||m->base.receipt!=receipt||m->base.byte_count!=stock->size())continue;
+                    if(!m||m->campaign!=live.campaign||!(m->world==live.world)||m->target.game!=live.target.game||
+                       m->target.protocol!=live.target.protocol||m->target.manifest!=live.target.manifest||
+                       !remote_native_load_vote::campaign_target(live.target,m->base)||m->base.receipt!=receipt||m->base.byte_count!=stock->size())continue;
                     const auto candidate=dropin_local::detail::load_image_unlocked(transfer,*m);
                     if(!candidate||candidate->bytes!=*stock)continue;
                     // Multiple byte-identical verified editions are still one
@@ -86,10 +92,11 @@ public:
 };
 // One native owner transaction: selecting and voting do not take down a
 // role, freeze a bag, or execute a loader. A one-use exact final vote queues
-// the existing stock QuickLoad. The actual loader and new actor readback
+// the existing stock QuickLoad or the local stock M_LOAD_GAME reconnect.
+// The actual loader and new actor readback
 // then independently prove the selected immutable personal group.
 class Run final {
-public:enum class Phase{voting,queued,authorized,reader,loaded,writer,entered,failed};
+public:enum class Phase{voting,queued,authorized,dispatching,accepted,dispatched,departing,retired,destination,reader,returning,loaded,writer,entered,failed};
 private:
     Phase phase_=Phase::voting;
     const std::thread::id thread_=std::this_thread::get_id();
@@ -99,7 +106,10 @@ private:
     save_world_witness::Scope owner_;
     pending_inventory::ReaderWorld read_before_;
     std::uint64_t ticket_,deadline_;
-    std::string writer_;
+    std::string writer_,server_before_,server_target_;
+    std::uint64_t new_scene_{};
+    bool transition_sealed_{},stock_sent_{},response_seen_{};
+    pending_inventory::ReaderWorld read_complete_{};
     bool on_thread()const noexcept{return thread_==std::this_thread::get_id()&&pin_life_.mark().alive();}
 public:
     Run(Target target,dropin_local::Manifest source,save_world_witness::Scope owner,pending_inventory::ReaderWorld before,std::uint64_t ticket,std::uint64_t now):
@@ -110,7 +120,12 @@ public:
     std::uint64_t ticket()const noexcept{return ticket_;}
     Phase phase()const noexcept{return phase_;}
     bool voting()const noexcept{return phase_==Phase::voting;}
-    bool pinned()const noexcept{return phase_==Phase::authorized||phase_==Phase::reader;}
+    bool crosses()const noexcept{return source_.base.level!=target_.package().base.level;}
+    bool pinned()const noexcept{return crosses()?
+        transition_sealed_&&(phase_==Phase::departing||phase_==Phase::retired||phase_==Phase::destination||phase_==Phase::reader||phase_==Phase::returning||phase_==Phase::failed):
+        phase_==Phase::authorized||phase_==Phase::reader;}
+    bool carry_reset()const noexcept{return crosses()&&transition_sealed_&&phase_==Phase::retired;}
+    bool input_ok()const noexcept{return !pinned()||phase_==Phase::reader;}
     bool expired(std::uint64_t now)const noexcept{return !on_thread()||now>=deadline_;}
     bool same_source(const dropin_local::Manifest& source,const save_world_witness::Scope& owner,pending_inventory::ReaderWorld actual)const noexcept{
         return on_thread()&&dropin_local::same(source_,source)&&owner==owner_&&actual==read_before_;
@@ -118,18 +133,81 @@ public:
     bool queue(std::uint64_t now){if(!voting()||expired(now)||!target_.current(true))return false;phase_=Phase::queued;deadline_=now+5000;return true;}
     bool authorize(const char* slot,std::uint64_t ticket,std::uint64_t now){
         if(phase_!=Phase::queued||expired(now)||!slot||slot!=target_.slot()||ticket!=ticket_||!target_.current(true))return false;
-        phase_=Phase::authorized;deadline_=now+managed_rejoin_timing::native_load_ms;return true;
+        phase_=crosses()?Phase::dispatching:Phase::authorized;
+        deadline_=now+(crosses()?5000:managed_rejoin_timing::native_load_ms);return true;
     }
-    party_disk::Pinned loading(const char* slot)const noexcept{return pinned()&&on_thread()&&slot&&slot==target_.slot()?target_.image():party_disk::Pinned{};}
-    bool input(const char* slot,const void* bytes,std::size_t n,bool pin)noexcept{
-        const auto image=loading(slot);
-        if(phase_!=Phase::authorized||!pin||!image||!bytes||image->bytes.size()!=n||std::memcmp(bytes,image->bytes.data(),n)!=0)return false;
+    bool dispatch_options(const char* options)noexcept{
+        try{
+            if(phase_!=Phase::dispatching||!options||!*options)return false;
+            server_before_=options;const auto slash=server_before_.find('/');
+            if(slash==std::string::npos||server_before_.size()>=512)return false;
+            server_target_=target_.slot()+server_before_.substr(slash);
+            return server_target_.size()<512;
+        }catch(...){return false;}
+    }
+    void sending()noexcept{if(phase_==Phase::dispatching)stock_sent_=true;}
+    bool pending_reply(pending_inventory::ReaderWorld actual)const noexcept{
+        return crosses()&&stock_sent_&&!response_seen_&&!transition_sealed_&&actual==read_before_;
+    }
+    void note_response(const char* slot)noexcept{if(stock_sent_&&slot&&slot==target_.slot())response_seen_=true;}
+    const char* restore_options(pending_inventory::ReaderWorld actual,const char* options)const noexcept{
+        return !transition_sealed_&&!server_before_.empty()&&!server_target_.empty()&&actual==read_before_&&options&&
+            server_target_==options?server_before_.c_str():nullptr;
+    }
+    bool server_expected(const char* slot,std::uint64_t now)const noexcept{
+        return crosses()&&phase_==Phase::dispatching&&!expired(now)&&slot&&slot==target_.slot()&&!server_target_.empty();
+    }
+    bool server_accepted(const char* slot,const char* options,std::uint64_t now)noexcept{
+        if(!server_expected(slot,now)||!options||server_target_!=options)return false;phase_=Phase::accepted;return true;
+    }
+    bool dispatched(std::uint64_t now)noexcept{
+        if(phase_!=Phase::accepted||expired(now))return false;
+        phase_=Phase::dispatched;return true;
+    }
+    bool client_expected(const char* slot,std::uint64_t now)const noexcept{
+        return crosses()&&phase_==Phase::dispatched&&!expired(now)&&slot&&slot==target_.slot()&&target_.current(true);
+    }
+    bool depart(const char* slot,const char* level,const char* options,std::uint64_t now)noexcept{
+        try{
+            const std::string_view server=options?options:"";const auto slash=server.find('/');
+            const auto* map=remote_native_load_vote::stock_map(target_.key().level);
+            if(!client_expected(slot,now)||!map||!level||std::string_view(level)!=map||
+               slash==std::string_view::npos||server.substr(0,slash)!=target_.slot()||server!=server_target_)return false;
+            phase_=Phase::departing;transition_sealed_=true;deadline_=now+managed_rejoin_timing::native_load_ms;return true;
+        }catch(...){return false;}
+    }
+    bool retire(std::uint64_t scene,bool retiring)noexcept{
+        if(!crosses()||!transition_sealed_)return !retiring;
+        if(!retiring)return phase_==Phase::retired;
+        if(scene!=read_before_.scene||(phase_!=Phase::departing&&phase_!=Phase::retired))return false;
+        phase_=Phase::retired;return true;
+    }
+    bool birth(std::uint64_t scene,std::uint64_t now)noexcept{
+        if(!carry_reset()||expired(now)||scene<=read_before_.scene)return false;
+        new_scene_=scene;phase_=Phase::destination;return true;
+    }
+    party_disk::Pinned loading(const char* slot,pending_inventory::ReaderWorld actual,std::uint64_t now)const noexcept{
+        return (crosses()?phase_==Phase::destination&&actual.scene==new_scene_&&actual.load==read_before_.load:
+            phase_==Phase::authorized&&actual==read_before_)&&!expired(now)&&slot&&slot==target_.slot()&&target_.current()?target_.image():party_disk::Pinned{};
+    }
+    bool input(const char* slot,const void* bytes,std::size_t n,bool pin,pending_inventory::ReaderWorld actual,std::uint64_t now)noexcept{
+        const auto image=loading(slot,actual,now);
+        if(!pin||!image||!bytes||image->bytes.size()!=n||std::memcmp(bytes,image->bytes.data(),n)!=0)return false;
         phase_=Phase::reader;return true;
     }
     bool read_complete(const char* slot,const party_disk::Pinned& image,const pending_inventory::LoadedCheckpoint& loaded,std::uint64_t now){
         if(phase_!=Phase::reader||!slot||slot!=target_.slot()||image!=target_.image()||!target_.matches(loaded)||
-           loaded.reader.scene!=read_before_.scene||loaded.reader.load<=read_before_.load)return false;
-        phase_=Phase::loaded;deadline_=now+managed_rejoin_timing::host_export_ms;return true;
+           loaded.reader.scene!=(crosses()?new_scene_:read_before_.scene)||loaded.reader.load<=read_before_.load||expired(now))return false;
+        read_complete_=loaded.reader;phase_=crosses()?Phase::returning:Phase::loaded;
+        deadline_=now+managed_rejoin_timing::host_export_ms;return true;
+    }
+    bool returned(std::uint64_t scene,std::uint64_t now)noexcept{
+        if(!crosses()||phase_!=Phase::returning||scene!=new_scene_||expired(now))return false;
+        phase_=Phase::loaded;return true;
+    }
+    bool writer_owner(const save_world_witness::Scope& owner,const pending_inventory::LoadedCheckpoint& loaded)const noexcept{
+        return owner.valid()&&owner.world==owner_.world&&owner.actor==owner_.actor&&owner.level==target_.key().level&&
+            owner.members==owner_.members&&(crosses()?owner.epoch>owner_.epoch:owner.epoch>=owner_.epoch)&&loaded.reader==read_complete_;
     }
     std::optional<std::string> prepare_writer(const pending_inventory::LoadedCheckpoint& loaded,std::uint32_t generation,std::uint64_t now){
         if(phase_!=Phase::loaded||expired(now)||!generation||!target_.matches(loaded))return {};

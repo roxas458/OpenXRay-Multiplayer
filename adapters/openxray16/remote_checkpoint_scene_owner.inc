@@ -896,7 +896,12 @@ public:
                         journal_view::tr(ru,"COMMON LOAD: cancelled",u8"ОБЩАЯ ЗАГРУЗКА: отменено"):
                         journal_view::tr(ru,"COMMON LOAD: waiting for others",u8"ОБЩАЯ ЗАГРУЗКА: ожидаем остальных");
                     const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
-                    font->SetColor(0xffffd78b);font->Out(20,155,"%s | %u/%u",label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
+                    const auto* map=remote_native_load_vote::stock_map(load_vote_->target.level);
+                    const auto destination=map&&std::string_view(map)=="zaton"?journal_view::tr(ru,"Zaton",u8"Затон"):
+                        map&&std::string_view(map)=="jupiter"?journal_view::tr(ru,"Jupiter",u8"Юпитер"):
+                        map&&std::string_view(map)=="pripyat"?journal_view::tr(ru,"Pripyat",u8"Припять"):journal_view::tr(ru,"Unknown",u8"Неизвестно");
+                    const auto map_label=journal_view::font_bytes(destination,font->IsMultibyte(),ru);
+                    font->SetColor(0xffffd78b);font->Out(20,155,"%s | %s | %u/%u",label.c_str(),map_label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
                 }
                 if(sleep_vote_){
                     using Vote=native_party_sleep::Vote;

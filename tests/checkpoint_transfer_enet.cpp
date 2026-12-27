@@ -568,13 +568,23 @@ int main(int argc,char** argv){
     // Fixture consumes consent only, never issues the actual local stock load.
     CHECK(primary.cancel_checkpoint_native_load_vote(1));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->phase==rv::Phase::cancelled;}));
-    CHECK(primary.begin_checkpoint_native_load_vote(base,2,load_pin.mark()));
-    CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->ticket==2;}));
+    auto historical=base;historical.level=campaign_level_id("openxray16:jupiter");
+    auto unsupported=historical;unsupported.level=campaign_level_id("openxray16:unknown");
+    CHECK(!primary.begin_checkpoint_native_load_vote(unsupported,2,load_pin.mark()));
+    CHECK(primary.begin_checkpoint_native_load_vote(historical,2,load_pin.mark()));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->ticket==2&&state->target==historical;}));
     CHECK(reader.answer_checkpoint_native_load_vote(source_local,2,false));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(2);return state&&state->phase==rv::Phase::declined;}));
-    CHECK(!primary.commit_checkpoint_native_load_vote(2)&&primary.begin_checkpoint_native_load_vote(base,3,load_pin.mark()));
-    load_pin.retire();const auto cancelled_pin=primary.checkpoint_native_load_vote_state(3);
-    CHECK(cancelled_pin&&cancelled_pin->phase==rv::Phase::cancelled&&!primary.commit_checkpoint_native_load_vote(3));
+    CHECK(!primary.commit_checkpoint_native_load_vote(2)&&primary.begin_checkpoint_native_load_vote(historical,3,load_pin.mark()));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);
+        return state&&state->ticket==3&&state->target==historical&&state->local==rv::Choice::pending;}));
+    CHECK(reader.answer_checkpoint_native_load_vote(source_local,3,true));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(3);
+        return state&&state->target==historical&&state->phase==rv::Phase::unanimous;}));
+    CHECK(primary.commit_checkpoint_native_load_vote(3)&&!primary.commit_checkpoint_native_load_vote(3));
+    CHECK(primary.cancel_checkpoint_native_load_vote(3)&&primary.begin_checkpoint_native_load_vote(base,4,load_pin.mark()));
+    load_pin.retire();const auto cancelled_pin=primary.checkpoint_native_load_vote_state(4);
+    CHECK(cancelled_pin&&cancelled_pin->phase==rv::Phase::cancelled&&!primary.commit_checkpoint_native_load_vote(4));
     CHECK(normal.connect(primary_port,profile)&&primary_wait([&]{dialogue_tick();return normal.is_ready()&&primary.sync_members().size()==1;}));
     const auto normal_after_vote=normal.id();
 
