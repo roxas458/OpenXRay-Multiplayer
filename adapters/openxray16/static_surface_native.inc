@@ -20,6 +20,7 @@
 #include "remote_checkpoint_scene_native.hpp"
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
 #define OXRMP_REMOTE_STATIC_SCENE 1
+#include "remote_join_probe.hpp"
 #endif
 #endif
 #include "world_asset_native.hpp"
@@ -210,6 +211,8 @@ public:
 void arm_auto_rejoin(managed_rejoin::Origin);
 #endif
 #if defined(OXRMP_REMOTE_STATIC_SCENE)
+void arm_remote_rejoin(remote_join_menu::ResumeOrigin);
+void cancel_remote_rejoin()noexcept;
 #include "remote_checkpoint_scene_owner.inc"
 #endif
 
@@ -955,15 +958,88 @@ public:
 RejoinRunner& auto_rejoin(){static RejoinRunner runner;return runner;}
 void arm_auto_rejoin(managed_rejoin::Origin one){auto_rejoin().arm(std::move(one));}
 #endif
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+// Title owner uses the very same authenticated preflight, actual mounted
+// content jobs, private import and bounded native loading challenge as an
+// explicit Join. Only a value-only exact admitted member origin survives;
+// each retry constructs a fresh Endpoint and native installation lifetime.
+class RemoteRejoinRunner final{
+    std::optional<remote_join_menu::ResumeOrigin> origin_;
+    remote_join_menu::Probe probe_;
+    remote_join_menu::Flow<remote_join_menu::Probe> flow_{probe_};
+    remote_join_menu::InviteEntry empty_;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point deadline_{},next_{};
+    unsigned attempts_{};
+    bool reserving_{};
+    void reset_attempt()noexcept{reserving_=false;flow_.cancel();probe_.stop();empty_.clear();}
+    void finish()noexcept{cancel();Msg("OXRMP: automatic authenticated reconnect ended; use the cooperative menu for another join");}
+public:
+    void arm(remote_join_menu::ResumeOrigin origin){
+        cancel();
+        if(!origin.durable()||!probe_.valid_endpoint(origin.host))return;
+        origin_.emplace(std::move(origin));
+        deadline_=Clock::now()+std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);next_=Clock::now();
+        Msg("OXRMP: reconnecting the same saved cooperative member after authoritative link loss; any title action cancels");
+    }
+    void cancel()noexcept{reset_attempt();origin_.reset();deadline_=next_={};attempts_=0;}
+    void tick(){
+        if(!origin_)return;
+        const auto now=Clock::now();
+        if(now>=deadline_||Engine.Event.Peek("KERNEL:quit")){finish();return;}
+        if(loading||disconnect_requested)return; // actual old actor/Game/input/render inverse still owns the Level
+        if(g_pGameLevel||pending||remote_pending||Engine.Event.Peek("KERNEL:start")){cancel();return;}
+        if(!g_pGamePersistent||!g_pGamePersistent->IsMainMenuActive()||Engine.Event.Peek("KERNEL:disconnect")||!Device.b_is_Ready)return;
+        if(reserving_){
+            const auto outcome=probe_.poll_verified_scene();
+            if(outcome==remote_join_menu::SceneQueueStatus::waiting)return;
+            if(outcome==remote_join_menu::SceneQueueStatus::queued){
+                // The exact fresh candidate now owns the complete native map
+                // lifecycle. Never automatically retry an uncertain load.
+                cancel();Msg("OXRMP: reconnect candidate verified; reopening native cooperative scene");return;
+            }
+            reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
+        }
+        if(flow_.busy()||flow_.verified_only()){
+            flow_.tick(dropin_menu::time_ms());
+            if(flow_.busy())return;
+            if(flow_.verified_only()){
+                if(!remote_map_available()){finish();return;}
+                reserving_=probe_.reserve_verified_scene(true);
+                if(reserving_)return;
+            }
+            // Authentication or exact mounted-content mismatch is not
+            // cured by waiting. A closed source/offline/transient transfer
+            // is allowed only a new bounded fresh probe of the same identity.
+            if(flow_.result()==remote_join_menu::Result::auth_failed||flow_.result()==remote_join_menu::Result::content_mismatch){finish();return;}
+            reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
+        }
+        if(now<next_)return;
+        if(attempts_>=managed_rejoin_timing::total_attempts||!origin_->durable()){finish();return;}
+        ++attempts_;probe_.require_resume(*origin_);
+        flow_.start({true,true,true,origin_->host,origin_->port,true},empty_,dropin_menu::time_ms());
+        if(!flow_.busy()){reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);}
+    }
+};
+RemoteRejoinRunner& remote_auto_rejoin(){static RemoteRejoinRunner runner;return runner;}
+void arm_remote_rejoin(remote_join_menu::ResumeOrigin origin){remote_auto_rejoin().arm(std::move(origin));}
+void cancel_remote_rejoin()noexcept{try{remote_auto_rejoin().cancel();}catch(...){}}
+#endif
 }
 void rejoin_tick() noexcept{
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     try{auto_rejoin().tick();}catch(...){auto_rejoin().cancel();}
 #endif
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    try{remote_auto_rejoin().tick();}catch(...){cancel_remote_rejoin();}
+#endif
 }
 void cancel_rejoin() noexcept{
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     try{auto_rejoin().cancel();}catch(...){}
+#endif
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    cancel_remote_rejoin();
 #endif
 }
 Outcome last() noexcept{return outcome;}
@@ -978,12 +1054,14 @@ bool remote_map_available()noexcept{
 #endif
 #if defined(OXRMP_REMOTE_STATIC_SCENE)
 bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,
-    checkpoint_transfer::LoadReservation reservation,lifetime::Owner reservation_owner,bool explicit_intent) noexcept{
+    checkpoint_transfer::LoadReservation reservation,lifetime::Owner reservation_owner,bool explicit_intent,
+    std::optional<remote_join_menu::ResumeOrigin> resume) noexcept{
     try{
         if(!explicit_intent||!remote_map_available()||!socket||loading||pending||remote_pending||g_pGameLevel||
            !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||
            Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
-        RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner));
+        if(resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member()))return false;
+        RemotePending source(std::move(socket),std::move(imported),std::move(mounted),std::move(reservation),std::move(reservation_owner),std::move(resume));
         if(!source.reservation_current()||!source.imported.isolated_from(RemotePending::saves()))return false;
         const auto fresh=source.current();
         if(!fresh||!source.imported.receipt_bytes_current(*fresh)||!source.reservation_current()||

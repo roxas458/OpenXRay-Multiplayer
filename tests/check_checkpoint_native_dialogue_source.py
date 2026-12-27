@@ -41,7 +41,7 @@ require(impl,'nd::accepted(outcome.status)','lease.peer()','event.ack=*recipient
 require(wire,'CheckpointDialoguePeer dialogue','CheckpointDialogueGuest dialogue','remote_native_dialogue::wire::prefix',
         'service_checkpoint_dialogue','flush_checkpoint_dialogue','checkpoint_dialogue_host_events.clear()')
 require(read('net/src/native_guest_dialogue_impl.inc'),'publish_checkpoint_native_host_dialogue_speech(contact,line,now)')
-require(read('net/src/checkpoint_native_inventory_impl.inc'),'req.verb!=na::Verb::refresh_weapon&&checkpoint_dialogue_blocks_inventory(row,now)')
+require(read('net/src/checkpoint_native_inventory_impl.inc'),'req.verb!=na::Verb::refresh_weapon&&(checkpoint_dialogue_blocks_inventory(row,now)||checkpoint_load_vote_blocks(row))')
 require(read('net/src/checkpoint_native_inventory_endpoint.inc'),'p_->checkpoint_dialogue_blocks_inventory(*row,now)','p_->checkpoint_dialogue_blocks_inventory_guest(now)')
 require(read('tests/checkpoint_transfer_enet.cpp'),'primary.handle_checkpoint_native_dialogue(attached_receipt,*lease','calls==1','calls==2',
         'reader.take_checkpoint_native_dialogue_events','primary.take_checkpoint_native_dialogue_host_events')

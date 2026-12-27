@@ -52,8 +52,8 @@ phase=read('adapters/openxray16/cop_surge_presentation.hpp')
 source=read('adapters/openxray16/managed_shelter_native.hpp')
 ordered(core,'struct Stage','struct Outcome','struct HostOutcome','struct HostExtras','row->member==id.member','row->birth==id.birth',
     'row->client==id.native_client','row->actor==id.id','row->observation.step>role.solved.step','bool stage_protocol',
-    '!f.stage_protocol&&(f.stage||f.outcome)','f.sky->effect=="fx_surge_day_3"','f.outcome->step<=f.role.solved.step',
-    'f.stage_protocol?2:1','f.stage->phase','f.outcome->step','f.stage_protocol=d[2]==2','flags>3','if(flags&1)','if(flags&2)',
+    '!f.stage_protocol&&(f.stage||f.outcome||f.av_protocol)','f.sky->effect=="fx_surge_day_3"','f.outcome->step<=f.role.solved.step',
+    'f.stage_protocol?2:1','f.stage->phase','f.outcome->step','f.stage_protocol=d[2]>=2;f.av_protocol=d[2]==3','flags>3','if(flags&1)','if(flags&2)',
     'dt+stage->age>=stage_ttl_ms','dt+outcome->age>=stage_ttl_ms')
 ordered(phase,'observe_phase','begin_outcome','same_history(world)&&serial<=b.result_serial','b.result_pending=true',
     'observe_outcomes','b.result_serial!=serial||!b.result_pending','b.result_pending=false','current(',
@@ -70,5 +70,12 @@ ordered(viewer,'persistent_.remote_acknowledged(exact->grant,exact->body)', 'sur
     'exact->body.sample->body.health','persistent_.verified_psy(now)','sky->stage','sky->outcome', 'environment_render::Frame frame')
 for forbidden in ('ChangeHealth(', 'SetHealth(', 'ChangeGameTime(', 'add_cam_effector(', 'add_pp_effector('):
     assert forbidden not in phase
+ordered(core,'enum class RumbleGain','s.rumble<=RumbleGain::phase','rumble_gain(const Stage& s)',
+    's.rumble==RumbleGain::initial?.25f:static_cast<float>(double(s.phase)/180.)','bool av_protocol{}',
+    '!f.av_protocol&&f.stage&&f.stage->rumble!=RumbleGain::unknown','d[2]==3','f.av_protocol?3:',
+    'if(f.av_protocol)c::put(b,std::uint8_t(f.stage->rumble),1)','f.av_protocol=d[2]==3',
+    'f.av_protocol?6u:5u','if(f.av_protocol)f.stage->rumble=RumbleGain(r.get(1))')
+assert 'frame.av_protocol=true' in ep and 'frame.stage->rumble=rw::RumbleGain::unknown' in transport
+assert 'prior_rumble?G::phase:G::initial' in source
 print('CHECKPOINT_NATIVE_SURGE_PHASE_SOURCE_OK exact original script stage flags and only fully settled personal receipt, legacy weather preserved, no condition or time mutation')
 print('CHECKPOINT_NATIVE_WEATHER_SOURCE_OK actual host sky/clock/surge WFX, distinct signed present-role disposable stream, source age/replay gates, native private renderer only')

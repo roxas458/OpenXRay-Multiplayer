@@ -185,6 +185,7 @@ class Dialog final: public CUIDialogWnd {
         world_assets_->SetText(remote_invite_.complete()?remote_join_menu::invite_valid(ru_):remote_join_menu::invite_bad(ru_));
     }
     void start_remote_guest(bool saved=false){
+        static_surface::cancel_rejoin(); // an explicit fresh guest selection supersedes automatic title retry
         if(remote_panel_!=1||(saved&&(remote_load_wait_||remote_flow_.busy()||remote_flow_.verified_only())))return;
         if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
         menu_session::Settings cfg;
@@ -219,7 +220,9 @@ class Dialog final: public CUIDialogWnd {
         const auto state=host.state();
         if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume){host.stop();return;}
         menu_session::Settings cfg;
-        if(!remote_endpoint(cfg)||!host.start(cfg.address,cfg.port)){
+        const bool endpoint=remote_endpoint(cfg);
+        if(endpoint&&!save_name(false))return;
+        if(!endpoint||!host.start(cfg.address,cfg.port)){
             remote_status(remote_join_menu::text(remote_join_menu::HostState::refused,ru_));host_shown_=remote_join_menu::HostState::refused;return;
         }
         host_shown_=host.state();remote_status(remote_join_menu::text(host_shown_,ru_));
@@ -350,6 +353,7 @@ class Dialog final: public CUIDialogWnd {
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void submit(Role role) {
+        static_surface::cancel_rejoin(); // explicit user role/continue decision owns the title
         const bool host_allowed=entry_==Entry::create||entry_==Entry::continue_campaign;
         const bool join_allowed=entry_==Entry::join||entry_==Entry::continue_campaign;
         if((role==Role::host&&!host_allowed)||(role==Role::client&&!join_allowed)||

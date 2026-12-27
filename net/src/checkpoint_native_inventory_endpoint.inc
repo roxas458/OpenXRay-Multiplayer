@@ -23,7 +23,7 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
         // Recheck actual owner-frame readiness. No repeated begin, even
         // when the role or inventory stamp changed since packet arrival.
         if(!p_->checkpoint_inventory_stamp_current(*row,now)||now<pending.at||
-           (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&p_->checkpoint_dialogue_blocks_inventory(*row,now))||
+           (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(p_->checkpoint_dialogue_blocks_inventory(*row,now)||p_->checkpoint_load_vote_blocks(*row)))||
            now-pending.at>=std::chrono::milliseconds(na::request_ttl_ms(req.verb))||
            (req.ordinal&&(!ri::available(req.verb,inv.stamp->value)||
             (req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(pending.before,inv.stamp->value))))){
@@ -71,7 +71,7 @@ bool Endpoint::subscribe_checkpoint_native_inventory(const native_guest_role::Lo
         const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||!p_->checkpoint_selected||!p_->remote)return false;
         auto& inv=p_->checkpoint_motion_guest->inventory;
-        if(inv.ordinal||inv.pending)return true; // periodic read-only refresh before the first admitted action
+        if(inv.pending)return true; // one signed read-only refresh between completed actual actions
         if(inv.sent==UINT64_MAX||(inv.sent_at!=Clock::time_point{}&&now-inv.sent_at<ri::subscription_period))return false;
         ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,0};
         packet.intent=na::Request{*ack,na::Verb::subscribe,0};bool sent=false;
@@ -86,6 +86,13 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
        !p_->checkpoint_inventory_guest_ack(now))return {};
     const auto& inv=p_->checkpoint_motion_guest->inventory;
     if(inv.pending&&!inv.ordinal&&!inv.reply)return {}; // no unsupported wait label before actual inventory
+    if(inv.pending&&!inv.pending->intent->ordinal&&inv.reply&&inv.reply->value.inventory_known&&now>=inv.sent_at&&now-inv.sent_at<std::chrono::seconds(3)){
+        // Retain known display counts during a periodic read. No capability
+        // or former mutation marker may become a new action permission.
+        auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
+        value.jacket_activation_available=value.native_jacket_activate=value.native_jacket_deactivate=false;
+        return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;
+    }
     if(inv.pending)return na::Outcome{now-inv.sent_at<(inv.pending->intent->verb==na::Verb::pickup_medkit?
         std::chrono::seconds(10):std::chrono::seconds(3))?na::Status::waiting:na::Status::recovery};
     return inv.reply&&(inv.ordinal||inv.reply->value.inventory_known)?std::optional<na::Outcome>{inv.reply->value}:std::nullopt;
@@ -99,11 +106,11 @@ bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::Local
         auto& inv=p_->checkpoint_motion_guest->inventory;const auto now=Clock::now();
         const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||inv.pending||!inv.reply||!inv.received||inv.sent==UINT64_MAX||inv.ordinal==UINT32_MAX||
-           (verb!=na::Verb::refresh_weapon&&p_->checkpoint_dialogue_blocks_inventory_guest(now))||
-           (inv.ordinal&&(now<inv.sent_at||now-inv.sent_at<std::chrono::milliseconds(150))))return false;
+           (verb!=na::Verb::refresh_weapon&&(p_->checkpoint_dialogue_blocks_inventory_guest(now)||p_->checkpoint_load_vote_blocks_guest()))||
+           (inv.ordinal&&(now<inv.action_sent_at||now-inv.action_sent_at<std::chrono::milliseconds(150))))return false;
         ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,inv.received};
         packet.intent=na::Request{*ack,verb,inv.ordinal+1};bool sent=false;
         if(!p_->checkpoint_inventory_send(p_->remote,*grant,packet,sent)||!sent)return false;
-        ++inv.sent;++inv.ordinal;inv.pending=packet;inv.sent_at=now;return true;
+        ++inv.sent;++inv.ordinal;inv.pending=packet;inv.sent_at=inv.action_sent_at=now;return true;
     }catch(...){return false;}
 }

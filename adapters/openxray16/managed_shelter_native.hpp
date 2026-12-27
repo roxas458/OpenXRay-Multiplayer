@@ -484,7 +484,7 @@ inline int original_surge_telepatic_pulse(const char* manifest,double serial,dou
 }
 // Read-only stock phase flags after the actual update callback. The native
 // stack identifies both the inserted closure and the enclosing stock frame.
-inline void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final)noexcept{
+inline void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final,bool prior_rumble)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         namespace se=managed_scripted_emission;namespace cp=cop_surge_presentation;
@@ -495,10 +495,12 @@ inline void cop_phase_observed(double phase,bool active,bool task,bool rumble,bo
         if(!world.valid())return;
         if(!active||!std::isfinite(phase)||std::floor(phase)!=phase||phase<0.||phase>=190.){cp::observe_phase(world,{});return;}
         const auto flags=static_cast<std::uint8_t>((task?1:0)|(rumble?2:0)|(shock?4:0)|(quake?8:0)|(final?16:0));
-        cp::observe_phase(world,remote_live_weather::Stage{static_cast<std::uint16_t>(phase),0,flags});
+        using G=remote_live_weather::RumbleGain;
+        cp::observe_phase(world,remote_live_weather::Stage{static_cast<std::uint16_t>(phase),0,flags,
+            rumble?(prior_rumble?G::phase:G::initial):G::unknown});
     }catch(...){}
 #else
-    (void)phase;(void)active;(void)task;(void)rumble;(void)shock;(void)quake;(void)final;
+    (void)phase;(void)active;(void)task;(void)rumble;(void)shock;(void)quake;(void)final;(void)prior_rumble;
 #endif
 }
 // Vanilla only: one exact installed manager callback observes the entire

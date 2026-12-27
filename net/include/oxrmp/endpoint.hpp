@@ -8,6 +8,7 @@
 #include "oxrmp/remote_live_weather.hpp"
 #include "oxrmp/remote_native_scene_detail.hpp"
 #include "oxrmp/remote_native_scene_death.hpp"
+#include "oxrmp/remote_native_party.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
@@ -23,6 +24,8 @@
 #include "oxrmp/remote_native_dialogue.hpp"
 #include "oxrmp/remote_native_journal.hpp"
 #define OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT 1
+#include "oxrmp/remote_native_load_vote.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
@@ -186,11 +189,23 @@ public:
     std::vector<corpse_pose::Position> checkpoint_native_scene_interests()const;
     void observe_checkpoint_native_npc_cycles(std::uint32_t world,const native_npc_perception::HostRows&);
 
+#define OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT 1
+    bool capture_checkpoint_native_party()const noexcept;
+    void publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>&,
+        std::uint64_t actual_host_model,const std::string& actual_host_name);
+    bool request_checkpoint_native_party(const native_guest_role::LocalSource&,const std::string& nickname);
     bool request_checkpoint_native_scene(const native_guest_role::LocalSource&);
     std::optional<remote_live_scene::Presentation> checkpoint_native_scene_view(const native_guest_role::LocalSource&)const;
 #define OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT 1
     bool request_checkpoint_native_journal(const native_guest_role::LocalSource&);
     JournalPtr checkpoint_native_journal_view(const native_guest_role::LocalSource&)const;
+    bool begin_checkpoint_native_load_vote(const bootstrap::BaselineId&,std::uint64_t ticket,const lifetime::Mark& pin);
+    std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_state(std::uint64_t ticket)const;
+    bool cancel_checkpoint_native_load_vote(std::uint64_t ticket);
+    bool commit_checkpoint_native_load_vote(std::uint64_t ticket);
+    bool checkpoint_native_load_vote_active()const noexcept; // local stock mutation guard, not consent or permission
+    std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_view(const native_guest_role::LocalSource&)const;
+    bool answer_checkpoint_native_load_vote(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);
     bool request_checkpoint_native_weather(const native_guest_role::LocalSource&);
     std::optional<remote_live_weather::Presentation> checkpoint_native_weather_view(const native_guest_role::LocalSource&)const;
 

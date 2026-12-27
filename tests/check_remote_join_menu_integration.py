@@ -18,11 +18,11 @@ assert 'remote_probe_.remember_member(true)' in menu
 assert 'remote_join_menu::host_transfer().scene_lost()' in runtime
 assert 'remote_join_menu::host_transfer().stop()' in menu
 assert 'remote_join_menu::host_transfer().tick()' in runtime
-assert 'party_rollback::host_world_proof()' in host
+assert 'party_rollback::host_package_proof()' in host
 source=host.split('bool source_current()const noexcept',1)[1].split('bool new_admission_current()',1)[0]
 assert 'native_custody_clear()' not in source
 assert 'return source_current()&&party_rollback::native_custody_clear()' in host
-assert 'dropin_local::same(*actual,*source_)' in host
+assert 'dropin_local::same(both->package,*source_)' in host
 assert 'native::attach_remote_checkpoint_listener(' in host and 'native::publish_remote_checkpoint_listener(' in host
 assert 'std::make_unique<Endpoint>()' not in host
 assert 'remote_checkpoint_attachment->same(listener)' in bridge

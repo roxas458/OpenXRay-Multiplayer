@@ -37,8 +37,10 @@ inline std::optional<Scope> capture_scope(const Endpoint& endpoint,const lifetim
         if(actual.empty()||actual.size()>bootstrap::max_managed_guests||
            std::count_if(actual.begin(),actual.end(),[&](const auto& row){return same_request(row,request);})!=1||
            std::count_if(actual.begin(),actual.end(),[&](const auto& row){return observer_action::same(row.member(),request.member());})!=1)return {};
-        const auto package=party_rollback::host_local_package();
-        const auto proof=party_rollback::host_world_proof();
+        const auto both=party_rollback::host_package_proof();
+        if(!both)return {};
+        const auto* package=&both->package;
+        const auto* proof=&both->proof;
         const auto directory=party_rollback::host_package_directory();
         const auto writer=party_rollback::host_writer_scope();
         if(!package||!proof||!proof->data||directory.empty()||!writer.valid()||writer.members!=std::vector<std::uint64_t>{1}||

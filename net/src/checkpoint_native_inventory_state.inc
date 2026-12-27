@@ -18,5 +18,5 @@ struct CheckpointInventoryGuest{
     std::uint32_t ordinal{};
     std::optional<remote_native_inventory::Frame> pending;
     std::optional<native_guest_action::Receipt> reply;
-    Clock::time_point sent_at{};
+    Clock::time_point sent_at{},action_sent_at{};
 };

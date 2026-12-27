@@ -131,6 +131,12 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     oxrmp::handoff_runtime::load_chunk(source);
     oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());''')
     change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length(),bool(party_image));
+    if (!oxrmp::party_rollback::manual_remote_load_input_ok())
+    {
+        Msg("! OXRMP: voted common load did not consume its exact pinned image");
+        xr_strcpy(m_save_name, saveBackup);
+        return false;
+    }
     if (arrival_required&&!oxrmp::private_route_native::arrival_input_consumed(save_name))
     {
         Msg("! OXRMP: exact private arrival read was not consumed; refusing stock unload");
@@ -152,7 +158,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     else save(game_name.c_str(),update);''')
     change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
-    change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    const bool loaded=alife().load_game(game_name.c_str(), true);
+    change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    if (oxrmp::party_rollback::manual_remote_load_server_blocked()) return false;
+    const bool loaded=alife().load_game(game_name.c_str(), true);
     if (loaded) oxrmp::party_rollback::manual_cross_load_accepted(game_name.c_str(),sender.value());
     return loaded;''')
     # Direct-single Level::Send synchronously invokes the local stock server.
@@ -161,7 +168,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     change('console_commands.cpp','''        NET_Packet net_packet;
         net_packet.w_begin(M_LOAD_GAME);
         net_packet.w_stringZ(saved_game);
-        Level().Send(net_packet, net_flags(TRUE));''','''        const auto oxrmp_cross_request=oxrmp::party_rollback::manual_cross_load_requested(saved_game);
+        Level().Send(net_packet, net_flags(TRUE));''','''        if (oxrmp::party_rollback::manual_remote_load_requested(saved_game)) return;
+        const auto oxrmp_cross_request=oxrmp::party_rollback::manual_cross_load_requested(saved_game);
         NET_Packet net_packet;
         net_packet.w_begin(M_LOAD_GAME);
         net_packet.w_stringZ(saved_game);
@@ -173,12 +181,19 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     const bool ok=alife().change_level(net_packet);
     oxrmp::checkpoints::travel_outcome(ok);
     return ok;''')
-    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"')
+    change(u,'#include "alife_update_manager.h"','#include "alife_update_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
     # The stock load(false) branch otherwise may create a NEW game. An
     # already accepted private arrival may never fall back that way.
     change(u,'    if (new_only || !CALifeStorageManager::load(game_name))\n    {','''    const bool oxrmp_arrival_required=!new_only&&oxrmp::private_route_native::requires_arrival_pin(game_name);
+    const bool oxrmp_pinned_required=oxrmp::party_rollback::host_pinned_required();
+    if (!oxrmp::party_rollback::manual_remote_load_native_allowed()) return;
     if (new_only || !CALifeStorageManager::load(game_name))
     {
+        if (oxrmp_pinned_required)
+        {
+            R_ASSERT2(false, "OXRMP common checkpoint load not verified; no new-game fallback");
+            return;
+        }
         if (oxrmp_arrival_required)
         {
             oxrmp::private_route_native::abandon_arrival_input();
@@ -212,6 +227,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
 #include "xrEngine/IGame_Persistent.h"''')
     m='Level_network_messages.cpp'
     change(m,'#include "Level.h"', '#include "Level.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
+    change(m,'            if (m_type == M_LOAD_GAME)\n            {', '            if (m_type == M_LOAD_GAME)\n            {\n                if (oxrmp::party_rollback::manual_remote_load_server_blocked()) break;')
     change(m,'                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);',
         '                        oxrmp::party_rollback::manual_cross_load_cancel();\n                        Engine.Event.Defer("Game:QuickLoad", size_t(xr_strdup(saved_name)), 0);')
     # Only the existing stock cross-level M_LOAD_GAME branch can carry a

@@ -63,10 +63,9 @@ class HostTransfer final {
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
                !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked()||
                party_rollback::host_package_directory()!=root_)return false;
-            const auto actual=party_rollback::host_local_package();
-            const auto world=party_rollback::host_world_proof();
-            return actual&&world&&world->data&&dropin_local::same(*actual,*source_)&&
-                world->base==source_->base&&world->campaign==source_->campaign;
+            const auto both=party_rollback::host_package_proof();
+            return both&&both->proof.data&&dropin_local::same(both->package,*source_)&&
+                both->proof.base==source_->base&&both->proof.campaign==source_->campaign;
         }catch(...){return false;}
     }
     bool new_admission_current()const noexcept{

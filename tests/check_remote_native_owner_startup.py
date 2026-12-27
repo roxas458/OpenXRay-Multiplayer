@@ -5,7 +5,7 @@ root=Path(__file__).resolve().parents[1]
 src=(root/'adapters/openxray16/remote_native_owner_startup.hpp').read_text()+(root/'adapters/openxray16/remote_native_owner_group.hpp').read_text()
 for expected in ['attached_checkpoint_transfer_listener(listener)','endpoint.checkpoint_native_guest_requests()',
     'party_rollback::menu_host_package_requested()','!request.live()','dropin_local::opt_in()',
-    'party_rollback::host_world_proof()','party_rollback::host_writer_scope()',
+    'party_rollback::host_package_proof()','party_rollback::host_writer_scope()',
     'remote_member_auth::members(remote_member_auth::Role::host','credential->durable()',
     'checkpoint_transfer::verify_image','personal::Status::missing','pristine_namespace',
     'personal::Status::restored','pending_inventory::exact_group','pending_inventory::select_member',

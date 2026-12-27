@@ -543,6 +543,50 @@ bool visit_remote_native_owner(std::uint64_t expected,const lifetime::Mark& list
     (void)expected;(void)listener;(void)writer_source;(void)visit;return false;
 #endif
 }
+bool begin_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket,const lifetime::Mark& pin)noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    try{return pin.alive()&&remote_checkpoint_attachment&&remote_checkpoint_source&&remote_checkpoint_source->alive()&&
+        remote_checkpoint_listener_current(epoch,*remote_checkpoint_attachment)&&endpoint->begin_checkpoint_native_load_vote(target,ticket,pin);}
+    catch(...){return false;}
+#else
+    (void)target;(void)ticket;(void)pin;return false;
+#endif
+}
+RemoteLoadVote remote_load_vote_progress(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    try{
+        if(!remote_checkpoint_attachment||!remote_checkpoint_source||!remote_checkpoint_source->alive()||
+           !remote_checkpoint_listener_current(epoch,*remote_checkpoint_attachment))return RemoteLoadVote::unavailable;
+        const auto vote=endpoint->checkpoint_native_load_vote_state(ticket);
+        if(!vote||vote->ticket!=ticket||!(vote->target==target)||!vote->required||vote->required>bootstrap::max_managed_guests)return RemoteLoadVote::unavailable;
+        using Phase=remote_native_load_vote::Phase;
+        switch(vote->phase){
+        case Phase::voting:return RemoteLoadVote::voting;
+        case Phase::unanimous:return vote->accepted==vote->required?RemoteLoadVote::unanimous:RemoteLoadVote::unavailable;
+        case Phase::declined:return RemoteLoadVote::declined;
+        case Phase::cancelled:return RemoteLoadVote::cancelled;
+        }
+    }catch(...){}
+#else
+    (void)target;(void)ticket;
+#endif
+    return RemoteLoadVote::unavailable;
+}
+bool consume_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    try{return remote_load_vote_progress(target,ticket)==RemoteLoadVote::unanimous&&endpoint->commit_checkpoint_native_load_vote(ticket);}
+    catch(...){return false;}
+#else
+    (void)target;(void)ticket;return false;
+#endif
+}
+void cancel_remote_load_vote(std::uint64_t ticket)noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    try{if(remote_checkpoint_attachment&&remote_checkpoint_listener_current(epoch,*remote_checkpoint_attachment))endpoint->cancel_checkpoint_native_load_vote(ticket);}catch(...){}
+#else
+    (void)ticket;
+#endif
+}
 void stop_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
     if(expected&&expected==epoch&&remote_checkpoint_attachment&&remote_checkpoint_attachment->same_retirement_origin(listener))
         retire_remote_checkpoint_attachment();

@@ -12,7 +12,7 @@ def order(body,*nodes):
     for node in nodes:
         start=body.index(node,start)+len(node)
 assert 'bool queue_remote(std::unique_ptr<Endpoint>,remote_checkpoint::VerifiedImport,mounted_content::Match,' in h
-assert 'checkpoint_transfer::LoadReservation,lifetime::Owner reservation_owner,bool explicit_intent)' in h
+assert 'checkpoint_transfer::LoadReservation,lifetime::Owner reservation_owner,bool explicit_intent,' in h
 assert 'OXRMP_CHECKPOINT_NATIVE_LOAD_PRESENT' in h and 'defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)' in s
 queue=s[s.index('bool queue_remote('):s.index('bool queue(std::unique_ptr<Ticket>')]
 order(queue,'!explicit_intent','remote_map_available()','remote_pending||g_pGameLevel','Engine.Event.Peek("KERNEL:start")','RemotePending source','source.reservation_current()','source.imported.isolated_from(RemotePending::saves())','source.current()','source.imported.receipt_bytes_current(*fresh)','source.reservation_current()','begin_checkpoint_native_load(source.reservation,true)','source.reservation_current()','source.mounted.current()','source.reserved_disk()','remote_entry::inspect_mounted(source.level())','source.reservation_current()','remote_pending.emplace','Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(remote_route)))')
@@ -72,7 +72,7 @@ held=p[p.index('begin_checkpoint_native_context(*hold,true)'):p.index('resume_ch
 for forbidden in ['source_.poll_link()','source_.current_receipt()','request_checkpoint_native_role','submit_checkpoint_native_motion','camera_ready(true)','native_receipt()']:
     assert forbidden not in held,forbidden
 order(owner,'bool remote_matches_context','remote_source()','last_game_sequence_==exact.game.sequence','last_host_->sequence==exact.actor.host.sequence','native_guest_actor::same_identity','last_host_->body==exact.actor.host.body')
-order(frame,'source_.current_receipt()','}else if(!done){','if(waiting_for_setup_challenge())return;','close();return;','if(now>=assets_at_','&&(!requested_||context_ready_)','checkpoint_native_guest_receipt()','remote_movement_frame(approved,now)')
+order(frame,'source_.current_receipt()','}else if(!done){','if(waiting_for_setup_challenge())return;','close(accepted_);return;','if(now>=assets_at_','&&(!requested_||context_ready_)','checkpoint_native_guest_receipt()','remote_movement_frame(approved,now)')
 # Independently signed per-row details are never merged into a guessed
 # global animation frame. Exact living/incarnation/model, source scope and
 # measured receipt age gate the original local stock model playback.

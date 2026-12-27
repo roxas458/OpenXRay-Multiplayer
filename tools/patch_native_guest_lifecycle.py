@@ -49,7 +49,8 @@ def edits(engine, staged):
     require("Level_network.cpp", "void CLevel::remove_objects()", "level(this)", "level_remove")
     include("GamePersistent.cpp", '#include "party_rollback_hooks.hpp"')
     key = "    if (E == eQuickLoad)\n    {"
-    change("GamePersistent.cpp", key, key + f"\n        if (g_pGameLevel && !{ns}engine_before({ns}Target::level(&Level()), {ns}Boundary::quickload))"
+    change("GamePersistent.cpp", key, key + "\n        if (!oxrmp::party_rollback::manual_remote_load_event(reinterpret_cast<const char*>(P1),P2))" \
+           "\n        { pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return; }" + f"\n        if (g_pGameLevel && !{ns}engine_before({ns}Target::level(&Level()), {ns}Boundary::quickload))"
            '\n        {\n            Msg("! OXRMP fixture: staged native guest retirement refused QuickLoad");'
            "\n            pstr rejected=reinterpret_cast<pstr>(P1); xr_free(rejected); return;\n        }")
 
@@ -109,4 +110,5 @@ def edits(engine, staged):
     # Stock load(false) may fall back to new_game, so a failed staged owner
     # unwind cannot return false to that path; fixture stops before destruction.
     require("alife_storage_manager.cpp", "bool CALifeStorageManager::load(LPCSTR save_name_no_check)", "server_base(m_server)", "native_load")
+    change("alife_storage_manager.cpp", "bool CALifeStorageManager::load(LPCSTR save_name_no_check)\n{", "bool CALifeStorageManager::load(LPCSTR save_name_no_check)\n{\n    if (!oxrmp::party_rollback::manual_remote_load_native_allowed()) return false;")
     return out

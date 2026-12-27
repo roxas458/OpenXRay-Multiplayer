@@ -1,4 +1,5 @@
 #include "oxrmp/native_party_sleep.hpp"
+#include "oxrmp/remote_native_load_vote.hpp"
 #include <iostream>
 using namespace oxrmp;namespace ns=native_party_sleep;namespace nr=native_guest_role;namespace ng=native_guest_actor;
 using namespace std::chrono;
@@ -94,5 +95,30 @@ int main(){
     CHECK(ns::transition_party(party,[&](auto& b){return b.begin(12,at);}));
     CHECK(ns::transition_party(party,[&](auto& b){return b.finish(12,true);}));
     for(auto* b:party)CHECK(b->state().vote==ns::Vote::committed);
+    namespace rv=remote_native_load_vote;
+    const bootstrap::BaselineId target{71,19,12345,4096,2},other_target{71,19,12346,4096,3};
+    rv::Ballot load_ballot;
+    CHECK(!load_ballot.begin(21,target,0,at)&&!load_ballot.begin(21,target,4,at));
+    CHECK(load_ballot.begin(21,target,3,at)&&load_ballot.blocked()&&!load_ballot.consume(21,at));
+    const rv::State yes{21,target,rv::Phase::voting,rv::Choice::yes,0,0};
+    auto no=yes;no.local=rv::Choice::no;auto foreign=yes;foreign.target=other_target;
+    CHECK(!load_ballot.answer(0,foreign,at)&&load_ballot.answer(0,yes,at)&&!load_ballot.answer(0,yes,at));
+    CHECK(load_ballot.answer(1,yes,at)&&!load_ballot.consume(21,at)&&load_ballot.report(2).local==rv::Choice::pending);
+    CHECK(load_ballot.answer(2,no,at)&&load_ballot.report().phase==rv::Phase::declined&&!load_ballot.consume(21,at));
+    CHECK(load_ballot.begin(22,other_target,3,at));auto current=yes;current.ticket=22;current.target=other_target;
+    CHECK(!load_ballot.answer(0,yes,at)&&load_ballot.answer(0,current,at)&&load_ballot.answer(1,current,at)&&load_ballot.answer(2,current,at));
+    CHECK(load_ballot.report().phase==rv::Phase::unanimous&&load_ballot.consume(22,at)&&!load_ballot.consume(22,at));
+    CHECK(load_ballot.cancel(22)&&load_ballot.begin(23,target,1,at));current.ticket=23;current.target=target;
+    CHECK(!load_ballot.answer(0,current,at+seconds(30))&&load_ballot.report().phase==rv::Phase::cancelled);
+    const bootstrap::Token saved{90,71,3,7};
+    rv::Frame vote_packet{rv::Op::state,saved,token,8,1,ack,{22,other_target,rv::Phase::unanimous,rv::Choice::yes,3,3}};vote_packet.tag.fill(0x5a);
+    const auto signed_vote=rv::wire::encode(vote_packet);const auto decoded_vote=rv::wire::decode(signed_vote.data(),signed_vote.size());
+    CHECK(decoded_vote&&decoded_vote->state==vote_packet.state&&rv::host_to_guest(decoded_vote->op));
+    for(std::size_t n=0;n<signed_vote.size();++n)CHECK(!rv::wire::decode(signed_vote.data(),n));
+    auto wrong_vote=vote_packet;wrong_vote.state.required=2;CHECK(rv::wire::encode(wrong_vote).empty());
+    wrong_vote=vote_packet;wrong_vote.native=saved;CHECK(rv::wire::encode(wrong_vote).empty());
+    rv::Frame answer_packet{rv::Op::answer,saved,token,8,1,ack,current};answer_packet.tag.fill(0x5a);
+    const auto signed_answer=rv::wire::encode(answer_packet);CHECK(rv::wire::decode(signed_answer.data(),signed_answer.size())&&!rv::host_to_guest(answer_packet.op));
+    answer_packet.state.accepted=1;CHECK(rv::wire::encode(answer_packet).empty());
     return 0;
 }

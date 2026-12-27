@@ -5,6 +5,7 @@
 #include "oxrmp/npc_scene.hpp"
 #include "oxrmp/native_combat.hpp"
 #include "oxrmp/native_npc_perception.hpp"
+#include "oxrmp/native_player_names.hpp"
 
 namespace oxrmp::remote_live_scene {
 // Closed host-authored display stream, separate from ordinary ON/OV ingress
@@ -41,11 +42,24 @@ struct DeathProjection {
     std::map<std::uint64_t,DeathPresentation> phases;
     std::uint64_t serial{};
 };
+struct PartyVisualStamp {
+    std::uint8_t slot{};std::uint64_t birth{},role{},step{};
+    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step)==std::tie(b.slot,b.birth,b.role,b.step);}
+};
+struct PartyProjection {
+    std::optional<observer_scene::TimedFrame> poses; // actual other-role render serials
+    native_combat::View gear;
+    native_player_names::View names;
+    std::map<std::uint64_t,PartyVisualStamp> stamps;
+    std::map<std::uint64_t,std::uint8_t> slots; // stable authenticated roster display slot, not engine ID
+    std::uint64_t serial{};
+};
 struct Presentation {
     npc_scene::View living;Clock::time_point received;census::View roster;
     std::optional<npc_scene::HostImage> host;
     std::shared_ptr<const DetailProjection> detail;
     std::shared_ptr<const DeathProjection> death;
+    std::shared_ptr<const PartyProjection> party;
 };
 inline census::Scope scope(const nr::Scope& role){return {role.token,role.grant,role.world,role.actor_sequence,role.identity};}
 inline bool same_grant(const nr::Frame& a,const nr::Frame& b){

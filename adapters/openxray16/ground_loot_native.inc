@@ -39,6 +39,39 @@ extern float cammera_into_collision_shift;
 #include <chrono>
 #include <vector>
 
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+#include "xrScriptEngine/script_callback_ex.h"
+// The supplied original CoP actor-binder on_item_drop is a two-argument
+// empty Lua function. Verify the ACTUAL registered callback's full leaf
+// bytecode, arity and receiver; never invoke it as an eligibility test.
+bool CGameObject::OXRMP_EmptyItemDropCallback() const noexcept{
+    namespace cop=oxrmp::ground_native::cop_supply;
+    try{
+        if(!m_callbacks||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+        const auto it=m_callbacks->find(GameObject::eOnItemDrop);
+        if(it==m_callbacks->end()||!it->second)return true;
+        const auto& fn=it->second.OXRMP_CallbackFunctor();const auto& receiver=it->second.OXRMP_CallbackReceiver();
+        auto* vm=GEnv.ScriptEngine->lua();
+        if(!vm||lua_gethook(vm)||!fn.is_valid()||fn.interpreter()!=vm||!receiver.is_valid()||receiver.interpreter()!=vm)return false;
+        struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+        constexpr char empty[]="return function(self,item) end";
+        if(!scratch.vm||luaL_loadbuffer(scratch.vm,empty,sizeof(empty)-1,"=oxrmp_empty_stock_drop")||lua_pcall(scratch.vm,0,1,0))return false;
+        const auto expected=cop::code(scratch.vm,1,0);if(!expected)return false;
+        struct Probe{const luabind::object* fn;const luabind::object* receiver;const cop::Bytes* expected;bool ok;};
+        Probe probe{&fn,&receiver,&*expected,false};const auto top=lua_gettop(vm);
+        const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
+        const auto result=lua_cpcall(vm,[](lua_State* state)->int{
+            auto* p=static_cast<Probe*>(lua_touserdata(state,1));if(!p)return 0;
+            p->fn->push(state);const auto actual=cop::code(state,lua_gettop(state),0);
+            if(!actual||!(*actual==*p->expected))return 0;
+            p->receiver->push(state);p->ok=lua_isuserdata(state,-1)||lua_istable(state,-1);return 0;
+        },&probe);
+        lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+        return !result&&probe.ok;
+    }catch(...){return false;}
+}
+#endif
+
 namespace oxrmp::ground_native {
 namespace {
 using Clock=std::chrono::steady_clock;
@@ -499,6 +532,7 @@ bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem&
        !supply.cast_eatable_item()||supply.cast_eatable_item()->GetRemainingUses()!=1||supply.cast_eatable_item()->GetMaxUses()!=1)return false;
     return cop_supply::ordinary(entity);
 }
+#include "host_ruck_transfer_source.inc"
 std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind) noexcept{
     try{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
@@ -821,6 +855,15 @@ managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
         auto& list=Level().Objects;const auto count=list.o_count();if(count>8192){pickup::journal().fail();return S::recovery;}
         const auto* current=smart_cast<CGameObject*>(list.net_Find(k.id));
         const IGameObject* expected_parent=nullptr;
+        if(k.host_ruck){
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            if(!host_ruck_after_server(k)){pickup::journal().fail();return S::recovery;}
+            const bool detached=pickup::journal().host_detached(k);
+            if(!detached){if(!current){pickup::journal().fail();return S::recovery;}expected_parent=g_actor;}
+#else
+            pickup::journal().fail();return S::recovery;
+#endif
+        }
         if(k.box){
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
             auto* box=box_after_server(k);if(!box){pickup::journal().fail();return S::recovery;}
@@ -1013,6 +1056,16 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
         // when there was no legacy ground token and no intervening scan.
         if(native_world_props::jacket_section(obj)||native_world_props::echo_section(obj))native_world_props::forget(obj.ID());
         if(native_world_props::weapon_object(obj)||native_world_props::retail_gear_object(obj))native_world_props::forget(obj.ID());
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+        if(auto k=pickup::journal().pending_host_ruck(g_pGameLevel,obj.ID())){
+            auto* item=smart_cast<CInventoryItem*>(&obj);
+            const bool exact=host_ruck_after_server(*k)&&item&&k->object==&obj&&obj.H_Parent()==g_actor&&!target&&just_before_destroy&&obj.object_removed()&&
+                Level().Objects.net_Find(obj.ID())==&obj&&!item->m_pInventory&&
+                std::count(g_actor->inventory().m_all.begin(),g_actor->inventory().m_all.end(),item)==0&&
+                std::count(g_actor->inventory().m_ruck.begin(),g_actor->inventory().m_ruck.end(),item)==0;
+            pickup::journal().host_detach(*k,exact,pickup::Clock::now());
+        }else
+#endif
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
         if(auto k=pickup::journal().pending_box(g_pGameLevel,obj.ID())){
             auto* box=box_after_server(*k);

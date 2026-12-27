@@ -1,0 +1,37 @@
+"""Original stock host menu -> exact native medkit source debit and private credit. Source only."""
+import argparse
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+p=argparse.ArgumentParser();p.add_argument('--engine',type=Path,required=True);args=p.parse_args()
+def read(n):return (r/n).read_text(encoding='utf-8-sig')
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:
+        i=s.find(token,at);assert i>=0,token;at=i+len(token)
+ui=read('adapters/openxray16/coop_transfer_preview.hpp')
+ordered(ui,'stock_transfer_tag','stock_targets','reserve_menu::clicked','tag>=stock_transfer_tag','single_cell?handoff_item::inspect','native::handoff_same_item','host_transfer_ui::stage','native::handoff_offer','if(native::shared_campaign())','reserve_menu::rows','!single_cell','host_transfer_ui::targets','reserve.item->local==candidate->local','reserve.cookie','rows.stock_targets','Передать игроку P','entry->SetTAG(stock_transfer_tag')
+patch=read('tools/patch_transfer_preview.py');assert 'oxrmp::transfer_preview::clicked' in patch and 'oxrmp::transfer_preview::add_rows' in patch
+registry=read('adapters/openxray16/native_guest_registry.hpp')
+ordered(registry,'stock_menu_transfer_targets','frame_active_','remote_inventory_new_writes_allowed()','ground_native::host_ruck_transfer_source(item)','remote_host_transfer_target','remote_inventory_capture','can_pickup','role_life.mark()','pickup_bag','stage_stock_menu_transfer','native::handoff_same_item','stock_menu_transfer_targets','candidate.role.same(target.role)','candidate.bag.same(target.bag)','action.emplace')
+reg=read('adapters/openxray16/remote_inventory_registry.inc')
+ordered(reg,'remote_inventory_new_writes_allowed','checkpoint_native_load_vote_active()','remote_inventory_mutation_ready','remote_inventory_new_writes_allowed()')
+ordered(reg,'remote_host_transfer_target','acknowledged_motion','remote_inventory_capture','remote_inventory_mutation_ready','world_pickup::project','managed_pickup_origin','cam_FirstEye','reach::visible','stock_blocker','remote_host_transfer_begin','host_menu_transfer.reset()','intent.expires','intent.role','intent.bag','remote_inventory_peers','Objects.net_Find(intent.item)','obj->spawn_time()!=intent.spawned','handoff_same_item','bag.can_pickup','ground_native::begin_host_ruck_transfer','key->host_ruck','inventory_pickup.emplace')
+ordered(reg,'remote_inventory_pickup_step','remote_inventory_capture','ground_native::poll_pickup','bag.grant_removed_supply','same_independent_equipment_peers','wp::journal().credited','host_menu=bool(key.host_ruck)','inventory_pickup.reset','if(host_menu)remote_host_transfer_notice(ru,true)')
+ordered(reg,'remote_inventory_frame','handle_checkpoint_native_inventory','if(!handled&&!active.inventory_medkit&&!active.inventory_pickup&&!active.inventory_receipt)remote_host_transfer_begin')
+source=read('adapters/openxray16/host_ruck_transfer_source.inc')
+ordered(source,'host_ruck_anchor','CurrentEntity()!=g_actor','sim.graph().actor()','sim.objects().object(0,true)','actor->owner!=local','host_ruck_roster','inv.m_all','obj.H_Parent()!=g_actor','m_pInventory!=&inv','objects().object(id,true)','entity->ID_Parent!=0','actor.children','CurrPlace','personal::condition_word','alife_children','local_children','valid_host_ruck')
+ordered(source,'host_ruck_medkit','handoff_item::inspect','Section::medkit','candidate->remaining!=1','item.GetCondition()!=1.f','OXRMP_EmptyItemDropCallback','CurrPlace()!=eItemPlaceRuck','attached(&item)','ordinary_metadata','server_custody','m_story_id!=INVALID_STORY_ID','m_spawn_story_id!=INVALID_SPAWN_STORY_ID','cop_supply::ordinary','cop_box::no_treasure','host_ruck_after_server','pickup_server_absent','host_ruck_roster','current->remaining==source.remaining')
+ordered(source,'begin_host_ruck_transfer','sync_context()','recipient==g_actor','distance_to_sqr(b)>4.f','host_ruck_medkit','host_ruck_roster','source.host_ruck','journal().begin_host_ruck','obj.DestroyObject()','server_returned(*key,host_ruck_after_server')
+for forbidden in ('u_EventGen(', 'Process_spawn(', 'H_SetParent(', 'm_all.erase(', 'ID_Parent='):
+    assert forbidden not in source,forbidden
+native=read('adapters/openxray16/ground_loot_native.inc')
+ordered(native,'OXRMP_EmptyItemDropCallback','current_thread','OXRMP_CallbackFunctor','OXRMP_CallbackReceiver','lua_gethook','return function(self,item) end','cop::code','lua_cpcall','cop::code','*actual==*p->expected')
+ordered(native,'poll_pickup','k.host_ruck','host_ruck_after_server(k)','host_detached(k)','complete_removal(k,true','stock_parent_changing','pending_host_ruck','host_ruck_after_server(*k)','obj.H_Parent()==g_actor','just_before_destroy','!item->m_pInventory','inventory().m_all','inventory().m_ruck','host_detach(*k','stock_destroying','journal().destroying')
+ledger=read('adapters/openxray16/managed_world_drop.hpp')
+ordered(ledger,'struct HostRuck','remaining','valid_host_ruck','host_ruck','a.host_ruck==b.host_ruck','begin(Key','k.box||k.host_ruck','begin_box','k.host_ruck','begin_host_ruck','retained(*k.host_ruck,k.id)','start(k,t)','pending_host_ruck','host_detach','registry_removed_','host_detached_=true','destroying','key_.host_ruck&&!host_detached_','complete_removal','key_.host_ruck&&!host_detached_','claim','bag.same(key_.bag)','credited')
+fixture=read('tests/managed_world_pickup.cpp');ordered(fixture,'p::HostRuck host','!j.begin(host_source','!j.begin_host_ruck(fake_host','pending_host_ruck','j.destroying','!j.complete_removal','!j.host_detach(replaced_host','j.host_detach(*host_key,true','!j.claim(*host_key,wrong.mark()','j.credited(*host_key,now)')
+stock=args.engine/'src/xrGame'
+inv=(stock/'Inventory.cpp').read_text(encoding='utf-8-sig');ordered(inv,'bool CInventory::DropItem','m_ruck.erase','m_all.erase','pIItem->m_pInventory = NULL','m_pOwner->OnItemDrop','OnInventoryAction(pIItem, GE_OWNERSHIP_REJECT)','pObj->H_SetParent(0, dont_create_shell)')
+event=(stock/'Actor_Events.cpp').read_text(encoding='utf-8-sig');ordered(event,'case GE_OWNERSHIP_REJECT','bool just_before_destroy','SetTmpPreDestroy','inventory().DropItem(GO, just_before_destroy, dont_create_shell)')
+owner=(stock/'InventoryOwner.cpp').read_text(encoding='utf-8-sig');ordered(owner,'void CInventoryOwner::OnItemDrop','object->callback(GameObject::eOnItemDrop)','detach(inventory_item)')
+print('HOST_STOCK_INVENTORY_TRANSFER_SOURCE_OK real selected ordinary medkit, exact near NativeReceipt role, original empty callback and complete host roster, stock reject/destroy before single actual receiving bag credit')

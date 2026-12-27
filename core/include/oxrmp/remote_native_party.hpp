@@ -1,0 +1,156 @@
+#pragma once
+#include "oxrmp/remote_native_scene.hpp"
+#include "oxrmp/native_solved_body.hpp"
+#include <set>
+
+namespace oxrmp::remote_live_scene::party {
+// Only actual host-owned independently solved admitted remote bodies.
+// No new actor, peer-selected pose, Ready, combat event or death command.
+namespace ns=native_solved_body;namespace os=observer_scene;namespace nc=native_combat;namespace pn=native_player_names;
+constexpr std::size_t max_others=bootstrap::max_managed_guests-1;
+constexpr auto period=std::chrono::milliseconds(100);
+constexpr std::uint16_t source_ttl_ms=400,view_ttl_ms=1000;
+struct Source {
+    observer_control::Lease lease;personal::Binding member;lifetime::Mark role;
+    nr::Frame acknowledged;native_guest_actor::Observation actor;ns::NativeSample solved;
+    std::uint64_t model{};Direction direction=Direction::forward;
+    std::optional<nc::ManagedSample> gear;Clock::time_point at;
+};
+inline bool valid(const Source& s){
+    if(!s.lease.alive()||!s.role.alive()||!native_guest_actor::valid(s.actor)||!nr::valid(s.acknowledged)||
+       s.acknowledged.op!=nr::Op::grant||!observer_action::matches(s.member,s.lease.offer())||
+       !(s.actor.offer==s.lease.offer().token)||!(s.acknowledged.scope.token==s.actor.offer)||
+       s.actor.member!=s.member.player()||s.actor.world!=s.lease.world()||s.acknowledged.scope.world!=s.actor.world||
+       !(s.acknowledged.scope.identity==native_guest_actor::game_identity(s.actor))||
+       !nr::valid(s.solved.solved)||s.solved.solved.role!=s.acknowledged.solved.role||
+       s.solved.solved.step<s.acknowledged.solved.step||!ns::valid(s.solved.sample,s.solved.solved.step)||
+       !(s.solved.sample.body==s.actor.body)||s.solved.sample.pitch!=s.actor.pitch||!s.model||
+       s.direction>Direction::right)return false;
+    if(s.gear){
+        const auto& g=*s.gear;
+        if(!g.lease.same_lifetime(s.lease)||!native_guest_actor::same_identity(g.actor,s.actor)||
+           !(g.actor.body==s.actor.body)||g.actor.pitch!=s.actor.pitch||g.step!=s.solved.solved.step||
+           g.model!=s.model||g.stock.health!=s.actor.body.health||bool(g.native_item)!=bool(g.held)||
+           g.native_item==UINT16_MAX||g.native_item==s.actor.id)return false;
+    }
+    return true;
+}
+enum class Op:std::uint8_t {subscribe=1,snapshot=2};
+using Stamp=PartyVisualStamp;
+struct Frame {
+    Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{};nr::Frame role;
+    std::uint16_t source_age_ms{};bool complete{};
+    std::optional<os::Frame> poses;std::optional<nc::Frame> gear;
+    std::optional<pn::Frame> names;std::vector<Stamp> stamps;
+    Digest tag{};
+};
+inline bool valid(const Frame& f){
+    if(!bootstrap::wire::codec::token_ok(f.checkpoint)||f.checkpoint==f.role.scope.token||!f.request||!f.serial||
+       !nr::valid(f.role)||f.role.op!=nr::Op::grant||!f.names||!pn::valid(*f.names))return false;
+    auto acknowledged=f.names->ack;acknowledged.op=nr::Op::grant;
+    if(!same_grant(acknowledged,f.role))return false;
+    if(f.op==Op::subscribe)return f.names->op==pn::Op::subscribe&&!f.source_age_ms&&!f.complete&&!f.poses&&!f.gear&&f.stamps.empty();
+    if(f.op!=Op::snapshot||f.serial>UINT32_MAX||f.source_age_ms>=source_ttl_ms||
+       !f.poses||!os::valid(*f.poses)||!f.gear||!nc::valid(*f.gear)||f.gear->op!=nc::Op::timed_snapshot||
+       f.names->op!=pn::Op::snapshot||f.names->sequence!=f.serial||f.poses->sequence!=f.serial||f.gear->sequence!=f.serial||
+       !(f.poses->token==f.role.scope.token)||f.poses->grant!=f.role.scope.grant||
+       !native_npc_identity::same_owner(f.gear->scope,scope(f.role.scope))||f.gear->scope.actor_sequence!=f.role.scope.actor_sequence||
+       f.poses->rows.size()>max_others||f.stamps.size()!=f.poses->rows.size()||
+       (!f.complete&&(!f.poses->rows.empty()||!f.gear->rows.empty()||f.source_age_ms)))return false;
+    std::set<std::uint8_t> slots;std::set<std::uint64_t> births,roles;
+    for(const auto& s:f.stamps)if(s.slot<2||s.slot>bootstrap::max_managed_guests+1||!s.birth||!s.role||!s.step||
+        s.birth==f.role.scope.identity.birth||s.role==f.role.solved.role||
+        !slots.insert(s.slot).second||!births.insert(s.birth).second||!roles.insert(s.role).second)return false;
+    const auto index=[&](std::uint64_t id,std::uint64_t model)->std::optional<std::size_t>{
+        for(std::size_t i=0;i<f.poses->rows.size();++i)if(f.poses->rows[i].visual==id&&f.poses->rows[i].model==model)return i;
+        return {};};
+    for(std::size_t i=0;i<f.gear->rows.size();++i){
+        const auto& row=f.gear->rows[i];const auto key=index(row.id,row.model);
+        if(row.domain!=nc::Domain::companion||!key)return false;
+        const auto& pose=f.poses->rows[*key];const auto& stamp=f.stamps[*key];
+        if(row.birth!=stamp.birth||row.role!=stamp.role||row.step!=stamp.step||row.cm!=pose.cm||row.yaw!=pose.yaw||
+           f.gear->source_age_ms[i]>f.source_age_ms)return false;
+    }
+    for(const auto& name:f.names->rows)if(name.visual&&!index(name.visual,name.model))return false;
+    return f.names->rows.size()<=max_others+1;
+}
+inline unsigned channel(Op op)noexcept{return op==Op::snapshot?2u:0u;}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+32+8+8+nr::wire::size;
+constexpr std::size_t stamp_width=25,limit=1199;
+static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
+    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*stamp_width<=limit,
+    "Whole companion view must fit an unsequenced MTU packet");
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&d[2]==1;}
+inline Bytes payload(const Frame& f){
+    if(!valid(f))return {};
+    Bytes b{'O','G',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
+    const auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;
+        c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
+    if(!append(pn::wire::encode(*f.names)))return {};
+    if(f.op==Op::snapshot){
+        c::put(b,f.source_age_ms,2);b.push_back(f.complete?1u:0u);
+        if(!append(os::wire::encode(*f.poses))||!append(nc::wire::encode(*f.gear)))return {};
+        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);}
+    }
+    return b.size()+32<=limit?std::move(b):Bytes{};
+}
+inline Bytes encode(const Frame& f){auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};
+    b.insert(b.end(),f.tag.begin(),f.tag.end());return b;}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header+32||n>limit||d[3]<1||d[3]>2)return {};
+    c::Reader r{d+4,n-4-32};const auto checkpoint=r.token();const auto request=r.get(8),serial=r.get(8);
+    const auto role=nr::wire::decode(r.d,nr::wire::size);if(!role)return {};r.d+=nr::wire::size;r.n-=nr::wire::size;
+    Frame f{Op(d[3]),checkpoint,request,serial,*role};
+    const auto take=[&]()->std::optional<c::Reader>{if(r.n<2)return {};const auto size=r.get(2);if(!size||size>r.n)return {};
+        c::Reader part{r.d,std::size_t(size)};r.d+=size;r.n-=size;return part;};
+    const auto names=take();if(!names)return {};f.names=pn::wire::decode(names->d,names->n);
+    if(f.op==Op::snapshot){
+        if(r.n<3)return {};f.source_age_ms=std::uint16_t(r.get(2));const auto complete=r.get(1);if(complete>1)return {};f.complete=complete!=0;
+        const auto poses=take();if(!poses)return {};f.poses=os::wire::decode(poses->d,poses->n);
+        const auto gear=take();if(!gear)return {};f.gear=nc::wire::decode(gear->d,gear->n);
+        if(!f.poses||f.poses->rows.size()>max_others||r.n!=stamp_width*f.poses->rows.size())return {};
+        for(std::size_t i=0;i<f.poses->rows.size();++i)f.stamps.push_back({std::uint8_t(r.get(1)),r.get(8),r.get(8),r.get(8)});
+    }
+    if(r.n)return {};
+    std::copy(d+n-32,d+n,f.tag.begin());if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
+    const auto canonical=payload(f);if(canonical.size()!=n-32||!std::equal(canonical.begin(),canonical.end(),d))return {};
+    return f;
+}
+}
+class Mirror final{
+    struct Subject{std::uint64_t visual{},birth{},role{},step{};};
+    std::array<Subject,bootstrap::max_managed_guests> seen_{};
+    std::optional<Frame> frame_;Clock::time_point received_{};
+public:
+    std::uint64_t sequence()const noexcept{return frame_?frame_->serial:0;}
+    bool apply(const Frame& f,Clock::time_point now){
+        if(!valid(f)||f.op!=Op::snapshot||f.serial<=sequence()||
+           (frame_&&(now<received_||!follows_grant(frame_->role,f.role))))return false;
+        auto next=seen_;
+        for(std::size_t i=0;i<f.stamps.size();++i){
+            const auto& stamp=f.stamps[i];const auto id=f.poses->rows[i].visual;auto& slot=next[stamp.slot-2];
+            if(id<slot.visual||(id==slot.visual&&(stamp.birth!=slot.birth||stamp.role!=slot.role||stamp.step<slot.step))||
+               (slot.visual&&id>slot.visual&&(stamp.birth==slot.birth||stamp.role==slot.role)))return false;
+            for(std::size_t k=0;k<next.size();++k)if(k!=std::size_t(stamp.slot-2)&&next[k].visual==id)return false;
+            slot={id,stamp.birth,stamp.role,stamp.step};
+        }
+        seen_=next;frame_=f;received_=now;return true;
+    }
+    std::shared_ptr<const PartyProjection> fresh(Clock::time_point now)const{
+        if(!frame_||now<received_)return {};
+        const auto elapsed=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-received_).count());
+        if(elapsed+frame_->source_age_ms>=view_ttl_ms)return {};
+        PartyProjection p;p.serial=frame_->serial;p.names=std::make_shared<const pn::Frame>(*frame_->names);
+        if(frame_->complete){p.poses=os::TimedFrame{*frame_->poses,received_};
+            p.gear=nc::presentation(std::make_shared<const nc::Frame>(*frame_->gear),elapsed);
+            for(std::size_t i=0;i<frame_->stamps.size();++i){
+                const auto id=frame_->poses->rows[i].visual;
+                p.slots.emplace(id,frame_->stamps[i].slot);p.stamps.emplace(id,frame_->stamps[i]);
+            }}
+        return std::make_shared<const PartyProjection>(std::move(p));
+    }
+};
+}

@@ -1,6 +1,8 @@
 #pragma once
 #include "original_surge_task_adapter_native.hpp"
 #include "cop_surge_ppe_preflight.hpp"
+#include "cop_surge_camera_preflight.hpp"
+#include "ActorEffector.h"
 #include "oxrmp/remote_live_weather.hpp"
 #include "PostprocessAnimator.h"
 #include "xrEngine/CameraManager.h"
@@ -39,23 +41,90 @@ inline bool mounted_shock()noexcept{
         return in.p&&in.p->length()==file->size_real&&bounded_ppe(in.p->pointer(),in.p->length());
     }catch(...){return false;}
 }
+inline bool mounted_quake_camera()noexcept{
+    try{
+        if(!xr_FS||!FS.path_exist("$game_anims$")||!FS.path_exist("$level$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+        string_path local{},path{};
+        if(FS.path_exist("$level$")&&FS.exist(local,"$level$","camera_effects\\earthquake.anm"))return false;
+        if(!FS.exist(path,"$game_anims$","camera_effects\\earthquake.anm"))return false;
+        const auto* file=FS.GetFileDesc(path);if(!file||file->size_real<8||file->size_real>512*1024)return false;
+        struct Close{IReader* p;~Close(){if(p)FS.r_close(p);}} in{FS.r_open(path)};
+        return in.p&&in.p->length()==file->size_real&&bounded_camera_motion(in.p->pointer(),in.p->length());
+    }catch(...){return false;}
+}
 class Display final {
-    CPostprocessAnimator* shock_{};
-    ref_sound quake_;
-    ISoundScene* sound_scene_{};
-    bool manager_checked_{},manager_ok_{},shock_attempted_{},quake_attempted_{};
+    CPostprocessAnimator* shock_{};CAnimatorCamEffector* camera_{};
+    ref_sound quake_,rumble_;
+    ISoundScene* sound_scene_{};ISoundScene* rumble_scene_{};
+    std::optional<float> rumble_volume_;
+    bool manager_checked_{},manager_ok_{},shock_attempted_{},quake_attempted_{},rumble_attempted_{},camera_attempted_{};
     std::optional<std::uint16_t> shock_phase_;
     bool projection_{};u32 last_pp_frame_=u32(-1);
     bool current_{};
+    struct CameraSample{u32 frame;Fvector before_p,before_d,before_n,p,d,n,r;};
+    struct CameraDevice{Fvector p,d,n,r;Fmatrix view,inv,full,inv_full;};
+    std::optional<CameraSample> camera_sample_;
+    std::optional<CameraDevice> device_camera_;
+    u32 last_camera_frame_=u32(-1);
+    static bool same(const Fvector& a,const Fvector& b)noexcept{return _valid(a)&&_valid(b)&&a.x==b.x&&a.y==b.y&&a.z==b.z;}
+    void stop_camera()noexcept{xr_delete(camera_);camera_sample_.reset();camera_attempted_=false;last_camera_frame_=u32(-1);}
+    // Native original camera animator receives the already verified camera
+    // basis once per actual owner frame. Keep the unshaken actor/input
+    // unchanged and reject a malformed/obstructed transformed eye.
+    void sample_camera()noexcept{
+        if(!camera_||last_camera_frame_==Device.dwFrame)return;
+        last_camera_frame_=Device.dwFrame;camera_sample_.reset();
+        try{
+            SCamEffectorInfo info;info.p=Device.vCameraPosition;info.d=Device.vCameraDirection;info.n=Device.vCameraTop;
+            info.fFov=Device.fFOV;info.fAspect=Device.fASPECT;
+            if(!_valid(info.p)||!_valid(info.d)||!_valid(info.n)||!camera_->Valid())return;
+            const auto eye=info.p,dir=info.d,top=info.n;
+            if(!camera_->ProcessCam(info)||!_valid(info.p)||!_valid(info.d)||!_valid(info.n)||info.fFov!=Device.fFOV||
+               info.d.square_magnitude()<=EPS_L||info.n.square_magnitude()<=EPS_L)return;
+            info.d.normalize();info.n.normalize();info.r.crossproduct(info.n,info.d);
+            if(info.r.square_magnitude()<=EPS_L||std::abs(info.r.square_magnitude()-1.f)>.002f)return;
+            info.n.crossproduct(info.d,info.r);
+            const auto& bounds=Level().ObjectSpace.GetBoundingVolume();if(!bounds.contains(eye)||!bounds.contains(info.p))return;
+            Fvector displacement;displacement.sub(info.p,eye);const float distance=displacement.magnitude();
+            if(!std::isfinite(distance)||distance>2.f)return;
+            if(distance>EPS_L){
+                displacement.div(distance);collide::rq_result hit{};
+                if(Level().ObjectSpace.RayPick(eye,displacement,distance,collide::rqtStatic,hit,nullptr))return;
+            }
+            camera_sample_=CameraSample{Device.dwFrame,eye,dir,top,info.p,info.d,info.n,info.r};
+        }catch(...){camera_sample_.reset();}
+    }
+    void camera_begin_render()noexcept{
+        if(!current_||!camera_sample_||camera_sample_->frame!=Device.dwFrame||device_camera_)return;
+        const auto& sample=*camera_sample_;
+        if(!same(sample.before_p,Device.vCameraPosition)||!same(sample.before_d,Device.vCameraDirection)||!same(sample.before_n,Device.vCameraTop))return;
+        device_camera_=CameraDevice{Device.vCameraPosition,Device.vCameraDirection,Device.vCameraTop,Device.vCameraRight,
+            Device.mView,Device.mInvView,Device.mFullTransform,Device.mInvFullTransform};
+        Device.vCameraPosition=sample.p;Device.vCameraDirection=sample.d;Device.vCameraTop=sample.n;Device.vCameraRight=sample.r;
+        Device.mView.build_camera_dir(sample.p,sample.d,sample.n);
+        Device.mInvView.invert(Device.mView);Device.mFullTransform.mul(Device.mProject,Device.mView);
+        Device.mInvFullTransform.invert_44(Device.mFullTransform);
+    }
+    void camera_end_render()noexcept{
+        if(!device_camera_)return;const auto& saved=*device_camera_;
+        Device.vCameraPosition=saved.p;Device.vCameraDirection=saved.d;Device.vCameraTop=saved.n;Device.vCameraRight=saved.r;
+        Device.mView=saved.view;Device.mInvView=saved.inv;Device.mFullTransform=saved.full;Device.mInvFullTransform=saved.inv_full;
+        device_camera_.reset();
+    }
+
     void stop_shock()noexcept{xr_delete(shock_);shock_phase_.reset();shock_attempted_=false;last_pp_frame_=u32(-1);}
     void stop_quake()noexcept{
         if(quake_._handle()&&sound_scene_&&DefaultSoundScene==sound_scene_)quake_.stop();
         quake_.destroy();sound_scene_=nullptr;quake_attempted_=false;
     }
+    void stop_rumble()noexcept{
+        if(rumble_._handle()&&rumble_scene_&&DefaultSoundScene==rumble_scene_)rumble_.stop();
+        rumble_.destroy();rumble_scene_=nullptr;rumble_attempted_=false;rumble_volume_.reset();
+    }
 public:
     Display()=default;Display(const Display&)=delete;Display& operator=(const Display&)=delete;
     ~Display(){clear();}
-    void clear()noexcept{current_=false;stop_quake();stop_shock();manager_checked_=manager_ok_=false;}
+    void clear()noexcept{current_=false;stop_quake();stop_rumble();stop_shock();stop_camera();manager_checked_=manager_ok_=false;}
     // Called only for a currently installed exact private native owner/ACK
     // and its fresh signed host stage. No action, actor mutation, Lua or AI.
     void observe(const std::optional<remote_live_weather::Stage>& stage,const Fvector& position)noexcept{
@@ -78,6 +147,35 @@ public:
                     shock_phase_=stage->phase;shock_->SetDesiredFactor(static_cast<float>(double(stage->phase)/90.),.1f);
                 }
             }else stop_shock();
+            // The new observed scalar provenance distinguishes the real
+            // stock initial .25 assignment from a subsequent phase/180
+            // setter. Legacy v2 or unknown volume never invents gain.
+            const auto gain=remote_live_weather::rumble_gain(*stage);
+            if(!gain)stop_rumble();
+            else{
+                if(!rumble_attempted_){
+                    rumble_attempted_=true;string_path file{};
+                    if(GEnv.Sound&&Engine.Sound.IsSoundEnabled()&&Level().Sound&&DefaultSoundScene==Level().Sound&&
+                       stock_quake_theme()&&FS.path_exist("$game_sounds$")&&FS.exist(file,"$game_sounds$","ambient\\blowout_rumble",".ogg")&&
+                       rumble_.create("ambient\\blowout_rumble",st_Effect,SOUND_TYPE_NO_SOUND)){
+                        rumble_scene_=DefaultSoundScene;
+                        rumble_.play_at_pos(nullptr,position,sm_Looped);
+                    }
+                }
+                if(rumble_scene_&&DefaultSoundScene!=rumble_scene_)stop_rumble();
+                else if(rumble_._feedback()&&rumble_volume_!=*gain){rumble_.set_volume(*gain);rumble_volume_=gain;}
+            }
+            if(!(stage->flags&8))stop_camera();
+            else if(stage->phase>=140){
+                if(!camera_attempted_){camera_attempted_=true;if(mounted_quake_camera()){
+                    // Original cyclic earthquake animation, no script
+                    // callback and no actual Actor camera manager.
+                    camera_=xr_new<CAnimatorCamEffector>();camera_->SetType(static_cast<ECamEffectorType>(2));
+                    camera_->SetCyclic(true);camera_->Start("camera_effects\\earthquake.anm");
+                    if(!std::isfinite(camera_->GetAnimatorLength())||camera_->GetAnimatorLength()<=0.f)xr_delete(camera_);
+                }}
+                sample_camera();
+            }else stop_camera();
             if(!(stage->flags&8))stop_quake();
             else if(!quake_attempted_){
                 quake_attempted_=true;string_path file{};
@@ -94,9 +192,11 @@ public:
         }catch(...){clear();}
     }
     // Per-render scope of actual one-effector stock postprocess composition;
-    // no independent actor CameraManager, camera transform, or game time.
+    // no independent actor CameraManager or game time. The separately
+    // sampled original quake camera is restored with the renderer scope.
     void begin_render()noexcept{
         projection_=false;
+        camera_begin_render();
         if(!current_||!shock_||!GEnv.Render||last_pp_frame_==Device.dwFrame)return;
         last_pp_frame_=Device.dwFrame;
         try{
@@ -105,9 +205,9 @@ public:
             if(!positive(affected.noise.grain))affected.noise.grain=pp_identity.noise.grain;
             clamp(affected.noise.grain,EPS_L,1000.f);affected.validate("OXRMP original surge presentation");
             projection_=true;GEnv.Render->SetPostProcessParams(affected);
-        }catch(...){end_render();}
+        }catch(...){if(projection_&&GEnv.Render)CCameraManager::ResetPP();projection_=false;}
     }
-    void end_render()noexcept{if(projection_&&GEnv.Render)CCameraManager::ResetPP();projection_=false;}
+    void end_render()noexcept{if(projection_&&GEnv.Render)CCameraManager::ResetPP();projection_=false;camera_end_render();}
     struct RenderScope{Display& owner;explicit RenderScope(Display& o):owner(o){owner.begin_render();}~RenderScope(){owner.end_render();}};
     struct FrameScope{Display& owner;bool observed=false;explicit FrameScope(Display& o):owner(o){}~FrameScope(){if(!observed)owner.clear();}};
 };

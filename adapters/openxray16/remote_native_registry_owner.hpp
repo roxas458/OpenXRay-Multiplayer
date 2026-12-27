@@ -95,10 +95,22 @@ public:
             scope_={};listener_={};writer_={};host_=nullptr;bodies_.clear();active_.clear();frame_=0;return true;
         }catch(...){return false;}
     }
+    bool has_native_roles()const noexcept{return !owner_.idle();} // pending/retiring owner also blocks unvoted manual load
     bool checkpoint_clear()noexcept{
         return owner_.idle()||owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();});
     }
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
+        if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
+           !listener_.alive()||!writer_.alive()||Device.Paused())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect));});
+    }
+    std::vector<host_transfer_ui::Target> stock_menu_targets(CInventoryItem& item){
+        auto* registry=owner_.registry();return registry?registry->stock_menu_transfer_targets(item):std::vector<host_transfer_ui::Target>{};
+    }
+    bool stage_stock_menu_transfer(CInventoryItem& item,const host_transfer_ui::Target& target,std::uint64_t cookie,bool ru){
+        auto* registry=owner_.registry();return registry&&registry->stage_stock_menu_transfer(item,target,cookie,ru);
+    }
     std::optional<remote_live_group_save::Images> capture_checkpoint(const remote_live_group_save::Source& source)noexcept{
         if(!owner_.owner_thread())return {};
         auto images=Registry::detached_remote_checkpoint(source);if(!images)return {};

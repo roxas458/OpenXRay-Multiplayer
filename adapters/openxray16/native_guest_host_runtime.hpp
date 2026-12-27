@@ -537,6 +537,13 @@ inline void close()noexcept{
     runtime().close();
 }
 inline void update()noexcept{runtime().update();}
+inline bool remote_manual_load_required()noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    return remote_pending::native_owner().has_native_roles();
+#else
+    return false;
+#endif
+}
 inline bool checkpoint_clear()noexcept{
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
     if(!remote_pending::native_owner().checkpoint_clear())return false;
@@ -635,6 +642,7 @@ namespace oxrmp::native_guest_host_runtime {
 inline void close()noexcept{}
 inline void update()noexcept{}
 inline bool checkpoint_clear()noexcept{return true;}
+inline bool remote_manual_load_required()noexcept{return false;}
 inline bool retire_for_recovery()noexcept{return true;}
 inline std::optional<remote_live_group_save::Images> capture_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}
 inline std::optional<remote_live_group_save::Images> detached_remote_checkpoint(const remote_live_group_save::Source&)noexcept{return {};}

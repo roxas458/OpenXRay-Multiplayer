@@ -109,6 +109,29 @@ int main(){
     box_key=j.begin_box(box,now);CHECK(box_key);j.removing(&registry,91);CHECK(j.state(*box_key,now)==p::Status::recovery);j.reset_world();
     box_key=j.begin_box(box,now);CHECK(box_key);j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));
     CHECK(j.box_detach(*box_key,true,now)&&!j.box_detach(*box_key,true,now)&&j.state(*box_key,now)==p::Status::recovery);j.reset_world();
+    // Stock actor0 ruck source is a distinct immutable parent roster, not
+    // loose ground, a container, or a fabricated recipient item. Credit
+    // only after the actual source-parent detach AND local destruction.
+    int host_go{},host_cse{};
+    p::HostRuck host{&host_go,&host_cse,321,42,42,{{&child_go,&child_cse,89,456,0x3f800000u,0x3f800000u,1,0}}};
+    CHECK(p::valid_host_ruck(host)&&p::retained(host,89));
+    auto host_source=source;host_source.host_ruck=std::make_shared<const p::HostRuck>(host);
+    CHECK(!j.begin(host_source,new_placement.mark(),now)&&!j.begin_box(host_source,now));
+    auto fake_host=host_source;fake_host.kind=personal::Kind::pm;CHECK(!j.begin_host_ruck(fake_host,now));
+    auto host_with_selected=host;host_with_selected.remaining[0].id=73;
+    fake_host=host_source;fake_host.host_ruck=std::make_shared<const p::HostRuck>(host_with_selected);CHECK(!j.begin_host_ruck(fake_host,now));
+    auto host_key=j.begin_host_ruck(host_source,now);CHECK(host_key&&j.blocked()&&j.pending_host_ruck(&scene,73));
+    j.removing(&registry,73);CHECK(j.server_returned(*host_key,true,now));
+    CHECK(!j.box_detach(*host_key,true,now)&&j.state(*host_key,now)==p::Status::recovery);j.reset_world();
+    host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.removing(&registry,73);CHECK(j.server_returned(*host_key,true,now));
+    j.destroying(&scene,73,&object);CHECK(j.state(*host_key,now)==p::Status::recovery&&!j.complete_removal(*host_key,true,now));j.reset_world();
+    host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.parent_changing(&scene,89);CHECK(j.state(*host_key,now)==p::Status::recovery);j.reset_world();
+    host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.removing(&registry,73);CHECK(j.server_returned(*host_key,true,now));
+    auto replaced_host=*host_key;replaced_host.host_ruck=std::make_shared<const p::HostRuck>(host);
+    CHECK(!p::same(*host_key,replaced_host)&&!j.host_detach(replaced_host,true,now));
+    CHECK(j.host_detach(*host_key,true,now)&&j.host_detached(*host_key));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*host_key,true,now)&&!j.claim(*host_key,wrong.mark(),now)&&j.claim(*host_key,bag.mark(),now));
+    CHECK(j.credited(*host_key,now)&&!j.credited(*host_key,now)&&!j.blocked());
         auto before=personal::managed_starter();auto after=p::project(before);CHECK(after&&after->items[0].id==3&&after->items[0].count==2&&after->money==before.money&&after->health==before.health);
     before.items.erase(before.items.begin());after=p::project(before);CHECK(after&&after->items.front().kind==personal::Kind::medkit&&after->items.front().id==1&&before.items.front().id==4);
     before.items={{3,personal::Kind::medkit,64,1000,0}};CHECK(!p::project(before));

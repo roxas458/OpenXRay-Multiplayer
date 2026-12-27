@@ -4,6 +4,7 @@
 #include "oxrmp/remote_native_scene.hpp"
 #include "oxrmp/remote_native_scene_detail.hpp"
 #include "oxrmp/remote_native_scene_death.hpp"
+#include "oxrmp/remote_native_party.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace nr=native_guest_role;namespace nm=native_guest_motion;
@@ -245,6 +246,54 @@ int main(){
     death_projection=death_mirror.fresh(*death_image,receive+milliseconds(350));
     CHECK(death_projection&&death_projection->dying->rows.empty()&&death_projection->corpses->rows.empty());
     CHECK(death_mirror.on_scene({},4,receive+milliseconds(400))&&!death_mirror.fresh(*death_image,receive+milliseconds(400)));
+    namespace rp=remote_live_scene::party;namespace pn=native_player_names;namespace os=observer_scene;
+    rp::Frame party_request{rp::Op::subscribe,checkpoint,2,1,grant};party_request.tag.fill(0x5a);
+    party_request.names=pn::Frame{ack,pn::Op::subscribe,1,0,"Actual Guest",{}};
+    const auto party_request_bytes=rp::wire::encode(party_request);
+    CHECK(rp::wire::decode(party_request_bytes.data(),party_request_bytes.size())&&rp::channel(party_request.op)==0);
+    rp::Frame party_frame{rp::Op::snapshot,checkpoint,2,1,grant};party_frame.tag.fill(0x5a);
+    party_frame.complete=true;party_frame.source_age_ms=20;
+    party_frame.poses=os::Frame{token,grant.scope.grant,1,{{21,19,{10,20,30},9000,true,Direction::left},{22,23,{20,30,40},0,false,Direction::forward}}};
+    party_frame.stamps={{3,55,88,10},{4,66,99,20}};
+    const nc::Row other_gear{nc::Domain::companion,21,55,88,10,19,65,{vo::Kind::idle,0,77,1000,false},3,{10,20,30},9000};
+    party_frame.gear=nc::Frame{nc::Op::timed_snapshot,rs::scope(grant.scope),1,{other_gear},{15}};
+    party_frame.names=pn::Frame{ack,pn::Op::snapshot,1,1,"Actual Guest",{{0,23,"Actual Host"},{21,19,"Other One"},{22,23,"Other Two"}}};
+    CHECK(rp::valid(party_frame));
+    const auto party_bytes=rp::wire::encode(party_frame);const auto parsed_party=rp::wire::decode(party_bytes.data(),party_bytes.size());
+    CHECK(parsed_party&&parsed_party->poses->rows==party_frame.poses->rows&&parsed_party->stamps==party_frame.stamps&&
+        parsed_party->gear->rows==party_frame.gear->rows&&parsed_party->names->rows==party_frame.names->rows&&rp::channel(party_frame.op)==2);
+    CHECK(!rp::wire::decode(party_bytes.data(),party_bytes.size()-1));
+    auto bad_party=party_frame;bad_party.poses->rows[0].visual=grant.scope.grant;CHECK(!rp::valid(bad_party));
+    bad_party=party_frame;bad_party.stamps[1].slot=bad_party.stamps[0].slot;CHECK(!rp::valid(bad_party));
+    bad_party=party_frame;bad_party.gear->rows[0].cm[0]++;CHECK(!rp::valid(bad_party));
+    bad_party=party_frame;bad_party.names->rows[1].model++;CHECK(!rp::valid(bad_party));
+    rp::Mirror party_mirror;
+    CHECK(party_mirror.apply(party_frame,receive)&&!party_mirror.apply(party_frame,receive+milliseconds(100)));
+    auto party_view=party_mirror.fresh(receive+milliseconds(90));
+    CHECK(party_view&&party_view->poses->frame.rows.size()==2&&party_view->slots.at(21)==3&&party_view->stamps.at(21).role==88&&
+        pn::match(party_view->names,0,23)->nickname=="Actual Host"&&pn::match(party_view->names,21,19)->nickname=="Other One"&&
+        nc::match(party_view->gear,nc::Domain::companion,21,19)->stock.held_model==77);
+    CHECK(!party_mirror.fresh(receive+milliseconds(rp::view_ttl_ms-20)));
+    // A real role disappears (or shared rollback withdraws it): do not
+    // retain its mesh, name, or gun in the complete newer party projection.
+    auto absent=party_frame;absent.serial=2;absent.poses->sequence=absent.gear->sequence=absent.names->sequence=2;
+    absent.poses->rows.erase(absent.poses->rows.begin());absent.stamps.erase(absent.stamps.begin());
+    absent.gear->rows.clear();absent.gear->source_age_ms.clear();absent.names->rows.erase(absent.names->rows.begin()+1);
+    CHECK(party_mirror.apply(absent,receive+milliseconds(100)));
+    party_view=party_mirror.fresh(receive+milliseconds(100));
+    CHECK(party_view&&party_view->poses->frame.rows.size()==1&&!party_view->slots.count(21)&&!pn::match(party_view->names,21,19));
+    // Same durable authenticated display slot, different real incarnation
+    // after a reconnect; the old grant / body / role cannot reappear.
+    auto rejoined=party_frame;rejoined.serial=3;rejoined.poses->sequence=rejoined.gear->sequence=rejoined.names->sequence=3;
+    rejoined.poses->rows.erase(rejoined.poses->rows.begin());
+    rejoined.poses->rows.push_back({31,19,{10,20,30},9000,false,Direction::forward});
+    rejoined.stamps={{4,66,99,21},{3,75,105,1}};
+    rejoined.gear->rows.clear();rejoined.gear->source_age_ms.clear();
+    rejoined.names->rows.erase(rejoined.names->rows.begin()+1);rejoined.names->rows.push_back({31,19,"Other One"});
+    CHECK(party_mirror.apply(rejoined,receive+milliseconds(200)));
+    party_view=party_mirror.fresh(receive+milliseconds(200));CHECK(party_view&&party_view->slots.at(31)==3&&!party_view->slots.count(21));
+    party_frame.serial=4;party_frame.poses->sequence=party_frame.gear->sequence=party_frame.names->sequence=4;
+    CHECK(!party_mirror.apply(party_frame,receive+milliseconds(220)));
     const auto full=*scene.roster;
     // Withdraw immediately without forgetting any used lifetime.
     scene.serial=2;scene.roster->sequence=2;scene.roster->complete=false;scene.roster->source_age_ms=0;
@@ -298,5 +347,13 @@ int main(){
     rw::Mirror phase_mirror;CHECK(phase_mirror.apply(phase_frame,42,receive));
     CHECK(phase_mirror.fresh(receive)->outcome&&phase_mirror.fresh(receive)->stage);
     CHECK(!phase_mirror.fresh(receive+milliseconds(100))->outcome&&phase_mirror.fresh(receive+milliseconds(100))->stage);
+    // v3 preserves the actual original rumble setter branch, v2 cannot
+    // claim a scalar it never carried.
+    auto av_frame=phase_frame;av_frame.av_protocol=true;av_frame.stage->rumble=rw::RumbleGain::initial;
+    auto av_bytes=rw::wire::encode(av_frame);auto decoded_av=rw::wire::decode(av_bytes.data(),av_bytes.size());
+    CHECK(decoded_av&&decoded_av->av_protocol&&rw::rumble_gain(*decoded_av->stage)==std::optional<float>(.25f));
+    av_frame.stage->rumble=rw::RumbleGain::phase;CHECK(rw::rumble_gain(*av_frame.stage)==std::optional<float>(float(147./180.)));
+    av_frame.av_protocol=false;CHECK(rw::wire::encode(av_frame).empty());
+    av_frame.stage->rumble=rw::RumbleGain::unknown;CHECK(!rw::rumble_gain(*av_frame.stage)&&!rw::wire::encode(av_frame).empty());
     std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
 }

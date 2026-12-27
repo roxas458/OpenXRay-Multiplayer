@@ -36,9 +36,10 @@ void publish_checkpoint_native_weather(const EnvironmentState& actual,Clock::tim
             rw::Frame frame{rw::Op::snapshot,row.selected->offer.token,row.native.request_serial,
                 state.weather_sequence+1,proof,actual,
                 static_cast<std::uint16_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now-sampled).count())};
-            frame.stage_protocol=state.weather_stage_protocol;
+            frame.stage_protocol=state.weather_stage_protocol;frame.av_protocol=state.weather_av_protocol;
             if(frame.stage_protocol){
                 if(extra.stage&&rw::valid(*extra.stage)&&actual.effect=="fx_surge_day_3")frame.stage=extra.stage;
+                if(frame.stage&&!frame.av_protocol)frame.stage->rumble=rw::RumbleGain::unknown;
                 frame.outcome=rw::personal(extra,proof);
             }
             if(checkpoint_weather_send(item.first,*grant,std::move(frame))){
@@ -64,8 +65,8 @@ bool service_checkpoint_native_weather(const ENetEvent& event,const std::uint8_t
             return remote_live_scene::follows_grant(frame->role,lane.acknowledged->frame); // stale read intent, no admission
         auto& state=row.control;
         if(frame->serial<=state.weather_request_serial)return true;
-        if(state.weather_subscription&&(!remote_live_scene::follows_grant(*state.weather_subscription,frame->role)||state.weather_stage_protocol!=frame->stage_protocol))return false;
-        if(!state.weather_subscription){state.weather_subscription=frame->role;state.weather_stage_protocol=frame->stage_protocol;}
+        if(state.weather_subscription&&(!remote_live_scene::follows_grant(*state.weather_subscription,frame->role)||state.weather_stage_protocol!=frame->stage_protocol||state.weather_av_protocol!=frame->av_protocol))return false;
+        if(!state.weather_subscription){state.weather_subscription=frame->role;state.weather_stage_protocol=frame->stage_protocol;state.weather_av_protocol=frame->av_protocol;}
         state.weather_request_serial=frame->serial;return true;
     }
     if(event.peer!=remote||frame->op!=rs::Op::snapshot||!checkpoint_selected||!checkpoint_motion_guest||

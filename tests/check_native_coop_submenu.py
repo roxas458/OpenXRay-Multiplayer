@@ -5,7 +5,7 @@ import sys
 r=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(r/'tools'))
 from patch_coop_menu import menu_edits
-engine=r/'engines/openxray16'
+engine=Path(sys.argv[1]) if len(sys.argv)>1 else r/'engines/openxray16'
 edits=menu_edits(engine)
 h=engine/'src/xrGame/ui/UIMMShniaga.h'
 assert h in edits,'native submenu must own an independent stock scroll-list lifetime'

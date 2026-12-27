@@ -46,6 +46,48 @@ inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,c
     return row;
 }
 #endif
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std::string& nickname)noexcept{
+    namespace rp=remote_live_scene::party;namespace nc=native_combat;namespace vo=visual_overlay;
+    try{
+        if(!endpoint.capture_checkpoint_native_party())return;
+        const auto actual_model=[&](const shared_str& name){
+            const auto path=npc_scene::host_model(name.c_str()?name.c_str():"");string_path file;
+            return !path.empty()&&FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&
+                FS.exist(file,"$game_meshes$",(path+".ogf").c_str())?model_id(path):std::uint64_t{};
+        };
+        std::uint64_t host_model=0;
+        if(&host==g_actor&&host.getReady()&&!host.getDestroy()&&host.g_Alive()&&host.Visual())
+            host_model=actual_model(host.inventory().ItemFromSlot(OUTFIT_SLOT)?host.cNameVisual():host.GetDefaultVisualOutfit());
+        std::vector<rp::Source> rows;
+        const bool current=native_guest_host_runtime::remote_pending::native_owner().visit_visuals(
+            [&](const CActor& actor,const observer_control::Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
+                const native_guest_role::Frame& acknowledged,const native_guest_actor::Observation& pose,
+                const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted){
+                // Real installed stock visual only. No fallback to the
+                // original host's outfit or a peer's model declaration.
+                if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
+                const auto model=actual_model(actor.cNameVisual());if(!model)return;
+                auto gear=observe(actor,lease,pose,solved,gear_admitted);
+                if(!gear) {
+                    // A read-only body can still prove its real idle held
+                    // prop without granting gameplay or inventing a firing
+                    // animation. Unknown item custody leaves the gear absent.
+                    if(const auto actual=managed_weapon_visual::sample(actor,pose)){
+                        nc::ManagedSample visual{lease,pose,solved.step,model,0,{vo::Kind::idle,0,0,pose.body.health,false},0};
+                        if(actual->held){visual.held=actual->held->held;visual.stock.held_model=actual->held->model;
+                            visual.addons=actual->held->addons;visual.native_item=actual->held->native_item;}
+                        gear=std::move(visual);
+                    }
+                }
+                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now()};
+                if(rp::valid(source))rows.push_back(std::move(source));
+            });
+        if(!current)rows.clear();
+        endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname);
+    }catch(...){try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
+}
+#endif
 inline void update()noexcept{
     try{
         if(!native::is_host()||!native::shared_campaign())return;

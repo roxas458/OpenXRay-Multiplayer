@@ -72,13 +72,14 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
        !nr::follows(req.ack.scope,ack->scope)||req.ack.solved.role!=ack->solved.role||req.ack.sequence>ack->sequence)return false;
     if(inv.pending||inv.inflight||inv.response)return false;
     if(req.ordinal){if(inv.seen==UINT32_MAX||req.ordinal!=inv.seen+1)return false;inv.seen=req.ordinal;}
-    else if(inv.seen)return false; // no read-only subscription supersedes a started ordinal
+    // A signed zero-ordinal read-only subscription may refresh a completed
+    // bag after an external host gift; it never resets or advances seen.
     inv.received=packet.serial;
     CheckpointInventoryPeer::Pending p{packet,inv.published.value_or(na::Outcome{}),now};
     // A valid signed but stale request is only a definite no-effect outcome.
     // The local native provider is never invoked by this receive function.
     if(!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
-       (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&checkpoint_dialogue_blocks_inventory(row,now))||
+       (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(checkpoint_dialogue_blocks_inventory(row,now)||checkpoint_load_vote_blocks(row)))||
        (req.ordinal&&(!inv.published||packet.basis!=inv.sent||!ri::available(req.verb,*inv.published)||
           !ri::available(req.verb,inv.stamp->value)||(req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(*inv.published,inv.stamp->value))))){
         inv.response=CheckpointInventoryPeer::Completed{std::move(p),na::Outcome{inv.recovery?na::Status::recovery:na::Status::denied}};

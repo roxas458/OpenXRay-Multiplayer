@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Active authenticated unanimous manual load permission; no stock load path."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(n):return (r/n).read_text(encoding='utf-8-sig')
+def require(src,*tokens):
+    for t in tokens:assert t in src,t
+core=read('core/include/oxrmp/remote_native_load_vote.hpp')
+state=read('net/src/checkpoint_native_load_vote_state.inc')
+impl=read('net/src/checkpoint_native_load_vote_impl.inc')
+ep=read('net/src/checkpoint_native_load_vote_endpoint.inc')
+wire=read('net/src/checkpoint_transfer_impl.inc')
+require(core,"d[1]=='U'","'O','U',1",'vote_ttl=std::chrono::seconds(30)','enum class Phase','enum class Choice',
+        'bootstrap::BaselineId target','count>choices_.size()','answer.target==state_.target','choices_[member]!=Choice::pending',
+        'state_.phase=Phase::declined','++state_.accepted==state_.required','state_.phase=Phase::unanimous',
+        'state_.phase!=Phase::unanimous||consumed_','consumed_=true','valid_answer','!s.accepted&&!s.required','canonical.size()!=n-32')
+require(state,'CheckpointHostLoadVote','std::vector<CheckpointLoadVoteMember> members','attachment,source,pin','CheckpointLoadVotePeer','CheckpointLoadVoteGuest','Choice submitted')
+require(impl,'checkpoint_load_vote_cohort','!members.empty()||!probes.empty()','host->peerCount','checkpoint_listener->peerCount',
+        'peer->state!=ENET_PEER_STATE_CONNECTED','out.size()!=checkpoint_peers.size()',
+        'checkpoint_dialogue_host_ack(row,now)','checkpoint_host_grant(row)','row.native.phase!=CheckpointNativePhase::active',
+        'lane.lease.same_lifetime(*row.pending_link->armed)','lane.role.role_lifetime_matches(row.native.owner)',
+        'same_party_actor','vote.pin.alive()','vote.attachment.same(checkpoint_attachment->owner)',
+        'vote.source.same(checkpoint_source->native)','vote.current==checkpoint_source->base','checkpoint_load_vote_member(row->second,vote)',
+        'seen[*index]','count==vote.members.size()','vote.ballot.expire(now)','checkpoint_load_vote_roster_current(vote,now)',
+        'vote.ballot.cancel(vote.ballot.ticket())','checkpoint_load_vote_states_queued','sent->phase!=rv::Phase::unanimous',
+        'grant.sign','grant->verify(ra::Direction::guest_to_host','grant->verify(ra::Direction::host_to_guest',
+        'packet->state.ticket<vote.ballot.ticket()','packet->state.target==vote.ballot.target()',
+        'vote.ballot.answer(*member,packet->state,now)','packet->state.local!=submitted','rv::advances(vote.last->state,packet->state)',
+        '*transport.last==state&&(!rv::active(state.phase)')
+require(ep,'begin_checkpoint_native_load_vote','const lifetime::Mark& pin','!pin.alive()','pin.same(row.owner)',
+        'vote.pin=pin','checkpoint_load_vote_cohort(now)','checkpoint_load_vote_controls_clear(now)',
+        'vote.ballot.begin(ticket,target,vote.members.size(),now)','motion.suspend_through','checkpoint_load_vote_last_ticket=ticket',
+        'state.phase==rv::Phase::unanimous&&!p_->checkpoint_load_vote_states_queued(*vote)','state.phase=rv::Phase::voting',
+        'vote->pin.alive()','p_->checkpoint_load_vote_roster_current(*vote,now)','p_->checkpoint_load_vote_states_queued(*vote)',
+        'vote->ballot.consume(ticket,now)','checkpoint_native_guest_receipt()','owner.scene.same(receipt->install_lifetime())',
+        'owner.socket.same(receipt->link_lifetime())','state.submitted!=rv::Choice::pending','state.submitted=choice')
+require(wire,'remote_native_load_vote::wire::prefix','service_checkpoint_load_vote','flush_checkpoint_load_vote',
+        'checkpoint_load_vote_refresh(now)','checkpoint_load_vote_blocks(row)','ballot.cancel(checkpoint_load_vote->ballot.ticket())')
+require(read('net/src/native_guest_role_endpoint.inc'),'p_->checkpoint_load_vote_blocks(row)')
+require(read('net/src/checkpoint_native_motion_endpoint.inc'),'p_->checkpoint_load_vote_blocks_guest()')
+for file in ('checkpoint_native_inventory_impl.inc','checkpoint_native_inventory_endpoint.inc','checkpoint_native_dialogue_impl.inc','checkpoint_native_dialogue_endpoint.inc'):
+    require(read('net/src/'+file),'checkpoint_load_vote_blocks(')
+for src in (core,impl,ep):
+    for forbidden in ('std::filesystem','KERNEL:start','load_game(','Console->Execute','session->join('):assert forbidden not in src,forbidden
+require(read('tests/checkpoint_transfer_enet.cpp'),'normal member still present','primary.begin_checkpoint_native_load_vote(base,1,load_pin.mark())',
+        'reader.answer_checkpoint_native_load_vote(source_local,1,true)','primary.commit_checkpoint_native_load_vote(1)&&!primary.commit_checkpoint_native_load_vote(1)',
+        'reader.answer_checkpoint_native_load_vote(source_local,2,false)','load_pin.retire()')
+print('CHECKPOINT_NATIVE_LOAD_VOTE_SOURCE_OK exact active host+guest cohort, independently pinned local target, signed unanimous consent and one-shot fence; no stock load')

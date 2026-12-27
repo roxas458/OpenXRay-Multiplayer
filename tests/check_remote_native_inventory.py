@@ -20,7 +20,7 @@ assert 'CheckpointInventoryPeer inventory' in transport and 'CheckpointInventory
 ordered(transport,'remote_native_motion::wire::prefix','remote_native_inventory::wire::prefix','service_checkpoint_inventory','flush_checkpoint_inventory(peer,row,*grant,now)')
 assert 'handle(accepted)' not in impl and 'native_guest_action_host_enabled' not in impl
 guest=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
-ordered(guest,'ManagedActionPanel inventory_actions_','persistent_.remote_acknowledged(exact->grant,exact->body)','subscribe_checkpoint_native_inventory(*own)','checkpoint_native_inventory_view(*own)','inventory_actions_.take()','submit_checkpoint_native_inventory(*own,*verb)','SDL_SCANCODE_APOSTROPHE','inventory_actions_.jacket_active_key(down)','managed_action_display::draw(inventory_actions_,font)')
+ordered(guest,'ManagedActionPanel inventory_actions_','persistent_.remote_acknowledged(exact->grant,exact->body)','checkpoint_native_inventory_view(*own)','inventory_actions_.take()','submit_checkpoint_native_inventory(*own,*verb)','subscribe_checkpoint_native_inventory(*own)','SDL_SCANCODE_APOSTROPHE','inventory_actions_.jacket_active_key(down)','managed_action_display::draw(inventory_actions_,font)')
 assert 'remote_bad.intent->verb=na::Verb::fire_pm' in read('tests/native_guest_action.cpp')
 print('REMOTE_NATIVE_INVENTORY_SOURCE_OK closed OI1, independent signed serial/ordinal/basis, exact real OR role and owner callback; no pending role mutation or generic packet dispatch')
 
@@ -40,6 +40,12 @@ assert '.inventory_medkit' in reg and '.inventory_receipt' in reg
 print('REMOTE_NATIVE_INVENTORY_PROVIDER_SOURCE_OK same actual authenticated CActor/Handoff, real owned PM/jacket slots, deferred stock medkit, exact other-bag readback and native fault fence')
 
 ordered(reg,'remote_inventory_pickup_begin','Verb::pickup_medkit','managed_pickup_origin(r)','remote_inventory_peers','bag.can_pickup','ground_native::begin_pickup','wp::journal().blocked','key->bag.same(mark)','inventory_pickup.emplace','Status::pending')
-ordered(reg,'remote_inventory_pickup_step','inventory_pickup->key','wp::journal().state','pickup_bag().same(key.bag)','custody.owns','remote_inventory_capture','remote_inventory_peers','current->items!=before.items','wp::project','ground_native::poll_pickup','result==S::pending','bag.grant_removed_supply','complete_supply_scene','remote_inventory_capture','same_independent_equipment_peers','wp::journal().credited','inventory_pickup.reset','inventory_receipt=remote_inventory_outcome')
+ordered(reg,'remote_inventory_pickup_step','inventory_pickup->key','wp::journal().state','pickup_bag().same(key.bag)','custody.owns','remote_inventory_capture','remote_inventory_peers','current->items!=before.items','wp::project','ground_native::poll_pickup','result==S::pending','bag.grant_removed_supply','complete_supply_scene','remote_inventory_capture','same_independent_equipment_peers','wp::journal().credited','host_menu=bool(key.host_ruck)','inventory_pickup.reset','if(host_menu)remote_host_transfer_notice','else active.inventory_receipt=remote_inventory_outcome')
 ordered(frame,'close_authenticated_managed','if(active.inventory_pickup)','world_pickup::journal().fail()','m.wound_capture_fault=true','active.custody.retire')
 print('REMOTE_NATIVE_MEDKIT_GROUND_SOURCE_OK actual original public removal only from known eye reach, retained exact receiving private bag, native registry/net_Destroy before single stock credit, uncertain disconnect fences')
+
+# Signed read-only subscriptions may refresh after prior mutation ordinals.
+assert 'else if(inv.seen)return false' not in impl
+ordered(impl,'if(req.ordinal)','req.ordinal!=inv.seen+1','inv.seen=req.ordinal','inv.received=packet.serial')
+ordered(host,'subscribe_checkpoint_native_inventory','if(inv.pending)return true','ri::subscription_period','Verb::subscribe,0','inv.pending=packet','checkpoint_native_inventory_view','!inv.pending->intent->ordinal','value.status=na::Status::idle','value.capabilities=0','native_jacket_deactivate=false','submit_checkpoint_native_inventory','inv.action_sent_at','++inv.ordinal')
+print('REMOTE_NATIVE_INVENTORY_REFRESH_SOURCE_OK authenticated read-only observation after external actual gift and prior mutation, ordinal unchanged, no stale action caps')

@@ -1,21 +1,34 @@
 #pragma once
 #include "Actor.h"
 #include "handoff_item.hpp"
+#include "host_ruck_transfer_ui.hpp"
 #include "party_reserve_menu.hpp"
 #include "dialogue_transport.hpp"
 #include "coop_peer_view.hpp"
 #include "dialogue_view.hpp"
 #include "oxrmp/handoff.hpp"
+#include "oxrmp/dropin_bootstrap.hpp"
 #include "xrEngine/GameFont.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include <cstdlib>
 namespace oxrmp::transfer_preview {
 // Tags select transient rows by index, never a borrowed script or engine pointer.
 constexpr u32 tag_base=0x48540000u;
-struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};};
+constexpr u32 stock_transfer_tag=0x48550000u;
+struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};std::vector<host_transfer_ui::Target> stock_targets;};
 inline Rows& menu_rows(){static Rows value;return value;}
 inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
     if(reserve_menu::clicked(tag,item))return true;
+    if(tag>=stock_transfer_tag&&tag<stock_transfer_tag+bootstrap::max_managed_guests){
+        auto r=menu_rows();menu_rows()={};const auto index=tag-stock_transfer_tag;
+        const auto c=single_cell?handoff_item::inspect(item):std::nullopt;
+        if(!native::shared_campaign()||!native::is_host()||r.epoch!=native::connection_epoch()||!c||!r.expected||
+           c->local!=r.expected->local||c->type!=r.expected->type||c->condition!=r.expected->condition||
+           c->remaining!=r.expected->remaining||c->maximum!=r.expected->maximum||!native::handoff_same_item(c->local,r.cookie)||
+           index>=r.stock_targets.size()||!host_transfer_ui::stage(item,r.stock_targets[index],r.cookie,r.ru))
+            native::talk_local(journal_view::tr(r.ru,"Transfer unavailable. Item not moved.",u8"Передача недоступна. Предмет не перемещён."));
+        return true; // actual native stage, no consent-only preview path
+    }
     if(tag<tag_base||tag>=tag_base+8)return false;
     auto r=menu_rows();menu_rows()={};auto index=tag-tag_base;
     auto f=peer_view::mailbox().read();auto c=single_cell?handoff_item::inspect(item):std::nullopt;
@@ -28,7 +41,30 @@ inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
 }
 inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell) {
     auto& rows=menu_rows();rows={};
-    if(native::shared_campaign())return reserve_menu::rows(box,item);
+    if(native::shared_campaign()){
+        const bool reserve_added=reserve_menu::rows(box,item);
+        if(!native::is_host()||!single_cell)return reserve_added;
+        const auto candidate=handoff_item::inspect(item);if(!candidate)return reserve_added;
+        auto targets=host_transfer_ui::targets(item);if(targets.empty()||targets.size()>bootstrap::max_managed_guests)return reserve_added;
+        CUIListBox* list=nullptr;
+        for(auto* child:box.GetChildWndList())if(auto* cand=smart_cast<CUIListBox*>(child)){if(list)return reserve_added;list=cand;}
+        if(!list)return reserve_added;
+        const auto lang=StringTable().GetCurrentLanguage();const std::string_view l=lang.c_str()?lang.c_str():"";
+        const bool ru=l=="rus"||l=="ru"||l=="russian"||l=="Russian";
+        // Both existing reserve and new transfer rows watch this SAME exact
+        // stock object. Do not invalidate an existing reserve menu cookie.
+        const auto& reserve=reserve_menu::choice();
+        const auto cookie=reserve_added&&reserve.item&&reserve.item->local==candidate->local?reserve.cookie:native::handoff_watch_item(candidate->local);
+        if(!cookie)return reserve_added;
+        rows.epoch=native::connection_epoch();rows.expected=candidate;rows.cookie=cookie;rows.ru=ru;rows.stock_targets=std::move(targets);
+        for(std::size_t n=0;n<rows.stock_targets.size();++n){
+            auto* entry=list->AddItem();auto* font=entry->GetFont();
+            const auto label=std::string(journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"))+std::to_string(rows.stock_targets[n].peer);
+            const auto text=dialogue_view::for_font(label,font&&font->IsMultibyte(),ru);
+            entry->SetText(text.c_str());entry->SetTAG(stock_transfer_tag+static_cast<u32>(n));entry->SetTextColor(0xffb0e6cbu);
+        }
+        return true;
+    }
     if(!native::handoff_enabled()||!single_cell)return false;
     auto c=handoff_item::inspect(item);if(!c)return false;
     auto frame=peer_view::mailbox().read();if(!frame.count||!g_pGameLevel->name().c_str()||

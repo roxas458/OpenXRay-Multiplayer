@@ -3,7 +3,7 @@
 #include <array>
 #include <optional>
 #include "oxrmp/local_lifetime.hpp"
-class CGameObject;class CSE_Abstract;class IGameObject;class CActor;class CInventoryBox;
+class CGameObject;class CSE_Abstract;class IGameObject;class CActor;class CInventoryBox;class CInventoryItem;
 #include "managed_world_drop.hpp"
 namespace oxrmp::ground_native {
 // Notification after the real local actor successfully detached the item.
@@ -33,6 +33,10 @@ bool confirm_promoted_echo(std::uint16_t local,const void* registry,const void* 
 bool visible_jacket(CGameObject&,const CSE_Abstract&) noexcept;
 bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 // Actual stock local-owner removal, followed by exact client destruction.
+// Host original inventory context selection only. This is actual native
+// source verification, not the old consent-only handoff preview.
+bool host_ruck_transfer_source(CInventoryItem&)noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;
 // Exact ordinary host box stays unavailable to host loot UI while a guest's

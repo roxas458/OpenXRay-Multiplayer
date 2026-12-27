@@ -25,5 +25,12 @@ bool visit_remote_checkpoint_native_requests(std::uint64_t epoch,const lifetime:
 using RemoteNativeOwnerVisitor=std::function<bool(Endpoint&)>;
 bool visit_remote_native_owner(std::uint64_t epoch,const lifetime::Mark& listener,
     const lifetime::Mark& writer_source,const RemoteNativeOwnerVisitor&)noexcept;
+// Signed native active-member ballot. The caller retains the actual local
+// selected verified save; only this existing baseline value enters ENet.
+enum class RemoteLoadVote{unavailable,voting,unanimous,declined,cancelled};
+bool begin_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket,const lifetime::Mark& pin)noexcept;
+RemoteLoadVote remote_load_vote_progress(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept;
+bool consume_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept;
+void cancel_remote_load_vote(std::uint64_t ticket)noexcept;
 void stop_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 }

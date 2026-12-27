@@ -10,11 +10,12 @@ struct RemotePending final {
     mounted_content::Match mounted;
     checkpoint_transfer::LoadReservation reservation;
     lifetime::Owner reservation_owner;
+    std::optional<remote_join_menu::ResumeOrigin> resume;
     guest_frontend::Reservation frontend{true};
     const std::thread::id thread=std::this_thread::get_id();
     RemotePending(std::unique_ptr<Endpoint> endpoint,remote_checkpoint::VerifiedImport receipt,mounted_content::Match resources,
-        checkpoint_transfer::LoadReservation load,lifetime::Owner owner)
-        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)),reservation(std::move(load)),reservation_owner(std::move(owner)){}
+        checkpoint_transfer::LoadReservation load,lifetime::Owner owner,std::optional<remote_join_menu::ResumeOrigin> continuation)
+        :socket(std::move(endpoint)),imported(std::move(receipt)),mounted(std::move(resources)),reservation(std::move(load)),reservation_owner(std::move(owner)),resume(std::move(continuation)){}
     RemotePending(RemotePending&&)=default;
     RemotePending(const RemotePending&)=delete;
     bool owner()const noexcept{return thread==std::this_thread::get_id();}
@@ -118,6 +119,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     ManagedViewInput input_;
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
     observer_journal_display::View journal_;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    std::optional<remote_native_load_vote::State> load_vote_;
+    std::optional<std::pair<std::uint64_t,bool>> load_vote_intent_;
+    bool vote_yes_down_{},vote_no_down_{};
+    std::uint64_t vote_sent_{};
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
     managed_dialogue_panel::Panel dialogue_;
@@ -261,6 +268,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(was)journal_focus(false);
     }
     bool journal_press(int key){
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(key==SDL_SCANCODE_J&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;
+#endif
         if(closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
         const bool was=journal_.visible();
         if(!was&&key!=SDL_SCANCODE_J)return false;
@@ -347,6 +357,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         const auto age_limit=motion_accepted_?remote_native_motion::source_ttl:
             std::chrono::duration_cast<std::chrono::milliseconds>(remote_native_motion::subscribe_timeout);
         if(!exact||!native_receipt(*exact)){
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            load_vote_.reset();load_vote_intent_.reset();
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
             inventory_actions_.update({},false);
 #endif
@@ -370,6 +383,24 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // absence. Never preserve a prior/partial local checkpoint book.
         journal_.update(source_.socket->checkpoint_native_journal_view(*own));
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        load_vote_=source_.socket->checkpoint_native_load_vote_view(*own);
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+        if(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting&&journal_.visible()){
+            (void)journal_.key(SDL_SCANCODE_J);journal_focus(false);
+        }
+#endif
+        if(load_vote_&&vote_sent_&&vote_sent_!=load_vote_->ticket)vote_sent_=0;
+        if(!load_vote_||load_vote_->phase!=remote_native_load_vote::Phase::voting||
+           load_vote_->local!=remote_native_load_vote::Choice::pending||
+           (load_vote_intent_&&load_vote_intent_->first!=load_vote_->ticket))load_vote_intent_.reset();
+        if(input_active_&&load_vote_intent_&&source_.socket->answer_checkpoint_native_load_vote(*own,load_vote_intent_->first,load_vote_intent_->second)){
+            vote_sent_=load_vote_intent_->first;load_vote_intent_.reset();
+        }
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        (void)source_.socket->request_checkpoint_native_party(*own,identity_native::desired());
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         // Existing managed panel consumes only the exact currently
         // installed role + actual signed acknowledgement, never the
@@ -391,7 +422,6 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         // The signed OR feedback has really been installed and its actual
         // local owner ACK sent. Inventory has its own typed exact channel.
-        (void)source_.socket->subscribe_checkpoint_native_inventory(*own);
         const auto inventory=source_.socket->checkpoint_native_inventory_view(*own);
         const bool inventory_focus=input_active_
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
@@ -402,9 +432,20 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
             ;
         inventory_actions_.focus(inventory_focus);inventory_actions_.update(inventory,bool(inventory)&&inventory_focus);
-        if(const auto verb=inventory_actions_.take())
+        if(const auto verb=inventory_actions_.take()){
             if(source_.socket->submit_checkpoint_native_inventory(*own,*verb))inventory_actions_.sent(*verb);
+        }else (void)source_.socket->subscribe_checkpoint_native_inventory(*own); // do not preempt a queued player action
 #endif
+        // The user's actual Join now has independently installed native
+        // role and solver feedback, not merely a downloaded checkpoint.
+        // Remember precisely this approved guest credential for the
+        // requested persistent campaign/reconnect, never an old role.
+        if(!continuation_armed_&&continuation_attempts_<3&&now>=continuation_next_&&source_.resume&&
+           source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member())){
+            ++continuation_attempts_;continuation_next_=now+std::chrono::seconds(1);
+            (void)source_.socket->persist_checkpoint_transfer_member(true);
+            continuation_armed_=source_.resume->durable();
+        }
         if(!motion_accepted_){
             motion_accepted_=true;
             old_grab_=pInput->InputIsGrabbed();grab_saved_=true;pInput->GrabInput(true);input_.focus(input_active_);
@@ -496,6 +537,16 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     }
     void keyboard(int key,bool down)noexcept{
         using K=ManagedViewInput;
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(key==SDL_SCANCODE_F6||key==SDL_SCANCODE_F7){
+            const bool yes=key==SDL_SCANCODE_F6;auto& held=yes?vote_yes_down_:vote_no_down_;
+            const bool edge=down&&!held;held=down;
+            if(edge&&input_active_&&motion_accepted_&&persistent_.motion_receipt()&&load_vote_&&!load_vote_intent_&&
+               load_vote_->ticket!=vote_sent_&&load_vote_->phase==remote_native_load_vote::Phase::voting&&load_vote_->local==remote_native_load_vote::Choice::pending)
+                load_vote_intent_=std::pair<std::uint64_t,bool>{load_vote_->ticket,yes};
+            return;
+        }
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())dialogue_.blur();
         else{
@@ -533,10 +584,17 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     }
 #endif
     bool acquired_{},registered_{},captured_{},closing_{},resuming_{},requested_{},accepted_{};
+    bool continuation_armed_{};
+    unsigned continuation_attempts_{};
+    std::chrono::steady_clock::time_point continuation_next_{};
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
-    void close()noexcept{
+    void close(bool authority_lost=false)noexcept{
         if(closing_)return;
         closing_=true;
+        if(authority_lost&&continuation_armed_&&source_.resume&&!Engine.Event.Peek("KERNEL:quit")){
+            try{arm_remote_rejoin(*source_.resume);}catch(...){}
+        }
+        continuation_armed_=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
         remote_surge_av_.clear(); // no lingering sound while a native owner is closing
 #endif
@@ -575,7 +633,7 @@ public:
         Msg("OXRMP: verified remote static map locally acquired; waiting for fresh authenticated post-load challenge, no gameplay Ready");
         return true;
     }
-    void leave()noexcept{close();}
+    void leave()noexcept{cancel_remote_rejoin();close();}
     void OnFrame()override{
         if(closing_)return;
         try{
@@ -588,7 +646,8 @@ public:
 #else
                 (!accepted_&&now>=deadline_)||
 #endif
-                !source_.poll_link()){close();return;}
+                false){close();return;}
+            if(!source_.poll_link()){close(true);return;}
             // Old in-flight signed pulses cannot create Completed while the
             // challenge is pending. No peer packet or elapsed local time
             // alone can reopen the native prepare path.
@@ -609,7 +668,7 @@ public:
                 // prepared frontend quarantined, with camera/input denied.
                 if(waiting_for_setup_challenge())return;
 #endif
-                close();return;
+                close(accepted_);return;
             }
             if(now>=assets_at_
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_CONTEXT_HOLD_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
@@ -639,7 +698,7 @@ public:
                     accepted_=true;
                     Msg("OXRMP: exact authenticated remote native handoff receipt retained; gameplay bridge not admitted");
                 }
-            }else if(accepted_){close();return;}
+            }else if(accepted_){close(true);return;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
             if(!remote_movement_frame(approved,now)){close();return;}
             if(render_frame_!=Device.dwFrame){
@@ -700,9 +759,26 @@ public:
 #else
                 font->Out(20,115,"%s","HOST NPC CENSUS: UNAVAILABLE");
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+                if(load_vote_){
+                    using Phase=remote_native_load_vote::Phase;using Choice=remote_native_load_vote::Choice;
+                    const auto text=load_vote_->phase==Phase::voting&&load_vote_->local==Choice::pending?
+                        journal_view::tr(ru,"COMMON LOAD: F6 agree / F7 refuse",u8"ОБЩАЯ ЗАГРУЗКА: F6 согласен / F7 отказ"):
+                        load_vote_->phase==Phase::unanimous?journal_view::tr(ru,"COMMON LOAD: all agreed",u8"ОБЩАЯ ЗАГРУЗКА: все согласились"):
+                        load_vote_->phase==Phase::declined||load_vote_->phase==Phase::cancelled?
+                        journal_view::tr(ru,"COMMON LOAD: cancelled",u8"ОБЩАЯ ЗАГРУЗКА: отменено"):
+                        journal_view::tr(ru,"COMMON LOAD: waiting for others",u8"ОБЩАЯ ЗАГРУЗКА: ожидаем остальных");
+                    const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
+                    font->SetColor(0xffffd78b);font->Out(20,155,"%s | %u/%u",label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
+                }
+#endif
                 font->SetColor(old);
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
-                [[maybe_unused]] const auto journal_bottom=journal_.draw(150.f,1u); // compact current objective + J hint
+                float journal_top=150.f;
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+                if(load_vote_)journal_top=180.f;
+#endif
+                [[maybe_unused]] const auto journal_bottom=journal_.draw(journal_top,1u); // compact current objective + J hint
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
                 managed_dialogue_display::draw(dialogue_);
@@ -747,7 +823,7 @@ public:
                 dialogue_.key(9,true,managed_dialogue_display::input_frame());return;
             }
 #endif
-            close();return;
+            cancel_remote_rejoin();close();return;
         }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
         if(!closing_)keyboard(key,true);
@@ -762,6 +838,9 @@ public:
 #endif
         );}
     void IR_OnDeactivate()override{input_active_=false;input_.focus(false);
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        load_vote_intent_.reset();vote_yes_down_=vote_no_down_=false;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         dialogue_.blur();
 #endif

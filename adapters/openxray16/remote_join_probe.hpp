@@ -76,6 +76,7 @@ class Probe final {
     std::optional<mc::Match> mounted_;
     ra::CredentialPtr credential_;
     bool invited_{},saved_member_{};
+    std::optional<ResumeOrigin> resume_required_;
     std::optional<cp::VerifiedImport> verified_;
     std::optional<lifetime::Owner> route_owner_;
     Clock::time_point route_deadline_{};
@@ -107,8 +108,10 @@ public:
         host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
         return world_id_!=0;
     }
+    void require_resume(ResumeOrigin origin){resume_required_=std::move(origin);}
     bool begin_saved(std::string_view host,std::uint16_t port,std::uint64_t owner){
-        stop();
+        auto resume=std::move(resume_required_);stop();resume_required_=std::move(resume);
+        if(resume_required_&&(!resume_required_->durable()||resume_required_->host!=host||resume_required_->port!=port))return false;
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!import_job().available())return false;
         saved_member_=true;host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
         return world_id_!=0;
@@ -120,6 +123,7 @@ public:
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
         host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};
+        resume_required_.reset();
     }
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
@@ -132,12 +136,18 @@ public:
             if(!socket_->connect_checkpoint_transfer(port_,host_.c_str(),world_->world(),true))return false;
         }
         for(const auto& message:socket_->poll())if(message.kind==Kind::reject)return false;
+        // An old still-open host source, reused token or foreign offer is
+        // not an eligible reconnect. Drop this fresh probe before exposing
+        // the saved credential; the bounded title retry can await a newer source.
+        if(resume_required_)if(const auto selected=socket_->checkpoint_transfer_selection())
+            if(!world_||!resume_required_->candidate(selected->offer,world_->world()))return false;
         return socket_->active();
     }
     std::optional<Offer> offer()const{return socket_?socket_->checkpoint_transfer_selection():std::nullopt;}
     bool same(const Offer& a,const Offer& b)const{return ct::same(a,b);}
     std::optional<bool> content_matches(std::uint64_t owner,const Offer& selected){
         if(owner!=owner_||!exact(selected)||!world_||!ct::world_matches(world_->world(),selected.offer.target))return false;
+        if(resume_required_&&!resume_required_->candidate(selected.offer,world_->world()))return false; // no old or foreign campaign credential
         if(!mounted_){
             if(!content_id_){
                 const auto level=std::string_view(selected.offer.target.adapter).substr(11);
@@ -157,9 +167,17 @@ public:
                 // Explicit saved-profile button: resolve only this mounted,
                 // exact offered campaign. Never silently choose between two
                 // identities or fall back from an invalid pasted invitation.
-                const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
-                if(!ids||ids->size()!=1)return false;
-                credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,ids->front(),true);
+                if(resume_required_){
+                    if(!world_||!resume_required_->candidate(selected.offer,world_->world()))return false;
+                    // The actual earlier admitted stable member, not the
+                    // first arbitrary entry in a multi-profile local vault.
+                    credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,resume_required_->member.player(),true);
+                    if(!credential_||!observer_action::same(credential_->binding(),resume_required_->member))return false;
+                }else{
+                    const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                    if(!ids||ids->size()!=1)return false;
+                    credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,ids->front(),true);
+                }
             }else{
                 if(!invite_.complete())return false;
                 credential_=ra::import_invitation(selected.offer.target,selected.offer.campaign,invite_.view(),true);
@@ -224,12 +242,15 @@ public:
             // precondition, not admission. Exact ownership moves to the native route. It will
             // independently verify current Completed, begin the signed load
             // window, then demand a fresh challenged proof after map install.
+            ResumeOrigin origin{host_,port_,verified_->offer(),world_->world(),credential_->binding()};
+            if(!origin.matches(verified_->offer(),world_->world(),verified_->member())||
+               (resume_required_&&!resume_required_->candidate(origin.previous,origin.world)))return SceneQueueStatus::refused;
             auto socket=std::move(socket_);
             auto imported=std::move(*verified_);
             auto resources=std::move(*mounted_);
             auto route=std::move(*route_owner_);
             stop();
-            return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),std::move(*reservation),std::move(route),true)?
+            return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),std::move(*reservation),std::move(route),true,std::move(origin))?
                 SceneQueueStatus::queued:SceneQueueStatus::refused;
         }catch(...){return SceneQueueStatus::refused;}
     }

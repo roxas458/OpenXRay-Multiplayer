@@ -1,5 +1,6 @@
 #include "managed_scripted_emission.hpp"
 #include "cop_surge_ppe_preflight.hpp"
+#include "cop_surge_camera_preflight.hpp"
 #include <vector>
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -21,6 +22,14 @@ int main(){
     ppe[0]=3;CHECK(!bounded_ppe(ppe.data(),ppe.size()));ppe[0]=2;empty();ppe.push_back(0);
     CHECK(bounded_ppe(ppe.data(),ppe.size()));ppe.pop_back();ppe.push_back('.');ppe.push_back(0);
     CHECK(!bounded_ppe(ppe.data(),ppe.size()));
+    // Synthetic object-motion container, never a retail camera animation.
+    ppe.clear();put(0x1100,4);put(0,4);put(0,1);put(0,4);put(30,4);fp(30.f);put(5,2);
+    put(1,1);put(1,1);put(2,2);fp(0.f);fp(0.f);put(4,1);fp(.01f);fp(1.f);put(4,1);
+    for(int n=1;n<6;++n)empty();const auto motion_size=std::uint32_t(ppe.size()-8);
+    for(unsigned n=0;n<4;++n)ppe[4+n]=std::uint8_t(motion_size>>(8*n));
+    using oxrmp::cop_surge_av::bounded_camera_motion;
+    CHECK(bounded_camera_motion(ppe.data(),ppe.size())&&!bounded_camera_motion(ppe.data(),ppe.size()-1));
+    ppe[0]=1;CHECK(!bounded_camera_motion(ppe.data(),ppe.size()));
 
     Pulse p{{9,16,3,11,2},1,17,"local_reviewed_wfx",.5f};Ledger book;
     CHECK(valid(p)&&!book.faulted_history(0)&&!book.replay(p)&&book.begin(p)&&!book.begin(p));

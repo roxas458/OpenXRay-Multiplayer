@@ -19,6 +19,10 @@
 #include "remote_live_group_save.hpp"
 #include "pending_resident_actor.hpp"
 #include "managed_pstor_source.hpp"
+#include "host_ruck_transfer_ui.hpp"
+#include "handoff_transport.hpp"
+#include "dialogue_transport.hpp"
+#include "journal_view.hpp"
 #endif
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
@@ -175,7 +179,9 @@ private:
         bool approval_sent{};
         struct InventoryMedication{native_guest_action::Accepted accepted;native_guest_action::Outcome before;u64 step;};
         std::optional<InventoryMedication> inventory_medkit;
-        struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;};
+        struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;bool russian=false;};
+        struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;};
+        std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
         std::optional<native_guest_action::Outcome> inventory_receipt;
         RemoteActive(managed_supply::Source base,managed_supply::TransportWorld live,checkpoint_transfer::NativeRequest request)
@@ -750,6 +756,33 @@ private:
     }
 
 public:
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    std::vector<host_transfer_ui::Target> stock_menu_transfer_targets(CInventoryItem& item){
+        std::vector<host_transfer_ui::Target> targets;
+        if(frame_active_||!remote_inventory_context()||!remote_inventory_new_writes_allowed()||!ground_native::host_ruck_transfer_source(item))return targets;
+        if(std::any_of(rows_.begin(),rows_.end(),[](const auto& candidate){return candidate&&candidate->managed&&candidate->managed->remote_active&&candidate->managed->remote_active->host_menu_transfer;}))return targets;
+        for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->participant){
+            u64 step{};if(!row->participant->body_native_exact(step)||!remote_host_transfer_target(*row,step,false))continue;
+            const auto state=remote_inventory_capture(*row,step,false);
+            if(!state||!row->managed->ruck->can_pickup(*state,[&](const auto& e){return exact_supply(*row,e);},personal::Kind::medkit))continue;
+            targets.push_back({row->lease.peer(),row->managed->role_life.mark(),row->managed->ruck->pickup_bag()});
+        }
+        if(targets.size()>bootstrap::max_managed_guests)targets.clear();return targets;
+    }
+    bool stage_stock_menu_transfer(CInventoryItem& item,const host_transfer_ui::Target& target,std::uint64_t cookie,bool ru){
+        if(frame_active_||!cookie||!target.role.alive()||!target.bag.alive()||!native::handoff_same_item(item.object().ID(),cookie))return false;
+        const auto offered=stock_menu_transfer_targets(item);
+        if(std::count_if(offered.begin(),offered.end(),[&](const auto& candidate){return candidate.peer==target.peer&&candidate.role.same(target.role)&&candidate.bag.same(target.bag);})!=1)return false;
+        for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->lease.peer()==target.peer&&
+           row->managed->role_life.mark().same(target.role)&&row->managed->ruck->pickup_bag().same(target.bag)){
+            auto& action=row->managed->remote_active->host_menu_transfer;
+            if(action)return false;
+            action.emplace(RemoteActive::HostMenuTransfer{item.object().ID(),item.object().spawn_time(),cookie,managed_action_now()+750,target.role,target.bag,ru});
+            return true; // intent only: stock owner-frame does all mutation
+        }
+        return false;
+    }
+#endif
     Registry(Endpoint& endpoint,xrServer& server,CSE_ALifeCreatureActor& story,xrClientData& host,
              Scope scope,Current current,Excluded excluded,Pose pose,GameRead game={})
         :endpoint_(endpoint),server_(server),story_(story),host_(host),scope_(scope),current_(std::move(current)),
@@ -996,6 +1029,64 @@ public:
         for(const auto& row:rows_)if(row&&row->managed&&row->lease.same_lifetime(lease))return true;
         return false;
     }
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    // The attached checkpoint owner has no ordinary Probe roster. Borrow
+    // its actual independent stock rows only after a genuine NativeReceipt
+    // and current solved/installed motion ACK. No gameplay capability is
+    // added; pending/unacknowledged/terminal owners cannot become visuals.
+    template<class Visitor>bool visit_remote_visuals(Visitor&& inspect){
+        if(thread_!=std::this_thread::get_id()||frame_active_||!remote_pending_mode_||!gate_ready()||
+           staging_||!prepared_clients_exact())return false;
+        struct End{bool& active;~End(){active=false;}} end{frame_active_};frame_active_=true;
+        struct Witness{Handle handle;Lease lease;personal::Binding member;StoryScope exact;lifetime::Mark role;
+            native_guest_role::Frame acknowledged;Observation pose;native_solved_body::NativeSample initial;bool gear_admitted;};
+        std::vector<Witness> witnessed;
+        for(auto& old:rows_)if(old&&old->managed&&old->managed->remote_active){
+            const auto h=handle(*old);const auto lease=old->lease;const auto member=old->member;const auto exact=old->managed->exact;
+            if(!remote_receipt_current(h,lease,member,exact)||!acknowledged_motion(h,lease,member,exact))continue;
+            const auto ack=endpoint_.native_guest_role_current(lease);const auto initial=solved_body_observation(h,lease,member,exact);
+            auto* r=find(h);if(!ack||!initial||!r||!r->managed||!r->managed->story||!r->managed->solved||!r->participant||!r->participant->actor_)continue;
+            const auto ticket=*r->managed->story;const auto proof=controller_witness(h,lease,member);
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,proof);
+            const bool gear_admitted=guest_story::native::verified_scope(ticket,proof).has_value();
+            r=find(h);if(!motion||!guest_story::same_owner_scope(*motion,exact)||!r||!r->managed||!r->participant||
+               !r->participant->actor_||!r->participant->actor_->g_Alive())continue;
+            const auto pose=native_observation(*r);if(!pose||!(*pose).body.health||
+               !(pose->body==initial->sample.body)||pose->pitch!=initial->sample.pitch||
+               !(native_guest_actor::game_identity(*pose)==ack->scope.identity)||
+               initial->solved.role!=ack->solved.role||initial->solved.step<ack->solved.step)continue;
+            for(const auto& seen:witnessed)if(seen.lease.same_lifetime(lease)||observer_action::same(seen.member,member)||
+                native_guest_actor::same_party_actor(seen.acknowledged.scope.identity,ack->scope.identity)||
+                seen.acknowledged.solved.role==ack->solved.role)return false;
+            witnessed.push_back({h,lease,member,exact,r->managed->role_life.mark(),*ack,*pose,*initial,gear_admitted});
+        }
+        if(witnessed.size()>bootstrap::max_managed_guests)return false;
+        const auto current=[&](const Witness& w){
+            if(!remote_receipt_current(w.handle,w.lease,w.member,w.exact)||!acknowledged_motion(w.handle,w.lease,w.member,w.exact))return false;
+            const auto ack=endpoint_.native_guest_role_current(w.lease);
+            const auto actual=solved_body_observation(w.handle,w.lease,w.member,w.exact);
+            auto* r=find(w.handle);
+            if(!ack||!actual||!r||!r->managed||!r->managed->story||!r->managed->solved||!r->participant||!r->participant->actor_||
+               !r->managed->role_life.mark().same(w.role)||!r->participant->actor_->g_Alive()||
+               !remote_live_scene::same_grant(*ack,w.acknowledged)||!(actual->solved==w.initial.solved)||!(actual->sample==w.initial.sample))return false;
+            const auto pose=native_observation(*r);
+            if(!pose||!native_guest_actor::same_identity(*pose,w.pose)||!(pose->body==w.pose.body)||pose->pitch!=w.pose.pitch)return false;
+            const auto ticket=*r->managed->story;const auto proof=controller_witness(w.handle,w.lease,w.member);
+            const auto motion=guest_story::native::verified_managed_motion_scope(ticket,proof);
+            return motion&&guest_story::same_owner_scope(*motion,w.exact)&&
+                guest_story::native::verified_scope(ticket,proof).has_value()==w.gear_admitted;
+        };
+        for(const auto& w:witnessed){
+            if(!current(w))return false;
+            auto* r=find(w.handle);if(!r||!r->participant||!r->participant->actor_||!r->managed||!r->managed->solved)return false;
+            const auto solved=*r->managed->solved;const auto direction=solved_direction(solved);
+            inspect(static_cast<const CActor&>(*r->participant->actor_),w.lease,w.member,w.role,w.acknowledged,
+                w.pose,w.initial,solved,direction,w.gear_admitted);
+            if(!current(w))return false;
+        }
+        return gate_ready()&&prepared_clients_exact()&&std::all_of(witnessed.begin(),witnessed.end(),current);
+    }
+#endif
     // Synchronous checked READ-ONLY visual observer. No actor pointer can
     // escape into transport callbacks or become another movement owner.
     template<class Visitor>bool visit_managed_solved(Visitor&& inspect){

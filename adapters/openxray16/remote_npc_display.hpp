@@ -477,6 +477,9 @@ class Scene final {
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
     std::optional<remote_live_scene::DeathProjection> remote_death_;
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+    std::optional<remote_live_scene::PartyProjection> remote_party_;
+#endif
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};render_schedule_.reset();roster_frame_=u32(-1);
@@ -602,8 +605,7 @@ class Scene final {
                      const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
         update_host(peer.npc_host_view(verified),now,created,actions,combat,shots);
     }
-    void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
-        const auto image=peer.observer_scene_presentation(verified);
+    void update_companions(const std::optional<observer_scene::TimedFrame>& image,Clock::time_point now,unsigned& created,const native_combat::View& combat){
         if(!image){companions_.clear();return;}
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();const auto& eye=Device.vCameraPosition;
         const std::array<float,3> camera{eye.x,eye.y,eye.z};
@@ -641,6 +643,9 @@ class Scene final {
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
         if(n&&!last_companion_reported_){Msg("OXRMP: observer first other private companion main-pass visual submission");last_companion_reported_=n;}
+    }
+    void update_companions(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,const native_combat::View& combat){
+        update_companions(peer.observer_scene_presentation(verified),now,created,combat);
     }
     void update_corpses(const std::shared_ptr<const corpse_pose::Received>& image,unsigned& created){
         if(!image){corpses_.clear();return;}
@@ -788,6 +793,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
         remote_death_.reset();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        remote_party_.reset();
 #endif
 #endif
         clear_presentation();npc_life_={};roster_required_=false;roster_.reset();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
@@ -1088,6 +1096,65 @@ private:
         return true;
     }
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+    static remote_live_scene::PartyProjection current_remote_party(const remote_live_scene::Presentation& image,
+            const native_guest_role::Frame& installed){
+        namespace rs=remote_live_scene;namespace nc=native_combat;namespace pn=native_player_names;
+        rs::PartyProjection out{};
+        if(!image.party||!image.party->serial||image.party->serial>UINT32_MAX||!image.party->names||
+           !pn::valid(*image.party->names)||image.party->names->sequence!=image.party->serial)return out;
+        const auto& p=*image.party;auto role=p.names->ack;role.op=native_guest_role::Op::grant;
+        if(!rs::follows_grant(role,installed))return out;
+        if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty())return {};
+            for(const auto& row:p.names->rows)if(row.visual)return {};
+            return p;}
+        const auto& poses=p.poses->frame;
+        if(!observer_scene::valid(poses)||poses.sequence!=p.serial||
+           !(poses.token==role.scope.token)||poses.grant!=role.scope.grant||
+           poses.rows.size()>rs::party::max_others||p.slots.size()!=poses.rows.size()||p.stamps.size()!=poses.rows.size())return {};
+        std::set<std::uint8_t> slots;
+        for(const auto& row:poses.rows){
+            const auto s=p.stamps.find(row.visual);const auto slot=p.slots.find(row.visual);
+            if(s==p.stamps.end()||slot==p.slots.end()||slot->second!=s->second.slot||
+               slot->second<2||slot->second>bootstrap::max_managed_guests+1||!slots.insert(slot->second).second||
+               !s->second.birth||!s->second.role||!s->second.step||s->second.birth==installed.scope.identity.birth||
+               s->second.role==installed.solved.role)return {};
+        }
+        if(p.gear){
+            if(!nc::valid(*p.gear)||!nc::timed_snapshot(p.gear->op)||p.gear->sequence!=p.serial||
+               !native_npc_identity::same_owner(p.gear->scope,rs::scope(role.scope)))return {};
+            for(const auto& row:p.gear->rows){
+                const auto s=p.stamps.find(row.id);
+                const auto pose=std::find_if(poses.rows.begin(),poses.rows.end(),[&](const auto& a){return a.visual==row.id&&a.model==row.model;});
+                if(row.domain!=nc::Domain::companion||s==p.stamps.end()||pose==poses.rows.end()||
+                   row.birth!=s->second.birth||row.role!=s->second.role||row.step!=s->second.step||
+                   row.cm!=pose->cm||row.yaw!=pose->yaw)return {};
+            }
+        }
+        for(const auto& name:p.names->rows)if(name.visual&&
+            std::none_of(poses.rows.begin(),poses.rows.end(),[&](const auto& row){return row.visual==name.visual&&row.model==name.model;}))return {};
+        return p;
+    }
+    static bool same_remote_party(const remote_live_scene::PartyProjection& a,const remote_live_scene::PartyProjection& b){
+        if(a.serial!=b.serial||a.slots!=b.slots||a.stamps!=b.stamps||bool(a.poses)!=bool(b.poses)||
+           bool(a.gear)!=bool(b.gear)||bool(a.names)!=bool(b.names))return false;
+        if(a.poses&&(a.poses->received!=b.poses->received||a.poses->frame.rows!=b.poses->frame.rows))return false;
+        if(a.gear&&(a.gear->rows!=b.gear->rows||a.gear->source_age_ms!=b.gear->source_age_ms))return false;
+        if(a.names&&(a.names->rows!=b.names->rows||a.names->nickname!=b.names->nickname||a.names->proposal!=b.names->proposal))return false;
+        return true;
+    }
+    static std::string remote_party_name(const remote_live_scene::PartyProjection& p,std::uint64_t visual,std::uint64_t model){
+        if(const auto* name=native_player_names::match(p.names,visual,model))return name->nickname;
+        // Generic stable display slot is not a fabricated nickname or a
+        // native engine identity. It survives the same approved member's
+        // reconnect without borrowing an old body's name.
+        if(visual&&p.poses&&std::any_of(p.poses->frame.rows.begin(),p.poses->frame.rows.end(),
+            [&](const auto& row){return row.visual==visual&&row.model==model;})){
+            const auto it=p.slots.find(visual);if(it!=p.slots.end())return std::string("P")+std::to_string(it->second);
+        }
+        return {};
+    }
+#endif
 public:
     // Caller has begun the existing exact prepared spatial update seam.
     // Unknown or expired signed rows are withdrawn, not inferred empty
@@ -1100,6 +1167,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
         remote_death_.reset();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        remote_party_.reset();
 #endif
     }
     bool update_remote(Endpoint& peer,const bootstrap::Offer& offer,const native_guest_role::LocalSource& owner,
@@ -1115,8 +1185,9 @@ public:
         if(!image){withdraw_remote_scene();return true;}
         if(!valid_remote_image(*image,offer,installed.grant.scope,now))return false;
         if(remote_sequence_floor_&&image->roster->sequence<remote_sequence_floor_)return false;
-        // No companion/prop identity or inferred action is assumed. The
-        // separate signed native death projection owns only actual canonical
+        // No prop identity or inferred action is assumed. The signed
+        // independent party projection carries only actual other native roles.
+        // Separate native death projection owns only actual canonical
         // finite blends and settled physical bodies.
         // Optional signed detail carries exact installed stock names, gear
         // and animation phases for current canonical alive identities.
@@ -1127,6 +1198,17 @@ public:
         if(!remote_detail_->combat.empty()){try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}}
 #else
         const native_combat::View host_combat;
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        remote_party_=current_remote_party(*image,installed.grant);
+        if(remote_party_->gear&&!remote_party_->gear->rows.empty()){
+            try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}
+        }
+        const auto companion_view=remote_party_->poses?std::optional<observer_scene::Frame>(remote_party_->poses->frame):std::nullopt;
+        const auto player_name=[&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);};
+#else
+        const std::optional<observer_scene::Frame> companion_view;
+        const auto player_name=[](std::uint64_t,std::uint64_t){return std::string{};};
 #endif
         aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
@@ -1148,7 +1230,13 @@ public:
                 ,&*remote_detail_
 #endif
                 );break;
-        case npc_scene::RenderLane::companions:companions_.clear();break;
+        case npc_scene::RenderLane::companions:
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+            update_companions(remote_party_->poses,now,created,remote_party_->gear);
+#else
+            companions_.clear();
+#endif
+            break;
         case npc_scene::RenderLane::corpse:
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
             update_corpses(remote_death_->corpses,created);
@@ -1167,16 +1255,15 @@ public:
         case npc_scene::RenderLane::props:world_props_.clear();break;
         }
         // Reuse the same eye ray, nearest actual detached mesh, stock
-        // blocked-by-geometry and original yellow font. Actual host role
-        // has a generic label only; no unsent nickname/faction is invented.
+        // blocked-by-geometry and original yellow font. Host and companion
+        // names are exact authenticated choices or a real roster slot label.
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
-        choose_npc_name(remote_detail_->names,image->living,image->host,{},[&](std::uint64_t id,std::uint64_t model){
+        choose_npc_name(remote_detail_->names,image->living,image->host,companion_view,[&](std::uint64_t id,std::uint64_t model){
             const auto i=remote_detail_->cycles.find(id);
             return i!=remote_detail_->cycles.end()&&native_npc_perception::match(i->second.view,id,model)?i->second.view:native_npc_perception::View{};
-        },[](std::uint64_t,std::uint64_t){return std::string{};});
+        },player_name);
 #else
-        choose_npc_name({},image->living,image->host,{},[](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},
-            [](std::uint64_t,std::uint64_t){return std::string{};});
+        choose_npc_name({},image->living,image->host,companion_view,[](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},player_name);
 #endif
         remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=remote_sequence_floor_=image->roster->sequence;
         return true;
@@ -1198,6 +1285,9 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
             else if(!remote_death_||!same_remote_death(*remote_death_,current_remote_death(*still)))withdraw_remote_scene();
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+            else if(!remote_party_||!same_remote_party(*remote_party_,current_remote_party(*still,installed.grant)))withdraw_remote_scene();
 #endif
         }
         auto rows=collect_registered_rows();

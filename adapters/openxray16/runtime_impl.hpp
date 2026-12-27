@@ -48,6 +48,7 @@
 #endif
 #include "managed_shelter_native.hpp"
 #include "native_combat_capture.hpp"
+#include "peer_identity_native.hpp"
 #include "native_npc_perception_capture.hpp"
 #include "pending_inventory_native.inc"
 #include "pending_observer_quest_native.inc"
@@ -55,6 +56,23 @@
 #include "typed_stock_native.inc"
 #endif
 #include "managed_sleep_native.hpp"
+#include "host_ruck_transfer_ui.hpp"
+namespace oxrmp::host_transfer_ui {
+std::vector<Target> targets(CInventoryItem& item)noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    try{return native_guest_host_runtime::remote_pending::native_owner().stock_menu_targets(item);}catch(...){return {};}
+#else
+    (void)item;return {};
+#endif
+}
+bool stage(CInventoryItem& item,const Target& target,std::uint64_t cookie,bool ru)noexcept{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    try{return native_guest_host_runtime::remote_pending::native_owner().stage_stock_menu_transfer(item,target,cookie,ru);}catch(...){return false;}
+#else
+    (void)item;(void)target;(void)cookie;(void)ru;return false;
+#endif
+}
+}
 namespace oxrmp::runtime {
 namespace {
 bool local_bound=false, faulted=false;
@@ -108,7 +126,7 @@ int party_restrictor_status(double id) noexcept { return managed_shelter_native:
 int cop_surge_event(const char* roster,double serial,double phase,bool final) noexcept {return managed_shelter_native::cop_surge_event(roster,serial,phase,final);}
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int cop_loaded_final_ready() noexcept {return managed_shelter_native::cop_loaded_final_ready();}
-void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final) noexcept {managed_shelter_native::cop_phase_observed(phase,active,task,rumble,shock,quake,final);}
+void cop_phase_observed(double phase,bool active,bool task,bool rumble,bool shock,bool quake,bool final,bool prior_rumble) noexcept {managed_shelter_native::cop_phase_observed(phase,active,task,rumble,shock,quake,final,prior_rumble);}
 int original_surge_roster_status(const char* manifest,double nearest) noexcept { return managed_shelter_native::original_surge_roster_status(manifest,nearest); }
 int original_surge_telepatic_pulse(const char* manifest,double serial,double power) noexcept { return managed_shelter_native::original_surge_telepatic_pulse(manifest,serial,power); }
 bool original_first_wave_birth(double serial,double tick,double origin,double prior,double phase) noexcept{return managed_shelter_native::original_first_wave_birth(serial,tick,origin,prior,phase);}
@@ -379,7 +397,14 @@ void frame(CActor* actor,const char* level) {
                     const bool local=resident::pending_residents().prepare_authenticated(endpoint,listener,writer,bank,content,actor,
                         campaign_actions_blocked(),true);
 #if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
-                    return local&&native_guest_host_runtime::remote_pending::native_owner().update(endpoint,listener,writer,bank,content);
+                    const bool owned=local&&native_guest_host_runtime::remote_pending::native_owner().update(endpoint,listener,writer,bank,content);
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+                    // The actual Registry owner frame has unwound; only its
+                    // verified same-frame, current private owner rows may
+                    // populate the optional authenticated other-player view.
+                    if(owned)native_combat_capture::publish_remote_party(endpoint,*actor,identity_native::desired());
+#endif
+                    return owned;
 #else
                     return local;
 #endif

@@ -10,7 +10,7 @@ bool Endpoint::request_checkpoint_native_weather(const native_guest_role::LocalS
         const auto* grant=p_->checkpoint_guest_grant();if(!grant)return false;
         rw::Frame frame{rw::Op::subscribe,receipt->offer().token,receipt->request_serial(),
             local.weather_request_serial+1,local.acknowledged->grant};
-        frame.stage_protocol=true;
+        frame.stage_protocol=true;frame.av_protocol=true;
         if(!p_->checkpoint_weather_send(p_->remote,*grant,std::move(frame)))return false;
         if(!local.weather_subscription)local.weather_subscription=local.acknowledged->grant;
         ++local.weather_request_serial;local.weather_requested_at=now;return true;

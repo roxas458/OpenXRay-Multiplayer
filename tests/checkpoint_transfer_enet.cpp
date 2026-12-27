@@ -467,9 +467,36 @@ int main(){
     (void)primary.observe_journal(completed);
     CHECK(attached_wait([&]{dialogue_tick();const auto current=reader.checkpoint_native_journal_view(source_local);
         return current&&current->revision==exact_revision&&current->rows==completed.rows;}));
+    // Actual attached native vote must not omit even a legacy ordinary
+    // Session member. The local pin is independent of every actor/socket.
+    namespace rv=remote_native_load_vote;lifetime::Owner load_pin;
+    CHECK(!primary.begin_checkpoint_native_load_vote(base,1,load_pin.mark())); // normal member still present
+    normal.close();
+    CHECK(primary_wait([&]{dialogue_tick();return primary.sync_members().empty()&&primary.begin_checkpoint_native_load_vote(base,1,load_pin.mark());}));
+    CHECK(!primary.commit_checkpoint_native_load_vote(1));
+    CHECK(attached_wait([&]{dialogue_tick();const auto prompt=reader.checkpoint_native_load_vote_view(source_local);
+        return prompt&&prompt->ticket==1&&prompt->required==1&&prompt->phase==rv::Phase::voting;}));
+    CHECK(!reader.submit_checkpoint_native_motion(source_local,walk)&&!reader.answer_checkpoint_native_load_vote(source_local,2,true)&&
+          reader.answer_checkpoint_native_load_vote(source_local,1,true)&&!reader.answer_checkpoint_native_load_vote(source_local,1,true));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(1);
+        const auto guest=reader.checkpoint_native_load_vote_view(source_local);
+        return state&&guest&&state->phase==rv::Phase::unanimous&&guest->phase==rv::Phase::unanimous;}));
+    CHECK(primary.commit_checkpoint_native_load_vote(1)&&!primary.commit_checkpoint_native_load_vote(1));
+    // Fixture consumes consent only, never issues the actual local stock load.
+    CHECK(primary.cancel_checkpoint_native_load_vote(1));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->phase==rv::Phase::cancelled;}));
+    CHECK(primary.begin_checkpoint_native_load_vote(base,2,load_pin.mark()));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->ticket==2;}));
+    CHECK(reader.answer_checkpoint_native_load_vote(source_local,2,false));
+    CHECK(attached_wait([&]{dialogue_tick();const auto state=primary.checkpoint_native_load_vote_state(2);return state&&state->phase==rv::Phase::declined;}));
+    CHECK(!primary.commit_checkpoint_native_load_vote(2)&&primary.begin_checkpoint_native_load_vote(base,3,load_pin.mark()));
+    load_pin.retire();const auto cancelled_pin=primary.checkpoint_native_load_vote_state(3);
+    CHECK(cancelled_pin&&cancelled_pin->phase==rv::Phase::cancelled&&!primary.commit_checkpoint_native_load_vote(3));
+    CHECK(normal.connect(primary_port,profile)&&primary_wait([&]{dialogue_tick();return normal.is_ready()&&primary.sync_members().size()==1;}));
+    const auto normal_after_vote=normal.id();
 
     attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&
-          primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
+          primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_after_vote});
     CHECK(primary_wait([&]{return !reader.active()||!refreshed_complete->live();}));
     lifetime::Owner replacement_owner;
     CHECK(primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,907,"127.0.0.1",
@@ -478,7 +505,7 @@ int main(){
     CHECK(primary.publish_attached_checkpoint_transfer(replacement_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark()));
     primary.dialogue_barrier(true); // actual ordinary world's destructive fence
     CHECK(!primary.attached_checkpoint_transfer_listener(replacement_owner.mark())&&primary.active()&&primary.is_ready());
-    CHECK(primary.sync_members()==std::vector<std::uint64_t>{normal_id});
+    CHECK(primary.sync_members()==std::vector<std::uint64_t>{normal_after_vote});
     std::cout<<"CHECKPOINT_TRANSFER_ENET_OK authenticated distinct exact immutable bytes, live revocation, no Ready\n";
 #endif
 }

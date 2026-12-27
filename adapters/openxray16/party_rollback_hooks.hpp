@@ -17,6 +17,13 @@ inline bool observer_ticket(std::uint64_t t)noexcept{return (t&tag_mask)==observ
 inline bool tagged(std::uint64_t t)noexcept{return (t&tag_mask)==tag||observer_ticket(t);}
 bool host_recovery_key() noexcept;
 bool host_pinned_required() noexcept;
+// Local stock selector, direct server path and pre-teardown QuickLoad gate.
+// A true request result means the normal local command was consumed/refused.
+bool manual_remote_load_requested(const char* local_slot) noexcept;
+bool manual_remote_load_server_blocked() noexcept;
+bool manual_remote_load_event(const char* local_slot,std::uint64_t event) noexcept;
+bool manual_remote_load_native_allowed() noexcept;
+bool manual_remote_load_input_ok() noexcept;
 // Untagged local stock QuickLoad only; no network request and no new player.
 void manual_load_requested(const char* local_slot) noexcept;
 void manual_load_event_ended() noexcept;
@@ -74,6 +81,9 @@ save_world_witness::Scope host_writer_scope() noexcept;
 // Native owner-frame continuity only; the arrival witness independently
 // verifies both actual story owner and target graph. Never a save permit.
 bool arrival_owner_frame() noexcept;
+// Single owner-thread snapshot for callers needing both immutable facts.
+struct HostPackageProof { dropin_local::Manifest package; save_world_witness::Proof proof; };
+std::optional<HostPackageProof> host_package_proof() noexcept;
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;

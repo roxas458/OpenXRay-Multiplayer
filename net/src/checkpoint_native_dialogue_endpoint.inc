@@ -28,7 +28,7 @@ bool Endpoint::handle_checkpoint_native_dialogue(const checkpoint_transfer::Nati
         const auto ack=p_->checkpoint_dialogue_host_ack(*row,now);const auto& pending=*d.pending;
         const auto request=*pending.frame.intent;
         if(!ack||!nd::receipt_ack_follows(request.ack,*ack))return false;
-        if(d.recovery||p_->native_party_sleep_ticket||p_->checkpoint_dialogue_inventory_busy(*row)||
+        if(d.recovery||p_->native_party_sleep_ticket||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_dialogue_inventory_busy(*row)||
            now<pending.at||now-pending.at>=rd::request_ttl||
            (request.verb!=nd::Verb::begin&&now>=d.expires)){
             d.response=Impl::CheckpointDialoguePeer::Completed{std::move(*d.pending),nd::Outcome{d.recovery?nd::Status::recovery:nd::Status::stale},now};
@@ -103,7 +103,7 @@ bool Endpoint::submit_checkpoint_native_dialogue(const checkpoint_transfer::Nati
         const auto current=checkpoint_native_dialogue_view(receipt,owner);if(!current||current->status==nd::Status::recovery)return false;
         auto& role=*p_->checkpoint_motion_guest;auto& d=role.dialogue;const auto now=Clock::now();
         const auto ack=p_->checkpoint_dialogue_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
-        if(!ack||!grant||role.inventory.pending||d.pending||!d.reply||!d.reply_serial||d.ordinal==UINT32_MAX||d.sent==UINT64_MAX||
+        if(!ack||!grant||p_->checkpoint_load_vote_blocks_guest()||role.inventory.pending||d.pending||!d.reply||!d.reply_serial||d.ordinal==UINT32_MAX||d.sent==UINT64_MAX||
            (d.ordinal&&(now<d.sent_at||now-d.sent_at<std::chrono::milliseconds(100))))return false;
         if((verb==nd::Verb::begin&&nd::has_offer(current->status))||
            ((verb==nd::Verb::choose||verb==nd::Verb::cancel)&&(!nd::has_offer(current->status)||token!=current->token||

@@ -88,7 +88,7 @@ bool checkpoint_dialogue_host_frame(CheckpointPeer& row,const remote_native_dial
     d.seen=req.ordinal;d.received=packet.serial;
     // Valid but aged request: definite no-effect receipt. No provider
     // callback, arbitrary target, text, script or stock packet from ingress.
-    if(d.recovery||native_party_sleep_ticket||checkpoint_dialogue_inventory_busy(row)||!checkpoint_dialogue_provider_current(row,now)||
+    if(d.recovery||native_party_sleep_ticket||checkpoint_load_vote_blocks(row)||checkpoint_dialogue_inventory_busy(row)||!checkpoint_dialogue_provider_current(row,now)||
        !nd::same_ack(req.ack,*ack)||(expired&&req.verb!=nd::Verb::begin)){
         d.response=CheckpointDialoguePeer::Completed{std::move(pending),nd::Outcome{d.recovery?nd::Status::recovery:nd::Status::stale},now};return true;
     }

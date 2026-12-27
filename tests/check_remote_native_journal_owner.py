@@ -15,7 +15,7 @@ assert '&&!journal_.visible()' in frame and 'persistent_.neutral_observer_wish()
 assert 'clear_journal(); // exact installed authority absent' in s
 render=s[s.index('void OnRender()override'):s.index('void IR_OnKeyboardPress(')]
 assert 'if(journal_.visible()){journal_.draw();UI().RenderFont();return;}' in render
-assert 'journal_.draw(150.f,1u)' in render
+assert 'journal_.draw(journal_top,1u)' in render
 key=s[s.index('void IR_OnKeyboardPress('):s.index('void IR_OnDeactivate(')]
 ordered(key,'if(journal_press(key))return;','if(key==SDL_SCANCODE_ESCAPE)','dialogue_.key(9,true','keyboard(key,true)','IR_OnKeyboardRelease','keyboard(key,false)','IR_OnActivate','&&!journal_.visible()')
 assert 'journal_.clear()' in s[s.index('void clear()noexcept'):]
