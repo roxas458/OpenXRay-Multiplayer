@@ -99,6 +99,9 @@ struct Runtime {
     struct FirstWriter{std::string slot;save_world_witness::Scope owner;pending_inventory::ReaderWorld history;
         const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool entered{};};
     std::optional<FirstWriter> first_writer;
+    struct ContinueWriter{std::string slot;menu_host_loaded_group::Scope scope;
+        const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool closed_group{},entered{};};
+    std::optional<ContinueWriter> continue_writer;
 
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
@@ -158,6 +161,23 @@ struct MenuNewGame {
     std::uint64_t since{},deadline{};
 };
 std::optional<MenuNewGame> menu_new_game;
+// One explicit cold Continue reader, not a restored transport or guest
+// profile. Only actual stock read completion and load-return can authorize
+// the existing verified dormant native group writer on a fresh host frame.
+struct MenuContinue{
+    std::string slot;
+    pending_inventory::ReaderWorld before;
+    std::uint64_t deadline{};
+    std::optional<pending_inventory::LoadedCheckpoint> selected;
+    bool returned{};
+    std::optional<menu_host_loaded_group::Scope> stable;
+    const void* actor{};const void* story{};const void* server{};std::uint64_t since{};
+};
+std::optional<MenuContinue> menu_continue;
+bool menu_continue_reading=false; // also fence failed native input before a completed marked receipt exists
+bool same_loaded_checkpoint(const pending_inventory::LoadedCheckpoint& a,const pending_inventory::LoadedCheckpoint& b)noexcept{
+    return a.campaign==b.campaign&&a.world==b.world&&a.actor==b.actor&&a.reader==b.reader&&resident_inventory::same_checkpoint(a.key,b.key);
+}
 // A failed local common writer must not erase the only real custody source.
 // This value-only previous verified stock writer + audited detached bags is
 // NOT an offered package, role or Ready receipt. Only the next real local
@@ -861,6 +881,7 @@ std::optional<std::array<std::uint8_t,24>> late_writer_marker() noexcept{
 }
 void host_save_started() noexcept {
     using namespace impl;
+    menu_continue.reset(); // actual manual/common writer wins over pending cold export
     r.menu_loaded_group.reset(); // a previous failed writer cannot lend its one-use capture
     cold_load.reset(); // the actual manual writer wins; no duplicate cold export
     if((r.managed_frozen||typed_story_unsafe())&&native::is_host())return; // preserve the previously verified recovery group
@@ -895,9 +916,15 @@ void host_save_failed() noexcept {
     }
 }
 void reject_native_create_fallback() noexcept{impl::menu_new_game.reset();(void)menu_session::take_native_create_entry();}
+bool reject_native_continue_fallback() noexcept{
+    const bool explicit_intent=menu_session::take_native_continue_entry();
+    const bool requested=explicit_intent||impl::menu_continue_reading||impl::menu_continue.has_value();
+    impl::menu_continue_reading=false;impl::menu_continue.reset();return requested;
+}
 void local_lineage_new_game() noexcept {
     impl::cancelled_cross_reply.reset();
     impl::remote_save_retry.reset();impl::deferred_stock_saves.clear();impl::stock_save_result.reset(); // actual stock new-game replaces the local custody namespace
+    impl::menu_continue_reading=false;impl::menu_continue.reset();(void)menu_session::take_native_continue_entry();
     impl::menu_new_game.reset();
     if(menu_session::take_native_create_entry()&&!dropin_local::opt_in()&&CallOfPripyatMode){
         const auto before=impl::native_reader_world();
@@ -1382,12 +1409,14 @@ void manual_cross_load_departing(const char* slot,const char* level,const char* 
 void manual_cross_scene_birth(std::uint64_t birth) noexcept {
     using namespace impl;
     cancelled_cross_reply.reset();
+    menu_continue_reading=false;if(menu_continue)menu_continue.reset(); // different actual scene cannot borrow this local reader
     if(remote_manual&&remote_manual->crosses()&&!remote_manual->birth(birth,now()))remote_manual->fail();
     if(cold_load&&!cold_load->scene(birth))cold_load.reset();
     if(cross_load&&!cross_load->birth(birth))cross_load.reset();
 }
 void manual_cross_scene_teardown(std::uint64_t birth,bool retiring) noexcept {
     using namespace impl;
+    if(retiring){menu_continue_reading=false;menu_continue.reset();}
     if(remote_manual&&remote_manual->crosses()&&!remote_manual->retire(birth,retiring))cancel_remote_manual();
     if(cold_load&&retiring)cold_load.reset(); // no cold reader crosses actual stock Level retirement
     if(cross_load&&!cross_load->retire(birth,retiring))cross_load.reset();
@@ -1397,6 +1426,11 @@ void manual_cross_load_returned(const void* scene) noexcept {
     // Same actual native OnAlifeSimulatorLoaded callback after stock task
     // manager reset: cold start and an accepted cross-map load are disjoint.
     const auto birth=private_route_native::scene_serial(scene);
+    if(menu_continue){
+        if(!menu_continue->selected||menu_continue->returned||!birth||birth!=menu_continue->selected->reader.scene||
+           !(native_reader_world()==menu_continue->selected->reader)||now()>=menu_continue->deadline)menu_continue.reset();
+        else menu_continue->returned=true;
+    }
     if(remote_manual&&remote_manual->crosses()&&!remote_manual->returned(birth,now())){
         remote_manual->fail();private_loaded.clear();r.managed_frozen=true;
     }
@@ -1874,6 +1908,15 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
                !private_owner_retired()||!native::sync_members().empty())return false;
             return r.first_writer->entered=true;
         }
+        if(r.continue_writer){
+            auto& w=*r.continue_writer;const auto scope=menu_loaded_group_scope();
+            if(!local_slot||w.entered||w.slot!=local_slot||!scope||!menu_host_loaded_group::same(w.scope,*scope)||
+               w.generation!=baseline_sequence+1||!g_actor||g_actor!=w.actor||!Level().Server||Level().Server!=w.server||
+               !ai().get_alife()||ai().alife().graph().actor()!=w.story||!private_owner_retired()||!native::remote_load_no_guests()||
+               w.closed_group!=bool(r.menu_loaded_group)||w.closed_group==menu_host_route::no_private_members(scope->transfer)||
+               !personal_checkpoint_native::unused_for_closed_group())return false;
+            return r.continue_writer->entered=true;
+        }
         if(r.late_writer){
             if(!local_slot||r.late_writer->entered||r.late_writer->slot!=local_slot||!r.remote_save||!r.remote_save->late()||
                !private_owner_retired()||r.late_writer->generation!=baseline_sequence+1)return false;
@@ -1976,6 +2019,53 @@ void menu_first_export(std::uint64_t t){
             notify("First shared campaign checkpoint verified. Open Cooperative to invite players.",u8"Первая общая точка подтверждена. Откройте «Кооператив», чтобы пригласить игроков.");
         else notify("First shared checkpoint was not verified. Save the original game to prepare invitations.",u8"Первая общая точка не подтверждена. Сохраните игру, чтобы подготовить приглашения.");
     }catch(...){menu_new_game.reset();r.first_writer.reset();r.rejoin_writing=false;personal_checkpoint_native::finish(false);}
+}
+void menu_continue_export(std::uint64_t t){
+    if(!menu_continue)return;
+    const auto fail=[](){menu_continue.reset();r.continue_writer.reset();r.rejoin_writing=false;
+        notify("Continued common save has no verified join snapshot. Save again or select a verified common save.",
+            u8"Для загруженного общего сохранения снимок входа не подтверждён. Сохраните игру или выберите проверенную общую точку.");};
+    try{
+        auto& pending=*menu_continue;
+        if(!menu_host_package_requested()||dropin_local::opt_in()||r.package){menu_continue.reset();return;}
+        if(t>=pending.deadline){fail();return;}
+        if(!pending.returned||!pending.selected)return; // actual stock load-return, not elapsed time
+        if(!menu_host_marked()||loaded_registry_bad||!(native_reader_world()==pending.selected->reader)||r.managed_frozen){fail();return;}
+        if(!session()||!native::is_host()||!native::shared_campaign()||native::ordinary_host_pending()||
+           !safe_save()||Device.Paused()||r.remote_save||r.remote_packet_owner||r.first_writer||r.continue_writer||r.late_writer||
+           remote_manual||r.rejoin||r.manual_rejoin||r.rejoin_writing||r.busy||r.committed||r.ticket||manual.held||
+           !native::sync_members().empty()||pending_inventory::managed_requested()||pending_inventory::route_enabled()||
+           private_route_native::arrival_rejoin_waiting()) {pending.stable.reset();return;}
+        const auto scope=menu_loaded_group_scope();
+        if(!scope||!same_loaded_checkpoint(scope->reader,*pending.selected)||!private_owner_retired()||!native::remote_load_no_guests()||
+           native_checkpoint_inputs_blocked(false)||!native_custody_clear()) {pending.stable.reset();return;}
+        auto& server=*Level().Server;const auto* story=ai().alife().graph().actor();
+        if(!pending.stable||!menu_host_loaded_group::same(*pending.stable,*scope)||pending.actor!=g_actor||pending.story!=story||pending.server!=&server){
+            pending.stable=*scope;pending.actor=g_actor;pending.story=story;pending.server=&server;pending.since=t;return;
+        }
+        if(t<pending.since||t-pending.since<1500)return; // actual stable native loaded owner
+        if(baseline_sequence==UINT32_MAX||!FS.path_exist("$game_saves$")){fail();return;}
+        const bool closed=!menu_host_route::no_private_members(scope->transfer);
+        std::random_device random;const auto nonce=(std::uint64_t(random())<<32)^std::uint64_t(random());
+        if(!nonce){fail();return;}
+        const auto generation=baseline_sequence+1;
+        const auto slot="oxrmp_cp_154_"+std::to_string(nonce)+"_"+std::to_string(scope->reader.reader.load)+"_"+std::to_string(generation);
+        const auto* path=FS.get_path("$game_saves$")->m_Path;
+        if(!checkpoint_file::valid_slot(slot)||!path||std::strlen(path)+slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)){fail();return;}
+        // One exact local writer only; capture reuses the already verified
+        // loaded group's immutable members, or truly pristine no-member
+        // namespace. It may not initialize absent arbitrary personal data.
+        menu_continue.reset();
+        r.continue_writer=Runtime::ContinueWriter{slot,*scope,g_actor,story,&server,generation,closed,false};r.rejoin_writing=true;
+        host_save_started();
+        const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot.c_str(),true);
+        const bool entered=r.continue_writer&&r.continue_writer->entered;
+        if(wrote&&entered)host_save_completed();else personal_checkpoint_native::finish(false);
+        r.continue_writer.reset();r.rejoin_writing=false;
+        if(r.package&&r.package->base.generation==generation)
+            notify("Loaded common campaign verified. Open Cooperative to invite returning players.",u8"Общая кампания подтверждена. Откройте «Кооператив», чтобы пригласить вернувшихся игроков.");
+        else fail();
+    }catch(...){personal_checkpoint_native::finish(false);fail();}
 }
 void menu_rejoin_export(std::uint64_t t){
     if(!private_route_native::menu_rejoin_waiting())return;
@@ -2103,6 +2193,9 @@ party_disk::Pinned loading(const char* slot) noexcept {
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
     remote_save_retry.reset();deferred_stock_saves.clear();stock_save_result.reset();cancelled_cross_reply.reset(); // actual stock reader supersedes previous uncommitted detached state
+    menu_continue.reset(); // old reader/intent cannot survive a different actual stock input
+    const bool explicit_continue=menu_session::take_native_continue_entry();
+    menu_continue_reading=explicit_continue;
     menu_new_game.reset(); // actual unrelated stock reader cannot become first-new-game authority
     (void)menu_session::take_native_create_entry();
     // Only the pinned host-only event can carry this one-use authorization
@@ -2130,6 +2223,10 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     // this reader is a loaded checkpoint; normal solo files get no grant.
     const bool local_reader=private_input&&CallOfPripyatMode&&private_loaded.begin(slot,bytes,n,native_reader_world());
     const bool native_input=local_reader&&host_package_requested()&&role&&!std::strcmp(role,"host");
+    if(explicit_continue&&native_input&&!dropin_local::opt_in()&&!tagged&&!native::session_ready()&&
+       !private_route_native::arrival_rejoin_waiting()&&!remote_manual&&slot&&remote_manual_load::local_slot_ok(slot)){
+        try{menu_continue=MenuContinue{slot,native_reader_world(),now()+managed_rejoin_timing::native_load_ms};}catch(...){menu_continue.reset();}
+    }
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission
     // to use the newest disk candidate. Require the exact existing group
@@ -2160,6 +2257,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
 void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexcept {
     using namespace impl;
     managed_emission_native_history_loaded(); // this is the completed native load, not a save/fence request
+    menu_continue_reading=false; // the original load succeeded; failed fallback can no longer consume this attempt
     // The pinned stock callback runs only after successful native load,
     // groups().on_after_game_load and VERIFY(graph().actor()). Bind receipt
     // to the actual loaded graph actor and level; never a requested map.
@@ -2189,6 +2287,13 @@ void loaded(const char* slot,const party_disk::Pinned& bytes,bool matched) noexc
     }catch(...){actual.reset();private_loaded.clear();}
     if(!managed_attribution_load_completed()){actual.reset();private_loaded.clear();Msg("! OXRMP: invalid or foreign native attribution history; shared rejoin withheld");}
     if(!private_route_native::loaded_checkpoint(actual,destination.c_str(),loaded_graph,loaded_node)){actual.reset();private_loaded.clear();}
+    if(menu_continue){
+        const auto reader=native_reader_world();
+        if(bytes||!actual||!slot||menu_continue->slot!=slot||actual->actor!=0||!(actual->reader==reader)||
+           reader.scene!=menu_continue->before.scene||reader.load!=menu_continue->before.load+1||now()>=menu_continue->deadline)
+            menu_continue.reset();
+        else{menu_continue->selected=*actual;menu_continue->deadline=now()+managed_rejoin_timing::host_export_ms;}
+    }
     if(cold_load){
         try{
             const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
@@ -2463,6 +2568,7 @@ void tick(){
     }
     remote_manual_tick(t);
     menu_first_export(t);
+    menu_continue_export(t);
     menu_rejoin_export(t);
     rejoin_export(t);
     if(!std::isfinite(hp))return;

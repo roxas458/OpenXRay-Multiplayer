@@ -20,6 +20,9 @@ bool native_menu_host_requested() noexcept;
 // One explicit Create Game route, consumed only by the actual stock new_game.
 void native_create_entry(bool) noexcept;
 bool take_native_create_entry() noexcept;
+// Separate explicit cold Continue; never an automatic new-game request.
+void native_continue_entry(bool) noexcept;
+bool take_native_continue_entry() noexcept;
 Link status() noexcept;
 void select(const Settings&) noexcept; // resets transport; game UI clears native world/UI first
 const char* launch_value(const char* key) noexcept;

@@ -128,6 +128,7 @@ bool native_custody_clear() noexcept;
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;
 void local_lineage_loaded(const void* p,std::size_t n,bool exact_registry) noexcept;
 void reject_native_create_fallback() noexcept;
+bool reject_native_continue_fallback() noexcept;
 void local_lineage_new_game() noexcept;
 void local_lineage_new_game_completed() noexcept;
 bool first_host_writer_entered() noexcept;

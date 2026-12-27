@@ -208,6 +208,11 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
             oxrmp::private_route_native::abandon_arrival_input();
             R_ASSERT2(false, "OXRMP private arrival not verified; load the previous common checkpoint");
             return;
+        }
+        if (!new_only && oxrmp::party_rollback::reject_native_continue_fallback())
+        {
+            R_ASSERT2(false, "OXRMP selected common save could not be loaded; no new-game fallback");
+            return;
         }''')
     change(u,'        new_game(game_name);','        if (!new_only) oxrmp::party_rollback::reject_native_create_fallback();\n        new_game(game_name);')
     route_entry='bool CALifeUpdateManager::change_level(NET_Packet& net_packet)\n{\n    if (m_changing_level)\n        return (false);'

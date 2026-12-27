@@ -20,3 +20,19 @@ order(patch,'oxrmp_cp_154_', '!rejoin', 'firstHost=exclusive && rejoin && oxrmp:
 completion=(r/'tools/patch_transfer_preview.py').read_text()
 order(completion,'local_lineage_new_game()', 'New game is successfully created!', 'managed_emission_native_history_loaded()', 'local_lineage_new_game_completed()')
 print('MENU_FIRST_HOST_WRITER_SOURCE_OK explicit stock Create/new-only intent, exact actual scene/read completion, one safe exclusive common first writer; no Continue or failed load fallback')
+
+# Separate, explicit cold Continue can publish a fresh common source from
+# the exact original loaded checkpoint, not a New Game or old socket.
+order(menu,'inline void finish_host_route(Dialog& d,Entry entry) {','native_continue_entry(entry==Entry::continue_campaign&&!g_pGameLevel)','OXRMPShowStockLoad()')
+order(session,'void native_continue_entry(bool requested)','requested&&native_menu_host_requested()','bool take_native_continue_entry()','native_continue_pending&&native_menu_host_requested()','native_continue_pending=false;return requested;','void select(','native_continue_pending=false;')
+order(native,'struct MenuContinue','pending_inventory::ReaderWorld before','std::optional<pending_inventory::LoadedCheckpoint> selected','std::optional<MenuContinue> menu_continue')
+order(native,'void host_save_started()','menu_continue.reset()','bool reject_native_continue_fallback()','take_native_continue_entry()','impl::menu_continue_reading','menu_continue.reset()','void local_lineage_new_game()','menu_continue.reset()','take_native_continue_entry()')
+order(native,'void manual_cross_scene_birth','menu_continue.reset()','void manual_cross_scene_teardown','menu_continue.reset()','void manual_cross_load_returned','menu_continue->selected','menu_continue->returned=true')
+order(native,'bool enter_rejoin_writer','if(r.first_writer)','if(r.continue_writer)','menu_loaded_group_scope()','menu_host_loaded_group::same','private_owner_retired()','r.continue_writer->entered=true','if(r.late_writer)')
+order(native,'void menu_continue_export','pending.returned','native_reader_world()==pending.selected->reader','menu_loaded_group_scope()','same_loaded_checkpoint','native::remote_load_no_guests()','native_checkpoint_inputs_blocked(false)','native_custody_clear()','pending.stable','t-pending.since<1500','std::random_device','valid_slot(slot)','Runtime::ContinueWriter','host_save_started()','oxrmp_checkpoint(slot.c_str(),true)','r.continue_writer->entered','host_save_completed()')
+order(native,'bool recovery_image(','menu_continue.reset()','take_native_continue_entry()','private_loaded.begin','const bool native_input','if(explicit_continue','!tagged','!native::session_ready()','MenuContinue{')
+order(native,'void loaded(','menu_continue_reading=false','private_loaded.finish','private_route_native::loaded_checkpoint','if(menu_continue)','native_reader_world()','menu_continue->selected=*actual','if(cold_load)')
+order(native,'remote_manual_tick(t);','menu_first_export(t);','menu_continue_export(t);','menu_rejoin_export(t);')
+assert 'bool reject_native_continue_fallback()' in (a/'party_rollback_hooks.hpp').read_text()
+order(patch,'oxrmp_pinned_required','oxrmp_arrival_required','reject_native_continue_fallback()','no new-game fallback')
+print('MENU_COLD_CONTINUE_SOURCE_OK explicit cold Continue, actual marked stock reader and load-return, complete dormant group, no-clobber fresh writer and no implicit new world')

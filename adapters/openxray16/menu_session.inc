@@ -3,7 +3,7 @@ namespace oxrmp::menu_session {
 namespace {
 Settings selected{};
 char service[6]="29860";
-bool explicitly_selected=false,guest_load_quarantine=false,native_create_pending=false;
+bool explicitly_selected=false,guest_load_quarantine=false,native_create_pending=false,native_continue_pending=false;
 Link current_link=Link::waiting;
 }
 Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept {
@@ -51,6 +51,11 @@ bool take_native_create_entry() noexcept {
     const bool requested=native_create_pending&&native_menu_host_requested();
     native_create_pending=false;return requested;
 }
+void native_continue_entry(bool requested) noexcept {native_continue_pending=requested&&native_menu_host_requested();}
+bool take_native_continue_entry() noexcept {
+    const bool requested=native_continue_pending&&native_menu_host_requested();
+    native_continue_pending=false;return requested;
+}
 bool wants_campaign() noexcept {
     if(explicitly_selected) return selected.role!=Role::solo && selected.shared_campaign;
     const char* mode=std::getenv("OXRMP_MODE"),*flag=std::getenv("OXRMP_SHARED_CAMPAIGN");
@@ -67,7 +72,7 @@ Settings effective() noexcept {
 }
 Link status() noexcept { return current_link; }
 void select(const Settings& config) noexcept {
-    guest_load_quarantine=false;native_create_pending=false;
+    guest_load_quarantine=false;native_create_pending=false;native_continue_pending=false;
     native::stop(); // release even when retry was latched by a rejected handshake
     selected=config; explicitly_selected=true;
     std::snprintf(service,sizeof service,"%u",unsigned(selected.port));
