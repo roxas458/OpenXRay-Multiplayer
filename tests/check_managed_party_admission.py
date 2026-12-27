@@ -26,6 +26,9 @@ assert '!has_managed_role()' not in refresh and 'managed_admission_ready' in ref
 assert 'std::stable_partition' in reg or 'existing_first' in reg
 assert 'PreflightHostBodyCore(' in world and 'PrepareHostBodyCore(' in world
 assert 'PreflightHostBodyParty' in contacts and 'HostActor0PairCurrent' in contacts
+fixture=read('tests/native_host_primary_contact.cpp')
+ordered(fixture,'!oxrmp_preflight_host_body_party','m->host_resource_dormant','world->PreflightHostBodyCore','m->host_resource_dormant','world->PrepareHostBodyCore')
+assert 'm.jacket_pending||m.jacket_drop_pending||m.echo_pending||m.echo_drop_pending||m.medusa_pending||m.box_pending' in admit
 assert 'managed_admission_preflight' in owner and 'oxrmp_preflight_host_body_party' in owner
 wire=read('net/src/native_guest_action_impl.inc')
 endpoint=read('net/src/native_guest_action_endpoint.inc')

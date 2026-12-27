@@ -205,6 +205,16 @@ public:
             e.registered=list_.OXRMP_RegisterHostParticipant(&g);CHECK(e.registered&&list_.OXRMP_ExactHostParticipant(&g)&&!list_.net_Find(g.ID()));
             auto params=p;params.foot=f;params.collision_damage_squared=m->prepared_collision_factor();
             CHECK(!oxrmp_prepare_host_participant_body(&space_,&list_,e.body,&g,params));
+            // The public admission API is stricter than the isolated cold
+            // solver harness. A model-less candidate and model-less actor0
+            // can never prove a production multi-owner admission, even with
+            // a complete physical prior list. Its dormant body stays intact.
+            const OXRMPHostBodyOwner prior[]={{body_,&a},{extra_[0].body,extra_[0].actor}};
+            CHECK(!oxrmp_preflight_host_body_party(&space_,&list_,e.body,&g,params,other_body_,&story,prior,n+1));
+            CHECK(!oxrmp_preflight_host_body_party(&space_,&list_,e.body,&g,params,other_body_,&story,prior,0));
+            CHECK(m->host_resource_dormant(&g,f)&&!e.body->get_body()&&!e.body->dSpace());
+            CHECK(world->PreflightHostBodyCore(&space_,&list_,e.body,&g,params));
+            CHECK(m->host_resource_dormant(&g,f)&&!e.body->get_body()&&!e.body->dSpace());
             e.held=world->PrepareHostBodyCore(&space_,&list_,e.body,&g,params);CHECK(e.held);
             e.body->SetObjectContactCallback(count_dynamic);
         }

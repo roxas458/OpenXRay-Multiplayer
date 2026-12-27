@@ -268,6 +268,7 @@ bool managed_admission_ready(const Handle& h,const Lease& lease,const personal::
             // native effect, item promotion or wound treatment is unresolved.
             if(!m.wound_bound||m.wound_capture_fault||m.medkit_fault||m.projectiles.pending()||m.melee.pending()||m.zones.pending()||
                m.medkit.active()||r->participant->wound_medicine_.active()||m.medkit_request||m.action_receipt||m.drop_pending||
+               m.jacket_pending||m.jacket_drop_pending||m.echo_pending||m.echo_drop_pending||m.medusa_pending||m.box_pending||
                !r->participant->checkpoint_resources_clear()||!complete_supply_scene(*r)||!checkpoint_wounds(*r,step)||!checkpoint_clock_clear(*r,step))return false;
         }
         if(!verify(h,lease,binding)||!gate_ready()||pending_inventory::managed_world_drop_blocked())return false;
