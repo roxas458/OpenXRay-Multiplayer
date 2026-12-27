@@ -17,6 +17,8 @@ void native_shutdown() noexcept;
 // Native host save pre-hook, before the old package/leases are fenced.
 // Installs the provider even before the first paired inventory action.
 bool prepare_save_provider() noexcept;
+// Native writer must verify frozen group custody after exact role retirement.
+bool checkpoint_capture_current() noexcept;
 // Single-pair current private runtime only. Capture and freeze BEFORE the
 // native travel gate revokes the exact source package/observer links.
 bool route_enabled() noexcept;

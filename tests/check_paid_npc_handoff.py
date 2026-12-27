@@ -37,7 +37,7 @@ provider=text('adapters/openxray16/pending_inventory_native.inc')
 assert 'rewarded_wallet&&' in provider and 'rewarded_wallet<=*after.money' in provider
 assert 'current->money!=expected_money' in provider
 assert 'poll_npc(exact,npc,rewarded_wallet)' in provider
-assert 'runtime().poll_npc(exact,npc)' in provider  # prior poll never permits wallet change
+assert 'lane->poll_npc(exact,npc)' in provider  # prior poll never permits wallet change
 assert 'nh::journal().committed' in provider
 currency=text('adapters/openxray16/personal_currency_native.inc')
 assert 'npc_object,static_cast<const CSE_Abstract*>(stalker),npc->m_money' in currency

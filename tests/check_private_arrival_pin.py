@@ -31,7 +31,7 @@ ordered(seal,'route_frozen(src)', 'world_busy()', 'custody_.engaged()', 'managed
         'custody_.snapshot(*durable)', 'private_route_run::same_capture(src.capture,*retired)')
 assert 'current_anchor()' not in seal # normal travel has already fenced it
 assert 'sealed?route_seal_current(src)' in provider
-assert 'return runtime().route_seal_current(source)' in provider
+assert 'party_runtime().route_seal_current(source):runtime().route_seal_current(source)' in provider
 ordered(native,'const bool sealed=proof&&run->seal(*proof,&pending_inventory::route_source_frozen)',
         'pending_inventory::finish_route_source(source,sealed,false)', 'if(sealed&&retired)return true')
 patched=checkpoint_edits(engine)

@@ -652,7 +652,7 @@ bool publish_local()noexcept{
             // Single atomic group publication precedes the stock-world export.
             // If any participant/ground item is uncertain, the host save is not
             // advertised as a coherent drop-in baseline.
-            if(!personal_checkpoint_native::seal(dir.parent_path(),target,r.recorded_lineage,
+            if(!pending_inventory::checkpoint_capture_current()||!personal_checkpoint_native::seal(dir.parent_path(),target,r.recorded_lineage,
                 {b.level,b.receipt,b.byte_count},exact_native_witness)){
                 notify("Private inventory checkpoint was not verified. New join snapshot withheld.",
                     u8"Личные рюкзаки не подтверждены. Новый общий снимок входа не опубликован.");

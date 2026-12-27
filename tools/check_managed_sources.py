@@ -67,6 +67,7 @@ CHECKS = (
     ("check_original_guest_pstor.py", ""),
     ("check_managed_party_checkpoint_source.py", ""),
     ("check_retired_party_bank_source.py", ""),
+    ("check_multi_live_member_sources.py", ""),
     ("check_managed_consumable_source.py", "flag"),
     ("check_cop_private_consumables.py", "flag"),
     ("check_cop_ground_supply.py", "flag"),

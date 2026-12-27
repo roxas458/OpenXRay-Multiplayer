@@ -24,6 +24,8 @@
 #include "oxrmp/appearance.hpp"
 #include <type_traits>
 #include <atomic>
+#include <utility>
+#include <array>
 
 namespace oxrmp::pending_inventory {
 bool managed_requested() noexcept {
@@ -164,7 +166,15 @@ bool matches_offer(const Anchor& a,const observer_control::Lease& lease,const pe
 Point point(const Fvector& p){return {p.x,p.y,p.z};}
 Fvector vector(const Point& p){Fvector v;v.set(p[0],p[1],p[2]);return v;}
 Capture capture_for_save();void finish_save(bool published);
+// Used by writer probes outside the owner-thread inventory bank. The atomic
+// failure fence survives native teardown until a different completed reader.
+std::atomic<std::uint64_t>& party_fault_load(){static std::atomic<std::uint64_t> failed{0};return failed;}
+void mark_party_fault()noexcept{const auto load=managed_scripted_emission::native_load_serial();party_fault_load().store(load?load:UINT64_MAX,std::memory_order_release);}
+class PartyRuntime;
 class Runtime final {
+    friend class PartyRuntime;
+    const std::optional<personal::Binding> lane_;
+
     std::optional<Anchor> anchor_;
     managed_supply::Handoff custody_;
     managed_supply::RetiredBank retired_;
@@ -212,13 +222,14 @@ class Runtime final {
     std::optional<Anchor> route_anchor_;
     std::optional<private_route_run::Source> route_source_;
     std::thread::id route_thread_{};
-    bool frozen_=false,installed_=false,capture_pending_=false,failed_=false;
+    bool frozen_=false,capture_pending_=false,failed_=false;
     std::atomic<std::uint64_t> managed_failed_load_{0};
     void mark_capture_failed()noexcept{
         failed_=true;
         if(managed_requested()||custody_.engaged()){
             const auto load=managed_scripted_emission::native_load_serial();
             managed_failed_load_.store(load?load:UINT64_MAX,std::memory_order_release);
+            if(lane_)mark_party_fault();
         }
     }
     bool current()const{
@@ -279,8 +290,9 @@ class Runtime final {
         book_=std::move(book);frozen_=false;return true;
     }
 public:
+    explicit Runtime(std::optional<personal::Binding> member={}):lane_(std::move(member)){}
     std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready){
-        if(!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||world_busy())return {};
+        if((lane_&&!same(*lane_,key))||!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||world_busy())return {};
         const auto a=current_anchor(&key);if(!a||!matches_offer(*a,lease,key))return {};
         // Prove the actual stock reader incarnation before a first-member
         // durable write, not only after Store::join/seal_checkpoint created a
@@ -353,7 +365,7 @@ public:
         return custody_.expect_first_survival(owner,*source,audited,pending.receipt,original_pstor);
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
-        if(!custody_.owns(owner)||view_||!read||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
+        if(!custody_.owns(owner)||view_||!read||!known_||!same(*known_,scope.member)||(lane_&&!same(*lane_,scope.member))||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
         view_=std::move(read);view_life_=owner;view_scope_=scope;return true;
     }
     bool bind_reload(lifetime::Mark owner,ReloadApply apply){
@@ -803,9 +815,10 @@ public:
         clear_view();return true;
     }
     bool install(){
-        if(installed_)return true;
+        static bool installed=false; // one global provider; never install a lane-specific callback
+        if(installed)return true;
         if(!personal_checkpoint_native::install(&capture_for_save,&finish_save))return false;
-        installed_=true;return true;
+        installed=true;return true;
     }
     Outcome managed_inspect(const observer_control::Lease& lease,const personal::Binding& key)const{
         if(frozen_||failed_||capture_pending_||route_source_||party_rollback::actions_blocked()||Device.Paused())return Result::busy;
@@ -1025,144 +1038,400 @@ public:
         known_.reset();custody_={};retired_.clear();managed_world_.reset();clear_view();drop_.reset();drop_count_before_.reset();drop_jacket_before_.reset();drop_echo_before_.reset();pickup_.reset();pickup_before_.reset();npc_handoff_.reset();wd::journal().reset_world();wp::journal().reset_world();nh::journal().reset_world();rl::journal().reset_world();
     }
 };
+// Managed roster configuration is durable membership, not the live cohort.
+// A lane exists only after a locally bound observer selects that member. It
+// retains its own audited Handoff on disconnect, never another lane's view.
+enum class CaptureProvider{none,legacy,party};
+CaptureProvider provider=CaptureProvider::none; // owner thread, consumed once
+class PartyRuntime final {
+    std::array<std::unique_ptr<Runtime>,managed_party_limit> lanes_{};
+    bool freezing_{};
+    struct Part{Runtime* lane;private_route_run::Source source;};
+    std::vector<Part> route_parts_;
+    std::vector<managed_supply::MemberImage> save_images_;
+    std::optional<private_route_run::Source> route_;
+    Runtime* find(const personal::Binding& b)const{
+        for(const auto& lane:lanes_)if(lane&&lane->lane_&&same(*lane->lane_,b))return lane.get();
+        return nullptr;
+    }
+    void fault_all()noexcept{
+        mark_party_fault();freezing_=true;
+        for(auto& lane:lanes_)if(lane){lane->mark_capture_failed();lane->frozen_=true;}
+    }
+    // Re-read the same immutable member group and actual stock incarnation
+    // before lending another native body independent custody. A different
+    // configured roster, stock load, or current authority cannot adopt a
+    // retained unsaved lane.
+    bool share_base(const Anchor& a,const managed_supply::TransportWorld& live)const{
+        const personal::Store store(a.root);
+        const auto group=store.load_checkpoint(a.package.target,a.package.campaign,a.key());
+        for(const auto& lane:lanes_)if(lane&&lane->custody_.engaged()){
+            const auto* base=lane->custody_.base_source();
+            if(!base||lane->failed_||lane->frozen_||lane->pending_first_||lane->capture_pending_||lane->route_source_||
+               !exact_group(group,a.party,true)||!same_members(base->group,group.members)||
+               !resident_inventory::same_checkpoint(base->checkpoint,a.key())||!lane->managed_world_||
+               !managed_supply::same_stock_world(*lane->managed_world_,live)||
+               (lane->custody_.live()&&lane->managed_world_->epoch!=live.epoch)||lane->managed_world_->epoch>live.epoch)return false;
+        }
+        return true;
+    }
+    // Stock writer/Registry also checks actual native physics and ruck. Check
+    // the complete currently acknowledged physical cohort independently here:
+    // each live Handoff must match one exact socket, native role and mounted
+    // resource owner. Offline retained lanes don't manufacture an ACK.
+    bool live_quorum()const{
+        const auto authority=native::companion_authority();
+        if(!authority.open())return false;
+        const auto actual=authority.endpoint->native_guest_party_members();
+        const auto count=std::count_if(lanes_.begin(),lanes_.end(),[](const auto& lane){return lane&&lane->custody_.live();});
+        if(!count)return !actual||actual->empty();
+        if(!actual||actual->size()!=static_cast<std::size_t>(count)||actual->size()>managed_party_limit)return false;
+        Roster matched;
+        for(const auto& row:*actual){
+            if(std::any_of(matched.begin(),matched.end(),[&](const auto& member){return same(member,row.binding);}))return false;
+            matched.push_back(row.binding);
+            const auto* lane=find(row.binding);
+            if(!lane||!lane->custody_.live()||!lane->view_scope_||!lane->view_||lane->failed_||lane->pending_first_||
+               !lane->custody_.owns(lane->view_life_))return false;
+            const auto& s=*lane->view_scope_;const auto& ack=row.acknowledged;
+            if(!guest_story::valid(s)||!s.managed||!native_guest_role::valid(ack)||!row.lease.alive()||
+               !s.lease_life.same(row.lease.body_lifetime())||s.peer!=row.lease.peer()||s.session!=authority.session||
+               s.session!=row.lease.session()||s.generation!=authority.world||s.generation!=row.lease.world()||
+               !same(s.member,row.binding)||ack.scope.identity.member!=s.member.player()||ack.scope.identity.id!=s.native_actor||
+               ack.scope.identity.native_client!=s.native_client||ack.scope.identity.birth!=s.managed->birth||
+               ack.scope.grant!=s.managed->grant||ack.solved.role!=s.managed->role)return false;
+            for(const auto& other:lanes_)if(other&&other.get()!=lane&&other->custody_.live()&&
+                (!other->view_scope_||!guest_story::coexist_managed(s,*other->view_scope_)))return false;
+        }
+        return native::companion_authority()==authority;
+    }
+    bool begin_group_capture(){
+        if(freezing_||route_||world_busy()||faulted()||!live_quorum())return false;
+        for(const auto& lane:lanes_)if(lane&&(lane->failed_||lane->frozen_||lane->capture_pending_||lane->route_source_||lane->pending_first_))return false;
+        freezing_=true;
+        for(auto& lane:lanes_)if(lane&&lane->custody_.engaged()){lane->frozen_=true;lane->capture_pending_=true;}
+        return true;
+    }
+    std::optional<managed_supply::MemberImage> group_capture(const Runtime& lane)const{
+        if(!lane.custody_.engaged()||!lane.capture_pending_||!lane.frozen_||lane.failed_||!lane.managed_world_||!lane.known_)return {};
+        const auto current=live_transport_world();const auto a=lane.active_anchor();
+        if(!current||!managed_supply::same_stock_world(*lane.managed_world_,*current))return {};
+        if(a){
+            auto durable=lane.managed_source(*a);
+            auto actual=durable?lane.managed_capture(*durable):std::nullopt;
+            if(!actual||!durable||lane.managed_world_->epoch!=current->epoch)return {};
+            return managed_supply::MemberImage{std::move(*durable),*current,std::move(*actual)};
+        }
+        if(party_rollback::host_local_package()||lane.custody_.live())return {};
+        const auto party=dropin_member::party_bindings(dropin_local::configured(),current->profile,current->campaign);
+        const auto* old=lane.custody_.retired_source();
+        if(!old||!party)return {};
+        auto rebound=managed_supply::transport_rebind_capture(lane.custody_,*lane.managed_world_,*current,*lane.known_,*party);
+        if(!rebound)return {};
+        return managed_supply::MemberImage{*old,*current,std::move(*rebound)};
+    }
+public:
+    bool active()const noexcept{return std::any_of(lanes_.begin(),lanes_.end(),[](const auto& lane){return lane&&lane->custody_.engaged();});}
+    bool selected()const noexcept{return std::any_of(lanes_.begin(),lanes_.end(),[](const auto& lane){return bool(lane);});}
+    bool faulted()const noexcept{
+        // Never iterate owner-thread pointers from a writer probe.
+        const auto failed=party_fault_load().load(std::memory_order_acquire);
+        const auto load=managed_scripted_emission::native_load_serial();
+        return failed==UINT64_MAX?!load:failed&&(!load||load<=failed);
+    }
+    Runtime* for_owner(lifetime::Mark owner)const{
+        if(!owner.alive())return nullptr;
+        Runtime* found=nullptr;
+        for(const auto& lane:lanes_)if(lane&&lane->custody_.owns(owner)){if(found)return nullptr;found=lane.get();}
+        return found;
+    }
+    Runtime* for_scope(const guest_story::Scope& exact)const{
+        if(freezing_||provider!=CaptureProvider::none||!guest_story::valid(exact))return nullptr;
+        auto* lane=find(exact.member);
+        return lane&&lane->view_scope_&&lane->custody_.owns(lane->view_life_)&&guest_story::same_owner_scope(*lane->view_scope_,exact)?lane:nullptr;
+    }
+    bool independent(lifetime::Mark owner,const guest_story::Scope& scope)const{
+        const auto* lane=for_owner(owner);
+        if(!lane||!lane->lane_||!same(*lane->lane_,scope.member)||!guest_story::valid(scope)||freezing_)return false;
+        for(const auto& other:lanes_)if(other&&other.get()!=lane&&other->custody_.live()&&
+            (!other->view_scope_||!guest_story::coexist_managed(scope,*other->view_scope_)))return false;
+        return true;
+    }
+    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& binding,lifetime::Mark owner,const Witness& first_equipment){
+        if(freezing_||provider!=CaptureProvider::none||route_||faulted()||world_busy()||for_owner(owner))return {};
+        const auto a=current_anchor(&binding);const auto live=live_transport_world();
+        const auto paired=native::observer_action_binding(lease);
+        if(!a||a->party.size()<2||!live||!paired||!same(*paired,binding)||!matches_offer(*a,lease,binding)||!share_base(*a,*live))return {};
+        auto* lane=find(binding);
+        if(!lane)for(auto& vacant:lanes_)if(!vacant){vacant=std::make_unique<Runtime>(binding);lane=vacant.get();break;}
+        return lane?lane->acquire(lease,binding,owner,first_equipment):std::nullopt;
+    }
+    Capture capture(){
+        const Capture blocked{CaptureState::blocked,{},{},{}};
+        if(!begin_group_capture())return blocked;
+        try{
+            std::vector<managed_supply::MemberImage> images;
+            for(const auto& lane:lanes_)if(lane&&lane->custody_.engaged()){
+                auto image=group_capture(*lane);if(!image){fault_all();return blocked;}images.push_back(std::move(*image));
+            }
+            auto result=managed_supply::merge_member_images(images);
+            if(result&&live_quorum()&&!world_busy()){save_images_=std::move(images);return std::move(*result);}
+        }catch(...){}
+        fault_all();return blocked;
+    }
+    bool checkpoint_capture_current()const{
+        // The native writer has retired the old actual CSEs and actors. Its
+        // earlier value capture is publishable only if EACH exact Handoff
+        // now retains precisely the audited bag sampled before that fence.
+        if(!freezing_||faulted()||save_images_.empty()||world_busy())return false;
+        std::size_t count=0;
+        for(const auto& lane:lanes_)if(lane&&lane->custody_.engaged()){
+            if(!lane->lane_||lane->custody_.live()||lane->failed_||!lane->capture_pending_)return false;
+            const auto part=std::find_if(save_images_.begin(),save_images_.end(),[&](const auto& image){return same(image.durable.member.key,*lane->lane_);});
+            if(part==save_images_.end())return false;
+            const personal::Store store(part->world.root);
+            auto original=store.load_checkpoint(part->durable.profile,part->durable.campaign,part->durable.checkpoint);
+            if(original.status!=personal::Status::restored||!same_members(original.members,part->durable.group))return false;
+            const auto actual=lane->custody_.snapshot(part->durable);
+            if(!actual||!private_route_run::same_capture(part->capture,*actual))return false;
+            ++count;
+        }
+        return count==save_images_.size();
+    }
+    void finish(bool published){
+        if(!freezing_)return;
+        save_images_.clear();
+        for(auto& lane:lanes_)if(lane)lane->finish(published);
+        if(!published){fault_all();return;}
+        // Writer retirement has finished. No old short-lived callback is
+        // retained; each stable member re-reads the newly sealed group.
+        for(auto& lane:lanes_)lane.reset();
+        freezing_=false;
+    }
+    private_route_run::Source prepare_route(){
+        using SR=private_route_run::Source;
+        const SR blocked{{CaptureState::blocked,{},{},{}},{},{},{}};
+        if(freezing_||provider!=CaptureProvider::none||route_||faulted()||world_busy()||!live_quorum())return blocked;
+        freezing_=true;
+        try{
+            std::vector<managed_supply::MemberImage> images;
+            for(auto& lane:lanes_)if(lane&&lane->custody_.engaged()){
+                auto part=lane->prepare_route();
+                if(part.capture.state!=CaptureState::captured||!part.owner||!lane->route_anchor_||!lane->managed_world_){fault_all();return blocked;}
+                auto durable=lane->managed_source(*lane->route_anchor_);
+                if(!durable){fault_all();return blocked;}
+                images.push_back({std::move(*durable),*lane->managed_world_,part.capture});
+                route_parts_.push_back({lane.get(),std::move(part)});
+            }
+            auto merged=managed_supply::merge_member_images(images);
+            if(!merged||!live_quorum()||route_parts_.empty()){fault_all();return blocked;}
+            const auto& first=route_parts_.front().source;
+            for(const auto& part:route_parts_)if(!part.source.owner||!personal_route_carry::same_owner(*first.owner,*part.source.owner)||
+                !personal_route_carry::same_key(first.baseline,part.source.baseline)||first.root!=part.source.root){fault_all();return blocked;}
+            route_=SR{std::move(*merged),first.owner,first.baseline,first.root};
+            if(!route_current(*route_)){fault_all();return blocked;}
+            return *route_;
+        }catch(...){fault_all();return blocked;}
+    }
+    bool route_current(const private_route_run::Source& source)const{
+        if(!route_||!freezing_||faulted()||!private_route_run::same_source(*route_,source)||!live_quorum()||world_busy()||route_parts_.empty())return false;
+        for(const auto& part:route_parts_)if(!part.lane->route_current(part.source))return false;
+        return live_quorum();
+    }
+    bool route_seal_current(const private_route_run::Source& source)const{
+        if(!route_||!freezing_||faulted()||!private_route_run::same_source(*route_,source)||world_busy()||route_parts_.empty())return false;
+        for(const auto& part:route_parts_)if(!part.lane->route_seal_current(part.source))return false;
+        return true;
+    }
+    bool finish_route(const private_route_run::Source& source,bool sealed,bool unchanged){
+        const bool current=sealed?route_seal_current(source):(unchanged&&route_current(source));
+        if(!current){fault_all();return false;}
+        bool ok=true;
+        for(const auto& part:route_parts_)if(!part.lane->finish_route(part.source,sealed,unchanged))ok=false;
+        route_.reset();route_parts_.clear();
+        if(!ok){fault_all();return false;}
+        if(sealed)for(auto& lane:lanes_)lane.reset();
+        freezing_=false;return true;
+    }
+    bool route_selected()const noexcept{return bool(route_)||!route_parts_.empty();}
+    Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind){
+        if(freezing_||provider!=CaptureProvider::none)return Result::busy;
+        auto* lane=find(key);
+        return lane?lane->handle(lease,key,kind):Outcome{Result::denied};
+    }
+    void abort_npc()noexcept{
+        if(!typed_stock_quest::native::npc_handoff_active())return;
+        for(auto& lane:lanes_)if(lane&&lane->npc_handoff_){lane->abort_npc();return;}
+        if(nh::journal().blocked())fault_all();
+    }
+    void shutdown(){
+        route_parts_.clear();route_.reset();save_images_.clear();freezing_=false;
+        for(auto& lane:lanes_)if(lane){lane->shutdown();lane.reset();}
+    }
+};
 Runtime& runtime(){static Runtime instance;return instance;}
-Capture capture_for_save(){try{return runtime().capture();}catch(...){return {CaptureState::blocked,{},{},{}};}}
-void finish_save(bool published){try{runtime().finish(published);}catch(...){}}
+PartyRuntime& party_runtime(){static PartyRuntime party;return party;}
+Runtime* for_owner(lifetime::Mark owner){return party_runtime().selected()?party_runtime().for_owner(owner):&runtime();}
+Runtime* for_scope(const guest_story::Scope& exact){return party_runtime().selected()?party_runtime().for_scope(exact):&runtime();}
+Capture capture_for_save(){
+    try{
+        provider=party_runtime().active()?CaptureProvider::party:CaptureProvider::legacy;
+        return provider==CaptureProvider::party?party_runtime().capture():runtime().capture();
+    }catch(...){return {CaptureState::blocked,{},{},{}};}
+}
+void finish_save(bool published){
+    try{
+        switch(std::exchange(provider,CaptureProvider::none)){
+        case CaptureProvider::party:party_runtime().finish(published);break;
+        case CaptureProvider::legacy:runtime().finish(published);break;
+        case CaptureProvider::none:break;
+        }
+    }catch(...){}
+}
 }
 std::optional<personal::State> acquire_managed(const observer_control::Lease& l,const personal::Binding& b,lifetime::Mark m,const Witness& first_equipment_ready) noexcept {
-    try{return runtime().acquire(l,b,m,first_equipment_ready);}catch(...){return {};}
+    try{
+        if(provider!=CaptureProvider::none)return {};
+        const auto anchor=current_anchor(&b);
+        if(!anchor)return {};
+        if(anchor->party.size()>1||party_runtime().selected())return party_runtime().acquire(l,b,m,first_equipment_ready);
+        return runtime().acquire(l,b,m,first_equipment_ready);
+    }catch(...){return {};}
 }
 bool managed_first_pending(lifetime::Mark m) noexcept{
-    try{return runtime().first_pending(m);}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->first_pending(m);return {};}catch(...){return false;}
 }
 bool managed_survival_bound(lifetime::Mark owner,const std::optional<managed_survival::Snapshot>& live) noexcept{
-    try{return runtime().survival_bound(owner,live);}catch(...){return false;}
+    try{if(auto* lane=for_owner(owner))return lane->survival_bound(owner,live);return {};}catch(...){return false;}
 }
 bool confirm_managed_first(lifetime::Mark m,const personal::State& audited) noexcept{
-    try{return runtime().confirm_first(m,audited);}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->confirm_first(m,audited);return {};}catch(...){return false;}
 }
 bool bind_managed_view(lifetime::Mark m,const guest_story::Scope& scope,ManagedView read) noexcept {
-    try{return runtime().bind_view(m,scope,std::move(read));}catch(...){return false;}
+    try{
+        if(party_runtime().selected()&&!party_runtime().independent(m,scope))return false;
+        if(auto* lane=for_owner(m))return lane->bind_view(m,scope,std::move(read));return false;
+    }catch(...){return false;}
 }
 bool bind_managed_reload(lifetime::Mark m,ReloadApply apply)noexcept{
-    try{return runtime().bind_reload(m,std::move(apply));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_reload(m,std::move(apply));return {};}catch(...){return false;}
 }
 bool managed_reload_pm_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().reload_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->reload_available(exact);return {};}catch(...){return false;}
 }
 ReloadOutcome managed_reload_pm(const guest_story::Scope& exact)noexcept{
-    try{return runtime().reload_pm(exact);}catch(...){rl::journal().fail();return {rl::Status::recovery,{}};}
+    try{if(auto* lane=for_scope(exact))return lane->reload_pm(exact);return {};}catch(...){rl::journal().fail();return {rl::Status::recovery,{}};}
 }
 bool managed_reload_pm_provider_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().reload_provider_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->reload_provider_available(exact);return {};}catch(...){return false;}
 }
 bool bind_managed_hand(lifetime::Mark m,HandApply apply)noexcept{
-    try{return runtime().bind_hand(m,std::move(apply));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_hand(m,std::move(apply));return {};}catch(...){return false;}
 }
 bool managed_pm_hand_provider_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().hand_provider_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->hand_provider_available(exact);return {};}catch(...){return false;}
 }
 bool managed_pm_hand_available(const guest_story::Scope& exact,bool equip)noexcept{
-    try{return runtime().hand_available(exact,equip);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->hand_available(exact,equip);return {};}catch(...){return false;}
 }
 HandOutcome managed_pm_hand(const guest_story::Scope& exact,bool equip)noexcept{
-    try{return runtime().hand_pm(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+    try{if(auto* lane=for_scope(exact))return lane->hand_pm(exact,equip);return {};}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
 }
 bool bind_managed_echo_active(lifetime::Mark m,HandApply apply,EchoReady ready)noexcept{
-    try{return runtime().bind_echo_active(m,std::move(apply),std::move(ready));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_echo_active(m,std::move(apply),std::move(ready));return {};}catch(...){return false;}
 }
 bool managed_echo_active_available(const guest_story::Scope& exact,bool equip)noexcept{
-    try{return runtime().echo_available(exact,equip);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->echo_available(exact,equip);return {};}catch(...){return false;}
 }
 HandOutcome managed_echo_active(const guest_story::Scope& exact,bool equip)noexcept{
-    try{return runtime().activate_echo(exact,equip);}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+    try{if(auto* lane=for_scope(exact))return lane->activate_echo(exact,equip);return {};}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
 }
 bool managed_jacket_damage_source(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before)noexcept{
-    try{return runtime().jacket_damage_source(exact,owner,before);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->jacket_damage_source(exact,owner,before);return {};}catch(...){return false;}
 }
 bool settle_managed_jacket_damage(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before,
         const personal::State& after,managed_supply::armor_wear::Receipt& receipt)noexcept{
-    try{return runtime().settle_jacket_damage(exact,owner,before,after,receipt);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->settle_jacket_damage(exact,owner,before,after,receipt);return {};}catch(...){return false;}
 }
 bool managed_equipment_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
-    try{return runtime().equipment_postcondition_fault(exact,owner);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->equipment_postcondition_fault(exact,owner);return {};}catch(...){return false;}
 }
 bool bind_managed_debit(lifetime::Mark m,DebitRead read,DebitApply apply)noexcept{
-    try{return runtime().bind_debit(m,std::move(read),std::move(apply));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_debit(m,std::move(read),std::move(apply));return {};}catch(...){return false;}
 }
 bool bind_managed_world_drop(lifetime::Mark m,WorldBegin begin,WorldPoll poll)noexcept{
-    try{return runtime().bind_drop(m,std::move(begin),std::move(poll));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_drop(m,std::move(begin),std::move(poll));return {};}catch(...){return false;}
 }
 wd::Outcome begin_managed_world_drop(const guest_story::Scope& exact,personal::Kind kind)noexcept{
-    try{return runtime().begin_drop(exact,kind);}catch(...){wd::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->begin_drop(exact,kind);return {};}catch(...){wd::journal().fail();return {wd::Status::recovery};}
 }
 wd::Outcome poll_managed_world_drop(const guest_story::Scope& exact)noexcept{
-    try{return runtime().poll_drop(exact);}catch(...){wd::journal().fail();wp::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->poll_drop(exact);return {};}catch(...){wd::journal().fail();wp::journal().fail();return {wd::Status::recovery};}
 }
 bool bind_managed_world_pickup(lifetime::Mark m,PickupBegin begin,PickupPoll poll)noexcept{
-    try{return runtime().bind_pickup(m,std::move(begin),std::move(poll));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_pickup(m,std::move(begin),std::move(poll));return {};}catch(...){return false;}
 }
 bool managed_world_jacket_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().jacket_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->jacket_available(exact);return {};}catch(...){return false;}
 }
 bool managed_world_echo_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().echo_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->echo_available(exact);return {};}catch(...){return false;}
 }
 bool managed_world_medusa_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().medusa_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->medusa_available(exact);return {};}catch(...){return false;}
 }
 bool managed_world_jacket_drop_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().jacket_drop_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->jacket_drop_available(exact);return {};}catch(...){return false;}
 }
 bool managed_world_echo_drop_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().echo_drop_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->echo_drop_available(exact);return {};}catch(...){return false;}
 }
 bool managed_world_pickup_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().pickup_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->pickup_available(exact);return {};}catch(...){return false;}
 }
 wd::Outcome begin_managed_world_pickup(const guest_story::Scope& exact,personal::Kind kind)noexcept{
-    try{return runtime().begin_pickup(exact,kind);}catch(...){wp::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->begin_pickup(exact,kind);return {};}catch(...){wp::journal().fail();return {wd::Status::recovery};}
 }
 bool bind_managed_npc_handoff(lifetime::Mark m,NpcBegin begin,NpcPoll poll)noexcept{
-    try{return runtime().bind_npc(m,std::move(begin),std::move(poll));}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->bind_npc(m,std::move(begin),std::move(poll));return {};}catch(...){return false;}
 }
 bool managed_world_box_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().box_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->box_available(exact);return {};}catch(...){return false;}
 }
 wd::Outcome begin_managed_box_pickup(const guest_story::Scope& exact,personal::Kind kind)noexcept{
-    try{return runtime().begin_pickup(exact,kind,true);}catch(...){wp::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->begin_pickup(exact,kind,true);return {};}catch(...){wp::journal().fail();return {wd::Status::recovery};}
 }
 bool managed_world_bandage_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().bandage_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->bandage_available(exact);return {};}catch(...){return false;}
 }
 // Native ordinary supply readiness; actions require their separately negotiated OV11 operation.
 bool managed_world_antirad_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().antirad_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->antirad_available(exact);return {};}catch(...){return false;}
 }
 // As for antirad: no legacy OV11 command is reinterpreted as a food action.
 bool managed_world_food_available(const guest_story::Scope& exact,personal::Kind kind)noexcept{
-    try{return runtime().food_available(exact,kind);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->food_available(exact,kind);return {};}catch(...){return false;}
 }
 bool managed_npc_handoff_available(const guest_story::Scope& exact)noexcept{
-    try{return runtime().npc_available(exact);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->npc_available(exact);return {};}catch(...){return false;}
 }
 NpcHandoffOutcome managed_npc_handoff_begin(const guest_story::Scope& exact,CGameObject& npc,const DebitPlan& plan)noexcept{
-    try{return runtime().begin_npc(exact,npc,plan);}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->begin_npc(exact,npc,plan);return {};}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
 }
 NpcHandoffOutcome managed_npc_handoff_poll(const guest_story::Scope& exact,CGameObject& npc)noexcept{
-    try{return runtime().poll_npc(exact,npc);}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
+    try{if(auto* lane=for_scope(exact))return lane->poll_npc(exact,npc);return {};}catch(...){wd::journal().fail();nh::journal().fail();return {wd::Status::recovery};}
 }
 bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc,const NpcHandoffReceipt& receipt,bool committed,std::optional<std::uint32_t> rewarded_wallet)noexcept{
-    try{return runtime().finish_npc(exact,npc,receipt,committed,rewarded_wallet);}catch(...){wd::journal().fail();nh::journal().fail();return false;}
+    try{if(auto* lane=for_scope(exact))return lane->finish_npc(exact,npc,receipt,committed,rewarded_wallet);return {};}catch(...){wd::journal().fail();nh::journal().fail();return false;}
 }
-void managed_npc_handoff_abort()noexcept{runtime().abort_npc();}
+void managed_npc_handoff_abort()noexcept{if(party_runtime().selected())party_runtime().abort_npc();else runtime().abort_npc();}
 bool managed_world_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
-    try{return runtime().world_readback_fault(exact,owner);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->world_readback_fault(exact,owner);return {};}catch(...){return false;}
 }
 bool managed_world_drop_blocked()noexcept{return world_busy();}
-bool managed_checkpoint_faulted()noexcept{return runtime().checkpoint_faulted();}
+bool managed_checkpoint_faulted()noexcept{return runtime().checkpoint_faulted()||party_runtime().faulted();}
 bool checkpoint_managed(const observer_control::Lease& lease,const personal::Binding& member,lifetime::Mark owner,const personal::State& audited)noexcept{
-    try{return runtime().checkpoint_managed(lease,member,owner,audited);}catch(...){return false;}
+    try{if(auto* lane=for_owner(owner))return lane->checkpoint_managed(lease,member,owner,audited);return {};}catch(...){return false;}
 }
 bool managed_discharge_custody_current(const lifetime::Mark& transaction)noexcept{
     using namespace managed_supply;
@@ -1170,22 +1439,28 @@ bool managed_discharge_custody_current(const lifetime::Mark& transaction)noexcep
         !world_pickup::journal().blocked()&&!npc_handoff::journal().blocked();
 }
 std::optional<DebitPlan> managed_debit_plan(const guest_story::Scope& exact,const personal::State& expected,personal::Kind kind,u16 count)noexcept{
-    try{return runtime().plan_debit(exact,expected,kind,count);}catch(...){return {};}
+    try{if(auto* lane=for_scope(exact))return lane->plan_debit(exact,expected,kind,count);return {};}catch(...){return {};}
 }
 bool managed_debit_commit(const guest_story::Scope& exact,const DebitPlan& plan)noexcept{
-    try{return runtime().commit_debit(exact,plan);}catch(...){return false;}
+    try{if(auto* lane=for_scope(exact))return lane->commit_debit(exact,plan);return {};}catch(...){return false;}
 }
 std::optional<personal::State> sample_managed(const guest_story::Scope& expected) noexcept {
-    try{return runtime().view(expected);}catch(...){return {};}
+    try{if(auto* lane=for_scope(expected))return lane->view(expected);return {};}catch(...){return {};}
 }
-void abandon_managed(lifetime::Mark m) noexcept {runtime().abandon(m);}
+void abandon_managed(lifetime::Mark m) noexcept {if(auto* lane=for_owner(m))lane->abandon(m);}
 bool retire_managed(lifetime::Mark m,const personal::State& s) noexcept {
-    try{return runtime().retire(m,s);}catch(...){return false;}
+    try{if(auto* lane=for_owner(m))return lane->retire(m,s);return {};}catch(...){return false;}
 }
 Outcome handle(const observer_control::Lease& lease,const personal::Binding& key,Kind kind)noexcept{
-    try{return runtime().handle(lease,key,kind);}catch(...){return Result::denied;}
+    try{
+        if(party_runtime().selected())return party_runtime().handle(lease,key,kind);
+        return runtime().handle(lease,key,kind);
+    }catch(...){return Result::denied;}
 }
-void native_shutdown()noexcept{try{runtime().shutdown();}catch(...){}}
+void native_shutdown()noexcept{try{party_runtime().shutdown();runtime().shutdown();provider=CaptureProvider::none;}catch(...){}}
+bool checkpoint_capture_current()noexcept{
+    try{return provider!=CaptureProvider::party||party_runtime().checkpoint_capture_current();}catch(...){return false;}
+}
 bool prepare_save_provider()noexcept{
     try{return !managed_world_drop_blocked()&&(approval()==Approval::off||runtime().install());}catch(...){return false;}
 }
@@ -1194,11 +1469,11 @@ bool route_enabled()noexcept{
     catch(...){return false;}
 }
 private_route_run::Source prepare_route_source()noexcept{
-    try{return runtime().prepare_route();}catch(...){return {{CaptureState::blocked,{},{},{}},{},{},{}};}
+    try{return party_runtime().active()?party_runtime().prepare_route():runtime().prepare_route();}catch(...){return {{CaptureState::blocked,{},{},{}},{},{},{}};}
 }
-bool route_source_current(const private_route_run::Source& source)noexcept{try{return runtime().route_current(source);}catch(...){return false;}}
-bool route_source_frozen(const private_route_run::Source& source)noexcept{try{return runtime().route_seal_current(source);}catch(...){return false;}}
+bool route_source_current(const private_route_run::Source& source)noexcept{try{return party_runtime().route_selected()?party_runtime().route_current(source):runtime().route_current(source);}catch(...){return false;}}
+bool route_source_frozen(const private_route_run::Source& source)noexcept{try{return party_runtime().route_selected()?party_runtime().route_seal_current(source):runtime().route_seal_current(source);}catch(...){return false;}}
 bool finish_route_source(const private_route_run::Source& source,bool sealed,bool unchanged)noexcept{
-    try{return runtime().finish_route(source,sealed,unchanged);}catch(...){return false;}
+    try{return party_runtime().route_selected()?party_runtime().finish_route(source,sealed,unchanged):runtime().finish_route(source,sealed,unchanged);}catch(...){return false;}
 }
 }

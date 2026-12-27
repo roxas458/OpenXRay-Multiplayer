@@ -74,3 +74,7 @@ must match independently. A guest death must request the same verified
 common rollback. This is sequential guest admission only; simultaneous
 native owner replication and multi-live quorum remain unverified and
 conservatively gated.
+
+### Independent live member custody
+
+For an explicitly provisioned two/three-guest group the native inventory host now selects a fixed member lane for each exact local binding, never another participant's mutable callbacks. Native actor, CSE, inventory, info-owner, role and mark independence are checked before binding a second view. Retired lanes retain their own audited Handoff on same-stock disconnect. The group writer independently checks the complete acknowledged live cohort, freezes all engaged lanes, and merges only each lane's selected audited row from the same immutable group and stock-reader incarnation. Offline rows remain exactly as recorded. After stock retirement and before publishing a new baseline, every frozen row must still equal its independently retired Handoff; a mismatch withholds the group. Coordinated travel performs the equivalent per-lane inverse proof. Legacy one-member capture remains on the original provider. These are native source-level persistence paths, not evidence that simultaneous physical admission or a retail Windows playthrough has succeeded; existing guarded gameplay and mutation admission remain unchanged.

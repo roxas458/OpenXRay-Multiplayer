@@ -17,7 +17,7 @@ post=between(r,'bool equipment_postcondition_fault(','bool bind_debit(')
 ordered(post,'guest_story::live(exact)','exact.role!=guest_story::Role::managed_host_participant','view_scope_','guest_story::same_owner_scope','view_life_.same(owner)','custody_.owns(owner)','rl::journal().fault_after(owner)','world_fault()')
 assert 'rl::journal().blocked()' in r[r.index('bool world_busy()'):r.index('namespace fs=')]
 assert 'rl::journal().reset_world()' in r[r.index('void shutdown()'):]
-assert 'return runtime().equipment_postcondition_fault(exact,owner)' in r
+assert 'return lane->equipment_postcondition_fault(exact,owner)' in r
 assert 'pending_inventory::managed_world_drop_blocked()' in read(a+'party_rollback_runtime.inc')
 reg=read(a+'managed_medkit_registry.inc')
 gear=between(reg,'if(na::weapon_verb(verb))','// H/G/F')

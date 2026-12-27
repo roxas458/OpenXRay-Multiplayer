@@ -119,6 +119,7 @@ class Handoff {
 public:
     bool engaged()const noexcept{return bool(base_);}
     bool live()const noexcept{return borrowed_;}
+    const Source* base_source()const noexcept{return base_?&*base_:nullptr;}
     // Only an actually audited retired body has a retained value. Expose
     // its immutable source identity, never an old CActor or Endpoint.
     const Source* retired_source()const noexcept{return base_&&captured_&&!borrowed_?&*base_:nullptr;}
@@ -292,6 +293,43 @@ inline bool same_stock_world(const TransportWorld& old,const TransportWorld& liv
 }
 inline bool continued_transport_world(const TransportWorld& old,const TransportWorld& live){
     return same_stock_world(old,live)&&live.epoch>old.epoch;
+}
+// A separately audited native Handoff image selects exactly one row of the
+// complete immutable group. Do not select one live actor as the party's
+// inventory authority or allow a participant to supply other members' state.
+struct MemberImage {
+    Source durable;
+    TransportWorld world;
+    personal_checkpoint_native::Capture capture;
+};
+inline std::optional<personal_checkpoint_native::Capture> merge_member_images(const std::vector<MemberImage>& images){
+    using namespace personal_checkpoint_native;
+    using namespace pending_inventory;
+    if(images.empty()||images.size()>managed_party_limit)return {};
+    const auto& base=images.front().durable;
+    const auto& world=images.front().world;
+    if(base.group.size()<2||!valid(base)||!world.valid()||!same_profile(base.profile,world.profile)||base.campaign!=world.campaign)return {};
+    auto group=base.group;
+    Roster replaced;
+    for(const auto& image:images){
+        const auto& src=image.durable;const auto& result=image.capture;
+        if(!valid(src)||!same_profile(base.profile,src.profile)||base.campaign!=src.campaign||
+           !resident_inventory::same_checkpoint(base.checkpoint,src.checkpoint)||!same_members(base.group,src.group)||
+           !same_stock_world(world,image.world)||world.epoch!=image.world.epoch||
+           result.state!=CaptureState::captured||!same_profile(src.profile,result.profile)||src.campaign!=result.campaign||
+           result.members.size()!=base.group.size()||std::any_of(replaced.begin(),replaced.end(),[&](const auto& k){return resident_inventory::same(k,src.member.key);}))return {};
+        for(const auto& old:base.group){
+            const auto* row=select_member(result.members,old.key);
+            if(!row||row->expected_revision!=old.expected_revision||!managed_state(row->state)||
+               (!resident_inventory::same(old.key,src.member.key)&&!(row->state==old.state)))return {};
+        }
+        const auto* new_row=select_member(result.members,src.member.key);
+        if(!new_row)return {};
+        auto target=std::find_if(group.begin(),group.end(),[&](const auto& row){return resident_inventory::same(row.key,src.member.key);});
+        if(target==group.end())return {};
+        target->state=new_row->state;replaced.push_back(src.member.key);
+    }
+    return Capture{CaptureState::captured,base.profile,base.campaign,std::move(group)};
 }
 // The protected native body registry still admits one active body. Keep
 // each already AUDITED retired guest separately while another configured

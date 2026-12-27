@@ -64,6 +64,32 @@ int main(){
         managed_supply::RetiredBank bank;
         const managed_supply::TransportWorld native_world{profile,{{1,2},{3,4}},campaign,group_root,11,45,0,9};
         CHECK(native_world.valid());
+        // Two actual independent live Handoffs capture the same immutable
+        // three-member group. The third (offline) bag must remain unchanged.
+        {
+            managed_supply::Handoff a,b; lifetime::Owner ao,bo;
+            const auto* low_base=pi::select_member(*initial,*low);CHECK(low_base);
+            const managed_supply::Source b_source{profile,campaign,checkpoint,*low_base,*initial};
+            auto av=a.acquire(source,ao.mark());auto bv=b.acquire(b_source,bo.mark());CHECK(av&&bv);
+            av->money=123;bv->money=456;
+            const auto ac=a.snapshot_live(source,ao.mark(),*av),bc=b.snapshot_live(b_source,bo.mark(),*bv);
+            CHECK(ac&&bc&&!a.snapshot_live(source,bo.mark(),*av)&&!b.snapshot_live(b_source,ao.mark(),*bv));
+            std::vector<managed_supply::MemberImage> parts{{source,native_world,*ac},{b_source,native_world,*bc}};
+            const auto merged=managed_supply::merge_member_images(parts);CHECK(merged);
+            CHECK(pi::select_member(merged->members,*key)->state.money==123);
+            CHECK(pi::select_member(merged->members,*low)->state.money==456);
+            CHECK(pi::select_member(merged->members,*high)->state==pi::select_member(*initial,*high)->state);
+            auto tampered=parts;for(auto& row:tampered[0].capture.members)if(ri::same(row.key,*high))row.state.money=1;
+            CHECK(!managed_supply::merge_member_images(tampered));
+            tampered=parts;tampered[1].world.stock_load++;CHECK(!managed_supply::merge_member_images(tampered));
+            tampered=parts;tampered[1].world.epoch++;CHECK(!managed_supply::merge_member_images(tampered));
+            tampered=parts;tampered[1].durable.checkpoint.receipt++;CHECK(!managed_supply::merge_member_images(tampered));
+            tampered=parts;tampered[1].capture.members.front().expected_revision++;CHECK(!managed_supply::merge_member_images(tampered));
+            tampered=parts;tampered[1]=tampered[0];CHECK(!managed_supply::merge_member_images(tampered));
+            CHECK(a.retire(ao.mark(),*av)&&b.retire(bo.mark(),*bv));
+            parts[0].capture=*a.snapshot(source);parts[1].capture=*b.snapshot(b_source);
+            CHECK(pi::same_members(managed_supply::merge_member_images(parts)->members,merged->members));
+        }
         CHECK(bank.stash(custody,native_world)&&!custody.engaged()&&bank.contains(*key));
         const auto* low_row=pi::select_member(*initial,*low);CHECK(low_row);
         const managed_supply::Source low_source{profile,campaign,checkpoint,*low_row,*initial};
