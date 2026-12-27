@@ -176,10 +176,13 @@ inline bool ordinary(u16 id,CGameObject* object)noexcept{
 // Anomaly-owned artefacts are not ordinary loose objects. The actual original
 // binder owns their path/point rows and counted population until stock take.
 // This closed lane reproduces only the exact original removal bookkeeping,
-// in a verified PDA no-op branch (Zaton/Pripyat, scanner flag absent). We do
-// not invoke the canonical actor's pickup callback or fabricate its statistics.
+// in the exact original finite PDA branch without map writes. Preserve
+// the real scanner flags, do not invoke actor0's pickup/statistics callback.
 namespace wp=managed_supply::world_pickup;
-struct AnomalyOriginal{Original ordinary;std::array<Bytes,3> codes;};
+using PdaRows=std::array<std::array<std::string,4>,5>;
+struct PdaTable { PdaRows values;std::array<int,5> indexes{};std::array<const void*,5> owners{};std::uint8_t enabled{}; };
+inline std::optional<PdaTable> read_pda_table(lua_State*,int);
+struct AnomalyOriginal{Original ordinary;std::array<Bytes,3> codes;PdaRows pda_rows;};
 inline constexpr Pin pda_input{"pda.script",12588,UINT64_C(0xe235710ca756d20),{{0xe8,0xdb,0xe6,0x84,0xe2,0xd5,0x0f,0xd8,0x3e,0x2c,0x5a,0x64,0xf2,0x6c,0x70,0xca,0x3d,0x3d,0x04,0x15}}};
 inline std::optional<std::string> anomaly_slice(const Pin& pin,unsigned begin,unsigned end){
     if(begin>=end||end>pin.length||end-begin>1200||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
@@ -200,13 +203,19 @@ inline std::optional<AnomalyOriginal> anomaly_installed()noexcept{
         const auto take=anomaly_slice(inputs[2],13160,13478);
         const auto pda=anomaly_slice(pda_input,11444,12586);
         const auto info=anomaly_slice(cop_supply::inputs[3],4703,4783);
-        if(!take||!pda||!info)return {};
+        const auto literal=anomaly_slice(pda_input,8885,9595);
+        if(!take||!pda||!info||!literal)return {};
         struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
-        if(!scratch.vm)return {};AnomalyOriginal out{*ordinary,{}};
+        if(!scratch.vm)return {};AnomalyOriginal out{*ordinary,{}, {}};
         const std::array<std::string,3> bodies{{"return function(self,obj)"+*take,"local change_objects_tbl;return function()"+*pda,"local aa;return function(info_id)"+*info}};
         for(unsigned n=0;n<bodies.size();++n){lua_settop(scratch.vm,0);
             if(luaL_loadbuffer(scratch.vm,bodies[n].data(),bodies[n].size(),"=oxrmp_anomaly_take_shape")||lua_pcall(scratch.vm,0,1,0))return {};
             const auto leaf=code(scratch.vm,1,n?1:0);if(!leaf)return {};out.codes[n]=*leaf;}
+        // The exact original literal contains five rows of strings and
+        // false flags. In the isolated VM only this data constructor runs.
+        lua_settop(scratch.vm,0);const auto data=std::string("return ")+*literal;
+        if(luaL_loadbuffer(scratch.vm,data.data(),data.size(),"=oxrmp_pda_rows")||lua_pcall(scratch.vm,0,1,0))return {};
+        const auto table=read_pda_table(scratch.vm,1);if(!table||table->enabled)return {};out.pda_rows=table->values;
         return out;
     }catch(...){return {};}
 }
@@ -227,36 +236,75 @@ inline int exact_table(lua_State* vm,int fields,const char* key){
 inline int row(lua_State* vm,int table,u16 id){lua_pushinteger(vm,id);lua_rawget(vm,table);return lua_gettop(vm);}
 inline bool absent(lua_State* vm,int table,u16 id){const bool empty=lua_isnil(vm,row(vm,table,id));lua_pop(vm,1);return empty;}
 inline void erase(lua_State* vm,int table,u16 id){lua_pushinteger(vm,id);lua_pushnil(vm);lua_rawset(vm,table);}
-inline bool scanner_flag_absent()noexcept{
+inline std::optional<PdaTable> read_pda_table(lua_State* vm,int table){
+    if(!plain(vm,table)||!lua_checkstack(vm,48))return {};
+    constexpr std::array<const char*,4> keys{{"target","hint","zone","group"}};
+    std::uint8_t seen=0;lua_pushnil(vm);while(lua_next(vm,table)){
+        const auto at=exact_uint(vm,lua_gettop(vm)-1,5);if(!at||!*at||!plain(vm,lua_gettop(vm))||(seen&(1u<<(*at-1))))return {};
+        seen|=std::uint8_t(1u<<(*at-1));lua_pop(vm,1);}
+    if(seen!=31)return {};PdaTable result;
+    for(unsigned n=0;n<5;++n){lua_rawgeti(vm,table,int(n+1));const int fields=lua_gettop(vm);
+        if(!plain(vm,fields))return {};result.indexes[n]=fields;result.owners[n]=lua_topointer(vm,fields);
+        unsigned count=0;lua_pushnil(vm);while(lua_next(vm,fields)){
+            if(++count>5||lua_type(vm,-2)!=LUA_TSTRING)return {};const auto* key=lua_tostring(vm,-2);
+            if(!key||(std::strcmp(key,"enabled")&&std::none_of(keys.begin(),keys.end(),[&](const auto* k){return !std::strcmp(key,k);})))return {};
+            lua_pop(vm,1);}
+        if(count!=5)return {};
+        for(unsigned k=0;k<keys.size();++k){if(!raw_member(vm,fields,keys[k]))return {};const auto v=exact_way(vm,lua_gettop(vm));if(!v)return {};
+            result.values[n][k]=*v;lua_pop(vm,1);}
+        if(!raw_member(vm,fields,"enabled")||!lua_isboolean(vm,-1))return {};
+        if(lua_toboolean(vm,-1))result.enabled|=std::uint8_t(1u<<n);lua_pop(vm,1);
+    }
+    return result;
+}
+struct PdaStory { wp::PdaLevel level{};bool reward{};std::uint8_t placed{}; };
+inline std::optional<PdaStory> scanner_story(const PdaRows& rows)noexcept{
     try{
         if(!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||!g_actor||g_actor!=Actor()||g_actor->ID()!=0||!g_actor->getReady()||g_actor->getDestroy()||!g_actor->g_Alive()||
-           !g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife()||!ai().alife().initialized()||!Level().Server)return false;
+           !g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife()||!ai().alife().initialized()||!Level().Server)return {};
         const auto& sim=ai().alife();const auto* entity=sim.graph().actor();const auto* host=Level().Server->GetServerClient();
         if(!entity||entity->ID!=0||!host||entity->owner!=host||host->owner!=entity||host->ID.value()!=1||!host->flags.bLocal||!host->flags.bConnected||Level().Server->ID_to_client(host->ID)!=host||
-           Level().Server->ID_to_entity(0)!=entity||sim.objects().object(0,true)!=entity||Level().Objects.net_Find(0)!=g_actor)return false;
+           Level().Server->ID_to_entity(0)!=entity||sim.objects().object(0,true)!=entity||Level().Objects.net_Find(0)!=g_actor)return {};
         const auto& registry=sim.registry(static_cast<CInfoPortionRegistry*>(nullptr));
         const auto* canonical=stock_quest::owner_rows(registry);const auto* installed=g_actor->m_known_info_registry->registry().objects_ptr();
-        if(canonical!=installed||(canonical&&canonical->size()>8192))return false;
-        std::set<std::string> seen;
-        if(canonical)for(const auto& item:*canonical){const auto* flag=item.info_id.c_str();if(!flag||!*flag||std::strlen(flag)>128||!seen.insert(flag).second||!std::strcmp(flag,"jup_b32_scanner_reward"))return false;}
-        const auto* level=Level().name().c_str();return level&&(!std::strcmp(level,"zaton")||!std::strcmp(level,"pripyat"));
-    }catch(...){return false;}
+        if(canonical!=installed||(canonical&&canonical->size()>8192))return {};
+        std::set<std::string> seen;PdaStory story;
+        if(canonical)for(const auto& item:*canonical){const auto* flag=item.info_id.c_str();if(!flag||!*flag||std::strlen(flag)>128||!seen.insert(flag).second)return {};
+            if(!std::strcmp(flag,"jup_b32_scanner_reward"))story.reward=true;
+            for(unsigned n=0;n<rows.size();++n)if(rows[n][3]==flag)story.placed|=std::uint8_t(1u<<n);}
+        const auto* level=Level().name().c_str();if(!level)return {};
+        if(!std::strcmp(level,"zaton"))story.level=wp::PdaLevel::zaton;
+        else if(!std::strcmp(level,"jupiter"))story.level=wp::PdaLevel::jupiter;
+        else if(!std::strcmp(level,"pripyat"))story.level=wp::PdaLevel::pripyat;
+        else return {};
+        return story;
+    }catch(...){return {};}
 }
-inline bool pda_noop(lua_State* vm,int method,const AnomalyOriginal& original){
-    if(!scanner_flag_absent()||!resolve(vm,method,"pda"))return false;const int module_index=lua_gettop(vm);
-    if(!module(vm,"pda")||!lua_rawequal(vm,module_index,-1)||!raw_member(vm,module_index,"change_anomalies_names"))return false;
-    const int pda=lua_gettop(vm);if(!exact_anomaly_code(vm,pda,original,1)||!environment(vm,pda,"pda")||!resolve(vm,pda,"has_alife_info"))return false;
-    const int helper=lua_gettop(vm);if(!exact_anomaly_code(vm,helper,original,2)||!environment(vm,helper,nullptr))return false;
+struct PdaLive { wp::AnomalyPda state;std::array<int,5> rows; };
+inline std::optional<PdaLive> pda_projection(lua_State* vm,int method,const AnomalyOriginal& original){
+    const auto story=scanner_story(original.pda_rows);
+    if(!story||!resolve(vm,method,"pda"))return {};const int module_index=lua_gettop(vm);
+    if(!module(vm,"pda")||!lua_rawequal(vm,module_index,-1)||!raw_member(vm,module_index,"change_anomalies_names"))return {};
+    const int pda=lua_gettop(vm);if(!exact_anomaly_code(vm,pda,original,1)||!environment(vm,pda,"pda")||!resolve(vm,pda,"has_alife_info"))return {};
+    const int helper=lua_gettop(vm);if(!exact_anomaly_code(vm,helper,original,2)||!environment(vm,helper,nullptr))return {};
     const auto* up=lua_getupvalue(vm,helper,1);
-    if(!up||std::strcmp(up,"aa")||!stock_alife_condition::binding::exact_binding(vm,lua_gettop(vm),ai().get_alife())||lua_getupvalue(vm,helper,2))return false;
-    lua_settop(vm,pda);const auto* pda_up=lua_getupvalue(vm,pda,1);
-    if(!pda_up||std::strcmp(pda_up,"change_objects_tbl")||!plain(vm,lua_gettop(vm))||lua_getupvalue(vm,pda,2))return false;
-    lua_settop(vm,pda);if(!resolve(vm,pda,"level"))return false;const int level=lua_gettop(vm);
+    if(!up||std::strcmp(up,"aa")||!stock_alife_condition::binding::exact_binding(vm,lua_gettop(vm),ai().get_alife())||lua_getupvalue(vm,helper,2))return {};
+    lua_settop(vm,pda);const auto* pda_up=lua_getupvalue(vm,pda,1);const int rows=lua_gettop(vm);
+    if(!pda_up||std::strcmp(pda_up,"change_objects_tbl")||!plain(vm,rows)||lua_getupvalue(vm,pda,2))return {};
+    const auto actual=read_pda_table(vm,rows);if(!actual||actual->values!=original.pda_rows)return {};
+    const int top=lua_gettop(vm);if(!resolve(vm,pda,"level"))return {};const int level=lua_gettop(vm);
     namespace names=stock_level_condition::detail;
-    const auto& registered=names::registered;if(registered.vm!=vm||!names::rooted(vm,level,1)||!raw_member(vm,level,"name"))return false;
-    const int name=lua_gettop(vm);if(!names::rooted(vm,name,2)||lua_tocfunction(vm,name)!=registered.function)return false;
-    for(unsigned n=1;n<=registered.upvalues;++n){if(!lua_getupvalue(vm,name,int(n))||!names::rooted(vm,lua_gettop(vm),int(2+n)))return false;lua_pop(vm,1);}
-    return !lua_getupvalue(vm,name,int(registered.upvalues+1));
+    const auto& registered=names::registered;if(registered.vm!=vm||!names::rooted(vm,level,1)||!raw_member(vm,level,"name"))return {};
+    const int name=lua_gettop(vm);if(!names::rooted(vm,name,2)||lua_tocfunction(vm,name)!=registered.function)return {};
+    for(unsigned n=1;n<=registered.upvalues;++n){if(!lua_getupvalue(vm,name,int(n))||!names::rooted(vm,lua_gettop(vm),int(2+n)))return {};lua_pop(vm,1);}
+    if(lua_getupvalue(vm,name,int(registered.upvalues+1)))return {};
+    lua_settop(vm,top);
+    const auto enabled=actual->enabled,desired=std::uint8_t(enabled|(story->reward?story->placed:0u));
+    // In Jupiter the original second loop changes map spots only if an
+    // enabled scanner row exists. Those actual marker writes remain fenced.
+    // Outside Jupiter it returns immediately after the finite flag updates.
+    wp::AnomalyPda state{lua_topointer(vm,rows),actual->owners,story->level,story->reward,story->placed,enabled,desired};
+    return wp::valid(state)?std::optional<PdaLive>(PdaLive{state,actual->indexes}):std::nullopt;
 }
 enum class AnomalyPhase{observe,take,after_take,finish};
 struct AnomalyQuery{
@@ -311,7 +359,6 @@ inline int inspect_anomaly(lua_State* vm){
     if(!raw_member(vm,fields,"turned_off")||!lua_isboolean(vm,-1)||lua_toboolean(vm,-1))return 0;lua_pop(vm,1);
     if(!member(vm,parent,"on_artefact_take"))return 0;const int take=lua_gettop(vm);
     if(!exact_anomaly_code(vm,take,*out->original,0)||!environment(vm,take,"bind_anomaly_zone"))return 0;
-    if(present&&!pda_noop(vm,take,*out->original))return 0;
     lua_settop(vm,local_points);
     wp::AnomalySource source{vm,&zone,static_cast<const CSE_Abstract*>(entity),native,lua_topointer(vm,ways),lua_topointer(vm,points),lua_topointer(vm,parents),
         lua_topointer(vm,fields),lua_topointer(vm,local_ways),lua_topointer(vm,local_points),zone_id,zone.spawn_time(),{}};
@@ -344,13 +391,25 @@ inline int inspect_anomaly(lua_State* vm){
     }
     if(present!=has(out->id)||(!present&&(!absent(vm,ways,out->id)||!absent(vm,points,out->id)||!absent(vm,local_ways,out->id)||!absent(vm,local_points,out->id))))return 0;
     if(out->prior&&!source.same_owner(*out->prior))return 0;
+    std::optional<PdaLive> pda;
+    if(out->phase!=AnomalyPhase::finish){
+        if(!member(vm,parent,"on_artefact_take"))return 0;const int fn=lua_gettop(vm);
+        if(!exact_anomaly_code(vm,fn,*out->original,0)||!environment(vm,fn,"bind_anomaly_zone"))return 0;
+        pda=pda_projection(vm,fn,*out->original);if(!pda)return 0;source.pda=pda->state;
+        if(out->phase==AnomalyPhase::after_take&&(!out->prior||!out->prior->pda||!source.pda->same_layout(*out->prior->pda)||
+           source.pda->enabled!=out->prior->pda->desired||source.pda->desired!=out->prior->pda->desired))return 0;
+    }
     if(out->phase==AnomalyPhase::take){
-        if(!out->prior||source.roster!=out->prior->roster||!present||!*count)return 0;
+        if(!out->prior||source.roster!=out->prior->roster||!present||!*count||!pda||!(source.pda==out->prior->pda))return 0;
         // Same original on_artefact_take writes, after exact loaded method
-        // and no-op PDA branch are proved. Existing keys only, no Lua hooks
+        // and finite PDA flag-only branch are proved. Existing keys only, no Lua hooks
         // or actor-zero quest/statistics callback. One pickup journal owns it.
         erase(vm,ways,out->id);erase(vm,points,out->id);erase(vm,local_ways,out->id);erase(vm,local_points,out->id);
         lua_pushliteral(vm,"spawned_count");lua_pushinteger(vm,int(*count)-1);lua_rawset(vm,fields);
+        // Original PDA first loop only enables existing scanner rows when
+        // the canonical reward and corresponding placement flags are true.
+        for(unsigned n=0;n<pda->rows.size();++n)if(!(pda->state.enabled&(1u<<n))&&(pda->state.desired&(1u<<n))){
+            lua_pushliteral(vm,"enabled");lua_pushboolean(vm,1);lua_rawset(vm,pda->rows[n]);}
     }else if(out->phase==AnomalyPhase::finish){
         if(present||out->object||!out->prior||Level().Objects.net_Find(out->id)||Level().Server->ID_to_entity(out->id)||sim.objects().object(out->id,true))return 0;
         // Actual native public ID is now destroyed, not retained in actor0's

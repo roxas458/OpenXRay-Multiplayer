@@ -60,6 +60,10 @@ int main(){
     // and post-destruction edges. Native CSE absence alone never grants it.
     int anomaly_ids[10]{};p::AnomalySource anomaly{&anomaly_ids[0],&anomaly_ids[1],&anomaly_ids[2],&anomaly_ids[3],
         &anomaly_ids[4],&anomaly_ids[5],&anomaly_ids[6],&anomaly_ids[7],&anomaly_ids[8],&anomaly_ids[9],81,123,{{73,0,"ordinary_path"},{89,1,"remaining_path"}}};
+    int scanner_rows[6]{};p::AnomalyPda initial_pda{&scanner_rows[0],{&scanner_rows[1],&scanner_rows[2],&scanner_rows[3],&scanner_rows[4],&scanner_rows[5]},p::PdaLevel::jupiter,false,0,0,0};
+    CHECK(p::valid(initial_pda));anomaly.pda=initial_pda;
+    auto active_pda=initial_pda;active_pda.scanner_reward=true;active_pda.placed=5;active_pda.desired=5;CHECK(!p::valid(active_pda)); // actual Jupiter map writes still fenced
+    active_pda.level=p::PdaLevel::pripyat;CHECK(p::valid(active_pda));auto wrong_projection=active_pda;wrong_projection.desired=4;CHECK(!p::valid(wrong_projection));
     CHECK(p::valid(anomaly,73));auto duplicate_path=anomaly;duplicate_path.roster[1].id=73;CHECK(!p::valid(duplicate_path,73));
     auto managed_art=source;managed_art.kind=personal::Kind::medusa;managed_art.anomaly=std::make_shared<const p::AnomalySource>(anomaly);
     auto fake_kind=managed_art;fake_kind.kind=personal::Kind::echo;CHECK(!j.begin(fake_kind,placement.mark(),now));

@@ -228,11 +228,27 @@ struct AnomalyRow {
     std::uint16_t id{};std::uint8_t point{};std::string way;
     bool operator==(const AnomalyRow& other)const noexcept{return id==other.id&&point==other.point&&way==other.way;}
 };
+enum class PdaLevel:std::uint8_t {zaton=1,jupiter,pripyat};
+// Exact original five scanner rows, not public markers invented from the
+// artifact ID. Only the original finite non-map-writing branch is admitted.
+struct AnomalyPda {
+    const void* table{};std::array<const void*,5> rows{};
+    PdaLevel level{};bool scanner_reward{};std::uint8_t placed{},enabled{},desired{};
+    bool same_layout(const AnomalyPda& b)const noexcept{return table==b.table&&rows==b.rows&&level==b.level&&scanner_reward==b.scanner_reward&&placed==b.placed;}
+    bool operator==(const AnomalyPda& b)const noexcept{return same_layout(b)&&enabled==b.enabled&&desired==b.desired;}
+};
+inline bool valid(const AnomalyPda& p)noexcept{
+    if(!p.table||p.level<PdaLevel::zaton||p.level>PdaLevel::pripyat||p.placed>31||p.enabled>31||
+       p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))||(p.level==PdaLevel::jupiter&&p.desired))return false;
+    for(std::size_t n=0;n<p.rows.size();++n){if(!p.rows[n]||p.rows[n]==p.table)return false;
+        for(std::size_t j=0;j<n;++j)if(p.rows[n]==p.rows[j])return false;}
+    return true;
+}
 struct AnomalySource {
     const void* vm{};const void* zone_object{};const void* zone_entity{};const void* binder{};
     const void* global_ways{};const void* global_points{};const void* parents{};const void* fields{};
     const void* local_ways{};const void* local_points{};
-    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;
+    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;std::optional<AnomalyPda> pda;
     bool same_owner(const AnomalySource& b)const noexcept{
         return vm==b.vm&&zone_object==b.zone_object&&zone_entity==b.zone_entity&&binder==b.binder&&global_ways==b.global_ways&&
             global_points==b.global_points&&parents==b.parents&&fields==b.fields&&local_ways==b.local_ways&&local_points==b.local_points&&zone==b.zone&&spawned==b.spawned;
@@ -241,7 +257,7 @@ struct AnomalySource {
 inline bool valid(const AnomalySource& source,std::uint16_t target)noexcept{
     const std::array<const void*,10> identities{source.vm,source.zone_object,source.zone_entity,source.binder,
         source.global_ways,source.global_points,source.parents,source.fields,source.local_ways,source.local_points};
-    if(!source.zone||source.zone==UINT16_MAX||source.zone==target||source.roster.size()>64||
+    if(!source.zone||source.zone==UINT16_MAX||source.zone==target||source.roster.size()>64||(source.pda&&!valid(*source.pda))||
        std::any_of(identities.begin(),identities.end(),[](const auto* p){return p==nullptr;}))return false;
     for(std::size_t n=0;n<identities.size();++n)for(std::size_t j=0;j<n;++j)if(identities[n]==identities[j])return false;
     std::uint16_t prior=0;unsigned found=0;
@@ -314,7 +330,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
            (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};

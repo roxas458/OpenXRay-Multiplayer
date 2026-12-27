@@ -12,26 +12,26 @@ a='adapters/openxray16/'
 proof=read(a+'cop_medusa_script.hpp')
 ordered(proof,'struct AnomalyOriginal','pda_input{"pda.script",12588','anomaly_slice','crypto::xr_sha1::calculate','anomaly_installed()',
         'anomaly_slice(inputs[2],13160,13478)','anomaly_slice(pda_input,11444,12586)','anomaly_slice(cop_supply::inputs[3],4703,4783)',
-        'luaL_loadbuffer(scratch.vm','exact_anomaly_code','scanner_flag_absent()', 'g_actor->ID()!=0','owner_rows(registry)',
-        'canonical!=installed','jup_b32_scanner_reward','"zaton"','"pripyat"','pda_noop','change_anomalies_names',
+        'anomaly_slice(pda_input,8885,9595)','luaL_loadbuffer(scratch.vm','read_pda_table(scratch.vm,1)','out.pda_rows=table->values','exact_anomaly_code','read_pda_table(lua_State* vm,int table)','seen!=31','count!=5','scanner_story(const PdaRows& rows)','g_actor->ID()!=0','owner_rows(registry)',
+        'canonical!=installed','jup_b32_scanner_reward','rows[n][3]==flag','"zaton"','"jupiter"','"pripyat"','pda_projection','change_anomalies_names',
         'exact_anomaly_code(vm,pda,original,1)','has_alife_info','exact_anomaly_code(vm,helper,original,2)','binding::exact_binding',
-        'change_objects_tbl','names::rooted(vm,level,1)','names::rooted(vm,name,2)')
+        'change_objects_tbl','actual->values!=original.pda_rows','names::rooted(vm,level,1)','names::rooted(vm,name,2)')
 ordered(proof,'inspect_anomaly','native_cleanup(vm,lua_gettop(vm),out->original->ordinary)','storage(vm,out->id','story_absent','treasure_absent',
         'exact_table(vm,mod,"artefact_ways_by_id")','exact_table(vm,mod,"parent_zones_by_artefact_id")','anomaly_zone_binder',
         'registered_class<CScriptBinderObject>::id','candidate->GetScriptBinderObject()==native','if(zone_owner)return 0',
         '&native->m_object->object()!=zone_owner','luabind::get_back_reference(vm,native)','Level().Objects.net_Find(zone_id)!=&zone',
         'sim.objects().object(zone_id,true)!=entity','storage(vm,zone_id,native->m_object)','anomaly_by_name','lua_rawequal(vm,parent,-1)',
         'local_ways=exact_table(vm,fields','spawned_count','turned_off','member(vm,parent,"on_artefact_take")','exact_anomaly_code(vm,take',
-        'pda_noop(vm,take','lua_next(vm,local_ways)','global_way','global_point','dynamic_cast<CSE_ALifeItemArtefact*>(sim.objects().object(art_id,true))','lua_rawequal(vm,parent,-1)','art->ID_Parent!=UINT16_MAX',
-        'source.roster.size()!=*count','lua_next(vm,local_points)','lua_next(vm,parents)','w!=p','source.same_owner(*out->prior)',
-        'source.roster!=out->prior->roster','erase(vm,ways,out->id)','erase(vm,points,out->id)','erase(vm,local_ways,out->id)','erase(vm,local_points,out->id)',
-        'lua_pushliteral(vm,"spawned_count")','lua_pushinteger(vm,int(*count)-1)','lua_rawset(vm,fields)','AnomalyPhase::finish',
+        'lua_next(vm,local_ways)','global_way','global_point','dynamic_cast<CSE_ALifeItemArtefact*>(sim.objects().object(art_id,true))','lua_rawequal(vm,parent,-1)','art->ID_Parent!=UINT16_MAX',
+        'source.roster.size()!=*count','lua_next(vm,local_points)','lua_next(vm,parents)','w!=p','source.same_owner(*out->prior)','pda=pda_projection(vm,fn,*out->original)','source.pda->enabled!=out->prior->pda->desired',
+        'source.roster!=out->prior->roster','source.pda==out->prior->pda','erase(vm,ways,out->id)','erase(vm,points,out->id)','erase(vm,local_ways,out->id)','erase(vm,local_points,out->id)',
+        'lua_pushliteral(vm,"spawned_count")','lua_pushinteger(vm,int(*count)-1)','lua_rawset(vm,fields)','pda->state.desired','lua_pushliteral(vm,"enabled")','lua_rawset(vm,pda->rows[n])','AnomalyPhase::finish',
         'Level().Objects.net_Find(out->id)','Level().Server->ID_to_entity(out->id)','sim.objects().object(out->id,true)',
         'erase(vm,parents,out->id)','anomaly_take','AnomalyPhase::after_take','after->roster==expected','anomaly_finish','AnomalyPhase::finish','ordinary(id,nullptr)')
 assert 'lua_call(' not in proof and 'lua_gettable(' not in proof and 'lua_rawset(vm,fields)' in proof
 journal=read(a+'managed_world_drop.hpp')
-ordered(journal,'struct AnomalySource','same_owner','valid(const AnomalySource& source','std::shared_ptr<const AnomalySource> anomaly','a.anomaly==b.anomaly',
-        'anomaly_taken_','k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!valid(*k.anomaly,k.id))',
+ordered(journal,'struct AnomalyPda','p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))','p.level==PdaLevel::jupiter&&p.desired','struct AnomalySource','same_owner','valid(const AnomalySource& source','std::shared_ptr<const AnomalySource> anomaly','a.anomaly==b.anomaly',
+        'anomaly_taken_','k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id))',
         'anomaly_taken(const Key&','phase_!=Phase::requesting','registry_removed_||anomaly_taken_', 'anomaly_removal_ready',
         'registry_removed_&&local_destroyed_','anomaly_retired(const Key&','key_.anomaly->zone==id','key_.anomaly&&!anomaly_taken_',
         'server_returned','key_.anomaly&&!anomaly_taken_','complete_removal','key_.anomaly&&(!anomaly_taken_||!anomaly_retired_)')
@@ -51,5 +51,6 @@ if args.scripts:
     take=zone[13160:13478];pdafn=pda[11444:12586];info=helper[4703:4783]
     for key in (b'artefact_ways_by_id[id] = nil',b'artefact_points_by_id[id] = nil',b'self.artefact_ways_by_id[id] = nil',b'self.artefact_points_by_id[id] = nil',b'self.spawned_count = self.spawned_count - 1',b'pda.change_anomalies_names()'):assert key in take
     assert b'parent_zones_by_artefact_id' not in take
+    literal=pda[8885:9595];assert literal.count(b'enabled = false')==5 and literal.count(b'target =')==5
     assert b'has_alife_info("jup_b32_scanner_reward")' in pdafn and b'level.name() ~= "jupiter"' in pdafn and b'aa:has_info(0, info_id)' in info
-print('NATIVE_ANOMALY_MEDUSA_TAKE_SOURCE_OK exact original controller population debit, no-op PDA branch, live binder/native census and two independent removal settlements; no general anomaly/achievement/runtime claim')
+print('NATIVE_ANOMALY_MEDUSA_TAKE_SOURCE_OK exact original controller population debit, finite original scanner PDA flag branch, live binder/native census and two independent removal settlements; no general anomaly/achievement/runtime claim')
