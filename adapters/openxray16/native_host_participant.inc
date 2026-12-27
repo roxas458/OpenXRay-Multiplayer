@@ -38,11 +38,65 @@ HostParticipant::HostParticipant(observer_control::Scope scope,const CSE_Abstrac
     lifetime::Mark owner,Observation identity):scope_(scope),entity_(entity),native_client_(client),
     story_client_(story_client),registry_(registry),row_(row),client_(owner),identity_(std::move(identity)),
     persistent_(g_pGamePersistent),settings_(pSettings){}
+namespace {
+// Initialized with xrGame before the lazy host Runtime and its final inverse.
+participant_ownership::Owners<HostParticipant> native_participant_owners;
+}
+participant_ownership::Owners<HostParticipant>& HostParticipant::owner_bank()noexcept{return native_participant_owners;}
+participant_ownership::Source HostParticipant::owner_source()const noexcept{
+    return {scope_,identity_,entity_,native_client_,story_client_,registry_,row_,client_};
+}
+// Complete set of currently attached exact local native rows. This is an
+// allocation/attach gate, not a dependency between live inverses.
+bool HostParticipant::owner_bank_exact(CLevel& level)const noexcept{
+    const auto owners=owner_bank().snapshot();if(!owners)return false;
+    std::array<const IGameObject*,bootstrap::max_managed_guests> exact{};u32 count=0;
+    for(auto* prior:*owners)if(prior){
+        if(prior==this&&!prior->registered_)continue;
+        if(!prior->owner_claimed_||!prior->registered_||prior->anchor()!=&level||!prior->actor_||
+           !level.Objects.OXRMP_ExactHostParticipant(prior->actor_)||level.Objects.net_Find(prior->identity_.id)||
+           !prior->linked())return false;
+        exact[count++]=prior->actor_;
+    }
+    return level.Objects.OXRMP_HostParticipantsMatch(exact.data(),count);
+}
+bool HostParticipant::reserve_owner(CLevel& level){
+    if(owner_claimed_||actor_||registered_||anchor()!=&level||!owner_bank_exact(level)||
+       !level.Objects.OXRMP_CanRegisterHostParticipantID(identity_.id))return false;
+    owner_claimed_=owner_bank().claim(this,owner_source());return owner_claimed_;
+}
+bool HostParticipant::release_owner()noexcept{
+    if(!owner_claimed_)return true;
+    if(actor_||registered_||actor_life_||!owner_bank().release(this))return false;
+    owner_claimed_=false;return true;
+}
+bool HostParticipant::base_owners_distinct()const noexcept{
+    if(!actor_||!g_actor||actor_==g_actor||!owner_claimed_||!owner_bank().owns_exact(this,owner_source()))return false;
+    auto& a=*actor_;
+    if(!a.m_entity_condition||&a.conditions().object()!=&a||!a.cam_FirstEye())return false;
+    // No peer may borrow another actor's mutable camera, condition,
+    // inventory or actual local manager instances.
+    const auto aliases=[&](CActor* other){
+        return other&&(other==&a||&other->inventory()==&a.inventory()||other->cam_FirstEye()==a.cam_FirstEye()||
+            other->m_entity_condition==a.m_entity_condition||
+            (a.m_pCharacterInfo&&a.m_pCharacterInfo==other->m_pCharacterInfo)||
+            (a.m_known_info_registry&&a.m_known_info_registry==other->m_known_info_registry)||
+            (a.monster_community&&a.monster_community==other->monster_community)||
+            (a.m_anims&&a.m_anims==other->m_anims)||(a.m_vehicle_anims&&a.m_vehicle_anims==other->m_vehicle_anims)||
+            (a.m_location_manager&&a.m_location_manager==other->m_location_manager)||
+            (a.encyclopedia_registry&&a.encyclopedia_registry==other->encyclopedia_registry)||
+            (a.game_news_registry&&a.game_news_registry==other->game_news_registry));
+    };
+    if(aliases(g_actor))return false;
+    const auto owners=owner_bank().snapshot();if(!owners)return false;
+    for(auto* prior:*owners)if(prior&&prior!=this&&aliases(prior->actor_))return false;
+    return true;
+}
 CLevel* HostParticipant::anchor()const noexcept{
     // Resolve live objects in current engine containers before comparing
     // addresses. Close also works for an expired observer lease or dead host;
     // native registry/client/row lifetimes must remain intact until removal.
-    if(thread_!=std::this_thread::get_id()||!scope_.active()||!registry_.alive()||!row_.alive()||!client_.alive()||
+    if(thread_!=std::this_thread::get_id()||(owner_claimed_&&!owner_bank().owns_exact(this,owner_source()))||!scope_.active()||!registry_.alive()||!row_.alive()||!client_.alive()||
        registry_.same(row_)||registry_.same(client_)||row_.same(client_)||!persistent_||persistent_!=g_pGamePersistent||
        !settings_||settings_!=pSettings||!g_pGameLevel||g_bRendering||!CallOfPripyatMode||ShadowOfChernobylMode||
        ClearSkyMode||GEnv.isDedicatedServer||!g_ai_space||!g_ai_space->get_alife()||
@@ -75,7 +129,7 @@ CLevel* HostParticipant::anchor()const noexcept{
     return level;
 }
 bool HostParticipant::base_dormant()const noexcept{
-    auto* level=anchor();if(!level||!actor_||actor_==g_actor)return false;
+    auto* level=anchor();if(!level||!actor_||actor_==g_actor||!base_owners_distinct())return false;
     auto& a=*actor_;
     return a.cast_actor()==&a&&a.GetClassId()==CLSID_OBJECT_ACTOR&&a.ID()==identity_.id&&a.story_id()==UINT32_MAX&&
         !a.getReady()&&!a.is_spawned()&&!a.Local()&&!a.processing_enabled()&&!a.getDestroy()&&!a.getEnabled()&&
@@ -108,8 +162,8 @@ std::unique_ptr<HostParticipant> HostParticipant::create(observer_control::Scope
     lifetime::Mark client,const Observation& pose){
     auto result=std::unique_ptr<HostParticipant>(new HostParticipant(scope,entity,native_client,story_client,registry,row,client,pose));
     auto* level=result->anchor();if(!level||!level->bReady||!level->pLevel||!g_actor->getReady()||!g_actor->g_Alive()||
-        level->CurrentControlEntity()!=g_actor||level->Objects.OXRMP_HasHostParticipantRow()||
-        level->Objects.net_Find(pose.id)||!guest_actor::config())return {};
+        level->CurrentControlEntity()!=g_actor||level->Objects.net_Find(pose.id)||!guest_actor::config()||
+        !result->reserve_owner(*level))return {};
     // Initialize only native resources isolated by the detached ctor. Never
     // invoke generic _construct, Load, reinit, reload, spawn, Die or net_Destroy.
     result->actor_=new CActor(true);
@@ -124,8 +178,8 @@ std::unique_ptr<HostParticipant> HostParticipant::create(observer_control::Scope
     return result;
 }
 bool HostParticipant::attach(){
-    auto* level=anchor();if(!level||registered_||!dormant()||level->Objects.net_Find(identity_.id)||
-        level->Objects.OXRMP_HasHostParticipantRow())return false;
+    auto* level=anchor();if(!level||registered_||!owner_claimed_||!dormant()||level->Objects.net_Find(identity_.id)||
+        !owner_bank_exact(*level)||!level->Objects.OXRMP_CanRegisterHostParticipantID(identity_.id))return false;
     registered_=level->Objects.OXRMP_RegisterHostParticipant(actor_);
     if(!registered_)return false;
     actor_life_.emplace();
@@ -135,7 +189,7 @@ bool HostParticipant::attach(){
         managed_relation::prepare(*actor_,*e);
         (void)managed_relation::prepare_monster(*actor_,*e);
     }
-    return linked();
+    return linked()&&owner_bank_exact(*level);
 }
 bool HostParticipant::linked()const noexcept{
     auto* level=anchor();return level&&registered_&&actor_life_&&actor_life_->mark().alive()&&dormant()&&level->Objects.OXRMP_ExactHostParticipant(actor_)&&
@@ -176,8 +230,9 @@ bool HostParticipant::matches(const Observation& pose)const noexcept{
     return equal(a.Position(),foot)&&equal(a.XFORM().k,model)&&equal(a.cam_FirstEye()->Direction(),view)&&a.GetfHealth()==pose.body.health*.001f;
 }
 bool HostParticipant::close()noexcept{
-    if(!actor_)return !registered_;
     if(thread_!=std::this_thread::get_id())return false;
+    if(!actor_)return !registered_&&release_owner();
+    if(!owner_claimed_)return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_RESOURCES_FIXTURE)
     // Reentrant stock teardown cannot consume an actor while a renderer/model
     // resource operation is executing. Gate fails closed rather than UAF.
@@ -206,7 +261,7 @@ bool HostParticipant::close()noexcept{
     if(controller_life_){controller_life_->retire();controller_life_.reset();}
 #endif
     if(actor_life_){actor_life_->retire();actor_life_.reset();}
-    return true;
+    return release_owner();
 }
 HostParticipant::~HostParticipant(){if(!close())std::abort();}
 }

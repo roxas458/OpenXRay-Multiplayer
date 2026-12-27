@@ -153,7 +153,7 @@ std::optional<lifetime::Mark> HostParticipant::active_body_witness()const noexce
     return active_body_intact()?std::optional<lifetime::Mark>(active_body_life_->mark()):std::nullopt;
 }
 std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const guest_motion::SolvedBody& solved){
-    auto* level=anchor();if(!level||!active_body_intact()||!resources_||resource_busy_||resources_->retained_jacket_skin)return {};
+    auto* level=anchor();if(!level||!active_body_intact()||!resources_||resource_busy_||resources_->retained_jacket_skin||!resource_owners_distinct())return {};
     auto& a=*actor_;auto* body=resources_->movement->PHCharacter();OXRMPHostBodySample actual{};
     // Motion already consumed this same actual stock solver tick and updated
     // the real CActor root/cache. Verify that result independently; never
@@ -244,7 +244,7 @@ std::optional<float> HostParticipant::private_weapon_accuracy(u64 step)const noe
     try{
         u64 still{};
         if(!step||!active_sample_||active_sample_->step!=step||!active_sample_->rig||!active_sample_->rig->held||
-           !resources_||resources_->accuracy_step!=step||!active_body_intact()||!body_native_exact(still)||still!=step)return {};
+           !resources_||resources_->accuracy_step!=step||!active_body_intact()||!body_native_exact(still)||still!=step||!resource_owners_distinct())return {};
         const auto& r=*resources_;auto& a=*actor_; // pinned cam_FirstEye() accessor is non-const
         const auto look=a.cam_FirstEye()->Direction();
         if(!r.angular.current(step,{look.x,look.y,look.z})||a.fCurAVelocity!=r.accuracy_rate||a.IsZoomAimingMode())return {};
@@ -261,7 +261,7 @@ std::optional<float> HostParticipant::private_weapon_accuracy(u64 step)const noe
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostParticipant::primary_motion_pair(bool arm)const noexcept{
-    auto* level=anchor();if(!level||!active_body_intact()||!level->bReady||!level->game||
+    auto* level=anchor();if(!level||!active_body_intact()||!resource_owners_distinct()||!level->bReady||!level->game||
        !g_actor||g_actor==actor_||level->CurrentControlEntity()!=g_actor||!g_actor->g_Alive()||!g_actor->getReady()||
        g_actor->getDestroy()||g_actor->Holder()||g_actor->physics_shell()||Device.Paused())return false;
     auto* support=g_actor->character_physics_support();auto* movement=support?support->movement():nullptr;

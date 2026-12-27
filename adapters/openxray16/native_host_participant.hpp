@@ -2,6 +2,7 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
 #include "oxrmp/native_guest_actor.hpp"
 #include "pending_resident_book.hpp"
+#include "native_host_participant_bank.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar.hpp"
 #include "managed_medkit.hpp"
@@ -28,6 +29,7 @@ class xrClientData;
 class IGame_Persistent;
 class CInifile;
 class CLevel;
+class IRenderVisual;
 namespace oxrmp::managed_supply {class StockRuck;class LocalJacket;}
 namespace oxrmp::native_guest {
 class Registry;
@@ -48,7 +50,13 @@ class HostParticipant final {
     IGame_Persistent* const persistent_;
     const CInifile* const settings_;
     CActor* actor_{};
-    bool registered_=false;
+    bool registered_=false,owner_claimed_=false;
+    static participant_ownership::Owners<HostParticipant>& owner_bank() noexcept;
+    participant_ownership::Source owner_source() const noexcept;
+    bool reserve_owner(CLevel&);
+    bool owner_bank_exact(CLevel&) const noexcept;
+    bool release_owner() noexcept;
+    bool base_owners_distinct() const noexcept;
     // Native local actor identity is distinct from the committed CSE/owner
     // marks. Mint only after actual exact native scene row insertion.
     std::optional<lifetime::Owner> actor_life_;
@@ -64,6 +72,8 @@ class HostParticipant final {
     bool prepare_resources();
     bool refresh_resources();
     bool resources_intact()const noexcept;
+    bool foreign_visual(const IRenderVisual*)const noexcept;
+    bool resource_owners_distinct()const noexcept;
     bool close_resources()noexcept;
 #endif
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)

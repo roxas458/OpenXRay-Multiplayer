@@ -27,10 +27,12 @@ int run(){
         participant.setID(24);collision.setID(24);ordinary.setID(25);second.setID(26);third.setID(27);fourth.setID(28);
         list.net_Register(&story);list.net_Register(&collision);
         CHECK(list.net_Find(0)==&story&&list.net_Find(24)==&collision);
+        CHECK(list.OXRMP_HostParticipantsMatch(nullptr,0)&&!list.OXRMP_CanRegisterHostParticipantID(24)&&list.OXRMP_CanRegisterHostParticipantID(26));
         CHECK(!list.OXRMP_RegisterHostParticipant(&participant)&&list.net_Find(24)==&collision);
         list.net_Unregister(&collision);
         participant.setReady(true);CHECK(!list.OXRMP_RegisterHostParticipant(&participant));participant.setReady(false);
-        CHECK(list.OXRMP_RegisterHostParticipant(&participant));
+        CHECK(list.OXRMP_CanRegisterHostParticipantID(24)&&list.OXRMP_RegisterHostParticipant(&participant));
+        const IGameObject* one[]{&participant};CHECK(list.OXRMP_HostParticipantsMatch(one,1)&&!list.OXRMP_HostParticipantsMatch(nullptr,0));
         CHECK(list.OXRMP_ExactHostParticipant(&participant)&&list.OXRMP_HasHostParticipantRow()&&list.OXRMP_IsHostParticipantID(24));
         CHECK(!list.net_Find(24)&&list.net_Find(0)==&story&&!list.OXRMP_ExactHostParticipant(&collision));
         CHECK(!list.OXRMP_RegisterHostParticipant(&collision)&&!list.OXRMP_RegisterHostParticipant(&participant)&&
@@ -39,8 +41,12 @@ int run(){
         CHECK(list.OXRMP_ExactHostParticipant(&second)&&list.OXRMP_ExactHostParticipant(&third)&&
               list.OXRMP_IsHostParticipantID(26)&&list.OXRMP_IsHostParticipantID(27)&&!list.net_Find(26)&&!list.net_Find(27));
         CHECK(!list.OXRMP_RegisterHostParticipant(&fourth)&&list.o_count()==0&&list.net_Find(0)==&story);
+        const IGameObject* all[]{&third,&participant,&second};const IGameObject* duplicate[]{&participant,&participant,&third};
+        const IGameObject* substituted[]{&collision,&second,&third};
+        CHECK(list.OXRMP_HostParticipantsMatch(all,3)&&!list.OXRMP_HostParticipantsMatch(one,1)&&
+            !list.OXRMP_HostParticipantsMatch(duplicate,3)&&!list.OXRMP_HostParticipantsMatch(substituted,3)&&!list.OXRMP_CanRegisterHostParticipantID(28));
         bool foreign_result=true;
-        std::thread foreign([&]{foreign_result=list.OXRMP_UnregisterHostParticipant(&second);});
+        std::thread foreign([&]{foreign_result=list.OXRMP_HostParticipantsMatch(all,3)||list.OXRMP_CanRegisterHostParticipantID(28)||list.OXRMP_UnregisterHostParticipant(&second);});
         foreign.join();CHECK(!foreign_result&&list.OXRMP_ExactHostParticipant(&second));
         // Unlike the empty serverless guest role, unrelated host scene rows
         // continue ordinary native registration and removal during the lease.
@@ -57,7 +63,10 @@ int run(){
         CHECK(list.OXRMP_UnregisterHostParticipant(&second));
         CHECK(list.OXRMP_HasHostParticipantRow()&&!list.OXRMP_IsHostParticipantID(26)&&!list.net_Find(26)&&
               list.OXRMP_ExactHostParticipant(&participant)&&list.OXRMP_ExactHostParticipant(&third));
+        const IGameObject* after[]{&participant,&third};
+        CHECK(list.OXRMP_HostParticipantsMatch(after,2)&&!list.OXRMP_HostParticipantsMatch(all,3)&&list.OXRMP_CanRegisterHostParticipantID(28));
         CHECK(list.OXRMP_RegisterHostParticipant(&fourth)&&list.OXRMP_ExactHostParticipant(&fourth)&&!list.net_Find(28));
+        const IGameObject* replacement[]{&participant,&third,&fourth};CHECK(list.OXRMP_HostParticipantsMatch(replacement,3));
         // Repeated same-ID map ownership transitions with a concurrent
         // ordinary lookup. The private pointer must never escape, even
         // if its old ID marker disappears before the reader returns.

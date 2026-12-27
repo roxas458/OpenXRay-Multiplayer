@@ -86,6 +86,64 @@ bool actual_host_foot(CLevel& level,const Fvector& foot){
         foot.x<=b.vMax.x&&foot.y<=b.vMax.y&&foot.z<=b.vMax.z;
 }
 }
+// Stock model_Create returns a distinct pooled or duplicated visual. Never
+// attach callbacks or return a model to the pool if it aliases another live
+// owner's actor or a retained outfit-swap resource.
+bool HostParticipant::foreign_visual(const IRenderVisual* model)const noexcept{
+    if(!model)return false;
+    if(g_actor&&g_actor->Visual()==model)return true;
+    const auto owners=owner_bank().snapshot();if(!owners)return true;
+    for(auto* prior:*owners)if(prior&&prior!=this){
+        if(prior->actor_&&prior->actor_->Visual()==model)return true;
+        if(prior->resources_){
+            const auto& r=*prior->resources_;if(r.model==model)return true;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+            if(r.retained_jacket_skin&&r.retained_jacket_skin->model==model)return true;
+#endif
+        }
+    }
+    return false;
+}
+bool HostParticipant::resource_owners_distinct()const noexcept{
+    if(!actor_||!resources_||!base_owners_distinct())return false;
+    auto& a=*actor_;const auto& r=*resources_;
+    if(foreign_visual(a.Visual())||foreign_visual(r.model))return false;
+    auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
+    auto* body=movement?movement->PHCharacter():nullptr;
+    auto* sound=support?support->ph_sound_player():nullptr;
+    const auto form_conflict=[&](const ICollisionForm* form){
+        if(!form)return false;
+        if(a.GetCForm()==form||r.form==form)return true;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(r.retained_jacket_skin&&r.retained_jacket_skin->form==form)return true;
+#endif
+        return false;
+    };
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(r.retained_jacket_skin&&foreign_visual(r.retained_jacket_skin->model))return false;
+#endif
+    const auto conflicts=[&](CActor* other){
+        if(!other)return false;
+        auto* s=other->character_physics_support();auto* m=s?s->movement():nullptr;
+        auto* os=s?s->ph_sound_player():nullptr;
+        return (support&&support==s)||(movement&&movement==m)||(body&&m&&body==m->PHCharacter())||
+            (sound&&(sound==os||sound==other->m_phSoundPlayer))||
+            (a.m_phSoundPlayer&&(a.m_phSoundPlayer==other->m_phSoundPlayer||a.m_phSoundPlayer==os))||
+            (a.m_ai_location&&a.m_ai_location==other->m_ai_location)||form_conflict(other->GetCForm());
+    };
+    if(conflicts(g_actor))return false;
+    const auto owners=owner_bank().snapshot();if(!owners)return false;
+    for(auto* prior:*owners)if(prior&&prior!=this){
+        if(conflicts(prior->actor_))return false;
+        const auto* other=prior->resources_.get();if(!other)continue;
+        if((r.support&&r.support==other->support)||(r.movement&&r.movement==other->movement)||
+           (r.location&&r.location==other->location)||form_conflict(other->form))return false;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(other->retained_jacket_skin&&form_conflict(other->retained_jacket_skin->form))return false;
+#endif
+    }
+    return true;
+}
 bool HostParticipant::prepare_resources(){
     auto* level=anchor();auto* world=physics_world();
     if(!level||!linked()||resources_||resource_busy_||!world||
@@ -114,7 +172,7 @@ bool HostParticipant::prepare_resources(){
         // calls SetPosition(origin) in the live non-origin CFORM. Native stock
         // controller cache is configured only with the verified host foot.
         a.m_pPhysics_support=CCharacterPhysicsSupport::prepare_host_single(&a);r.support=a.m_pPhysics_support;
-        if(!a.m_pPhysics_support||!a.prepare_detached_material())return false;
+        if(!a.m_pPhysics_support||!resource_owners_distinct()||!a.prepare_detached_material())return false;
         auto* movement=a.character_physics_support()->movement();r.movement=movement;
         if(!movement||!movement->configure_prepared_body(&a,r.config.value,foot)||!movement->host_resource_dormant(&a,foot))return false;
         a.material().Load("actor");a.material().reinit();
@@ -124,6 +182,7 @@ bool HostParticipant::prepare_resources(){
         // Real installed local model from the story actor's default outfit;
         // never a peer asset path or the pending mesh proxy.
         auto* renderer=GEnv.Render;IRenderVisual* visual=renderer->model_Create(name.c_str());
+        if(foreign_visual(visual)){visual=nullptr;return false;}
         struct Guard{IRender* owner;IRenderVisual*& ptr;~Guard(){if(ptr)owner->model_Delete(ptr);}} guard{renderer,visual};
         auto* k=visual?visual->dcast_PKinematics():nullptr;auto* anim=visual?visual->dcast_PKinematicsAnimated():nullptr;
         if(!k||!anim)return false;
@@ -155,7 +214,7 @@ bool HostParticipant::prepare_resources(){
 }
 bool HostParticipant::resources_intact()const noexcept{
     try{
-        auto* level=anchor();if(!resources_||!resources_->complete||!level||!base_dormant())return false;
+        auto* level=anchor();if(!resources_||!resources_->complete||!level||!base_dormant()||!resource_owners_distinct())return false;
         auto& a=*actor_;const auto& r=*resources_;
         auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
         bool physical=movement&&movement->host_resource_dormant(&a,a.Position());Fvector resource_foot=a.Position();
@@ -192,7 +251,7 @@ std::optional<lifetime::Mark> HostParticipant::controller_resource_witness()cons
     return controller_life_->mark();
 }
 bool HostParticipant::refresh_resources(){
-    if(!resources_||!resources_->complete||resource_busy_||!base_dormant())return false;
+    if(!resources_||!resources_->complete||resource_busy_||!base_dormant()||!resource_owners_distinct())return false;
     auto* level=anchor();auto& r=*resources_;auto& a=*actor_;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     // Never advance native pose/position after a faulted outfit inverse.
@@ -240,7 +299,7 @@ bool HostParticipant::return_original_jacket_skin()noexcept{
         if(!resource_busy_||thread_!=std::this_thread::get_id()||r.renderer!=GEnv.Render||g_bRendering||
            a.GetOutfit()||!base_dormant()||!r.model||!r.form||a.Visual()!=r.model||a.GetCForm()!=r.form||
            !a.NameVisual.c_str()||r.name!=a.NameVisual.c_str()||a.GetDefaultVisualOutfit()!=old.default_name||
-           r.form->Owner()!=static_cast<IGameObject*>(&a)||!old.native_name.c_str())return false;
+           r.form->Owner()!=static_cast<IGameObject*>(&a)||!old.native_name.c_str()||!resource_owners_distinct())return false;
         const auto candidate_callbacks=[&](IKinematics& k,IKinematicsAnimated& anim,bool allow_cleared){
             if(k.GetUpdateCallback()||k.GetUpdateCallbackParam()||anim.GetUpdateTracksCalback()||anim.GetBlendDestroyCallback()||
                !guest_actor::PreparedView::finite_rig(k))return false;
@@ -333,7 +392,7 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
     try{
         auto* renderer=r.renderer;IRenderVisual* visual=renderer->model_Create(name->c_str());
         // Never delete an unexpectedly aliased existing body model.
-        if(visual==original||visual==jacket.model_){visual=nullptr;return false;}
+        if(visual==original||visual==jacket.model_||foreign_visual(visual)){visual=nullptr;return false;}
         struct ModelGuard{IRender* owner;IRenderVisual*& ptr;~ModelGuard(){if(ptr)owner->model_Delete(ptr);}} model_guard{renderer,visual};
         auto* k=visual?visual->dcast_PKinematics():nullptr;auto* anim=visual?visual->dcast_PKinematicsAnimated():nullptr;
         if(!visual||renderer!=GEnv.Render||!k||!anim||!managed_supply::jacket_native::model_intact(*visual)||
@@ -397,7 +456,7 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
 #endif
 bool HostParticipant::close_resources()noexcept{
     if(!resources_)return true;
-    if(resource_busy_||!base_dormant())return false;
+    if(resource_busy_||!base_dormant()||!resource_owners_distinct())return false;
     // Even a partially prepared resource stage has exact owned pointers. CForm
     // must die before its actual skin/kinematics; actual AI location is never
     // spatially published. CActor's normal C++ resource destructors handle its

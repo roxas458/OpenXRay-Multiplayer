@@ -116,3 +116,39 @@ HostParticipant construction/attach and Registry active admission remain
 single-active. This change prepares real solver/contact isolation; it does
 not yet claim three simultaneously active networked gameplay roles or
 a complete four-player campaign.
+
+## Independent native HostParticipant allocation and retirement
+
+The optional matched host can reserve three separate dormant CActor owners
+instead of refusing any additional protected native NETID row. Each claim
+is bound to the exact live scene/session/story client/Registry incarnation,
+committed CSE and private native client pointers, native IDs, member/offer/
+birth, and distinct native row/client lifetime marks. Duplicate or cross-
+scope claims and a fourth reservation are refused. An expired weak mark is
+not permission to erase a retained native object.
+
+Allocation and attach require an exact complete set comparison between the
+attached owners in this bank and the native protected ObjectList bank and
+atomic map tags. Unknown, incomplete, duplicate, ordinary or prepared-
+frontend rows cannot be mistaken for this party. An available ID and map
+slot are preflight evidence; the actual atomic insert independently rechecks
+ownership. Each participant keeps its own claim held through body/ODE,
+resource, protected map entry, actor and lifetime inverse. Other claims are
+not cleared by one participant's inverse.
+
+Native mutable camera, condition, inventory/character information, local
+managers, physics support/controller/body, renderer instance, retained
+outfit visuals, collision form, AI location and sound instances must be
+independent of actor0 and other participants. If an unexpected actor visual
+instance aliases another owner, its bone callbacks and pool lifetime are not
+changed by the requesting participant. The rig/AI/CForm refresh and solved
+native animation check this independence before touching these resources,
+not only at final readback; contact pairing also rechecks it.
+
+The portable claim regression fixture covers three owners, fourth and
+cross-scope/native-identity/mark refusal, foreign thread, expired claim and
+independent release. The native map fixture exercises actual complete set
+and available ID checks, duplicate/substituted rows and replacement. Neither
+fixture has been compiled or run. Higher-level Registry single-active
+managed-role admission and private story/inventory/recovery proofs remain
+fenced; this is not yet a four-player campaign runtime claim.

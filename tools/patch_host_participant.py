@@ -75,6 +75,8 @@ def object_header(data):
             if(row.id.load()!=u16(-1)||row.ptr.load())return true;
         return false;
     }
+    bool OXRMP_CanRegisterHostParticipantID(u16);
+    bool OXRMP_HostParticipantsMatch(const IGameObject* const*,u32);
     bool OXRMP_RegisterHostParticipant(IGameObject*);
     bool OXRMP_ExactHostParticipant(const IGameObject*) const noexcept;
     bool OXRMP_UnregisterHostParticipant(IGameObject*) noexcept;
@@ -111,6 +113,46 @@ static bool oxrmp_host_row_dormant(const IGameObject* object)
 {
     return object && !object->getReady() && !object->getDestroy() && !object->getEnabled() && !object->getVisible() &&
         !const_cast<IGameObject*>(object)->processing_enabled() && !object->H_Parent();
+}
+// Pre-allocation readback on the same writer thread. Never return the
+// private native map pointer, even for an already occupied protected ID.
+bool CObjectList::OXRMP_CanRegisterHostParticipantID(u16 id)
+{
+    if(!id||id==u16(-1))return false;
+    std::lock_guard<std::mutex> lock(oxrmp_host_row_mutex);
+    const auto caller=std::this_thread::get_id();
+    if((oxrmp_host_row_thread!=std::thread::id{}&&oxrmp_host_row_thread!=caller) ||
+       OXRMP_IsHostParticipantID(id)'''+guest+''' || map_NETID[id])return false;
+    for(const auto& row:oxrmp_host_participants)if(row.id.load()==u16(-1)&&!row.ptr.load())return true;
+    return false;
+}
+bool CObjectList::OXRMP_HostParticipantsMatch(const IGameObject* const* expected,u32 count)
+{
+    if(count>oxrmp_host_participants.size()||(count&&!expected))return false;
+    std::lock_guard<std::mutex> lock(oxrmp_host_row_mutex);
+    const auto caller=std::this_thread::get_id();
+    if((oxrmp_host_row_thread!=std::thread::id{}&&oxrmp_host_row_thread!=caller)'''+guest+''')return false;
+    for(u32 n=0;n<count;++n){
+        if(!expected[n]||!OXRMP_ExactHostParticipant(expected[n]))return false;
+        for(u32 i=0;i<n;++i)if(expected[i]==expected[n]||expected[i]->ID()==expected[n]->ID())return false;
+    }
+    u32 actual=0;
+    for(const auto& row:oxrmp_host_participants){
+        const auto id=row.id.load();const auto* ptr=row.ptr.load();
+        if(id==u16(-1)&&!ptr)continue;
+        if(!ptr||!id||id==u16(-1))return false;
+        bool found=false;for(u32 n=0;n<count;++n)if(expected[n]==ptr&&expected[n]->ID()==id)found=true;
+        if(!found)return false;
+        ++actual;
+    }
+    // Exact registration census includes every tagged map word, not just
+    // the marker bank. This full pass is allocation-time only; public
+    // ordinary lookup remains constant-time and never returns a tag.
+    for(u32 id=0;id<0xffff;++id)if(map_NETID[id].protected_value()){
+        bool found=false;for(u32 n=0;n<count;++n)if(expected[n]->ID()==id)found=true;
+        if(!found)return false;
+    }
+    return actual==count;
 }
 bool CObjectList::OXRMP_RegisterHostParticipant(IGameObject* object)
 {

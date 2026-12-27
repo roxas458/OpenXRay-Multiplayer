@@ -57,7 +57,9 @@ assert 'for (const auto& row : map_NETID) if (row) return false;' in patch_sourc
 assert "if guest:" in patch_source and "OXRMP_UnregisterPreparedGuest" in patch_source
 # The higher-level actual native actor admission stays single-active.
 owner=read('adapters/openxray16/native_host_participant.inc')
-assert owner.count('level->Objects.OXRMP_HasHostParticipantRow()')==2
+assert 'level->Objects.OXRMP_HasHostParticipantRow()' not in owner
+assert 'OXRMP_CanRegisterHostParticipantID' in owner and 'OXRMP_HostParticipantsMatch' in owner
+assert 'owner_bank().claim(this,owner_source())' in owner
 registry=read('adapters/openxray16/native_guest_registry.hpp')
 assert 'managed_hooks_&&allow_managed&&!has_managed_role()' in registry
 fixture=read('tests/native_host_participant_row.cpp')

@@ -26,6 +26,7 @@ CHECKS = (
     ("check_managed_probe_endurance.py", ""),
     ("check_native_managed_four_party.py", ""),
     ("check_host_body_party_bank.py", ""),
+    ("check_host_participant_owners.py", "positional"),
     ("check_observer_pairing_retry.py", ""),
     ("check_observer_feedback_crossing.py", ""),
     ("check_managed_host_frame.py", ""),

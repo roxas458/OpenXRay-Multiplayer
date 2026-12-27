@@ -61,7 +61,7 @@ resources=read('adapters/openxray16/native_host_resources.inc')
 probe=resources[resources.index('bool HostParticipant::jacket_skin_preflight('):resources.index('bool HostParticipant::close_resources()')]
 ordered(probe,'resources_intact()','active_body_intact()','body_native_exact(step)','ItemFromSlot(OUTFIT_SLOT)','jacket.object().H_Parent()!=actor_',
         'getTeamSection(a.g_Team())','jacket.armor_skin(child,logical)','FS.exist','original_name=a.NameVisual','inverse_exact','a.GetCForm()==original_form',
-        'auto unwear=','slot_change(false)','return_original_jacket_skin()','renderer->model_Create(name->c_str())','if(visual==original||visual==jacket.model_){visual=nullptr;return false;}','model_intact','LL_BoneCount()!=original_rig->LL_BoneCount()',
+        'auto unwear=','slot_change(false)','return_original_jacket_skin()','renderer->model_Create(name->c_str())','if(visual==original||visual==jacket.model_||foreign_visual(visual)){visual=nullptr;return false;}','model_intact','LL_BoneCount()!=original_rig->LL_BoneCount()',
         'LL_BoneName_dbg(n)','GetParentID()!=original_rig','PreparedView::rig','jacket.audit_stock_armor(child,logical,*k)','PreparedView::idle',
         'std::make_unique<Resources::RetainedJacketSkin>','retained->model=original;retained->form=original_form',
         'auto restore=','a.SetCForm(original_form);a.renderable.visual=original;a.NameVisual=original_name','reset_callback()','xr_delete(staged)','struct Restore',
