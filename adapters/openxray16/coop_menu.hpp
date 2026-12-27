@@ -1,6 +1,7 @@
 #pragma once
 // Native CoP dialog; assets are looked up in the player's existing installation.
 #include "menu_session.hpp"
+#include "menu_entry.hpp"
 #include "dropin_menu_probe.hpp"
 #include "dropin_menu_text.hpp"
 #include "remote_level_entry_native.hpp"
@@ -25,13 +26,17 @@
 namespace oxrmp::coop_menu {
 using menu_session::Role;
 inline void restore_root();
+class Dialog;
+inline void finish_host_route(Dialog&,Entry);
+inline std::optional<menu_session::Settings>& preference(){static std::optional<menu_session::Settings> value;return value;}
 inline bool russian() { auto lang=StringTable().GetCurrentLanguage(); return lang.c_str() && !xr_strcmp(lang.c_str(),"rus"); }
 class Dialog final: public CUIDialogWnd {
     using Link=menu_session::Link;
     bool ru_=russian(), error_=false, campaign_=false;
+    Entry entry_=Entry::settings;
     CUIEditBox *ip_,*port_,*nick_;
     CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
-    CUIStatic *status_,*latency_,*help_,*map_assets_,*world_assets_;
+    CUIStatic *status_,*latency_,*help_,*map_assets_,*world_assets_,*title_,*keys_;
     bool probe_controls_=false,map_present_=false;
     std::uint64_t guid_job_=0;
     CUI3tButton* surface_=nullptr;
@@ -91,6 +96,18 @@ class Dialog final: public CUIDialogWnd {
         if(notify){release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::nick_saved(ru_));}
         return true;
     }
+    void save_settings(){
+        menu_session::Settings candidate;
+        const auto result=menu_session::parse(Role::client,ip_->GetText(),port_->GetText(),candidate);
+        if(result!=menu_session::Input::ok){
+            error_=true;status_->SetTextColor(0xffffa281);
+            status_->SetText(result==menu_session::Input::bad_address?menu_text::bad_ip(ru_):menu_text::bad_port(ru_));return;
+        }
+        if(!save_name(false))return;
+        candidate.shared_campaign=campaign_;
+        preference()=candidate; // local UI preference, never restart an active world
+        release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::settings_saved(ru_));
+    }
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
     void stop_remote_guest(){
         remote_load_wait_=false;remote_flow_.cancel();remote_invite_.clear();remote_address_.clear();remote_port_=0;
@@ -103,9 +120,9 @@ class Dialog final: public CUIDialogWnd {
     }
     void remote_controls(){
         unsigned panel=0;menu_session::Settings cfg;
-        if(campaign_){
-            if(!g_pGameLevel&&remote_endpoint(cfg))panel=1;
-            else if(g_pGameLevel&&native::is_host()&&party_rollback::host_package_requested())panel=2;
+        if(campaign_&&entry_!=Entry::settings){
+            if(!g_pGameLevel&&(entry_==Entry::join||entry_==Entry::continue_campaign)&&remote_endpoint(cfg))panel=1;
+            else if(g_pGameLevel&&(entry_==Entry::create||entry_==Entry::continue_campaign)&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
             stop_remote_guest();
@@ -181,6 +198,7 @@ class Dialog final: public CUIDialogWnd {
             // Probe independently uses the current authenticated receipt;
             // do not spend its short freshness budget rescanning the VFS.
             const bool exact=remote_flow_.verified_only()&&!g_pGameLevel&&campaign_&&remote_address_==cfg.address&&remote_port_==cfg.port;
+            if(exact&&!save_name(false))return;
             remote_load_wait_=exact&&remote_probe_.reserve_verified_scene(true);
             release_edit();
             if(!remote_load_wait_){
@@ -332,6 +350,16 @@ class Dialog final: public CUIDialogWnd {
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void submit(Role role) {
+        const bool host_allowed=entry_==Entry::create||entry_==Entry::continue_campaign;
+        const bool join_allowed=entry_==Entry::join||entry_==Entry::continue_campaign;
+        if((role==Role::host&&!host_allowed)||(role==Role::client&&!join_allowed)||
+           (role==Role::solo&&entry_!=Entry::settings))return;
+        // An existing authoritative campaign is never stopped just to open
+        // the stock Load page; its ordinary load hook retains vote gating.
+        if(role==Role::host&&g_pGameLevel&&menu_session::native_menu_host_requested()){
+            if(entry_==Entry::continue_campaign)finish_host_route(*this,entry_);
+            return;
+        }
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
         remote_controls();
         if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}
@@ -356,6 +384,7 @@ class Dialog final: public CUIDialogWnd {
         // Clear replicas/physics/HUD and restore background flags before replacing a live role.
         runtime::shutdown(); menu_session::select(next);
         error_=false; refresh();
+        if(role==Role::host&&!g_pGameLevel&&next.shared_campaign)finish_host_route(*this,entry_);
     }
     void refresh_stats(){
         const auto now=std::chrono::steady_clock::now();if(now<next_stats_)return;
@@ -390,7 +419,7 @@ public:
         auto* bg=xr_new<CUIStatic>("OXRMP frame");
         bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,148}); bg->SetWndSize({660,505});
         bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
-        label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
+        title_=label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
         shared_=button(518,191,274,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
         label(226,227,275,22,menu_text::subtitle(ru_),0xffb5aa90);
         mode_=button(518,225,274,menu_text::mode(ru_,false));
@@ -407,7 +436,7 @@ public:
         host_=button(225,532,178,menu_text::host(ru_)); join_=button(420,532,178,menu_text::client(ru_));
         solo_=button(615,532,178,menu_text::solo(ru_)); back_=button(615,569,178,menu_text::back(ru_));
         latency_=label(226,570,370,23,"",0xffbeb49e);
-        label(226,609,580,20,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
+        keys_=label(226,609,580,20,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
         if(dropin_menu::opted_in()){
             latency_->Show(false);map_assets_->SetText("");world_assets_->SetText("");
             probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
@@ -439,6 +468,7 @@ public:
         invite_button_->Show(false);invite_button_->Enable(false);
 #endif
     }
+    void set_entry(Entry entry) noexcept{entry_=entry;}
     void Show(bool value) override {
         if(!value) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
@@ -448,8 +478,18 @@ public:
         }
         CUIDialogWnd::Show(value);
         if(value) {
-            const auto cfg=menu_session::effective();
-            campaign_=cfg.shared_campaign;mode_->SetText(menu_text::mode(ru_,campaign_));
+            const auto cfg=preference()?*preference():menu_session::effective();
+            campaign_=entry_==Entry::settings?cfg.shared_campaign:true;
+            mode_->SetText(menu_text::mode(ru_,campaign_));
+            title_->SetText(menu_text::coop_entry(ru_,static_cast<unsigned>(entry_)));
+            const bool host_allowed=entry_==Entry::create||entry_==Entry::continue_campaign;
+            const bool join_allowed=entry_==Entry::join||entry_==Entry::continue_campaign;
+            host_->Show(host_allowed);host_->Enable(host_allowed);
+            join_->Show(join_allowed);join_->Enable(join_allowed);
+            solo_->Show(entry_==Entry::settings);solo_->Enable(entry_==Entry::settings);
+            shared_->Show(entry_==Entry::settings);mode_->Show(entry_==Entry::settings&&dropin_menu::opted_in());
+            host_->SetText(entry_==Entry::continue_campaign?menu_text::select_save(ru_):menu_text::host(ru_));
+            apply_->SetText(entry_==Entry::settings?menu_text::apply_settings(ru_):menu_text::apply_name(ru_));
             const auto port_text=std::to_string(cfg.port);
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
             ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;
@@ -457,6 +497,20 @@ public:
             remote_controls();
 #endif
             refresh();
+            if(!dropin_menu::opted_in()){
+                keys_->SetText(menu_text::menu_keys(ru_));
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+                if(!remote_panel_){
+#endif
+                    world_assets_->SetText(menu_text::menu_network_hint(ru_));
+                    map_assets_->SetText("");
+                    help_->SetText(entry_==Entry::settings?menu_text::campaign_settings_hint(ru_):
+                        entry_==Entry::create?menu_text::menu_create_hint(ru_):
+                        entry_==Entry::join?menu_text::menu_join_hint(ru_):menu_text::menu_continue_hint(ru_));
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+                }
+#endif
+            }
             if(surface_&&static_surface::last()!=static_surface::Outcome::none)
                 help_->SetText(static_surface::native_managed_requested()?dropin_menu::managed_restart_hint(ru_):
                     static_surface::control_requested()?
@@ -523,18 +577,18 @@ public:
                 }else revoke_surface();
                 return;
             }
-            if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));
+            if(from==mode_&&entry_==Entry::settings) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
                 if(!campaign_)remote_join_menu::host_transfer().stop();
                 remote_controls();
 #endif
                 return; }
-            if(from==shared_) {
+            if(from==shared_&&entry_==Entry::settings) {
                 auto& enabled=checkpoint_options::shared(); enabled=!enabled;
                 shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
                 return;
             }
-            if(from==apply_){save_name(true);return;}
+            if(from==apply_){if(entry_==Entry::settings)save_settings();else save_name(true);return;}
             if(from==back_) { HideDialog(); return; }
             if(from==host_) { submit(Role::host); return; }
             if(from==join_) { submit(Role::client); return; }
@@ -566,17 +620,27 @@ public:
 }
 
 // Included by MainMenu.cpp only: its UI owns this modal for the same lifetime
-// as its stock Lua dialog. No engine class layout/retail script is changed.
+// as its stock Lua dialog. The pinned engine owns the native submenu rows;
+// retail scripts, original music and assets remain untouched.
 #include "menu_entry.hpp"
 #include "ui/UIMMShniaga.h"
 namespace oxrmp::coop_menu {
 namespace { Dialog* dialog=nullptr; CUIMMShniaga* underlying=nullptr; }
 const char* entry_text() { return menu_text::title(russian()); }
-void open(CUIMMShniaga& menu) {
+const char* submenu_text(unsigned row) { return menu_text::coop_entry(russian(),row); }
+void open(CUIMMShniaga& menu,Entry entry) {
     if(!dialog) dialog=xr_new<Dialog>();
     if(dialog->IsShown()) return;
+    dialog->set_entry(entry);
     underlying=&menu; underlying->SetVisibleMagnifier(false);
     MainMenu()->StartDialog(dialog,false);
+}
+inline void finish_host_route(Dialog& d,Entry entry) {
+    auto* menu=underlying;
+    if(!menu)return;
+    d.HideDialog(); // returns stock focus and magnifier before navigation
+    if(entry==Entry::continue_campaign)menu->OXRMPShowStockLoad();
+    else if(entry==Entry::create&&!g_pGameLevel)menu->ShowPage(CUIMMShniaga::epi_new_game);
 }
 inline void restore_root() {
     if(underlying) { underlying->SetVisibleMagnifier(true); underlying=nullptr; }

@@ -35,8 +35,11 @@ public:
         }
         return paged_.press(action);
     }
-    void update(const Endpoint& peer,const bootstrap::Offer& verified){
-        const auto next=peer.dropin_journal_view(verified);const bool ru=russian();
+    void update(const Endpoint& peer,const bootstrap::Offer& verified){update(peer.dropin_journal_view(verified));}
+    // Shared presentation for the same verified complete host edition over
+    // either legacy observer or authenticated active native LAN role.
+    void update(JournalPtr next){
+        if(!observer_journal_display::live(next))next.reset();const bool ru=russian();
         if(next==book_&&!lines_.empty()&&ru==ru_)return;
         if(next!=book_)markers_.reset();
         if(next!=book_)position_.reset();

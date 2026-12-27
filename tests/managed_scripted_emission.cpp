@@ -1,4 +1,6 @@
 #include "managed_scripted_emission.hpp"
+#include "cop_surge_ppe_preflight.hpp"
+#include <vector>
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
 #include "original_surge_task_adapter.hpp"
@@ -6,6 +8,20 @@
 using namespace oxrmp::managed_scripted_emission;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
+    // Synthetic container only; no retail animation bytes or playback.
+    std::vector<std::uint8_t> ppe;
+    auto put=[&](std::uint32_t x,unsigned n){while(n--){ppe.push_back(static_cast<std::uint8_t>(x));x>>=8;}};
+    auto fp=[&](float x){std::uint32_t b;std::memcpy(&b,&x,4);put(b,4);};
+    auto empty=[&](){put(1,1);put(1,1);put(0,2);};
+    put(1,4);for(int c=0;c<3;++c){fp(.5f);for(int n=0;n<3;++n)empty();}
+    put(1,1);put(1,1);put(2,2);fp(.1f);fp(0.f);put(4,1);fp(.2f);fp(1.f);put(4,1);
+    for(int n=1;n<7;++n)empty();
+    using oxrmp::cop_surge_av::bounded_ppe;
+    CHECK(bounded_ppe(ppe.data(),ppe.size())&&!bounded_ppe(ppe.data(),ppe.size()-1));
+    ppe[0]=3;CHECK(!bounded_ppe(ppe.data(),ppe.size()));ppe[0]=2;empty();ppe.push_back(0);
+    CHECK(bounded_ppe(ppe.data(),ppe.size()));ppe.pop_back();ppe.push_back('.');ppe.push_back(0);
+    CHECK(!bounded_ppe(ppe.data(),ppe.size()));
+
     Pulse p{{9,16,3,11,2},1,17,"local_reviewed_wfx",.5f};Ledger book;
     CHECK(valid(p)&&!book.faulted_history(0)&&!book.replay(p)&&book.begin(p)&&!book.begin(p));
     CHECK(book.sheltered(p)&&book.replay(p)==Result::sheltered&&!book.begin(p));

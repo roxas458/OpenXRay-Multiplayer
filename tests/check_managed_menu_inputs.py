@@ -13,7 +13,7 @@ proof=section('bool checked_endpoint_current() const','void tick_probe()')
 ordered(proof,'const auto* ip=ip_->GetText()','ip&&std::string_view(ip)=="127.0.0.1"','menu_session::parse(','cfg.port==probe_.observed_port()')
 tick=section('void tick_probe()','void submit(')
 ordered(tick,'if(!checked_endpoint_current())','stop_probe()','Result::changed','check_.tick(')
-join=section('if(surface_&&from==surface_)','if(from==mode_)')
+join=section('if(surface_&&from==surface_)','if(from==mode_&&entry_==Entry::settings)')
 ordered(join,'const bool valid=','if(valid){','static_surface::native_managed_requested()&&!save_name(false)','return;','probe_.take_surface()','authorize_initial_pairing()','static_surface::queue(')
 assert 'save_name(false)' not in section('void start_probe()','bool checked_endpoint_current() const')
 assert 'static_surface::native_managed_requested()' in join

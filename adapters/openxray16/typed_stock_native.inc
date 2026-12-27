@@ -59,12 +59,17 @@ std::atomic_bool corrupt{false};
 Gate& gate(){static Gate g;return g;}
 // Synchronous exact native owner-frame readback. This is intentionally not
 // installed in pending_inventory's legacy local fixture provider. It must
-// not escape this checked remote dialogue call or authorize personal writes.
+// not escape this checked remote dialogue call. Wallet-only settlement
+// additionally requires a distinct exact quiescent owner/Handoff read.
 thread_local const RemoteBagReader* remote_bag_read=nullptr;
+thread_local const RemoteWalletReader* remote_wallet_read=nullptr;
 struct RemoteBagWindow{
     const RemoteBagReader* previous;
-    explicit RemoteBagWindow(const RemoteBagReader& read):previous(remote_bag_read){remote_bag_read=&read;}
-    ~RemoteBagWindow(){remote_bag_read=previous;}
+    const RemoteWalletReader* previous_wallet;
+    RemoteBagWindow(const RemoteBagReader& read,const RemoteWalletReader& wallet):previous(remote_bag_read),previous_wallet(remote_wallet_read){
+        remote_bag_read=&read;remote_wallet_read=wallet?&wallet:nullptr;
+    }
+    ~RemoteBagWindow(){remote_bag_read=previous;remote_wallet_read=previous_wallet;}
 };
 
 struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};};
@@ -187,7 +192,8 @@ std::optional<Bag> bag(CActor& a,const Scope* s=nullptr){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(remote_bag_read){
             b.custody=(*remote_bag_read)(*s);if(!b.custody)return {};
-            b.read_only_custody=true; // native per-owner Handoff read, not personal mutation provider
+            b.read_only_custody=true; // native per-owner Handoff read, never physical delivery
+            b.wallet_settlement=remote_wallet_read&&(*remote_wallet_read)(*s)==b.custody; // separate actual quiescent wallet
         }else if(pending_inventory::managed_requested()){
             b.custody=pending_inventory::sample_managed(*s);if(!b.custody)return {};
         }
@@ -1200,10 +1206,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // uses the same real native money gate as reviewed XML
                     // info and closed item-then-credit recipes.
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-                    // The remote readback proves ownership, not native
-                    // money settlement or delivery. Exclude these choices
-                    // before offering them; never partially grant a reward.
-                    if(remote_bag_read||!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
+                    // A remote pure wallet effect is admitted only by a
+                    // second exact quiescent wallet owner proof. Its
+                    // read-only native bag cannot authorize item delivery.
+                    if(!s->managed||!roles->at(n.id)||!n.next.empty()||!gb->custody||!GEnv.ScriptEngine)continue;
+                    if(remote_bag_read&&(!remote_wallet_read||!gb->wallet_settlement||!shape||shape->debit||!shape->money))continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
                     if(shape->debit){
                         // Exactly original direct transfer_item for the six
@@ -1222,7 +1229,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     }
                     if(shape->money){
                         if((shape->to_contact&&!shape->money_transfer)||(d->kind!=Kind::finish&&!shape->to_contact))continue;
-                        if(shape->money_transfer){
+                        const MintReward original{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
+                        if(remote_bag_read){
+                            if(!remote_wallet_read||!gb->wallet_settlement||
+                               !personal_currency::native::managed_observed_wallet_available(ticket,witness,*s,proof,*gb->custody,npc_cash,original,*remote_wallet_read))continue;
+                        }else if(shape->money_transfer){
                             if(!npc_cash||!personal_currency::native::managed_transfer_available(ticket,witness,*s,proof,*gb->custody,*npc_cash,shape->money,shape->to_contact))continue;
                         }else if(!personal_currency::native::managed_mint_available(ticket,witness,*s,*gb->custody,shape->money))continue;
                         d->reward=MintReward{n.action,shape->money,shape->money_transfer&&!shape->to_contact,shape->to_contact};
@@ -1427,9 +1438,12 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto own=read_actor(ticket,witness);
         if(!own||own->actor!=v->proof.scope.actor_object||!(visit_identity(own->scope)==v->proof.scope.managed)||
            !bags||!bags->guest.custody||!exclusive.clean())return reward_preflight_failure();
-        const bool available=(d.reward->from_contact||d.reward->to_contact)?
-            (bags->counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags->guest.custody,*bags->counterparty,d.reward->amount,d.reward->to_contact)):
-            personal_currency::native::managed_mint_available(ticket,witness,own->scope,*bags->guest.custody,d.reward->amount);
+        const bool available=remote_bag_read?
+            (!d.item_payment&&remote_wallet_read&&bags->guest.wallet_settlement&&
+             personal_currency::native::managed_observed_wallet_available(ticket,witness,own->scope,v->proof.scope,*bags->guest.custody,bags->counterparty,*d.reward,*remote_wallet_read)):
+            ((d.reward->from_contact||d.reward->to_contact)?
+             (bags->counterparty&&personal_currency::native::managed_transfer_available(ticket,witness,own->scope,v->proof.scope,*bags->guest.custody,*bags->counterparty,d.reward->amount,d.reward->to_contact)):
+             personal_currency::native::managed_mint_available(ticket,witness,own->scope,*bags->guest.custody,d.reward->amount));
         if(!available||!exclusive.clean())return reward_preflight_failure();
 #else
         gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;
@@ -1847,9 +1861,12 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         // has been consumed once for exactly the original reward.
         const auto mint=gate().claim_reward(receipt,fresh,*after,{*gb,*hb,npc_cash});
         if(!mint||!gb->custody||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
-        const bool paid=(mint->from_contact||mint->to_contact)?
-            (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount,mint->to_contact)):
-            personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount);
+        const bool paid=remote_bag_read?
+            (!d.item_payment&&remote_wallet_read&&gb->wallet_settlement&&
+             personal_currency::native::managed_observed_wallet_reward(ticket,witness,*scope,fresh,*gb->custody,npc_cash,*mint,*remote_wallet_read)):
+            ((mint->from_contact||mint->to_contact)?
+             (npc_cash&&personal_currency::native::managed_transfer_reward(ticket,witness,*scope,fresh,*gb->custody,*npc_cash,mint->amount,mint->to_contact)):
+             personal_currency::native::managed_mint_reward(ticket,witness,*scope,*gb->custody,mint->amount));
         if(!paid){quarantine(receipt);return Status::requires_recovery;}
         if(npc_cash)npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*scope,fresh);
         gb=bag(*guest,scope);hb=bag(*story);after=canonical();
@@ -2058,7 +2075,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
-        if(remote_bag_read&&(terminal.proof.definition.reward||terminal.proof.definition.item_payment))
+        if(remote_bag_read&&(terminal.proof.definition.item_payment||
+           (terminal.proof.definition.reward&&(!remote_wallet_read||!terminal.proof.bags.guest.wallet_settlement))))
             return {Status::personal_effect_unavailable,{},{},{},{}}; // before any canonical claim or delivery
         const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
         receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!receipt)return {Status::stale,{},{},{},{}};
@@ -2465,7 +2483,7 @@ void conversation_cancel_managed(const observer_control::Lease& lease)noexcept{
 
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
 bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
-    const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const RemoteBagReader& read)noexcept{
+    const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,const RemoteBagReader& read,const RemoteWalletReader& wallet)noexcept{
     // No reentrant borrowed reader or parallel legacy effect window. The
     // same PartySessions and canonical Gate remain the only story owner.
     if(remote_bag_read||!read||!witness||transaction_active()||!receipt.live()||receipt.side()!=checkpoint_transfer::NativeSide::host||
@@ -2481,7 +2499,7 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
         if(handoff())return false; // never consume another visit during retained original effect
 #endif
         if(!endpoint.enable_checkpoint_native_dialogue_host(receipt,lease))return false;
-        RemoteBagWindow custody(read);
+        RemoteBagWindow custody(read,wallet);
         const auto wire=endpoint.checkpoint_native_dialogue_current(receipt,lease);
         if(auto* visit=managed_conversations().find(lease,Clock::now());visit&&
             (!conversation_owned(*scope,*visit)||!wire||!nd::has_offer(wire->status)))managed_conversations().cancel(lease);

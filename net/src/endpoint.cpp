@@ -400,6 +400,7 @@ struct Endpoint::Impl {
 #include "checkpoint_native_scene_death_endpoint.inc"
 #include "checkpoint_native_inventory_endpoint.inc"
 #include "checkpoint_native_dialogue_endpoint.inc"
+#include "checkpoint_native_journal_endpoint.inc"
 #include "checkpoint_native_weather_endpoint.inc"
 #include "checkpoint_native_pending_endpoint.inc"
 #include "checkpoint_native_role_endpoint.inc"

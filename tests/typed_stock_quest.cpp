@@ -1152,6 +1152,35 @@ int main(){
     CHECK(tq::valid(read_only,compound.scope)&&!tq::projected_item_delivery(compound.definition,compound.scope,read_only));
     CHECK(!tq::projected_reward(*compound.definition.reward,compound.scope,read_only));
     CHECK(!tq::same_visit_bags(read_only,compound.bags,compound.scope));
+    auto wallet_only=read_only;wallet_only.guest.wallet_settlement=true;
+    CHECK(tq::valid(wallet_only,compound.scope)&&!tq::same_visit_bags(read_only,wallet_only,compound.scope));
+    CHECK(!tq::projected_item_delivery(compound.definition,compound.scope,wallet_only));
+    CHECK(!tq::projected_bags(compound.definition,compound.scope,wallet_only)); // no combined item+money shortcut
+    const auto wallet_credit=tq::projected_reward(*compound.definition.reward,compound.scope,wallet_only);
+    CHECK(wallet_credit&&wallet_credit->guest.money==700&&wallet_credit->guest.custody->money==700&&
+          wallet_credit->counterparty->money==100&&wallet_credit->guest.items==wallet_only.guest.items&&
+          wallet_credit->guest.custody->items==wallet_only.guest.custody->items&&wallet_credit->host==wallet_only.host);
+    auto mint_only=*compound.definition.reward;mint_only.from_contact=false;
+    const auto wallet_mint=tq::projected_reward(mint_only,compound.scope,wallet_only);
+    CHECK(wallet_mint&&wallet_mint->guest.money==700&&wallet_mint->counterparty==wallet_only.counterparty);
+    auto payment=mint_only;payment.to_contact=true;payment.amount=100;
+    const auto wallet_payment=tq::projected_reward(payment,compound.scope,wallet_only);
+    CHECK(wallet_payment&&wallet_payment->guest.money==100&&wallet_payment->counterparty->money==700);
+    payment.amount=201;CHECK(!tq::projected_reward(payment,compound.scope,wallet_only));
+    auto stale_wallet=wallet_only;stale_wallet.counterparty->money=499;
+    CHECK(!tq::projected_reward(*compound.definition.reward,compound.scope,stale_wallet));
+    auto malformed_wallet=wallet_only;malformed_wallet.guest.read_only_custody=false;
+    CHECK(!tq::valid(malformed_wallet,compound.scope)); // no wallet proof borrowed from legacy lane
+    auto wallet_quest=compound;wallet_quest.definition.item_payment.reset();wallet_quest.bags=wallet_only;
+    CHECK(tq::valid(wallet_quest));
+    tq::Gate wallet_gate;const auto wallet_offer=wallet_gate.publish(wallet_quest,now);
+    CHECK(wallet_offer);const auto one_wallet=wallet_gate.take(wallet_offer->token,wallet_quest,now);CHECK(one_wallet);
+    CHECK(wallet_gate.claim_reward(*one_wallet,wallet_quest.scope,done,wallet_only));
+    CHECK(!wallet_gate.claim_reward(*one_wallet,wallet_quest.scope,done,wallet_only));
+    CHECK(wallet_gate.finish(*one_wallet,wallet_quest.scope,done,*wallet_credit));
+    CHECK(!wallet_gate.finish(*one_wallet,wallet_quest.scope,done,*wallet_credit));
+
+
 
     // A displayed original handoff definition may be re-read after native
     // health/condition evolution; the actual one-shot plan remains fresh

@@ -21,6 +21,8 @@
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "oxrmp/remote_native_dialogue.hpp"
+#include "oxrmp/remote_native_journal.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
@@ -187,6 +189,8 @@ public:
     bool request_checkpoint_native_scene(const native_guest_role::LocalSource&);
     std::optional<remote_live_scene::Presentation> checkpoint_native_scene_view(const native_guest_role::LocalSource&)const;
 #define OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT 1
+    bool request_checkpoint_native_journal(const native_guest_role::LocalSource&);
+    JournalPtr checkpoint_native_journal_view(const native_guest_role::LocalSource&)const;
     bool request_checkpoint_native_weather(const native_guest_role::LocalSource&);
     std::optional<remote_live_weather::Presentation> checkpoint_native_weather_view(const native_guest_role::LocalSource&)const;
 

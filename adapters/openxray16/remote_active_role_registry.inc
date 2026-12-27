@@ -296,10 +296,51 @@ void drive_authenticated_dialogues(){
             const auto first=capture();if(!first||!owned(expected))return {};
             const auto second=capture();return second&&*first==*second?second:std::nullopt;
         };
+        // A separate wallet-only witness refuses all unsettled native
+        // inventory/physics/condition/save/level transitions. The read is
+        // repeated by NativeFields on both sides of the actual original
+        // finite CInventoryOwner + server CSE money write, never by a peer.
+        const typed_stock_quest::native::RemoteWalletReader wallet=[&](const StoryScope& expected)->std::optional<personal::State>{
+            const auto stable=[&](){
+                if(!owned(expected)||Device.Paused()||g_bRendering||Device.dwPrecacheFrame||staging_||!prepared_clients_exact()||
+                   !remote_writer_.alive()||managed_sleep::busy()||managed_clock_change::checkpoint_blocked()||
+                   party_rollback::actions_blocked()||pending_inventory::managed_checkpoint_faulted()||
+                   pending_inventory::managed_world_drop_blocked()||!party_rollback::native_custody_clear())return false;
+                const auto* r=find(h);if(!r||!r->managed||!r->managed->remote_active||!r->managed->story||
+                   !r->managed->role_life.mark().same(role)||!r->participant||!r->managed->ruck||
+                   r->participant->ruck_!=r->managed->ruck.get()||!r->managed->started||!r->managed->held||r->managed->closing||
+                   r->managed->wound_capture_fault||r->managed->medkit_fault||r->managed->medkit.active()||r->managed->medkit_request||
+                   r->managed->independent_ground||r->managed->drop_pending||r->managed->projectiles.pending()||r->managed->melee.pending()||
+                   r->managed->zones.pending()||r->managed->controller.zone_pull_pending()||r->participant->wound_medicine_.active()||
+                   !r->participant->checkpoint_resources_clear()||!complete_supply_scene(*r))return false;
+                const auto& active=*r->managed->remote_active;
+                // No other remote member may hold an unresolved physical
+                // world inventory write while the canonical stock Gate is
+                // about to commit a finite named NPC's personal balance.
+                for(const auto& other:rows_)if(other&&other->managed&&other->managed->remote_active){
+                    const auto& a=*other->managed->remote_active;
+                    if(a.inventory_medkit||a.inventory_pickup||a.inventory_receipt)return false;
+                }
+                const auto writer=party_rollback::host_writer_scope();const auto authority=native::companion_authority();
+                const auto load=managed_scripted_emission::native_load_serial();
+                u64 step{};
+                return active.custody.owns(role)&&active.world.valid()&&observer_action::same(active.durable.member.key,member)&&
+                    writer.valid()&&writer.epoch==active.world.epoch&&writer.actor==active.world.actor&&
+                    writer.level==active.durable.checkpoint.level&&writer.world==active.world.world&&
+                    authority.open()&&authority.endpoint==&endpoint_&&authority.session==scope_.session&&authority.world==scope_.world&&
+                    private_route_native::scene_serial(&Level())==active.world.scene_birth&&load==active.world.stock_load&&
+                    (!remote_fault_load_||load>remote_fault_load_)&&r->managed->solved&&r->participant->body_native_exact(step)&&
+                    r->managed->solved->step==step&&r->managed->applied_step==step&&
+                    (!r->managed->wound_known||r->participant->wound_clock_current(step));
+            };
+            if(!stable())return {};
+            const auto actual=read(expected);
+            return actual&&actual->money&&stable()?actual:std::nullopt;
+        };
         (void)visit_managed_quest(lease,[&](Endpoint& endpoint,const Lease& selected,const guest_story::Book::Ticket& story,
             const guest_story::Book::Witness& native_witness){
             const guest_story::Book::Witness live=[&](const StoryScope& scope){return native_witness(scope)&&owned(scope);};
-            (void)typed_stock_quest::native::conversation_update_remote(endpoint,*receipt,selected,story,live,read);
+            (void)typed_stock_quest::native::conversation_update_remote(endpoint,*receipt,selected,story,live,read,wallet);
         });
         if(!gate_ready())return;
     }

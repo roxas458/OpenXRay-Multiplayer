@@ -9,7 +9,7 @@ def ordered(s,*keys):
     for key in keys:at=s.index(key,at)+len(key)
 menu=read("coop_menu.hpp")
 ordered(between(menu,"void start_probe()","void tick_probe()"),"cancel_rejoin()","revoke_surface()","probe_.clear_requirement()","check_.start(")
-click=between(menu,"if(surface_&&from==surface_)","if(from==mode_)")
+click=between(menu,"if(surface_&&from==surface_)","if(from==mode_&&entry_==Entry::settings)")
 ordered(click,"const bool valid=","probe_.take_surface()","denied=static_surface::native_managed_requested()&&(!ticket||!ticket->authorize_initial_pairing())",
         "if(!denied)queued=static_surface::queue(","managed_join_refused(")
 # The actual checked port/role must reach the title's effective settings.

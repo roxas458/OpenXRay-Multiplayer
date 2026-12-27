@@ -4,6 +4,7 @@
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_frontend.hpp"
 #include "native_atmosphere_display.hpp"
+#include "cop_surge_av.hpp"
 #include "native_idle_particles_display.hpp"
 #include "guest_level_modifiers.hpp"
 #include "managed_dialogue_display.hpp"

@@ -120,7 +120,8 @@ public:
         const auto npc=managed_npc_source(s,contact);return npc?std::optional<tq::NpcBalance>(npc->stamp):std::nullopt;
     }
     static bool managed_transfer(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
-        const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact,bool apply){
+        const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact,bool apply,
+        const native::WalletRead* read=nullptr){
         const Change change{to_contact?Kind::npc_debit:Kind::npc_credit,amount};
         const auto next=plan(expected.money,change);
         const auto counter=plan(counterparty.money,{to_contact?Kind::npc_credit:Kind::npc_debit,amount});
@@ -129,7 +130,7 @@ public:
         // source can run out of money or receive a clamped/overflow credit.
         auto member_after=expected;member_after.money=next->after;
         auto npc_after=counterparty;npc_after.money=counter->after;
-        const auto member=managed_source(ticket,proof,exact,expected);
+        const auto member=managed_source(ticket,proof,exact,expected,read);
         const auto npc=managed_npc_source(exact,contact);
         if(!member||!npc||!(npc->stamp==counterparty))return false;
         auto fields=BalanceFields::prepare_pair(member->inventory_owner->m_money,member->entity->m_dwMoney,*next,
@@ -138,16 +139,16 @@ public:
            fields->counterparty()->after!=npc_after.money)return false;
         if(!apply)return true;
         if(!fields->commit())return false;
-        const auto audited=managed_source(ticket,proof,exact,member_after);
+        const auto audited=managed_source(ticket,proof,exact,member_after,read);
         const auto audited_npc=managed_npc_source(exact,contact);
         return audited&&audited_npc&&audited->entity==member->entity&&audited->inventory_owner==member->inventory_owner&&
             audited_npc->owner==npc->owner&&audited_npc->stalker==npc->stalker&&audited_npc->stamp==npc_after&&fields->after();
     }
     static bool managed_mint(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
-        const personal::State& expected,std::uint32_t amount,bool apply){
+        const personal::State& expected,std::uint32_t amount,bool apply,const native::WalletRead* read=nullptr){
         const auto next=plan(expected.money,{Kind::mint_credit,amount});
         if(!next||amount>20000u)return false;
-        const auto current=managed_source(ticket,proof,exact,expected);if(!current)return false;
+        const auto current=managed_source(ticket,proof,exact,expected,read);if(!current)return false;
         auto fields=BalanceFields::prepare(current->inventory_owner->m_money,current->entity->m_dwMoney,*next);
         if(!fields)return false;
         if(!apply)return true;
@@ -155,7 +156,7 @@ public:
         // No callback, Lua, allocations or packet between the verified field
         // witness and its two-field non-throwing commit.
         if(!fields->commit())return false;
-        const auto audited=managed_source(ticket,proof,exact,after);
+        const auto audited=managed_source(ticket,proof,exact,after,read);
         return audited&&audited->entity==current->entity&&audited->inventory_owner==current->inventory_owner&&fields->after();
     }
 #endif
@@ -215,6 +216,37 @@ std::optional<std::uint32_t> managed_wallet_observed(const Ticket& ticket,const 
 #else
     (void)ticket;(void)proof;(void)exact;(void)expected;(void)read;return {};
 #endif
+}
+
+// The exact local typed stock Gate owns both the original choice and this
+// money-only call. This is intentionally separate from the legacy provider
+// and from generic personal_currency::Owner. The supplied native reader
+// is called immediately before and after the direct finite mirror write.
+static bool managed_observed_wallet_change(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
+    const personal::State& expected,const std::optional<tq::NpcBalance>& npc,const tq::MintReward& reward,
+    const WalletRead& read,bool apply)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        if(!read||checkpoint_blocked()||!reward.amount||reward.amount>20000u||
+           (reward.from_contact&&reward.to_contact)||(apply&&!tq::native::transaction_active()))return false;
+        // Both directions use the actual finite contacted NPC mirrors,
+        // never mint when a counterparty is absent, stale or short of funds.
+        if(reward.from_contact||reward.to_contact){
+            return npc&&NativeFields::managed_transfer(ticket,proof,exact,contact,expected,*npc,reward.amount,reward.to_contact,apply,&read);
+        }
+        return NativeFields::managed_mint(ticket,proof,exact,expected,reward.amount,apply,&read);
+    }catch(...){return false;}
+#else
+    (void)ticket;(void)proof;(void)exact;(void)contact;(void)expected;(void)npc;(void)reward;(void)read;(void)apply;return false;
+#endif
+}
+bool managed_observed_wallet_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
+    const personal::State& expected,const std::optional<tq::NpcBalance>& npc,const tq::MintReward& reward,const WalletRead& read)noexcept{
+    return managed_observed_wallet_change(ticket,proof,exact,contact,expected,npc,reward,read,false);
+}
+bool managed_observed_wallet_reward(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const tq::Scope& contact,
+    const personal::State& expected,const std::optional<tq::NpcBalance>& npc,const tq::MintReward& reward,const WalletRead& read)noexcept{
+    return managed_observed_wallet_change(ticket,proof,exact,contact,expected,npc,reward,read,true);
 }
 
 bool managed_mint_available(const Ticket& ticket,const Proof& proof,const gs::Scope& exact,const personal::State& expected,std::uint32_t amount)noexcept{

@@ -23,6 +23,14 @@ std::optional<std::uint32_t> managed_wallet(const Ticket&,const Proof&,const gue
 using WalletRead=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
 std::optional<std::uint32_t> managed_wallet_observed(const Ticket&,const Proof&,const guest_story::Scope&,
     const personal::State&,const WalletRead&)noexcept;
+// Separate exact native wallet-only provider. Read must independently
+// prove a quiescent actual remote owner+Handoff before AND after the sole
+// stock-derived finite money change. The caller owns the canonical Gate;
+// no player-selected amount/NPC, arbitrary callback or physical handoff.
+bool managed_observed_wallet_available(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
+    const personal::State&,const std::optional<typed_stock_quest::NpcBalance>&,const typed_stock_quest::MintReward&,const WalletRead&)noexcept;
+bool managed_observed_wallet_reward(const Ticket&,const Proof&,const guest_story::Scope&,const typed_stock_quest::Scope&,
+    const personal::State&,const std::optional<typed_stock_quest::NpcBalance>&,const typed_stock_quest::MintReward&,const WalletRead&)noexcept;
 // Restricted host-only direct mint for a currently managed member. Unlike
 // Owner's old stock-role ledger, there is no stock ingress or GE_MONEY.
 // Typed quest caller verifies canonical stock completion before the write.

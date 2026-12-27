@@ -47,11 +47,13 @@ std::optional<ConversationResult> conversation_update_normal(const guest_story::
 bool conversation_update_managed(Endpoint&,const observer_control::Lease&,const guest_story::Book::Ticket&,const guest_story::Book::Witness&)noexcept;
 // Only the already-admitted authenticated native Registry owns this
 // synchronous readback. The private stock ruck is never substituted by an
-// actor0 bag or by a capability from the legacy fixture. Personal writes
-// remain outside this path until their native custody settlement is wired.
+// actor0 bag or by a capability from the legacy fixture. A second exact
+// quiescent native wallet read admits only the existing stock money effect.
+// The two readers are synchronous, never registered as item/debit providers.
 using RemoteBagReader=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
+using RemoteWalletReader=std::function<std::optional<personal::State>(const guest_story::Scope&)>;
 bool conversation_update_remote(Endpoint&,const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
-    const guest_story::Book::Ticket&,const guest_story::Book::Witness&,const RemoteBagReader&)noexcept;
+    const guest_story::Book::Ticket&,const guest_story::Book::Witness&,const RemoteBagReader&,const RemoteWalletReader&)noexcept;
 void conversation_cancel_managed(const observer_control::Lease&)noexcept;
 bool poisoned()noexcept;
 }

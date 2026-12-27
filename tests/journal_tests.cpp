@@ -1,4 +1,5 @@
 #include "oxrmp/journal.hpp"
+#include "oxrmp/remote_native_journal.hpp"
 #include "oxrmp/protocol.hpp"
 #include <iostream>
 using namespace oxrmp;
@@ -38,5 +39,25 @@ int main(){
  CHECK(raw.size()>4&&decode(raw.data(),raw.size())->journal_header.epoch==3);
  CHECK(!decode(raw.data(),raw.size()-4)); // a previous generation-less packet isn't a baseline
  JournalStore later;CHECK(later.observe(scoped,5));CHECK(!valid_journal_header(journal_plan(91,st.book(),later.book())));
+ // The authenticated active native journal accepts only typed complete
+ // parts for the exact role world/token, never arbitrary quest commands.
+ namespace rj=remote_native_journal;namespace oj=observer_journal;namespace nr=native_guest_role;
+ const nr::Frame ack{nr::Op::acknowledge,{{1,2,3,4},5,3,9,10,{11,12,13,{14,15}}},16,{17,18}};
+ const bootstrap::Token checkpoint{90,2,4,8};rj::Frame subscribe{rj::Op::subscribe,checkpoint,ack.scope.token,44,1,ack};subscribe.tag.fill(0x5a);
+ const auto sub=rj::wire::encode(subscribe);CHECK(rj::wire::decode(sub.data(),sub.size())&&!rj::host_to_guest(subscribe.op));
+ oj::Frame part;part.token=ack.scope.token;part.sequence=1;part.part=oj::Part::header;part.header=sh;
+ rj::Frame signed_header{rj::Op::part,checkpoint,ack.scope.token,44,1,ack};signed_header.journal=part;signed_header.tag.fill(0x5a);
+ const auto signed_bytes=rj::wire::encode(signed_header);const auto decoded_header=rj::wire::decode(signed_bytes.data(),signed_bytes.size());
+ CHECK(decoded_header&&decoded_header->journal&&decoded_header->journal->header.epoch==3&&rj::host_to_guest(decoded_header->op));
+ for(std::size_t n=0;n<signed_bytes.size();++n)CHECK(!rj::wire::decode(signed_bytes.data(),n));
+ auto wrong=signed_header;wrong.journal->header.omitted=1;CHECK(rj::wire::encode(wrong).empty());
+ wrong=signed_header;wrong.journal->header.epoch=5;CHECK(rj::wire::encode(wrong).empty());
+ wrong=signed_header;wrong.journal->sequence=2;CHECK(rj::wire::encode(wrong).empty());
+ wrong=signed_header;wrong.native=checkpoint;CHECK(rj::wire::encode(wrong).empty());
+ part.part=oj::Part::row;part.sequence=2;part.row=good;signed_header.serial=2;signed_header.journal=part;
+ const auto row_bytes=rj::wire::encode(signed_header);const auto decoded_row=rj::wire::decode(row_bytes.data(),row_bytes.size());
+ CHECK(decoded_row&&decoded_row->journal&&decoded_row->journal->row.row==r);
+ part.part=oj::Part::withdraw;part.sequence=3;signed_header.serial=3;signed_header.journal=part;
+ const auto withdrawal=rj::wire::encode(signed_header);CHECK(rj::wire::decode(withdrawal.data(),withdrawal.size()));
  return 0;
 }

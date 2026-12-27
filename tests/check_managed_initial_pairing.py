@@ -5,7 +5,7 @@ menu=(root/'adapters/openxray16/coop_menu.hpp').read_text()
 ticket=(root/'adapters/openxray16/static_surface_ticket.hpp').read_text()
 viewer=(root/'adapters/openxray16/static_surface_native.inc').read_text()
 probe=(root/'adapters/openxray16/dropin_menu_probe.hpp').read_text()
-click=menu[menu.index('if(surface_&&from==surface_)'):menu.index('if(from==mode_)')]
+click=menu[menu.index('if(surface_&&from==surface_)'):menu.index('if(from==mode_&&entry_==Entry::settings)')]
 assert click.index('const bool valid=')<click.index('probe_.take_surface()')<click.index('authorize_initial_pairing()')<click.index('static_surface::queue(')
 assert 'native_managed_requested()' in click and 'authorize_initial_pairing' not in probe
 assert 'denied=static_surface::native_managed_requested()&&(!ticket||!ticket->authorize_initial_pairing())' in click and 'if(!denied)queued=static_surface::queue(' in click

@@ -447,6 +447,27 @@ int main(){
         return lines.size()==1&&lines.front().contact==guide&&lines.front().selected=="Fixture choice";}));
     CHECK(!primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted&){++calls;return nd::Outcome{nd::Status::recovery};})&&calls==2);
 
+    // Actual canonical host journal on the same admitted native socket,
+    // independent of the original immutable checkpoint snapshot.
+    (void)primary.observe_journal(journal);CHECK(!reader.checkpoint_native_journal_view({}));
+    CHECK(attached_wait([&]{dialogue_tick();return reader.request_checkpoint_native_journal(source_local);}));
+    CHECK(attached_wait([&]{dialogue_tick();const auto current=reader.checkpoint_native_journal_view(source_local);
+        return current&&current->rows==journal.rows;}));
+    JournalBook completed=journal;completed.rows.front().phase=QuestPhase::completed;
+    completed.rows.push_back({{18,67,0},0,QuestPhase::active,true,"Next original task","Fixture continuation"});
+    auto objective=completed.rows.back();for(unsigned i=1;i<=16;++i){objective.objective=std::uint16_t(i);completed.rows.push_back(objective);}
+    CHECK(primary.observe_journal(completed));
+    CHECK(attached_wait([&]{dialogue_tick();return !reader.checkpoint_native_journal_view(source_local);}));
+    CHECK(attached_wait([&]{dialogue_tick();const auto current=reader.checkpoint_native_journal_view(source_local);
+        return current&&current->rows==completed.rows&&current->epoch==primary_world;}));
+    const auto exact_revision=reader.checkpoint_native_journal_view(source_local)->revision;
+    primary.invalidate_journal_observation();
+    CHECK(attached_wait([&]{dialogue_tick();return !reader.checkpoint_native_journal_view(source_local);}));
+    CHECK(primary.journal()->revision==exact_revision); // withdrawal never fabricates an empty quest journal
+    (void)primary.observe_journal(completed);
+    CHECK(attached_wait([&]{dialogue_tick();const auto current=reader.checkpoint_native_journal_view(source_local);
+        return current&&current->revision==exact_revision&&current->rows==completed.rows;}));
+
     attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&
           primary.active()&&primary.is_ready()&&normal.is_ready()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
     CHECK(primary_wait([&]{return !reader.active()||!refreshed_complete->live();}));

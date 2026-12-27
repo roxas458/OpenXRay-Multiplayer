@@ -16,6 +16,27 @@ inline const char* mode(bool ru,bool shared) {
     return shared?(ru?c.data():"Mode: Shared Campaign"):(ru?f.data():"Mode: Free Play");
 }
 inline const char* title(bool ru) { static constexpr auto r=russian(u"Кооператив"); return ru?r.data():"Cooperative"; }
+inline const char* coop_entry(bool ru,unsigned index) {
+    static constexpr auto create=russian(u"Создать игру");
+    static constexpr auto join=russian(u"Подключиться к игре");
+    static constexpr auto resume=russian(u"Продолжить кампанию");
+    static constexpr auto settings=russian(u"Настройки кооператива");
+    static constexpr auto back=russian(u"Назад");
+    switch(index){case 0:return ru?create.data():"Create game";
+    case 1:return ru?join.data():"Join game";
+    case 2:return ru?resume.data():"Continue campaign";
+    case 3:return ru?settings.data():"Co-op settings";
+    default:return ru?back.data():"Back";}
+}
+inline const char* select_save(bool ru){static constexpr auto r=russian(u"Выбрать сохранение");return ru?r.data():"Choose save";}
+inline const char* apply_settings(bool ru){static constexpr auto r=russian(u"Сохранить настройки");return ru?r.data():"Save settings";}
+inline const char* settings_saved(bool ru){static constexpr auto r=russian(u"Настройки сохранены для следующего подключения.");return ru?r.data():"Settings saved for the next connection.";}
+inline const char* menu_keys(bool ru){static constexpr auto r=russian(u"Tab: адрес / порт / имя     |     Esc: назад");return ru?r.data():"Tab: address / port / nickname   |   Esc: back";}
+inline const char* menu_network_hint(bool ru){static constexpr auto r=russian(u"Укажи локальный IPv4 и порт для подключения.");return ru?r.data():"Use the private LAN IPv4 address and port.";}
+inline const char* menu_create_hint(bool ru){static constexpr auto r=russian(u"Выбери сложность, сохрани игру, затем пригласи друзей.");return ru?r.data():"Choose difficulty, save the game, then invite friends.";}
+inline const char* menu_join_hint(bool ru){static constexpr auto r=russian(u"Введи адрес хоста и код приглашения.");return ru?r.data():"Enter the host address and invitation code.";}
+inline const char* menu_continue_hint(bool ru){static constexpr auto r=russian(u"Хост выбирает сохранение, гость подключается к нему.");return ru?r.data():"Host selects a save; guests reconnect to the host.";}
+inline const char* campaign_settings_hint(bool ru){static constexpr auto r=russian(u"Настройки отряда: имя, адрес, порт и режим.");return ru?r.data():"Party settings: name, address, port and mode.";}
 inline const char* subtitle(bool ru) { static constexpr auto r=russian(u"OXRMP  /  ЛОКАЛЬНАЯ СЕТЬ"); return ru?r.data():"OXRMP  /  PRIVATE NETWORK"; }
 inline const char* ip(bool ru) { static constexpr auto r=russian(u"IPv4-адрес хоста"); return ru?r.data():"Host IPv4 address"; }
 inline const char* port(bool ru) { static constexpr auto r=russian(u"Порт UDP"); return ru?r.data():"UDP port"; }

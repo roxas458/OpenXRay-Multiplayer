@@ -22,20 +22,146 @@ def menu_edits(engine):
         ('bool CMainMenu::ReloadUI()\n{','bool CMainMenu::ReloadUI()\n{\n    oxrmp::coop_menu::clear_dialog();'),
         ('        m_deactivated_frame = Device.dwFrame;','        oxrmp::coop_menu::clear_dialog();\n        m_deactivated_frame = Device.dwFrame;'),
         ('        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);','        oxrmp::coop_menu::clear_dialog();\n        m_startDialog->HideDialog();\n        xr_delete(m_startDialog);')]
+    header_ui=engine/"src/xrGame/ui/UIMMShniaga.h"
+    header_changes=[
+        ('        epi_none','        epi_none,\n        epi_cooperative'),
+        ('    void ShowPage(enum_page_id page_id);','    void ShowPage(enum_page_id page_id);\n    void OXRMPShowStockLoad();'),
+        ('    void ShowNewGame();','    void ShowNewGame();\n    void ShowCooperative();'),
+        ('    xr_vector<CUIStatic*> m_buttons_new_network;','    xr_vector<CUIStatic*> m_buttons_new_network;\n    xr_vector<CUIStatic*> m_buttons_cooperative;')]
     list_changes=[
         ('#include "MainMenu.h"','#include "MainMenu.h"\n#include "menu_entry.hpp"'),
+        ('    delete_data(m_buttons_new_network);','    delete_data(m_buttons_new_network);\n    delete_data(m_buttons_cooperative);'),
         ('    for (int i = 0; i < nodes_num; ++i)\n    {\n        auto* st',
-         '''    // Insert a genuine entry in the stock root scroll list, not in difficulty or MP submenus.
+         '''    // A native root entry after stock New Game (or Return when paused).
+    // No original captions, rows, music or animations are replaced.
     const bool add_coop = CallOfPripyatMode && &lst == &m_buttons && nodes_num > 0 &&
         (!g_pGameLevel || !g_pGameLevel->bReady || GameID() == eGameIDSingle);
+    int coop_row = 1;
+    if (add_coop)
+    {
+        for (int i = 0; i < nodes_num; ++i)
+        {
+            const auto* name = xml_doc.ReadAttrib("btn", i, "name");
+            if (name && (0 == xr_strcmp(name, "btn_new_game") || 0 == xr_strcmp(name, "btn_ret")))
+            { coop_row = i + 1; break; }
+        }
+    }
     for (int row = 0; row < nodes_num + int(add_coop); ++row)
     {
-        const bool coop = add_coop && row == 1;
-        const int i = row - int(add_coop && row > 0);
+        const bool coop = add_coop && row == coop_row;
+        const int i = row - int(add_coop && row > coop_row);
         auto* st'''),
         ('        st->SetTextST(xml_doc.ReadAttrib("btn", i, "caption"));',
          '''        if (coop) st->SetText(oxrmp::coop_menu::entry_text());
         else st->SetTextST(xml_doc.ReadAttrib("btn", i, "caption"));'''),
         ('st->SetWindowName(xml_doc.ReadAttrib("btn", i, "name"));','st->SetWindowName(coop ? "oxrmp_cooperative" : xml_doc.ReadAttrib("btn", i, "name"));'),
-        ('    if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))','    if (0 == xr_strcmp("oxrmp_cooperative", m_selected->WindowName()))\n        oxrmp::coop_menu::open(*this);\n    else if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))')]
-    return {menu:change(menu,main_changes),list_ui:change(list_ui,list_changes)}
+        ('        lst.push_back(st);\n    }\n    xml_doc.SetLocalRoot(xml_doc.GetRoot());',
+         '''        lst.push_back(st);
+    }
+    if (add_coop)
+    {
+        delete_data(m_buttons_cooperative);
+        constexpr const char* names[] = {"oxrmp_create", "oxrmp_join", "oxrmp_continue", "oxrmp_settings", "oxrmp_back"};
+        for (unsigned n = 0; n < 5; ++n)
+        {
+            auto* st = xr_new<CUIStatic>("Button");
+            st->SetWndPos(Fvector2().set(0, 0));
+            st->SetWndSize(Fvector2().set(m_view->GetDesiredChildWidth(), button_height));
+            st->SetFont(pF);
+            st->SetTextComplexMode(false);
+            st->SetText(oxrmp::coop_menu::submenu_text(n));
+            st->SetTextColor(color);
+            st->SetTextAlignment(CGameFont::alCenter);
+            st->SetVTextAlignment(valCenter);
+            st->SetWindowName(names[n]);
+            st->SetMessageTarget(this);
+            m_buttons_cooperative.push_back(st);
+        }
+    }
+    xml_doc.SetLocalRoot(xml_doc.GetRoot());'''),
+        ('    delete_data(*lst);','    if (!lst) return; // cooperative page is generated from stock root styling\n    const bool reset_coop = m_page == epi_cooperative && page_id == epi_main;\n    if (reset_coop) m_view->Clear();\n    delete_data(*lst);'),
+        ('    CreateList(*lst, tmp_xml, xml_path);','    CreateList(*lst, tmp_xml, xml_path);\n    if (reset_coop) ShowMain();'),
+        ('void CUIMMShniaga::ShowMain()',
+         '''void CUIMMShniaga::ShowCooperative()
+{
+    if (m_buttons_cooperative.empty()) return;
+    m_page = epi_cooperative;
+    m_view->Clear();
+    for (u32 i = 0; i < m_buttons_cooperative.size(); ++i)
+        m_view->AddWindow(m_buttons_cooperative[i], false);
+    SelectBtn(0);
+}
+
+void CUIMMShniaga::OXRMPShowStockLoad()
+{
+    ShowMain();
+    for (auto* st : m_buttons)
+        if (0 == xr_strcmp(st->WindowName(), "btn_load"))
+        {
+            SelectBtn(st);
+            OnBtnClick(); // original Lua stock load dialog; no auto-selected save
+            return;
+        }
+}
+
+void CUIMMShniaga::ShowMain()'''),
+        ('bool CUIMMShniaga::IsButton(CUIWindow* st)\n{','bool CUIMMShniaga::IsButton(CUIWindow* st)\n{\n    for (auto* row : m_buttons_cooperative) if (row == st) return true;'),
+        ('        m_selected = m_buttons_new_network[btn];','        m_selected = m_buttons_new_network[btn];\n    else if (epi_cooperative == m_page)\n        m_selected = m_buttons_cooperative[btn];'),
+        ('''void CUIMMShniaga::SelectBtn(CUIWindow* btn)
+{
+    R_ASSERT(m_page >= 0);
+    for (int i = 0; i < (int)m_buttons.size(); ++i)
+    {
+        if (0 == m_page)
+        {
+            if (m_buttons[i] == btn)
+            {
+                SelectBtn(i);
+                return;
+            }
+        }
+        else if (1 == m_page)
+        {
+            if (m_buttons_new[i] == btn)
+            {
+                SelectBtn(i);
+                return;
+            }
+        }
+        else if (2 == m_page)
+        {
+            if (m_buttons_new_network[i] == btn)
+            {
+                SelectBtn(i);
+                return;
+            }
+        }
+    }
+}''','''void CUIMMShniaga::SelectBtn(CUIWindow* btn)
+{
+    // Match only the actual current page. Adding a root row must not
+    // change the bounds for any other original menu list.
+    const auto* buttons = m_page == epi_main ? &m_buttons :
+        m_page == epi_new_game ? &m_buttons_new :
+        m_page == epi_new_network_game ? &m_buttons_new_network :
+        m_page == epi_cooperative ? &m_buttons_cooperative : nullptr;
+    if (!buttons) return;
+    for (u32 i = 0; i < buttons->size(); ++i)
+        if ((*buttons)[i] == btn) { SelectBtn(int(i)); return; }
+}'''),
+        ('    if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))',
+         '''    if (0 == xr_strcmp("oxrmp_cooperative", m_selected->WindowName()))
+        ShowCooperative();
+    else if (0 == xr_strcmp("oxrmp_create", m_selected->WindowName()))
+        oxrmp::coop_menu::open(*this, oxrmp::coop_menu::Entry::create);
+    else if (0 == xr_strcmp("oxrmp_join", m_selected->WindowName()))
+        oxrmp::coop_menu::open(*this, oxrmp::coop_menu::Entry::join);
+    else if (0 == xr_strcmp("oxrmp_continue", m_selected->WindowName()))
+        oxrmp::coop_menu::open(*this, oxrmp::coop_menu::Entry::continue_campaign);
+    else if (0 == xr_strcmp("oxrmp_settings", m_selected->WindowName()))
+        oxrmp::coop_menu::open(*this, oxrmp::coop_menu::Entry::settings);
+    else if (0 == xr_strcmp("oxrmp_back", m_selected->WindowName()))
+        ShowMain();
+    else if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))'''),
+        ('        return (int)m_buttons_new_network.size();','        return (int)m_buttons_new_network.size();\n    else if (m_page == epi_cooperative)\n        return (int)m_buttons_cooperative.size();')]
+    return {menu:change(menu,main_changes),list_ui:change(list_ui,list_changes),header_ui:change(header_ui,header_changes)}

@@ -1,0 +1,62 @@
+#pragma once
+#include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/observer_journal.hpp"
+#include "oxrmp/native_guest_role.hpp"
+
+namespace oxrmp::remote_native_journal {
+namespace oj=observer_journal;namespace nr=native_guest_role;
+using Digest=checkpoint_transfer::Digest;
+// OK1 is ONLY a signed subscription and a typed canonical journal part;
+// never arbitrary OJ/OX dispatch, a guest task command or local task Lua.
+enum class Op:std::uint8_t {subscribe=1,part};
+constexpr auto view_ttl=std::chrono::milliseconds(bootstrap::observed_grace_ms);
+constexpr auto pulse_period=std::chrono::milliseconds(600);
+constexpr auto part_period=std::chrono::milliseconds(25);
+inline bool follows_ack(const nr::Frame& a,const nr::Frame& b){
+    return nr::valid(a)&&nr::valid(b)&&a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
+        nr::follows(a.scope,b.scope)&&a.solved.role==b.solved.role&&a.solved.step<=b.solved.step&&a.sequence<=b.sequence;
+}
+struct Frame{
+    Op op;bootstrap::Token checkpoint,native;std::uint64_t request{},serial{};nr::Frame ack;
+    std::optional<oj::Frame> journal;Digest tag{};
+};
+inline bool valid(const Frame& f){
+    if(!bootstrap::wire::codec::token_ok(f.checkpoint)||!bootstrap::wire::codec::token_ok(f.native)||f.checkpoint==f.native||
+       !f.request||!f.serial||!nr::valid(f.ack)||f.ack.op!=nr::Op::acknowledge||!(f.ack.scope.token==f.native))return false;
+    if(f.op==Op::subscribe)return !f.journal&&f.serial==1;
+    if(f.op!=Op::part||!f.journal||f.journal->sequence!=f.serial||!(f.journal->token==f.native))return false;
+    switch(f.journal->part){
+    case oj::Part::header:return f.journal->header.epoch==f.ack.scope.world&&!f.journal->header.omitted&&valid_journal_header(f.journal->header);
+    case oj::Part::row:return f.journal->row.epoch==f.ack.scope.world&&valid_journal_piece(f.journal->row);
+    case oj::Part::pulse:return f.journal->epoch==f.ack.scope.world&&f.journal->revision;
+    case oj::Part::withdraw:return true;
+    }return false;
+}
+inline bool host_to_guest(Op op)noexcept{return op==Op::part;}
+namespace wire{
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+32+32+8+8+nr::wire::size,limit=header+oj::wire::limit+32;
+static_assert(limit<=checkpoint_transfer::packet_limit);
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='K'&&d[2]==1;}
+inline Bytes payload(const Frame& f){
+    if(!valid(f))return {};
+    Bytes b{'O','K',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put_token(b,f.native);c::put(b,f.request,8);c::put(b,f.serial,8);
+    const auto ack=nr::wire::encode(f.ack);if(ack.size()!=nr::wire::size)return {};b.insert(b.end(),ack.begin(),ack.end());
+    if(f.journal){const auto data=oj::wire::encode(*f.journal);if(data.empty())return {};b.insert(b.end(),data.begin(),data.end());}
+    return b.size()+32<=limit?std::move(b):Bytes{};
+}
+inline Bytes encode(const Frame& f){auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};
+    b.insert(b.end(),f.tag.begin(),f.tag.end());return b;}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header+32||n>limit||d[3]<1||d[3]>2)return {};
+    c::Reader r{d+4,n-4};const auto checkpoint=r.token(),native=r.token();const auto request=r.get(8),serial=r.get(8);
+    const auto ack=nr::wire::decode(r.d,nr::wire::size);if(!ack)return {};
+    Frame f{Op(d[3]),checkpoint,native,request,serial,*ack};r.d+=nr::wire::size;r.n-=nr::wire::size;
+    const auto data=r.n-32;if(f.op==Op::part){f.journal=oj::wire::decode(r.d,data);if(!f.journal)return {};}
+    else if(data)return {};
+    std::copy(r.d+data,r.d+data+32,f.tag.begin());if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
+    const auto canonical=payload(f);if(canonical.size()!=n-32||!std::equal(canonical.begin(),canonical.end(),d))return {};
+    return f;
+}
+}
+}
