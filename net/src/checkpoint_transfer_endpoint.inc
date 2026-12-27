@@ -333,6 +333,8 @@ bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::Native
                !native.pending->mark().same(request.pending_)||!ct::same(*row.selected,request.selected_))return false;
             const auto* grant=p_->checkpoint_host_grant(row);
             if(!grant||!observer_action::same(grant->binding(),request.member_))return false;
+            if(p_->checkpoint_listener&&(!row.pending_link||!row.pending_link->armed||!row.pending_link->confirmed||
+               !p_->checkpoint_pending_link_open(row,now)))return false; // attached route requires an actual Book body receipt
             target=&row;
         }
         if(!target||!owner.alive()||!request.live())return false;

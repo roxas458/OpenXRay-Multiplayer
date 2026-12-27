@@ -36,7 +36,7 @@ print('MANAGED_STOCK_JACKET_SOURCE_OK exact passive pristine native CStalkerOutf
 ordered(profile,'exact_jacket_condition(Item& row,float actual)','row.kind!=Kind::jacket','condition_word(actual)',
         'const bool jacket_wear=std::any_of','jacket_wear?7:r.state.psy_health_bits?6','r.state.wounds?1u:0u','r.state.metabolism?2u:0u','r.state.psy_health_bits?4u:0u',
         'const bool jacket_version=b[4]==7','metabolism_known=jacket_version?bool(b[7]&2)','psy_known=b[4]==6||(jacket_version&&bool(b[7]&4))',
-        '((!jacket_version&&!survival_version)||item->kind!=Kind::jacket)','jacket_wear!=jacket_version')
+        '((!jacket_version&&!survival_version&&!worn_version)||item->kind!=Kind::jacket)','jacket_wear!=jacket_version')
 ordered(h,'personal::Item row_;','resources_exact()','personal::condition_float(row_)','personal::condition_word(GetCondition())!=personal::condition_word(*wear)',
         'm_HitTypeProtection[type]!=config_.protection[n]','GetDefHitTypeProtection(type)!=config_.protection[n]*GetCondition()',
         'SetCondition(*wear)','exact(const CSE_ALifeItem& e','logical!=row_.id','jacket_native::native_entity(e,config_,*wear)',
@@ -78,9 +78,9 @@ ordered(ruck,'visit_passive_jacket','before->outfit||before->hand||before->detec
 reg=read('adapters/openxray16/managed_medkit_registry.inc')
 pre=reg[reg.index('bool managed_jacket_skin_preflight('):reg.index('bool managed_echo_active_ready(')]
 ordered(pre,'managed_action_context()','managed_world_drop_blocked()','projectiles.pending()','melee.pending()','zones.pending()',
-        'verified_managed_motion_scope','acknowledged_motion','complete_supply_scene','visit_passive_jacket','jacket_skin_preflight(jacket,child,logical,slot,inverse_fault)',
+        'verified_managed_motion_scope','acknowledged_motion','complete_supply_scene','visit_passive_jacket','jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,inspect)',
         'inverse_fault||(proved&&!ok)','managed_equipment_postcondition_fault')
-assert 'managed_jacket_skin_preflight(' not in reg[reg.index('void managed_action_frame('):]
+assert 'managed_jacket_skin_preflight(' not in reg[reg.index('void managed_action_frame('):] # only the reversible read-only refresh wrapper
 assert 'state.outfit||(state.detector&&state.hand)' in policy
 print('MANAGED_STOCK_JACKET_RIG_SOURCE_OK actual original armor table/getters and retained same-body native skin/CForm plus same-child stock outfit slot inverse; no live activation or game hit')
 # The native body proof really is independent of the currently chosen visual

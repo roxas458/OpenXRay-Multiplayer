@@ -44,6 +44,11 @@ public:
             return sealed_=result.status==personal::Status::created||result.status==personal::Status::restored;
         }catch(...){return false;}
     }
+    // A separate closed-group recovery may only run when the existing live
+    // capture provider contributed nothing, never in place of its state.
+    bool unused_for_closed_group()const noexcept{
+        return !attempted_&&!sealed_&&((!capture_&&!current_)||(current_&&current_->state==CaptureState::unused));
+    }
     bool unused_sealed()const noexcept{return current_&&attempted_&&sealed_&&current_->state==CaptureState::unused;}
     void finish(bool package_published)noexcept{
         if(!current_)return;
@@ -56,6 +61,7 @@ inline Gate& gate(){static Gate g;return g;}
 inline bool install(CaptureHook capture,FinishHook finish){return gate().install(capture,finish);}
 inline void begin(bool force_block=false)noexcept{gate().begin(force_block);}
 inline bool seal(const std::filesystem::path& root,const Profile& p,personal::Guid c,personal::CheckpointKey k,bool witness)noexcept{return gate().seal(root,p,c,k,witness);}
+inline bool unused_for_closed_group()noexcept{return gate().unused_for_closed_group();}
 inline bool unused_sealed()noexcept{return gate().unused_sealed();}
 inline void finish(bool published)noexcept{gate().finish(published);}
 }

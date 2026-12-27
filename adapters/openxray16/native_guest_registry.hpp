@@ -7,6 +7,9 @@
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_guest_actor.hpp"
 #include "oxrmp/endpoint.hpp"
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+#include "remote_native_owner_startup.hpp"
+#endif
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "object_factory.h"
@@ -185,6 +188,10 @@ private:
             }
         };
         std::optional<IndependentGround> independent_ground;
+        // A completed temporary worn profile/skin audit is evidence only.
+        // It cannot enter ordinary managed profile admission or enable wear.
+        struct JacketAudit{personal::Item passive;lifetime::Mark bag;personal::NativeWornOutfit observed;};
+        std::optional<JacketAudit> jacket_checkpoint_audit;
         std::optional<native_guest_action::Outcome> action_receipt;
         bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{},echo_drop_pending{},medusa_pending{};
         std::uint8_t box_pending{};
@@ -249,6 +256,24 @@ private:
     std::array<std::optional<Row>,bootstrap::max_guests> rows_{};
     static inline std::array<std::optional<Lease>,bootstrap::max_guests> claimed_{};
     static inline std::array<std::optional<Lease>,bootstrap::max_managed_guests> frame_attempts_{};
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+    struct AuthenticatedPending {checkpoint_transfer::NativeRequest request;Lease lease;};
+    std::array<std::optional<AuthenticatedPending>,bootstrap::max_managed_guests> remote_pending_{};
+    // One expensive protected-source re-read per exact live Body lease,
+    // including an owner inverse/restart. Refusal cannot spin on disk.
+    static inline std::array<std::optional<Lease>,bootstrap::max_managed_guests> remote_source_attempts_{};
+    bool remote_source_once(const Lease& lease){
+        std::optional<Lease>* slot=nullptr;
+        for(auto& old:remote_source_attempts_){
+            if(old&&!old->alive())old.reset();
+            if(old&&old->same_lifetime(lease))return false;
+            if(!old&&!slot)slot=&old;
+        }
+        if(!slot)return false;slot->emplace(lease);return true;
+    }
+    lifetime::Mark remote_listener_,remote_writer_;
+    bool remote_pending_mode_{};
+#endif
     bool story_anchor()const{
         return owns_domain_&&thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
             server_.GetServerClient()==&host_&&host_.server==&server_&&host_.flags.bLocal&&host_.flags.bConnected&&
@@ -266,6 +291,19 @@ private:
         try{if((lifecycle_used_&&!gate_ready())||!open()||(lifecycle_used_&&!gate_ready())||!l.alive()||
            l.session()!=scope_.session||l.world()!=scope_.world||l.offer().base.level!=scope_.level||
            !observer_action::matches(b,l.offer()))return false;
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+        if(remote_pending_mode_){
+            if(!remote_listener_.alive()||!remote_writer_.alive()||
+               !endpoint_.attached_checkpoint_transfer_listener(remote_listener_))return false;
+            for(const auto& row:remote_pending_)if(row&&row->lease.same_lifetime(l)&&
+                observer_action::same(row->request.member(),b)&&
+                endpoint_.checkpoint_native_pending_control_current(row->request,l,remote_writer_)){
+                    const auto verified=endpoint_.checkpoint_native_member_binding(l,remote_writer_);
+                    return verified&&observer_action::same(*verified,b);
+                }
+            return false; // no legacy observer/action fallback
+        }
+#endif
         const auto verified=endpoint_.observer_action_binding(l);return verified&&observer_action::same(*verified,b);
         }catch(...){return false;}
     }
@@ -648,6 +686,81 @@ public:
     }
     bool lifecycle_accepting()const noexcept{return thread_==std::this_thread::get_id()&&gate_ready();}
     bool checkpoint_clear()noexcept{try{return managed_checkpoint_clear();}catch(...){return false;}}
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+    // Separate actual native constructor path for a signed pending role.
+    // The local owner supplied the real lifecycle gate and exclusive bridge
+    // borrow. We deliberately do not enable legacy actor/action transports,
+    // a HostParticipant, managed gameplay role, physical ruck, or Ready.
+    bool enable_authenticated_pending(const lifetime::Mark& listener,const lifetime::Mark& writer)noexcept{
+        if(remote_pending_mode_||has_prepared_native_state()||!story_anchor()||!gate_ready()||
+           !listener.alive()||!writer.alive()||listener.same(writer)||
+           !endpoint_.attached_checkpoint_transfer_listener(listener))return false;
+        remote_listener_=listener;remote_writer_=writer;remote_pending_mode_=true;return true;
+    }
+    struct AuthenticatedFrameMember {checkpoint_transfer::NativeRequest request;Lease lease;};
+    bool frame_authenticated_pending(const std::vector<AuthenticatedFrameMember>& desired,
+        const checkpoint_transfer::Digest& installed_content){
+        if(!remote_pending_mode_||thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||
+           staging_||frame_active_||!remote_listener_.alive()||!remote_writer_.alive()||
+           !endpoint_.attached_checkpoint_transfer_listener(remote_listener_)||desired.size()>bootstrap::max_managed_guests)return false;
+        struct End{bool& flag;~End(){flag=false;}} end{frame_active_};frame_active_=true;
+        try{
+            std::array<std::optional<AuthenticatedPending>,bootstrap::max_managed_guests> next{};
+            unsigned count=0;
+            for(const auto& item:desired){
+                const auto& request=item.request;const auto& lease=item.lease;
+                if(!request.live()||!lease.alive()||!request.link_lifetime().same(lease.control_lifetime())||
+                   !endpoint_.checkpoint_native_pending_control_current(request,lease,remote_writer_)||
+                   request.content_digest()!=installed_content)return false;
+                const auto binding=endpoint_.checkpoint_native_member_binding(lease,remote_writer_);
+                if(!binding||!observer_action::same(*binding,request.member()))return false;
+                const auto seed=pose_(lease);
+                if(!valid_seed(seed)||!endpoint_.checkpoint_native_pending_feedback_current(request,lease,remote_writer_,seed->body,seed->pitch))return false;
+                for(unsigned i=0;i<count;++i)if(next[i]->lease.same_lifetime(lease)||next[i]->lease.peer()==lease.peer()||
+                    observer_action::same(next[i]->request.member(),request.member()))return false;
+                next[count++]=AuthenticatedPending{request,lease};
+            }
+            // Retire actual excluded stock rows whose exact native pending
+            // control has gone away before allocating any successor IDs.
+            for(auto& row:rows_)if(row&&row->owned_client){
+                bool keep=false;for(unsigned i=0;i<count;++i)if(next[i]->lease.same_lifetime(row->lease)&&
+                    observer_action::same(next[i]->request.member(),row->member))keep=true;
+                if(!keep){const auto h=handle(*row);if(!erase_prepared(h))return false;}
+                if(!gate_ready())return false;
+            }
+            remote_pending_=std::move(next);
+            bool kept=false;
+            for(const auto& item:remote_pending_)if(item){
+                const auto request=item->request;const auto lease=item->lease;const auto& member=request.member();
+                std::optional<Handle> h;
+                for(const auto& row:rows_)if(row&&row->owned_client&&row->lease.same_lifetime(lease)){h=handle(*row);break;}
+                if(!h){
+                    // Fresh actual private member custody and common writer
+                    // bytes at the irreversible stock row boundary. Pristine
+                    // is merely permission to later construct verified kit,
+                    // never a fabricated personal State in this step.
+                    if(!remote_source_once(lease))continue;
+                    const auto custody=remote_native_owner_startup::inspect(endpoint_,remote_listener_,request,installed_content,true);
+                    const auto seed=pose_(lease);
+                    if(!custody||!custody->current(request)||!valid_seed(seed)||
+                       !endpoint_.checkpoint_native_pending_feedback_current(request,lease,remote_writer_,seed->body,seed->pitch)||
+                       !paired(lease,member))continue;
+                    h=stage_prepared(lease,member); // actual xrClientData/CSE stock constructors and exact ID/Gate registration
+                    if(!h){if(fault_||!gate_ready())return false;continue;}
+                }
+                // Do not call refresh_prepared(): that legacy path sends a
+                // different native actor proof and could create an unrelated
+                // participant or role. The row stays dormant/childless.
+                if(!verify(*h,lease,member)||!gate_ready())return false;
+                kept=true;
+            }
+            // Keep the exact empty/dormant owner while an authenticated
+            // request is pending, rather than reopening the same Registry
+            // or repeating full source reads after a safe refusal.
+            return (kept||count)&&!fault_&&gate_ready();
+        }catch(...){return false;}
+    }
+#endif
 
 #if defined(OXRMP_NATIVE_GUEST_HOST_PARTICIPANT_FIXTURE)
     bool enable_host_participant_fixture(bool resources=false)noexcept{
@@ -1137,11 +1250,11 @@ public:
 #endif
     }
     bool record_managed_melee(const CActor& target,const Observation& pose,u64 step,u64 serial,
-            const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir){
+            const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,float impulse,const Fvector& dir){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        return queue_managed_melee(target,pose,step,serial,source,intent,bone,material,power,dir);
+        return queue_managed_melee(target,pose,step,serial,source,intent,bone,material,power,impulse,dir);
 #else
-        (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
+        (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)impulse;(void)dir;return false;
 #endif
     }
     bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){

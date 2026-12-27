@@ -20,5 +20,10 @@ unsigned remote_checkpoint_native_waiting(std::uint64_t epoch,const lifetime::Ma
 // requests. The callback may not retain an Endpoint pointer/reference.
 using RemoteCheckpointRequestVisitor=std::function<bool(const Endpoint&,const checkpoint_transfer::NativeRequest&)>;
 bool visit_remote_checkpoint_native_requests(std::uint64_t epoch,const lifetime::Mark& listener,const RemoteCheckpointRequestVisitor&)noexcept;
+// Actual native owner-frame callback only; exact attachment + independently
+// sealed stock writer source. No persistent raw Endpoint escape.
+using RemoteNativeOwnerVisitor=std::function<bool(Endpoint&)>;
+bool visit_remote_native_owner(std::uint64_t epoch,const lifetime::Mark& listener,
+    const lifetime::Mark& writer_source,const RemoteNativeOwnerVisitor&)noexcept;
 void stop_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 }

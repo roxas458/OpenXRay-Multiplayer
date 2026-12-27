@@ -76,6 +76,32 @@ int main(){
     auto bad_jacket=jacket;bad_jacket.items.back().condition_bits=0x80000000u;CHECK(!p::valid(bad_jacket));
     bad_jacket=jacket;bad_jacket.items.back().condition=999;CHECK(!p::valid(bad_jacket));
     bad_jacket=jacket;bad_jacket.outfit=6;CHECK(!pending_inventory::managed_state(bad_jacket)); // slot is deliberately NOT admitted by this wear prerequisite
+    // V9 stores a separately measured actual worn body/table identity.
+    // These are pure fixture fingerprints, not a native equip authority.
+    auto worn=jacket_v6;worn.outfit=6;
+    worn.native_worn=p::NativeWornOutfit{6,*worn.items.back().condition_bits,11,22,33,44,55};
+    CHECK(p::valid(worn)&&pending_inventory::managed_worn_checkpoint_state(worn)&&!pending_inventory::managed_state(worn));
+    const auto v9=p::encode(*fox,{2,worn});CHECK(v9[4]==9&&v9[7]==7&&p::decode(*fox,v9)->state==worn&&p::encode(*fox,*p::decode(*fox,v9))==v9&&!p::decode(*raven,v9));
+    auto worn_survival=worn;worn_survival.survival=managed_survival::Snapshot{};
+    const auto v9s=p::encode(*fox,{2,worn_survival});CHECK(v9s[4]==9&&v9s[7]==15&&p::decode(*fox,v9s)->state==worn_survival);
+    CHECK(v9s.size()==v9.size()+p::survival_bytes);
+    const auto native_at=v9.size()-4-p::wound_header_bytes-worn.wounds->rows.size()*p::wound_row_bytes-p::native_worn_bytes;
+    auto wrong_worn=v9;wrong_worn[native_at]=1;CHECK(!p::decode(*fox,repair(wrong_worn)));
+    wrong_worn=v9;std::fill_n(wrong_worn.begin()+native_at+2,4,0);CHECK(!p::decode(*fox,repair(wrong_worn)));
+    wrong_worn=v9;std::fill_n(wrong_worn.begin()+native_at+2+4+4*8,8,0);CHECK(!p::decode(*fox,repair(wrong_worn)));
+    wrong_worn=v9;wrong_worn[7]=3;CHECK(!p::decode(*fox,repair(wrong_worn)));
+    for(const auto* blob:{&v9,&v9s})for(std::size_t n=0;n<blob->size();++n)CHECK(!p::decode(*fox,{blob->begin(),blob->begin()+n}));
+    auto no_witness=worn;no_witness.native_worn.reset();CHECK(p::encode(*fox,{2,no_witness})[4]==7&&!pending_inventory::managed_worn_checkpoint_state(no_witness)&&!p::retains_condition_knowledge(worn,no_witness));
+    auto wrong_slot=worn;wrong_slot.outfit=0;CHECK(!p::valid(wrong_slot)&&p::encode(*fox,{2,wrong_slot}).empty());
+    wrong_slot=worn;wrong_slot.hand=1;CHECK(!p::valid(wrong_slot));
+    auto unknown=worn;unknown.psy_health_bits.reset();CHECK(!p::valid(unknown));
+    const p::CheckpointKey worn_key{campaign_level_id(profile.adapter),166,500};
+    managed_supply::Handoff worn_audit;const managed_supply::Source passive_source{profile,campaign,worn_key,{*fox,2,jacket_v6}};
+    lifetime::Owner audit_owner,other_owner;
+    CHECK(worn_audit.acquire(passive_source,audit_owner.mark())==jacket_v6&&worn_audit.audit_worn_checkpoint(audit_owner.mark(),jacket_v6,worn));
+    CHECK(!worn_audit.audit_worn_checkpoint(other_owner.mark(),jacket_v6,worn)&&!worn_audit.snapshot_live(passive_source,audit_owner.mark(),worn));
+    auto wrong_value=worn;++*wrong_value.money;CHECK(!worn_audit.audit_worn_checkpoint(audit_owner.mark(),jacket_v6,wrong_value));
+    CHECK(!worn_audit.retire(audit_owner.mark(),worn)&&worn_audit.retire(audit_owner.mark(),jacket_v6)); // audit never persists active state
     // Same exact owner-carried item: R/T/Y change rounds, reserve or hand,
     // never its condition and never grant a second item on re-enrollment.
     const auto r=rl::project(precise);CHECK(r&&r->after.items.front().condition_bits==precise.items.front().condition_bits&&r->after.items.front().rounds==8&&!rl::project(r->after));

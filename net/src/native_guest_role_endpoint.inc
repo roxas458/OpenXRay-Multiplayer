@@ -9,6 +9,10 @@ void Endpoint::disable_native_guest_role_host(){
     }
 }
 void Endpoint::retire_native_guest_role(const observer_control::Lease& lease) noexcept{
+    for(auto& item:p_->checkpoint_peers)if(item.second.control.lane&&
+        item.second.control.lane->lease.same_retirement_lifetime(lease)){
+        item.second.control.lane->retired=true;item.second.control.lane->motion.retire();return;
+    }
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
         auto& r=x.second.control->native_guest.role;r.retired=true;r.motion.retire();return;
     }
@@ -195,6 +199,17 @@ bool Endpoint::submit_native_guest_motion(const bootstrap::Offer& verified,const
 std::optional<native_guest_motion::AcceptedWish> Endpoint::take_native_guest_motion(const observer_control::Lease& lease){
     namespace nm=native_guest_motion;
     if(!lease.alive())return {};
+    // Same exact real native controller Lease; never create a new local
+    // actor or fall back to loopback for an attached authenticated role.
+    for(auto& item:p_->checkpoint_peers)if(item.second.control.lane&&item.second.control.lane->lease.same_lifetime(lease)){
+        auto& row=item.second;auto& lane=*row.control.lane;const auto now=Clock::now();
+        if(!p_->checkpoint_motion_host_open(row,now)||!p_->checkpoint_host_grant(row)){lane.motion.retire();return {};}
+        if(p_->native_party_sleep_ticket){lane.motion.suspend_through(lane.feedback_sequence);return {};}
+        if(!lane.acknowledged||now<lane.ack_at||now-lane.ack_at>=remote_native_motion::source_ttl)return {};
+        auto sample=lane.motion.take(nm::millis(now));
+        if(!sample||sample->frame.solved.role!=lane.solved.role||!native_guest_role::follows(sample->frame.scope,lane.scope))return {};
+        return nm::AcceptedWish(lease,*sample);
+    }
     for(auto& x:p_->probes)if(x.second.control&&x.second.control->lease.same_lifetime(lease)){
         const auto now=Clock::now();auto& r=x.second.control->native_guest.role;
         const auto current=p_->host_role_scope(x.first,x.second,now);

@@ -1,0 +1,28 @@
+"""Native temporary outfit roundtrip cannot silently admit a legacy or active group."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(n):return (r/n).read_text()
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:
+        idx=s.find(token,at);assert idx>=0,token;at=idx+len(token)
+p=read('core/include/oxrmp/personal_profile.hpp')
+ordered(p,'struct NativeWornOutfit','logical{}','condition_bits{}','base_model{},base_rig{},skin_model{},skin_rig{},armor_profile{}','operator==','valid(const NativeWornOutfit&','std::optional<NativeWornOutfit> native_worn','a.native_worn==b.native_worn','valid(const State& s)','s.native_worn&&','s.outfit!=s.native_worn->logical','s.hand||s.detector','!s.money||!s.wounds||!s.metabolism||!s.psy_health_bits','*i.condition_bits==s.native_worn->condition_bits','return hand&&outfit&&detector&&worn')
+ordered(p,'native_worn_bytes=2+4+5*8','r.state.native_worn?9:r.state.survival?8:jacket_wear?7','r.state.native_worn?(7u|(r.state.survival?8u:0u))','if(r.state.native_worn)','detail::put(b,w.logical,2)','detail::put(b,w.condition_bits,4)','w.base_model,w.base_rig,w.skin_model,w.skin_rig,w.armor_profile','if(r.state.wounds)','b[4]!=8&&b[4]!=9','b[4]==9&&b[7]!=7&&b[7]!=15','worn_version=b[4]==9','survival_version=b[4]==8||(worn_version&&bool(b[7]&8))','base_size+=native_worn_bytes','!survival_version&&!worn_version','worn_version&&!jacket_wear','NativeWornOutfit w;w.logical=u16()','w.condition_bits=','w.base_model=','w.armor_profile=','r.state.native_worn=w','!valid(r.state)')
+policy=read('adapters/openxray16/pending_inventory_activation.hpp')
+ordered(policy,'bool managed_state','state.outfit||','state.native_worn','bool managed_worn_checkpoint_state','!state.native_worn||!personal::valid(state)','passive.outfit=0','passive.native_worn.reset()','return managed_state(passive)','bool legacy_state')
+h=read('adapters/openxray16/managed_supply_checkpoint.hpp')
+ordered(h,'audit_worn_checkpoint','owns(owner)','jacket_expected_','managed_state(passive)','managed_worn_checkpoint_state(worn)','closed_pm_continuity','retains_metabolism_knowledge','row->id!=worn.outfit','personal::condition_float(*row)','personal::condition_word(*prior)!=worn.native_worn->condition_bits','personal::exact_jacket_condition','expected.outfit=row->id','expected.native_worn=worn.native_worn','expected==worn','personal::encode(member.key','bytes[4]!=9','personal::decode(member.key,bytes)','decoded->state==worn','managed_worn_checkpoint_state(decoded->state)','personal::encode(member.key,*decoded)==bytes')
+for method in ('retire','snapshot_live'):
+    assert 'pending_inventory::managed_state(audited)' in h.split(' '+method+'(',1)[1].split('\n    }',1)[0]
+armor=read('adapters/openxray16/managed_stock_jacket.hpp')
+ordered(armor,'armor_signature','table.m_bones_koeff','table.m_hitFracType','table.m_fHitFrac','managed_wound::bits','c.class_id','c.actor_visual','c.protection','c.immunity','c.restore','c.power_loss','c.cost','table.m_bones_koeff.size()','row.second.koeff','row.second.armor','row.second.BonePassBullet')
+res=read('adapters/openxray16/native_host_resources.inc')
+ordered(res,'jacket_skin_preflight(','const Fmatrix original_transform=a.XFORM()','managed_wound::bits(actual.m[n][m])!=managed_wound::bits(original_transform.m[n][m])','inverse_exact','GetDefaultVisualOutfit()==original_default&&transform_exact()','slot_change(true)','a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)','worn_rig_==k','if(wore&&inspect)','armor_signature(jacket.config_,jacket.m_boneProtection)','NativeWornOutfit observed','original_rig','signature(*k)','condition==personal::condition_word(child.m_fCondition)','old.model==original','old.form==original_form','same_bone_table','personal::valid(observed)&&inspect(observed)','jacket.exact(child,logical)==before','inverse_fault=!unwear();return wore&&!inverse_fault')
+reg=read('adapters/openxray16/managed_medkit_registry.inc')
+audit=reg.split('bool managed_jacket_skin_preflight(',1)[1].split('bool managed_echo_active_ready(',1)[0]
+ordered(audit,'before=managed_medkit_inventory','before->hand||before->detector','before->wounds','visit_passive_jacket','const auto inspect=','resource_busy_','body_native_exact(actual)','wound_clock_current(step)','exact_worn_jacket(source,owned)','damage_wound_owner(&jacket)','stock.capture_inventory','capture_wounds(step,&jacket)','capture_metabolism(step,&jacket)','capture_psy(step,&jacket)','profile_survival','personal::condition_word(jacket.GetCondition())','worn->native_worn=identity','audit_managed_worn_checkpoint','jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,inspect)','restored=managed_medkit_inventory','restored==*before','jacket_checkpoint_audit=','managed_refresh_with_jacket_audit','managed_jacket_skin_preflight(h,lease,binding,exact)','after=managed_medkit_inventory','*after==before')
+assert 'if(verb==na::Verb::refresh_weapon)return managed_refresh_with_jacket_audit' in reg and 'managed_reload_pm(' not in audit
+runtime=read('adapters/openxray16/pending_inventory_native.inc');ordered(runtime,'worn_checkpoint_audit','!world_busy()&&medicine_custody_current','custody_.audit_worn_checkpoint','medicine_custody_current(exact,owner,bag)')
+fixture=read('tests/personal_pm_condition.cpp');ordered(fixture,'p::NativeWornOutfit','v9[4]==9&&v9[7]==7','v9s[4]==9&&v9s[7]==15','wrong_worn[native_at]=1','!pending_inventory::managed_worn_checkpoint_state(no_witness)','!worn_audit.audit_worn_checkpoint(other_owner.mark()','!worn_audit.retire(audit_owner.mark(),worn)')
+print('NATIVE_WORN_CHECKPOINT_AUDIT_SOURCE_OK V9 exact temporary actual native worn slot/body/rig/armor and condition roundtrip, mandatory inverse, no active admission or save')

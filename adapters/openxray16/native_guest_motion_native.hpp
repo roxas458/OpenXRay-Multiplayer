@@ -47,7 +47,10 @@ public:
     // Only the Registry's exact original CMincer source supplies this
     // owner-local stock control force. Pending work blocks a new checkpoint.
     bool queue_zone_pull(CActor&,std::uint64_t step,std::uint64_t serial,const std::array<float,3>& force);
-    bool zone_pull_pending()const noexcept;
+    // Called after the actual Wound condition transaction by that same
+    // Registry owner. The original impulse may remain active across solves.
+    bool apply_melee_impulse(CActor&,std::uint64_t step,std::uint64_t serial,const std::array<float,3>& direction,float impulse);
+    bool zone_pull_pending()const noexcept; // all owned native external force/impulse work
     // After this actual solved step is published and acknowledged motion
     // is independently current, update only the private native stamina.
     bool stamina(const guest_story::Book::Ticket&,const guest_story::Book::Witness& owner_current,std::uint64_t step);

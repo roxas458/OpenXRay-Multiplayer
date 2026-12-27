@@ -31,7 +31,7 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 // This value predicate alone is not equip permission. The native provider
 // must also prove the actual ammo box_size >= count, within 1..64.
 inline bool managed_state(const personal::State& state) {
-    if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||!state.money||
+    if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||state.native_worn||!state.money||
        !managed_survival::checkpointable(state.survival))return false; // transient drug continuation is not restored by a bare flag
     unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
@@ -51,6 +51,15 @@ inline bool managed_state(const personal::State& state) {
         }else if(std::find(resident_inventory::supplies.begin(),resident_inventory::supplies.end(),item.kind)==resident_inventory::supplies.end())return false;
     }
     return matching_hand&&matching_detector&&managed_carry_units(state)<=personal::capacity;
+}
+// Exact durable value shape for the private worn checkpoint audit ONLY.
+// The ordinary managed admission above intentionally still refuses it: a
+// valid decoded descriptor is not an implemented active slot restore.
+inline bool managed_worn_checkpoint_state(const personal::State& state){
+    if(!state.native_worn||!personal::valid(state)||!state.outfit||state.hand||state.detector||
+       !state.wounds||!state.metabolism||!state.psy_health_bits)return false;
+    auto passive=state;passive.outfit=0;passive.native_worn.reset();
+    return managed_state(passive);
 }
 // The legacy diagnostic book has no native equipment provider. Known-money
 // PM/ammo/jacket/Echo rows with known money can represent an actual managed

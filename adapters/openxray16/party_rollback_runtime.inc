@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "remote_host_campaign.hpp"
 #include "menu_host_route.hpp"
+#include "menu_host_loaded_group.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -74,6 +75,7 @@ struct Runtime {
     host_save_baseline::Stage baseline;
     std::optional<dropin_local::Manifest> package;
     std::optional<save_world_witness::Proof> proof;
+    std::unique_ptr<menu_host_loaded_group::Capture> menu_loaded_group;
     party_profile::Guid recorded_lineage{};
     std::string slot,writing;
 } r;
@@ -107,7 +109,7 @@ thread_local std::uint64_t cross_dispatch_tag=0;
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
-    r.observer_checkpoint.fence();r.package.reset();r.proof.reset();r.recorded_lineage={};
+    r.observer_checkpoint.fence();r.package.reset();r.proof.reset();r.menu_loaded_group.reset();r.recorded_lineage={};
     native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
 }
 std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
@@ -377,8 +379,33 @@ std::filesystem::path host_package_directory() noexcept{
         return resolved?resolved->transfer:std::filesystem::path{};
     }catch(...){return {};}
 }
+namespace impl {
+std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope()noexcept{
+    try{
+        // No actual live or retiring player may be represented by an older
+        // private group. The real loaded receipt is cleared on any newer
+        // package and every stock-world replacement. Launcherless pending
+        // native owner setup itself requires a published package, absent here.
+        if(!menu_host_marked()||dropin_local::opt_in()||r.package||!native::is_host()||!native::shared_campaign()||
+           !native::session_ready()||!native::sync_members().empty()||!private_owner_retired()||
+           pending_inventory::managed_requested()||pending_inventory::route_enabled()||
+           !native::companion_authority().open()||!matching_host_actor()||!safe_save()||native::ordinary_host_pending())return {};
+        const auto owner=host_writer_scope();const auto loaded=host_loaded_checkpoint();const auto transfer=host_package_directory();
+        if(!owner.valid()||!loaded||!g_pGameLevel||owner.actor!=0||owner.members.size()!=1||!dropin_local::io::separate(transfer,directory()))return {};
+        auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
+        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||!local->flags.bLocal||
+           !local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
+           Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story)return {};
+        const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
+        menu_host_loaded_group::Scope out{target,*loaded,owner,transfer};
+        return menu_host_loaded_group::valid(out)?std::optional<menu_host_loaded_group::Scope>(std::move(out)):std::nullopt;
+    }catch(...){return {};}
+}
+}
 void host_save_started() noexcept {
     using namespace impl;
+    r.menu_loaded_group.reset(); // a previous failed writer cannot lend its one-use capture
     cold_load.reset(); // the actual manual writer wins; no duplicate cold export
     if((r.managed_frozen||typed_story_unsafe())&&native::is_host())return; // preserve the previously verified recovery group
     if(host_package_requested()&&native::is_host()){
@@ -389,6 +416,16 @@ void host_save_started() noexcept {
         const bool provider=pending_inventory::prepare_save_provider();
         personal_checkpoint_native::begin(!provider||native_write_blocked()||!native_custody_clear());
         fence_local();r.baseline.clear();
+        // Exact dormant recovery only after the actual source reader and
+        // owner have been established. A normal live provider retains its
+        // own capture and can never be replaced by this saved-group lane.
+        if(menu_host_package_requested()&&personal_checkpoint_native::unused_for_closed_group()){
+            try{if(const auto scope=menu_loaded_group_scope())
+                if(!menu_host_route::no_private_members(scope->transfer)){
+                    auto capture=menu_host_loaded_group::Capture::begin(*scope);
+                    if(capture)r.menu_loaded_group=std::make_unique<menu_host_loaded_group::Capture>(std::move(*capture));
+                }}catch(...){}
+        }
     }
 }
 void host_save_failed() noexcept {
@@ -688,7 +725,8 @@ bool publish_local()noexcept{
         const auto dir=host_package_directory();
         if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
             loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return false;
-        if(menu_host_package_requested()&&!menu_host_route::no_private_members(dir))return false;
+        const bool closed_group=menu_host_package_requested()&&!menu_host_route::no_private_members(dir);
+        if(menu_host_package_requested()&&(closed_group!=bool(r.menu_loaded_group)))return false;
         const auto ctx=host_context();if(!ctx.valid())return false;
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
         return r.baseline.publish_local(ctx,[&](const host_save_baseline::Metadata& meta,const party_disk::Pinned& image){
@@ -713,6 +751,15 @@ bool publish_local()noexcept{
             // Single atomic group publication precedes the stock-world export.
             // If any participant/ground item is uncertain, the host save is not
             // advertised as a coherent drop-in baseline.
+            // Dormant loaded-group recovery has exclusive provenance: no
+            // live capture provider, exact current loaded owner and complete
+            // private roster. The old immutable group remains untouched.
+            if(!pending_inventory::checkpoint_capture_current())return false;
+            if(closed_group){
+                const auto scope=menu_loaded_group_scope();
+                if(!scope||!r.menu_loaded_group||!personal_checkpoint_native::unused_for_closed_group()||
+                   !r.menu_loaded_group->seal(*scope,{b.level,b.receipt,b.byte_count},*r.proof))return false;
+            }
             if(!pending_inventory::checkpoint_capture_current()||!personal_checkpoint_native::seal(dir.parent_path(),target,r.recorded_lineage,
                 {b.level,b.receipt,b.byte_count},exact_native_witness)){
                 notify("Private inventory checkpoint was not verified. New join snapshot withheld.",
@@ -757,6 +804,9 @@ bool publish_local()noexcept{
 }
 void host_save_completed(){
     using namespace impl;
+    // Every native writer exit consumes the one-use closed group proof,
+    // including the existing typed-story/save/recovery fault branches.
+    struct RetireMenuCapture{~RetireMenuCapture(){r.menu_loaded_group.reset();}} retire_menu_capture;
     if(native_write_blocked()||!native_custody_clear()){
         r.incoming.reset();personal_checkpoint_native::finish(false);fence_local();r.baseline.clear();return;
     }
@@ -1156,7 +1206,11 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     private_loaded.clear();
     const auto* role=menu_session::launch_value("OXRMP_MODE");
     // Stock loading may occur before the shared host endpoint is ready.
-    const bool native_input=private_input&&host_package_requested()&&role&&!std::strcmp(role,"host")&&private_loaded.begin(slot,bytes,n,native_reader_world());
+    // Retain exact inert stock byte receipt before the title may select
+    // Host. The actual completed marker/registry/graph still decides whether
+    // this reader is a loaded checkpoint; normal solo files get no grant.
+    const bool local_reader=private_input&&CallOfPripyatMode&&private_loaded.begin(slot,bytes,n,native_reader_world());
+    const bool native_input=local_reader&&host_package_requested()&&role&&!std::strcmp(role,"host");
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission
     // to use the newest disk candidate. Require the exact existing group

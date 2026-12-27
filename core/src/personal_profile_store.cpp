@@ -231,6 +231,33 @@ std::optional<std::vector<CheckpointMember>> read_group(const fs::path& file,con
     if(!in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(data.size()))||in.peek()!=std::char_traits<char>::eof()||in.bad())return {};
     return group_decode(profile,campaign,key,data);
 }
+// Single dedicated campaign-root census while Guard is held. Do not select
+// a subset of a known group or fall back from an unreadable/missing profile.
+// A durable approved invitation without a physical .oprf remains unelected.
+bool closed_members(const fs::path& root,Guid campaign,const std::vector<Guid>& approved,const std::vector<CheckpointMember>& group){
+    if(approved.empty()||approved.size()>3||group.empty()||group.size()>approved.size()||
+       !std::is_sorted(approved.begin(),approved.end())||std::adjacent_find(approved.begin(),approved.end())!=approved.end()||
+       std::binary_search(approved.begin(),approved.end(),Guid{})||std::binary_search(approved.begin(),approved.end(),campaign))return false;
+    std::vector<bool> matched(group.size(),false);unsigned entries=0;
+    for(const auto& item:fs::directory_iterator(root)){
+        if(++entries>approved.size()+2)return false;
+        const auto leaf=item.path().filename().string();
+        if(leaf=="store.lock"){if(!plain(item.path(),false)||item.file_size()!=0)return false;continue;}
+        if(leaf==checkpoint_folder){if(!plain(item.path(),true))return false;continue;}
+        std::size_t selected=group.size();
+        for(std::size_t i=0;i<group.size();++i)
+            if(leaf==digits(campaign)+"_"+digits(group[i].key.player())+".oprf"){
+                if(selected!=group.size())return false;selected=i;
+            }
+        if(selected==group.size()||matched[selected]||!std::binary_search(approved.begin(),approved.end(),group[selected].key.player()))return false;
+        const auto& member=group[selected];const auto prior=read(item.path(),member.key);
+        if(!prior||prior->revision!=member.expected_revision||(prior->state.money&&!member.state.money)||
+           !retains_wound_knowledge(prior->state,member.state)||!retains_condition_knowledge(prior->state,member.state)||
+           !retains_metabolism_knowledge(prior->state,member.state))return false;
+        matched[selected]=true;
+    }
+    return std::all_of(matched.begin(),matched.end(),[](bool v){return v;});
+}
 bool publish_group(const fs::path& final,const Profile& profile,Guid campaign,CheckpointKey key,const std::vector<CheckpointMember>& members){
     const auto data=group_encode(profile,campaign,key,members);if(data.empty()||data.size()>group_max)return false;
     const auto stage=final.parent_path()/"checkpoint.pending";
@@ -301,6 +328,48 @@ CheckpointResult Store::load_checkpoint(const Profile& profile,Guid campaign,Che
         if(!fs::exists(fs::symlink_status(final)))return {Status::missing};
         auto members=read_group(final,profile,campaign,key);
         return members?CheckpointResult{Status::restored,std::move(*members)}:CheckpointResult{Status::unreadable};
+    }catch(...){return {Status::unavailable};}
+}
+CheckpointResult Store::load_closed_checkpoint(const Profile& profile,Guid campaign,CheckpointKey key,const std::vector<Guid>& approved) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,key))return {Status::invalid};
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!fs::exists(fs::symlink_status(root)))return {Status::missing};
+        if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto file=checkpoint_file(profile,campaign,key);
+        if(!plain(file.parent_path(),true)||!fs::exists(fs::symlink_status(file)))return {Status::missing};
+        auto rows=read_group(file,profile,campaign,key);if(!rows)return {Status::unreadable};
+        if(!closed_members(root,campaign,approved,*rows))return {Status::conflict};
+        return {Status::restored,std::move(*rows)};
+    }catch(...){return {Status::unavailable};}
+}
+CheckpointResult Store::copy_closed_checkpoint(const Profile& profile,Guid campaign,CheckpointKey source,CheckpointKey destination,
+        const std::vector<Guid>& approved,const std::vector<CheckpointMember>& expected) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,source)||!checkpoint_key(profile,campaign,destination))return {Status::invalid};
+        auto wanted=expected;if(!canonical_members(profile,campaign,wanted))return {Status::invalid};
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;if(!fs::exists(fs::symlink_status(root)))return {Status::missing};
+        if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        const auto old=checkpoint_file(profile,campaign,source),final=checkpoint_file(profile,campaign,destination),dir=old.parent_path();
+        if(!plain(dir,true)||!fs::exists(fs::symlink_status(old)))return {Status::missing};
+        const auto actual=read_group(old,profile,campaign,source);
+        if(!actual||!same_set(*actual,wanted)||!closed_members(root,campaign,approved,*actual))return {Status::conflict};
+        // Source and complete independent profile roster are checked under
+        // the SAME OS store lock as this immutable destination publication.
+        if(fs::exists(fs::symlink_status(final))){
+            auto prior=read_group(final,profile,campaign,destination);if(!prior)return {Status::unreadable};
+            return same_set(*prior,wanted)?CheckpointResult{Status::restored,std::move(*prior)}:CheckpointResult{Status::conflict};
+        }
+        std::size_t entries=0,files=0;for(const auto& entry:fs::directory_iterator(dir)){
+            if(++entries>checkpoint_limit+1)return {Status::full};
+            if(entry.path().extension()==".opcg"&&++files>=checkpoint_limit)return {Status::full};
+        }
+        if(!publish_group(final,profile,campaign,destination,wanted))return {Status::unavailable};
+        const auto verified=read_group(final,profile,campaign,destination);
+        return verified&&same_set(*verified,wanted)?CheckpointResult{Status::created,*verified}:CheckpointResult{Status::unavailable};
     }catch(...){return {Status::unavailable};}
 }
 }

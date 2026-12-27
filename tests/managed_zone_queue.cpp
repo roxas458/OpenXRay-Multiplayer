@@ -1,5 +1,6 @@
 #include "managed_zone_damage.hpp"
 #include "managed_zone_hooks.hpp"
+#include "managed_material_radiation.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -7,6 +8,20 @@
 #include <limits>
 using namespace oxrmp::managed_zone_damage;
 int main(){
+    // The real actor material clock advances even without damage. It uses
+    // the already scaled dose > EPS, unlike the distinct field plan.
+    namespace mm=oxrmp::managed_material_radiation;
+    const auto material_none=mm::plan(0.f,.26f,0.f,.00001f);
+    const auto material_low=mm::plan(0.f,.26f,.00005f,.00001f);
+    const auto material_hit=mm::plan(0.f,.26f,.5f,.00001f);
+    assert(material_none&&material_low&&material_hit&&material_none->count==0&&material_low->count==0&&material_hit->count==2);
+    assert(material_none->affected==material_hit->affected&&material_low->affected==material_hit->affected&&material_hit->dose==.05f);
+    const auto material_enter=mm::plan(material_none->affected,.31f,.7f,.00001f);
+    const auto material_other=mm::plan(.25f,.31f,.7f,.00001f);
+    assert(material_enter&&material_other&&material_enter->count==1&&material_other->count==0);
+    const auto material_boundary=mm::plan(0.f,.1f,.5f,.00001f);assert(material_boundary&&material_boundary->count==0);
+    const auto material_cap=mm::plan(0.f,1.f,.5f,.00001f);assert(material_cap&&material_cap->count>=1&&material_cap->count<=3);
+    assert(!mm::plan(1.f,.5f,.5f,.00001f)&&!mm::plan(0.f,.2f,-1.f,.00001f));
     Queue q;Impact one{1,40,1,Kind::chemical_burn,0,.4f,{0,1,0}};
     assert(valid(one)&&q.ready()&&!q.pending());
     assert(!q.push(one,39)&&q.push(one,40)&&!q.push(one,40)&&!q.take(40,40));

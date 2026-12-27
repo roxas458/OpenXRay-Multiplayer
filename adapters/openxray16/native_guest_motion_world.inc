@@ -43,7 +43,7 @@ bool oxrmp_active_guest_body_facts(const CObjectSpace* os,const CObjectList* lo,
     if(!a||!a->OXRMP_MotionGeometry(expected,wheel))return false;
     const auto body_step=a->OXRMP_MotionBodyStep();float seconds{};double elapsed{};
     if(body_step>step||!ph_world->ActiveGuestMotionTime(step,seconds,elapsed))return false;
-    out={wheel,seconds,elapsed,step,body_step,a->OXRMP_MotionSupportAt(step)};return true;
+    out={wheel,seconds,elapsed,step,body_step,a->OXRMP_MotionSupportAt(step),a->OXRMP_MotionImpulseActive()};return true;
 }
 bool oxrmp_active_guest_body_stop(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* body,IPhysicsShellHolder* owner)noexcept{
     u64 step{};if(!ph_world||!ph_world->ActiveGuestMotionBody(os,lo,body,owner,step))return false;

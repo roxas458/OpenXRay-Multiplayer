@@ -4,7 +4,7 @@
 #include "oxrmp/observer_action.hpp"
 #include "oxrmp/native_party_sleep.hpp"
 #include <vector>
-namespace oxrmp {class Endpoint;}
+namespace oxrmp {class Endpoint; namespace checkpoint_transfer {class NativeRequest;}}
 namespace oxrmp::native {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 // Only the explicitly built full-engine fixture can borrow the bridge's live
@@ -23,6 +23,11 @@ struct PreparedPartyMember {managed_guest_party::Roster roster;personal::Binding
 // Endpoint for its protected Registry; no individual lease owns the borrow.
 std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const std::vector<observer_control::Lease>&,
     lifetime::Mark owner,void* context,native_guest_transport::Fence::Retire) noexcept;
+// Separate exact authenticated remote origin. The actual existing Book lease
+// must already own a stock pending Body; no legacy local pairing is enabled.
+std::optional<PreparedTransportBorrow> acquire_remote_prepared_guest_transport(const checkpoint_transfer::NativeRequest&,
+    const observer_control::Lease&,const lifetime::Mark& writer_source,lifetime::Mark registry_owner,
+    void* context,native_guest_transport::Fence::Retire) noexcept;
 // A later exact member may join or leave without replacing the exclusive
 // Registry borrow. A complete empty result means no current nominations;
 // nullopt means ambiguous/invalid ownership and must fail closed.

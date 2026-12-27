@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "pending_resident_book.hpp"
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -201,9 +202,59 @@ int main(){
     CHECK(reader.prepare_checkpoint_native_guest(*attached_complete,attached_install.mark(),true)&&
           attached_wait([&]{return primary.checkpoint_native_guest_requests().size()==1;}));
     const auto attached_request=primary.checkpoint_native_guest_requests().front();
-    CHECK(attached_request.live()&&!primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)&&
+    CHECK(attached_request.live()&&!primary.prepare_checkpoint_native_link(attached_request,attached_source.mark(),true)&&
+          primary.checkpoint_native_pending_links().size==0&&
+          !primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true));
+    // Actual canonical host observations, not an empty/fabricated live Offer.
+    EnvironmentState sky;sky.level=base.level;sky.revision=1;sky.cycle="mist";sky.frame_key={77,78};
+    AgentState npc;npc.id=71;npc.story=19;npc.section=9;npc.level=base.level;npc.health=1000;npc.name="Guide";
+    JournalBook journal;journal.rows.push_back({{17,66,0},0,QuestPhase::active,true,"Meet Guide","Speak at camp"});
+    CHECK(primary.observe_environment(sky)&&primary.observe_journal(journal)&&primary.observe_agent(npc)&&
+          primary.publish_agent_scan(true,{{npc.id,npc.life}}));
+    CHECK(!primary.prepare_checkpoint_native_link(attached_request,wrong_owner.mark(),true)&&
+          !primary.prepare_checkpoint_native_link(attached_request,attached_source.mark(),false)&&
+          primary.prepare_checkpoint_native_link(attached_request,attached_source.mark(),true)&&
+          primary.prepare_checkpoint_native_link(attached_request,attached_source.mark(),true)&&
+          primary.checkpoint_native_pending_links().size==0);
+    CHECK(attached_wait([&]{return primary.checkpoint_native_pending_links().size==1&&reader.checkpoint_native_live_offer();}));
+    const auto links=primary.checkpoint_native_pending_links();const auto live=reader.checkpoint_native_live_offer();
+    CHECK(live&&live->basis==bootstrap::Basis::live_after_save&&live->agents==1&&live->quests==1&&
+          bootstrap::same(*live,links.members[0].offer)&&links.members[0].socket.same(attached_request.link_lifetime())&&
+          !(live->token==attached_request.offer().token));
+    // Test-only Book bodies. The Endpoint cannot mint the independent body
+    // receipt and cannot replace one real Book lease with another.
+    struct PendingBody{};
+    observer_control::Book<PendingBody> book,wrong_book;int server,scene,story;
+    const observer_control::Scope scope{&server,&scene,&story,base.epoch,primary_world,base.level};
+    auto construct=[](const auto&){return std::make_unique<PendingBody>();};
+    CHECK(book.sync(scope,links,construct)==1&&wrong_book.sync(scope,links,construct)==1);
+    const auto lease=book.lease(live->token),wrong_lease=wrong_book.lease(live->token);
+    CHECK(lease&&wrong_lease&&!primary.checkpoint_native_member_binding(*lease,attached_source.mark())&&
+          !primary.arm_checkpoint_native_pending_control(attached_request,*lease,wrong_owner.mark(),true)&&
+          primary.arm_checkpoint_native_pending_control(attached_request,*lease,attached_source.mark(),true)&&
+          primary.arm_checkpoint_native_pending_control(attached_request,*lease,attached_source.mark(),true)&&
+          !primary.arm_checkpoint_native_pending_control(attached_request,*wrong_lease,attached_source.mark(),true)&&
+          primary.checkpoint_native_pending_control_current(attached_request,*lease,attached_source.mark()));
+    const auto member=primary.checkpoint_native_member_binding(*lease,attached_source.mark());
+    const companion_input::BodyPose stationary{{120,0,350},0,1000};
+    CHECK(!reader.checkpoint_native_pending_feedback_view()&&
+          !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&
+          !primary.publish_checkpoint_native_pending_feedback(attached_request,*wrong_lease,attached_source.mark(),stationary,0)&&
+          !primary.publish_checkpoint_native_pending_feedback(attached_request,*lease,wrong_owner.mark(),stationary,0));
+    CHECK(primary.publish_checkpoint_native_pending_feedback(attached_request,*lease,attached_source.mark(),stationary,0)&&
+          !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0));
+    CHECK(attached_wait([&]{return reader.checkpoint_native_pending_feedback_view()&&
+        primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0);}));
+    auto different=stationary;++different.position[0];
+    CHECK(!primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),different,0)&&
+          !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,1));
+    CHECK(member&&observer_action::same(*member,attached_request.member())&&
+          !primary.approve_checkpoint_native_guest(attached_request,attachment_owner.mark(),true)&&
           primary.approve_checkpoint_native_guest(attached_request,attached_member.mark(),true)&&
           attached_wait([&]{return primary.checkpoint_native_host_receipts().size()==1&&reader.checkpoint_native_guest_receipt();}));
+    CHECK(!attached_request.live()&&!primary.checkpoint_native_pending_control_current(attached_request,*lease,attached_source.mark())&&
+          !primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&
+          primary.checkpoint_native_member_binding(*lease,attached_source.mark())&&primary.checkpoint_native_pending_links().size==1);
     const auto attached_receipt=primary.checkpoint_native_host_receipts().front();
     CHECK(attached_receipt.live()&&primary.sync_members()==std::vector<std::uint64_t>{normal_id});
     attachment_owner.retire();CHECK(!attached_receipt.live()&&!primary.pump_attached_checkpoint_transfer_listener(attachment_owner.mark())&&

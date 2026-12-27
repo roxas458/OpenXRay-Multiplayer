@@ -59,11 +59,13 @@ class HostTransfer final {
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
         startup_.clear();
 #endif
-        if(source_life_)source_life_->retire();
         if(listener_life_){
+            // Close any real native Registry using the exact current writer
+            // and link while its inverse metadata still exists.
             native::stop_remote_checkpoint_listener(connection_,listener_life_->mark());
             listener_life_->retire();
         }
+        if(source_life_)source_life_->retire();
         listener_life_.reset();source_life_.reset();approved_.clear();
         // Keep only credentials that the owner actually exported. Unused
         // locally generated invitations are not durable party approvals.
@@ -188,6 +190,22 @@ public:
         if(state_!=HostState::offering||!listener_life_||!source_current())return 0;
         return native::remote_checkpoint_native_waiting(connection_,listener_life_->mark());
     }
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    // Called only by the actual Level owner frame (never a menu tick).
+    // Pass the independently verified immutable custody source bank and
+    // exact writer/listener marks to the native body constructor path.
+    template<class Visitor>bool visit_native_owner(Visitor&& visit)noexcept{
+        try{
+            if(state_!=HostState::offering||!listener_life_||!source_life_||!mounted_||
+               !party_rollback::menu_host_package_requested()||!source_current())return false;
+            const auto listener=listener_life_->mark(),writer=source_life_->mark();
+            const auto content=mounted_->witness().digest;
+            return native::visit_remote_native_owner(connection_,listener,writer,[&](Endpoint& actual){
+                return visit(actual,listener,writer,static_cast<const remote_native_owner_startup::Bank&>(startup_),content);
+            });
+        }catch(...){return false;}
+    }
+#endif
     unsigned prepared_member_sources()const noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
         return state_==HostState::offering&&listener_life_&&source_current()?startup_.count():0;

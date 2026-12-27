@@ -29,11 +29,15 @@ inline bool damage_columns_fit(std::string_view text,std::size_t stock_capacity)
 // This is constructed by Registry while it owns a live ArmorWearProof,
 // never by a packet or from a serialized condition percentage.
 struct ArmorImpact {const CCustomOutfit* outfit{};float effective{};bool adds_wound{};};
-struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};std::uint64_t order{};bool durable_wounds{},melee{};};
+struct Impact {std::uint64_t serial{},step{};std::uint16_t bone{},material{};float power{},ap{};std::array<float,3> direction{};std::uint64_t order{};bool durable_wounds{},melee{};float impulse{};};
+// The original loaded AA data carries Wound impulse separately from damage.
+// The bounded stock values include strong ordinary boar variants; no peer
+// may send an impulse, and firearms must leave this closed field at zero.
+inline bool valid_melee_impulse(float value)noexcept{return std::isfinite(value)&&value>=0.f&&value<=2000.f;}
 inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const float norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
     return x.serial&&x.step&&x.bone<64&&(x.melee||x.material!=UINT16_MAX)&&std::isfinite(x.power)&&x.power>0.f&&x.power<=1000.f&&
-        std::isfinite(x.ap)&&x.ap>=0.f&&x.ap<=1000.f&&(!x.melee||(x.durable_wounds&&x.ap==0.f))&&std::isfinite(norm)&&std::abs(norm-1.f)<=.01f;
+        std::isfinite(x.ap)&&x.ap>=0.f&&x.ap<=1000.f&&(x.melee?(x.durable_wounds&&x.ap==0.f&&valid_melee_impulse(x.impulse)):x.impulse==0.f)&&std::isfinite(norm)&&std::abs(norm-1.f)<=.01f;
 }
 // Exactly one stock AddWound may extend the target bone or append that bone
 // in native vector order. No other wound kind/row/bleeding flag may change.

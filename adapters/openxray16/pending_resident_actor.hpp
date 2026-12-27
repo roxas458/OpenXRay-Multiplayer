@@ -6,6 +6,7 @@
 #include "ordinary_load.hpp"
 #include "pending_observer_quest_api.hpp"
 #include "pending_inventory_hooks.hpp"
+#include "remote_native_pending_body.hpp"
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 #include "native_guest_seed_gate.hpp"
 #endif
@@ -24,6 +25,9 @@ class PendingResidents final{
     friend class ::oxrmp::native_guest_host_runtime::Runtime;
     using Clock=std::chrono::steady_clock;
     observer_control::Book<Body> book_;PendingRender render_;
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+    AuthenticatedPendingBodies authenticated_pending_;
+#endif
     Clock::time_point last_step_{};
     std::size_t count_{};
     observer_control::Scope active_scope_{};
@@ -179,7 +183,24 @@ class PendingResidents final{
         }catch(...){render_.clear();}
     }
 public:
-    void clear(){reject(nullptr);}
+    void clear_authenticated_pending()noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        authenticated_pending_.clear();
+#endif
+    }
+    void clear(){clear_authenticated_pending();reject(nullptr);}
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+    bool prepare_authenticated(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
+            const remote_native_owner_startup::Bank& bank,const checkpoint_transfer::Digest& content,CActor* actor,bool blocked,bool consent)noexcept{
+        // Never mix local fixture bodies with a separate authenticated owner.
+        if(observer_walk_enabled()||count_||frame_live_){clear_authenticated_pending();return false;}
+        return authenticated_pending_.prepare(endpoint,listener,writer,bank,content,actor,blocked,consent);
+    }
+    template<class Visitor>bool visit_authenticated_body(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
+        const checkpoint_transfer::NativeRequest& request,Visitor&& inspect){
+        return authenticated_pending_.visit(endpoint,listener,writer,request,std::forward<Visitor>(inspect));
+    }
+#endif
     void apply_native_combat(const std::vector<native_combat::ManagedSample>& actual){
         std::vector<native_combat::ManagedSample> verified;
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)

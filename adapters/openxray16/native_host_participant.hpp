@@ -88,7 +88,8 @@ class HostParticipant final {
     struct ActiveSample {companion_input::BodyPose body;std::int16_t pitch;std::uint64_t step;double path_distance;std::optional<managed_avatar::Frame> rig;};
     std::optional<ActiveSample> active_sample_;
     bool activate_body(const lifetime::Mark& managed_role);
-    bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,const std::function<bool(bool)>& slot,bool& inverse_fault);
+    bool jacket_skin_preflight(managed_supply::LocalJacket&,const CSE_ALifeItem&,u16,const std::function<bool(bool)>& slot,bool& inverse_fault,
+        const std::function<bool(const personal::NativeWornOutfit&)>& inspect={});
     bool return_original_jacket_skin()noexcept;
     bool checkpoint_resources_clear()const noexcept;
     using WornStaticApply=std::function<bool(float,const std::array<float,3>&)>;
@@ -105,6 +106,7 @@ class HostParticipant final {
     bool prepare_damage_bones(const CCustomOutfit* armor=nullptr);
     bool prepare_projectile_damage(const CCustomOutfit* armor=nullptr);
     bool prepare_melee_damage(const CCustomOutfit* armor=nullptr);
+    bool melee_motion_ready(u64)const noexcept;
     bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr);
     bool apply_zone_damage(const managed_zone_damage::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     bool apply_zone_motion(const managed_zone_damage::Impact&,u64);
@@ -124,6 +126,11 @@ class HostParticipant final {
     std::optional<managed_wound::Snapshot> capture_wounds(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_wounds(u64 step,const managed_wound::Snapshot&)noexcept;
     bool advance_wound_clock(u64 step)noexcept;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    lifetime::Mark material_radiation_body_,material_radiation_role_;
+    u64 material_radiation_step_{}; // actual consumed own native solve, not game time
+    bool apply_material_radiation(u64 after,u64 step,const std::function<bool()>& custody)noexcept;
+#endif
     std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;
     std::optional<u32> capture_psy(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;

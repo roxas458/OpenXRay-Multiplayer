@@ -368,6 +368,27 @@ void frame(CActor* actor,const char* level) {
         native_combat_capture::update(); // actual managed source, after same-frame companion body publication
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         remote_join_menu::host_transfer().tick();
+#if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        // The menu owns consent/immutable source, but pending host bodies
+        // are created ONLY here on the actual unpaused native owner frame.
+        const bool prepared=!Device.Paused()&&g_pGamePersistent&&!g_pGamePersistent->IsMainMenuActive()&&
+            remote_join_menu::host_transfer().visit_native_owner([&](Endpoint& endpoint,const lifetime::Mark& listener,
+                const lifetime::Mark& writer,const remote_native_owner_startup::Bank& bank,const checkpoint_transfer::Digest& content){
+                    const bool local=resident::pending_residents().prepare_authenticated(endpoint,listener,writer,bank,content,actor,
+                        campaign_actions_blocked(),true);
+#if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+                    return local&&native_guest_host_runtime::remote_pending::native_owner().update(endpoint,listener,writer,bank,content);
+#else
+                    return local;
+#endif
+                });
+        if(!prepared){
+#if defined(OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+            if(!native_guest_host_runtime::remote_pending::native_owner().close())std::abort();
+#endif
+            resident::pending_residents().clear_authenticated_pending();
+        }
+#endif
 #endif
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();

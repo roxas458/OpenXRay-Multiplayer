@@ -40,6 +40,10 @@ using EchoReady=std::function<bool(const guest_story::Scope&,const personal::Sta
 bool bind_managed_echo_active(lifetime::Mark,HandApply,EchoReady) noexcept;
 bool managed_echo_active_available(const guest_story::Scope&,bool) noexcept;
 HandOutcome managed_echo_active(const guest_story::Scope&,bool) noexcept;
+// Read-only temporary native worn checkpoint round-trip, not durable save
+// approval or permission to restore/equip a decoded state.
+bool audit_managed_worn_checkpoint(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,
+    const personal::State& passive,const personal::State& worn) noexcept;
 // Actual one-shot owned stock ConditionHit receipt on a worn native child.
 bool managed_jacket_damage_source(const guest_story::Scope&,lifetime::Mark,const personal::State&) noexcept;
 bool settle_managed_jacket_damage(const guest_story::Scope&,lifetime::Mark,const personal::State& before,const personal::State& after,

@@ -8,6 +8,7 @@
 #include "managed_melee_species_native.hpp"
 #include "managed_npc_fire_stock.hpp"
 #include "managed_guest_contact_threat.hpp"
+#include "managed_projectile.hpp"
 #include "runtime_api.hpp"
 #include "campaign_native.hpp"
 #include "Inventory.h"
@@ -718,7 +719,7 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
         if(!intent.active()||!intent.same(monster.OXRMP_MeleeIntent())||!species||*species!=intent.key.species||
            monster.EnemyMan.get_enemy()||monster.GetScriptControl()||
            !std::isfinite(params.time)||params.time<0.f||params.time>1.f||!std::isfinite(params.hit_power)||
-           params.hit_power<=0.f||params.hit_power>1000.f||!std::isfinite(params.dist)||params.dist<=0.f||params.dist>6.f||
+           params.hit_power<=0.f||params.hit_power>1000.f||!managed_projectile::valid_melee_impulse(params.impulse)||!std::isfinite(params.dist)||params.dist<=0.f||params.dist>6.f||
            !_valid(params.impulse_dir)||!fsimilar(params.impulse_dir.square_magnitude(),1.f,EPS_L))return false;
         for(const auto a:{params.foh.from_yaw,params.foh.to_yaw,params.foh.from_pitch,params.foh.to_pitch})
             if(!std::isfinite(a)||std::abs(a)>=PI_DIV_2)return false;
@@ -757,7 +758,7 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
             direction.normalize();
             if(melee_serial==UINT64_MAX)return;
             queued=registry.record_managed_melee(guest,pose,solved.step,++melee_serial,monster,intent,bone,
-                rig->LL_GetData(bone).game_mtl_idx,params.hit_power,direction);
+                rig->LL_GetData(bone).game_mtl_idx,params.hit_power,params.impulse,direction);
         });
         if(observed&&attempted){monster.sound().play(MonsterSound::eMonsterSoundAttackHit);monster.MeleeChecker.on_hit_attempt(queued);}
         return observed&&queued;

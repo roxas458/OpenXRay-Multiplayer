@@ -481,6 +481,11 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
                 [&](float power,const std::array<float,3>& direction){return apply_worn_static_strike(*r,current_step,power,direction);})){
                 if(m.wound_known)m.wound_capture_fault=true;return fault();
             }
+            // Exact solved-body material component follows earlier queued
+            // hits and this solve's stock contact. It can change only the
+            // actual durable private radiation word, not incoming peer HP.
+            if(advanced&&p.actor_->g_Alive()&&m.wound_known&&m.metabolism_known&&
+               !p.apply_material_radiation(m.applied_step,current_step,[&]{return complete_supply_scene(*r);}))return fault();
 #else
             if(advanced&&p.actor_->g_Alive()&&!p.apply_static_impact(m.damage_armed?m.damage_after:current_step,current_step,m.damage_armed&&exact_ack))return fault();
 #endif

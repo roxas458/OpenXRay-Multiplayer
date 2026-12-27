@@ -69,5 +69,33 @@ int main(int argc,char** argv){
  fs::remove(file);fs::create_symlink(store.file_for(*fox),file);CHECK(store.load_checkpoint(profile,campaign,a).status==pp::Status::unreadable);
  CHECK(store.seal_checkpoint(profile,campaign,a,members).status==pp::Status::unreadable&&fs::is_symlink(file));
 #endif
+ // Dormant loaded-group recovery: the complete actual independent files
+ // and stable approved subset must match under the same store lock. A new
+ // common key copies only the immutable group, not any personal profile.
+ const auto closed=store.load_checkpoint(profile,campaign,b);CHECK(closed.status==pp::Status::restored&&closed.members.size()==2);
+ const pp::Guid new_invite{11,12};const std::vector<pp::Guid> approved{fox->player(),raven->player(),new_invite};
+ const pp::CheckpointKey c{b.level,333,700},d{b.level,444,800};
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::restored);
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,{fox->player()}).status==pp::Status::conflict);
+ const auto before_fox=store.join(*fox,pp::Arrival::returning),before_raven=store.join(*raven,pp::Arrival::returning);
+ auto altered=closed.members;altered.front().state.health=20;
+ CHECK(store.copy_closed_checkpoint(profile,campaign,b,c,approved,altered).status==pp::Status::conflict);
+ CHECK(store.load_checkpoint(profile,campaign,c).status==pp::Status::missing);
+ const auto copied=store.copy_closed_checkpoint(profile,campaign,b,c,approved,closed.members);
+ CHECK(copied.status==pp::Status::created&&copied.members.size()==closed.members.size());
+ for(std::size_t n=0;n<copied.members.size();++n)CHECK(copied.members[n].key.player()==closed.members[n].key.player()&&copied.members[n].state==closed.members[n].state&&copied.members[n].expected_revision==closed.members[n].expected_revision);
+ CHECK(store.copy_closed_checkpoint(profile,campaign,b,c,approved,closed.members).status==pp::Status::restored);
+ CHECK(store.copy_closed_checkpoint(profile,campaign,b,c,approved,altered).status==pp::Status::conflict);
+ auto after_fox=store.join(*fox,pp::Arrival::returning),after_raven=store.join(*raven,pp::Arrival::returning);
+ CHECK(after_fox.record->revision==before_fox.record->revision&&after_fox.record->state==before_fox.record->state);
+ CHECK(after_raven.record->revision==before_raven.record->revision&&after_raven.record->state==before_raven.record->state);
+ const auto orphan=store.file_for(*fox).parent_path()/"profile.pending";
+ {std::ofstream pending_file(orphan);pending_file<<"incomplete local fixture";}
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));
+ auto extra=pp::bind_guest(profile,campaign,new_invite);CHECK(extra&&store.join(*extra,pp::Arrival::first).status==pp::Status::created);
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);
+ CHECK(store.copy_closed_checkpoint(profile,campaign,b,d,approved,closed.members).status==pp::Status::conflict);
+ CHECK(store.load_checkpoint(profile,campaign,d).status==pp::Status::missing);
+ CHECK(store.load_checkpoint(profile,campaign,c).status==pp::Status::restored);
  std::cout<<"atomic personal checkpoint set with exact lineage/receipt and no fallback OK\n";
 }

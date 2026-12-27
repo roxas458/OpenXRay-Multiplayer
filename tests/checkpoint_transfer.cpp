@@ -59,5 +59,16 @@ int main(){
         packet.bytes.pop_back();CHECK(ct::wire::encode(packet).empty());
         packet.bytes=Bytes(40,0);CHECK(ct::wire::encode(packet).empty());
     }
+    const ct::PendingFeedback pending{{56,2,7,9},3,1,{{-10,20,30},9000,1000},-500};
+    const auto pending_bytes=ct::pending_feedback_bytes(pending);
+    CHECK(pending_bytes.size()==62&&ct::pending_feedback(pending_bytes)&&ct::same(*ct::pending_feedback(pending_bytes),pending));
+    for(auto op:{ct::Op::native_pending_feedback,ct::Op::native_pending_feedback_ack}){
+        ct::Data packet{op,offer.token,10,offer.base.byte_count,pending_bytes};packet.tag.fill(0x54);
+        const auto bytes=ct::wire::encode(packet);const auto decoded=ct::wire::decode(bytes.data(),bytes.size());
+        CHECK(decoded&&decoded->bytes==pending_bytes);
+        packet.bytes.pop_back();CHECK(ct::wire::encode(packet).empty());
+    }
+    auto bad_pending=pending;bad_pending.body.health=0;CHECK(ct::pending_feedback_bytes(bad_pending).empty());
+    bad_pending=pending;bad_pending.pitch=8901;CHECK(ct::pending_feedback_bytes(bad_pending).empty());
     std::cout<<"CHECKPOINT_TRANSFER_CODEC_OK exact typed bounded image integrity, no path or native action\n";
 }

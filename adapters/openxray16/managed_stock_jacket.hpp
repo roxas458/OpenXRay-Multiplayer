@@ -111,6 +111,27 @@ inline bool same_bone_table(const SBoneProtections& a,const SBoneProtections& b)
         if(it==b.m_bones_koeff.end()||row.second.koeff!=it->second.koeff||row.second.armor!=it->second.armor||row.second.BonePassBullet!=it->second.BonePassBullet)return false;}
     return true;
 }
+// Stable exact native restoration fingerprint, including original loaded
+// outfit parameters and the actual installed ordered armor table. No object
+// address, guessed bone name, display permille or peer input is hashed.
+inline std::uint64_t armor_signature(const Config& c,const SBoneProtections& table){
+    if(table.m_bones_koeff.empty()||table.m_bones_koeff.size()>65||table.m_hitFracType!=c.fraction_type||
+       table.m_fHitFrac!=c.hit_fraction||!table.m_bones_koeff.count(static_cast<s16>(BI_NONE)))return 0;
+    std::uint64_t h=UINT64_C(14695981039346656037);bool finite=true;
+    const auto byte=[&](unsigned b){h^=std::uint8_t(b);h*=UINT64_C(1099511628211);};
+    const auto word=[&](std::uint64_t v,unsigned n){while(n--){byte(unsigned(v&255u));v>>=8;}};
+    const auto real=[&](float v){if(!std::isfinite(v))finite=false;word(managed_wound::bits(v),4);};
+    const auto text=[&](const std::string& v){if(v.size()>512){finite=false;return;}word(v.size(),2);for(unsigned char x:v)byte(x);};
+    word(static_cast<std::uint64_t>(c.class_id),8);
+    for(const auto* name:{&c.model,&c.actor_visual,&c.immunities,&c.bones,&c.nightvision,&c.icon})text(*name);
+    for(float v:c.protection)real(v);for(float v:c.immunity)real(v);for(float v:c.restore)real(v);
+    for(float v:{c.weight,c.power_loss,c.extra_weight,c.extra_weight2,c.hit_fraction,c.inertion})real(v);
+    for(auto v:{c.cost,c.equipment,c.artefacts,static_cast<u32>(c.fraction_type)})word(v,4);
+    for(bool v:{c.helmet,c.ruck,c.sprint})byte(v?1:0);
+    word(table.m_bones_koeff.size(),2);
+    for(const auto& row:table.m_bones_koeff){word(static_cast<u16>(row.first),2);real(row.second.koeff);real(row.second.armor);byte(row.second.BonePassBullet?1:0);}
+    return finite?h:0;
+}
 inline std::optional<SBoneProtections> stock_bone_table(const Config& c,IKinematics& rig){
     if(!pSettings||!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||!IsGameTypeSingle()||
        c.bones.empty()||c.fraction_type!=SBoneProtections::HitFractionActorCOP||c.hit_fraction<0.f||c.hit_fraction>1.f||

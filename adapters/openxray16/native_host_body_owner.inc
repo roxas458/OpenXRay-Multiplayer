@@ -146,6 +146,20 @@ bool HostParticipant::body_native_exact(u64& step)const noexcept{
     auto* body=resources_->movement->PHCharacter();return body&&oxrmp_host_participant_body_exact(&level->ObjectSpace,&level->Objects,body,actor_,step);
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostParticipant::melee_motion_ready(u64 step)const noexcept{
+    // Same living native CharacterPhysicsSupport::in_Hit domain as the
+    // exact zone motion receiver; the stock Wound impulse adds native force.
+    auto* level=anchor();
+    if(!step||!level||!actor_||!actor_->g_Alive()||actor_->PPhysicsShell()||!active_body_intact()||!resources_||!resources_->movement)return false;
+    auto* support=actor_->character_physics_support();
+    if(!support||support!=resources_->support||support->Type()!=CCharacterPhysicsSupport::etActor||
+       support->m_eState!=CCharacterPhysicsSupport::esAlive||support->m_flags.test(CCharacterPhysicsSupport::fl_block_hit)||
+       support->movement()!=resources_->movement)return false;
+    auto* body=resources_->movement->PHCharacter();OXRMPHostBodySample before{};
+    if(!body||!body->CastActorCharacter()||body->PhysicsRefObject()!=actor_||
+       !oxrmp_read_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_,before)||before.step!=step)return false;
+    const auto env=body->CheckInvironment();return env==peOnGround||env==peAtWall||env==peInAir;
+}
 bool HostParticipant::apply_zone_motion(const managed_zone_damage::Impact& hit,u64 step){
     namespace zd=managed_zone_damage;
     if(!zd::valid(hit)||!step||step<=hit.step)return false;

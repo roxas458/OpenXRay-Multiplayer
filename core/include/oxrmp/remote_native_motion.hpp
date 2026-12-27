@@ -1,0 +1,84 @@
+#pragma once
+#include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/native_solved_body.hpp"
+
+namespace oxrmp::remote_native_motion {
+namespace nr=native_guest_role;namespace ns=native_solved_body;namespace nm=native_guest_motion;
+using Digest=checkpoint_transfer::Digest;
+using Clock=std::chrono::steady_clock;
+constexpr auto source_ttl=std::chrono::milliseconds(750);
+constexpr auto feedback_period=std::chrono::milliseconds(250);
+constexpr auto wish_period=std::chrono::milliseconds(50);
+constexpr auto subscribe_timeout=std::chrono::seconds(5);
+// Closed typed movement protocol. No arbitrary inner packet, stock packet,
+// world/inventory action, role creation or Ready. The two tokens are separate:
+// an authenticated immutable checkpoint and an independently admitted live role.
+enum class Op:std::uint8_t {subscribe=1,feedback,ack,wish};
+struct Feedback{nr::Frame grant;ns::Frame body;};
+inline bool valid(const Feedback& f){
+    return nr::valid(f.grant)&&f.grant.op==nr::Op::grant&&ns::valid(f.body)&&f.body.op==ns::Op::snapshot&&
+        nm::exact_scope(f.grant.scope,f.body.scope)&&f.grant.solved==f.body.solved&&f.grant.sequence==f.body.sequence;
+}
+inline bool same(const Feedback& a,const Feedback& b){
+    return valid(a)&&valid(b)&&nm::exact_scope(a.grant.scope,b.grant.scope)&&a.grant.sequence==b.grant.sequence&&
+        a.grant.solved==b.grant.solved&&a.body.psyche_protocol==b.body.psyche_protocol&&a.body.sample==b.body.sample;
+}
+inline bool matched_offer(const bootstrap::Offer& selected,const bootstrap::Offer& admitted){
+    return checkpoint_transfer::offer_ok(selected)&&bootstrap::wire::codec::offer_ok(admitted)&&
+        admitted.basis==bootstrap::Basis::live_after_save&&!(selected.token==admitted.token)&&selected.base==admitted.base&&
+        selected.campaign==admitted.campaign&&selected.target.game==admitted.target.game&&selected.target.protocol==admitted.target.protocol&&
+        selected.target.adapter==admitted.target.adapter&&selected.target.manifest==admitted.target.manifest;
+}
+struct Frame{
+    Op op;bootstrap::Token checkpoint,native;std::uint64_t request{},serial{};
+    std::optional<Feedback> feedback;std::optional<nr::Frame> ack;std::optional<nm::Frame> wish;Digest tag{};
+};
+inline bool valid(const Frame& f){
+    if(!bootstrap::wire::codec::token_ok(f.checkpoint)||!bootstrap::wire::codec::token_ok(f.native)||
+       f.checkpoint==f.native||!f.request||!f.serial)return false;
+    switch(f.op){
+    case Op::subscribe:return !f.feedback&&!f.ack&&!f.wish;
+    case Op::feedback:return f.feedback&&valid(*f.feedback)&&f.feedback->grant.scope.token==f.native&&!f.ack&&!f.wish;
+    case Op::ack:return !f.feedback&&f.ack&&nr::valid(*f.ack)&&f.ack->op==nr::Op::acknowledge&&f.ack->scope.token==f.native&&!f.wish;
+    case Op::wish:return !f.feedback&&!f.ack&&f.wish&&nm::valid(*f.wish)&&f.wish->scope.token==f.native;
+    }
+    return false;
+}
+inline bool host_to_guest(Op op)noexcept{return op==Op::feedback;}
+inline unsigned channel(Op op)noexcept{return op==Op::wish?2u:0u;}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t header=4+32+32+8+8,limit=512;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='R'&&d[2]==1;}
+inline Bytes payload(const Frame& f){
+    if(!valid(f))return {};
+    Bytes b{'O','R',1,std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put_token(b,f.native);c::put(b,f.request,8);c::put(b,f.serial,8);
+    auto append=[&](const Bytes& part){if(part.empty())return false;b.insert(b.end(),part.begin(),part.end());return true;};
+    if(f.feedback&&(!append(nr::wire::encode(f.feedback->grant))||!append(ns::wire::encode(f.feedback->body))))return {};
+    if(f.ack&&!append(nr::wire::encode(*f.ack)))return {};
+    if(f.wish&&!append(nm::wire::encode(*f.wish)))return {};
+    return b.size()+32<=limit?std::move(b):Bytes{};
+}
+inline Bytes encode(const Frame& f){auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};
+    b.insert(b.end(),f.tag.begin(),f.tag.end());return b;}
+inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<header+32||n>limit||d[3]<1||d[3]>4)return {};
+    c::Reader r{d+4,n-4};Frame f{Op(d[3]),r.token(),r.token(),r.get(8),r.get(8)};
+    const auto body=r.n-32;
+    if(f.op==Op::feedback){
+        if(body<=nr::wire::size)return {};
+        const auto grant=nr::wire::decode(r.d,nr::wire::size);
+        const auto solved=ns::wire::decode(r.d+nr::wire::size,body-nr::wire::size);
+        if(!grant||!solved)return {};f.feedback=Feedback{*grant,*solved};
+    }else if(f.op==Op::ack)f.ack=nr::wire::decode(r.d,body);
+    else if(f.op==Op::wish)f.wish=nm::wire::decode(r.d,body);
+    else if(body)return {};
+    std::copy(r.d+body,r.d+body+32,f.tag.begin());
+    if(!valid(f)||!checkpoint_digest::valid(f.tag))return {};
+    const auto canonical=payload(f);
+    if(canonical.size()!=n-32||!std::equal(canonical.begin(),canonical.end(),d))return {};
+    return f;
+}
+}
+}

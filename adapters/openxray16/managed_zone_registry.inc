@@ -109,6 +109,13 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
                 if(m.wound_known)m.wound_capture_fault=true; // refuse retaining a partial native damage state
                 return false;
             }
+            // Original Wound motion is the second half of this same real
+            // marker, after actual condition settlement and only while alive.
+            // Its per-owner impulse is never reconstructed from hit_power.
+            if(take_melee&&p.actor_->g_Alive()&&(!p.melee_motion_ready(step)||
+               !m.controller.apply_melee_impulse(*p.actor_,step,hit.serial,hit.direction,hit.impulse))){
+                if(m.wound_known)m.wound_capture_fault=true;return false;
+            }
             last=hit.order;
         }
         else{if(zone==count_zones)return false;const auto& hit=zones->hits[zone++];

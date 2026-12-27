@@ -3,6 +3,7 @@
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
 #include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/remote_native_motion.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
@@ -102,6 +103,29 @@ public:
     bool approve_checkpoint_native_guest(const checkpoint_transfer::NativeRequest&,lifetime::Mark host_native_owner,bool consent);
     std::optional<checkpoint_transfer::NativeReceipt> checkpoint_native_guest_receipt()const;
     std::vector<checkpoint_transfer::NativeReceipt> checkpoint_native_host_receipts()const;
+#define OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT 1
+#define OXRMP_CHECKPOINT_NATIVE_PENDING_PRESENT 1
+    bool prepare_checkpoint_native_link(const checkpoint_transfer::NativeRequest&,const lifetime::Mark& writer_source,bool consent);
+    observer_control::Links checkpoint_native_pending_links()const;
+    bool arm_checkpoint_native_pending_control(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,const lifetime::Mark& writer_source,bool consent);
+    bool checkpoint_native_pending_control_current(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
+    std::optional<personal::Binding> checkpoint_native_member_binding(const observer_control::Lease&,const lifetime::Mark& writer_source)const noexcept;
+    std::optional<bootstrap::Offer> checkpoint_native_live_offer()const; // authenticated complete observation, not native install
+#define OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT 1
+    bool publish_checkpoint_native_pending_feedback(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
+        const lifetime::Mark& writer_source,const companion_input::BodyPose&,std::int16_t pitch);
+    bool checkpoint_native_pending_feedback_current(const checkpoint_transfer::NativeRequest&,const observer_control::Lease&,
+        const lifetime::Mark& writer_source,const companion_input::BodyPose&,std::int16_t pitch)const noexcept;
+    std::optional<checkpoint_transfer::PendingFeedback> checkpoint_native_pending_feedback_view()const;
+#define OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT 1
+    bool publish_checkpoint_native_motion(const checkpoint_transfer::NativeReceipt&,const native_guest_role::HostEvidence&,
+        const native_solved_body::HostEvidence&);
+    bool bind_checkpoint_native_motion_guest(const checkpoint_transfer::NativeReceipt&,const bootstrap::Offer& admitted,
+        const native_guest_role::LocalSource&,const native_guest_role::Scope& local_role);
+    std::optional<remote_native_motion::Feedback> checkpoint_native_motion_view(const native_guest_role::LocalSource&)const;
+    bool acknowledge_checkpoint_native_motion(const native_guest_role::LocalSource&,const remote_native_motion::Feedback& installed);
+    bool submit_checkpoint_native_motion(const native_guest_role::LocalSource&,const native_guest_motion::Wish&);
+
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;

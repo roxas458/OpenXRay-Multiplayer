@@ -164,13 +164,41 @@ public:
            (carried&&!jacket_recipe::item(*jacket)))return false;
         jacket_expected_=carried?std::optional<personal::Item>(*jacket):std::nullopt;return true;
     }
+    // A genuine temporary native slot/skin trial supplies both actual
+    // before/after state values. Verify this exact owner's immutable base
+    // and jacket custody; no group publication, slot grant or persisted
+    // state is performed by this read-only audit.
+    bool audit_worn_checkpoint(lifetime::Mark owner,const personal::State& passive,const personal::State& worn)const{
+        if(!owns(owner)||!base_||!jacket_expected_||!pending_inventory::managed_state(passive)||
+           !pending_inventory::managed_worn_checkpoint_state(worn)||passive.survival!=survival_expected_||!medusa_matches(passive)||
+           !closed_pm_continuity(captured_?*captured_:base_->member.state,passive,&jacket_expected_,&echo_expected_)||
+           !personal::retains_wound_knowledge(base_->member.state,passive)||!personal::retains_condition_knowledge(base_->member.state,passive)||
+           !personal::retains_metabolism_knowledge(base_->member.state,passive)||
+           (captured_&&(!personal::retains_wound_knowledge(*captured_,passive)||!personal::retains_condition_knowledge(*captured_,passive)||!personal::retains_metabolism_knowledge(*captured_,passive))))return false;
+        auto expected=passive;
+        const auto row=std::find_if(expected.items.begin(),expected.items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+        if(row==expected.items.end()||!(*row==*jacket_expected_)||row->id!=worn.outfit||worn.native_worn->logical!=row->id)return false;
+        // Same actual native condition, not a repair or new arbitrary word.
+        // An older pristine/quantized row is allowed only if readback of its
+        // actual installed float exactly matches this measured descriptor.
+        const auto prior=personal::condition_float(*row);
+        if(!prior||personal::condition_word(*prior)!=worn.native_worn->condition_bits||!personal::exact_jacket_condition(*row,*prior))return false;
+        expected.outfit=row->id;expected.native_worn=worn.native_worn;
+        if(!(expected==worn))return false; // every other item/slot/condition/currency unchanged
+        const auto& member=base_->member;
+        const auto bytes=personal::encode(member.key,{member.expected_revision,worn});
+        if(bytes.size()<8||bytes[4]!=9)return false;
+        const auto decoded=personal::decode(member.key,bytes);
+        return decoded&&decoded->revision==member.expected_revision&&decoded->state==worn&&
+            pending_inventory::managed_worn_checkpoint_state(decoded->state)&&personal::encode(member.key,*decoded)==bytes;
+    }
     // Actual private worn damage proof only, not profile admission. Preserve
     // managed_state's strict active-outfit denial on restore/public capture.
     // The projected copies check all the existing ordinary item bounds;
     // personal::valid checks that the actual active ID is the same jacket.
     static bool private_worn_readback(const personal::State& audited){
         if(!audited.outfit||!audited.wounds||!audited.metabolism||!audited.psy_health_bits||!personal::valid(audited))return false;
-        auto projected=audited;projected.outfit=0;
+        auto projected=audited;projected.outfit=0;projected.native_worn.reset();
         return pending_inventory::managed_state(projected);
     }
     bool jacket_damage_source(lifetime::Mark owner,const personal::State& audited)const{

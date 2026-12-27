@@ -352,7 +352,7 @@ bool HostParticipant::return_original_jacket_skin()noexcept{
 // No live action invokes it. No hit, save, animation publication or stock
 // gameplay callback can run while the temporary outfit is equipped.
 bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,const CSE_ALifeItem& child,u16 logical,
-        const std::function<bool(bool)>& slot,bool& inverse_fault){
+        const std::function<bool(bool)>& slot,bool& inverse_fault,const std::function<bool(const personal::NativeWornOutfit&)>& inspect){
     inverse_fault=false;auto* level=anchor();u64 step{};
     if(!slot||!level||!level->game||!IsGameTypeSingle()||!actor_||actor_==g_actor||!actor_->g_Alive()||resource_busy_||
        !resources_intact()||!active_body_intact()||!body_native_exact(step)||!ruck_||Device.Paused()||Device.dwPrecacheFrame||g_bRendering||
@@ -368,10 +368,17 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
     const auto name=jacket.armor_skin(child,logical);if(!name||name->empty()||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$"))return false;
     string_path filename;if(!FS.exist(filename,"$game_meshes$",(*name+".ogf").c_str()))return false;
     const shared_str original_name=a.NameVisual,original_default=a.GetDefaultVisualOutfit();bool borrowed=false;
-    const auto before=jacket.exact(child,logical);if(!before||a.GetOutfit())return false;
+    const Fmatrix original_transform=a.XFORM();
+    const auto transform_exact=[&]()noexcept{
+        const auto& actual=a.XFORM();
+        for(unsigned n=0;n<4;++n)for(unsigned m=0;m<4;++m)
+            if(!std::isfinite(actual.m[n][m])||managed_wound::bits(actual.m[n][m])!=managed_wound::bits(original_transform.m[n][m]))return false;
+        return true;
+    };
+    const auto before=jacket.exact(child,logical);if(!before||a.GetOutfit()||!transform_exact())return false;
     const auto inverse_exact=[&]()noexcept{
         try{u64 current{};return !r.retained_jacket_skin&&!a.GetOutfit()&&a.GetCForm()==original_form&&a.Visual()==original&&
-            a.NameVisual==original_name&&a.GetDefaultVisualOutfit()==original_default&&
+            a.NameVisual==original_name&&a.GetDefaultVisualOutfit()==original_default&&transform_exact()&&
             body_native_exact(current)&&current==step&&resources_intact()&&jacket.exact(child,logical)==before;}
         catch(...){return false;}
     };
@@ -430,7 +437,7 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
             if(guest_actor::PreparedView::finite_rig(*k)){
                 staged=xr_new<CCF_Skeleton>(static_cast<IGameObject*>(&a));a.SetCForm(staged);
                 u64 current{};proved=staged&&staged->OXRMP_PrepareHostOwned(&a)&&a.GetCForm()==staged&&a.Visual()==visual&&
-                    body_native_exact(current)&&current==step&&a.GetDefaultVisualOutfit()==original_default;
+                    body_native_exact(current)&&current==step&&a.GetDefaultVisualOutfit()==original_default&&transform_exact();
             }
             if(proved){
                 // Adopt the actual candidate into Resources; keep the exact
@@ -449,6 +456,24 @@ bool HostParticipant::jacket_skin_preflight(managed_supply::LocalJacket& jacket,
             wore=a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)&&jacket.worn_rig_==k&&
                 jacket.worn_entity_==&child&&jacket.exact(child,logical)==before&&resources_intact()&&
                 body_native_exact(current)&&current==step;
+        }
+        if(wore&&inspect){
+            // Measure actual installed original and replacement rigs while
+            // the exact private slot is truly occupied and before inverse.
+            const auto& old=*r.retained_jacket_skin;
+            const auto* installed=old.native_name.c_str();
+            const auto actual=jacket.exact(child,logical);const auto condition=personal::condition_word(jacket.GetCondition());
+            const auto armor=managed_supply::jacket_native::armor_signature(jacket.config_,jacket.m_boneProtection);
+            const personal::NativeWornOutfit observed{logical,condition.value_or(UINT32_MAX),
+                model_id(installed?installed:""),corpse_pose::native_rig::signature(*original_rig),
+                model_id(r.name),corpse_pose::native_rig::signature(*k),armor};
+            u64 current{};
+            wore=actual&&condition&&condition==personal::condition_word(child.m_fCondition)&&
+                old.model==original&&old.form==original_form&&old.default_name==original_default&&!old.returned&&
+                jacket.worn_table_&&managed_supply::jacket_native::same_bone_table(jacket.m_boneProtection,*jacket.worn_table_)&&
+                jacket.wear_capture_ready()&&personal::valid(observed)&&inspect(observed)&&
+                a.GetOutfit()==static_cast<CCustomOutfit*>(&jacket)&&body_native_exact(current)&&current==step&&transform_exact()&&resources_intact()&&
+                jacket.exact(child,logical)==before; // audit itself may not wear or replace the original child
         }
         inverse_fault=!unwear();return wore&&!inverse_fault;
     }catch(...){inverse_fault=!unwear();return false;}

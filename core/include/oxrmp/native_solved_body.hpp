@@ -100,6 +100,7 @@ public:
     bool alive()const noexcept{return native_.distinct(role_)&&native_.distinct(body_)&&!role_.same(body_);}
     bool same(const HostSource& s)const noexcept{return alive()&&s.alive()&&native_.same(s.native_)&&role_.same(s.role_)&&body_.same(s.body_);}
     bool native(const native_guest_actor::Source& s)const noexcept{return alive()&&native_.same(s);}
+    bool role_lifetime_matches(const lifetime::Mark& mark)const noexcept{return alive()&&role_.same(mark);}
 };
 struct NativeSample{Solved solved;Sample sample;};
 class HostEvidence final{

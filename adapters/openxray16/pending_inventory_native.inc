@@ -493,6 +493,14 @@ public:
             return {outcome.status,std::move(current)};
         }catch(...){return reload_fault();}
     }
+    bool worn_checkpoint_audit(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,
+            const personal::State& passive,const personal::State& worn)const{
+        // The temporary worn native readback cannot use view_ (ordinary
+        // capture intentionally rejects an active outfit). Reborrow exact
+        // existing per-owner immutable source and bag, without invoking it.
+        return !world_busy()&&medicine_custody_current(exact,owner,bag)&&
+            custody_.audit_worn_checkpoint(owner,passive,worn)&&medicine_custody_current(exact,owner,bag);
+    }
     bool jacket_damage_source(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before){
         // No peer-authorized gear setter or public profile admission. This
         // private input must already equal the actual held custody row.
@@ -1534,6 +1542,10 @@ bool managed_echo_active_available(const guest_story::Scope& exact,bool equip)no
 }
 HandOutcome managed_echo_active(const guest_story::Scope& exact,bool equip)noexcept{
     try{if(auto* lane=for_scope(exact))return lane->activate_echo(exact,equip);return {};}catch(...){rl::journal().fail();return {ph::Status::recovery,{}};}
+}
+bool audit_managed_worn_checkpoint(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,
+        const personal::State& passive,const personal::State& worn)noexcept{
+    try{if(auto* lane=for_scope(exact))return lane->worn_checkpoint_audit(exact,owner,bag,passive,worn);return false;}catch(...){return false;}
 }
 bool managed_jacket_damage_source(const guest_story::Scope& exact,lifetime::Mark owner,const personal::State& before)noexcept{
     try{if(auto* lane=for_scope(exact))return lane->jacket_damage_source(exact,owner,before);return {};}catch(...){return false;}

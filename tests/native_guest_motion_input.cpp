@@ -1,4 +1,5 @@
 #include "oxrmp/native_guest_motion_input.hpp"
+#include "oxrmp/remote_native_motion.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace nr=native_guest_role;namespace nm=native_guest_motion;
@@ -80,5 +81,27 @@ int main(){
     CHECK(wake.confirm_ack(ack_newer,250));got=wake.take(251);
     CHECK(got&&got->frame.ordinal==stale.ordinal&&got->received_at==200&&got->jump_at==200);
     CHECK(!wake.take(252)&&!wake.push(next,260));
+    namespace rm=remote_native_motion;namespace ns=native_solved_body;
+    const bootstrap::Token checkpoint{90,71,3,7};
+    ns::Sample solved{{{120,0,350},0,1000},0,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,
+        ns::Stance::standing,false,false,true,false,true};
+    const rm::Feedback feedback{grant,ns::Frame{ns::Op::snapshot,s,grant.sequence,grant.solved,solved}};
+    CHECK(rm::valid(feedback));
+    rm::Frame outer{rm::Op::feedback,checkpoint,token,2,1};outer.feedback=feedback;outer.tag.fill(0x5a);
+    const auto signed_body=rm::wire::encode(outer);const auto decoded_body=rm::wire::decode(signed_body.data(),signed_body.size());
+    CHECK(decoded_body&&decoded_body->feedback&&rm::same(*decoded_body->feedback,feedback)&&rm::host_to_guest(decoded_body->op)&&rm::channel(decoded_body->op)==0);
+    auto wrong_feedback=outer;wrong_feedback.feedback->body.solved.step++;CHECK(rm::wire::encode(wrong_feedback).empty());
+    wrong_feedback=outer;wrong_feedback.checkpoint=token;CHECK(rm::wire::encode(wrong_feedback).empty());
+    wrong_feedback=outer;wrong_feedback.wish=f;CHECK(rm::wire::encode(wrong_feedback).empty());
+    rm::Frame subscription{rm::Op::subscribe,checkpoint,token,2,1};subscription.tag.fill(0x5a);
+    auto native_bytes=rm::wire::encode(subscription);CHECK(rm::wire::decode(native_bytes.data(),native_bytes.size())&&!rm::host_to_guest(subscription.op));
+    rm::Frame ack_packet{rm::Op::ack,checkpoint,token,2,2};ack_packet.ack=ack;ack_packet.tag.fill(0x5a);
+    native_bytes=rm::wire::encode(ack_packet);CHECK(rm::wire::decode(native_bytes.data(),native_bytes.size())&&rm::channel(ack_packet.op)==0);
+    rm::Frame wish_packet{rm::Op::wish,checkpoint,token,2,1};wish_packet.wish=f;wish_packet.tag.fill(0x5a);
+    native_bytes=rm::wire::encode(wish_packet);
+    const auto decoded_wish=rm::wire::decode(native_bytes.data(),native_bytes.size());
+    CHECK(decoded_wish&&decoded_wish->wish&&nm::exact_ack(*decoded_wish->wish,grant)&&rm::channel(wish_packet.op)==2);
+    CHECK(!rm::wire::decode(native_bytes.data(),native_bytes.size()-1));
+    native_bytes[3]=9;CHECK(!rm::wire::decode(native_bytes.data(),native_bytes.size()));
     std::cout<<"typed exact OV4 input receipt, closed axes, bounded sample/edge lifetime and anti-replay\n";
 }

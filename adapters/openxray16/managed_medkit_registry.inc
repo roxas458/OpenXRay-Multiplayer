@@ -494,9 +494,9 @@ native_guest_action::Outcome consume_managed_discharge(const Handle& h,const Lea
     if(applied.status!=na::Status::applied||!na::valid(applied)||!na::weapon_follows(accepted.request().verb,initial,applied))return postcommit_fault();
     return applied;
 }
-// Private preflight for a future genuine armor transaction. Not an OV11
-// capability and NOT called from the action dispatcher until every current
-// protected native condition/hit lane supports a worn outfit.
+// Read-only temporary native armor checkpoint audit. No OV11 equip
+// capability; the real skin/form/slot must be returned before the inventory
+// refresh can complete. All running worn damage paths remain gated.
 bool managed_jacket_skin_preflight(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
     auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!r->managed->ruck||
@@ -506,15 +506,79 @@ bool managed_jacket_skin_preflight(const Handle& h,const Lease& lease,const pers
     const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
     if(!admitted||!guest_story::same_owner_scope(*admitted,exact)||!acknowledged_motion(h,lease,binding,*admitted))return false;
     r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||!r->managed->ruck||!complete_supply_scene(*r))return false;
+    const auto before=managed_medkit_inventory(*r);u64 step{};const auto bag=r->managed->ruck->pickup_bag();
+    if(!before||before->outfit||before->hand||before->detector||!before->wounds||!before->metabolism||!before->psy_health_bits||
+       !r->managed->wound_known||!r->managed->metabolism_known||!r->managed->psy_known||!r->participant->body_native_exact(step)||
+       !pending_inventory::managed_medicine_custody_current(exact,owner,bag))return false;
+    const auto item=std::find_if(before->items.begin(),before->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+    if(item==before->items.end())return false;
+    if(r->managed->jacket_checkpoint_audit&&r->managed->jacket_checkpoint_audit->passive==*item&&r->managed->jacket_checkpoint_audit->bag.same(bag))return true;
+    r->managed->jacket_checkpoint_audit.reset();
+    std::optional<personal::NativeWornOutfit> audited;
     bool inverse_fault=false,proved=false,ok=false;
     try{
         ok=r->managed->ruck->visit_passive_jacket([&](const auto& e){return exact_supply(*r,e);},
             [&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);},
-            [&](auto& jacket,const auto& child,u16 logical,const auto& slot){return proved=r->participant->jacket_skin_preflight(jacket,child,logical,slot,inverse_fault);})&&
-            complete_supply_scene(*r)&&r->managed->role_life.mark().same(owner);
+            [&](auto& jacket,const auto& child,u16 logical,const auto& slot){
+                // The normal running-worn damage readback explicitly rejects
+                // resource_busy_. This separate synchronous inspect reads
+                // only the actual temporary body; never runs a gameplay tick.
+                const auto inspect=[&](const personal::NativeWornOutfit& identity){
+                    auto* current=find(h);u64 actual{};
+                    if(current!=r||!r->managed||!r->participant||!r->managed->ruck||!r->participant->resource_busy_||
+                       !r->managed->role_life.mark().same(owner)||!r->managed->ruck->pickup_bag().same(bag)||
+                       !r->participant->body_native_exact(actual)||actual!=step||!r->participant->wound_clock_current(step)||
+                       !complete_supply_scene(*r)||!pending_inventory::managed_medicine_custody_current(exact,owner,bag))return false;
+                    auto& p=*r->participant;auto& stock=*r->managed->ruck;
+                    auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(*r,e,t,b);};
+                    auto source=[&](const auto& e){return exact_supply(*r,e);};
+                    if(stock.exact_worn_jacket(source,owned)!=&jacket||!p.damage_wound_owner(&jacket)||
+                       !p.metabolism_clock_bound_||!p.psy_clock_bound_||identity.logical!=logical)return false;
+                    auto worn=stock.capture_inventory(source);
+                    const auto wounds=p.capture_wounds(step,&jacket);const auto metabolism=p.capture_metabolism(step,&jacket);
+                    const auto psyche=p.capture_psy(step,&jacket);const auto survival=profile_survival(*r);
+                    if(!worn||worn->outfit!=logical||!wounds||!metabolism||!psyche||!survival||!complete_supply_scene(*r)||
+                       stock.exact_worn_jacket(source,owned)!=&jacket)return false;
+                    worn->wounds=*wounds;worn->metabolism=*metabolism;worn->psy_health_bits=*psyche;worn->survival=*survival;
+                    const auto native=std::find_if(worn->items.begin(),worn->items.end(),[&](const auto& row){return row.id==logical&&row.kind==personal::Kind::jacket;});
+                    if(native==worn->items.end()||personal::condition_word(jacket.GetCondition())!=identity.condition_bits||
+                       !personal::exact_jacket_condition(*native,jacket.GetCondition()))return false;
+                    worn->native_worn=identity;
+                    if(!pending_inventory::audit_managed_worn_checkpoint(exact,owner,bag,*before,*worn))return false;
+                    audited=identity;return true;
+                };
+                return proved=r->participant->jacket_skin_preflight(jacket,child,logical,slot,inverse_fault,inspect);
+            })&&complete_supply_scene(*r)&&r->managed->role_life.mark().same(owner);
     }catch(...){}
     if(inverse_fault||(proved&&!ok))pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);
-    return ok&&!inverse_fault;
+    r=find(h);
+    // Record evidence only after the actual skin/CForm/slot and whole bag
+    // inverse. An uncertain inverse or unrepresentable V9 never persists.
+    if(!ok||inverse_fault||!audited||!r||!r->managed||!r->managed->role_life.mark().same(owner)||
+       !r->managed->ruck||!r->managed->ruck->pickup_bag().same(bag))return false;
+    const auto restored=managed_medkit_inventory(*r);
+    if(!restored||!(*restored==*before)){
+        (void)pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);return false;
+    }
+    r->managed->jacket_checkpoint_audit=ManagedState::JacketAudit{*item,bag,*audited};return true;
+}
+// Deliberate owner inventory refresh, never implicit equip. An unsupported
+// installed armor/condition simply leaves the real passive readback intact.
+native_guest_action::Outcome managed_refresh_with_jacket_audit(const Handle& h,const Lease& lease,const personal::Binding& binding,
+        const StoryScope& exact,const personal::State& before){
+    namespace na=native_guest_action;
+    if(before.outfit||before.hand||before.detector||!before.wounds||!before.metabolism||!before.psy_health_bits||
+       !managed_supply::world_drop::count_kind(before,personal::Kind::jacket)||
+       std::any_of(rows_.begin(),rows_.end(),[](const auto& row){return row&&row->managed&&
+           (row->managed->medkit_request||row->managed->drop_pending||row->managed->independent_ground);}))return known_supply_outcome(na::Status::applied,before);
+    auto* r=find(h);if(!r||!r->managed)return {na::Status::stale};const auto owner=r->managed->role_life.mark();
+    (void)managed_jacket_skin_preflight(h,lease,binding,exact);
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner))return {na::Status::stale};
+    const auto after=managed_medkit_inventory(*r);
+    if(!after||!(*after==before)||pending_inventory::managed_world_drop_blocked()){
+        (void)pending_inventory::managed_equipment_postcondition_fault(exact,owner);return {na::Status::recovery};
+    }
+    return known_supply_outcome(na::Status::applied,*after);
 }
 bool managed_echo_active_ready(const Handle& h,const Lease& lease,const personal::Binding& binding,const StoryScope& exact){
     if(!managed_action_context()||pending_inventory::managed_world_drop_blocked())return false;
@@ -827,7 +891,7 @@ void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const
         row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
         const auto denied=known_supply_outcome(na::Status::denied,*before);const auto verb=accepted.request().verb;
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
-        if(verb==na::Verb::refresh_weapon)return known_supply_outcome(na::Status::applied,*before);
+        if(verb==na::Verb::refresh_weapon)return managed_refresh_with_jacket_audit(h,lease,binding,exact,*before);
         if(na::echo_active_verb(verb)||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm)
             return apply_independent_equipment(h,lease,binding,exact,owner,step,*accepted_party,*before,verb,*stamped);
         if(const auto op=private_ground_operation(verb)){
@@ -1001,7 +1065,7 @@ void managed_action_frame(const Handle& h,const Lease& lease,const personal::Bin
         }
         row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner))return {na::Status::stale};
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
-        if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?known_supply_outcome(na::Status::applied,*before):denied;
+        if(verb==na::Verb::refresh_weapon)return (caps&na::refresh_weapon_cap)?managed_refresh_with_jacket_audit(h,lease,binding,*admitted,*before):denied;
         if(row->managed->medkit.active()||row->managed->medkit_fault)return denied;
         if(verb==na::Verb::pickup_jacket){
             if(!denied.jacket_known||denied.jacket_carried||!managed_jacket_ready(h,lease,binding,*admitted))return denied;

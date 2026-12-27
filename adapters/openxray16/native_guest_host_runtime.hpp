@@ -16,6 +16,7 @@
 #endif
 #include "native_guest_game_host.hpp"
 #include "pending_resident_actor.hpp"
+#include "remote_native_registry_owner.hpp"
 #include "game_type.h"
 #include "xrNetServer/NET_Shared.h"
 #include <array>
@@ -434,12 +435,12 @@ public:
 #endif
     }
     bool record_managed_melee(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-        const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir){
+        const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,float impulse,const Fvector& dir){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         if(!owner_.owner_thread()||!current())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,impulse,dir);});
 #else
-        (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
+        (void)actor;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)impulse;(void)dir;return false;
 #endif
     }
     template<class Visitor>bool with_managed_zone_member(const Lease& expected,Visitor&& inspect){
@@ -528,10 +529,25 @@ public:
     }
 };
 inline Runtime& runtime(){static Runtime slot;return slot;}
-inline void close()noexcept{runtime().close();}
+inline void close()noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+    if(!remote_pending::native_owner().close())std::abort();
+#endif
+    runtime().close();
+}
 inline void update()noexcept{runtime().update();}
-inline bool checkpoint_clear()noexcept{return runtime().checkpoint_clear();}
-inline bool retire_for_recovery()noexcept{return runtime().retire_for_recovery();}
+inline bool checkpoint_clear()noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+    if(!remote_pending::native_owner().checkpoint_clear())return false;
+#endif
+    return runtime().checkpoint_clear();
+}
+inline bool retire_for_recovery()noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
+    if(!remote_pending::native_owner().close())return false;
+#endif
+    return runtime().retire_for_recovery();
+}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 inline bool managed_flight_owner_current(const managed_projectile::GuestBirth& birth,const personal::Binding& member,const observer_control::Lease& lease)noexcept{
     try{return runtime().managed_flight_owner_current(birth,member,lease);}catch(...){return false;}
@@ -548,8 +564,8 @@ inline bool managed_melee_role(const CActor& actor,const native_guest_actor::Obs
     role=0;try{return runtime().managed_melee_role(actor,pose,step,role);}catch(...){role=0;return false;}
 }
 inline bool record_managed_melee(const CActor& actor,const native_guest_actor::Observation& pose,u64 step,u64 serial,
-    const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir)noexcept{
-    try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,dir);}catch(...){return false;}
+    const IGameObject& source,const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,float impulse,const Fvector& dir)noexcept{
+    try{return runtime().record_managed_melee(actor,pose,step,serial,source,intent,bone,material,power,impulse,dir);}catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_zone_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
     try{return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}

@@ -13,6 +13,8 @@
 #include "xrPhysics/IPHWorld.h"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_host_foot_path.hpp"
+#include "managed_projectile.hpp"
+#include "xrPhysics/PhysicsCommon.h"
 #endif
 #include <chrono>
 #include <cstdlib>
@@ -137,7 +139,10 @@ struct HostController::State {
     JumpWindow jump_window{s_fJumpTime}; // exact stock CActor movement delay
     std::uint64_t initial_step{};
     std::uint64_t zone_force_queued{},zone_force_applied{},zone_force_serial{};
-    Fvector zone_force{0.f,0.f,0.f};
+    Fvector zone_force{0.f,0.f,0.f}; // actual stock external buffer, shared zone and melee domains
+    std::uint64_t melee_impulse_serial{};
+    bool melee_force_queued{},melee_impulse_active{}; // actual native CPHCharacter external-impulse lifetime
+
     void suspend(std::uint64_t now)noexcept{input.suspend(now);stamina_clock.gap();}
     State(Scope proof,Wish look,u64 birth_step):scope(std::move(proof)),last_look(look),initial_step(birth_step){}
 };
@@ -176,7 +181,7 @@ bool HostController::submit(const native_guest_motion::AcceptedWish& input,const
     return state_->input.push_received(key_of(s),input.sample(),now);
 }
 bool HostController::zone_pull_pending()const noexcept{
-    return state_&&(state_->zone_force_queued||state_->zone_force_applied);
+    return state_&&(state_->zone_force_queued||state_->zone_force_applied||state_->melee_impulse_active);
 }
 bool HostController::queue_zone_pull(CActor& a,u64 step,u64 serial,const std::array<float,3>& force){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -194,13 +199,76 @@ bool HostController::queue_zone_pull(CActor& a,u64 step,u64 serial,const std::ar
     // Never consume an unowned external impulse or a different body's
     // force. The stock buffer is accumulated in original callback order.
     if(movement->bExernalImpulse!=bool(state_->zone_force_queued)||stock.x!=prior.x||stock.y!=prior.y||stock.z!=prior.z)return false;
-    Fvector next;next.add(prior,incoming);if(!finite(next)||next.magnitude()>64000.1f)return false;
+    Fvector next;next.add(prior,incoming);
+    // Preserve the original zone-only cap. A separately proven exact Wound
+    // marker may already own the same stock accumulator's larger impulse.
+    if(!finite(next)||next.magnitude()>(state_->melee_force_queued?32000000.f:64000.1f))return false;
     movement->AddControlVel(incoming);
     // Mark immediately: an unexpected readback must still fence retention.
     state_->zone_force_queued=step;state_->zone_force_serial=serial;state_->zone_force=next;
     return movement->bExernalImpulse&&stock.x==next.x&&stock.y==next.y&&stock.z==next.z;
 #else
     (void)a;(void)step;(void)serial;(void)force;return false;
+#endif
+}
+bool HostController::apply_melee_impulse(CActor& a,u64 step,u64 serial,const std::array<float,3>& components,float impulse){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(thread_!=std::this_thread::get_id()||!state_||!active_owners.owns(this)||state_->thread!=std::this_thread::get_id()||
+       !step||!serial||serial<=state_->melee_impulse_serial||step<state_->zone_force_queued||
+       exact_actor(state_->scope,true)!=&a||!managed_projectile::valid_melee_impulse(impulse)||
+       !std::isfinite(fixed_step)||fixed_step<.005f||fixed_step>.25f)return false;
+    auto* support=a.character_physics_support();auto* movement=support?support->movement():nullptr;
+    auto* body=movement?movement->PHCharacter():nullptr;
+    if(!body)return false;
+    Resolved r{state_->scope,&a,movement,body,step};
+    if(!recheck(r,true)||!bound(this,r)||r.step!=step||movement->ParentObject()!=static_cast<IGameObject*>(&a))return false;
+    Fvector direction;direction.set(components[0],components[1],components[2]);
+    if(!finite(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return false;
+    Fvector dimensions,foot,velocity;movement->Box().getsize(dimensions);body->GetPosition(foot);body->GetVelocity(velocity);
+    OXRMPActiveGuestBodyFacts before{},after{};
+    if(!finite(dimensions)||!finite(foot)||!finite(velocity)||!oxrmp_active_guest_body_facts(&Level().ObjectSpace,&Level().Objects,body,&a,dimensions,before)||
+       before.world_step!=step||(before.external_impulse&&!state_->melee_impulse_active))return false;
+    const bool force=!fis_zero(impulse); // exact stock ApplyImpulse early-out
+    auto& stock=movement->vExternalImpulse;const auto& prior=state_->zone_force;
+    if(movement->bExernalImpulse!=bool(state_->zone_force_queued)||stock.x!=prior.x||stock.y!=prior.y||stock.z!=prior.z)return false;
+    Fvector next=prior;
+    if(force){
+        // Same binary32 arithmetic as CPHMovementControl::ApplyImpulse
+        // (AddControlVel + actual CPHCharacter::ApplyImpulse). Check the
+        // expected buffer before the stock receiver, never clamp its value.
+        Fvector incoming;incoming.set(direction);incoming.mul(impulse/fixed_step);next.add(incoming);
+        if(!finite(incoming)||!finite(next)||next.magnitude()>32000000.f)return false;
+    }
+    const auto env=body->CheckInvironment();
+    if(env!=peOnGround&&env!=peAtWall&&env!=peInAir)return false;
+    const auto old=movement->eEnvironment,older=movement->eOldEnvironment;
+    struct Restore{CPHMovementControl::EEnvironment& now,&previous;CPHMovementControl::EEnvironment old,older;
+        ~Restore(){now=old;previous=older;}} restore{movement->eEnvironment,movement->eOldEnvironment,old,older};
+    movement->CheckEnvironment(foot);
+    const auto expected=env==peOnGround?CPHMovementControl::peOnGround:env==peAtWall?CPHMovementControl::peAtWall:CPHMovementControl::peInAir;
+    if(movement->Environment()!=expected)return false;
+    // The true original living Wound receiver stops native ground/wall
+    // velocity and applies the attack animation's exact physical impulse.
+    // No direct SetPosition, invented recoil, knockback or second HP event.
+    movement->ApplyHit(direction,impulse,ALife::eHitTypeWound);
+    state_->melee_impulse_serial=serial;
+    if(force){state_->zone_force_queued=step;state_->zone_force=next;state_->melee_force_queued=true;}
+    state_->melee_impulse_active=force||before.external_impulse;
+    // Fence ownership even on a failed postcondition. A real impulse remains
+    // pending until a subsequent genuine native solve clears the stock flag.
+    if(!recheck(r,true)||!bound(this,r)||r.step!=step||!oxrmp_active_guest_body_facts(&Level().ObjectSpace,&Level().Objects,body,&a,dimensions,after)||
+       after.world_step!=step||after.body_step!=before.body_step||after.external_impulse!=state_->melee_impulse_active||
+       movement->bExernalImpulse!=bool(state_->zone_force_queued)||stock.x!=next.x||stock.y!=next.y||stock.z!=next.z)return false;
+    Fvector actual,new_velocity;body->GetPosition(actual);body->GetVelocity(new_velocity);
+    if(!finite(actual)||!finite(new_velocity)||actual.x!=foot.x||actual.y!=foot.y||actual.z!=foot.z)return false;
+    const bool stopped=new_velocity.x==0.f&&new_velocity.y==0.f&&new_velocity.z==0.f;
+    const bool unchanged=new_velocity.x==velocity.x&&new_velocity.y==velocity.y&&new_velocity.z==velocity.z;
+    // In air stock ApplyImpulse may ignore a second impulse already active;
+    // its original accumulator is still updated above. On ground/wall the
+    // actual stock ApplyHit unconditionally stops velocity before that call.
+    return env!=peInAir?stopped:force&&!before.external_impulse?stopped:unchanged;
+#else
+    (void)a;(void)step;(void)serial;(void)components;(void)impulse;return false;
 #endif
 }
 bool HostController::drive(const Ticket& ticket,const Witness& witness,const Witness& stance_phase){
@@ -287,7 +355,7 @@ bool HostController::drive(const Ticket& ticket,const Witness& witness,const Wit
         // It is a real ODE force, not a velocity/position overwrite.
         accel.add(force);if(!finite(accel))return false;
         body->ApplyForce(force);m->vExternalImpulse.set(0.f,0.f,0.f);m->bExernalImpulse=false;
-        state_->zone_force.set(0.f,0.f,0.f);state_->zone_force_queued=0;state_->zone_force_applied=r->step;
+        state_->zone_force.set(0.f,0.f,0.f);state_->zone_force_queued=0;state_->zone_force_applied=r->step;state_->melee_force_queued=false;
     }
     body->SetCamDir(direction);body->SetMaximumVelocity(accel.magnitude()/10.f);
     if(accel.square_magnitude()==0.f){if(!oxrmp_active_guest_body_stop(&Level().ObjectSpace,&Level().Objects,body,&a))return false;}
@@ -343,6 +411,11 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     // Do not settle an applied external force from another body's/world
     // step or a sleeping/stale private sample. Actual native solve wins.
     if(state_->zone_force_applied&&facts.body_step>state_->zone_force_applied)state_->zone_force_applied=0;
+    // Stock CPHCharacter keeps Wound impulse active for its own native
+    // impulse interval. Do not clear that retention fence by timer or merely
+    // observing the first step; only the real owner body can settle it.
+    if(facts.external_impulse&&!state_->melee_impulse_active)return {};
+    if(state_->melee_impulse_active&&!facts.external_impulse)state_->melee_impulse_active=false;
     return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
         *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};
 }

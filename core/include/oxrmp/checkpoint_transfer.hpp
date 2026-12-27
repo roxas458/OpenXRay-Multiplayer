@@ -3,6 +3,7 @@
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
+#include "oxrmp/companion_input.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -171,14 +172,56 @@ public:
 };
 // Optional extension after an authenticated complete immutable image. Old
 // checkpoint readers remain read-only and simply never send native_request.
+// A stationary native pending-body observation, with no control permit,
+// input, native object ID or client position. ACK can echo only an already
+// issued exact host sample; it is not native installation or a role.
+struct PendingFeedback{
+    bootstrap::Token live;std::uint64_t request{};std::uint32_t sequence{};
+    companion_input::BodyPose body;std::int16_t pitch{};
+};
+inline bool valid(const PendingFeedback& f){
+    return bootstrap::wire::codec::token_ok(f.live)&&f.request&&f.sequence&&companion_input::valid(f.body)&&f.pitch>=-8900&&f.pitch<=8900;
+}
+inline bool same(const PendingFeedback& a,const PendingFeedback& b){
+    return a.live==b.live&&a.request==b.request&&a.sequence==b.sequence&&a.body==b.body&&a.pitch==b.pitch;
+}
+inline Bytes pending_feedback_bytes(const PendingFeedback& f){
+    if(!valid(f))return {};
+    namespace c=bootstrap::wire::codec;Bytes b;
+    c::put_token(b,f.live);c::put(b,f.request,8);c::put(b,f.sequence,4);
+    for(auto x:f.body.position)c::put(b,x+10000000,4);
+    c::put(b,int(f.body.yaw)+18000,2);c::put(b,f.body.health,2);c::put(b,int(f.pitch)+8900,2);return b;
+}
+inline std::optional<PendingFeedback> pending_feedback(const Bytes& b){
+    if(b.size()!=62)return {};
+    bootstrap::wire::codec::Reader r{b.data(),b.size()};PendingFeedback f{r.token(),r.get(8),std::uint32_t(r.get(4))};
+    for(auto& x:f.body.position){const auto value=r.get(4);if(value>20000000)return {};x=std::int32_t(value)-10000000;}
+    const auto yaw=r.get(2),hp=r.get(2),pitch=r.get(2);if(yaw>36000||hp>1000||pitch>17800||r.n)return {};
+    f.body.yaw=std::int16_t(int(yaw)-18000);f.body.health=std::uint16_t(hp);f.pitch=std::int16_t(int(pitch)-8900);
+    return valid(f)?std::optional<PendingFeedback>(f):std::nullopt;
+}
 enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed,pulse,
     native_request,native_approved,native_ack,native_confirmed,native_keepalive,
-    load_reserve,load_granted,load_started,load_resume,load_rechecked,load_recheck_ack};
+    load_reserve,load_granted,load_started,load_resume,load_rechecked,load_recheck_ack,
+    native_link_offer,native_link_piece,native_link_ack,native_link_confirmed,
+    native_pending_feedback,native_pending_feedback_ack};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::load_recheck_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::native_pending_feedback_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
     if(f.op==Op::load_resume||f.op==Op::load_rechecked||f.op==Op::load_recheck_ack)return bool(load_challenge(f.bytes));
+    if(f.op==Op::native_pending_feedback||f.op==Op::native_pending_feedback_ack)return bool(pending_feedback(f.bytes));
+    if(f.op>=Op::native_link_offer&&f.op<=Op::native_link_confirmed){
+        if(f.bytes.empty()||f.bytes.size()>chunk_bytes)return false;
+        const auto typed=bootstrap::wire::unpack(f.bytes.data(),f.bytes.size());if(!typed)return false;
+        if(f.op==Op::native_link_piece)return std::holds_alternative<bootstrap::Piece>(*typed);
+        if(f.op==Op::native_link_ack){
+            const auto* ack=std::get_if<bootstrap::Ack>(&*typed);
+            return ack&&ack->offer.basis==bootstrap::Basis::live_after_save&&ack->checksum==ack->offer.checksum;
+        }
+        const auto* offer=std::get_if<bootstrap::Offer>(&*typed);
+        return offer&&offer->basis==bootstrap::Basis::live_after_save;
+    }
     return f.op==Op::chunk?!f.bytes.empty()&&f.bytes.size()<=chunk_bytes&&f.bytes.size()<=checkpoint_size::compressed_max+checkpoint_size::header_bytes-f.offset:f.bytes.empty();
 }
 namespace wire {
@@ -220,7 +263,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::load_recheck_ack))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_pending_feedback_ack))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

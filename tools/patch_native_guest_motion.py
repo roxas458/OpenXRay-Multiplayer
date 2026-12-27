@@ -5,7 +5,7 @@ def edits(root, prior):
     out={};game=root/"src/xrGame";physics=root/"src/xrPhysics"
     path=physics/"IPHWorld.h"
     out[path]=replace(prior[path],"XRPHYSICS_API bool oxrmp_refresh_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& prior, const Fvector& next_foot);",
-        "XRPHYSICS_API bool oxrmp_refresh_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& prior, const Fvector& next_foot);\nXRPHYSICS_API bool oxrmp_active_guest_motion_body(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, u64& step) noexcept;\nstruct OXRMPActiveGuestBodyFacts {float wheel_radius,step_seconds; double elapsed_seconds; u64 world_step,body_step; bool support_contact;};\nXRPHYSICS_API bool oxrmp_active_guest_body_facts(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const Fvector& expected, OXRMPActiveGuestBodyFacts&) noexcept;\nXRPHYSICS_API bool oxrmp_active_guest_body_stop(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*) noexcept;", "actual active solver/body witness, not PreparedOnly")
+        "XRPHYSICS_API bool oxrmp_refresh_prepared_body(u64 serial, const CObjectSpace* os, const CObjectList* lo, CPHCharacter* body, IPhysicsShellHolder* owner, const OXRMPPreparedBodyParams& prior, const Fvector& next_foot);\nXRPHYSICS_API bool oxrmp_active_guest_motion_body(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, u64& step) noexcept;\nstruct OXRMPActiveGuestBodyFacts {float wheel_radius,step_seconds; double elapsed_seconds; u64 world_step,body_step; bool support_contact,external_impulse;};\nXRPHYSICS_API bool oxrmp_active_guest_body_facts(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const Fvector& expected, OXRMPActiveGuestBodyFacts&) noexcept;\nXRPHYSICS_API bool oxrmp_active_guest_body_stop(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*) noexcept;", "actual active solver/body witness, not PreparedOnly")
     path=physics/"PHWorld.h"
     out[path]=replace(prior[path],"    bool RefreshPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&);",
         "    bool RefreshPreparedBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, const OXRMPPreparedBodyParams&, const Fvector&);\n    bool ActiveGuestMotionBody(const CObjectSpace*, const CObjectList*, CPHCharacter*, IPhysicsShellHolder*, u64& step) noexcept;\n    bool ActiveGuestMotionTime(u64,float&,double&) const noexcept;", "read-only exact active native physics owner")
@@ -38,6 +38,7 @@ def edits(root, prior):
     bool OXRMP_MotionGeometry(const Fvector& expected,float& wheel) const noexcept;
     u64 OXRMP_MotionBodyStep() const noexcept { return oxrmp_motion_body_step; }
     bool OXRMP_MotionSupportAt(u64 step) const noexcept { return step && step==oxrmp_motion_body_step && oxrmp_motion_support; }
+    bool OXRMP_MotionImpulseActive() const noexcept { return b_external_impulse; }
 private:
     u64 oxrmp_motion_body_step{},oxrmp_motion_ground_step{};
     bool oxrmp_motion_support{};

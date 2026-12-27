@@ -52,8 +52,14 @@ int main(){
     fresh_focus=key;++fresh_focus.role;assert(!fresh_focus.same(key));
     Queue q;Impact one{1,123,1,2,.4f,.1f,{0,0,1}};
     auto claw=one;claw.melee=true;assert(!valid(claw));claw.durable_wounds=true;assert(!valid(claw));
-    claw.ap=0.f;claw.material=UINT16_MAX;assert(valid(claw));Queue claw_queue;assert(claw_queue.push(claw,123)&&!claw_queue.push(claw,123));
-    const auto claw_batch=claw_queue.take(123,124);assert(claw_batch&&claw_batch->hits[0].melee);
+    claw.ap=0.f;claw.material=UINT16_MAX;assert(valid(claw));
+    claw.impulse=1800.f;assert(valid(claw));
+    auto wrong_impulse=one;wrong_impulse.impulse=1.f;assert(!valid(wrong_impulse));
+    wrong_impulse=claw;wrong_impulse.impulse=-1.f;assert(!valid(wrong_impulse));
+    wrong_impulse.impulse=2001.f;assert(!valid(wrong_impulse));
+    wrong_impulse.impulse=std::numeric_limits<float>::quiet_NaN();assert(!valid(wrong_impulse));
+    Queue claw_queue;assert(claw_queue.push(claw,123)&&!claw_queue.push(claw,123));
+    const auto claw_batch=claw_queue.take(123,124);assert(claw_batch&&claw_batch->hits[0].melee&&claw_batch->hits[0].impulse==1800.f);
     assert(valid(one)&&q.ready()&&!q.pending());
     assert(!q.push(one,122)&&q.push(one,123)&&q.pending());
     assert(!q.push(one,123)&&!q.take(123,123)&&q.pending());

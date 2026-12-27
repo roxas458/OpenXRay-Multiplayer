@@ -18,7 +18,7 @@ assert 'action_host_retained_ack' in end[end.index('const na::Accepted accepted'
 assert 'if(!ack||!exact_ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}' in impl
 assert 'action_guest_retained(reply->ack)' in impl and 'p_->action_guest_owns(response->ack,now)' in end
 assert 'observer_link->mark()' in impl and 'observer_pair_claim->member' in impl
-assert 'refresh_weapon_cap=1024' in code and 'Verb::refresh_weapon' in registry and 'known_supply_outcome(na::Status::applied,*before)' in registry
+assert 'refresh_weapon_cap=1024' in code and 'Verb::refresh_weapon' in registry and 'managed_refresh_with_jacket_audit(h,lease,binding,exact,*before)' in registry
 assert 'SDL_SCANCODE_U' in viewer and 'Verb::refresh_weapon' in viewer
 assert 'native_guest_action_outstanding||' in end and 'weapon_follows' in impl
 assert 'action_dialogue_blocks_host' in impl and 'action_dialogue_blocks_guest' in end

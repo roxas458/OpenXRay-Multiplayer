@@ -181,7 +181,7 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
 // retained from the source object beyond this local owner-thread borrow.
 Row* melee_owner(const CActor& target,const Observation& pose,u64 step){
     auto* r=managed_damage_owner(target,pose,step);
-    if(!r||!r->managed->wound_known||!r->managed->melee.ready())return nullptr;
+    if(!r||!r->managed->wound_known||!r->managed->melee.ready()||!r->participant->melee_motion_ready(step))return nullptr;
     if(target.GetOutfit()){
         const auto worn=worn_condition_readback(*r,step);
         return worn&&pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)&&
@@ -191,7 +191,7 @@ Row* melee_owner(const CActor& target,const Observation& pose,u64 step){
     return actual&&actual->has_value()&&r->participant->prepare_melee_damage()?r:nullptr;
 }
 bool queue_managed_melee(const CActor& target,const Observation& pose,u64 step,u64 serial,const IGameObject& source_object,
-        const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,const Fvector& dir){
+        const managed_ai_attention_native::MeleeIntent& intent,u16 bone,u16 material,float power,float impulse,const Fvector& dir){
     auto* r=melee_owner(target,pose,step);if(!r||!r->managed->exact.managed||!g_actor||!g_pGameLevel)return false;
     const auto& key=intent.key;
     if(!intent.active()||key.role!=r->managed->exact.managed->role||key.epoch!=scope_.session||key.birth!=pose.birth||
@@ -206,6 +206,7 @@ bool queue_managed_melee(const CActor& target,const Observation& pose,u64 step,u
     auto* rig=target.Visual()?target.Visual()->dcast_PKinematics():nullptr;
     if(!rig||bone!=rig->LL_GetBoneRoot()||bone>=rig->LL_BoneCount()||rig->LL_GetData(bone).game_mtl_idx!=material)return false;
     managed_projectile::Impact hit{serial,step,bone,material,power,0.f,{dir.x,dir.y,dir.z},r->managed->damage_order+1,true,true};
+    hit.impulse=impulse; // actual exact stock animation marker, not a received value
     if(!r->managed->melee.push(hit,step))return false;
     r->managed->damage_order=hit.order;return true;
 }

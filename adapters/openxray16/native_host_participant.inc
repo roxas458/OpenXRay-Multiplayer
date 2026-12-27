@@ -22,6 +22,7 @@ namespace oxrmp::native_guest {
 #include "managed_medkit_native.inc"
 #include "managed_projectile_native.inc"
 #include "managed_zone_damage_native.inc"
+#include "managed_material_native.inc"
 #include "managed_scripted_emission_native.inc"
 #include "managed_wound_native.inc"
 #include "managed_survival_native.inc"

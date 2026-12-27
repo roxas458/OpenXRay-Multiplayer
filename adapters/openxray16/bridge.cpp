@@ -37,7 +37,7 @@ namespace oxrmp::native {
 namespace {
 using Clock=std::chrono::steady_clock;
 std::unique_ptr<Endpoint> endpoint;
-std::optional<lifetime::Mark> remote_checkpoint_attachment;
+std::optional<lifetime::Mark> remote_checkpoint_attachment,remote_checkpoint_source;
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
 // Only an explicitly compiled fixture owner may borrow this Endpoint&. The
 // actual bridge reset has to retire it before epoch/Endpoint change, even
@@ -49,6 +49,8 @@ native_guest_transport::Fence prepared_transport;
 struct PreparedTransportExitGuard {~PreparedTransportExitGuard(){if(!prepared_transport.idle())std::abort();}} prepared_transport_exit;
 std::vector<PreparedParticipant> prepared_nominations;
 std::optional<managed_guest_party::Roster> prepared_party;
+struct RemotePreparedScope {lifetime::Mark listener,writer;party_profile::Guid campaign{};};
+std::optional<RemotePreparedScope> remote_prepared_scope;
 #endif
 Replicas replicas;
 std::optional<TalkRequest> talk_requested;
@@ -124,16 +126,25 @@ void handoff_reset() noexcept;
 void handoff_retire(std::uint16_t) noexcept;
 void handoff_observe(const handoff_wire::Packet&);
 void retire_remote_checkpoint_attachment() noexcept {
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+    // The remote Registry borrows this actual primary Endpoint and its
+    // pending control metadata. Run its existing exact retirement callback
+    // before tearing down the attached listener, not after losing the lease.
+    if(remote_prepared_scope){
+        if(!prepared_transport.before_reset(endpoint.get(),epoch))std::abort();
+        remote_prepared_scope.reset();
+    }
+#endif
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     if(endpoint&&remote_checkpoint_attachment)
         (void)endpoint->stop_attached_checkpoint_transfer_listener(*remote_checkpoint_attachment);
 #endif
-    remote_checkpoint_attachment.reset();
+    remote_checkpoint_attachment.reset();remote_checkpoint_source.reset();
 }
 void clear_connection() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
     if(!prepared_transport.before_reset(endpoint.get(),epoch))std::abort(); // fixture only, do not delete a borrowed endpoint
-    prepared_nominations.clear();prepared_party.reset();
+    prepared_nominations.clear();prepared_party.reset();remote_prepared_scope.reset();
 #endif
     retire_remote_checkpoint_attachment();
     resident_host_open=resident_guest_requested=false;resident_guest_retry={};
@@ -472,8 +483,9 @@ bool publish_remote_checkpoint_listener(std::uint64_t expected,const lifetime::M
     std::shared_ptr<const Bytes> image,const lifetime::Mark& source)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     try{
-        return remote_checkpoint_listener_current(expected,listener)&&remote_host_scope(expected,target,base)&&source.alive()&&
-            !source.same(listener)&&endpoint->publish_attached_checkpoint_transfer(listener,target,campaign,base,content,std::move(image),source);
+        if(!remote_checkpoint_listener_current(expected,listener)||!remote_host_scope(expected,target,base)||!source.alive()||
+           source.same(listener)||!endpoint->publish_attached_checkpoint_transfer(listener,target,campaign,base,content,std::move(image),source))return false;
+        remote_checkpoint_source=source;return true;
     }catch(...){return false;}
 #else
     (void)expected;(void)listener;(void)target;(void)campaign;(void)base;(void)content;(void)image;(void)source;return false;
@@ -515,6 +527,20 @@ bool visit_remote_checkpoint_native_requests(std::uint64_t expected,const lifeti
     }catch(...){return false;}
 #else
     (void)expected;(void)listener;(void)visit;return false;
+#endif
+}
+bool visit_remote_native_owner(std::uint64_t expected,const lifetime::Mark& listener,
+    const lifetime::Mark& writer_source,const RemoteNativeOwnerVisitor& visit)noexcept{
+#if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
+    try{
+        const auto current=[&]{return remote_checkpoint_listener_current(expected,listener)&&remote_checkpoint_source&&
+            remote_checkpoint_source->same(writer_source)&&!writer_source.same(listener);};
+        if(!visit||!current())return false;
+        auto* const actual=endpoint.get();
+        return visit(*actual)&&endpoint.get()==actual&&current();
+    }catch(...){return false;}
+#else
+    (void)expected;(void)listener;(void)writer_source;(void)visit;return false;
 #endif
 }
 void stop_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
@@ -636,11 +662,44 @@ std::optional<PreparedSet> paired_preparations(const std::vector<observer_contro
     return result;
 }
 
+#if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+bool prepared_remote_current(const RemotePreparedScope& scope)noexcept{
+    return menu_session::native_menu_host_requested()&&is_host()&&shared_campaign()&&address=="127.0.0.1"&&
+        !ordinary_host_pending()&&sync_members().empty()&&remote_checkpoint_source&&
+        remote_checkpoint_source->same(scope.writer)&&remote_checkpoint_listener_current(epoch,scope.listener);
+}
+std::optional<managed_guest_party::Roster> prepared_remote_party(party_profile::Guid campaign){
+    const auto ids=remote_member_auth::members(remote_member_auth::Role::host,profile,campaign,true);
+    if(!ids||ids->empty()||ids->size()>bootstrap::max_managed_guests)return {};
+    std::vector<personal::Binding> members;members.reserve(ids->size());
+    for(const auto& id:*ids){
+        auto member=personal::bind_guest(profile,campaign,id);if(!member)return {};
+        members.push_back(std::move(*member));
+    }
+    managed_guest_party::Roster roster{members.front(),std::move(members)};
+    return managed_guest_party::valid(roster)?std::optional<managed_guest_party::Roster>(std::move(roster)):std::nullopt;
+}
+std::optional<std::vector<PreparedParticipant>> remote_paired_preparations(const std::vector<observer_control::Lease>& candidates){
+    if(!remote_prepared_scope||!prepared_party||!prepared_remote_current(*remote_prepared_scope)||
+       candidates.size()>bootstrap::max_managed_guests)return {};
+    std::vector<PreparedParticipant> rows;
+    for(const auto& lease:candidates){
+        if(!lease.alive())continue;
+        const auto member=endpoint->checkpoint_native_member_binding(lease,remote_prepared_scope->writer);
+        if(!member)continue;
+        if(!managed_guest_party::contains(*prepared_party,*member))return {};
+        for(const auto& old:rows)if(old.lease.same_lifetime(lease)||old.lease.peer()==lease.peer()||
+                old.member.player()==member->player())return {};
+        rows.push_back({lease,*member});
+    }
+    return rows;
+}
+#endif
 }
 std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const std::vector<observer_control::Lease>& candidates,
     lifetime::Mark owner,void* context,native_guest_transport::Fence::Retire retire) noexcept{
     try{
-        if(!prepared_transport_allowed()||!prepared_transport.idle()||!owner.alive()||!context||!retire||
+        if(remote_prepared_scope||!prepared_transport_allowed()||!prepared_transport.idle()||!owner.alive()||!context||!retire||
            candidates.empty()||candidates.size()>bootstrap::max_guests)return {};
         auto selected=paired_preparations(candidates);
         if(!selected||!selected->party||selected->rows.empty()){endpoint->disable_native_guest_actor_host();return {};}
@@ -657,9 +716,48 @@ std::optional<PreparedTransportBorrow> acquire_prepared_guest_transport(const st
         return {};
     }
 }
+std::optional<PreparedTransportBorrow> acquire_remote_prepared_guest_transport(const checkpoint_transfer::NativeRequest& request,
+    const observer_control::Lease& lease,const lifetime::Mark& writer_source,lifetime::Mark owner,
+    void* context,native_guest_transport::Fence::Retire retire) noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+    try{
+        if(remote_prepared_scope||!prepared_transport.idle()||!owner.alive()||!context||!retire||
+           !request.live()||!lease.alive()||!remote_checkpoint_attachment||!remote_checkpoint_source||
+           !remote_checkpoint_source->same(writer_source))return {};
+        RemotePreparedScope scope{*remote_checkpoint_attachment,writer_source,request.member().campaign()};
+        if(!prepared_remote_current(scope)||
+           !endpoint->checkpoint_native_pending_control_current(request,lease,writer_source))return {};
+        const auto member=endpoint->checkpoint_native_member_binding(lease,writer_source);
+        auto roster=prepared_remote_party(scope.campaign);
+        if(!member||!roster||!observer_action::same(*member,request.member())||
+           !managed_guest_party::contains(*roster,*member)||
+           !prepared_remote_current(scope)||!endpoint->checkpoint_native_pending_control_current(request,lease,writer_source))return {};
+        // Copy the actual Book lease and approved stable roster before the
+        // exclusive Fence permits the real native Registry to retain Endpoint.
+        auto result_lease=lease;auto result_member=*member;
+        prepared_party=std::move(*roster);prepared_nominations={{lease,*member}};remote_prepared_scope=scope;
+        auto ticket=prepared_transport.attach(endpoint.get(),epoch,owner,context,retire);
+        if(!ticket){prepared_nominations.clear();prepared_party.reset();remote_prepared_scope.reset();return {};}
+        return PreparedTransportBorrow{endpoint.get(),epoch,std::move(result_lease),std::move(result_member),*ticket};
+    }catch(...){
+        if(prepared_transport.idle()){prepared_nominations.clear();prepared_party.reset();remote_prepared_scope.reset();}
+        return {};
+    }
+#else
+    (void)request;(void)lease;(void)writer_source;(void)owner;(void)context;(void)retire;return {};
+#endif
+}
 std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
     const lifetime::Mark& owner,const std::vector<observer_control::Lease>& candidates) noexcept{
     try{
+#if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        if(remote_prepared_scope){
+            if(!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party)return {};
+            auto selected=remote_paired_preparations(candidates);
+            if(!selected){prepared_nominations.clear();return {};}
+            prepared_nominations=*selected;return std::move(*selected);
+        }
+#endif
         if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party)return {};
         auto selected=paired_preparations(candidates,&*prepared_party);
         if(!selected){prepared_nominations.clear();endpoint->disable_native_guest_actor_host();return {};}
@@ -668,12 +766,24 @@ std::optional<std::vector<PreparedParticipant>> sync_prepared_guest_transport(co
 }
 bool release_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,const lifetime::Mark& owner) noexcept{
     if(!prepared_transport.release(ticket,owner,endpoint.get(),epoch))return false;
-    prepared_nominations.clear();prepared_party.reset();if(endpoint)endpoint->disable_native_guest_actor_host();
+    const bool remote=remote_prepared_scope.has_value();remote_prepared_scope.reset();
+    prepared_nominations.clear();prepared_party.reset();if(endpoint&&!remote)endpoint->disable_native_guest_actor_host();
     return true;
 }
 std::optional<personal::Binding> current_prepared_guest_transport(const native_guest_transport::Fence::Ticket& ticket,
     const lifetime::Mark& owner,const observer_control::Lease& lease) noexcept{
     try{
+#if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        if(remote_prepared_scope){
+            if(!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party||
+               !prepared_remote_current(*remote_prepared_scope))return {};
+            for(const auto& row:prepared_nominations)if(row.lease.same_lifetime(lease)){
+                const auto member=endpoint->checkpoint_native_member_binding(lease,remote_prepared_scope->writer);
+                return member&&managed_guest_party::contains(*prepared_party,*member)&&observer_action::same(*member,row.member)?member:std::nullopt;
+            }
+            return {};
+        }
+#endif
         if(!prepared_transport_allowed()||!prepared_transport.current(ticket,owner,endpoint.get(),epoch)||!prepared_party)return {};
         const auto local=prepared_local_party(lease);
         if(!local||!managed_guest_party::same(*prepared_party,*local)||
