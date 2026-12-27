@@ -34,7 +34,7 @@ bool Endpoint::set_native_guest_action_host(const observer_control::Lease& lease
         const auto ack=native_guest_role_current(lease);if(!ack||a.recovery)return false;
         if(independent_medicine){
             constexpr na::Caps private_base=na::use_medkit_cap|na::refresh_weapon_cap;
-            constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap;
+            constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap;
             if(capabilities&~(private_base|(independent_ground?ground_base:0)))return false;
             auto party=native_guest_party_members();if(!party||(independent_ground&&party->size()<2))return false;
             bool matched=false;
@@ -149,7 +149,7 @@ bool Endpoint::set_native_guest_echo_active_host(const observer_control::Lease& 
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.echo_active_ready_at={};
         if(!ready)return true;
-        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
+        if((!p_->action_shared_single_current(row.first,row.second,Clock::now())&&!p_->action_ground_current(row.first,row.second,Clock::now()))||a.recovery||!native_guest_role_current(lease))return false;
         a.echo_active_ready_at=Clock::now();return true;
     }return false;
 }

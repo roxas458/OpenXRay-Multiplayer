@@ -17,7 +17,7 @@
 namespace oxrmp::managed_zone_stock {
 // Closed original stock class pairs. A visual hairs anomaly is not a
 // CMosquitoBald, a generic visual/restrictor, a campfire or a moving zone.
-enum class Family {common,hairs,radiation,gravity};
+enum class Family {common,hairs,radiation,gravity}; // radiation names the native CRadioactiveZone family
 inline bool common_factory(CLASS_ID cls)noexcept{
     // Exact pinned native factories. In particular ZS_MBALD and ZS_BFUZZ
     // are registered real native client/server pairs, not guessed LTX names.
@@ -25,6 +25,21 @@ inline bool common_factory(CLASS_ID cls)noexcept{
 }
 inline bool hairs_factory(CLASS_ID cls)noexcept{
     return cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ");
+}
+// Only the exact original non-radiation CoP field sections, including
+// their three original intensity variants. Do not equate any arbitrary
+// custom ZS_RADIO section or a moving energy/fireball zone with this lane.
+inline bool cop_field_section(const char* name,ALife::EHitType type){
+    if(!name)return false;
+    switch(type){
+    case ALife::eHitTypeTelepatic:return !std::strcmp(name,"zone_field_psychic")||!std::strcmp(name,"zone_field_psychic_weak")||
+        !std::strcmp(name,"zone_field_psychic_average")||!std::strcmp(name,"zone_field_psychic_strong");
+    case ALife::eHitTypeChemicalBurn:return !std::strcmp(name,"zone_field_acidic")||!std::strcmp(name,"zone_field_acidic_weak")||
+        !std::strcmp(name,"zone_field_acidic_average")||!std::strcmp(name,"zone_field_acidic_strong");
+    case ALife::eHitTypeLightBurn:return !std::strcmp(name,"zone_field_thermal")||!std::strcmp(name,"zone_field_thermal_weak")||
+        !std::strcmp(name,"zone_field_thermal_average")||!std::strcmp(name,"zone_field_thermal_strong");
+    default:return false;
+    }
 }
 inline std::optional<Family> family(CCustomZone& zone){
     // Exact supplied original recipes, including their two inherited CoP
@@ -42,6 +57,8 @@ inline std::optional<Family> family(CCustomZone& zone){
        zone.Visual()&&zone.Visual()->dcast_PKinematicsAnimated())return Family::hairs;
     if(typeid(zone)==typeid(CRadioactiveZone)&&(zone.GetClassId()==CLSID_Z_RADIO||zone.GetClassId()==xray::make_clsid("ZS_RADIO"))&&
        zone.GetHitType()==ALife::eHitTypeRadiation)return Family::radiation;
+    if(typeid(zone)==typeid(CRadioactiveZone)&&zone.GetClassId()==xray::make_clsid("ZS_RADIO")&&
+       cop_field_section(zone.cNameSect().c_str(),zone.GetHitType()))return Family::radiation;
     return {};
 }
 inline bool entity_matches(CCustomZone& zone,const CSE_ALifeAnomalousZone& entity){

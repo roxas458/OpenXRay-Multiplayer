@@ -23,9 +23,9 @@ ordered(stamp,'managed_medkit::installed_recipe(personal::Kind::medkit,true)','u
 ordered(lane,'private_medicine_party','private_medicine_ready','stamp_independent_actions','handle_native_guest_action','private_medicine_party','private_medicine_ready','na::subscription','na::Verb::refresh_weapon','na::treatment_verb','na::consume_verb','medkit_party=std::move','medkit_request.emplace(accepted)')
 # Shared ordinary transfers use their separately audited retained world lane.
 medicine=lane.split('if(na::treatment_verb(verb))',1)[1]
-for forbidden in ('begin_managed_world_drop','begin_managed_box_pickup','begin_managed_world_pickup'):
+for forbidden in ('begin_managed_world_drop','begin_managed_box_pickup','begin_managed_world_pickup','managed_echo_scan','apply_independent_equipment'):
     assert forbidden not in medicine,forbidden
-for forbidden in ('consume_managed_discharge','managed_echo_scan','reload_carried_pm','activate_echo','fire_pm_cap'):
+for forbidden in ('consume_managed_discharge','reload_carried_pm','fire_pm_cap'):
     assert forbidden not in lane,forbidden
 current=reg.split('Row* medkit_current(',1)[1].split('native_guest_action::Outcome consume_managed_medkit',1)[0]
 ordered(current,'accepted->lease().same_lifetime(lease)','req.sequence>ack->sequence','private_medicine_party','same_private_medicine_party','private_medicine_ready')

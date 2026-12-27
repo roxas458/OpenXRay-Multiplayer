@@ -57,7 +57,7 @@ assert 'destroy_revision.load(std::memory_order_relaxed)==revision' in bridge
 hooks=read('adapters/openxray16/managed_zone_hooks.hpp')
 assert 'std::uintptr_t object{},entity{}' in hooks and 'spawned==b.spawned&&shape==b.shape' in hooks and 'revision==b.revision&&phase==b.phase' in hooks
 registry=read('adapters/openxray16/managed_zone_registry.inc')
-ordered(registry,'const managed_zone_native::StockSource& expected','zone_owner(target,pose,step,type)',
+ordered(registry,'const managed_zone_native::StockSource& expected','zone_owner(target,pose,step,type,field)',
         'stock_revision_current(expected.revision)','Level().Objects.net_Find(expected.id)',
         'reinterpret_cast<std::uintptr_t>(zone)!=expected.object','zone->spawn_time()!=expected.spawned',
         'pulse==expected.phase','reinterpret_cast<std::uintptr_t>(cse)!=expected.entity','host_world_row(',

@@ -125,6 +125,13 @@ static bool independent_supply_world_verb(native_guest_action::Verb verb){
         na::box_verb(verb)||na::expanded_box_verb(verb)||
         verb==na::Verb::pickup_jacket||verb==na::Verb::pickup_echo||verb==na::Verb::pickup_medusa;
 }
+// Only exact already-owned idle stock PM hand and Echo working slot.
+// This is not a generic weapon, reload, armour or fire permission.
+static bool independent_equipment_verb(native_guest_action::Verb verb){
+    namespace na=native_guest_action;
+    return verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||
+        verb==na::Verb::activate_echo||verb==na::Verb::deactivate_echo;
+}
 bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     const auto* stamp=action_scope(peer,p,now);
     if(!stamp||(stamp->mode!=ActionStage::ScopeMode::private_medicine&&stamp->mode!=ActionStage::ScopeMode::private_ground)||!host||!members.empty()||
@@ -150,7 +157,7 @@ bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)
         const auto& a=c.native_guest.managed_action;
         const bool own_ground=other==peer&&stamp->mode==ActionStage::ScopeMode::private_ground;
         const auto compatible=[&](native_guest_action::Verb verb){
-            return independent_medicine_verb(verb)||(own_ground&&independent_supply_world_verb(verb));
+            return independent_medicine_verb(verb)||(own_ground&&(independent_supply_world_verb(verb)||independent_equipment_verb(verb)));
         };
         if((a.pending&&!native_guest_action::subscription(a.pending->verb)&&!compatible(a.pending->verb))||
            (a.deferred&&!compatible(a.deferred->verb))||
@@ -159,7 +166,7 @@ bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)
     }
     return found==stamp->party.size();
 }
-// Ordinary world custody is shared and strictly serialized. The chosen exact
+// Ordinary world custody and exact equipment slots are strictly serialized. The chosen exact
 // owner may finish its own pending begin, but a second guest's native
 // mutation must settle before this capability is issued or executed.
 bool action_ground_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
@@ -186,7 +193,7 @@ native_guest_action::Caps action_base_caps(ENetPeer* peer,const Probe& p,Clock::
     // member prepares; shared and private mutation authority expires.
     if(action_shared_single_current(peer,p,now))return stamp->base;
     if(action_private_current(peer,p,now)){
-        constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap;
+        constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap|na::drop_medkit_cap|na::drop_bandage_cap|na::take_box_medkit_cap|na::take_box_bandage_cap|na::equip_pm_cap|na::holster_pm_cap;
         return action_ground_current(peer,p,now)?stamp->base:(stamp->base&~ground_base);
     }
     return stamp->base&na::refresh_weapon_cap;
@@ -249,7 +256,7 @@ bool action_echo_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point no
         now-a.echo_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_active_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p,now))return false;
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_active_protocol&&!a.recovery&&a.echo_active_ready_at!=Clock::time_point{}&&now>=a.echo_active_ready_at&&
         now-a.echo_active_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
@@ -278,7 +285,7 @@ bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,nat
     if(verb==na::Verb::refresh_weapon)return bool(action_caps(peer,p,now)&na::refresh_weapon_cap);
     if(independent_medicine_verb(verb)){
         if(!action_medicine_current(peer,p,now))return false;
-    }else if(independent_supply_world_verb(verb)){
+    }else if(independent_supply_world_verb(verb)||independent_equipment_verb(verb)){
         if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     }else if(!action_shared_single_current(peer,p,now))return false;
     if(na::consume_verb(verb))return bool(action_consumption_mask(peer,p,now)&na::consume_bit(verb));

@@ -261,6 +261,53 @@ int main()try{
     wait("exact box owner receives one credit",[&]{full_ground_pump();return host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true});});
     CHECK(!host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true}));
     wait("box receipt leaves other bag unchanged",[&]{full_ground_pump();const auto own=b.action_view(),other=a.action_view();return own&&other&&own->status==na::Status::applied&&own->medkits==3+b.birth&&other->medkits==2+a.birth;});
+    // Exact already-owned Echo/PM slots use the serialized provider lane,
+    // not the old sole-guest or generic weapon authority. All historical
+    // responses still belong to that lease; other guests retain their slots.
+    constexpr auto equipment_caps=private_caps|na::equip_pm_cap|na::holster_pm_cap;
+    CHECK(!host.set_native_guest_action_host(*a.lease,equipment_caps,true,false));
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::reload_pm_cap,true,true));
+    auto equip_pump=[&]{pump();for(auto g:guests){
+        if(host.set_native_guest_action_host(*g->lease,equipment_caps,true,true))
+            (void)host.set_native_guest_echo_active_host(*g->lease,true);
+        else (void)host.set_native_guest_action_readonly_host(*g->lease,true);
+    }};
+    const auto equipment_state=[&](Guest& g,bool echo,bool hand,na::Verb effect){
+        na::Outcome state{na::Status::applied,std::uint8_t((&g==&a?2:3)+g.birth),true,0,2,true,{true,true,hand,8,2}};
+        state.extended={true,{0,0,0,0}};state.jacket_known=true;state.echo_known=state.echo_carried=true;state.medusa_known=true;
+        state.echo_active=echo;state.native_echo_activate=effect==na::Verb::activate_echo;state.native_echo_deactivate=effect==na::Verb::deactivate_echo;
+        return state;
+    };
+    for(auto g:{&a,&b}){
+        wait("read exact multi owner carried detector and PM",[&]{equip_pump();return g->ep.submit_native_guest_action(*g->offer,g->binding,g->grant,*g->local,na::Verb::refresh_weapon);});
+        wait("receive scoped equipment readback",[&]{equip_pump();(void)host.handle_native_guest_action(*g->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==na::Verb::refresh_weapon);return equipment_state(*g,false,false,na::Verb::refresh_weapon);});
+            const auto v=g->action_view();return v&&v->echo_activation_available&&(v->capabilities&na::equip_pm_cap);});
+    }
+    auto toggle=[&](Guest& g,na::Verb verb,bool echo,bool hand){
+        wait("exact independent slot request",[&]{equip_pump();return g.ep.submit_native_guest_action(*g.offer,g.binding,g.grant,*g.local,verb);});
+        CHECK(!g.ep.submit_native_guest_action(*g.offer,g.binding,g.grant,*g.local,verb));
+        unsigned changed=0;
+        wait("exact own native equipment callback once",[&]{equip_pump();return host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
+            CHECK(req.lease().same_lifetime(*g.lease)&&req.request().verb==verb);++changed;return equipment_state(g,echo,hand,verb);});});
+        wait("own active slot receipt",[&]{equip_pump();const auto v=g.action_view();
+            return v&&v->status==na::Status::applied&&v->echo_active==echo&&v->weapon.hand==hand&&
+                v->native_echo_activate==(verb==na::Verb::activate_echo)&&v->native_echo_deactivate==(verb==na::Verb::deactivate_echo);});
+        CHECK(changed==1&&!host.handle_native_guest_action(*g.lease,[&](const auto&){++changed;return na::Outcome{};})&&changed==1);
+    };
+    toggle(a,na::Verb::activate_echo,true,false);
+    CHECK(b.action_view()&&!b.action_view()->echo_active&&a.action_view()->echo_active);
+    CHECK(!a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::equip_pm));
+    toggle(b,na::Verb::activate_echo,true,false);
+    CHECK(a.action_view()->echo_active&&b.action_view()->echo_active);
+    toggle(a,na::Verb::deactivate_echo,false,false);
+    CHECK(!a.action_view()->echo_active&&b.action_view()->echo_active);
+    toggle(a,na::Verb::equip_pm,false,true);
+    CHECK(!a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::activate_echo)&&b.action_view()->echo_active&&!b.action_view()->weapon.hand);
+    toggle(a,na::Verb::holster_pm,false,false);
+    CHECK(!a.action_view()->weapon.hand&&b.action_view()->echo_active);
+    toggle(b,na::Verb::deactivate_echo,false,false);
+    CHECK(!a.action_view()->echo_active&&!b.action_view()->echo_active);
     const auto old=*c.lease;c.proof.reset();c.role.reset();
     // Simulate the pending owner's Book rejection before native Registry
     // close. A dead exact lease still identifies its own inverse, not

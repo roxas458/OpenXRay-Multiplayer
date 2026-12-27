@@ -1144,11 +1144,11 @@ public:
         (void)target;(void)pose;(void)step;(void)serial;(void)source;(void)intent;(void)bone;(void)material;(void)power;(void)dir;return false;
 #endif
     }
-    bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type){
+    bool managed_zone_ready(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        return zone_owner(target,pose,step,type)!=nullptr;
+        return zone_owner(target,pose,step,type,field)!=nullptr;
 #else
-        (void)target;(void)pose;(void)step;(void)type;return false;
+        (void)target;(void)pose;(void)step;(void)type;(void)field;return false;
 #endif
     }
     bool record_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,

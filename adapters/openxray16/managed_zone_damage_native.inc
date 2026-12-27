@@ -27,8 +27,8 @@ bool HostParticipant::apply_zone_damage(const managed_zone_damage::Impact& hit,c
     // Actual stock CMosquitoBald passes bone 0. Read back that managed
     // actor's genuine loaded native scale; never a radius-based HP guess.
     float hp{},wound{};actor_->CDamageManager::HitScale(hit.bone,hp,wound,false);
-    // Native radioactive field uses BI_NONE: the stock default damage
-    // factors are read too, though Radiation itself never multiplies HP.
+    // Native CRadioactiveZone uses BI_NONE: the actual stock default damage
+    // factors matter for the original light-burn field as well as range proof.
     if(hit.field){if(!std::isfinite(hp)||hp<0.f||hp>1000.f||!std::isfinite(wound)||wound<0.f||wound>1000.f)return false;}
     else if(hp!=projectile_health_[0]||wound!=projectile_wound_[0])return false;
     if(GodMode())return !armor;
@@ -61,6 +61,7 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
         const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted) noexcept{
     if(attempted)*attempted=false;
     const bool field=bone==BI_NONE;
+    const auto kind=oxrmp::managed_zone_damage::from_stock(type);
     if(armor&&(!attempted||!armor->outfit||armor->adds_wound||!oxrmp::managed_zone_damage::worn_condition_type(type)||
        field||count!=1||scripted_telepatic||first_wave||!std::isfinite(armor->effective)||armor->effective<0.f||armor->effective>power))return false;
     const auto* outfit=armor?armor->outfit:nullptr;
@@ -70,12 +71,13 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     if(scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1||
        dir.x!=0.f||dir.y!=0.f||dir.z!=1.f||(first_wave?power!=2.5f:power>1.f)))return false;
     if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy,outfit)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
-       (field?(type!=ALife::eHitTypeRadiation||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
+       (field?(!kind||!oxrmp::managed_zone_damage::field_kind(*kind)||!durable_wounds||!durable_metabolism||
+        !OXRMP_MetabolismClockReady(owner)||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
         (count!=1||bone!=0||power<=((secondary||scripted_telepatic)?0.f:.01f))))return false;
-    // Radiation dose and telepathic psyche/power can change even when
-    // CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
+    // Original field power and psychic/radiation effects can change even
+    // when CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
     // the entire accepted hit.
-    if(type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed())return !armor;
+    if(!field&&type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed())return !armor;
     auto* k=owner->Visual()?owner->Visual()->dcast_PKinematics():nullptr;if(!k||!k->LL_BoneCount())return false;
     float scale{},wound{};owner->CDamageManager::HitScale(bone,scale,wound,false);
     if(!std::isfinite(scale)||scale<0.f||scale>1000.f||!std::isfinite(wound)||wound<0.f||wound>1000.f)return false;
@@ -87,23 +89,81 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
         namespace mw=oxrmp::managed_wound;
         const auto before=OXRMP_CaptureMetabolism(owner);const auto wounds=OXRMP_CaptureWounds(owner);
         const auto hp=GetHealth();
-        const float one_delta=power*GetHitImmunity(type);float delta=0.f;
-        for(u8 i=0;i<count;++i)delta+=one_delta;
-        if(!before||!wounds||!std::isfinite(delta)){
+        const float one_delta=power*GetHitImmunity(type);
+        if(!before||!wounds||!std::isfinite(one_delta)||one_delta<0.f){
             m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;return false;
         }
-        auto expected=*before;float dose=mw::value(expected.radiation_bits)+delta;clamp(dose,0.f,m_fRadiationMax);
-        expected.radiation_bits=mw::bits(dose);
-        // The real stock Radiation case does not change HP, power or wounds.
-        // It returns immediately after accumulation in m_fDeltaRadiation.
-        bool no_wound=true;
-        for(u8 i=0;i<count;++i)if(CEntityCondition::ConditionHit(&hit))no_wound=false;
-        const bool stock_delta=no_wound&&m_fDeltaRadiation==delta&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaPsyHealth==0.f;
-        m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
-        if(!stock_delta){m_fDeltaRadiation=0.f;return false;}
-        m_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax);
-        const auto actual=OXRMP_CaptureMetabolism(owner);const auto actual_wounds=OXRMP_CaptureWounds(owner);
-        return actual&&*actual==expected&&GetHealth()==hp&&actual_wounds&&*actual_wounds==*wounds;
+        auto expected=*before;
+        // Stock sends one GE_HIT for EACH dose; CEntity::Hit calls its
+        // CalcCondition/UpdateCondition for each. Commit and clamp each
+        // actual dose, preserving binary32 rounding instead of summing
+        // a batch delta and adding it to the old dose only once.
+        for(u8 i=0;i<count;++i){
+            const bool no_wound=CEntityCondition::ConditionHit(&hit)==nullptr;
+            const bool stock_delta=no_wound&&m_fDeltaRadiation==one_delta&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaPsyHealth==0.f;
+            if(!stock_delta){m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
+                m_fDeltaRadiation=0.f;m_fDeltaHealth=0.f;m_fDeltaPower=0.f;m_fDeltaPsyHealth=0.f;return false;}
+            float dose=mw::value(expected.radiation_bits)+one_delta;clamp(dose,0.f,m_fRadiationMax);
+            expected.radiation_bits=mw::bits(dose);
+            m_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax);
+            const auto actual=OXRMP_CaptureMetabolism(owner);const auto actual_wounds=OXRMP_CaptureWounds(owner);
+            if(!actual||*actual!=expected||GetHealth()!=hp||!actual_wounds||*actual_wounds!=*wounds){
+                m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;return false;}
+        }
+        m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;return true;
+    }
+    if(field){
+        namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;
+        const bool psyche=type==ALife::eHitTypeTelepatic,thermal=type==ALife::eHitTypeLightBurn;
+        // Only the original naked acidic, thermal and psychic field hit
+        // domains. The actual field's lower-dose BI_NONE path differs from
+        // the bone-0 anomaly and from any worn outfit or scripted surge.
+        const auto before=OXRMP_CaptureMetabolism(owner);const auto wounds=OXRMP_CaptureWounds(owner);
+        const auto initial_psy=OXRMP_CapturePsyHealth(owner);
+        const float immunity=GetHitImmunity(thermal?ALife::eHitTypeBurn:type);
+        const float effective=power*immunity;
+        const float lost=thermal?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart;
+        const float power_delta=-(effective*m_fPowerHitPart),psy_delta=psyche?-effective:0.f;
+        const auto reset=[&]{m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
+            m_fDeltaHealth=0.f;m_fDeltaPower=0.f;m_fDeltaRadiation=0.f;m_fDeltaPsyHealth=0.f;};
+        if((!psyche&&!thermal&&type!=ALife::eHitTypeChemicalBurn)||!before||!wounds||!initial_psy||
+           !std::isfinite(immunity)||immunity<0.f||immunity>1000.f||!std::isfinite(effective)||effective<0.f||
+           !std::isfinite(lost)||!std::isfinite(power_delta)||!std::isfinite(psy_delta)){
+            reset();return false;}
+        auto expected=*before;auto expected_psy=initial_psy;
+        for(u8 i=0;i<count;++i){
+            // Exactly one original stock hit's condition commit at a time.
+            // In particular a first dose can trigger stock last-chance
+            // invulnerability, which must protect subsequent doses' HP.
+            const float hp_delta=CanBeHarmed()?-lost:0.f;
+            float expected_hp=GetHealth(),expected_invulnerability=m_fInvulnerableTime;
+            if(Device.fTimeGlobal>m_fInvulnerableTime){
+                const float raw=expected_hp+hp_delta;
+                if(expected_hp>m_fKillHitTreshold&&raw<0.f){
+                    expected_hp=m_fLastChanceHealth;expected_invulnerability=Device.fTimeGlobal+m_fInvulnerableTimeDelta;
+                }else expected_hp=raw;
+            }
+            // Stock CEntityCondition.cpp MIN_HEALTH and native maximum.
+            clamp(expected_hp,-.01f,GetMaxHealth());
+            float next_power=mw::value(expected.power_bits)+power_delta;clamp(next_power,0.f,GetMaxPower());
+            expected.power_bits=mw::bits(next_power);
+            float next_psy=mw::value(*expected_psy)+psy_delta;clamp(next_psy,0.f,m_fPsyHealthMax);
+            expected_psy=meta::capture_psy(next_psy);
+            if(!std::isfinite(expected_hp)||!std::isfinite(expected_invulnerability)||!expected_psy||!meta::valid(expected)){
+                reset();return false;}
+            const bool no_wound=CEntityCondition::ConditionHit(&hit)==nullptr;
+            if(!no_wound||m_fHealthLost!=lost||m_fDeltaHealth!=hp_delta||m_fDeltaPower!=power_delta||
+               m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=psy_delta){reset();return false;}
+            OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
+            m_fPsyHealth+=m_fDeltaPsyHealth;m_fDeltaPsyHealth=0.f;clamp(m_fPsyHealth,0.f,m_fPsyHealthMax);
+            const auto actual=meta::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower());
+            if(GetHealth()!=expected_hp||m_fInvulnerableTime!=expected_invulnerability||!actual||*actual!=expected||
+               meta::capture_psy(GetPsyHealth())!=expected_psy){reset();return false;}
+            if(!owner->g_Alive()){reset();return true;} // genuine terminal receipt, existing party rollback owns the edge
+            const auto actual_wounds=OXRMP_CaptureWounds(owner);
+            if(!actual_wounds||*actual_wounds!=*wounds||OXRMP_CapturePsyHealth(owner)!=expected_psy){reset();return false;}
+        }
+        reset();return true;
     }
     if(type==ALife::eHitTypeTelepatic){
         namespace meta=oxrmp::managed_metabolism;namespace mw=oxrmp::managed_wound;

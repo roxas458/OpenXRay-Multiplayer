@@ -94,6 +94,7 @@ CHECKS = (
     ("check_medkit_native_idle_pm.py", "flag"),
     ("check_independent_guest_medicine.py", ""),
     ("check_independent_guest_ground.py", ""),
+    ("check_independent_guest_equipment.py", ""),
     ("check_cop_ground_supply.py", "flag"),
     ("check_managed_terminal_wound_source.py", ""),
     ("check_managed_ruck_layout.py", "flag"),

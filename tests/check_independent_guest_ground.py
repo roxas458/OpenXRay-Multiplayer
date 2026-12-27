@@ -10,7 +10,7 @@ def ordered(s,*tokens):
         assert at>=0,token
         start=at+len(token)
 wire=rd(n,'native_guest_action_impl.inc')
-predicate=wire.split('static bool independent_supply_world_verb(',1)[1].split('bool action_private_current',1)[0]
+predicate=wire.split('static bool independent_supply_world_verb(',1)[1].split('static bool independent_equipment_verb',1)[0]
 for token in ('Verb::pickup_medkit','Verb::pickup_bandage','Verb::drop_medkit','Verb::drop_bandage','na::extended_verb','na::box_verb','na::expanded_box_verb','Verb::pickup_jacket','Verb::pickup_echo','Verb::pickup_medusa'):
     assert token in predicate,token
 for token in ('jacket_verb','echo_verb','medusa_verb','combat_verb','world_verb','Verb::drop_jacket','Verb::drop_echo','Verb::activate_echo'):
@@ -27,7 +27,7 @@ ordered(reg,'stamp_independent_actions','managed_world_ordinary_drop_available',
 ordered(reg,'managed_independent_ground_poll','managed_action_context','verified_managed_motion_scope','acknowledged_motion','same(retained)','key_matches','poll_managed_ground_drop','poll_managed_ground_pickup','world_drop_outcome','managed_medkit_inventory','count_kind(*state','matches_verb','action_receipt=outcome')
 lane=reg.split('void managed_independent_medicine_frame(',1)[1].split('void managed_action_frame(',1)[0]
 ordered(lane,'private_medicine_party','private_medicine_ready','private_ground_operation','managed_world_ordinary_drop_available','managed_medicine_custody_current','begin_managed_world_drop','begin_managed_box_pickup','begin_managed_world_pickup','managed_guest_ground_drop_ticket','managed_guest_ground_pickup_ticket','independent_ground.emplace','drop_pending=true')
-for token in ('consume_managed_discharge','managed_echo_scan','begin_managed_npc'):
+for token in ('consume_managed_discharge','begin_managed_npc'):
     assert token not in lane,token
 pending=rd(a,'pending_inventory_native.inc')
 ordered(pending,'ground_pickup_ticket','view_life_.same(owner)','bag_life_.same(bag)','bool(pickup_->box)!=box','pickup_->kind','pickup_->bag.same(bag)','retirement_activity','poll_ground_pickup','wp::same','poll_pickup(exact)')

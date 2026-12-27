@@ -30,12 +30,12 @@ struct Hint {native_guest_actor::Observation actor;observer_control::Lease lease
 using Source=StockSource;
 struct Pulse {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
     std::uint64_t epoch{},step{};std::uint32_t frame{};std::uintptr_t scene{},physics{};};
-// CRadioactiveZone stores its original f_time_affected per actual touched
-// stock actor. Keep the corresponding private scalar only, never add a
+// CRadioactiveZone (including original non-radiation fields) stores
+// its original f_time_affected per actual touched stock actor. Keep the corresponding private scalar only, never add a
 // protected CActor to stock touch/object vectors. No ordinary engine
 // pointer is retained or dereferenced from this local numeric book.
 struct RadioContact {Source source;native_guest_actor::Observation actor;observer_control::Lease lease;
-    std::uint64_t epoch{},step{};std::uintptr_t scene{},physics{};float observed{},affected{};};
+    std::uint64_t epoch{},step{};std::uintptr_t scene{},physics{};float observed{},affected{};ALife::EHitType type{};};
 // Only the actual Level owner frame has this lease/hint. Worker threads see
 // an empty thread-local book. Everything retained is local numeric or weak
 // lease evidence; no zone/guest/CSE pointer survives the stock callback.
@@ -87,7 +87,7 @@ void forget_radio(u16 id,const observer_control::Lease& owner){
     for(auto& r:radio_contacts)if(r&&r->source.id==id&&r->lease.same_lifetime(owner))r.reset();
 }
 RadioContact* remember_radio(Source source,const native_guest_actor::Observation& pose,const observer_control::Lease& lease,u64 step,
-        u64 epoch,std::uintptr_t scene,std::uintptr_t physics){
+        u64 epoch,std::uintptr_t scene,std::uintptr_t physics,ALife::EHitType type){
     const float now=Device.fTimeGlobal;
     if(!step||!std::isfinite(now)||now<0.f||!lease.alive()||!allowed()||
        epoch!=native::connection_epoch()||scene!=addr(g_pGameLevel)||physics!=addr(physics_world()))return nullptr;
@@ -97,12 +97,12 @@ RadioContact* remember_radio(Source source,const native_guest_actor::Observation
     source.phase={};
     for(auto& row:radio_contacts)if(row&&row->source.id==source.id&&row->lease.same_lifetime(lease)){
         if(row->source.same_lifetime(source)&&(source.spawned!=Device.dwFrame||row->source.revision==source.revision)&&row->lease.same_lifetime(lease)&&native_guest_actor::same_identity(row->actor,pose)&&
-           row->epoch==epoch&&row->scene==scene&&row->physics==physics&&row->step<=step&&
+           row->epoch==epoch&&row->scene==scene&&row->physics==physics&&row->type==type&&row->step<=step&&
            now>=row->observed&&now-row->observed<=.3f){row->source.revision=source.revision;row->step=step;row->observed=now;return &*row;}
         row.reset();break;
     }
     for(auto& row:radio_contacts)if(!row){
-        row.emplace(RadioContact{source,pose,lease,epoch,step,scene,physics,now,now});
+        row.emplace(RadioContact{source,pose,lease,epoch,step,scene,physics,now,now,type});
         return &*row;
     }
     return nullptr;
@@ -136,8 +136,9 @@ bool deliver(const Pulse& p){
         // Both actual stock lanes obey the nearest sphere, deny list, actual
         // CCF_Shape/Actor contact and absence of an ordinary enrolled row.
         // No duplicate ordinary callbacks or private stock touch insertion.
-        if(!current_zone->OXRMP_ManagedTouch(const_cast<CActor&>(guest))||
-           !registry.managed_zone_ready(guest,pose,solved.step,current_zone->GetHitType())){
+        const auto current_family=managed_zone_stock::family(*current_zone);
+        if(!current_family||!current_zone->OXRMP_ManagedTouch(const_cast<CActor&>(guest))||
+           !registry.managed_zone_ready(guest,pose,solved.step,current_zone->GetHitType(),*current_family==managed_zone_stock::Family::radiation)){
             forget_radio(p.source.id,p.lease);return;
         }
         zone=smart_cast<CCustomZone*>(Level().Objects.net_Find(p.source.id));
@@ -150,7 +151,8 @@ bool deliver(const Pulse& p){
             if(p.source.phase.secondary||!managed_zone_stock::contact(*zone,const_cast<CActor&>(guest),false,0.f)){
                 forget_radio(p.source.id,p.lease);return;
             }
-            auto* contact=remember_radio(*ready_source,pose,lease,solved.step,p.epoch,p.scene,p.physics);if(!contact)return;
+            const auto type=zone->GetHitType();
+            auto* contact=remember_radio(*ready_source,pose,lease,solved.step,p.epoch,p.scene,p.physics,type);if(!contact)return;
             const auto raw=managed_zone_stock::radiation_power(*zone,guest,ready_source->shape);
             const auto plan=raw?managed_zone_damage::field_plan(contact->affected,Device.fTimeGlobal,*raw,EPS):std::nullopt;
             if(!plan){forget_radio(p.source.id,p.lease);return;}
@@ -158,16 +160,16 @@ bool deliver(const Pulse& p){
             const auto still=proof(*zone,false);
             if(!still||!p.source.same(*still)||!same_frame(p)){forget_radio(p.source.id,p.lease);return;}
             // Stock field uses BI_NONE and zero direction/impulse. Queue
-            // each original equal dose in order, all or none, preserving
-            // the actual binary32 accumulations rather than scaling HP.
+            // each original equal dose in one ordered receipt, preserving
+            // its actual sequential binary32 condition commits.
             const float previous=contact->affected;
-            if(!registry.record_managed_zone(guest,pose,solved.step,++serial,*still,ALife::eHitTypeRadiation,
+            if(!registry.record_managed_zone(guest,pose,solved.step,++serial,*still,type,
                 BI_NONE,plan->dose,Fvector().set(0.f,0.f,0.f),false,plan->count)){
                 forget_radio(p.source.id,p.lease);return;
             }
             // Reborrow the same private clock after the exact owner callback.
             // No pointer to an optional book row survives a native call.
-            auto* committed=remember_radio(*still,pose,lease,solved.step,p.epoch,p.scene,p.physics);
+            auto* committed=remember_radio(*still,pose,lease,solved.step,p.epoch,p.scene,p.physics,type);
             if(committed&&committed->affected==previous)committed->affected=plan->affected;
             else forget_radio(p.source.id,p.lease);
             return;
@@ -293,11 +295,11 @@ static bool observe_active_contact(CCustomZone& zone,bool awaken_hairs,bool radi
                     if(!std::isfinite(stock_speed)||stock_speed<0.f||stock_speed>200.f)return;
                 }
                 if(!managed_zone_stock::contact(*exact,target,awaken_hairs,stock_speed)||
-                   !registry.managed_zone_ready(guest,pose,step,exact->GetHitType()))return;
+                   !registry.managed_zone_ready(guest,pose,step,exact->GetHitType(),radio))return;
                 exact=smart_cast<CCustomZone*>(Level().Objects.net_Find(source->id));
                 if(!exact||addr(exact)!=source->object)return;
                 const auto still=owned_shape(*exact);if(!still||!source->same(*still)||exact->ZoneState()!=state)return;
-                if(radio&&!remember_radio(*still,pose,lease,step,hint.epoch,hint.scene,hint.physics))return;
+                if(radio&&!remember_radio(*still,pose,lease,step,hint.epoch,hint.scene,hint.physics,exact->GetHitType()))return;
                 contact=true;
             });
             if(radio&&(!current||!inspected||!contact))forget_radio(source->id,hint.lease);

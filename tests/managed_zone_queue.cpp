@@ -54,12 +54,15 @@ int main(){
     const auto group=q.take(43,44);assert(group&&group->count==1&&group->hits[0].field&&group->hits[0].count==2);
 
     // Telepathic is an actual distinct no-wound stock condition lane.
-    // It may be witnessed only as a true primary/secondary hit; never
-    // disguise a radiation-field packet as psychic damage. Native
-    // profile/owner admission is tested separately by the source oracle.
+    // The true primary/secondary hit and a distinct stock psychic-field
+    // dose both have local-only receipt shapes. Native class, source,
+    // section and private profile admission are separately proven.
     auto psyche=one;psyche.serial=7;psyche.step=44;psyche.order=7;psyche.type=Kind::telepatic;
     assert(valid(psyche)&&q.push(psyche,44)&&!q.push(psyche,44));
-    auto fake_field=field;fake_field.type=Kind::telepatic;fake_field.direction={0,0,0};assert(!valid(fake_field));
+    auto psychic_field=field;psychic_field.type=Kind::telepatic;psychic_field.direction={0,0,0};assert(valid(psychic_field));
+    psychic_field.power=.0005f;assert(valid(psychic_field));psychic_field.secondary=true;assert(!valid(psychic_field));psychic_field.secondary=false;
+    psychic_field.count=3;assert(valid(psychic_field));psychic_field.type=Kind::chemical_burn;assert(valid(psychic_field));
+    psychic_field.type=Kind::light_burn;assert(valid(psychic_field));psychic_field.type=Kind::shock;assert(!valid(psychic_field));
     auto psychic_batch=q.take(44,45);assert(psychic_batch&&psychic_batch->count==1&&psychic_batch->hits[0].type==Kind::telepatic);
     psyche.power=.0005f;assert(!valid(psyche));psyche.secondary=true;assert(valid(psyche));
     // Actual supported weak-gravity CMosquitoBald Strike uses the same

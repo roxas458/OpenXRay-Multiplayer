@@ -299,8 +299,9 @@ public:
     // self-use/refresh base caps; separate K/consumption stamps are required.
     // A separate closed ordinary world-supply opt-in admits only exact stamped
     // loose/box pickups and direct drops, serialized across the physical party.
-    // Exact passive gear pickups use their own stamps; gear drop/activation,
-    // arbitrary object IDs and other shared mutations remain excluded.
+    // Exact passive gear pickup, verified idle PM hand and active Echo slot
+    // use their own provider proof. Gear drop, reload, fire, worn armor and
+    // arbitrary object IDs remain excluded from this multi-owner lane.
     bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false,bool independent_ground=false);
     // Immediate lane withdrawal of all mutative authority; optional actual
     // read-only native inventory refresh. Historical ordinal receipts stay.

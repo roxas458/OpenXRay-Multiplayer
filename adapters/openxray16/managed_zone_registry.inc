@@ -1,11 +1,11 @@
-// Actual stock CMosquitoBald phase/contact bridge only. The native zone
+// Exact approved stock native zone phase/contact bridge only. The native
 // hook supplies its own genuine pulse, shape contact and stock Power result.
 // This second verification binds the exact live managed actor and stock zone.
-Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type){
+Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHitType type,bool field=false){
     auto* r=managed_damage_owner(target,pose,step);
     if(!r||!r->managed->zones.ready())return nullptr;
     if(target.GetOutfit()){
-        if(!managed_zone_damage::worn_condition_type(type))return nullptr;
+        if(field||!managed_zone_damage::worn_condition_type(type))return nullptr;
         const auto worn=worn_condition_readback(*r,step);
         if(!worn||!pending_inventory::managed_jacket_damage_source(r->managed->exact,r->managed->role_life.mark(),worn->state)||
            !r->participant->prepare_zone_damage(type,worn->jacket))return nullptr;
@@ -14,13 +14,14 @@ Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHi
     if(type==ALife::eHitTypeTelepatic&&(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||
        !complete_supply_scene(*r)))return nullptr;
     if(type==ALife::eHitTypeStrike&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
+    if(field&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
     return r;
 }
 bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const managed_zone_native::StockSource& expected,
         ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool secondary,u8 count,bool gravity_pull=false){
     const auto kind=managed_zone_damage::from_stock(type);if(!kind)return false;
-    auto* r=zone_owner(target,pose,step,type);if(!r||!g_actor||!g_pGameLevel)return false;
     const bool field=bone==BI_NONE;
+    auto* r=zone_owner(target,pose,step,type,field);if(!r||!g_actor||!g_pGameLevel)return false;
     if(!count||count>(field?3u:1u)||r->managed->damage_order==UINT64_MAX)return false;
     managed_zone_damage::Impact hit{serial,step,r->managed->damage_order+1,*kind,bone,power,{dir.x,dir.y,dir.z},secondary,field,count};
     if((gravity_pull?(!serial||count!=1||secondary||field||power!=0.f||type!=ALife::eHitTypeStrike||!_valid(dir)):!managed_zone_damage::valid(hit))||expected.id==UINT16_MAX||!expected.object||!expected.entity||
@@ -63,14 +64,13 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
         if(pull)return r->managed->controller.queue_zone_pull(actor,step,serial,{actual.x,actual.y,actual.z});
     }
     if(field){
-        // Current exact original radio power, not a received amount. Its
+        // Current exact original CRadioactiveZone field power, not a received amount. Its
         // private contact clock supplies the bounded count for this genuine
         // stock phase callback. Admit the entire batch or absolutely none.
         const auto raw=managed_zone_stock::radiation_power(*zone,target,*geometry);
         if(!raw||!std::isfinite(*raw)||*raw<EPS||power!=*raw*.1f)return false;
-        // A genuine callback group is one atomic receipt. Its actual
-        // equal stock condition hits are accumulated together by the native
-        // receiver before committing the radiation delta once.
+        // One genuine callback group is one ordered receipt. The native
+        // receiver commits each actual equal stock dose separately.
     }
     if(!managed_zone_native::stock_revision_current(expected.revision)||!r->managed->zones.push(hit,step))return false;
     r->managed->damage_order=hit.order;
@@ -115,10 +115,10 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             const bool rad=hit.type==managed_zone_damage::Kind::radiation;
             const bool psyche=hit.type==managed_zone_damage::Kind::telepatic;
             const bool strike=hit.type==managed_zone_damage::Kind::strike;
-            const bool custody=!(rad||psyche||strike)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
+            const bool custody=!(rad||psyche||strike||hit.field)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
                 (wound_custody_checked||complete_supply_scene(r)));
-            if((rad||psyche||strike)&&custody)wound_custody_checked=true;
-            if(hit.order<=last||!custody||(p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit))){
+            if((rad||psyche||strike||hit.field)&&custody)wound_custody_checked=true;
+            if(hit.order<=last||!custody||(hit.field&&p.actor_->GetOutfit())||(p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit))){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }
             // The same actually accepted owner/body hit also receives the

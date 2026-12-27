@@ -10,6 +10,9 @@ namespace oxrmp::managed_zone_damage {
 // condition hit domains are admitted; radiation needs durable metabolism and
 // telepathic pulses need separately durable native psychic health.
 enum class Kind:std::uint8_t {burn=1,light_burn,chemical_burn,shock,radiation,telepatic,strike};
+// CRadioactiveZone is an actual stock class, not a damage type. CoP uses
+// the same per-contact field recipe for these four exact no-wound domains.
+inline bool field_kind(Kind k)noexcept{return k==Kind::radiation||k==Kind::telepatic||k==Kind::chemical_burn||k==Kind::light_burn;}
 // Exact living actor movement response from pinned stock ApplyHit. The
 // strike/burn/shock branches stop only ground/wall velocity; they do NOT
 // apply the supplied physics impulse (Explosion/Wound are different).
@@ -19,7 +22,7 @@ inline bool valid(const Impact& x)noexcept{
     const auto& d=x.direction;const auto norm=d[0]*d[0]+d[1]*d[1]+d[2]*d[2];
     if(!x.serial||!x.step||!x.order||x.type<Kind::burn||x.type>Kind::strike||
        !std::isfinite(x.power)||x.power>1000.f||!std::isfinite(norm))return false;
-    if(x.field)return x.type==Kind::radiation&&!x.secondary&&x.bone==UINT16_MAX&&x.count>=1&&x.count<=3&&x.power>0.f&&d[0]==0.f&&d[1]==0.f&&d[2]==0.f;
+    if(x.field)return field_kind(x.type)&&!x.secondary&&x.bone==UINT16_MAX&&x.count>=1&&x.count<=3&&x.power>0.f&&d[0]==0.f&&d[1]==0.f&&d[2]==0.f;
     return x.count==1&&x.bone==0&&x.power>(x.secondary?0.f:.01f)&&std::abs(norm-1.f)<=.01f;
 }
 // Exact stock CRadioactiveZone::Affect per-contact clock. Called only

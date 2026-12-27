@@ -36,11 +36,11 @@ physical=wire.split('bool action_physical_single(',1)[1].split('bool action_shar
 single=wire.split('bool action_shared_single_current(',1)[1].split('static bool independent_medicine_verb(',1)[0]
 assert 'probes.size()!=1' in physical and 'other->state!=ENET_PEER_STATE_DISCONNECTED' in physical
 assert 'native_guest_action_readonly' in single and 'action_physical_single(peer,p)' in single and 'ScopeMode::single' in single
-for name in ('action_combat_current','action_jacket_drop_current','action_echo_drop_current','action_echo_active_current'):
+for name in ('action_combat_current','action_jacket_drop_current','action_echo_drop_current'):
     assert 'if(!action_shared_single_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
 for name in ('action_extended_mask','action_expanded_boxes_mask'):
     assert 'if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return 0;' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
-for name in ('action_jacket_current','action_echo_current','action_medusa_current'):
+for name in ('action_jacket_current','action_echo_current','action_medusa_current','action_echo_active_current'):
     assert 'if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
 for name in ('action_treatment_current','action_consumption_mask'):
     assert 'if(!action_medicine_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
