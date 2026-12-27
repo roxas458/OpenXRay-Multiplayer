@@ -627,8 +627,8 @@ private:
     bool publish_checkpoint_transfer_impl(const Profile&,party_profile::Guid,const bootstrap::BaselineId&,
         const checkpoint_transfer::Digest&,std::shared_ptr<const Bytes>,lifetime::Mark,const lifetime::Mark*);
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
-    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay);
-    bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t);
+    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay,unsigned channels=wire_channels);
+    bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t,unsigned channels=wire_channels);
     bool control_alive(const companion::Evidence&)const;
     void release_transport() noexcept;
     struct Impl;

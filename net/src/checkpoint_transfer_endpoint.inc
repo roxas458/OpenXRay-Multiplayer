@@ -1,6 +1,6 @@
 bool Endpoint::listen_checkpoint_transfer(std::uint16_t port,const Profile& profile,std::uint64_t session,const char* ip,
         const std::vector<remote_member_auth::CredentialPtr>& approved,bool consent){
-    namespace ra=remote_member_auth;const bool already_active=active();
+    namespace ra=remote_member_auth;namespace ct=checkpoint_transfer;const bool already_active=active();
     try{
         if(!consent||!session||approved.empty()||approved.size()>bootstrap::max_managed_guests||
            !bootstrap::campaign_profile(profile)||!local_ipv4(ip)||active())return false;
@@ -13,7 +13,7 @@ bool Endpoint::listen_checkpoint_transfer(std::uint16_t port,const Profile& prof
         }
         // This is a separate exact-address listener; never enable native
         // observer or ordinary Session membership on the remote socket.
-        if(!listen_impl(port,profile,ip,false))return false;
+        if(!listen_impl(port,profile,ip,false,ct::channel_count))return false;
         p_->checkpoint_only=true;p_->dropin=true;p_->self=0;p_->session.reset();
         p_->checkpoint_session=session;p_->checkpoint_approved=approved;
         p_->host->maximumPacketSize=checkpoint_transfer::packet_limit;return true;
@@ -26,7 +26,7 @@ bool Endpoint::connect_checkpoint_transfer(std::uint16_t port,const char* ip,con
         // The title has no host map or campaign label yet. This internal
         // profile is only for ENet setup; the typed Hello contains world GUIDs.
         const Profile internal{Game::call_of_pripyat,"openxray16:checkpoint",party_profile::manifest(world,"remote-preflight"),wire_version};
-        if(!connect_with_data(port,internal,ip,ct::capability))return false;
+        if(!connect_with_data(port,internal,ip,ct::capability,ct::channel_count))return false;
         p_->checkpoint_only=true;p_->dropin=true;p_->checkpoint_local={world};p_->checkpoint_link.emplace();
         p_->checkpoint_activity=Clock::now();p_->host->maximumPacketSize=ct::packet_limit;return true;
     }catch(...){if(!already_active&&active())close();return false;}
@@ -63,7 +63,7 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
         ENetAddress address{};address.port=port;
         if(enet_address_set_host_ip(&address,ip)!=0)return false;
         std::unique_ptr<ENetHost,decltype(&enet_host_destroy)> listener(
-            enet_host_create(&address,bootstrap::max_managed_guests,wire_channels,0,0),&enet_host_destroy);
+            enet_host_create(&address,bootstrap::max_managed_guests,ct::channel_count,0,0),&enet_host_destroy);
         if(!listener)return false;
         listener->maximumPacketSize=ct::packet_limit;listener->maximumWaitingData=64*1024;
         if(!owner.alive()||!p_->ground_open()||attached.generation!=p_->ground_generation)return false;

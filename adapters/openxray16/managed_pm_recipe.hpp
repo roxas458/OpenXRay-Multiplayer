@@ -18,6 +18,37 @@ inline const char* section_for(const personal::Item& row)noexcept{
     }
     return nullptr;
 }
+inline native_weapon::Slot slot_for(const personal::Item& row)noexcept{
+    const auto* stock=row.native_weapon?native_weapon::private_spec(row.native_weapon->section):nullptr;
+    return stock?stock->slot:native_weapon::Slot::sidearm;
+}
+struct ModeTable {
+    std::array<std::int8_t,3> values{{1,0,0}};unsigned count=1;bool explicit_modes{};
+    bool operator==(const ModeTable& b)const noexcept{return values==b.values&&count==b.count&&explicit_modes==b.explicit_modes;}
+};
+inline unsigned mode_index(const personal::Item& row)noexcept{return row.native_weapon?row.native_weapon->fire_mode:0u;}
+// Exact known original stock local fire-mode vocabulary only. Do not infer
+// a new queue mode from a peer, unknown section or changed installed list.
+inline std::optional<ModeTable> modes(const personal::Item& row,std::optional<std::string_view> text)noexcept{
+    if(!section_for(row))return {};
+    const auto* stock=row.native_weapon?native_weapon::private_spec(row.native_weapon->section):nullptr;
+    ModeTable result;if(stock){result.values=stock->modes;result.count=stock->mode_count;}
+    if(mode_index(row)>=result.count)return {};
+    if(!text)return result.count==1?std::optional<ModeTable>(result):std::nullopt;
+    if(text->empty()||text->size()>32)return {};
+    result.explicit_modes=true;
+    auto list=*text;unsigned n=0;
+    for(;;){
+        const auto sep=list.find(',');auto token=list.substr(0,sep);
+        while(!token.empty()&&(token.front()==' '||token.front()=='\t'))token.remove_prefix(1);
+        while(!token.empty()&&(token.back()==' '||token.back()=='\t'))token.remove_suffix(1);
+        if(n>=result.count)return {};
+        const auto wanted=result.values[n]==1?std::string_view("1"):result.values[n]==3?std::string_view("3"):std::string_view("-1");
+        if(token!=wanted)return {}; ++n;
+        if(sep==std::string_view::npos)break;list.remove_prefix(sep+1);
+    }
+    return n==result.count?std::optional<ModeTable>(result):std::nullopt;
+}
 inline unsigned capacity_for(const personal::Item& row)noexcept{return section_for(row)?personal::magazine_capacity(row):0;}
 inline native_weapon::Ammo loaded_ammo(const personal::Item& row)noexcept{return row.native_weapon?row.native_weapon->ammo:native_weapon::Ammo::fmj9x18;}
 inline bool legacy_reserve_matches(const personal::Item& row)noexcept{return loaded_ammo(row)==native_weapon::Ammo::fmj9x18;}

@@ -13,6 +13,7 @@ def edits(engine, prior):
     form=engine/'src/xrEngine/xr_collide_form.h'
     fire=engine/'src/xrGame/WeaponFire.cpp'
     magazined=engine/'src/xrGame/WeaponMagazined.cpp'
+    magazined_header=engine/'src/xrGame/WeaponMagazined.h'
     weapon_header=engine/'src/xrGame/Weapon.h'
     weapon_visual=engine/'src/xrGame/Weapon.cpp'
     dispersion=engine/'src/xrGame/WeaponDispersion.cpp'
@@ -43,6 +44,9 @@ def edits(engine, prior):
     methods=(b'void CWeapon::OXRMP_StockTracePrepare(CCartridge& l_cartridge)\n{\n'+prepare.rstrip()+b'\n}\n\n'
              b'void CWeapon::OXRMP_StockTracePop()\n{\n'+pop+b'\n}\n\n')
     return {
+        magazined_header:patch(magazined_header,[(b'    typedef CWeapon inherited;',b'''    typedef CWeapon inherited;
+    // Exact read-only public source mode-table witness for protected stock custody.
+    friend class oxrmp::managed_supply::LocalPM;''')]),
         weapon_header:patch(weapon_header,[
             (b'#include "CameraRecoil.h"',b'#include "CameraRecoil.h"\n#include <atomic>'),
             (b'    typedef CHudItemObject inherited;',b'''    typedef CHudItemObject inherited;

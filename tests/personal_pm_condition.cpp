@@ -89,10 +89,10 @@ int main(){
     CHECK(!managed_supply::world_pickup::project(ring,p::Kind::weapon,sidearm));
     CHECK(p::valid(*additional)&&pending_inventory::managed_state(*additional)&&p::decode(*fox,p::encode(*fox,{2,*additional}))->state==*additional);
     CHECK(!managed_supply::world_pickup::project(empty,p::Kind::weapon)&&!managed_supply::closed_pm_continuity(empty,generic));
-    // Nine concrete stock sidearms across three actual native C++ classes.
+    // Ten concrete stock carriers (including one primary) across three native C++ classes.
     // The full generic catalogue remains value-only for other families.
     for(const auto& spec:nw::private_specs){
-        auto one=generic;auto& row=one.items.front();row.native_weapon=nw::Record{spec.section,spec.family,nw::Slot::sidearm,spec.ammo,spec.capacity,0,0,false};
+        auto one=generic;auto& row=one.items.front();row.native_weapon=nw::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
         row.rounds=std::uint8_t(spec.capacity-1);CHECK(p::valid(one)&&pending_inventory::managed_state(one));
         CHECK(p::decode(*fox,p::encode(*fox,{2,one}))->state==one&&ph::project(one,true));
         if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!rl::project(one)); // do not refill 9x19/.45 from the legacy 9x18 box
@@ -100,6 +100,25 @@ int main(){
         const auto table=managed_supply::pm_recipe::ammo(std::string(name)+","+alt,spec.ammo);CHECK(table&&table->size==2&&table->names[table->fmj_index]==name);
         if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!managed_supply::pm_recipe::ammo("ammo_9x18_fmj,ammo_9x18_pmm",spec.ammo));
     }
+    // Actual primary source retains all original mode identities; the
+    // remote action remains one deliberate first-shot edge (not a queue).
+    auto primary=generic;auto& machine=primary.items.front();
+    const auto* primary_spec=nw::private_spec(nw::Section::mp5);CHECK(primary_spec&&primary_spec->slot==nw::Slot::primary);
+    machine.native_weapon=nw::Record{primary_spec->section,primary_spec->family,primary_spec->slot,primary_spec->ammo,primary_spec->capacity,0,2,false};
+    machine.rounds=15;CHECK(pending_inventory::managed_state(primary)&&managed_supply::pm_recipe::slot_for(machine)==nw::Slot::primary);
+    const auto original_modes=managed_supply::pm_recipe::modes(machine,std::string_view("1, 3, -1"));
+    CHECK(original_modes&&original_modes->count==3&&original_modes->values[2]==-1&&managed_supply::pm_recipe::mode_index(machine)==2);
+    CHECK(!managed_supply::pm_recipe::modes(machine,std::nullopt)&&!managed_supply::pm_recipe::modes(machine,std::string_view("1, -1, 3")));
+    const auto machine_bytes=p::encode(*fox,{2,primary});CHECK(machine_bytes[4]==10&&p::decode(*fox,machine_bytes)->state==primary);
+    auto wrong_primary=primary;wrong_primary.items.front().native_weapon->slot=nw::Slot::sidearm;CHECK(!pending_inventory::managed_state(wrong_primary));
+    wrong_primary=primary;wrong_primary.items.front().native_weapon->fire_mode=3;CHECK(!pending_inventory::managed_state(wrong_primary));
+    const auto picked_primary=machine;
+    p::Item native_box{7,p::Kind::ammo,15,1000,0};native_box.native_ammo=nw::Ammo::fmj9x19;primary.items.push_back(native_box);
+    auto long_refill=rl::project(primary);CHECK(long_refill&&long_refill->pm_after.rounds==30&&long_refill->ammo_before==native_box&&long_refill->pm_after.native_weapon==picked_primary.native_weapon);
+    CHECK(managed_supply::closed_pm_continuity(primary,long_refill->after));
+    auto legacy_plus_primary=managed_supply::world_pickup::project(old,p::Kind::weapon,picked_primary);CHECK(legacy_plus_primary&&pending_inventory::managed_state(*legacy_plus_primary));
+    auto held_first=ph::project(*legacy_plus_primary,true);CHECK(held_first&&held_first->hand==1);
+    auto held_primary=ph::project_cycle(*held_first);CHECK(held_primary&&held_primary->items==legacy_plus_primary->items&&held_primary->hand!=1);
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

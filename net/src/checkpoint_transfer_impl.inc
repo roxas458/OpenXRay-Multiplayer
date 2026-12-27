@@ -1199,11 +1199,11 @@ bool service_checkpoint_transfer(const ENetEvent& e){
                 if(checkpoint_sleep_active()){enet_peer_disconnect_now(e.peer,0);return true;}
                 if(checkpoint_load_vote){checkpoint_load_vote->ballot.expire(Clock::now());
                     if(checkpoint_load_vote->ballot.blocked()){enet_peer_disconnect_now(e.peer,0);return true;}}
-                if(e.data!=ct::capability||!checkpoint_peer_address(e.peer)||!checkpoint_source_current()||
+                if(e.data!=ct::capability||e.peer->channelCount!=ct::channel_count||!checkpoint_peer_address(e.peer)||!checkpoint_source_current()||
                    checkpoint_peers.size()>=bootstrap::max_managed_guests){checkpoint_drop(e.peer);return true;}
                 auto& row=checkpoint_peers[e.peer];row.started=row.activity=Clock::now();return true;
             }
-            return e.peer==remote&&send_bytes(remote,ct::wire::hello(checkpoint_local));
+            return e.peer==remote&&e.peer->channelCount==ct::channel_count&&send_bytes(remote,ct::wire::hello(checkpoint_local));
         }
         if(e.type==ENET_EVENT_TYPE_DISCONNECT){
             if(!server)return false;

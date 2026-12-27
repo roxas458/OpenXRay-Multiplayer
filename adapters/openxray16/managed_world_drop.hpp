@@ -10,6 +10,7 @@
 #include <vector>
 #include <optional>
 #include <algorithm>
+#include <string>
 
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
@@ -152,9 +153,18 @@ inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(
 // The non-target children are part of the proof, not another bag. Their
 // addresses are numeric identity witnesses only, reborrowed from the real
 // stock registries by the native provider before every inspection.
+// These are local-only readbacks, never a request type or transferable
+// personal row. Unknown native items remain in the canonical container.
+struct BoxChildState {
+    std::string section;std::uint64_t class_id{};std::uint32_t graph{},condition{},server_condition{};
+    std::vector<std::string> local_upgrades,server_upgrades;
+    bool operator==(const BoxChildState& b)const noexcept{return section==b.section&&class_id==b.class_id&&graph==b.graph&&
+        condition==b.condition&&server_condition==b.server_condition&&local_upgrades==b.local_upgrades&&server_upgrades==b.server_upgrades;}
+};
 struct BoxChild {
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t spawned{};personal::Kind kind{};
-    bool operator==(const BoxChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&kind==b.kind;}
+    std::optional<BoxChildState> state; // mandatory for actual box children; corpse uses its independent HostRuck
+    bool operator==(const BoxChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&kind==b.kind&&state==b.state;}
 };
 struct Box {
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t graph{},spawned{};
@@ -167,7 +177,11 @@ inline bool valid(const Box& b)noexcept{
     std::uint16_t previous{};
     for(std::size_t n=0;n<b.remaining_count;++n){const auto& c=b.remaining[n];
         if(!c.object||!c.entity||c.object==c.entity||c.object==b.object||c.object==b.entity||c.entity==b.object||c.entity==b.entity||c.id<=previous||c.id==UINT16_MAX||c.id==b.id||
-           !world_drop::box_supported(c.kind))return false;
+           (c.kind!=personal::Kind{}&&!world_drop::box_supported(c.kind))||!c.state||c.state->section.empty()||
+           c.state->section.size()>127||!c.state->class_id||c.state->condition>personal::max_condition_bits||
+           c.state->server_condition>personal::max_condition_bits||c.state->local_upgrades.size()>32||c.state->server_upgrades.size()>32)return false;
+        for(const auto& name:c.state->local_upgrades)if(name.empty()||name.size()>127)return false;
+        for(const auto& name:c.state->server_upgrades)if(name.empty()||name.size()>127)return false;
         for(std::size_t i=0;i<n;++i)if(b.remaining[i].object==c.object||b.remaining[i].object==c.entity||b.remaining[i].entity==c.object||b.remaining[i].entity==c.entity)return false;
         previous=c.id;
     }

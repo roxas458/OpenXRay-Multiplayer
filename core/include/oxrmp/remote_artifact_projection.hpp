@@ -24,7 +24,7 @@ inline bool valid(const Frame& f){
     if(f.op!=Op::snapshot||f.serial>UINT32_MAX||(!f.complete&&!f.rows.empty())||!wp::valid(f.rows,max_rows))return false;
     return std::all_of(f.rows.begin(),f.rows.end(),[](const auto& r){return r.kind==wp::Kind::physical;});
 }
-inline unsigned channel(Op op)noexcept{return op==Op::snapshot?2u:0u;}
+inline constexpr unsigned channel(Op op)noexcept{return op==Op::snapshot?checkpoint_transfer::props_channel:checkpoint_transfer::control_channel;}
 inline wp::Rows nearest(const wp::Rows& source,const corpse_pose::Position& center){
     auto rows=wp::recipient_rows(source,center);
     if(rows.size()>max_rows){

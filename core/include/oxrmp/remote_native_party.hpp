@@ -85,7 +85,7 @@ inline bool valid(const Frame& f){
     for(const auto& name:f.names->rows)if(name.visual&&!index(name.visual,name.model))return false;
     return f.names->rows.size()<=max_others+1;
 }
-inline unsigned channel(Op op)noexcept{return op==Op::snapshot?2u:0u;}
+inline constexpr unsigned channel(Op op)noexcept{return op==Op::snapshot?checkpoint_transfer::party_channel:checkpoint_transfer::control_channel;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;

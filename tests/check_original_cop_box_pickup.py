@@ -35,8 +35,8 @@ assert 'lua_cpcall' in binder and 'lua_settop' in binder
 native=read('ground_loot_native.inc')
 proof=native.split('CSE_ALifeInventoryBox* ordinary_box',1)[1].split('Status poll_pickup(',1)[0]
 ordered(proof,'NativeSupply::box_class','GetScriptBinderObject','box.in_use()','cop_box::ordinary')
-ordered(proof,'box_item(CInventoryBox&','recipe.cls','cop_food','exact_cop_food','box_roster_after(const pickup::Key& k,','NativeSupply::private_recipe(old.kind)','box_item(box,container,*obj,*recipe)')
-ordered(proof,'box_offer(CActor&','NativeSupply::box_class()','geom::visible','NativeSupply::private_recipe(r.kind)','box_item(*selected,*container,*obj,*row)','begin_box_pickup(CActor&','offer->same(*prior)','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server(*key)')
+ordered(proof,'box_item(CInventoryBox&','recipe.cls','cop_food','exact_cop_food','box_child(CInventoryBox&','NativeSupply::private_recipe(candidate.kind)','box_item(box,container,obj,*recipe)','box_roster_after(const pickup::Key& k,','box_child(box,container,*obj)')
+ordered(proof,'box_offer(CActor&','NativeSupply::box_class()','geom::visible','box_child(*selected,*container,*obj)','begin_box_pickup(CActor&','offer->same(*prior)','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server(*key)')
 pending=read('pending_inventory_native.inc')
 avail=pending.split('bool box_available(',1)[1].split('wd::Outcome begin_pickup',1)[0]
 assert 'NativeSupply::box_class()' in avail and 'NativeSupply::private_recipe' in avail

@@ -425,7 +425,8 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         # Preserve its native CForm preflight and add only the separate
         # managed projectile cache refresh to the same header image.
         weapon=ENGINE/"src/xrGame/WeaponMagazined.cpp"
-        if set(projectile_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!={form,weapon} or form not in marker_files or weapon not in coop_files:
+        weapon_modes=ENGINE/"src/xrGame/WeaponMagazined.h"
+        if set(projectile_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!={form,weapon,weapon_modes} or form not in marker_files or weapon not in coop_files or weapon_modes not in coop_files:
             raise SystemExit("Unexpected overlapping managed projectile patch writer")
         merged=projectile_files.pop(form)
         if merged.count(b"OXRMP_PrepareHostOwned(")!=1 or merged.count(b"OXRMP_RefreshManagedProjectile(")!=1:
@@ -437,6 +438,10 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         if merged_weapon.count(b"permit_stock_shot(")!=1 or merged_weapon.count(b"block_private_discharge(")!=2:
             raise SystemExit("Lost ordinary NPC shot permit or private weapon entry fences")
         coop_files[weapon]=merged_weapon
+        merged_modes=projectile_files.pop(weapon_modes)
+        if merged_modes.count(b"friend class oxrmp::managed_supply::LocalPM;")!=1 or merged_modes.count(b"ShotPermit m_oxrmp_managed_fire{}")!=1:
+            raise SystemExit("Lost ordinary NPC shot permit or private mode source witness")
+        coop_files[weapon_modes]=merged_modes
         coop_files.update(projectile_files)
         zone_files=managed_zone.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
         if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):

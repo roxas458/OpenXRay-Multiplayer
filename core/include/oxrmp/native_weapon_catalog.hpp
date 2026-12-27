@@ -87,19 +87,23 @@ inline bool valid(const Record& r)noexcept{
 // Closed first native family implementations. A complete catalogue value
 // still does not grant factory, script, upgrade or addon authority.
 // These exact original CoP sections resolve to three registered stock classes.
-struct PrivateSpec{Section section;Family family;Ammo ammo;std::uint8_t capacity;};
+struct PrivateSpec{
+    Section section;Family family;Ammo ammo;std::uint8_t capacity;Slot slot=Slot::sidearm;
+    std::array<std::int8_t,3> modes{{1,0,0}};std::uint8_t mode_count=1;
+};
 inline constexpr PrivateSpec private_specs[]{
     {Section::pm,Family::pistol,Ammo::fmj9x18,8},{Section::fort,Family::pistol,Ammo::fmj9x18,12},
     {Section::colt1911,Family::pistol,Ammo::fmj45,7},{Section::desert_eagle,Family::pistol,Ammo::fmj45,8},
     {Section::hpsa,Family::hpsa,Ammo::fmj9x19,13},
     {Section::beretta,Family::magazined,Ammo::fmj9x19,15},{Section::walther,Family::magazined,Ammo::fmj9x19,16},
-    {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12}
+    {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12},
+    {Section::mp5,Family::magazined,Ammo::fmj9x19,30,Slot::primary,{{1,3,-1}},3}
 };
 inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
-inline constexpr unsigned max_private_sidearms=4,max_private_magazine=16;
+inline constexpr unsigned max_private_sidearms=4,max_private_magazine=30;
 inline bool private_supported(const Record& r)noexcept{
     const auto* stock=private_spec(r.section);
-    return valid(r)&&stock&&r.family==stock->family&&r.slot==Slot::sidearm&&r.ammo==stock->ammo&&r.capacity==stock->capacity&&
-        !r.addons&&!r.fire_mode&&!r.misfire;
+    return valid(r)&&stock&&r.family==stock->family&&r.slot==stock->slot&&r.ammo==stock->ammo&&r.capacity==stock->capacity&&
+        !r.addons&&r.fire_mode<stock->mode_count&&!r.misfire;
 }
 }

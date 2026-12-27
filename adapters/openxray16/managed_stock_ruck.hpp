@@ -168,8 +168,11 @@ private:
         if(!linked)return !u.ticket&&e.ID==UINT16_MAX&&!e.owner&&e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
         if(!u.ticket||!e.ID||e.ID==UINT16_MAX||o.ID()!=e.ID||e.owner!=&client_)return false;
         if(in_escrow)return e.ID_Parent==UINT16_MAX&&!o.H_Parent()&&!i.m_pInventory&&i.CurrPlace()==eItemPlaceUndefined;
+        const auto* actual_weapon=pm?dynamic_cast<const LocalPM*>(u.local.get()):nullptr;
+        if(pm&&(!actual_weapon||i.BaseSlot()!=actual_weapon->native_weapon_slot()))return false;
+        const auto held_slot=actual_weapon?actual_weapon->native_weapon_slot():DETECTOR_SLOT;
         return e.ID_Parent==se_.ID&&o.H_Parent()==&actor_&&i.m_pInventory==&inv_&&
-            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==(pm?INV_SLOT_2:DETECTOR_SLOT)&&inv_.GetActiveSlot()==(pm?INV_SLOT_2:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):
+            (held?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==held_slot&&inv_.GetActiveSlot()==(pm?held_slot:NO_ACTIVE_SLOT)&&inv_.ItemFromSlot(i.CurrSlot())==&i):
              worn?(i.CurrPlace()==eItemPlaceSlot&&i.CurrSlot()==OUTFIT_SLOT&&inv_.ItemFromSlot(OUTFIT_SLOT)==&i):i.CurrPlace()==eItemPlaceRuck);
     }
     // Derive independently the real held/offhand unit and outfit from the
@@ -179,11 +182,13 @@ private:
         RuckLayout layout{units_.size(),{},pending_?std::optional<std::size_t>(pending_->index):std::nullopt,{}};
         const auto active=inv_.GetActiveSlot();
         if(inv_.LastSlot()>personal::capacity||inv_.GetNextActiveSlot()!=active||inv_.GetPrevActiveSlot()!=NO_ACTIVE_SLOT||
-           (active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2))return {};
-        auto* pm=active==INV_SLOT_2?inv_.ItemFromSlot(active):nullptr;
+           (active!=NO_ACTIVE_SLOT&&active!=INV_SLOT_2&&active!=INV_SLOT_3)||(active!=NO_ACTIVE_SLOT&&active>inv_.LastSlot()))return {};
+        auto* pm=active!=NO_ACTIVE_SLOT?inv_.ItemFromSlot(active):nullptr;
+        const auto* native=pm?dynamic_cast<const LocalPM*>(pm):nullptr;
+        if(pm&&(!native||native->native_weapon_slot()!=active||pm->BaseSlot()!=active))return {};
         auto* echo=inv_.LastSlot()>=DETECTOR_SLOT?inv_.ItemFromSlot(DETECTOR_SLOT):nullptr;
         if((active!=NO_ACTIVE_SLOT&&!pm)||(pm&&echo))return {};
-        auto* held=pm?pm:echo;const auto slot_id=pm?INV_SLOT_2:echo?DETECTOR_SLOT:NO_ACTIVE_SLOT;
+        auto* held=pm?pm:echo;const auto slot_id=pm?active:echo?DETECTOR_SLOT:NO_ACTIVE_SLOT;
         const auto* outfit=inv_.LastSlot()>=OUTFIT_SLOT?inv_.ItemFromSlot(OUTFIT_SLOT):nullptr;
         if(held&&outfit==held)return {};
         for(u16 slot=inv_.FirstSlot();slot<=inv_.LastSlot();++slot){

@@ -75,11 +75,11 @@ int main(){
     }
     auto unsupported_box=box;unsupported_box.kind=personal::Kind::jacket;CHECK(!j.begin_box(unsupported_box,now));
     unsupported_box.kind=personal::Kind::pm;CHECK(!j.begin_box(unsupported_box,now));
-    CHECK(!managed_supply::world_drop::reviewed_handoff(personal::Kind::antirad)&&!managed_supply::world_drop::reviewed_handoff(personal::Kind::bread));
+    CHECK(managed_supply::world_drop::reviewed_handoff(personal::Kind::antirad)&&managed_supply::world_drop::reviewed_handoff(personal::Kind::bread));
     // Remaining original child identity and lifetime are part of the proof.
     int child_go{},child_cse{},added{};
     auto retained_box=box;retained_box.box->spawned=123;retained_box.box->remaining_count=1;
-    retained_box.box->remaining[0]={&child_go,&child_cse,89,456,personal::Kind::bandage};
+    retained_box.box->remaining[0]={&child_go,&child_cse,89,456,personal::Kind::bandage,p::BoxChildState{"bandage",1,5,0x3f800000u,0x3f800000u,{},{}}};
     CHECK(p::valid(*retained_box.box)&&p::retained(*retained_box.box,89));
     auto forged_box=retained_box;forged_box.box->remaining[0].id=73;CHECK(!j.begin_box(forged_box,now));
     forged_box=retained_box;forged_box.box->remaining[0].kind=personal::Kind::pm;CHECK(!j.begin_box(forged_box,now));
@@ -95,6 +95,26 @@ int main(){
     CHECK(j.state(*retained_key,now)==p::Status::pending);j.removing(&registry,73);CHECK(j.server_returned(*retained_key,true,now));
     CHECK(j.box_detach(*retained_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*retained_key,true,now)&&j.claim(*retained_key,bag.mark(),now)&&j.credited(*retained_key,now));
+    // Unsupported native child is retained-only, never an action kind.
+    int weapon_go{},weapon_cse{};
+    auto mixed=retained_box;mixed.box->remaining_count=2;
+    mixed.box->remaining[1]={&weapon_go,&weapon_cse,90,457,personal::Kind{},
+        p::BoxChildState{"wpn_unsupported",2,5,0x3f000000u,0x3f000000u,{"upgrade1"},{"upgrade1"}}};
+    CHECK(p::valid(*mixed.box)&&p::retained(*mixed.box,90));
+    auto invalid_mixed=mixed;invalid_mixed.box->remaining[1].state.reset();
+    CHECK(!p::valid(*invalid_mixed.box)&&!j.begin_box(invalid_mixed,now));
+    invalid_mixed=mixed;invalid_mixed.kind=personal::Kind{};
+    CHECK(!j.begin_box(invalid_mixed,now));
+    auto mixed_key=j.begin_box(mixed,now);CHECK(mixed_key);
+    invalid_mixed=*mixed_key;invalid_mixed.box->remaining[1].state->condition++;
+    CHECK(!p::same(*mixed_key,invalid_mixed));
+    invalid_mixed=*mixed_key;invalid_mixed.box->remaining[1].state->local_upgrades.clear();
+    CHECK(!p::same(*mixed_key,invalid_mixed));
+    j.removing(&registry,90);CHECK(j.state(*mixed_key,now)==p::Status::recovery);j.reset_world();
+    mixed_key=j.begin_box(mixed,now);CHECK(mixed_key);
+    j.removing(&registry,73);CHECK(j.server_returned(*mixed_key,true,now));
+    CHECK(j.box_detach(*mixed_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*mixed_key,true,now)&&j.claim(*mixed_key,bag.mark(),now)&&j.credited(*mixed_key,now));
     auto box_key=j.begin_box(box,now);CHECK(box_key&&j.box_locked(&scene,91,&box_object)&&!j.box_locked(&scene,91,&other));
     auto wrong_box=*box_key;wrong_box.box->graph=7;CHECK(!p::same(*box_key,wrong_box)&&!j.box_detach(wrong_box,true,now));
     j.removing(&registry,73);CHECK(j.server_returned(*box_key,true,now));

@@ -33,7 +33,8 @@ inline std::optional<stock_weapon_animation::Actual> private_pm(const CActor& ac
     if(!pm||!g_pGameLevel||!Level().Server||actor.ID()!=pose.id||&actor==g_actor||actor.ID()==0||
        !Level().Objects.OXRMP_ExactHostParticipant(&actor)||Level().Objects.net_Find(actor.ID()))return {};
     const auto& inv=actor.inventory();const auto& object=item.object();
-    if(inv.GetActiveSlot()!=INV_SLOT_2||inv.GetNextActiveSlot()!=INV_SLOT_2||item.CurrSlot()!=INV_SLOT_2||
+    const auto slot=pm->native_weapon_slot();
+    if((slot!=INV_SLOT_2&&slot!=INV_SLOT_3)||item.BaseSlot()!=slot||inv.GetActiveSlot()!=slot||inv.GetNextActiveSlot()!=slot||item.CurrSlot()!=slot||
        item.CurrPlace()!=eItemPlaceSlot||inv.ActiveItem()!=&item||item.m_pInventory!=&inv||object.H_Parent()!=&actor||
        object.getReady()||object.getDestroy()||object.is_spawned()||object.getEnabled()||object.getVisible()||
        object.ID()==0||object.ID()==UINT16_MAX||Level().Objects.net_Find(object.ID())||

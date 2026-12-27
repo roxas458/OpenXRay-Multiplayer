@@ -210,7 +210,7 @@ int main(){
     const auto detail_bytes=rd::wire::encode(detail);
     const auto decoded_detail=rd::wire::decode(detail_bytes.data(),detail_bytes.size());
     CHECK(decoded_detail&&decoded_detail->identity->rows==detail.identity->rows&&decoded_detail->gear->rows==detail.gear->rows&&
-        decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op)==2);
+        decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op)==checkpoint_transfer::detail_channel);
     CHECK(!rd::wire::decode(detail_bytes.data(),detail_bytes.size()-1));
     auto wrong_detail=detail;wrong_detail.identity->rows[0].kind=AgentKind::mutant;CHECK(!rd::valid(wrong_detail));
     wrong_detail=detail;wrong_detail.motion->rows[0].engagement=np::Engagement::self;CHECK(!rd::valid(wrong_detail));
@@ -261,7 +261,7 @@ int main(){
     death_frame.phases.push_back({np::CreatureCycle{death_clip,100,1000,1000,true,0,false},1});
     CHECK(dd::valid(death_frame));
     const auto death_bytes=dd::wire::encode(death_frame);const auto parsed_death=dd::wire::decode(death_bytes.data(),death_bytes.size());
-    CHECK(parsed_death&&parsed_death->dying->rows==death_frame.dying->rows&&parsed_death->phases==death_frame.phases&&dd::channel(death_frame.op)==2);
+    CHECK(parsed_death&&parsed_death->dying->rows==death_frame.dying->rows&&parsed_death->phases==death_frame.phases&&dd::channel(death_frame.op)==checkpoint_transfer::death_channel);
     CHECK(!dd::wire::decode(death_bytes.data(),death_bytes.size()-1));
     auto bad_death=death_frame;bad_death.phases[0].cycle.stop=false;CHECK(dd::wire::encode(bad_death).empty());
     bad_death=death_frame;bad_death.phases[0].cycle.clip++;CHECK(dd::wire::encode(bad_death).empty());
@@ -390,7 +390,7 @@ int main(){
     sky.cycle="clear";sky.effect="fx_surge_day_3";
     rw::Frame env_sample{rw::Op::snapshot,checkpoint,2,1,grant,sky,40};env_sample.tag.fill(0x5a);
     auto env_bytes=rw::wire::encode(env_sample);const auto loaded_sky=rw::wire::decode(env_bytes.data(),env_bytes.size());
-    CHECK(loaded_sky&&loaded_sky->sky&&*loaded_sky->sky==sky&&rw::channel(env_sample.op)==1);
+    CHECK(loaded_sky&&loaded_sky->sky&&*loaded_sky->sky==sky&&rw::channel(env_sample.op)==checkpoint_transfer::weather_channel);
     CHECK(!rw::wire::decode(env_bytes.data(),env_bytes.size()-1));
     auto invalid_env=env_request;invalid_env.sky=sky;CHECK(rw::wire::encode(invalid_env).empty());
     invalid_env=env_sample;invalid_env.source_age=rw::max_source_age+1;CHECK(rw::wire::encode(invalid_env).empty());

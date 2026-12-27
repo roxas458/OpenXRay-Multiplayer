@@ -107,7 +107,7 @@ inline bool valid(const Frame& f){
     return false;
 }
 inline bool host_to_guest(Op op)noexcept{return op==Op::feedback;}
-inline unsigned channel(Op op)noexcept{return op==Op::wish?2u:0u;}
+inline constexpr unsigned channel(Op op)noexcept{return op==Op::wish?checkpoint_transfer::party_channel:checkpoint_transfer::control_channel;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+32+8+8,limit=512;

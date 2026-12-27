@@ -98,7 +98,7 @@ inline bool valid(const Frame& f){
     }
     return true;
 }
-inline unsigned channel(Op op)noexcept{return op==Op::snapshot?1u:0u;}
+inline constexpr unsigned channel(Op op)noexcept{return op==Op::snapshot?checkpoint_transfer::scene_channel:checkpoint_transfer::control_channel;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;

@@ -14,7 +14,13 @@ namespace oxrmp {class Endpoint;}
 namespace oxrmp::checkpoint_transfer {
 using Digest=checkpoint_digest::Digest;
 using Clock=std::chrono::steady_clock;
-constexpr std::uint32_t capability=0x4f435031u; // dedicated checkpoint-only connect
+// OCP2: negotiate the checkpoint-only lane layout, not the ordinary 3-channel
+// session's wire version. ENet's fragmented unreliable sequence is per
+// channel; unrelated completed snapshots must not retire each other's partial
+// fragments. Wishes and party snapshots only share opposite directions.
+constexpr std::uint32_t capability=0x4f435032u;
+constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,
+    death_channel=4,props_channel=5,weather_channel=6,channel_count=7;
 constexpr std::size_t chunk_bytes=4096,packet_limit=chunk_bytes+128;
 constexpr auto idle_timeout=std::chrono::seconds(15);
 constexpr auto hard_timeout=std::chrono::minutes(20); // bounded image + pre-role setup; verified active native role is separate
@@ -51,7 +57,7 @@ inline bool valid(const Selection& s){return offer_ok(s.offer)&&checkpoint_diges
 inline Digest auth_content(const Selection& s)noexcept{
     // One authenticated scope commits BOTH distinct digest domains.
     if(!valid(s))return {};
-    constexpr std::uint8_t label[]{'O','X','R','M','P','-','C','P','-','1'};
+    constexpr std::uint8_t label[]{'O','X','R','M','P','-','C','P','-','2'};
     checkpoint_digest::Sha256 hash;return hash.update(label,sizeof label)&&hash.update(s.digest.data(),s.digest.size())&&
         hash.update(s.content.data(),s.content.size())?hash.finish():Digest{};
 }

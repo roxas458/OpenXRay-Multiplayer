@@ -1,6 +1,6 @@
 // OG companion visuals share neither OY's fragmented scene sequence nor a
-// stock player slot. An MTU-sized unsequenced packet cannot displace another
-// channel's incomplete NPC/corpse fragment. Sign and fence its own serial.
+// stock player slot. This same channel carries only OR wishes in the opposite
+// direction. The MTU-sized packet remains unsequenced and independently signed.
 bool checkpoint_party_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_live_scene::party::Frame frame){
     namespace rp=remote_live_scene::party;namespace ra=remote_member_auth;
     if(!peer||rp::channel(frame.op)>=peer->channelCount)return false;

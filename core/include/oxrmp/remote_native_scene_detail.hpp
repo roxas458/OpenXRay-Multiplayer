@@ -45,7 +45,7 @@ inline bool valid(const Frame& f){
     } // actual cycle only, not inferred target/AI
     return true;
 }
-inline unsigned channel(Op op)noexcept{return op==Op::snapshot?2u:0u;}
+inline constexpr unsigned channel(Op op)noexcept{return op==Op::snapshot?checkpoint_transfer::detail_channel:checkpoint_transfer::control_channel;}
 namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+4+nr::wire::size;
@@ -130,7 +130,8 @@ class Mirror final{
     }
 public:
     std::uint64_t sequence()const noexcept{return sequence_;}
-    // Channel 2 cannot displace an incomplete OY fragment on channel 1.
+    // OD has a distinct channel; neither corpse/prop/weather nor OY can
+    // displace its incomplete fragments, and OD cannot displace theirs.
     // It may arrive BEFORE the parent; keep at most one future OY generation
     // and original arrival stamps, never reveal any row until that parent
     // actually arrives and its full canonical roster passes validation.

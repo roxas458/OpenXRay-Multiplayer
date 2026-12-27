@@ -480,7 +480,7 @@ std::size_t Endpoint::relay_peer_count() const noexcept{
         return member.second.id>1&&member.second.ready&&member.first->state==ENET_PEER_STATE_CONNECTED;
     }));
 }
-bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay) {
+bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay,unsigned channels) {
     if(active() || !port || !local_ipv4(ip) || (relay&&std::strcmp(ip,"127.0.0.1")) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
@@ -488,7 +488,7 @@ bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char*
     ENetAddress address{};
     address.port=port;
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
-    p_->host=enet_host_create(&address,relay?8:7,wire_channels,0,0);
+    p_->host=enet_host_create(&address,relay?8:7,channels,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
@@ -506,7 +506,7 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     }
     return true;
 }
-bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data) {
+bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data,unsigned channels) {
     if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
@@ -514,11 +514,11 @@ bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const
     ENetAddress address{};
     address.port=port;
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
-    p_->host=enet_host_create(nullptr,1,wire_channels,0,0);
+    p_->host=enet_host_create(nullptr,1,channels,0,0);
     if(!p_->host) { close(); return false; }
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
-    p_->remote=enet_host_connect(p_->host,&address,wire_channels,connect_data);
+    p_->remote=enet_host_connect(p_->host,&address,channels,connect_data);
     if(!p_->remote) { close(); return false; }
     p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
     p_->profile=profile; p_->started=Clock::now();

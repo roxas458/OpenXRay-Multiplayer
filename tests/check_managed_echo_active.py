@@ -41,7 +41,7 @@ ordered(scanner,"oxrmp_detector_particle_v1","OXRMP_DetectorRevealOwner()","det_
         "host->sim.objects().object(a->ID(),true)!=cse","a->CanBeInvisible()","reveal_ready(*a)","cohort.size()>=64",
         "echo.active_exact(child,logical)","echo.scan_stock(child,logical,position,cohort)","row.object->getVisible()")
 ruck=read("adapters/openxray16/managed_stock_ruck.hpp")
-ordered(ruck,"auto* pm=active==INV_SLOT_2","ItemFromSlot(DETECTOR_SLOT)","(pm&&echo)","change_native_echo(","echo->set_active",
+ordered(ruck,"auto* pm=active!=NO_ACTIVE_SLOT","ItemFromSlot(DETECTOR_SLOT)","(pm&&echo)","change_native_echo(","echo->set_active",
         "source_.detector","change_native_echo(unit-units_.begin(),true","s.detector=held.logical",
         "set_carried_echo_active(","echo_active::project","owned(*it->entity","change_native_echo(at,equip","*after==*projected","change_native_echo(at,!equip",
         "visit_active_echo(","before->detector","echo->active_exact","visit(*echo,*entity,logical)","retained.ticket->same(ticket)","*after==*before")

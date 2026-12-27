@@ -113,7 +113,7 @@ inline bool valid(WeaponState w){
     if(w.owned?(w.owned<2||w.owned>native_weapon::max_private_sidearms||!w.selected||w.selected>personal::capacity||!w.present||!w.known):bool(w.selected))return false;
     if(w.section!=native_weapon::Section::none){
         const auto* stock=native_weapon::private_spec(w.section);
-        if(!stock||!w.known||!w.present||!native_weapon::private_supported({w.section,stock->family,native_weapon::Slot::sidearm,
+        if(!stock||!w.known||!w.present||!native_weapon::private_supported({w.section,stock->family,stock->slot,
             stock->ammo,w.capacity,0,0,false}))return false;
     }else if(w.capacity)return false;
     if(w.reserves_known){if(!w.known||w.reserve!=w.reserves[reserve_channel(w)]||std::any_of(w.reserves.begin(),w.reserves.end(),[](auto n){return n>64;}))return false;}

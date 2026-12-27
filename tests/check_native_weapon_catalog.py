@@ -9,7 +9,7 @@ cat=read('core/include/oxrmp/native_weapon_catalog.hpp')
 import re
 rows=re.findall(r'\{Section::(\w+),Family::(\w+),"(wpn_[\w-]+)"\}',cat)
 assert len(rows)==52 and len({r[0] for r in rows})==len(rows)==len({r[2] for r in rows})
-ordered(cat,'private_specs[]','Section::pm,Family::pistol','Section::fort,Family::pistol','Section::colt1911,Family::pistol','Section::hpsa,Family::hpsa','Section::beretta,Family::magazined','Section::sig220,Family::magazined','bool private_supported','r.family==stock->family','r.slot==Slot::sidearm','r.ammo==stock->ammo','r.capacity==stock->capacity','!r.addons&&!r.fire_mode&&!r.misfire')
+ordered(cat,'private_specs[]','Section::pm,Family::pistol','Section::fort,Family::pistol','Section::colt1911,Family::pistol','Section::hpsa,Family::hpsa','Section::beretta,Family::magazined','Section::sig220,Family::magazined','bool private_supported','r.family==stock->family','r.slot==stock->slot','r.ammo==stock->ammo','r.capacity==stock->capacity','!r.addons&&r.fire_mode<stock->mode_count&&!r.misfire')
 p=read('core/include/oxrmp/personal_profile.hpp')
 ordered(p,'bool(i.native_weapon)!=(i.kind==Kind::weapon)','!i.condition_bits','native_weapon::valid(*i.native_weapon)','weapons?10:', 'detail::put(b,weapons,1)','detail::put(b,std::uint16_t(w.section),2)','weapon_version=b[4]==10','count>b[6]','count*weapon_row_bytes','item->kind!=Kind::weapon','native_weapon::valid(w)','!valid(r.state)')
 recipe=read('adapters/openxray16/managed_pm_recipe.hpp')
