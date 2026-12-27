@@ -10,6 +10,14 @@ inline bool condition_names(const std::vector<std::string>& callbacks){
     for(const auto& callback:callbacks)if(!tq::id(callback)||!seen.insert(callback).second)return false;
     return true;
 }
+// These exact CoP world predicates ignore both speaker arguments. They
+// are eligible for independent native level review on either speaker's
+// original phrase; every other NPC-side callback remains unsupported.
+inline bool world_condition_name(std::string_view callback)noexcept{
+    return callback=="dialogs.level_zaton"||callback=="dialogs.not_level_zaton"||
+           callback=="dialogs.level_jupiter"||callback=="dialogs.not_level_jupiter"||
+           callback=="dialogs.level_pripyat"||callback=="dialogs.not_level_pripyat";
+}
 struct PredicateRead{
     std::string shape;bool passed{};
     bool operator==(const PredicateRead& x)const{return shape==x.shape&&passed==x.passed;}
@@ -142,7 +150,8 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.size()>journal_description_max||
            (n.text.empty()?!n.label.empty():!valid_dialogue_label(n.label))||!flags(n.have,n.lacks)||!condition_names(n.conditions)||
            (!n.action.empty()&&!tq::id(n.action))||(!n.info.empty()&&!tq::id(n.info))||
-           (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty()))||
+           (!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||
+             (!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))))||
            n.next.size()>8||(n.finalizer&&!n.next.empty()))return {};
         if(n.more_info.size()>=tq::story_give_limit||(!n.more_info.empty()&&(n.info.empty()||(!n.action.empty()&&!n.next.empty()))))return {};
         std::set<std::string> gifts{n.info};for(const auto& flag:n.more_info)if(!tq::id(flag)||!gifts.insert(flag).second)return {};
@@ -155,8 +164,8 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
-        if(!guest&&!n.conditions.empty())return false; // first speaker would be NPC, never guest inventory
-        if(!guest&&!n.more_info.empty()&&!n.action.empty())return false; // grouped native action must be member's actual utterance
+        if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name))return false; // never use guest inventory for NPC-side predicates
+        if(!guest&&!n.more_info.empty()&&!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
         stack.erase(n.id);return true;
@@ -190,6 +199,7 @@ struct Frame{
     ReviewedConditions reviewed; // source order and each exact local callback read, empty key = topic
     std::string npc_label;
     InfoReads info_reads{}; // exact per-flag results, even for an ineligible combined branch
+    std::map<std::string,bool> passive_closes{}; // exact original terminal native close, without any story effect
 };
 // The exact original two-speaker close comes AFTER all XML gives and
 // any independently checked pure removal. Reprove the whole authored list
@@ -211,7 +221,12 @@ inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
-    if(has_silent_nodes(f.graph)&&(!f.effects.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
+    if(has_silent_nodes(f.graph)&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
+    for(const auto& [id,member_first]:f.passive_closes){
+        const auto* n=f.graph.get(id);
+        if(!f.scope.managed||!n||!f.eligible.count(id)||f.effects.count(id)||member_first!=parity->at(id)||
+           n->action!="dialogs.break_dialog"||!n->next.empty()||info_effect(*n))return false;
+    }
     std::map<std::string,std::size_t> requires_review;
     if(!f.graph.conditions.empty())requires_review.emplace("",f.graph.conditions.size());
     for(const auto& n:f.graph.nodes)if(!n.conditions.empty())requires_review.emplace(n.id,n.conditions.size());
@@ -272,13 +287,13 @@ inline bool valid(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
-struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;};
+struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};};
 class Session final{
     using Time=tq::Clock::time_point;
     std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;Time until_{};
@@ -309,13 +324,16 @@ class Session final{
         const bool reviewed_action=effect!=f.effects.end()&&
             ((effect->second.close_member_first&&n.action=="dialogs.break_dialog")||(effect->second.reward&&effect->second.reward->action==n.action)||(effect->second.item_payment&&effect->second.item_payment->action==n.action)||
              (effect->second.info_action&&effect->second.info_action->action==n.action));
-        bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action)){
+        const bool passive_close=f.passive_closes.count(n.id)!=0;
+        bool ok=false;if(eligible(f,n)&&(n.action.empty()||reviewed_action||passive_close)){
             if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);
             else if(const auto* npc=npc_after(f,n)){
                 const auto closing=f.effects.find(npc->id);
                 const bool proven_close=closing!=f.effects.end()&&closing->second.close_member_first&&
                     !*closing->second.close_member_first&&npc->next.empty()&&npc->action=="dialogs.break_dialog";
-                if(!npc->action.empty()&&!proven_close)ok=false; // it remains an eligible NPC reply, never skip it to resolve a random tie
+                const bool pure_close=f.passive_closes.count(npc->id)!=0;
+                if(!npc->action.empty()&&!proven_close&&!pure_close)ok=false; // never skip an original eligible NPC alternative
+                else if(pure_close)ok=!info_effect(n)&&n.action.empty(); // no silently dropped member effect
                 else if(npc->next.empty())ok=(info_effect(n)||reviewed_action)?f.effects.count(n.id)!=0:(!info_effect(*npc)||f.effects.count(npc->id));
                 else for(const auto& id:npc->next){const auto* child=f.graph.get(id);if(child&&viable(f,*child,memo)){ok=true;break;}}
             }
@@ -397,7 +415,14 @@ public:
             if(terminal->next.empty()){
                 const auto spoken=f.effects.find(selected->id),response=f.effects.find(terminal->id);
                 if(spoken!=f.effects.end()&&response!=f.effects.end()&&spoken!=response){clear();return {};}
-                if(spoken!=f.effects.end())result.quest=spoken->second;
+                const auto closing=f.passive_closes.find(terminal->id);
+                if(closing!=f.passive_closes.end()){
+                    // Exactly one reviewed no-effect close on the original
+                    // terminal utterance. Do not lose a member-side effect.
+                    if(spoken!=f.effects.end()||response!=f.effects.end()||
+                       (selected!=terminal&&(info_effect(*selected)||!selected->action.empty()))){clear();return {};}
+                    result.passive_close=closing->second;
+                }else if(spoken!=f.effects.end())result.quest=spoken->second;
                 else if(response!=f.effects.end())result.quest=response->second;
                 else if(info_effect(*selected)||!selected->action.empty()||info_effect(*terminal)||!terminal->action.empty()){clear();return {};}
                 clear();return result;

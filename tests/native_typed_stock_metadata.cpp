@@ -186,6 +186,14 @@ int run(){
             wrong=*mixed_sequence;wrong.nodes.front().disable.clear();CHECK(!m::loaded_graph(actual,wrong));
         }
         CPhraseDialog::DeleteSharedData();
+        CUIXml close_mixed_npc;CHECK(close_mixed_npc.Set("<dialog id='close_mixed_npc'><phrase_list><phrase id='0'><text>Continue</text><next>1</next></phrase><phrase id='1'><text>Goodbye</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info><action>dialogs.break_dialog</action></phrase></phrase_list></dialog>",false));
+        const auto close_mixed=m::dialogue_graph_xml(close_mixed_npc,close_mixed_npc.GetRoot(),"close_mixed_npc");
+        CHECK(close_mixed&&close_mixed->nodes.back().action=="dialogs.break_dialog"&&close_mixed->nodes.back().disable=="c");
+        {
+            Builder builder;CHECK(builder.start_load_shared("close_mixed_npc"));builder.get_sd()->m_ScriptDialogHelper.Load(&close_mixed_npc,close_mixed_npc.GetRoot());builder.add(close_mixed_npc);builder.finish_load_shared();
+            CPhraseDialog actual;actual.Load("close_mixed_npc");CHECK(m::loaded_graph(actual,*close_mixed));
+        }
+        CPhraseDialog::DeleteSharedData();
         CUIXml overlapping_give;CHECK(overlapping_give.Set("<dialog id='mixed_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>b</disable_info></phrase></phrase_list></dialog>",false));
         CHECK(!m::dialogue_graph_xml(overlapping_give,overlapping_give.GetRoot(),"mixed_give"));
         CUIXml mixed_unknown;CHECK(mixed_unknown.Set("<dialog id='mixed_give'><phrase_list><phrase id='0'><text>Invalid</text><give_info>a</give_info><give_info>b</give_info><disable_info>c</disable_info><action>stock_fixture.pay</action></phrase></phrase_list></dialog>",false));

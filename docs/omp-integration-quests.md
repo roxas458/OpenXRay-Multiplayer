@@ -137,3 +137,29 @@ This admits the exact supported structure; the supplied XML count does not
 establish reachability of all 19 branches. Subsequent original script-driven
 teleports and travel remain separate unverified mechanics and require a real
 multiplayer campaign playtest.
+
+### Original passive terminal conversation close
+
+A further fresh scan found 65 terminal original CoP phrases carrying the
+exact two-speaker close but no give/remove info (18 Zaton, 42 Jupiter, four
+Pripyat, one common). These now have their own bounded, reviewed visit effect,
+without fabricating a narrative flag, quest record or reward. A managed guest
+may select the member's original terminal line or receive the exact terminal
+NPC reply, and the same original graph and Lua shape are revalidated before
+the actual idle guest and NPC talk owners are stopped, one after another.
+The close consumes the original visit token only once. Canonical flags,
+journal/markers, both inventories and the current participant/NPC identity
+must remain unchanged; the original host talk owner is never targeted.
+
+The raw XML/graph admission also now accepts the exact terminal native
+close after a checked give/remove list, including an original NPC speaking
+a compound give. Unknown actions and nonterminal/overlapping removals remain
+refused. These are source-level behavior changes, not proof all counted
+original dialogue sites are reachable or that later story scripts run correctly.
+
+The same six verified location-only conditions may now appear on an original
+NPC-side phrase as well as a member-side phrase. A parity audit of unambiguous
+original dialogue graphs found 155 such references on NPC phrases and 31 on
+member phrases. The world predicates ignore both player/NPC arguments; any
+other NPC-side callback remains unavailable, and a rebound world predicate
+cannot fall back to a member-inventory or currency method.

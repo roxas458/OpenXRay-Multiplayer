@@ -88,6 +88,47 @@ int main(){
         bad=npc_close;bad.graph.nodes[4].action="extra_reward";CHECK(!sd::valid(bad));
         bad=npc_close;bad.graph.nodes[4].more_info={"another"};CHECK(!sd::valid(bad));
     }
+    {
+        auto passive_terminal=f;passive_terminal.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        passive_terminal.effects.clear();passive_terminal.graph.nodes[4].info.clear();
+        passive_terminal.graph.nodes[4].action="dialogs.break_dialog";
+        passive_terminal.passive_closes={{"4",false}};
+        CHECK(sd::valid(passive_terminal));auto op=s.begin(passive_terminal,now);CHECK(op);
+        auto mid=s.choose(passive_terminal,op->token,"0",now);CHECK(mid&&mid->next);
+        auto end=s.choose(passive_terminal,mid->next->token,"2",now);
+        CHECK(end&&end->passive_close==false&&!end->quest&&!end->next&&!s.active());
+        CHECK(!s.choose(passive_terminal,mid->next->token,"2",now)); // consumed exactly once
+        auto bad=passive_terminal;bad.passive_closes.at("4")=true;CHECK(!sd::valid(bad));
+        bad=passive_terminal;bad.graph.nodes[4].info="extra_flag";CHECK(!sd::valid(bad));
+        bad=passive_terminal;bad.scope.managed.reset();CHECK(!sd::valid(bad));
+        bad=passive_terminal;bad.passive_closes.clear();op=s.begin(bad,now);CHECK(op);
+        mid=s.choose(bad,op->token,"0",now);CHECK(mid&&mid->next&&mid->next->options.size()==1&&mid->next->options.front().id=="3");s.clear();
+        auto member=passive_terminal;member.graph.nodes[2].next.clear();member.graph.nodes.pop_back();member.eligible.erase("4");
+        member.graph.nodes[2].action="dialogs.break_dialog";member.passive_closes={{"2",true}};
+        CHECK(sd::valid(member));op=s.begin(member,now);CHECK(op);
+        mid=s.choose(member,op->token,"0",now);CHECK(mid&&mid->next);
+        end=s.choose(member,mid->next->token,"2",now);
+        CHECK(end&&end->passive_close==true&&!end->quest&&!end->next&&!s.active());
+        // A root-only original close is still a real selectable utterance.
+        member.graph.nodes.resize(1);member.graph.nodes.front().next.clear();member.graph.nodes.front().action="dialogs.break_dialog";
+        member.eligible={"0"};member.passive_closes={{"0",true}};
+        CHECK(sd::valid(member));op=s.begin(member,now);CHECK(op);
+        end=s.choose(member,op->token,"0",now);CHECK(end&&end->passive_close==true&&!end->quest&&!s.active());
+    }
+    {
+        auto npc_level=f;npc_level.graph.nodes[1].conditions={"dialogs.level_zaton"};
+        npc_level.reviewed={{"1",{{"stock_level_is=zaton;current=zaton",true}}}};
+        CHECK(sd::valid(npc_level));auto op=s.begin(npc_level,now);CHECK(op);
+        auto different=npc_level;different.reviewed.at("1").front().shape="stock_level_is=zaton;current=jupiter";
+        CHECK(!s.choose(different,op->token,"0",now)&&!s.active());
+        op=s.begin(npc_level,now);CHECK(op);
+        auto step=s.choose(npc_level,op->token,"0",now);CHECK(step&&step->next);s.clear();
+        // NPC-side inventory/currency/private-state callback is never
+        // evaluated as the managed member, even if it has a valid shape.
+        auto bad=npc_level;bad.graph.nodes[1].conditions={"stock_fixture.has_supply"};CHECK(!sd::valid(bad));
+        bad=npc_level;bad.graph.nodes[1].conditions.push_back("stock_fixture.has_supply");
+        bad.reviewed.at("1").push_back({"medkit",true});CHECK(!sd::valid(bad));
+    }
     // A real local observer-control Lease provides the live lifetime
     // witness. Throw after the actual provider produced its immutable
     // final result but before the exact deferred ordinal was consumed.

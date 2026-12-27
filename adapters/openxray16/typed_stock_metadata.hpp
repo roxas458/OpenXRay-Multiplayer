@@ -70,7 +70,11 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,"");const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
         if(!key||!text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
-           p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&!actions->empty()&&!edges->empty())||(!disable->empty()&&(!actions->empty()||std::find(give->begin(),give->end(),disable->front())!=give->end()))||(finalizer!=0&&finalizer!=1))return {};
+           p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&!actions->empty()&&!edges->empty())||(finalizer!=0&&finalizer!=1))return {};
+        // Only the original terminal stock close may accompany a checked
+        // removal; the graph/provider still prove the actual Lua shape.
+        const bool terminal_close=!actions->empty()&&actions->front()=="dialogs.break_dialog"&&edges->empty();
+        if(!disable->empty()&&((!actions->empty()&&!terminal_close)||std::find(give->begin(),give->end(),disable->front())!=give->end()))return {};
         std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
         out.nodes.push_back({key,text,*text?"?":"",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
     }

@@ -1008,7 +1008,10 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
         // Every peer is in the same admitted native level. The original
         // CoP level predicate observes that canonical stock level, not the
         // requesting guest's string or an invocation of a loaded callback.
-        if(g_pGameLevel&&Level().name().c_str())if(const auto read=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,Level().name().c_str())){
+        if(sd::world_condition_name(callback)){
+            if(!g_pGameLevel||!Level().name().c_str())return {};
+            const auto read=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,Level().name().c_str());
+            if(!read)return {}; // never reinterpret a rebound NPC callback as a member-inventory predicate
             identity=read->identity;return read->passed;
         }
         const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);
@@ -1126,10 +1129,14 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const bool sequence_action=sequence_credit||sequence_handoff;
             const bool disable=!n.disable.empty()||(direct_info&&shape->info_give->disable);
             const auto& info=direct_info?shape->info_give->id:(disable&&!pair?n.disable:n.info);
-            const bool close_pair=s->managed&&!n.info.empty()&&n.next.empty()&&
+            const bool close_pair=s->managed&&n.next.empty()&&
                 n.action=="dialogs.break_dialog"&&GEnv.ScriptEngine&&stock_close_idle(*actor,*contact_match)&&
                 stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),n.action);
             if(n.action=="dialogs.break_dialog"&&!close_pair)continue;
+            if(close_pair&&!sd::info_effect(n)){
+                frame.passive_closes.emplace(n.id,roles->at(n.id));continue;
+            }
+            if(close_pair&&n.info.empty())continue; // no supported original pure-removal-only close
             if(!info.empty()){
                 CGameTask* root=nullptr;
                 auto d=sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
@@ -1188,7 +1195,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(frame.effects.empty()){
             // Do not change legacy one-topic resolution or displace any
             // previously supported task when adding optional conversation.
-            if(!sd::has_silent_nodes(frame.graph)||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
+            if((!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
             passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});continue;
         }
         if(result){
@@ -1232,6 +1239,68 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 void quarantine(const Gate::Receipt& receipt)noexcept{
     gate().fail(receipt);corrupt.store(true);oxrmp::native::invalidate_journal_observation();oxrmp::native::fence_dropin_base();
     Msg("! OXRMP: typed stock quest postcondition failed; shared campaign frozen. Verified common recovery required.");
+}
+// A genuine original passive terminal close has no quest transaction to
+// mint or replay. It consumes the exact already-reviewed Session choice and
+// calls only both real idle native talk owners, with complete unchanged
+// campaign/custody readback. The ordinary host is never one of them.
+Status execute_passive_close(const GraphInspection& inspected,bool member_first,const guest_story::Book::Ticket& ticket,
+    const guest_story::Book::Witness& witness,const stock_quest::Window& exclusive,ActorReader read_actor){
+    const auto& original=inspected.frame;auto* story=inspected.story;
+    if(!original.scope.managed||!g_actor||story!=g_actor||!exclusive.clean()||!callbacks_clear(*story)||!stock_story_queue_idle(*story))return Status::stale;
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    if(pending_inventory::managed_world_drop_blocked())return Status::stale;
+#endif
+    const auto sleep=managed_sleep_story::flags();if(!sleep||!sleep->idle())return Status::stale;
+    const auto info=canonical_info_rows(*story);const auto markers=story_markers();
+    const auto* task_rows=Level().GameTaskManager().OXRMP_TaskRows();
+    if(!info||!markers)return Status::stale;
+    using Owners=std::pair<CInventoryOwner*,CInventoryOwner*>;
+    const auto resolve=[&]()->std::optional<Owners>{
+        if(!GEnv.ScriptEngine||!stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog")||
+           !g_actor||g_actor!=story||!exclusive.clean()||!callbacks_clear(*story)||!stock_story_queue_idle(*story))return {};
+        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed||!community_matches(inspected.community,own))return {};
+        auto* member=current_actor(*own,original.scope.context);if(!member)return {};
+        const auto target=contact(*member,original.scope.context,own->scope);
+        if(!target||!stock_close_idle(*member,*target))return {};
+        const auto& s=own->scope;
+        const tq::Scope exact{original.scope.context,s.peer,s.native_actor,s.native_client,target->object->ID(),
+            target->object->story_id(),target->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
+            target->object,s.actor,s.native_owner,visit_identity(s)};
+        if(!same_scope(exact,original.scope))return {};
+        const auto fresh=canonical();const auto gb=bag(*member,&s),hb=bag(*story);
+        if(!fresh||!(fresh->context==original.journal.context)||fresh->roots!=original.journal.roots||
+           fresh->book.rows!=original.journal.book.rows||!gb||!hb||!(*gb==original.bags.guest)||!(*hb==original.bags.host)||
+           !(canonical_info_rows(*story)==info)||!(story_markers()==markers)||
+           Level().GameTaskManager().OXRMP_TaskRows()!=task_rows||!exclusive.clean())return {};
+#if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(!(personal_currency::native::managed_npc_balance(ticket,witness,s,exact)==original.bags.counterparty))return {};
+#endif
+        const auto confirmed=read_actor(ticket,witness);
+        if(!confirmed||!guest_story::same_owner_scope(s,confirmed->scope)||confirmed->actor!=member||
+           !g_actor||g_actor!=story||!exclusive.clean())return {};
+        // The currency/controller witness can retire native objects. Refetch
+        // the actual target before either borrowed owner is dereferenced.
+        const auto live=contact(*member,original.scope.context,confirmed->scope);
+        if(!live||live->object!=target->object||live->agent!=target->agent||!stock_close_idle(*member,*live)||
+           !(canonical_info_rows(*story)==info)||!(story_markers()==markers)||!exclusive.clean())return {};
+        CInventoryOwner* a=member;CInventoryOwner* b=live->owner;
+        return member_first?Owners{a,b}:Owners{b,a};
+    };
+    const auto owners=resolve();if(!owners)return Status::stale;
+    const auto recovery=[](){
+        corrupt.store(true);oxrmp::native::invalidate_journal_observation();oxrmp::native::fence_dropin_base();
+        Msg("! OXRMP: passive stock dialogue close postcondition failed; verified common recovery required.");
+        return Status::requires_recovery;
+    };
+    EffectWindow effect;
+    try{
+        owners->first->StopTalk();
+        const auto after_first=resolve();if(!after_first||after_first!=owners)return recovery();
+        after_first->second->StopTalk();
+        if(resolve()!=owners)return recovery();
+        return Status::closed;
+    }catch(...){return recovery();}
 }
 // Both one-root and multi-phrase final choices pass through the SAME stock
 // canonical transaction; no native script dispatch and no new quest registry.
@@ -1933,6 +2002,12 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
+        if(step->passive_close){
+            if(step->quest||step->next||!managed_visit||!original_request)return {Status::stale,{},{},{},{}};
+            const auto closed=execute_passive_close(*inspected,*step->passive_close,ticket,witness,exclusive,read_actor);
+            if(closed!=Status::closed)return {closed,{},{},{},{}};
+            return {closed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+        }
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};

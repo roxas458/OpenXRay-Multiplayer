@@ -182,6 +182,7 @@ CHECKS = (
     ("check_stock_passive_choice_hubs.py", "positional"),
     ("check_stock_terminal_talk_close.py", "positional"),
     ("check_stock_close_info_group.py", "positional"),
+    ("check_stock_passive_terminal_close.py", "positional"),
     ("check_stock_story_sequence.py", "positional"),
     ("check_stock_task_multigive.py", "positional"),
     ("check_stock_grant_prefix.py", "positional"),

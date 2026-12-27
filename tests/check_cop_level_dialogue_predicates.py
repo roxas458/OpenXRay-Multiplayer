@@ -26,4 +26,9 @@ assert 'stock_level_condition::review(' in native and 'Level().name().c_str()' i
 fixture=(root/'tests/native_stock_script_shape.cpp').read_text()
 assert 'lua_setupvalue(level_vm,-2,1)' in fixture and 'lua_setfenv(level_vm,-2)' in fixture
 assert 'level_calls==0' in fixture and 'dialogs.not_level_jupiter' in fixture
+graph=(root/'adapters/openxray16/stock_dialogue_graph.hpp').read_text()
+assert 'world_condition_name' in graph and '!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name)' in graph
+dispatch=native[native.index('if(sd::world_condition_name(callback))'):native.index('const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback')]
+assert 'if(!read)return {}' in dispatch
+assert 'auto npc_level=f' in (root/'tests/stock_dialogue_graph.cpp').read_text()
 print('COP_LEVEL_DIALOGUE_PREDICATES_SOURCE_OK native captured level.name, exact CoP six predicates and local canonical level only')

@@ -43,7 +43,8 @@ assert 'disable=sequence(xml,n,"disable_info")' in metadata and 'disable->size()
 assert 'd=strings(helper.OXRMP_DisableInfos())' in metadata and 'n.info,n.action,n.disable,n.more_info)' in metadata
 assert 'known.emplace_back(row.info_id.c_str(),row.receive_time)' in metadata
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
-assert '!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||!n.action.empty())' in graph
+assert '!n.disable.empty()&&(!tq::id(n.disable)||n.disable==n.info||' in graph
+assert '(!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))' in graph
 assert 'n->disable.empty()||d.give_info!=n->disable' in graph
 assert 'info_effect(*reply)' in graph and 'info_effect(*terminal)' in graph
 shape=read('adapters/openxray16/stock_script_shape_lua.hpp')
