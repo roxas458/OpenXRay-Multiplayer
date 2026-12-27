@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 // Owner-thread native bookkeeping; never serialize a campaign object pointer or its local u16 ID.
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/equipment.hpp"
@@ -155,7 +156,7 @@ inline Lines panel(bool host,const std::vector<AgentState>& agents,const std::ve
         nearby.emplace_back(sq,&a);
         (a.kind==AgentKind::stalker?stalkers:mutants)++; if(a.life==AgentLife::alive && a.hostile_to_host) ++enemies;
     }
-    std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+    ranked_prefix(nearby,3,[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
     Lines out={host?"OXRMP | HOST CAMPAIGN":"OXRMP | HOST CAMPAIGN (read-only)",
         "Observed: Stalkers "+std::to_string(stalkers)+"  Mutants "+std::to_string(mutants)+"  Hostile "+std::to_string(enemies)};
     for(std::size_t i=0;i<nearby.size() && i<3;++i) {

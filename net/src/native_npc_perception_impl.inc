@@ -48,7 +48,7 @@ bool flush_native_npc_perception(ENetPeer* peer,Probe& p,Clock::time_point now){
             double d=0.;for(unsigned axis=0;axis<3;++axis){const double dx=double(pose->cm[axis])-actor.identity->body.position[axis];d+=dx*dx;}
             if(d<=16000.*16000.)ranked.emplace_back(d,projected);
         }
-        std::sort(ranked.begin(),ranked.end(),[](const auto& a,const auto& b){return std::tie(a.first,a.second.id)<std::tie(b.first,b.second.id);});
+        ranked_prefix(ranked,np::max_rows,[](const auto& a,const auto& b){return std::tie(a.first,a.second.id)<std::tie(b.first,b.second.id);});
         // A multi-part row is an indivisible actual observation. Keep a
         // nearest prefix within one ordinary scene packet, never silently
         // truncate its partitions or fragment an old cycle receipt.

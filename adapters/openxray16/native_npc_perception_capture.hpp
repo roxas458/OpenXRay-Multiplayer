@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 #include "oxrmp/native_npc_perception.hpp"
 #include "campaign_native.hpp"
 #include "native_creature_cycle.hpp"
@@ -143,7 +144,7 @@ inline void update(CActor& actor)noexcept{
                 const auto distance=corpse_pose::distance_cm2(center,npc.incarnation->position);
                 if(distance<=corpse_pose::relevance_cm*corpse_pose::relevance_cm)ranked.emplace_back(distance,npc.incarnation->id);
             }
-            std::sort(ranked.begin(),ranked.end());
+            ranked_prefix(ranked,16);
             for(std::size_t i=0;i<ranked.size()&&i<16;++i)sight_candidates.insert(ranked[i].second);
         }
         np::HostRows rows;rows.reserve(subjects.size());

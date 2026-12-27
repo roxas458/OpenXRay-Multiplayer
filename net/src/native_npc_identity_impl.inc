@@ -14,8 +14,7 @@ std::optional<native_npc_identity::Rows> native_npc_identity_near(const native_g
         // for its local camera height/interpolation; never invent missing labels.
         if(sq<=16000.0*16000.0)nearby.emplace_back(sq,&id);
     }
-    std::sort(nearby.begin(),nearby.end(),[](const auto& a,const auto& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
-    if(nearby.size()>names::max_rows)nearby.resize(names::max_rows);
+    ranked_prefix(nearby,names::max_rows,[](const auto& a,const auto& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
     names::Rows out;out.reserve(nearby.size());for(const auto& item:nearby)out.push_back(*item.second);
     std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.id<b.id;});return out;
 }

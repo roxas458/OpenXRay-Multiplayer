@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/ranked_prefix.hpp"
 // Owned explicitly by the verified serverless map stage. No autonomous scheduler,
 // script, hitbox, AI, Level.Objects registration, control entity or stock spawn.
 #include "oxrmp/endpoint.hpp"
@@ -589,7 +590,6 @@ class Scene final {
         for(const auto& r:rows->rows){if(!current_life(r.id,LifePhase::living))continue;const auto p=position(npc_scene::pose(r));
             const float dist=Device.vCameraPosition.distance_to_sqr(p);
             if(dist<=150.f*150.f&&bounds.contains(p))nearby.emplace_back(dist,&r);}
-        std::sort(nearby.begin(),nearby.end(),[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
         std::size_t living_limit=32; // preserve the old non-native observer budget
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         living_limit=guest_actor::scene_rows::max_legacy_living;
@@ -600,7 +600,7 @@ class Scene final {
 #else
         (void)native_scene_budget;
 #endif
-        if(nearby.size()>living_limit)nearby.resize(living_limit);
+        ranked_prefix(nearby,living_limit,[](const Near& a,const Near& b){return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
         std::set<std::uint64_t> seen;for(const auto& n:nearby)seen.insert(n.second->id);
         for(auto it=pool_.begin();it!=pool_.end();)if(!seen.count(it->first))it=pool_.erase(it);else ++it;
         for(const auto& n:nearby){

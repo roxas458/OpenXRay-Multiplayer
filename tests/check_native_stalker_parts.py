@@ -49,7 +49,7 @@ ordered(endpoint,"queue(np::Op::subscribe)","queue(np::Op::subscribe_cycles)","q
 assert "(!row.extra.empty()&&a->kind!=AgentKind::stalker)" in endpoint
 impl=read("net/src/native_npc_perception_impl.inc")
 ordered(impl,"stage.parts?np::Op::parts_snapshot","np::for_recipient(current","cycles,stage.stalker,stage.parts","np::valid(projected)",
-        "std::sort(ranked.begin()","std::size_t bytes=np::wire::header","np::wire::row_size(op,r.second)","width>np::wire::limit-bytes",
+        "ranked_prefix(ranked,np::max_rows,","std::size_t bytes=np::wire::header","np::wire::row_size(op,r.second)","width>np::wire::limit-bytes",
         "bytes+=width;rows.push_back(r.second)","np::wire::encode({op")
 assert "f->op==np::Op::subscribe_parts&&!stage.parts" in impl and "f->op==np::Op::parts_snapshot&&!native_npc_perception_parts_requested" in impl
 state=read("net/src/native_guest_actor_state.inc")

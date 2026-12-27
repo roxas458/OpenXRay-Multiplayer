@@ -1,4 +1,5 @@
 #include "oxrmp/endpoint.hpp"
+#include "oxrmp/ranked_prefix.hpp"
 #include "agent_dirty_queue.hpp"
 #include "agent_repair_schedule.hpp"
 #include "agent_motion_pending.hpp"
