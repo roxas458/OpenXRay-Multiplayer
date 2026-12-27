@@ -90,7 +90,7 @@ bool Endpoint::submit_checkpoint_native_motion(const native_guest_role::LocalSou
     namespace rm=remote_native_motion;namespace nm=native_guest_motion;
     try{
         const auto actual=checkpoint_native_motion_view(owner);const auto now=Clock::now();const auto* grant=p_->checkpoint_guest_grant();
-        if(!actual||!grant||!nm::valid(wish)||p_->checkpoint_load_vote_blocks_guest())return false;
+        if(!actual||!grant||!nm::valid(wish)||(p_->checkpoint_load_vote_blocks_guest()||p_->checkpoint_sleep_blocks_guest()))return false;
         auto& local=*p_->checkpoint_motion_guest;
         if(!local.acknowledged||now<local.ack_at||now-local.ack_at>=rm::source_ttl||
            local.sent_wish==UINT64_MAX||local.wish_ordinal==UINT32_MAX||

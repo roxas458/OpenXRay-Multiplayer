@@ -8,7 +8,7 @@ bool Endpoint::handle_checkpoint_native_gift(const checkpoint_transfer::NativeRe
         state.pending.reset();const auto ack=p_->checkpoint_inventory_host_ack(*row,now);
         if(!ack||!rb::follows(request.ack,*ack)||now<pending.at||now-pending.at>=rg::ttl||
            row->inventory.pending||row->inventory.inflight||row->inventory.response||row->inventory.recovery||
-           p_->native_party_sleep_ticket||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_dialogue_blocks_inventory(*row,now)){
+           p_->native_party_sleep_active()||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_sleep_blocks(*row)||p_->checkpoint_dialogue_blocks_inventory(*row,now)){
             state.response=Impl::CheckpointGiftPeer::Completed{request,rg::Status::denied};return false;
         }
         state.inflight=true;rg::Status status=rg::Status::recovery;
@@ -25,7 +25,7 @@ bool Endpoint::checkpoint_native_gift_target_clear(const checkpoint_transfer::Na
     try{
         const auto* row=p_->checkpoint_inventory_owner(receipt,lease);const auto now=Clock::now();
         return row&&!row->gift.busy()&&!row->inventory.pending&&!row->inventory.inflight&&!row->inventory.response&&!row->inventory.recovery&&
-            !p_->native_party_sleep_ticket&&!p_->checkpoint_load_vote_blocks(*row)&&!p_->checkpoint_dialogue_blocks_inventory(*row,now);
+            !p_->native_party_sleep_active()&&!p_->checkpoint_load_vote_blocks(*row)&&!p_->checkpoint_sleep_blocks(*row)&&!p_->checkpoint_dialogue_blocks_inventory(*row,now);
     }catch(...){return false;}
 }
 bool Endpoint::revoke_checkpoint_native_gift_target_bag(const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease){
@@ -42,7 +42,7 @@ bool Endpoint::submit_checkpoint_native_gift(const native_guest_role::LocalSourc
         const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||!p_->remote||!p_->checkpoint_selected||!p_->checkpoint_motion_guest)return false;
         auto& local=*p_->checkpoint_motion_guest;auto& state=local.gift;
-        if(state.busy()||local.inventory.pending||state.sent==UINT64_MAX||p_->checkpoint_dialogue_blocks_inventory_guest(now)||p_->checkpoint_load_vote_blocks_guest())return false;
+        if(state.busy()||local.inventory.pending||state.sent==UINT64_MAX||p_->checkpoint_dialogue_blocks_inventory_guest(now)||p_->checkpoint_load_vote_blocks_guest()||p_->checkpoint_sleep_blocks_guest())return false;
         rg::Frame packet{rg::Op::intent,p_->checkpoint_selected->offer.token,p_->checkpoint_native.request_serial,state.sent+1,0,*ack,choice};
         bool sent=false;if(!p_->checkpoint_gift_send(p_->remote,*grant,packet,sent)||!sent)return false;
         ++state.sent;state.pending=packet;state.result=rg::Status::none;return true;

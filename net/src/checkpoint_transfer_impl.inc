@@ -88,6 +88,7 @@ struct CheckpointMotionHostLane{
 #include "checkpoint_native_gift_state.inc"
 #include "checkpoint_native_dialogue_state.inc"
 #include "checkpoint_native_load_vote_state.inc"
+#include "checkpoint_native_sleep_state.inc"
 struct CheckpointMotionPeer{
     std::optional<bootstrap::Token> subscribed;
     std::optional<native_guest_role::Frame> journal_subscription;JournalStream journal_cursor;
@@ -98,7 +99,7 @@ struct CheckpointMotionPeer{
         std::optional<remote_dialogue_watch::Key> key;
         std::optional<remote_dialogue_watch::Conversation> pending,sent;Clock::time_point at{};} watch;
 
-    CheckpointLoadVotePeer load_vote;
+    CheckpointLoadVotePeer load_vote;CheckpointSleepPeer sleep;
     std::uint64_t received_reliable{},received_wish{},sent_reliable{};
     std::optional<CheckpointMotionHostLane> lane;
     std::optional<native_guest_role::Frame> scene_subscription;
@@ -140,7 +141,7 @@ struct CheckpointMotionGuest{
     std::uint64_t party_request_serial{};Clock::time_point party_requested_at{};
     remote_live_scene::party::Mirror party_mirror;
 
-    CheckpointInventoryGuest inventory;CheckpointBagGuest bag_edition;CheckpointGiftGuest gift;CheckpointDialogueGuest dialogue;CheckpointLoadVoteGuest load_vote;
+    CheckpointInventoryGuest inventory;CheckpointBagGuest bag_edition;CheckpointGiftGuest gift;CheckpointDialogueGuest dialogue;CheckpointLoadVoteGuest load_vote;CheckpointSleepGuest sleep;
     bool current(Clock::time_point now)const noexcept{
         if(!owner.alive()||now<started)return false;
         return feedback?now>=received&&now-received<remote_native_motion::source_ttl:now-started<remote_native_motion::subscribe_timeout;
@@ -240,6 +241,7 @@ struct CheckpointPeer{
     std::optional<CheckpointPendingLink> pending_link;std::optional<CheckpointLateFirstHost> late_first;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
+std::optional<CheckpointHostSleep> checkpoint_sleep;std::uint64_t checkpoint_sleep_last_ticket{};
 std::optional<CheckpointHostLoadVote> checkpoint_load_vote;std::uint64_t checkpoint_load_vote_last_ticket{};
 std::uint32_t checkpoint_dialogue_event_sequence{};std::deque<native_guest_dialogue::Event> checkpoint_dialogue_host_events;
 // Actual native census + animation source from the current host owner frame.
@@ -288,6 +290,7 @@ bool checkpoint_source_current()const noexcept{
         checkpoint_source->campaign==checkpoint_attachment->campaign&&checkpoint_same_profile(checkpoint_source->target,checkpoint_attachment->target));
 }
 void checkpoint_revoke()noexcept{
+    if(checkpoint_sleep_active())(void)checkpoint_sleep_cancel(checkpoint_sleep->ticket);
     if(checkpoint_load_vote&&checkpoint_load_vote->ballot.blocked())(void)checkpoint_load_vote->ballot.cancel(checkpoint_load_vote->ballot.ticket());
     for(auto& row:checkpoint_peers)enet_peer_disconnect_now(row.first,0);
     checkpoint_peers.clear();checkpoint_source.reset();checkpoint_dialogue_host_events.clear();checkpoint_dialogue_event_sequence=0;
@@ -300,7 +303,7 @@ void checkpoint_stop_attached()noexcept{
     checkpoint_attachment.reset();checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_session=checkpoint_serial=0;
 }
 void checkpoint_drop(ENetPeer* peer){
-    checkpoint_peers.erase(peer);enet_peer_disconnect_now(peer,0);checkpoint_load_vote_refresh(Clock::now());
+    checkpoint_peers.erase(peer);enet_peer_disconnect_now(peer,0);checkpoint_load_vote_refresh(Clock::now());checkpoint_sleep_refresh(Clock::now());
 }
 bool checkpoint_client_current(Clock::time_point now)const noexcept{
     namespace ct=checkpoint_transfer;
@@ -489,6 +492,7 @@ bool checkpoint_motion_host_open(const CheckpointPeer& row,Clock::time_point now
 #include "checkpoint_dialogue_watch_impl.inc"
 #include "checkpoint_native_load_vote_impl.inc"
 #include "checkpoint_native_gift_impl.inc"
+#include "checkpoint_native_sleep_impl.inc"
 bool checkpoint_native_host_continuation(const ENetPeer* peer,const CheckpointPeer& row,Clock::time_point now)const noexcept{
     namespace ct=checkpoint_transfer;namespace rm=remote_native_motion;namespace nr=native_guest_role;
     try{
@@ -612,7 +616,7 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
         auto& lane=*transport.lane;const auto& input=*frame.wish;
         if(!observer_action::same(lane.member,grant->binding())||!nr::follows(input.scope,lane.scope)||
            input.solved.role!=lane.solved.role)return false;
-        if(native_party_sleep_active()||checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
+        if(native_party_sleep_active()||checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
         const auto received=nm::millis(now);
         if(lane.acknowledged&&rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at)&&
            nm::exact_ack(input,lane.acknowledged->frame)){
@@ -1166,6 +1170,7 @@ bool service_checkpoint_transfer(const ENetEvent& e){
         }
         if(e.type==ENET_EVENT_TYPE_CONNECT){
             if(server){
+                if(checkpoint_sleep_active()){enet_peer_disconnect_now(e.peer,0);return true;}
                 if(checkpoint_load_vote){checkpoint_load_vote->ballot.expire(Clock::now());
                     if(checkpoint_load_vote->ballot.blocked()){enet_peer_disconnect_now(e.peer,0);return true;}}
                 if(e.data!=ct::capability||!checkpoint_peer_address(e.peer)||!checkpoint_source_current()||
@@ -1176,7 +1181,7 @@ bool service_checkpoint_transfer(const ENetEvent& e){
         }
         if(e.type==ENET_EVENT_TYPE_DISCONNECT){
             if(!server)return false;
-            checkpoint_peers.erase(e.peer);checkpoint_load_vote_refresh(Clock::now());return true;
+            checkpoint_peers.erase(e.peer);checkpoint_load_vote_refresh(Clock::now());checkpoint_sleep_refresh(Clock::now());return true;
         }
         if(e.type!=ENET_EVENT_TYPE_RECEIVE)return true;
         std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
@@ -1227,6 +1232,10 @@ bool service_checkpoint_transfer(const ENetEvent& e){
             if(service_checkpoint_journal(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
         }
+        if(remote_native_sleep::wire::prefix(packet->data,packet->dataLength)){
+            if(service_checkpoint_sleep(e,packet->data,packet->dataLength))return true;
+            if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
         if(remote_native_load_vote::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_load_vote(e,packet->data,packet->dataLength))return true;
             if(server){checkpoint_drop(e.peer);return true;}return false;
@@ -1273,7 +1282,7 @@ bool flush_checkpoint_pending_link(ENetPeer* peer,CheckpointPeer& row,const remo
 void flush_checkpoint_transfer(Clock::time_point now){
     namespace ct=checkpoint_transfer;
     if(!checkpoint_source_current()){checkpoint_revoke();return;}
-    checkpoint_load_vote_refresh(now);
+    checkpoint_load_vote_refresh(now);checkpoint_sleep_refresh(now);
     for(auto it=checkpoint_peers.begin();it!=checkpoint_peers.end();){
         auto current=it++;auto* peer=current->first;auto& row=current->second;
         try{
@@ -1316,6 +1325,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
             if(row.phase==ct::Phase::complete&&row.confirmed){
                 if(!flush_checkpoint_pending_link(peer,row,*grant)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_load_vote(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
+                if(!flush_checkpoint_sleep(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_inventory(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_bag(peer,row,*grant,now)){checkpoint_drop(peer);continue;}
                 if(!flush_checkpoint_gift(peer,row,*grant,now)){checkpoint_drop(peer);continue;}

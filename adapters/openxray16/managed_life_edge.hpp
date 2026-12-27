@@ -46,6 +46,7 @@ class ManagedLife final {
     std::optional<WoundClock> wound_;
     bool terminal_=false;
 public:
+    bool observed_positive()const noexcept{return last_&&last_->role.alive()&&last_->body.alive()&&last_->step&&last_->ack;}
     void gap()noexcept{last_.reset();wound_.reset();}
     void ack_gap()noexcept{last_.reset();} // actual owned clock only; hard owner gaps use gap()
     // Called only after the actual durable native wound clock completed on

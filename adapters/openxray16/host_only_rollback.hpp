@@ -3,6 +3,7 @@
 #include "save_world_witness.hpp"
 #include "pending_inventory_activation.hpp"
 #include "managed_life_edge.hpp"
+#include "oxrmp/remote_member_auth.hpp"
 
 namespace oxrmp::host_only_rollback {
 // Host-only eligibility, NOT a load ticket or a rescue participant. All four
@@ -29,6 +30,7 @@ struct Candidate {
     party_disk::Pinned image; // already captured immutable native writer bytes, no second permanent copy
     std::filesystem::path transfer; // trusted locally configured directory only
     bool managed_supplies=false; // local trusted restore format at the actual native writer
+    bool authenticated_remote=false; // exact launcherless common native writer, no guest.member fallback
 };
 // Output is intentionally metadata, not a path, pinned image, authorization
 // token or engine load command. It indicates eligibility for a future separate
@@ -72,14 +74,27 @@ inline std::optional<personal::CheckpointMember> local_checkpoint(const Candidat
         const auto declared=dropin_local::detail::discover_unlocked(c.transfer);
         if(!declared||!dropin_local::same(*declared,m)||!c.image||c.image->bytes.size()!=m.base.byte_count||
            !dropin_local::io::private_dir(c.transfer)||!dropin_local::io::private_dir(c.transfer.parent_path()))return {};
-        const auto member=dropin_member::binding(c.transfer,m.target,m.campaign);
-        if(!member)return {};
+        const auto member=c.authenticated_remote?std::optional<personal::Binding>{}:dropin_member::binding(c.transfer,m.target,m.campaign);
+        if(!c.authenticated_remote&&!member)return {};
         const auto file=c.transfer/(m.slot+".scop");
         if(!dropin_local::io::ordinary(file,false)||std::filesystem::hard_link_count(file)!=1||
            c.image->bytes.size()<=sizeof(checkpoint_file::Header))return {};
         checkpoint_file::Header h{};std::memcpy(h.data(),c.image->bytes.data(),sizeof(h));
         if(!checkpoint_file::verify(file,h,c.image->bytes.data()+sizeof(h),c.image->bytes.size()-sizeof(h)))return {};
         const personal::Store store(c.transfer.parent_path());
+        if(c.authenticated_remote){
+            if(!c.managed_supplies)return {};
+            // The approved invitation list is capacity only. The actual
+            // complete closed independent saved group is the enrolled party.
+            const auto approved=remote_member_auth::members(remote_member_auth::Role::host,m.target,m.campaign,true);
+            if(!approved)return {};
+            auto group=store.load_closed_checkpoint(m.target,m.campaign,key(m),*approved);
+            pending_inventory::Roster roster;for(const auto& row:group.members)roster.push_back(row.key);
+            if(!pending_inventory::exact_group(group,roster,true)||group.members.empty())return {};
+            // This local representative is only a comparison witness. All
+            // independent member rows, including offline ones, are pinned.
+            const auto selected=group.members.front();if(complete)*complete=std::move(group.members);return selected;
+        }
         auto group=store.load_checkpoint(m.target,m.campaign,key(m));
         // The current recovery route returns to the same single-pair observer
         // inventory runtime as ordinary startup. A generically valid group
@@ -302,7 +317,7 @@ public:
             pending_inventory::Members party;
             const auto group=local_checkpoint(c,&party);
             result.eligible=native_source(owner,c)&&group&&matching_member(saved->member,*group)&&pending_inventory::same_members(saved->party,party);
-            const bool automatic=std::any_of(present_.begin(),present_.end(),[&](const auto& row){return row&&row->role.alive()&&
+            const bool automatic=c.authenticated_remote||std::any_of(present_.begin(),present_.end(),[&](const auto& row){return row&&row->role.alive()&&
                 row->body.alive()&&row->link.alive()&&now>=row->at&&now-row->at<250;});
             if(result.eligible)confirmed_=ConfirmedDeath(owner,std::move(saved->candidate),std::move(saved->member),std::move(saved->party),false,automatic);
             forget_presence();

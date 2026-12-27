@@ -170,6 +170,39 @@ public:
         })?result:se::Result::unavailable;
     }
 #endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    // The original UI, scheduler and stock clock hooks may run before the
+    // normal Level owner tick. Borrow the exact current/previous Book only
+    // inside this specific sleep transaction, never as visual authority.
+    template<class Call>bool sleep_condition_frame(Call&& cb)noexcept{
+        if(!owner_.owner_thread()||owner_.idle()||condition_borrow_)return false;
+        struct End{bool& flag;~End(){flag=false;}} end{condition_borrow_};condition_borrow_=true;
+        if(!condition_cohort_current())return false;
+        return owner_.frame([&](Registry& registry,const Borrow&){return cb(registry);})&&condition_cohort_current();
+    }
+    template<class Visitor>bool visit_sleep_party(Visitor&& inspect)noexcept{
+        return sleep_condition_frame([&](Registry& r){return r.visit_remote_sleep_party(inspect);});
+    }
+    template<class Callback>bool with_sleep_party(const std::vector<Lease>& expected,Callback&& cb)noexcept{
+        return sleep_condition_frame([&](Registry& r){return r.with_remote_sleep_party(expected,cb);});
+    }
+    std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const noexcept{
+        const auto* borrow=owner_.borrow();return borrow&&borrow->endpoint?borrow->endpoint->checkpoint_native_sleep_vote(lease,ticket):std::nullopt;
+    }
+    bool cancel_sleep_plan(const Lease& lease,const managed_sleep::Scope& exact)noexcept{
+        if(!exact.role.alive())return true; // retired exact private role destroyed its own plan
+        if(!owner_.owner_thread()||owner_.idle())return false;
+        return owner_.frame([&](Registry& r,const Borrow&){return r.sleep_cancel_prepared(lease,exact);});
+    }
+    bool cancel_sleep_vote(const Lease& lease,std::uint64_t ticket)noexcept{
+        const auto* borrow=owner_.borrow();
+        if(!borrow||!borrow->endpoint)return !lease.alive();
+        const auto vote=borrow->endpoint->checkpoint_native_sleep_vote(lease,ticket);
+        if(!vote)return !lease.alive();
+        if(native_party_sleep::terminal(*vote))return true;
+        return borrow->endpoint->cancel_checkpoint_native_sleep(ticket);
+    }
+#endif
     template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;

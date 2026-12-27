@@ -84,7 +84,7 @@ reg=read('adapters/openxray16/managed_sleep_registry.inc')
 ordered(reg,'bag->wounds->rows.empty()','bag->metabolism->radiation_bits','row->managed->psy_known!=bag->psy_health_bits.has_value()',
         'prepare_sleep(step,hours,before_game,bag->psy_health_bits)','std::optional<u32> resulting_psy;',
         'row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()','commit_sleep(step,before_game,after_game,resulting_psy)',
-        'managed_medkit_inventory(*row)','resulting_psy.has_value()!=prepared.bag.psy_health_bits.has_value()',
+        'sleep_inventory(*row,step)','resulting_psy.has_value()!=prepared.bag.psy_health_bits.has_value()',
         'actual->psy_health_bits!=resulting_psy','expected.psy_health_bits=resulting_psy','*actual==expected')
 assert 'psy_health_bits.reset()' not in reg
 print('MANAGED_SLEEP_PSY_SOURCE_OK exact original elapsed stock psyche recovery for each known durable V6 guest, same private consumed clock, no legacy profile upgrade')

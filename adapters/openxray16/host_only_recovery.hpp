@@ -10,6 +10,7 @@ inline std::string slot_name(const bootstrap::BaselineId& b){
 }
 struct Context {Owner owner;Profile target;std::filesystem::path transfer;bool managed_supplies=false;
     std::optional<personal::StarterKit> first_kit{}; // explicit local provisioning mode, never supplied by a peer
+    bool authenticated_remote=false;
 };
 struct StockFacts {party_profile::World world;personal::Guid campaign;personal::CheckpointKey key;std::uint16_t actor=UINT16_MAX;};
 struct Command {std::string slot;std::uint64_t ticket{};};
@@ -31,12 +32,13 @@ class Resume final {
 public:
     Resume(Resume&&)=default;Resume& operator=(Resume&&)=default;
     Resume(const Resume&)=delete;Resume& operator=(const Resume&)=delete;
+    bool authenticated_remote()const noexcept{return source_.authenticated_remote;}
     bool current(const Context& live,const StockFacts& actual)const noexcept{
         try{
             auto expected=restored_;expected.world_epoch=live.owner.world_epoch;
             const auto& m=source_.package;
             if(!live.owner.same(expected)||live.owner.world_epoch<=previous_world_||
-                live.managed_supplies!=source_.managed_supplies||live.transfer!=source_.transfer||
+                live.managed_supplies!=source_.managed_supplies||live.authenticated_remote!=source_.authenticated_remote||live.transfer!=source_.transfer||
                 live.target.game!=m.target.game||live.target.protocol!=m.target.protocol||
                 live.target.adapter!=m.target.adapter||live.target.manifest!=m.target.manifest||
                 !(actual.world==m.world)||actual.campaign!=m.campaign||actual.actor!=restored_.actor_id||
@@ -81,7 +83,7 @@ class Recovery final {
     bool profile_matches(const Context& live)const{
         const auto& c=death_->candidate_;
         const auto& a=live.target;const auto& b=c.package.target;
-        return live.managed_supplies==c.managed_supplies&&live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
+        return live.managed_supplies==c.managed_supplies&&live.authenticated_remote==c.authenticated_remote&&live.transfer==c.transfer&&a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
     }
     bool group_exact()const{
         pending_inventory::Members party;const auto group=local_checkpoint(death_->candidate_,&party);
@@ -121,6 +123,7 @@ public:
         phase_=Phase::idle;engine_event_=fenced_=false;death_.reset();resume_.reset();command_.reset();saves_.clear();queued_at_=0;
     }
     std::optional<Resume> take_resume() noexcept {auto value=std::move(resume_);resume_.reset();return value;}
+    bool authenticated_remote()const noexcept{return death_&&death_->candidate_.authenticated_remote;}
     bool automatic()const noexcept{return death_&&death_->automatic_;}
     bool managed()const noexcept{return death_&&death_->managed_;}
     bool offered()const noexcept{return phase_==Phase::offered;}

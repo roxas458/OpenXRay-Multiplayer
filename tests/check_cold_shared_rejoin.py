@@ -14,7 +14,7 @@ ordered(reader,"private_route_native::load_input(","native_shutdown()","private_
         "!r.manual_rejoin","!cross_load","managed_requested()","wants_campaign()","checkpoint_options::shared()",
         "io::separate(","ColdLoad::input(","scene_serial(&Level())","managed_first_kit()")
 context=between(rollback,"std::optional<host_only_rollback::Context> observer_context(","bool safe_recovery_slot(")
-ordered(context,"observer_owner(closed)","dropin_local::configured()","pending_inventory::managed_requested()","pending_inventory::managed_first_kit()")
+ordered(context,"observer_owner(closed,authenticated_remote)","dropin_local::configured()","pending_inventory::managed_requested()","pending_inventory::managed_first_kit()")
 publish=between(rollback,"bool publish_local()","void host_save_completed()")
 ordered(publish,"if(!exact_native_witness)","r.manual_rejoin->pristine_first()","observer_context()","host_loaded_checkpoint()","publication_current(",
         "personal_checkpoint_native::seal(","dropin_local::publish(","unused_sealed()","await_first(")

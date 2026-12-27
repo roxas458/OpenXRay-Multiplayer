@@ -170,7 +170,7 @@ inline std::optional<std::vector<Membership>> current()noexcept{
         // Complete current native cohort, not a local first guest. The
         // actual solved owner, zone and host position are independently
         // verified for EACH member and must identify one common shape.
-        const bool present=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             ++visited;
             const auto scope=detail::world();if(!scope||!lease.alive()||lease.session()!=scope->epoch||lease.world()!=scope->generation||
@@ -232,7 +232,15 @@ inline std::optional<std::vector<Membership>> current()noexcept{
             const auto after=detail::world();if(!after||!(*after==*scope))return;
             if(!result.empty()&&(!(result.front().world==*scope)||!result.front().zone.same(*common)))return;
             result.push_back(Membership{lease,pose,solved.step,*scope,*common});
-        });
+        };
+        bool present=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+        if(native_guest_host_runtime::remote_manual_load_required()){
+            if(!native_guest_host_runtime::runtime().idle())return {};
+            present=native_guest_host_runtime::remote_pending::native_owner().visit_sleep_party(inspect);
+        }else
+#endif
+        present=native_guest_host_runtime::visit_managed_sensory_party(inspect);
         if(!present||result.empty()||result.size()!=visited||result.size()>bootstrap::max_managed_guests)return {};
         const auto after=detail::world();if(!after)return {};
         for(const auto& row:result)if(!detail::watched(row.zone)||!(*after==row.world))return {};

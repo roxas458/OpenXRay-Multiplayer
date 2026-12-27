@@ -1,7 +1,56 @@
 // Inside the matched contact Registry. All method calls come from the
 // owner-thread sleep coordinator, never directly from a peer request.
 private:
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+// Exact attached active condition owner, not the partial read-only visual
+// cohort. The outer Registry frame protects private row/Handoff lifetimes.
+std::optional<std::vector<Endpoint::NativePartyMember>> remote_sleep_members(){
+    if(thread_!=std::this_thread::get_id()||!frame_active_||!remote_pending_mode_||!gate_ready()||!open()||staging_||
+       !prepared_clients_exact()||Device.Paused()||g_bRendering||party_rollback::actions_blocked()||!party_rollback::native_custody_clear())return {};
+    const auto party=endpoint_.checkpoint_native_condition_party();
+    if(!party||party->empty()||party->size()>bootstrap::max_managed_guests||
+       std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return {};
+    for(const auto& member:*party){
+        Row* r=nullptr;for(auto& row:rows_)if(row&&row->lease.same_lifetime(member.lease)){
+            if(r)return {};r=&*row;
+        }
+        if(!r||!r->actor||!observer_action::same(r->member,member.binding)||!r->managed||!r->managed->solved||
+           !r->managed->story||!r->participant||!remote_inventory_world(*r)||!remote_inventory_receipt(*r)||
+           !acknowledged_motion(handle(*r),member.lease,member.binding,r->managed->exact))return {};
+    }
+    return party;
+}
+bool remote_sleep_party_current(const std::vector<Lease>& expected){
+    const auto party=remote_sleep_members();if(!party||party->size()!=expected.size())return false;
+    for(const auto& row:*party)
+        if(std::count_if(expected.begin(),expected.end(),[&](const auto& lease){return lease.same_lifetime(row.lease);})!=1)return false;
+    return true;
+}
+Row* remote_sleep_row(const Lease& lease,bool stationary){
+    const auto party=remote_sleep_members();if(!party)return nullptr;
+    for(const auto& member:*party)if(member.lease.same_lifetime(lease))for(auto& slot:rows_)
+        if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->managed->remote_active){
+            const auto h=handle(*slot);const auto exact=slot->managed->exact;const auto role=slot->managed->role_life.mark();
+            const auto sample=solved_body_observation(h,lease,member.binding,exact);
+            const auto motion=guest_story::native::verified_managed_motion_scope(*slot->managed->story,controller_witness(h,lease,member.binding));
+            auto* r=find(h);if(!sample||!motion||!guest_story::same_owner_scope(*motion,exact)||!r||!r->managed||!r->participant||
+               !r->participant->actor_||!r->participant->actor_->g_Alive()||!r->managed->solved||!r->managed->role_life.mark().same(role))return nullptr;
+            const auto pose=native_observation(*r);const auto& solved=*r->managed->solved;
+            if(!pose||!pose->body.health||guest_motion::living_health(r->participant->actor_->GetfHealth())!=std::optional<u16>{pose->body.health}||
+               !(pose->body==sample->sample.body)||pose->pitch!=sample->sample.pitch||
+               !(native_guest_actor::game_identity(*pose)==member.acknowledged.scope.identity)||
+               sample->solved.role!=member.acknowledged.solved.role||sample->solved.step<member.acknowledged.solved.step||
+               sample->solved.step!=solved.step||solved.step!=r->managed->applied_step)return nullptr;
+            if(stationary&&(!solved.grounded||solved.stance!=guest_motion::Box::standing||solved.moving||solved.jumping))return nullptr;
+            return r;
+        }
+    return nullptr;
+}
+#endif
 Row* sleep_row(const Lease& lease){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return remote_sleep_row(lease,true);
+#endif
     bool visited=false;
     if(!visit_managed_zone_member(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
         const Observation&,const guest_motion::SolvedBody& solved){visited=exact.same_lifetime(lease)&&solved.step&&solved.grounded&&solved.stance==guest_motion::Box::standing&&!solved.moving&&!solved.jumping;} )||!visited)return nullptr;
@@ -19,6 +68,10 @@ Row* sleep_reborrow(const Handle& h,const Lease& lease,const managed_sleep::Scop
 }
 bool sleep_effect_clear(const Row& r)const noexcept{
     const auto& m=*r.managed;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_&&(!m.remote_active||m.remote_active->inventory_medkit||m.remote_active->inventory_pickup||
+       m.remote_active->inventory_receipt||m.independent_ground))return false;
+#endif
     return m.held&&m.started&&!m.closing&&m.ruck&&m.wound_bound&&m.wound_known&&m.metabolism_known&&!m.wound_capture_fault&&
         !m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending()&&!m.controller.zone_pull_pending()&&!m.medkit.active()&&!r.participant->wound_medicine_.active()&&
         !m.medkit_request&&!m.drop_pending&&!m.jacket_pending&&!m.jacket_drop_pending&&!m.echo_pending&&!m.echo_drop_pending&&!m.medusa_pending&&!m.box_pending&&!m.medkit_fault&&
@@ -28,7 +81,35 @@ bool sleep_effect_clear(const Row& r)const noexcept{
 #endif
         ;
 }
+std::optional<personal::State> sleep_inventory(Row& r,u64 step){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return remote_inventory_capture(r,step);
+#endif
+    return managed_medkit_inventory(r);
+}
 public:
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+template<class Callback>bool with_remote_sleep_party(const std::vector<Lease>& expected,Callback&& cb){
+    if(frame_active_||thread_!=std::this_thread::get_id())return false;
+    struct End{bool& flag;~End(){flag=false;}} end{frame_active_};frame_active_=true;
+    return remote_sleep_party_current(expected)&&cb(*this,expected)&&remote_sleep_party_current(expected);
+}
+template<class Visitor>bool visit_remote_sleep_party(Visitor&& inspect){
+    if(frame_active_||thread_!=std::this_thread::get_id())return false;
+    struct End{bool& flag;~End(){flag=false;}} end{frame_active_};frame_active_=true;
+    const auto party=remote_sleep_members();if(!party)return false;
+    std::vector<Lease> expected;
+    for(const auto& member:*party)expected.push_back(member.lease);
+    for(const auto& member:*party){
+        auto* r=remote_sleep_row(member.lease,true);if(!r||!r->actor||!r->participant||!r->managed||!r->managed->solved)return false;
+        const auto pose=native_observation(*r);if(!pose)return false;
+        inspect(static_cast<const CActor&>(*r->participant->actor_),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),
+            member.lease,*pose,*r->managed->solved,true);
+        if(!remote_sleep_party_current(expected)||!remote_sleep_row(member.lease,true))return false;
+    }
+    return remote_sleep_party_current(expected);
+}
+#endif
 // Independent complete endpoint roster proof before/after the owner
 // transaction. Unlike the pre-clock geometry witness, this does not need
 // the old solved HP after a real condition commit changed it. Per-member
@@ -58,7 +139,7 @@ std::optional<SleepPrepared> sleep_prepare(const Lease& lease,std::uint8_t hours
     if(!exact.valid()||!row->participant->body_native_exact(step))return {};
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)||step!=row->managed->solved->step||!row->participant->wound_clock_current(step))return {};
-    const auto bag=managed_medkit_inventory(*row);
+    const auto bag=sleep_inventory(*row,step);
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)||!bag||!bag->wounds||!bag->metabolism||!bag->wounds->rows.empty()||bag->wounds->bleeding||
        bag->metabolism->radiation_bits||row->managed->psy_known!=bag->psy_health_bits.has_value()||
@@ -90,7 +171,7 @@ bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_ga
     // Native condition provider changed only permitted health/metabolism/psyche;
     // prove the complete real private ruck and unchanged durable equipment,
     // money, hand slot, wounds and logical IDs. No mint/debit on sleeping.
-    const auto actual=managed_medkit_inventory(*row);
+    const auto actual=sleep_inventory(*row,step);
     row=sleep_reborrow(h,lease,prepared.scope);
     if(!row||!sleep_effect_clear(*row)||!actual||!actual->metabolism||actual->health!=*hp||
        resulting_psy.has_value()!=prepared.bag.psy_health_bits.has_value()||actual->psy_health_bits!=resulting_psy)return false;
@@ -123,6 +204,12 @@ bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exa
 bool sleep_wake_current(const Lease& lease,const managed_sleep::Scope& exact,u64 settled_step){
     if(!settled_step||!exact.valid())return false;
     u64 observed{};
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_){
+        auto* current=remote_sleep_row(lease,false);if(!current||!current->managed->solved||current->managed->solved->step<=settled_step)return false;
+        observed=current->managed->solved->step;
+    }else
+#endif
     if(!visit_managed_zone_member(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& current,
         const Observation&,const guest_motion::SolvedBody& solved){if(current.same_lifetime(lease)&&solved.step>settled_step)observed=solved.step;})||!observed)return false;
     for(auto& slot:rows_)if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->participant&&sleep_scope(*slot).same(exact)){
@@ -131,7 +218,7 @@ bool sleep_wake_current(const Lease& lease,const managed_sleep::Scope& exact,u64
         auto* row=sleep_reborrow(h,lease,exact);
         if(!row||!row->managed->held||row->managed->closing||row->managed->wound_capture_fault||!row->managed->wound_known||
            !row->managed->metabolism_known||!row->participant->actor_||!row->participant->wound_clock_current(step))return false;
-        const auto actual=managed_medkit_inventory(*row);
+        const auto actual=sleep_inventory(*row,step);
         row=sleep_reborrow(h,lease,exact);
         if(!row||!row->participant->actor_||!actual||!actual->wounds||!actual->metabolism||!row->participant->wound_clock_current(step))return false;
         const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());
@@ -157,7 +244,27 @@ bool sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)
     }
     return !exact.role.alive();
 }
-std::optional<std::uint64_t> sleep_request(const std::vector<Lease>& leases,std::uint8_t hours){return endpoint_.request_native_party_sleep(leases,hours);}
-std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const{return endpoint_.native_party_sleep_vote(lease,ticket);}
-bool sleep_begin(const std::vector<Lease>& leases,std::uint64_t ticket){return endpoint_.begin_native_party_sleep(leases,ticket);}
-bool sleep_finish(const std::vector<Lease>& leases,std::uint64_t ticket){return endpoint_.finish_native_party_sleep(leases,ticket);}
+std::optional<std::uint64_t> sleep_request(const std::vector<Lease>& leases,std::uint8_t hours){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return endpoint_.request_checkpoint_native_sleep(leases,hours);
+#endif
+    return endpoint_.request_native_party_sleep(leases,hours);
+}
+std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const{
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return endpoint_.checkpoint_native_sleep_vote(lease,ticket);
+#endif
+    return endpoint_.native_party_sleep_vote(lease,ticket);
+}
+bool sleep_begin(const std::vector<Lease>& leases,std::uint64_t ticket){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return endpoint_.begin_checkpoint_native_sleep(leases,ticket);
+#endif
+    return endpoint_.begin_native_party_sleep(leases,ticket);
+}
+bool sleep_finish(const std::vector<Lease>& leases,std::uint64_t ticket){
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+    if(remote_pending_mode_)return endpoint_.finish_checkpoint_native_sleep(leases,ticket);
+#endif
+    return endpoint_.finish_native_party_sleep(leases,ticket);
+}

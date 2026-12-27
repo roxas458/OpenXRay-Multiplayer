@@ -410,5 +410,73 @@ int main(int argc,char** argv){
     CHECK(party_edge&&party_gate.confirm_managed(owner,hor::Life::alive,*party_edge));
     auto party_death=party_gate.take_death();CHECK(party_death&&party_restore.offer(std::move(*party_death)));
     CHECK(party_restore.managed()&&party_restore.current_dead(managed_live,hor::Life::alive,1001));
+#ifdef _WIN32
+    // Authenticated native campaign uses its actual DPAPI approved stable
+    // roster, not the legacy guest.member/guest.party fixture. A native
+    // death of the non-primary guest recovers both independent members.
+    {
+        const auto remote_root=root/"remote-authenticated";CHECK(dropin_local::io::make_private_leaf(remote_root));
+        const auto remote_transfer=remote_root/"transfer";const auto remote_campaign=dropin_local::initialize(remote_transfer);
+        CHECK(remote_campaign&&dropin_local::claim(remote_transfer,*remote_campaign));
+        auto first=remote_member_auth::enroll_host(profile,*remote_campaign,true);CHECK(first);
+        struct Revoke {
+            const Profile& profile;personal::Guid campaign;std::vector<personal::Guid> ids;
+            ~Revoke(){for(const auto& id:ids)(void)remote_member_auth::revoke(remote_member_auth::Role::host,profile,campaign,id,true);}
+        } revoke{profile,*remote_campaign,{first->member}};
+        auto second=remote_member_auth::enroll_host(profile,*remote_campaign,true);CHECK(second);revoke.ids.push_back(second->member);
+        const auto a=personal::bind_guest(profile,*remote_campaign,first->member),b=personal::bind_guest(profile,*remote_campaign,second->member);
+        CHECK(a&&b&&a->player()!=b->player());
+        personal::Store private_store(remote_root);
+        CHECK(private_store.join(*a,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::created);
+        CHECK(private_store.join(*b,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::created);
+        auto state_a=personal::managed_armed_starter(),state_b=state_a;state_a.money=78;state_b.money=98;
+        auto native_owner=owner;
+        checkpoint_file::Header header{UINT32_MAX,7,128};const std::string bytes="exact remote native group fixture";
+        const auto image=party_disk::capture(header.data(),bytes.data(),bytes.size());CHECK(image);
+        const bootstrap::BaselineId base{native_owner.epoch,native_owner.level,image->receipt,image->bytes.size(),1};
+        const auto manifest=dropin_local::describe(profile,world,*remote_campaign,base);CHECK(manifest);
+        auto world_sample=std::make_shared<save_world_witness::Sample>();world_sample->party={world,native_owner.epoch,native_owner.level,native_owner.actor_id,{1}};
+        world_sample->objects.push_back({native_owner.actor_id,UINT16_MAX,UINT16_MAX,1});world_sample->journal={1,0,8,90};world_sample->object_digest=91;
+        save_world_witness::Ledger remote_world;
+        const auto proof=remote_world.seal(world_sample,world_sample->party,*remote_campaign,base,1);
+        CHECK(proof&&dropin_local::publish(remote_transfer,*manifest,image));
+        CHECK(private_store.seal_checkpoint(profile,*remote_campaign,hor::key(*manifest),{{*a,1,state_a},{*b,1,state_b}}).status==personal::Status::created);
+        const hor::Candidate candidate{*manifest,*proof,image,remote_transfer,true,true};
+        hor::Context context{native_owner,profile,remote_transfer,true,{},true};
+        hor::Gate authenticated_gate;hor::Recovery authenticated_recovery;
+        CHECK(authenticated_gate.arm(native_owner,hor::Life::alive,candidate));
+        CHECK(authenticated_gate.managed_checkpoint_ready(native_owner,base,*a)&&authenticated_gate.managed_checkpoint_ready(native_owner,base,*b));
+        const auto& selected=a->player()<b->player()?*b:*a; // deliberately not representative/first
+        auto scope=secondary_scope;scope.identity.member=selected.player();
+        auto grant=secondary_ack;grant.scope=scope;
+        hor::ManagedLife native_life;lifetime::Owner rr,bb,ll;
+        CHECK(!native_life.observe(base,selected,world,scope,18,rr.mark(),bb.mark(),grant,31,true,1.f));
+        CHECK(native_life.observed_positive()&&authenticated_gate.present(native_life,ll.mark(),1000));
+        auto dead=native_life.observe(base,selected,world,scope,18,rr.mark(),bb.mark(),grant,32,false,0.f);
+        CHECK(dead&&authenticated_gate.confirm_managed(native_owner,hor::Life::alive,*dead));
+        CHECK(!authenticated_gate.confirm_managed(native_owner,hor::Life::alive,*dead));
+        auto terminal=authenticated_gate.take_death();
+        CHECK(terminal&&authenticated_recovery.offer(std::move(*terminal))&&authenticated_recovery.authenticated_remote()&&authenticated_recovery.automatic());
+        auto remote_cmd=authenticated_recovery.prepare(context,hor::Life::alive,saves,190,1010);CHECK(remote_cmd);
+        CHECK(authenticated_recovery.authorize(context,hor::Life::alive,remote_cmd->slot,190,1011));
+        auto native_pin=authenticated_recovery.loading(remote_cmd->slot.c_str());CHECK(native_pin==image);
+        CHECK(authenticated_recovery.input(remote_cmd->slot.c_str(),native_pin->bytes.data(),native_pin->bytes.size(),true));
+        const hor::StockFacts fact{world,*remote_campaign,hor::key(*manifest),native_owner.actor_id};
+        CHECK(authenticated_recovery.stock_loaded(remote_cmd->slot.c_str(),native_pin,fact)&&authenticated_recovery.event_ended(190));
+        int destination_story{},destination_actor{};auto destination=context;
+        destination.owner.story=&destination_story;destination.owner.actor=&destination_actor;destination.owner.world_epoch=0;
+        CHECK(authenticated_recovery.finish(destination,hor::Life::alive));
+        auto resume=authenticated_recovery.take_resume();
+        destination.owner.world_epoch=3;
+        CHECK(resume&&resume->authenticated_remote()&&resume->current(destination,fact));
+        // Host death also automatically restores an explicitly shared
+        // authenticated campaign if both enrolled members are currently absent.
+        hor::Gate absent_gate;hor::Recovery absent_recovery;
+        CHECK(absent_gate.arm(native_owner,hor::Life::alive,candidate));
+        auto notice=absent_gate.observe(native_owner,hor::Life::dead);
+        auto host_edge=absent_gate.take_death();
+        CHECK(notice&&notice->eligible&&host_edge&&absent_recovery.offer(std::move(*host_edge))&&absent_recovery.automatic());
+    }
+#endif
     std::cout<<"HOST_ONLY_RECOVERY_OK manual dead-owner confirmation, generated exclusive slot, exact stock input, loaded graph and live actor proof, no fake guest load\n";
 }

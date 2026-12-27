@@ -407,6 +407,7 @@ struct Endpoint::Impl {
 #include "checkpoint_native_markers_endpoint.inc"
 #include "checkpoint_dialogue_watch_endpoint.inc"
 #include "checkpoint_native_load_vote_endpoint.inc"
+#include "checkpoint_native_sleep_endpoint.inc"
 #include "checkpoint_native_weather_endpoint.inc"
 #include "checkpoint_native_pending_endpoint.inc"
 #include "checkpoint_native_role_endpoint.inc"

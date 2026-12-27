@@ -30,6 +30,8 @@
 #define OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT 1
 #include "oxrmp/remote_native_load_vote.hpp"
 #define OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT 1
+#include "oxrmp/remote_native_sleep.hpp"
+#define OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT 1
 #define OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT 1
 #include "oxrmp/native_guest_action.hpp"
@@ -241,6 +243,14 @@ public:
     std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_state(std::uint64_t ticket)const;
     bool cancel_checkpoint_native_load_vote(std::uint64_t ticket);
     bool commit_checkpoint_native_load_vote(std::uint64_t ticket);
+    // Actual stock sleep coordinator only. Consent is not clock authority.
+    std::optional<std::uint64_t> request_checkpoint_native_sleep(const std::vector<observer_control::Lease>&,std::uint8_t hours);
+    std::optional<native_party_sleep::Vote> checkpoint_native_sleep_vote(const observer_control::Lease&,std::uint64_t ticket)const noexcept;
+    bool cancel_checkpoint_native_sleep(std::uint64_t ticket)noexcept;
+    bool begin_checkpoint_native_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);
+    bool finish_checkpoint_native_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);
+    std::optional<native_party_sleep::State> checkpoint_native_sleep_view(const native_guest_role::LocalSource&)const;
+    bool answer_checkpoint_native_sleep(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);
     bool checkpoint_native_load_vote_active()const noexcept; // local stock mutation guard, not consent or permission
     std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_view(const native_guest_role::LocalSource&)const;
     bool answer_checkpoint_native_load_vote(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);

@@ -1,5 +1,6 @@
 #include "oxrmp/native_party_sleep.hpp"
 #include "oxrmp/remote_native_load_vote.hpp"
+#include "oxrmp/remote_native_sleep.hpp"
 #include <iostream>
 using namespace oxrmp;namespace ns=native_party_sleep;namespace nr=native_guest_role;namespace ng=native_guest_actor;
 using namespace std::chrono;
@@ -120,5 +121,18 @@ int main(){
     rv::Frame answer_packet{rv::Op::answer,saved,token,8,1,ack,current};answer_packet.tag.fill(0x5a);
     const auto signed_answer=rv::wire::encode(answer_packet);CHECK(rv::wire::decode(signed_answer.data(),signed_answer.size())&&!rv::host_to_guest(answer_packet.op));
     answer_packet.state.accepted=1;CHECK(rv::wire::encode(answer_packet).empty());
+    namespace rs=remote_native_sleep;
+    rs::Frame sleep_packet{rs::Op::state,saved,token,8,1,ack,{31,8,ns::Vote::pending}};sleep_packet.tag.fill(0x5a);
+    const auto signed_sleep=rs::wire::encode(sleep_packet);const auto decoded_sleep=rs::wire::decode(signed_sleep.data(),signed_sleep.size());
+    CHECK(decoded_sleep&&decoded_sleep->state==sleep_packet.state&&decoded_sleep->op==rs::Op::state);
+    CHECK(rs::wire::prefix(signed_sleep.data(),signed_sleep.size())&&!rv::wire::prefix(signed_sleep.data(),signed_sleep.size()));
+    for(std::size_t n=0;n<signed_sleep.size();++n)CHECK(!rs::wire::decode(signed_sleep.data(),n));
+    auto sleep_answer=sleep_packet;sleep_answer.op=rs::Op::answer;sleep_answer.state.vote=ns::Vote::consented;
+    const auto signed_sleep_answer=rs::wire::encode(sleep_answer);CHECK(rs::wire::decode(signed_sleep_answer.data(),signed_sleep_answer.size()));
+    CHECK(rs::advances(sleep_packet.state,sleep_answer.state)&&!rs::advances(sleep_answer.state,sleep_packet.state));
+    sleep_answer.state.vote=ns::Vote::executing;CHECK(rs::wire::encode(sleep_answer).empty());
+    sleep_answer.state.vote=ns::Vote::consented;sleep_answer.state.hours=25;CHECK(rs::wire::encode(sleep_answer).empty());
+    sleep_answer.state.hours=8;sleep_answer.native=saved;CHECK(rs::wire::encode(sleep_answer).empty());
+    CHECK(!rs::advances({31,8,ns::Vote::committed},{32,8,ns::Vote::consented}));
     return 0;
 }

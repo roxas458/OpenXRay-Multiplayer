@@ -60,8 +60,8 @@ class Session final{
     std::vector<std::uint64_t> settled_steps_;
     std::uint64_t ticket_{};
     std::uint8_t hours_{};
-    bool callback2_seen_{};
-    struct Cancellation {observer_control::Lease lease;Scope scope;std::uint64_t ticket;};
+    bool callback2_seen_{},remote_{};
+    struct Cancellation {observer_control::Lease lease;Scope scope;std::uint64_t ticket;bool remote;};
     // Allocate every exact undo identity BEFORE minting the group request.
     // Negative cleanup can discard each old plan/ballot even after its own
     // ACK, geometry or role disappeared; no successor may inherit a vote.
@@ -83,7 +83,12 @@ class Session final{
         if(ballots_.empty()||!ticket_||cancelling_||!scope_valid())return {};
         bool pending=false,unknown=false;
         for(const auto& row:ballots_){
-            const auto v=native::observe_native_sleep_vote(row.lease,row.scope.epoch,row.ticket);
+            std::optional<Vote> v;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+            if(row.remote)v=native_guest_host_runtime::remote_pending::native_owner().sleep_vote(row.lease,row.ticket);
+            else
+#endif
+            v=native::observe_native_sleep_vote(row.lease,row.scope.epoch,row.ticket);
             if(!v){unknown=true;continue;}
             if(*v==Vote::declined||*v==Vote::cancelled)return v;
             if(*v==Vote::pending)pending=true;
@@ -95,7 +100,7 @@ class Session final{
     bool reserve_cancel(const observer_control::Lease& lease,const Scope& scope){
         if(!scope.valid()||lease.session()!=scope.epoch||ballots_.size()>=bootstrap::max_managed_guests)return false;
         for(const auto& row:ballots_)if(row.lease.same_lifetime(lease))return false;
-        ballots_.push_back(Cancellation{lease,scope,0});return true;
+        ballots_.push_back(Cancellation{lease,scope,0,remote_});return true;
     }
     void remember_cancelled()noexcept{
         if(std::any_of(ballots_.begin(),ballots_.end(),[](const auto& row){return row.ticket!=0;}))cancelling_=true;
@@ -105,8 +110,17 @@ class Session final{
         if(!cancelling_)return true;
         bool cleared=true;
         for(const auto& c:ballots_){
-            const bool plan=native_guest_host_runtime::runtime().cancel_sleep_plan(c.lease,c.scope);
-            const bool ballot=!c.ticket||native::cancel_native_sleep_vote(c.lease,c.scope.epoch,c.ticket);
+            bool plan=false,ballot=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+            if(c.remote){
+                auto& owner=native_guest_host_runtime::remote_pending::native_owner();
+                plan=owner.cancel_sleep_plan(c.lease,c.scope);ballot=!c.ticket||owner.cancel_sleep_vote(c.lease,c.ticket);
+            }else
+#endif
+            {
+                plan=native_guest_host_runtime::runtime().cancel_sleep_plan(c.lease,c.scope);
+                ballot=!c.ticket||native::cancel_native_sleep_vote(c.lease,c.scope.epoch,c.ticket);
+            }
             if(!plan||!ballot)cleared=false;
         }
         if(!cleared)return false;
@@ -115,11 +129,17 @@ class Session final{
     template<class Callback>bool borrow(const Members& zone,Callback&& cb){
         Leases leases;leases.reserve(zone.size());
         for(const auto& row:zone)leases.push_back(row.lease);
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
+        if(remote_){
+            if(!native_guest_host_runtime::runtime().idle())return false;
+            return native_guest_host_runtime::remote_pending::native_owner().with_sleep_party(leases,std::forward<Callback>(cb));
+        }
+#endif
         return native_guest_host_runtime::runtime().with_sleep_party(leases,std::forward<Callback>(cb));
     }
     void forget()noexcept{remember_cancelled();zone_.clear();scopes_.clear();prepared_.clear();settled_steps_.clear();ticket_=0;hours_=0;callback2_seen_=false;}
     std::optional<Members> current(){
-        if(!scope_valid()||!ticket_)return {};
+        if(!scope_valid()||!ticket_||remote_!=native_guest_host_runtime::remote_manual_load_required())return {};
         auto actual=live_zone();if(!actual||actual->size()!=zone_.size())return {};
         for(std::size_t n=0;n<actual->size();++n)
             if(!zone_[n].same_scope((*actual)[n])||!matches(scopes_[n],(*actual)[n]))return {};
@@ -204,7 +224,9 @@ public:
         if(!input_phase(false)||!managed_sleep_story::echo_idle()){note(HostView::unavailable,*requested);return 0;}
         if(gate.phase()==Phase::idle){
             notice_.reset(); // deliberate new request, not an automatic retry
-            if(party_rollback::native_sleep_preflight_blocked()){note(HostView::unavailable,*requested);return 0;}
+            remote_=native_guest_host_runtime::remote_manual_load_required();
+            if(remote_&&!native_guest_host_runtime::runtime().idle()){note(HostView::unavailable,*requested);return 0;}
+            if(remote_?party_rollback::native_remote_sleep_preflight_blocked():party_rollback::native_sleep_preflight_blocked()){note(HostView::unavailable,*requested);return 0;}
             const auto zone=live_zone();if(!zone){note(HostView::unavailable,*requested);return 0;}
             std::optional<std::uint64_t> ticket;
             zone_=*zone;scopes_.reserve(zone_.size());ballots_.reserve(zone_.size());

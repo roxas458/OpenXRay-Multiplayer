@@ -125,6 +125,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     std::optional<std::pair<std::uint64_t,bool>> load_vote_intent_;
     bool vote_yes_down_{},vote_no_down_{};
     std::uint64_t vote_sent_{};
+    std::optional<native_party_sleep::State> sleep_vote_;
+    std::optional<std::pair<std::uint64_t,bool>> sleep_vote_intent_;
+    std::uint64_t sleep_vote_sent_{};
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
     managed_dialogue_panel::Panel dialogue_;
@@ -153,6 +156,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return false;
+        if(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))return false;
 #endif
         const bool consumed=bag_page_.key(key);if(was!=bag_visible())bag_focus(bag_visible());return consumed;
     }
@@ -299,6 +303,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     bool journal_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(key==SDL_SCANCODE_J&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;
+        if(key==SDL_SCANCODE_J&&sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))return true;
 #endif
         if(closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
         const bool was=journal_.visible();
@@ -408,7 +413,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             std::chrono::duration_cast<std::chrono::milliseconds>(remote_native_motion::subscribe_timeout);
         if(!exact||!native_receipt(*exact)){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-            load_vote_.reset();load_vote_intent_.reset();
+            load_vote_.reset();load_vote_intent_.reset();sleep_vote_.reset();sleep_vote_intent_.reset();
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
             inventory_actions_.update({},false);
@@ -441,8 +446,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         load_vote_=source_.socket->checkpoint_native_load_vote_view(*own);
+        sleep_vote_=source_.socket->checkpoint_native_sleep_view(*own);
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
-        if(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting&&journal_.visible()){
+        if(((load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)||(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote)))&&journal_.visible()){
             (void)journal_.key(SDL_SCANCODE_J);journal_focus(false);
         }
 #endif
@@ -452,6 +458,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
            (load_vote_intent_&&load_vote_intent_->first!=load_vote_->ticket))load_vote_intent_.reset();
         if(input_active_&&load_vote_intent_&&source_.socket->answer_checkpoint_native_load_vote(*own,load_vote_intent_->first,load_vote_intent_->second)){
             vote_sent_=load_vote_intent_->first;load_vote_intent_.reset();
+        }
+        if(sleep_vote_&&sleep_vote_sent_&&sleep_vote_sent_!=sleep_vote_->ticket)sleep_vote_sent_=0;
+        if(!sleep_vote_||sleep_vote_->vote!=native_party_sleep::Vote::pending||
+           (sleep_vote_intent_&&sleep_vote_intent_->first!=sleep_vote_->ticket))sleep_vote_intent_.reset();
+        if(input_active_&&sleep_vote_intent_&&source_.socket->answer_checkpoint_native_sleep(*own,sleep_vote_intent_->first,sleep_vote_intent_->second)){
+            sleep_vote_sent_=sleep_vote_intent_->first;sleep_vote_intent_.reset();
         }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
@@ -498,7 +510,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             close_bag=dialogue_.active();
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-            close_bag=close_bag||(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting);
+            close_bag=close_bag||(load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)||(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote));
 #endif
             if(close_bag){bag_page_.close();bag_focus(false);}
             else{
@@ -638,9 +650,15 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_F6||key==SDL_SCANCODE_F7){
             const bool yes=key==SDL_SCANCODE_F6;auto& held=yes?vote_yes_down_:vote_no_down_;
             const bool edge=down&&!held;held=down;
+            // Host never admits both. During a transient ordered notice
+            // gap, conflicting active summaries cannot receive either vote.
+            if(load_vote_&&remote_native_load_vote::active(load_vote_->phase)&&sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))return;
             if(edge&&input_active_&&motion_accepted_&&persistent_.motion_receipt()&&load_vote_&&!load_vote_intent_&&
                load_vote_->ticket!=vote_sent_&&load_vote_->phase==remote_native_load_vote::Phase::voting&&load_vote_->local==remote_native_load_vote::Choice::pending)
                 load_vote_intent_=std::pair<std::uint64_t,bool>{load_vote_->ticket,yes};
+            else if(edge&&input_active_&&motion_accepted_&&persistent_.motion_receipt()&&sleep_vote_&&!sleep_vote_intent_&&
+                sleep_vote_->ticket!=sleep_vote_sent_&&sleep_vote_->vote==native_party_sleep::Vote::pending)
+                sleep_vote_intent_=std::pair<std::uint64_t,bool>{sleep_vote_->ticket,yes};
             return;
         }
 #endif
@@ -875,6 +893,16 @@ public:
                     const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
                     font->SetColor(0xffffd78b);font->Out(20,155,"%s | %u/%u",label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
                 }
+                if(sleep_vote_){
+                    using Vote=native_party_sleep::Vote;
+                    const auto text=sleep_vote_->vote==Vote::pending?journal_view::tr(ru,"SHARED SLEEP: F6 agree / F7 refuse",u8"ОБЩИЙ СОН: F6 согласен / F7 отказ"):
+                        sleep_vote_->vote==Vote::consented?journal_view::tr(ru,"SHARED SLEEP: waiting for host",u8"ОБЩИЙ СОН: ждём хоста"):
+                        sleep_vote_->vote==Vote::executing?journal_view::tr(ru,"SHARED SLEEP: in progress",u8"ОБЩИЙ СОН: выполняется"):
+                        sleep_vote_->vote==Vote::committed?journal_view::tr(ru,"SHARED SLEEP: completed",u8"ОБЩИЙ СОН: завершён"):
+                        journal_view::tr(ru,"SHARED SLEEP: cancelled",u8"ОБЩИЙ СОН: отменён");
+                    const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
+                    font->SetColor(0xffffd78b);font->Out(20,load_vote_?175:155,"%s | %u h",label.c_str(),unsigned(sleep_vote_->hours));
+                }
 #endif
                 font->SetColor(old);
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
@@ -883,7 +911,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
                 float journal_top=150.f;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-                if(load_vote_)journal_top=180.f;
+                if(load_vote_||sleep_vote_)journal_top=load_vote_&&sleep_vote_?200.f:180.f;
 #endif
                 [[maybe_unused]] const auto journal_bottom=journal_.draw(journal_top,1u); // compact current objective + J hint
 #endif
@@ -969,7 +997,7 @@ public:
         );}
     void IR_OnDeactivate()override{input_active_=false;input_.focus(false);
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-        load_vote_intent_.reset();vote_yes_down_=vote_no_down_=false;
+        load_vote_intent_.reset();sleep_vote_intent_.reset();vote_yes_down_=vote_no_down_=false;
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         dialogue_.blur();

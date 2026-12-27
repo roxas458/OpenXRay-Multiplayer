@@ -2,7 +2,7 @@ bool Endpoint::begin_checkpoint_native_load_vote(const bootstrap::BaselineId& ta
     namespace rv=remote_native_load_vote;
     try{
         const auto now=Clock::now();p_->checkpoint_load_vote_refresh(now);
-        if(!ticket||ticket<=p_->checkpoint_load_vote_last_ticket||!pin.alive()||!p_->checkpoint_attached_current()||!p_->checkpoint_source_current()||
+        if(p_->checkpoint_sleep_active()||!ticket||ticket<=p_->checkpoint_load_vote_last_ticket||!pin.alive()||!p_->checkpoint_attached_current()||!p_->checkpoint_source_current()||
            !bootstrap::valid_base(p_->profile,target)||target.level!=p_->checkpoint_source->base.level||
            pin.same(p_->checkpoint_attachment->owner)||pin.same(p_->checkpoint_source->native)||
            (p_->checkpoint_load_vote&&p_->checkpoint_load_vote->ballot.blocked())||!p_->checkpoint_load_vote_controls_clear(now))return false;

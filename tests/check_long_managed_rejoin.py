@@ -16,7 +16,7 @@ ordered(runner,'managed_rejoin::candidate(', 'retry_.nominate(', 'returning_stat
 assert 'reset_attempt();return;' in runner and 'retry_.global_exhausted()' in runner
 assert 'explicit_matches' not in runner
 host=text('party_rollback_runtime.inc').split('void rejoin_export(',1)[1].split('bool host_recovery_key(',1)[0]
-ordered(host,'host_export_ms','native::companion_authority().open()','observer_context()','host_loaded_checkpoint()','!ctx||!loaded','private_owner_retired()','return;','prepare_arrival_rejoin(', 'host_save_started()', 'oxrmp_checkpoint(')
+ordered(host,'host_export_ms','native::companion_authority().open()','observer_context(false,r.rejoin&&r.rejoin->authenticated_remote())','host_loaded_checkpoint()','!ctx||!loaded','private_owner_retired()','return;','prepare_arrival_rejoin(', 'host_save_started()', 'oxrmp_checkpoint(')
 route=text('personal_route_carry.hpp').split('inline bool canonical_capture(',1)[1].split('inline bool image_valid(',1)[0]
 for token in ('retains_wound_knowledge(y.state,x.state)','retains_condition_knowledge(y.state,x.state)','retains_metabolism_knowledge(y.state,x.state)','y.state.money&&!x.state.money'):
     assert token in route,token

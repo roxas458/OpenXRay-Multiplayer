@@ -70,6 +70,11 @@ struct Runtime {
     std::uint32_t generation=0;
     party_life::Window life;
     host_only_rollback::Gate observer_checkpoint;
+    // The actual stock writer may precede the very first real joined group.
+    // Keep its immutable verified bytes only until an actual admitted positive
+    // life sample can bind that same generation's complete private roster.
+    std::optional<host_only_rollback::Candidate> remote_death_source;
+    bool remote_arm_attempted{};
     bool busy=false,committed=false,unmanaged_load=false;
     bool managed_frozen=false,managed_schedule=false,managed_revoke=false;
     std::optional<host_only_rollback::Resume> rejoin;
@@ -133,7 +138,7 @@ thread_local std::uint64_t cross_dispatch_tag=0;
 save_world_witness::Ledger world_ledger;
 thread_local std::uint64_t owner_epoch=0; // set only by CLevel::OnFrame, never by a save callback
 void fence_local(bool loading=false)noexcept{
-    r.observer_checkpoint.fence();r.package.reset();r.proof.reset();r.menu_loaded_group.reset();r.recorded_lineage={};
+    r.observer_checkpoint.fence();r.remote_death_source.reset();r.remote_arm_attempted=false;r.package.reset();r.proof.reset();r.menu_loaded_group.reset();r.recorded_lineage={};
     native::fence_dropin_base();if(loading)origin::native_load_fence();else origin::invalidate();
 }
 std::uint32_t baseline_sequence=0; // process-local monotonic generation; never reuse on a native reset
@@ -216,9 +221,11 @@ bool private_owner_retired()noexcept{
 }
 // Only the explicitly selected host-side pending observer experiment. Never
 // expand the actual Ready roster or use a synthetic companion CSE as actor.
-std::optional<host_only_rollback::Owner> observer_owner(bool closed=false){
+std::optional<host_only_rollback::Owner> observer_owner(bool closed=false,bool authenticated_remote=false){
     const auto* flag=std::getenv("OXRMP_HOST_OBSERVER_WALK");
-    if(!flag||std::strcmp(flag,"1")||!dropin_local::opt_in()||!native::is_host()||!native::shared_campaign()||
+    const bool authorized=authenticated_remote?(menu_host_package_requested()&&!dropin_local::opt_in()):
+        (flag&&!std::strcmp(flag,"1")&&dropin_local::opt_in());
+    if(!authorized||!native::is_host()||!native::shared_campaign()||
        native::ordinary_host_pending()!=closed||!native::sync_members().empty()||!matching_host_actor()||
        !owner_epoch||owner_epoch!=r.epoch||r.busy||r.committed||manual.held||r.ticket||r.unmanaged_load||
        checkpoints::travel_active()||!Level().Server||!smart_cast<game_sv_Single*>(Level().Server->GetGameState()))return {};
@@ -234,10 +241,30 @@ std::optional<host_only_rollback::Owner> observer_owner(bool closed=false){
        (closed&&Level().CurrentControlEntity()!=g_actor))return {};
     return host_only_rollback::Owner{&host,&Level(),story,g_actor,world,a.session,r.level,a.world,story->ID,0};
 }
-std::optional<host_only_rollback::Context> observer_context(bool closed=false){
-    const auto owner=observer_owner(closed);if(!owner)return {};
+std::optional<host_only_rollback::Context> observer_context(bool closed=false,bool authenticated_remote=false){
+    const auto owner=observer_owner(closed,authenticated_remote);if(!owner)return {};
+    const auto transfer=authenticated_remote?host_package_directory():dropin_local::configured();
+    if(transfer.empty())return {};
     return host_only_rollback::Context{*owner,{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),
-        native::campaign_manifest(),wire_version},dropin_local::configured(),pending_inventory::managed_requested(),pending_inventory::managed_first_kit()};
+        native::campaign_manifest(),wire_version},transfer,authenticated_remote||pending_inventory::managed_requested(),
+        authenticated_remote?std::optional<personal::StarterKit>{}:pending_inventory::managed_first_kit(),authenticated_remote};
+}
+std::optional<host_only_rollback::Context> recovery_context(bool closed=false){
+    return observer_context(closed,observer_recovery.authenticated_remote());
+}
+bool remote_death_mode()noexcept{return menu_host_package_requested()&&!dropin_local::opt_in();}
+bool arm_remote_death()noexcept{
+    try{
+    if(!remote_death_mode()||r.remote_arm_attempted||!r.remote_death_source||!r.package||
+       !dropin_local::same(*r.package,r.remote_death_source->package))return false;
+    const auto owner=observer_owner(false,true);
+    if(!owner||!g_actor->g_Alive()||!std::isfinite(g_actor->GetfHealth())||g_actor->GetfHealth()<=0.f)return false;
+    // This attempt can occur only after a real writer and, for the first
+    // member, actual local positive managed-lifetime evidence. Never retry
+    // an invalid/corrupt previously attempted common generation.
+    r.remote_arm_attempted=true;
+    return r.observer_checkpoint.arm(*owner,host_only_rollback::Life::alive,*r.remote_death_source);
+    }catch(...){return false;}
 }
 // Match the exact pinned storage basename bounds before deferring the stock
 // event. Stock CALifeStorageManager truncates names based on its VFS path.
@@ -393,6 +420,13 @@ bool native_travel_preflight_blocked() noexcept{
     return native_checkpoint_inputs_blocked(false,remote);
 }
 bool native_sleep_preflight_blocked() noexcept{return native_checkpoint_inputs_blocked(true);}
+bool native_remote_sleep_preflight_blocked() noexcept{
+    // Only the distinct actual attached owner may defer the legacy private
+    // capture gate to its own complete Handoff/condition proof. All other
+    // clock, sleep, journal, story and custody fault checks remain mandatory.
+    if(!native_guest_host_runtime::remote_manual_load_required())return true;
+    return native_checkpoint_inputs_blocked(true,true);
+}
 bool native_custody_clear() noexcept {
     return !native::is_host()||!native::shared_campaign()||ground_native::checkpoint_clear();
 }
@@ -1072,7 +1106,13 @@ bool publish_local()noexcept{
             // Keep a local eligibility witness only after the actual native
             // writer, immutable export, and exact private member group exist.
             // No Ready IDs, rescue receipt, stock slot write or load command.
-            if(exact_native_witness)if(const auto owner=observer_owner()){
+            if(exact_native_witness&&remote_death_mode()){
+                r.remote_death_source=host_only_rollback::Candidate{*m,*r.proof,image,dir,true,true};
+                // New pristine campaign has no group until the real first
+                // native cohort is audited. Existing closed group is already
+                // sealed by this actual native writer; arm it immediately.
+                if(closed_group)(void)arm_remote_death();
+            }else if(exact_native_witness)if(const auto owner=observer_owner()){
                 const bool managed=pending_inventory::managed_requested();
                 const host_only_rollback::Candidate candidate{*m,*r.proof,image,dir,managed};
                 const auto life=observer_life(g_actor->GetfHealth());
@@ -1112,6 +1152,10 @@ void host_save_completed(){
     }
     const bool published=impl::publish_local(); // before rescue seal moves r.incoming; works while hosting alone
     personal_checkpoint_native::finish(published);
+    // The launcherless authenticated party has one real host stock writer
+    // and independent grouped private custody, not the legacy Ready peers'
+    // separate local saves. Do not start a spurious legacy rescue quorum.
+    if(remote_death_mode()){r.incoming.reset();return;}
     if(!r.issuer){std::random_device d;r.issuer=(std::uint64_t(d())<<32)^std::uint64_t(d());if(!r.issuer)r.issuer=1;}
     if(r.generation==UINT32_MAX||!r.host.seal(r.issuer,r.level,++r.generation,native::sync_members(),now())){
         r.incoming.reset();return;}
@@ -1148,7 +1192,10 @@ bool managed_enrollment_ready(const personal::Binding& member,const observer_con
 }
 void managed_presence(const host_only_rollback::ManagedLife& life,const lifetime::Mark& link) noexcept{
     using namespace impl;
-    if(!r.managed_frozen&&owner_epoch&&owner_epoch==r.epoch)r.observer_checkpoint.present(life,link,now());
+    if(!r.managed_frozen&&owner_epoch&&owner_epoch==r.epoch){
+        if(remote_death_mode()&&life.observed_positive()&&link.alive()&&!r.remote_arm_attempted)(void)arm_remote_death();
+        r.observer_checkpoint.present(life,link,now());
+    }
 }
 void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
     using namespace impl;
@@ -1163,7 +1210,7 @@ void managed_death(host_only_rollback::ManagedEdge& edge) noexcept{
         if(!authority.endpoint||!authority.open()||authority.session!=r.epoch||
            !edge.belongs(r.epoch,r.level,campaign_world::capture(),authority.world,loaded_lineage.id))return;
         r.managed_revoke=r.managed_frozen=true;
-        const auto ctx=observer_context();
+        const auto ctx=observer_context(false,remote_death_mode());
         if(!ctx){
             notify("Companion died during a save or transition. Load a verified host save.",
                    u8"Напарник погиб во время сохранения или перехода. Загрузите проверенное сохранение.");
@@ -1384,7 +1431,7 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
         }
         if(private_route_native::menu_rejoin_writing())return private_route_native::enter_menu_rejoin_writer(local_slot);
         if(!r.rejoin&&!r.manual_rejoin)return private_route_native::enter_arrival_rejoin_writer(local_slot);
-        const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
+        const auto ctx=observer_context(false,r.rejoin&&r.rejoin->authenticated_remote());const auto loaded=host_loaded_checkpoint();
         if(!ctx||!loaded)return false;
         const host_only_rollback::StockFacts facts{loaded->world,loaded->campaign,loaded->key,loaded->actor};
         return r.rejoin?r.rejoin->enter(local_slot,*ctx,facts):r.manual_rejoin->enter(local_slot,*ctx,facts);
@@ -1469,7 +1516,7 @@ void rejoin_export(std::uint64_t t){
     if(native_write_blocked()||!native_custody_clear()||r.busy||r.committed||r.ticket||manual.held||native::ordinary_host_pending()||
        checkpoints::travel_active()||!safe_save()||Device.Paused())return;
     if(!native::companion_authority().open())return; // stock world barrier opens on the following fresh owner frame
-    const auto ctx=observer_context();const auto loaded=host_loaded_checkpoint();
+    const auto ctx=observer_context(false,r.rejoin&&r.rejoin->authenticated_remote());const auto loaded=host_loaded_checkpoint();
     // A native map can finish its stock file load before the actual local
     // actor/CSE/scene ownership and old private teardown become observable.
     // Wait inside the bounded post-load window; absence is never a grant,
@@ -1504,7 +1551,7 @@ bool host_recovery_key() noexcept{
     using namespace impl;
     if(!observer_recovery.offered())return observer_recovery.queued()||observer_recovery.fenced();
     try{
-        const auto ctx=observer_context();const auto slot=observer_recovery.proposed_slot();
+        const auto ctx=recovery_context();const auto slot=observer_recovery.proposed_slot();
         if(!ctx||ticket_id==UINT32_MAX||!safe_recovery_slot(slot)||!observer_recovery.current_dead(*ctx,observer_life(g_actor->GetfHealth()),now())){
             observer_recovery.clear();notify("Host recovery refused: the exact dead owner was lost.",u8"Откат хоста отклонён: исходное состояние хоста недоступно.");return true;}
         const auto ticket=observer_tag|++ticket_id;
@@ -1522,7 +1569,7 @@ bool authorize(const char* local_slot,std::uint64_t ticket){
     using namespace impl;
     if(observer_ticket(ticket)){
         try{
-            const auto ctx=observer_context();
+            const auto ctx=recovery_context();
             if(!ctx||!local_slot||!safe_recovery_slot(local_slot)||!observer_recovery.authorize(*ctx,observer_life(g_actor->GetfHealth()),local_slot,ticket,now())){
                 if(!observer_recovery.fenced())observer_recovery.clear();
                 return false;
@@ -1720,7 +1767,7 @@ bool begin_travel(bool remote_carry){
         // until actual stock departure. host_context refuses active travel;
         // the actual scene teardown still drops all old package authority.
         if(!r.package||!r.proof||!private_owner_retired()||native_write_blocked())return false;
-        r.observer_checkpoint.fence();native::fence_dropin_base();origin::invalidate();
+        r.observer_checkpoint.fence();r.remote_death_source.reset();r.remote_arm_attempted=false;native::fence_dropin_base();origin::invalidate();
     }else fence_local();
     observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
@@ -1749,14 +1796,16 @@ void tick(){
         try{notify("Scripted emission result could not be verified. Load the previous verified host checkpoint.",
                    u8"Результат сценарного выброса не подтверждён. Загрузите предыдущее проверенное сохранение хоста.");}catch(...){}
     }
-    if(r.managed_revoke){r.managed_revoke=false;fence_local();r.baseline.clear();}
+    if(r.managed_revoke){r.managed_revoke=false;
+        if(r.managed_schedule)cancel_remote_manual(); // actual terminal edge supersedes manual vote
+        fence_local();r.baseline.clear();}
     if(native::ordinary_host_pending()){
         if(observer_recovery.awaiting_live()){
             // Host ordinary-load gate remains closed until actual stock owner
             // and the exact durable group both match; not merely a map name.
             if(t>=observer_actor_until){observer_recovery.invalidate();private_loaded.clear();}
-            else if(const auto ctx=observer_context(true)){
-                if(observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
+            else if(const auto ctx=recovery_context(true)){
+                if(private_owner_retired()&&observer_recovery.finish(*ctx,observer_life(g_actor->GetfHealth()))){
                     r.rejoin=observer_recovery.take_resume();
                     if(r.rejoin)r.rejoin_until=t+managed_rejoin_timing::host_export_ms;
                     native::ordinary_load_actor(true);observer_actor_until=0;r.managed_frozen=false;
@@ -1829,12 +1878,13 @@ void tick(){
     // a current paired role or explicit local confirmation can schedule the pinned event;
     // no pending observer becomes a rescue Ready participant.
     if(observer_recovery.offered()||observer_recovery.queued()){
-        const auto ctx=observer_context();
+        const auto ctx=recovery_context();
         if(!ctx||!observer_recovery.current_dead(*ctx,observer_life(hp),t))observer_recovery.clear();
     }
-    if(const auto owner=observer_owner()){
+    if(const auto owner=observer_owner(false,remote_death_mode())){
         if(const auto notice=r.observer_checkpoint.observe(*owner,observer_life(hp),t)){
             auto confirmed=r.observer_checkpoint.take_death(); // move exact writer proof before revocation
+            if(remote_death_mode())cancel_remote_manual();
             fence_local();r.baseline.clear();
             if(notice->eligible&&confirmed&&observer_recovery.offer(std::move(*confirmed))){
                 if(observer_recovery.automatic()){

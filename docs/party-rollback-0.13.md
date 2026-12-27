@@ -39,3 +39,26 @@
 
 Ограничение: проверены отдельные сценарии протокола и файлового слоя; это
 не заменяет проверку штатного CoP 1.6.02 с двумя запущенными играми Windows.
+
+### Authenticated native launcherless party
+
+The actual canonical common stock writer retains its exact immutable image,
+proof and complete independently approved personal group for recovery.
+A genuinely first shared campaign can arm this same writer only after the
+actual joined native cohort has created the complete first group and an
+actual prior positive managed-body lifetime is observed; an ordinary
+invitation, pose packet, or unconfirmed HP is insufficient. Every later
+common writer arms its exact sealed group once. An original host
+positive-to-dead edge or the locally observed death edge of any exact
+enrolled native guest consumes this one-use authorization; absence of other
+enrolled members is not a veto, and every saved private row is retained.
+No manual-load vote or per-guest stock save is used for automatic death
+rollback. The owner frame retires all old native bodies, confirms the exact
+bytes and group, and schedules the existing exclusive pinned stock
+QuickLoad. A verified replacement native actor/reader and complete group
+are required before the new common writer and authenticated rejoin. A
+failed inverse, mismatching group, missing stock reader or uncertain
+native effect does not fabricate a death, restore or Ready result.
+The launcherless common writer no longer starts the separate legacy Ready
+peer's per-client-save quorum. Windows fixture cases are added but still
+require an explicit manual compile and real paired campaign test.

@@ -39,7 +39,8 @@ world=source.split("std::optional<managed_scripted_emission::World> world()")[1]
 assert "ordinary_host_pending()" in world and "checkpoints::travel_active()" in world and "party_rollback::recovery_required()" in world
 assert "campaign_actions_blocked()" not in world
 actual=source.split("inline std::optional<std::vector<Membership>> current()")[1]
-ordered(actual,"visit_managed_sensory_party","++visited","lease.alive()","native_guest_actor::valid(pose)","pose.body==solved.body",
+assert "visit_sleep_party(inspect)" in actual and "visit_managed_sensory_party(inspect)" in actual
+ordered(actual,"const auto inspect=","++visited","lease.alive()","native_guest_actor::valid(pose)","pose.body==solved.body",
         "!solved.grounded","solved.stance!=guest_motion::Box::standing","same_solved_position(guest.Position(),pose)","idle_story(*g_actor)",
         "HostAgentSource::bind(*host)","source->sim.graph().actor()","source->sim.objects().object(0,true)!=story",
         "host_position=host->Position()","guest_position=guest.Position()","bounds.contains(host_position)","bounds.contains(guest_position)",
