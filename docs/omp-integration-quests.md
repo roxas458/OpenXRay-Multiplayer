@@ -163,3 +163,20 @@ original dialogue graphs found 155 such references on NPC phrases and 31 on
 member phrases. The world predicates ignore both player/NPC arguments; any
 other NPC-side callback remains unavailable, and a rebound world predicate
 cannot fall back to a member-inventory or currency method.
+
+### Original CoP surge-dependent dialogue conditions
+
+A fresh audit of the supplied original dialogue XML found 61 references
+(28 running, 33 not-running; 27 Zaton, 28 Jupiter, six Pripyat) to two
+world-only stock surge conditions. The managed guest dialogue inspector now
+reviews both against the actual installed original surge-manager script/config
+pins and the complete loaded callback and getter prototypes. It does not run
+the original getter, which would lazily construct a missing manager.
+Instead it verifies the exact module environment, original single capture
+and existing CSurgeManager Lua class instance, then reads the actual raw
+started/finished Boolean fields. A missing, shadowed, modified, uninitialized
+or conflicting manager is unavailable; weather visuals, a guessed phase or
+the guest's personal state never substitute. Conditions may occur on a
+member or NPC phrase. A changed canonical phase makes a previous choice
+stale. This is native source compatibility, not a claim that all 61 original
+dialogue sites or a full emission/playthrough have been verified in game.

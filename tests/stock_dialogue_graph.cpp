@@ -129,6 +129,22 @@ int main(){
         bad=npc_level;bad.graph.nodes[1].conditions.push_back("stock_fixture.has_supply");
         bad.reviewed.at("1").push_back({"medkit",true});CHECK(!sd::valid(bad));
     }
+    {
+        // Original world-phase conditions are allowed on either speaker
+        // but a changed actual manager observation invalidates the visit.
+        auto npc_surge=f;npc_surge.graph.nodes[1].conditions={"dialogs.is_surge_not_running"};
+        npc_surge.reviewed={{"1",{{"stock_surge_finished:01",true}}}};
+        CHECK(sd::valid(npc_surge));auto op=s.begin(npc_surge,now);CHECK(op);
+        auto active=npc_surge;active.reviewed.at("1").front()={"stock_surge_finished:10",false};active.eligible.erase("1");
+        CHECK(sd::valid(active)&&!s.choose(active,op->token,"0",now)&&!s.active());
+        CHECK(!s.begin(active,now));
+        op=s.begin(npc_surge,now);CHECK(op);
+        auto step=s.choose(npc_surge,op->token,"0",now);CHECK(step&&step->next);s.clear();
+        // NPC-private methods cannot leak through the speaker-independent
+        // predicate exception, even alongside a genuine surge predicate.
+        auto bad=npc_surge;bad.graph.nodes[1].conditions.push_back("stock_fixture.has_supply");
+        bad.reviewed.at("1").push_back({"medkit",true});CHECK(!sd::valid(bad));
+    }
     // A real local observer-control Lease provides the live lifetime
     // witness. Throw after the actual provider produced its immutable
     // final result but before the exact deferred ordinal was consumed.

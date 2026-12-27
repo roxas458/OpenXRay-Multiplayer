@@ -10,6 +10,8 @@ struct OXRMPHostPrimaryContactSample {u64 joints,last_step;};
 XRPHYSICS_API bool oxrmp_arm_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
 enum class OXRMPHostContactKind : u8 {stalker,boar,flesh,blind_dog,zombie,snork,pseudodog,fracture,tushkano};
 struct OXRMPHostStalkerContact {CPHCharacter* body;IPhysicsShellHolder* owner;OXRMPHostContactKind kind{OXRMPHostContactKind::stalker};u64 cls{};};
+XRPHYSICS_API bool oxrmp_begin_host_stalker_census(const CObjectSpace*,const CObjectList*) noexcept;
+XRPHYSICS_API bool oxrmp_commit_host_stalker_census(const CObjectSpace*,const CObjectList*,u32) noexcept;
 XRPHYSICS_API bool oxrmp_set_host_stalker_contacts(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostStalkerContact*,u32) noexcept;
 XRPHYSICS_API void oxrmp_clear_host_stalker_contacts() noexcept;
 XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*,OXRMPHostPrimaryContactSample&) noexcept;''','actual local actor0 pair only')
@@ -20,8 +22,16 @@ XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,co
         HostContactPair pair{};
         HostStalkerPair stalkers[8]{};
         u32 frame{}; u64 step{};
+        CPHActorCharacter* census_body{};IPhysicsShellHolder* census_owner{};
+        dBodyID census_ode{};dSpaceID census_space{};u64 census_birth{},census_creation{};
+        bool staged{};
     };
     HostContactRow oxrmp_host_contacts[3]{};
+    enum class HostStalkerCensusPhase:u8 {empty,collecting,committed,failed};
+    HostStalkerCensusPhase oxrmp_host_stalker_phase{HostStalkerCensusPhase::empty};
+    u32 oxrmp_host_stalker_frame{},oxrmp_host_stalker_count{};u64 oxrmp_host_stalker_step{};
+    bool HostStalkerCensusCurrent()const noexcept;
+    bool HostStalkerOwnerExact(const HostContactRow&,const HostBodyRow&)const noexcept;
     CPHObject* oxrmp_current_primary_other{};
     CPHObject* oxrmp_current_primary_managed{};
     HostContactRow* HostContactFor(const HostBodyRow&) noexcept;
@@ -39,6 +49,8 @@ XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,co
     data=replace(data,'    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;', '''    bool HostBootstrapPairDenied(const CPHObject*,const CPHObject*) const noexcept;
     bool ArmHostPrimaryPair(CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*) noexcept;
     bool TryHostPrimaryStance(const CObjectSpace*,const CObjectList*,CPHCharacter*,IPhysicsShellHolder*,CPHCharacter*,IPhysicsShellHolder*,const Fvector&,const Fvector&) noexcept;
+    bool BeginHostStalkerCensus(const CObjectSpace*,const CObjectList*) noexcept;
+    bool CommitHostStalkerCensus(const CObjectSpace*,const CObjectList*,u32) noexcept;
     bool SetHostStalkerContacts(CPHCharacter*,IPhysicsShellHolder*,const OXRMPHostStalkerContact*,u32) noexcept;
     void ClearHostStalkerContacts() noexcept;
     void RetireHostStalkerContact(const CPHObject*) noexcept;
@@ -54,7 +66,7 @@ XRPHYSICS_API bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace*,co
     data=data.replace(anchor.encode(),b'''        {if(oxrmp_step_colliding)std::abort();oxrmp_step_colliding=obj;
          struct EndStepContact{CPHObject*& current;~EndStepContact(){current=nullptr;}}end{oxrmp_step_colliding};obj->Collide();}''',1)
     data=replace(data,'    for(const auto& row:oxrmp_host_bodies) if(row.phase!=HostBodyPhase::empty||row.body) std::abort();',
-        '    for(const auto& row:oxrmp_host_bodies) if(row.phase!=HostBodyPhase::empty||row.body) std::abort();\n    if(oxrmp_step_colliding||oxrmp_current_primary_contact||oxrmp_current_primary_other||oxrmp_current_primary_managed)std::abort();\n    for(const auto& bank:oxrmp_host_contacts){if(bank.pair.body||bank.frame||bank.step)std::abort();for(const auto& row:bank.stalkers)if(row.body)std::abort();}','no retained native pair across world destroy')
+        '    for(const auto& row:oxrmp_host_bodies) if(row.phase!=HostBodyPhase::empty||row.body) std::abort();\n    if(oxrmp_step_colliding||oxrmp_current_primary_contact||oxrmp_current_primary_other||oxrmp_current_primary_managed)std::abort();\n    for(const auto& bank:oxrmp_host_contacts){if(bank.pair.body||bank.frame||bank.step||bank.staged||bank.census_body||bank.census_owner||bank.census_ode||bank.census_space||bank.census_birth||bank.census_creation)std::abort();for(const auto& row:bank.stalkers)if(row.body)std::abort();}\n    oxrmp_host_stalker_phase=HostStalkerCensusPhase::empty;oxrmp_host_stalker_frame=0;oxrmp_host_stalker_step=0;oxrmp_host_stalker_count=0;','no retained native pair across world destroy')
     out[path]=data+b'\n#include "native_host_primary_contact_world.inc"\n'
     path=physics/'PHSimpleCharacter.h';out[path]=replace(prior[path],'    virtual dGeomID dSpacedGeom() { return (dGeomID)m_space; }',
         '    virtual dGeomID dSpacedGeom() { return (dGeomID)m_space; }\n    bool HostPrimaryGeom(dGeomID) const noexcept;','actual solid primary geom identity only')

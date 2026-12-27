@@ -30,6 +30,7 @@ extern float cammera_into_collision_shift;
 #include "alife_registry_wrappers.h"
 #include "stock_script_shape_lua.hpp"
 #include "stock_level_condition_native.hpp"
+#include "stock_surge_condition_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
 #include "NET_Queue.h"
@@ -1012,6 +1013,11 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!g_pGameLevel||!Level().name().c_str())return {};
             const auto read=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,Level().name().c_str());
             if(!read)return {}; // never reinterpret a rebound NPC callback as a member-inventory predicate
+            identity=read->identity;return read->passed;
+        }
+        if(sd::surge_condition_name(callback)){
+            const auto read=stock_surge_condition::review(GEnv.ScriptEngine->lua(),callback);
+            if(!read)return {}; // no guessed sky phase or member callback fallback
             identity=read->identity;return read->passed;
         }
         const auto checked=stock_script_shape::review(GEnv.ScriptEngine->lua(),callback,stock_script_shape::Role::dialogue_condition);

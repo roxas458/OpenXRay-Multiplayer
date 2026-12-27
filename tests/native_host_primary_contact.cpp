@@ -218,6 +218,18 @@ public:
         CHECK(world->ArmHostPrimaryPairCore(extra_[1].body,extra_[1].actor,other_body_,&story,true));
         CHECK(world->HostPairBothCurrent(*world->FindHostBody(body_),*world->FindHostBody(extra_[0].body)));
         CHECK(world->HostPairBothCurrent(*world->FindHostBody(extra_[0].body),*world->FindHostBody(extra_[1].body)));
+        // In the real three-body stock world, a collected prefix is never
+        // published. Cold actors lack production Kinematics/CForm, so even
+        // an empty candidate set may not stand in for their actual witness.
+        CHECK(oxrmp_begin_host_stalker_census(&space_,&list_)&&!world->HostStalkerCensusCurrent());
+        CHECK(!oxrmp_commit_host_stalker_census(&space_,&list_,1)&&!world->HostStalkerCensusCurrent());
+        CHECK(oxrmp_begin_host_stalker_census(&space_,&list_)&&!oxrmp_set_host_stalker_contacts(&space_,&list_,body_,&a,nullptr,0));
+        CHECK(!oxrmp_commit_host_stalker_census(&space_,&list_,3)&&!world->HostStalkerCensusCurrent());
+        oxrmp_clear_host_stalker_contacts();
+        // Failed census/clear has no effect on separate actor0/guest pair
+        // witnesses, including both exact guest bodies sharing actor0.
+        CHECK(world->HostPairBothCurrent(*world->FindHostBody(body_),*world->FindHostBody(extra_[0].body)));
+        CHECK(world->HostPairBothCurrent(*world->FindHostBody(extra_[0].body),*world->FindHostBody(extra_[1].body)));
         for(int i=0;i<3;++i)frame();
         // The middle guest stays off the contact axis. The other two approach
         // just one another, not actor0; neither can increment actor0 receipts.

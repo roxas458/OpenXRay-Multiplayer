@@ -44,16 +44,31 @@ inline void refresh_owner_frame() noexcept {
         const auto& scan=campaign_native::state();
         if(!source||Level().Objects.o_count()>8192||!scan.local_scan_complete||
            scan.epoch!=native::connection_epoch()||scan.level!=native::campaign_level())return;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        auto* level=&Level();auto* story=g_actor;auto* server=level->Server;
+        const auto frame=Device.dwFrame;const auto epoch=scan.epoch;const auto campaign_level=scan.level;
+        // Synchronous owner-thread collection, no raw guest/NPC pointers
+        // retained outside their exact current native callbacks. Physics
+        // stages its own checked rows; they remain invisible to NearCallback
+        // until the complete actual held-body census has committed.
+        const auto world_current=[&]{return g_pGameLevel==level&&g_actor==story&&level->Server==server&&level->bReady&&
+            level->CurrentControlEntity()==story&&story->g_Alive()&&story->getReady()&&!story->getDestroy()&&
+            Device.dwFrame==frame&&!Device.Paused()&&!g_bRendering&&scan.local_scan_complete&&
+            scan.epoch==epoch&&scan.level==campaign_level&&native::connection_epoch()==epoch&&native::campaign_level()==campaign_level&&
+            !runtime::campaign_actions_blocked()&&!checkpoints::travel_active()&&!native::ordinary_host_pending();};
+        u32 staged=0;bool gathered=true;
+        const auto begin=[&]{staged=0;gathered=true;return world_current()&&oxrmp_begin_host_stalker_census(&level->ObjectSpace,&level->Objects);};
+        if(!begin())return;
+        const auto collect=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            if(&guest==g_actor||guest.ID()!=pose.id||entity.ID!=pose.id||!guest.g_Alive()||!pose.body.health||
-               !solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr)return;
+            if(!gathered)return;
+            if(!world_current()||staged>=bootstrap::max_managed_guests||&guest==g_actor||guest.ID()!=pose.id||entity.ID!=pose.id||!guest.g_Alive()||!pose.body.health||
+               !solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr){gathered=false;return;}
             auto& mutable_guest=const_cast<CActor&>(guest);
             auto* support=mutable_guest.character_physics_support();
-            if(!support||!support->movement())return;
+            if(!support||!support->movement()){gathered=false;return;}
             auto* body=support->movement()->PHCharacter();
             u64 step{};
-            if(!body||!oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&mutable_guest,step)||step!=solved.step)return;
+            if(!body||!oxrmp_host_participant_body_exact(&Level().ObjectSpace,&Level().Objects,body,&mutable_guest,step)||step!=solved.step){gathered=false;return;}
             struct Candidate {OXRMPHostStalkerContact row{};float distance{};u16 id{};};
             std::array<Candidate,8> nearest{};u32 count=0;
             for(u32 n=0;n<Level().Objects.o_count();++n){
@@ -132,9 +147,22 @@ inline void refresh_owner_frame() noexcept {
             for(u32 i=0;i<count;++i)rows[i]=nearest[i].row;
             // Physics revalidates the actual model, exact ordinary ID, body,
             // ODE space/birth and stock spatial index before each joint.
-            (void)oxrmp_set_host_stalker_contacts(&Level().ObjectSpace,&Level().Objects,body,&mutable_guest,rows.data(),count);
-        });
-        if(!current)clear();
+            if(!world_current()||!oxrmp_set_host_stalker_contacts(&Level().ObjectSpace,&Level().Objects,body,&mutable_guest,rows.data(),count)){
+                gathered=false;return;
+            }
+            ++staged; // also witness an actual empty nearby-NPC set
+        };
+        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){collect(guest,entity,lease,pose,solved);});
+        if(current&&gathered&&staged&&world_current()&&oxrmp_commit_host_stalker_census(&level->ObjectSpace,&level->Objects,staged))return;
+        // A pending/unacknowledged additional invite must not break the
+        // existing one actually held guest's collision experience. Discard
+        // every staged prefix and retry the old independently acknowledged
+        // motion observation. The native commit requires EXACTLY one held
+        // physical body now; a first-row result can never mask a real cohort.
+        clear();if(!begin())return;
+        const bool single_fallback=native_guest_host_runtime::visit_managed_attention(collect);
+        if(!single_fallback||!gathered||staged!=1||!world_current()||!oxrmp_commit_host_stalker_census(&level->ObjectSpace,&level->Objects,staged))clear();
     } catch(...) {clear();}
 #endif
 }

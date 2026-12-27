@@ -91,12 +91,41 @@ bool CPHWorld::HostPairBothCurrent(HostBodyRow& a,HostBodyRow& b)noexcept{
 // creates or registers an NPC or extends this witness to other guests.
 void CPHWorld::ClearHostStalkerContacts(HostContactRow& row)noexcept{
     for(auto& witness:row.stalkers)witness={};
-    row.frame=0;row.step=0;
+    row.frame=0;row.step=0;row.census_body=nullptr;row.census_owner=nullptr;row.census_ode=nullptr;row.census_space=nullptr;
+    row.census_birth=0;row.census_creation=0;row.staged=false;
 }
 void CPHWorld::ClearHostStalkerContacts()noexcept{
     if(oxrmp_frame_mt||oxrmp_frame_thread!=std::this_thread::get_id())return;
     if(oxrmp_step_colliding||oxrmp_current_primary_contact||oxrmp_current_primary_other||oxrmp_current_primary_managed)std::abort();
+    // Hide every staged or committed NPC witness before clearing it.
+    // The independently armed actor0 pair receipts remain untouched.
+    oxrmp_host_stalker_phase=HostStalkerCensusPhase::empty;
+    oxrmp_host_stalker_frame=0;oxrmp_host_stalker_step=0;oxrmp_host_stalker_count=0;
     for(auto& row:oxrmp_host_contacts)ClearHostStalkerContacts(row);
+}
+bool CPHWorld::BeginHostStalkerCensus(const CObjectSpace* os,const CObjectList* lo)noexcept{
+    if(!HostBodyWorldExact(os,lo)||oxrmp_step_colliding||oxrmp_current_primary_contact||
+       oxrmp_current_primary_managed||oxrmp_current_primary_other)return false;
+    ClearHostStalkerContacts();
+    oxrmp_host_stalker_frame=Device.dwFrame;oxrmp_host_stalker_step=m_steps_num;
+    oxrmp_host_stalker_phase=HostStalkerCensusPhase::collecting;return true;
+}
+bool CPHWorld::HostStalkerOwnerExact(const HostContactRow& bank,const HostBodyRow& body)const noexcept{
+    return bank.staged&&body.phase==HostBodyPhase::held&&body.body&&body.owner&&body.ode&&body.space&&
+        bank.frame==oxrmp_host_stalker_frame&&bank.step==oxrmp_host_stalker_step&&
+        bank.census_body==body.body&&bank.census_owner==body.owner&&bank.census_ode==body.ode&&bank.census_space==body.space&&
+        bank.census_birth==body.birth&&bank.census_creation==body.creation;
+}
+bool CPHWorld::HostStalkerCensusCurrent()const noexcept{
+    if(oxrmp_host_stalker_phase!=HostStalkerCensusPhase::committed||!oxrmp_host_stalker_count)return false;
+    u32 actual=0;
+    for(unsigned i=0;i<sizeof(oxrmp_host_bodies)/sizeof(oxrmp_host_bodies[0]);++i){
+        const auto& body=oxrmp_host_bodies[i];const auto& bank=oxrmp_host_contacts[i];
+        if(body.phase==HostBodyPhase::empty){if(bank.staged)return false;continue;}
+        if(!HostStalkerOwnerExact(bank,body))return false;
+        ++actual;
+    }
+    return actual==oxrmp_host_stalker_count;
 }
 void CPHWorld::RetireHostStalkerContact(const CPHObject* body)noexcept{
     if(!body||oxrmp_frame_mt||oxrmp_frame_thread!=std::this_thread::get_id())return;
@@ -144,12 +173,14 @@ bool CPHWorld::HostStalkerCurrent(const HostStalkerPair& row)noexcept{
     return active==(body->is_active()?1u:0u)&&(active||!body->IsEnabled());
 }
 bool CPHWorld::SetHostStalkerContacts(CPHCharacter* managed,IPhysicsShellHolder* managed_owner,const OXRMPHostStalkerContact* rows,u32 count)noexcept{
+    if(oxrmp_host_stalker_phase!=HostStalkerCensusPhase::collecting)return false;
+    const auto fail=[&]{oxrmp_host_stalker_phase=HostStalkerCensusPhase::failed;return false;};
     u64 step{};
-    if(!HostBodyExact(m_object_space,m_level_objects,managed,managed_owner,step))return false;
-    auto* body_row=FindHostBody(managed);if(!body_row)return false;
-    auto* row=HostContactFor(*body_row);if(!row)return false;
-    ClearHostStalkerContacts(*row);
-    if(count>8||(count&&!rows)||!HostPrimaryBodyCurrent(body_row->body,body_row->owner,true,false))return false;
+    if(!HostBodyExact(m_object_space,m_level_objects,managed,managed_owner,step)||step!=oxrmp_host_stalker_step||
+       Device.dwFrame!=oxrmp_host_stalker_frame)return fail();
+    auto* body_row=FindHostBody(managed);if(!body_row)return fail();
+    auto* row=HostContactFor(*body_row);if(!row||row->staged)return fail();
+    if(count>8||(count&&!rows)||!HostPrimaryBodyCurrent(body_row->body,body_row->owner,true,false))return fail();
     u32 out=0;
     for(u32 i=0;i<count;++i){
         auto* body=rows[i].body;auto* owner=rows[i].owner;
@@ -163,12 +194,40 @@ bool CPHWorld::SetHostStalkerContacts(CPHCharacter* managed,IPhysicsShellHolder*
         if(!duplicate)row->stalkers[out++]=candidate;
     }
     row->frame=Device.dwFrame;row->step=step;
+    row->census_body=body_row->body;row->census_owner=body_row->owner;row->census_ode=body_row->ode;row->census_space=body_row->space;
+    row->census_birth=body_row->birth;row->census_creation=body_row->creation;row->staged=true;
+    return true;
+}
+bool CPHWorld::CommitHostStalkerCensus(const CObjectSpace* os,const CObjectList* lo,u32 count)noexcept{
+    if(!HostBodyWorldExact(os,lo)||oxrmp_host_stalker_phase!=HostStalkerCensusPhase::collecting)return false;
+    const auto fail=[&]{oxrmp_host_stalker_phase=HostStalkerCensusPhase::failed;return false;};
+    if(!count||count>sizeof(oxrmp_host_bodies)/sizeof(oxrmp_host_bodies[0])||
+       m_steps_num!=oxrmp_host_stalker_step||Device.dwFrame!=oxrmp_host_stalker_frame)return fail();
+    u32 actual=0;
+    // No staged prefix is usable: all physically held native owners must be
+    // exact current rows in the same completed owner frame, including an
+    // explicitly empty nearest-NPC set. A retired/replaced slot cannot
+    // inherit an older contact census, even at a reused allocator address.
+    for(unsigned i=0;i<sizeof(oxrmp_host_bodies)/sizeof(oxrmp_host_bodies[0]);++i){
+        auto& body=oxrmp_host_bodies[i];auto& bank=oxrmp_host_contacts[i];
+        if(body.phase==HostBodyPhase::empty){if(bank.staged)return fail();continue;}
+        u64 step{};if(!HostStalkerOwnerExact(bank,body)||
+           !HostBodyExact(os,lo,body.body,body.owner,step)||step!=oxrmp_host_stalker_step||
+           !HostPrimaryBodyCurrent(body.body,body.owner,true,false))return fail();
+        // Actual native destruction clears retained rows synchronously;
+        // any further unsupported or retired ordinary witness is removed.
+        for(auto& witness:bank.stalkers)if(witness.body&&!HostStalkerCurrent(witness))witness={};
+        ++actual;
+    }
+    if(actual!=count)return fail();
+    oxrmp_host_stalker_count=count;oxrmp_host_stalker_phase=HostStalkerCensusPhase::committed;
+    if(!HostStalkerCensusCurrent())return fail();
     return true;
 }
 CPHWorld::HostStalkerPair* CPHWorld::HostStalkerAllowed(HostContactRow& bank,CPHObject* body)noexcept{
     // A per-owner census from the preceding owner frame may precede the
     // stock solver in this frame. Never persist across a frame/step gap.
-    if(!body||u32(Device.dwFrame-bank.frame)>1||m_steps_num<bank.step||m_steps_num-bank.step>32)return nullptr;
+    if(!body||!HostStalkerCensusCurrent()||!bank.staged||u32(Device.dwFrame-bank.frame)>1||m_steps_num<bank.step||m_steps_num-bank.step>32)return nullptr;
     for(auto& row:bank.stalkers)if(row.body==body){
         if(!HostStalkerCurrent(row)){row={};return nullptr;}
         return &row;
@@ -323,6 +382,12 @@ bool oxrmp_read_host_actor0_primary_contact(const CObjectSpace* os,const CObject
     u64 step{};return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)&&ph_world->ReadHostPrimaryPair(managed,owner,story,story_owner,out);
 }
 
+bool oxrmp_begin_host_stalker_census(const CObjectSpace* os,const CObjectList* lo)noexcept{
+    return ph_world&&ph_world->BeginHostStalkerCensus(os,lo);
+}
+bool oxrmp_commit_host_stalker_census(const CObjectSpace* os,const CObjectList* lo,u32 count)noexcept{
+    return ph_world&&ph_world->CommitHostStalkerCensus(os,lo,count);
+}
 bool oxrmp_set_host_stalker_contacts(const CObjectSpace* os,const CObjectList* lo,CPHCharacter* managed,IPhysicsShellHolder* owner,
     const OXRMPHostStalkerContact* rows,u32 count)noexcept{
     u64 step{};return ph_world&&ph_world->HostBodyExact(os,lo,managed,owner,step)&&ph_world->SetHostStalkerContacts(managed,owner,rows,count);

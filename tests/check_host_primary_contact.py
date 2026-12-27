@@ -34,7 +34,8 @@ def main():
     owner=(path/"managed_stalker_contact_native.hpp").read_text()
     runtime=(path/"runtime_impl.hpp").read_text()
     classes=(path/"native_host_contact_classes.hpp").read_text()
-    assert "visit_managed_attention" in owner and "step!=solved.step" in owner
+    assert "visit_managed_attention" in owner and "visit_managed_sensory_party" in owner and "step!=solved.step" in owner
+    assert "HostStalkerCensusCurrent()" in native and "HostStalkerCensusPhase::committed" in native
     assert "source->birth(*npc,stalker)" in owner and "scan.agents.same_birth(npc->ID(),birth)" in owner and "scan.local_scan_complete" in owner
     assert "stock->m_bALifeControl" in owner and "stock->m_bOnline" in owner and "stock->g_Alive()" in owner
     assert "typeid(*npc)==typeid(CAI_Boar)" in owner and "typeid(*npc)==typeid(CAI_Flesh)" in owner

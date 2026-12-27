@@ -2,6 +2,8 @@
 
 ## 0.15.0-dev — native managed campaign (development checkpoint)
 
+- Native NPC contact now preflights and commits the complete independently verified physical-owner cohort before exposing its rows to the stock contact callback. The old one-owner fallback only applies with exactly one held body; incomplete or changed membership cannot publish a prefix. Original surge-dependent dialogue predicates read the exact installed original manager through verified native Lua metadata, with 61 original XML references identified; no execution of an arbitrary callback. Source-only scope, not a retail gameplay claim.
+
 - Native seed handoff has separate bounded owner lanes and independent retirement witnesses, while production still admits one active managed role. A current actual local solve can sustain motion/context across a stale sent observation without extending input permission or receipt age. Initial pristine party creation authorizes one distinct original native first-body condition receipt per sibling, not on restore; an ACK gap for one guest no longer erases another guest's valid host-death rollback presence.
 - Original CoP shelter objective keeps the genuine stock guidance if any independently acknowledged guest is still exposed, even when actor0 is protected. The original task completion remains unchanged. Durable guest wound treatment permits a proven idle held native PM within the existing exact stock owner lane. NPC render tracks reject invalid transforms, make half-turn interpolation deterministic, and bound recipient presentation ranking. Native compilation and actual gameplay remain untested.
 

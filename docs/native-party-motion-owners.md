@@ -152,3 +152,28 @@ and available ID checks, duplicate/substituted rows and replacement. Neither
 fixture has been compiled or run. Higher-level Registry single-active
 managed-role admission and private story/inventory/recovery proofs remain
 fenced; this is not yet a four-player campaign runtime claim.
+
+## Whole-cohort physical NPC contact observation
+
+Host contact refresh now collects each exact current sensory-cohort member's
+own eight nearest canonical living supported NPC/mutant physical witnesses,
+including a genuinely empty local set. The xrayPhysics layer has a bounded
+collect/commit census phase. Staged rows are not visible to NearCallback,
+and commit requires every actually held physical body exactly once, same
+owner thread/frame/solver step and exact native body, owner, ODE body/space,
+creation and birth. A false/incomplete visitor or a mismatch withdraws the
+whole staging attempt; no prefix can authorize one recipient's contacts.
+
+For existing single-active gameplay with additional unadmitted invitations,
+the prior exact managed-motion visitor can still be tried only after the
+complete attempt was discarded. This fresh fallback is committed only if
+there is exactly one physically held native owner. It cannot accidentally
+publish the first of several active native bodies. Native NPC retirement
+removes its retained witnesses; changed guest membership invalidates the
+old committed census until the next complete owner frame. Existing separate
+actor0 and guest-to-guest contact receipts are not cleared by the NPC census.
+Ordinary stock collision class filters, allowed primary geometry/materials,
+no generic object/near callbacks or damage, and all prior gameplay admission
+gates are unchanged. Expanded cold fixture source checks incomplete and
+model-less census denial and unaffected independent actor0 pair witnesses;
+no compiler or real game has run in this source-only stage.

@@ -18,6 +18,14 @@ inline bool world_condition_name(std::string_view callback)noexcept{
            callback=="dialogs.level_jupiter"||callback=="dialogs.not_level_jupiter"||
            callback=="dialogs.level_pripyat"||callback=="dialogs.not_level_pripyat";
 }
+// The exact original surge-manager predicates are likewise independent
+// of the two speaker arguments. Every other NPC callback remains excluded.
+inline bool surge_condition_name(std::string_view callback)noexcept{
+    return callback=="dialogs.is_surge_running"||callback=="dialogs.is_surge_not_running";
+}
+inline bool shared_world_condition_name(std::string_view callback)noexcept{
+    return world_condition_name(callback)||surge_condition_name(callback);
+}
 struct PredicateRead{
     std::string shape;bool passed{};
     bool operator==(const PredicateRead& x)const{return shape==x.shape&&passed==x.passed;}
@@ -164,7 +172,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
         if(stack.count(n.id))return false;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
-        if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name))return false; // never use guest inventory for NPC-side predicates
+        if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),shared_world_condition_name))return false; // never use guest inventory for NPC-side predicates
         if(!guest&&!n.more_info.empty()&&!n.action.empty()&&(n.action!="dialogs.break_dialog"||!n.next.empty()))return false; // only the proven stock two-speaker close may also follow NPC gives
         parity.emplace(n.id,guest);stack.insert(n.id);
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}

@@ -31,7 +31,7 @@ for kind,typ,cls,alias in (("stalker","CAI_Stalker","CLSID_AI_STALKER","AI_STL_S
     assert f'case OXRMPHostContactKind::{kind}:' in physics,kind
 assert "SM_DOG_F" not in classes and "CLSID_AI_DOG_PSY" not in classes
 ordered(host,"scan.local_scan_complete","scan.epoch!=native::connection_epoch()","scan.level!=native::campaign_level()",
-        "visit_managed_attention","step!=solved.step","const auto expected=host_contact_class(kind)",
+        "const auto collect=","step!=solved.step","const auto expected=host_contact_class(kind)",
         "expected.matches(cls)","source->birth(*npc,stalker)","scan.agents.same_birth(npc->ID(),birth)",
         "known->second.life!=AgentLife::alive","known->second.kind!=agent_kind","known->second.level!=scan.level",
         "stock->m_tClassID!=cls","stock->m_bALifeControl","stock->m_bOnline","stock->g_Alive()",
