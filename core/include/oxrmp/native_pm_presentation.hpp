@@ -33,5 +33,17 @@ inline bool valid(const Cue& c)noexcept{
     if(!c.serial)return !c.held_model&&c.kind==Kind::none&&!c.age_ms&&!c.empty_reload&&c.section==native_weapon::Section::none;
     return stock_section(c)&&c.held_model&&(c.kind==Kind::fire||c.kind==Kind::reload)&&c.age_ms<lifetime_ms&&(!c.empty_reload||c.kind==Kind::reload);
 }
+// Raw private inventory addon flags are zero, while a visible authored
+// permanent scope is a real presence bit on the stock game held model.
+// This fixed exception is closed to the two already owned original classes;
+// arbitrary attachable modules or unsupported variants remain refused.
+inline bool matches_visual_addons(const Cue& c,std::uint8_t actual)noexcept{
+    if(!c.serial||!valid(c))return false;
+    if(c.section==native_weapon::Section::none)return actual==0;
+    const auto* stock=native_weapon::private_spec(c.section);
+    if(!stock)return false;
+    const bool fixed_scope=stock->family==native_weapon::Family::svd||stock->family==native_weapon::Family::svu;
+    return actual==(fixed_scope?1u:0u);
+}
 struct Sample {Cue cue;std::uint64_t clip{};};
 }

@@ -31,7 +31,7 @@ inline bool valid(const Source& s){
         s.solved.sample.stance!=ns::Stance::standing,s.solved.sample.stance==ns::Stance::low,
         s.solved.sample.grounded,s.solved.sample.at_wall))return false;
     if(!native_pm_presentation::valid(s.action)||(s.action.serial&&(!s.gear||s.gear->held!=native_pm_presentation::held_section(s.action)||
-       s.gear->stock.held_model!=s.action.held_model||s.gear->addons)))return false;
+       s.gear->stock.held_model!=s.action.held_model||!native_pm_presentation::matches_visual_addons(s.action,s.gear->addons))))return false;
     if(s.gear){
         const auto& g=*s.gear;
         if(!g.lease.same_lifetime(s.lease)||!native_guest_actor::same_identity(g.actor,s.actor)||
@@ -83,7 +83,7 @@ inline bool valid(const Frame& f){
     for(std::size_t n=0;n<f.stamps.size();++n)if(f.stamps[n].action.serial){
         const auto& cue=f.stamps[n].action;
         const auto gear=std::find_if(f.gear->rows.begin(),f.gear->rows.end(),[&](const auto& g){return g.id==f.poses->rows[n].visual;});
-        if(gear==f.gear->rows.end()||gear->held!=native_pm_presentation::held_section(cue)||gear->stock.held_model!=cue.held_model||gear->addons)return false;
+        if(gear==f.gear->rows.end()||gear->held!=native_pm_presentation::held_section(cue)||gear->stock.held_model!=cue.held_model||!native_pm_presentation::matches_visual_addons(cue,gear->addons))return false;
         if(gear->stock.kind!=nc::Kind::idle&&gear->stock.kind!=(cue.kind==native_pm_presentation::Kind::fire?nc::Kind::fire:nc::Kind::reload))return false;
     }
     for(const auto& name:f.names->rows)if(name.visual&&!index(name.visual,name.model))return false;

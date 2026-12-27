@@ -30,7 +30,7 @@ ordered(proof,'inspect_anomaly','native_cleanup(vm,lua_gettop(vm),out->original-
         'erase(vm,parents,out->id)','anomaly_take','AnomalyPhase::after_take','after->roster==expected','anomaly_finish','AnomalyPhase::finish','ordinary(id,nullptr)')
 assert 'lua_call(' not in proof and 'lua_gettable(' not in proof and 'lua_rawset(vm,fields)' in proof
 journal=read(a+'managed_world_drop.hpp')
-ordered(journal,'struct AnomalyPda','p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))','p.level==PdaLevel::jupiter&&p.desired','struct AnomalySource','same_owner','valid(const AnomalySource& source','std::shared_ptr<const AnomalySource> anomaly','a.anomaly==b.anomaly',
+ordered(journal,'struct AnomalyPda','p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))','p.level==PdaLevel::jupiter&&(p.desired&(p.desired-1u))','struct AnomalySource','same_owner','valid(const AnomalySource& source','std::shared_ptr<const AnomalySource> anomaly','a.anomaly==b.anomaly',
         'anomaly_taken_','k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id))',
         'anomaly_taken(const Key&','phase_!=Phase::requesting','registry_removed_||anomaly_taken_', 'anomaly_removal_ready',
         'registry_removed_&&local_destroyed_','anomaly_retired(const Key&','key_.anomaly->zone==id','key_.anomaly&&!anomaly_taken_',

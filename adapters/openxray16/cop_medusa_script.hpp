@@ -15,6 +15,17 @@
 #include "alife_object_registry.h"
 #include "alife_registry_container.h"
 #include "alife_registry_wrappers.h"
+#include "map_manager.h"
+#include "map_location.h"
+#include "map_spot.h"
+#include "GametaskManager.h"
+#include "GameTask.h"
+#include "GameTaskDefs.h"
+#include "stock_task_spot_recipe.hpp"
+#include "xrEngine/StringTable/StringTable.h"
+#include "xrAICore/Navigation/game_graph.h"
+#include "xrAICore/Navigation/level_graph.h"
+#include "game_type.h"
 #include <set>
 
 // Original CoP uses a native CGraviArtefact AND a Lua frontend binder.
@@ -176,14 +187,15 @@ inline bool ordinary(u16 id,CGameObject* object)noexcept{
 // Anomaly-owned artefacts are not ordinary loose objects. The actual original
 // binder owns their path/point rows and counted population until stock take.
 // This closed lane reproduces only the exact original removal bookkeeping,
-// in the exact original finite PDA branch without map writes. Preserve
-// the real scanner flags, do not invoke actor0's pickup/statistics callback.
+// in the exact original finite PDA branch or one precisely proven stock
+// scanner marker. Preserve real flags; never invoke actor0's pickup/statistics callback.
 namespace wp=managed_supply::world_pickup;
 using PdaRows=std::array<std::array<std::string,4>,5>;
 struct PdaTable { PdaRows values;std::array<int,5> indexes{};std::array<const void*,5> owners{};std::uint8_t enabled{}; };
 inline std::optional<PdaTable> read_pda_table(lua_State*,int);
-struct AnomalyOriginal{Original ordinary;std::array<Bytes,3> codes;PdaRows pda_rows;};
+struct AnomalyOriginal{Original ordinary;std::array<Bytes,5> codes;PdaRows pda_rows;};
 inline constexpr Pin pda_input{"pda.script",12588,UINT64_C(0xe235710ca756d20),{{0xe8,0xdb,0xe6,0x84,0xe2,0xd5,0x0f,0xd8,0x3e,0x2c,0x5a,0x64,0xf2,0x6c,0x70,0xca,0x3d,0x3d,0x04,0x15}}};
+inline constexpr Pin condition_input{"xr_conditions.script",48295,UINT64_C(0x7a23dcc94914b744),{{0xeb,0x7d,0xf1,0xc9,0x8d,0xa9,0xb7,0xe3,0xf8,0x76,0x6f,0x66,0xf9,0x9a,0xfd,0x17,0xe4,0xe1,0xa7,0x45}}};
 inline std::optional<std::string> anomaly_slice(const Pin& pin,unsigned begin,unsigned end){
     if(begin>=end||end>pin.length||end-begin>1200||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
     string_path file{};if(!FS.update_path(file,"$game_scripts$",pin.name,false))return {};
@@ -204,13 +216,16 @@ inline std::optional<AnomalyOriginal> anomaly_installed()noexcept{
         const auto pda=anomaly_slice(pda_input,11444,12586);
         const auto info=anomaly_slice(cop_supply::inputs[3],4703,4783);
         const auto literal=anomaly_slice(pda_input,8885,9595);
-        if(!take||!pda||!info||!literal)return {};
+        const auto story=anomaly_slice(cop_supply::inputs[3],21338,21424);
+        const auto condition=anomaly_slice(condition_input,35703,36397);
+        if(!take||!pda||!info||!literal||!story||!condition)return {};
         struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
         if(!scratch.vm)return {};AnomalyOriginal out{*ordinary,{}, {}};
-        const std::array<std::string,3> bodies{{"return function(self,obj)"+*take,"local change_objects_tbl;return function()"+*pda,"local aa;return function(info_id)"+*info}};
+        const std::array<std::string,5> bodies{{"return function(self,obj)"+*take,"local change_objects_tbl;return function()"+*pda,"local aa;return function(info_id)"+*info,
+            "return function(story_obj_id)"+*story,"return function(actor,npc,p)"+*condition}};
         for(unsigned n=0;n<bodies.size();++n){lua_settop(scratch.vm,0);
             if(luaL_loadbuffer(scratch.vm,bodies[n].data(),bodies[n].size(),"=oxrmp_anomaly_take_shape")||lua_pcall(scratch.vm,0,1,0))return {};
-            const auto leaf=code(scratch.vm,1,n?1:0);if(!leaf)return {};out.codes[n]=*leaf;}
+            const auto leaf=code(scratch.vm,1,n==1||n==2?1:0);if(!leaf)return {};out.codes[n]=*leaf;}
         // The exact original literal contains five rows of strings and
         // false flags. In the isolated VM only this data constructor runs.
         lua_settop(scratch.vm,0);const auto data=std::string("return ")+*literal;
@@ -220,7 +235,7 @@ inline std::optional<AnomalyOriginal> anomaly_installed()noexcept{
     }catch(...){return {};}
 }
 inline bool exact_anomaly_code(lua_State* vm,int fn,const AnomalyOriginal& source,unsigned which){
-    const auto actual=code(vm,fn,which?1:0);return actual&&*actual==source.codes[which];
+    const auto actual=code(vm,fn,which==1||which==2?1:0);return actual&&*actual==source.codes[which];
 }
 inline std::optional<unsigned> exact_uint(lua_State* vm,int at,unsigned max){
     if(lua_type(vm,at)!=LUA_TNUMBER)return {};const auto n=lua_tonumber(vm,at);
@@ -280,7 +295,7 @@ inline std::optional<PdaStory> scanner_story(const PdaRows& rows)noexcept{
         return story;
     }catch(...){return {};}
 }
-struct PdaLive { wp::AnomalyPda state;std::array<int,5> rows; };
+struct PdaLive { wp::AnomalyPda state;std::array<int,5> rows;int method{}; };
 inline std::optional<PdaLive> pda_projection(lua_State* vm,int method,const AnomalyOriginal& original){
     const auto story=scanner_story(original.pda_rows);
     if(!story||!resolve(vm,method,"pda"))return {};const int module_index=lua_gettop(vm);
@@ -300,11 +315,130 @@ inline std::optional<PdaLive> pda_projection(lua_State* vm,int method,const Anom
     if(lua_getupvalue(vm,name,int(registered.upvalues+1)))return {};
     lua_settop(vm,top);
     const auto enabled=actual->enabled,desired=std::uint8_t(enabled|(story->reward?story->placed:0u));
-    // In Jupiter the original second loop changes map spots only if an
-    // enabled scanner row exists. Those actual marker writes remain fenced.
+    // Jupiter with one enabled original row requires the separate precise
+    // native MapManager witness below. Multiple active rows remain fenced.
     // Outside Jupiter it returns immediately after the finite flag updates.
     wp::AnomalyPda state{lua_topointer(vm,rows),actual->owners,story->level,story->reward,story->placed,enabled,desired};
-    return wp::valid(state)?std::optional<PdaLive>(PdaLive{state,actual->indexes}):std::nullopt;
+    return wp::valid(state)?std::optional<PdaLive>(PdaLive{state,actual->indexes,pda}):std::nullopt;
+}
+// Native map helper for the exact first enabled scanner. The actual original
+// Lua story key and pure anomaly predicate are verified but not executed;
+// their original stock native operations are performed on the owner thread.
+struct ScannerStoryObject {const void* registry{};u16 id{};CSE_ALifeDynamicObject* entity{};};
+inline std::optional<ScannerStoryObject> scanner_marker_target(lua_State* vm,int method,const AnomalyOriginal& original,const std::string& target){
+    if(!resolve(vm,method,"get_story_object_id"))return {};const int getter=lua_gettop(vm);
+    if(!exact_anomaly_code(vm,getter,original,3)||!environment(vm,getter,nullptr)||!resolve(vm,getter,"story_objects"))return {};
+    const int story_module=lua_gettop(vm);if(!module(vm,"story_objects")||!lua_rawequal(vm,story_module,-1)||!raw_member(vm,story_module,"get_story_objects_registry"))return {};
+    const int registry_get=lua_gettop(vm);if(!cop_supply::original(vm,registry_get,original.ordinary.story,3)||!environment(vm,registry_get,"story_objects"))return {};
+    const auto* cls=klass(vm,"story_objects","story_objects_registry");lua_settop(vm,registry_get);
+    const auto* capture=lua_getupvalue(vm,registry_get,1);if(!capture||std::strcmp(capture,"story_obj_registry")||!exact_instance(vm,lua_gettop(vm),cls,"story_objects_registry")||lua_getupvalue(vm,registry_get,2))return {};
+    const int registry=lua_gettop(vm);const auto* identity=lua_topointer(vm,registry);lua_getfenv(vm,registry);const int fields=lua_gettop(vm);
+    const int by_story=exact_table(vm,fields,"id_by_story_id"),by_id=exact_table(vm,fields,"story_id_by_id");if(!by_story||!by_id||!raw_member(vm,by_story,target.c_str()))return {};
+    const auto which=exact_uint(vm,lua_gettop(vm),UINT16_MAX-1);if(!which||!*which)return {};const auto id=u16(*which);
+    const auto reverse=exact_way(vm,row(vm,by_id,id));if(!reverse||*reverse!=target)return {};
+    // Exact story registry bijection for this target, no alias to a second
+    // marker. The authoritative native CSE may be offline in the level.
+    unsigned seen=0,matches=0;lua_pushnil(vm);while(lua_next(vm,by_story)){
+        const auto name=exact_way(vm,lua_gettop(vm)-1);const auto value=exact_uint(vm,lua_gettop(vm),UINT16_MAX-1);
+        if(++seen>65534||!name||!value||!*value)return {};
+        if(*value==id){if(*name!=target||++matches!=1)return {};}lua_pop(vm,1);}
+    auto& sim=ai().alife();auto* entity=sim.objects().object(id,true);auto* server=Level().Server->ID_to_entity(id);
+    if(matches!=1||!identity||!entity||entity->ID!=id||entity->m_alife_simulator!=&sim||!entity->m_bALifeControl||
+       (entity->m_bOnline&&!server)||(server&&server!=static_cast<const CSE_Abstract*>(entity))||!ai().game_graph().valid_vertex_id(entity->m_tGraphID)||
+       ai().game_graph().vertex(entity->m_tGraphID)->level_id()!=ai().level_graph().level_id())return {};
+    return ScannerStoryObject{identity,id,entity};
+}
+inline bool scanner_anomaly_predicate(lua_State* vm,int method,const AnomalyOriginal& original){
+    if(!resolve(vm,method,"xr_conditions"))return false;const int module_index=lua_gettop(vm);
+    if(!module(vm,"xr_conditions")||!lua_rawequal(vm,module_index,-1)||!raw_member(vm,module_index,"anomaly_has_artefact"))return false;
+    const int predicate=lua_gettop(vm);if(!exact_anomaly_code(vm,predicate,original,4)||!environment(vm,predicate,"xr_conditions")||!resolve(vm,predicate,"db"))return false;
+    const int db=lua_gettop(vm);return module(vm,"db")&&lua_rawequal(vm,db,-1);
+}
+inline std::optional<std::string> scanner_hint(const std::string& key,const std::vector<std::string>& actual){
+    const auto append=[](std::string& out,const std::string& id){
+        const auto translation=StringTable().translate(id.c_str());const auto* text=translation.c_str();
+        if(!text||!*text||out.size()>=4096||std::strlen(text)>4096-out.size())return false;out+=text;return true;
+    };
+    std::string hint;if(!append(hint,key)||hint.size()>4096-5)return {};
+    hint+="\\n \\n";if(!append(hint,actual.empty()?"st_jup_b32_no_af":"st_jup_b32_has_af"))return {};
+    // Stock pairs() iterates the actual plain path table. Preserve its
+    // observed native ALife section order, including repeated artefacts.
+    for(const auto& section:actual){if(section.empty()||section.size()>128||hint.size()>4096-2)return {};
+        hint+="\\n";if(!append(hint,"st_"+section+"_name"))return {};}
+    return hint;
+}
+inline bool scanner_map_owner(u16 id,const CSE_ALifeDynamicObject* expected){
+    if(!expected||!id||id==UINT16_MAX||!g_pGameLevel||!Level().Server||!g_actor||g_actor!=Actor()||!g_actor->getReady()||g_actor->getDestroy()||
+       !g_actor->OXRMP_NoBoundCallback(GameObject::eMapLocationAdded)||!IsGameTypeSingle()||!g_ai_space||!ai().get_alife()||
+       ai().alife().objects().object(id,true)!=expected||expected->ID!=id||expected->m_alife_simulator!=ai().get_alife()||
+       !expected->m_bALifeControl||!ai().game_graph().valid_vertex_id(expected->m_tGraphID)||
+       ai().game_graph().vertex(expected->m_tGraphID)->level_id()!=ai().level_graph().level_id())return false;
+    auto* server=Level().Server->ID_to_entity(id);return (!expected->m_bOnline||server)&&(!server||server==static_cast<const CSE_Abstract*>(expected));
+}
+inline bool scanner_map_roster(wp::AnomalyMap& out){
+    auto& mgr=Level().MapManager();const auto* rows=mgr.OXRMP_MapLocationRows();const auto& queued=mgr.OXRMP_MapDeferredDestroy();
+    if(!rows||rows->size()>8192||queued.size()>8192)return false;
+    out.manager=&mgr;out.registry=rows;out.roster.clear();out.deferred.clear();out.tasks.clear();
+    std::set<const void*> markers;
+    for(const auto& row:*rows){const auto* type=row.spot_type.c_str();auto* ml=row.location;
+        if(!ml||!type||!*type||std::strlen(type)>128||ml->ObjectID()!=row.object_id||!markers.insert(ml).second)return false;
+        const auto* owner=ml->m_owner_task_id.c_str();if(owner&&std::strlen(owner)>128)return false;
+        out.roster.push_back({ml,row.object_id,type,owner?owner:"",row.actual,ml->Serializable(),ml->IsUserDefined()});}
+    for(const auto* ml:queued){if(!ml||!markers.insert(ml).second)return false;out.deferred.push_back(ml);}
+    const auto& tasks=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));const auto* actual=stock_quest::owner_rows(tasks);
+    if(!actual||actual!=Level().GameTaskManager().OXRMP_TaskRows()||actual->size()>8192)return false;out.task_rows=actual;
+    std::set<const void*> seen;
+    for(const auto& row:*actual){auto* task=row.game_task;if(!task||row.task_id!=task->m_ID||!seen.insert(task).second)return false;
+        const auto count=task->GetObjectivesCount(false);if(!count||count>8192-out.tasks.size())return false;
+        for(unsigned n=0;n<count;++n)out.tasks.push_back({task,n,task->Objective(static_cast<TASK_OBJECTIVE_ID>(n)).m_linked_map_location});}
+    return true;
+}
+inline bool scanner_marker_layout(const CMapLocation& marker,const typed_stock_quest::marker::MapSpotRecipe& recipe){
+    if(typeid(marker)!=typeid(CMapLocation)||!marker.HintEnabled()||marker.IsUserDefined()||marker.Serializable()!=recipe.store)return false;
+    const std::array<const CMapSpot*,3> spots{{marker.LevelMapSpot(),marker.MiniMapSpot(),marker.complex_spot()}};
+    const std::array<const std::type_info*,3> types{{&typeid(CMapSpot),&typeid(CMiniMapSpot),&typeid(CComplexMapSpot)}};
+    for(unsigned n=0;n<3;++n){const auto* spot=spots[n];const auto* pointer=marker.OXRMP_MapPointer(n);
+        if(bool(spot)!=bool(recipe.nodes[n*4])||bool(pointer)!=bool(recipe.nodes[n*4+1])||
+           (spot&&(typeid(*spot)!=*types[n]||spot->OXRMP_MapLocationOwner()!=&marker))||
+           (pointer&&(typeid(*pointer)!=typeid(CMapSpotPointer)||pointer->OXRMP_MapLocationOwner()!=&marker)))return false;
+        if(recipe.groups&(1u<<n))for(unsigned k=0;k<2;++k){const auto* name=marker.OXRMP_MapBorderName(n*2+k);
+            if(std::string_view(name?name:"")!=std::string_view(recipe.references[n*4+2+k]))return false;}}
+    return true;
+}
+inline std::optional<wp::AnomalyMap> scanner_map_source(const ScannerStoryObject& target,const std::string& hint){
+    if(!scanner_map_owner(target.id,target.entity))return {};
+    const auto recipe=typed_stock_quest::marker::map_spot_recipe(CMapManager::m_uiSpotXml,"primary_object");
+    if(!recipe||(recipe->no_offline&&!target.entity->m_bOnline))return {};
+    wp::AnomalyMap out;out.entity=target.entity;out.object=target.id;out.recipe=recipe->node;out.hint=hint;out.story_registry=target.registry;
+    if(!scanner_map_roster(out))return {};
+    for(const auto& row:out.roster)if(row.object==out.object&&row.type=="primary_object"){
+        if(out.marker)return {};out.marker=row.marker;out.serializable=row.serializable;}
+    if(!out.marker||!wp::valid(out))return {};const auto* marker=static_cast<const CMapLocation*>(out.marker);
+    if(marker->OXRMP_MapOwnerEntity()!=target.entity||!scanner_marker_layout(*marker,*recipe)||Level().MapManager().GetMapLocation("primary_object",target.id)!=marker)return {};
+    return out;
+}
+// All stock mutations remain in the one native pickup journal. RemoveMap
+// Location invokes the original task/UI relcase; the actual task roster is
+// proven to have no link to this ordinary marker. Add uses the original
+// stock constructor/callback and SetHint. Compare actual complete readback.
+inline bool scanner_map_refresh(const wp::AnomalyMap& before)noexcept{
+    try{
+        if(!wp::valid(before))return false;auto* entity=const_cast<CSE_ALifeDynamicObject*>(static_cast<const CSE_ALifeDynamicObject*>(before.entity));
+        const ScannerStoryObject target{before.story_registry,before.object,entity};const auto current=scanner_map_source(target,before.hint);
+        if(!current||!(*current==before))return false;
+        auto expected=before;auto& manager=Level().MapManager();const auto erased=std::find_if(expected.roster.begin(),expected.roster.end(),[&](const auto& row){return row.marker==before.marker;});
+        if(erased==expected.roster.end())return false;expected.roster.erase(erased);expected.deferred.push_back(before.marker);
+        manager.RemoveMapLocation("primary_object",before.object);
+        wp::AnomalyMap observed=expected;if(!scanner_map_roster(observed)||!(observed==expected)||manager.HasMapLocation("primary_object",before.object)||!scanner_map_owner(before.object,entity))return false;
+        auto* added=manager.AddMapLocation("primary_object",before.object);if(!added||added==before.marker||
+           std::any_of(expected.roster.begin(),expected.roster.end(),[&](const auto& row){return row.marker==added;})||std::find(expected.deferred.begin(),expected.deferred.end(),added)!=expected.deferred.end())return false;
+        added->SetHint(before.hint.c_str());
+        expected.marker=added;expected.roster.push_back({added,before.object,"primary_object","",true,before.serializable,false});
+        const auto recipe=typed_stock_quest::marker::map_spot_recipe(CMapManager::m_uiSpotXml,"primary_object");
+        observed=expected;const auto* hint=added->GetHint();const auto translation=StringTable().translate(before.hint.c_str());const auto* translated=translation.c_str();
+        return recipe&&recipe->node==before.recipe&&scanner_map_owner(before.object,entity)&&scanner_marker_layout(*added,*recipe)&&added->OXRMP_MapOwnerEntity()==entity&&
+            hint&&translated&&!std::strcmp(hint,translated)&&manager.GetMapLocation("primary_object",before.object)==added&&scanner_map_roster(observed)&&observed==expected&&wp::valid(observed);
+    }catch(...){return false;}
 }
 enum class AnomalyPhase{observe,take,after_take,finish};
 struct AnomalyQuery{
@@ -364,6 +498,7 @@ inline int inspect_anomaly(lua_State* vm){
         lua_topointer(vm,fields),lua_topointer(vm,local_ways),lua_topointer(vm,local_points),zone_id,zone.spawn_time(),{}};
     // Compare the entire original zone roster to both global maps and real
     // ALife artefact objects. No phantom count or stale path entry qualifies.
+    std::vector<std::string> remaining_sections;
     lua_pushnil(vm);while(lua_next(vm,local_ways)){
         if(source.roster.size()>=64)return 0;const auto id=exact_uint(vm,lua_gettop(vm)-1,UINT16_MAX-1);
         const auto way=exact_way(vm,lua_gettop(vm));if(!id||!*id||!way)return 0;const auto art_id=u16(*id);const int top=lua_gettop(vm);
@@ -372,6 +507,7 @@ inline int inspect_anomaly(lua_State* vm){
         auto* art=dynamic_cast<CSE_ALifeItemArtefact*>(sim.objects().object(art_id,true));
         if(!point||global_way!=way||global_point!=point||!lua_rawequal(vm,parent,-1)||!art||art->ID!=art_id||
            !art->m_bALifeControl||art->m_alife_simulator!=&sim||art->ID_Parent!=UINT16_MAX)return 0;
+        if(art_id!=out->id){const auto* section=art->s_name.c_str();if(!section||!*section||std::strlen(section)>128||!pSettings||!pSettings->section_exist(section))return 0;remaining_sections.emplace_back(section);}
         source.roster.push_back({art_id,std::uint8_t(*point),*way});lua_settop(vm,top);lua_pop(vm,1);
     }
     std::sort(source.roster.begin(),source.roster.end(),[](const auto& a,const auto& b){return a.id<b.id;});
@@ -396,11 +532,21 @@ inline int inspect_anomaly(lua_State* vm){
         if(!member(vm,parent,"on_artefact_take"))return 0;const int fn=lua_gettop(vm);
         if(!exact_anomaly_code(vm,fn,*out->original,0)||!environment(vm,fn,"bind_anomaly_zone"))return 0;
         pda=pda_projection(vm,fn,*out->original);if(!pda)return 0;source.pda=pda->state;
+        if(source.pda->level==wp::PdaLevel::jupiter&&source.pda->desired){
+            unsigned selected=0;while(selected<5&&!(source.pda->desired&(1u<<selected)))++selected;
+            if(selected==5||source.pda->desired!=(1u<<selected))return 0;
+            const auto& original=out->original->pda_rows[selected];
+            if(original[2]!=zone_name||!scanner_anomaly_predicate(vm,pda->method,*out->original))return 0;
+            const auto target=scanner_marker_target(vm,pda->method,*out->original,original[0]);
+            const auto hint=scanner_hint(original[1],remaining_sections);if(!target||!hint)return 0;
+            source.map=scanner_map_source(*target,*hint);if(!source.map)return 0;
+        }
+        if(!wp::valid(source,present?out->id:0))return 0;
         if(out->phase==AnomalyPhase::after_take&&(!out->prior||!out->prior->pda||!source.pda->same_layout(*out->prior->pda)||
-           source.pda->enabled!=out->prior->pda->desired||source.pda->desired!=out->prior->pda->desired))return 0;
+           source.pda->enabled!=out->prior->pda->desired||source.pda->desired!=out->prior->pda->desired||!(source.map==out->prior->map)))return 0;
     }
     if(out->phase==AnomalyPhase::take){
-        if(!out->prior||source.roster!=out->prior->roster||!present||!*count||!pda||!(source.pda==out->prior->pda))return 0;
+        if(!out->prior||source.roster!=out->prior->roster||!present||!*count||!pda||!(source.pda==out->prior->pda)||!(source.map==out->prior->map))return 0;
         // Same original on_artefact_take writes, after exact loaded method
         // and finite PDA flag-only branch are proved. Existing keys only, no Lua hooks
         // or actor-zero quest/statistics callback. One pickup journal owns it.
@@ -435,7 +581,7 @@ inline bool anomaly_take(u16 id,CGameObject& object,const wp::AnomalySource& pri
     auto expected=prior.roster;const auto row=std::find_if(expected.begin(),expected.end(),[&](const auto& item){return item.id==id;});
     if(row==expected.end())return false;expected.erase(row);
     const auto after=anomaly_read(id,&object,AnomalyPhase::after_take,&prior);
-    return after&&after->roster==expected;
+    return after&&after->roster==expected&&(!after->map||scanner_map_refresh(*after->map));
     }catch(...){return false;}
 }
 inline bool anomaly_finish(u16 id,const wp::AnomalySource& prior)noexcept{

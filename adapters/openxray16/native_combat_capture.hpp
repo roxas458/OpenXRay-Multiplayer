@@ -83,7 +83,8 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                     }
                 }
                 native_pm_presentation::Cue cue;
-                if(paid&&gear&&gear->held==native_pm_presentation::held_section(paid->cue)&&gear->stock.held_model==paid->cue.held_model){
+                if(paid&&gear&&gear->held==native_pm_presentation::held_section(paid->cue)&&gear->stock.held_model==paid->cue.held_model&&
+                   native_pm_presentation::matches_visual_addons(paid->cue,gear->addons)){
                     cue=paid->cue;
                     if(paid->clip){gear->stock.kind=cue.kind==native_pm_presentation::Kind::fire?vo::Kind::fire:vo::Kind::reload;gear->stock.clip=paid->clip;}
                 }

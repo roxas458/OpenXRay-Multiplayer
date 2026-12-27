@@ -423,6 +423,20 @@ int main(){
     fort.own_action.section=native_weapon::Section::fort;
     CHECK(rp::valid(fort));const auto fort_bytes=rp::wire::encode(fort);CHECK(fort_bytes[2]==3&&paid_bytes[2]==2&&fort_bytes.size()==paid_bytes.size()+2*(fort.stamps.size()+1));
     const auto fort_read=rp::wire::decode(fort_bytes.data(),fort_bytes.size());CHECK(fort_read&&fort_read->stamps[0].action==fort.stamps[0].action&&fort_read->own_action==fort.own_action);
+    // Raw native inventory remains unattached, while a true authored
+    // original scope is visible on the held game model. This must not
+    // withdraw a live paid companion or reject its genuine audio/animation.
+    for(auto section:{native_weapon::Section::svd,native_weapon::Section::svu}){
+        auto scoped=paid;scoped.stamps[0].action.section=section;scoped.own_action.section=section;
+        scoped.gear->rows[0].held=pa::held_section(scoped.stamps[0].action);scoped.gear->rows[0].addons=1;
+        CHECK(pa::matches_visual_addons(scoped.stamps[0].action,1)&&rp::valid(scoped));
+        const auto scoped_bytes=rp::wire::encode(scoped);CHECK(scoped_bytes[2]==3);
+        const auto scoped_read=rp::wire::decode(scoped_bytes.data(),scoped_bytes.size());
+        CHECK(scoped_read&&scoped_read->gear->rows[0].addons==1&&scoped_read->stamps[0].action==scoped.stamps[0].action);
+        auto forged_scope=scoped;forged_scope.gear->rows[0].addons=0;CHECK(!rp::valid(forged_scope));
+        forged_scope.gear->rows[0].addons=3;CHECK(!rp::valid(forged_scope));
+    }
+    auto invented_pm_scope=paid;invented_pm_scope.gear->rows[0].addons=1;CHECK(!rp::valid(invented_pm_scope));
     // Genuine stock leg observation is an optional presentation field,
     // independent of the paid stock action on the other authored part.
     using Gait=party_gait::Gait;
@@ -449,7 +463,7 @@ int main(){
     CHECK(gait_mirror.apply(withdrawn_gait,receive+milliseconds(100)));
     CHECK(gait_mirror.fresh(receive+milliseconds(100))->stamps.at(21).gait==Gait::unknown);
     auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
-    wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74;CHECK(!rp::valid(wrong_section));
+    wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74u_snag;CHECK(!rp::valid(wrong_section));
     auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;
     changed_type.stamps[0].action.age_ms+=2;changed_type.own_action.age_ms+=2;
     CHECK(!paid_mirror.apply(changed_type,receive+milliseconds(200))); // old serial cannot change stock section

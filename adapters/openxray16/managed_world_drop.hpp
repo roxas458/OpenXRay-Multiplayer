@@ -11,6 +11,7 @@
 #include <optional>
 #include <algorithm>
 #include <string>
+#include <set>
 
 namespace oxrmp::managed_supply::world_drop {
 // Local owner-frame status. Pending is NOT a successful wire/world receipt.
@@ -230,7 +231,7 @@ struct AnomalyRow {
 };
 enum class PdaLevel:std::uint8_t {zaton=1,jupiter,pripyat};
 // Exact original five scanner rows, not public markers invented from the
-// artifact ID. Only the original finite non-map-writing branch is admitted.
+// artifact ID. A single enabled Jupiter row needs independent native map proof.
 struct AnomalyPda {
     const void* table{};std::array<const void*,5> rows{};
     PdaLevel level{};bool scanner_reward{};std::uint8_t placed{},enabled{},desired{};
@@ -239,16 +240,50 @@ struct AnomalyPda {
 };
 inline bool valid(const AnomalyPda& p)noexcept{
     if(!p.table||p.level<PdaLevel::zaton||p.level>PdaLevel::pripyat||p.placed>31||p.enabled>31||
-       p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))||(p.level==PdaLevel::jupiter&&p.desired))return false;
+       p.desired!=(p.enabled|(p.scanner_reward?p.placed:0u))||(p.level==PdaLevel::jupiter&&(p.desired&(p.desired-1u))))return false;
     for(std::size_t n=0;n<p.rows.size();++n){if(!p.rows[n]||p.rows[n]==p.table)return false;
         for(std::size_t j=0;j<n;++j)if(p.rows[n]==p.rows[j])return false;}
     return true;
+}
+struct AnomalyMarkerRow{
+    const void* marker{};std::uint16_t object{};std::string type,owner;
+    bool actual{},serializable{},user_defined{};
+    bool operator==(const AnomalyMarkerRow& b)const noexcept{return marker==b.marker&&object==b.object&&type==b.type&&owner==b.owner&&
+        actual==b.actual&&serializable==b.serializable&&user_defined==b.user_defined;}
+};
+struct AnomalyTaskLink{
+    const void* task{};unsigned objective{};const void* marker{};
+    bool operator==(const AnomalyTaskLink& b)const noexcept{return task==b.task&&objective==b.objective&&marker==b.marker;}
+};
+// One exact already-present original primary-object marker. The complete
+// native map registry and actual game task backlinks stay private to this
+// stock transaction. No client names, hints, map paths or IDs are inputs.
+struct AnomalyMap{
+    const void* manager{};const void* registry{};const void* task_rows{};
+    const void* entity{};const void* marker{};const void* recipe{};const void* story_registry{};
+    std::uint16_t object{};bool serializable{};std::string hint;
+    std::vector<AnomalyMarkerRow> roster;std::vector<const void*> deferred;std::vector<AnomalyTaskLink> tasks;
+    bool operator==(const AnomalyMap& b)const noexcept{return manager==b.manager&&registry==b.registry&&task_rows==b.task_rows&&entity==b.entity&&marker==b.marker&&
+        recipe==b.recipe&&story_registry==b.story_registry&&object==b.object&&serializable==b.serializable&&hint==b.hint&&roster==b.roster&&deferred==b.deferred&&tasks==b.tasks;}
+};
+inline bool valid(const AnomalyMap& m)noexcept{
+    try{
+        if(!m.manager||!m.registry||!m.task_rows||!m.entity||!m.marker||!m.recipe||!m.story_registry||!m.object||m.object==UINT16_MAX||
+           m.hint.empty()||m.hint.size()>4096||m.hint.find('\0')!=std::string::npos||m.roster.size()>8192||m.deferred.size()>8192||m.tasks.size()>8192)return false;
+        std::set<const void*> identities;unsigned found=0;
+        for(const auto& row:m.roster){if(!row.marker||row.type.empty()||row.type.size()>128||row.owner.size()>128||!identities.insert(row.marker).second)return false;
+            if(row.marker==m.marker||(row.object==m.object&&row.type=="primary_object")){
+                if(row.marker!=m.marker||row.object!=m.object||row.type!="primary_object"||!row.owner.empty()||!row.actual||row.user_defined||row.serializable!=m.serializable)return false;++found;}}
+        for(const auto* row:m.deferred)if(!row||!identities.insert(row).second)return false;
+        std::set<std::pair<const void*,unsigned>> seen;for(const auto& task:m.tasks)if(!task.task||task.marker==m.marker||!seen.emplace(task.task,task.objective).second)return false;
+        return found==1;
+    }catch(...){return false;}
 }
 struct AnomalySource {
     const void* vm{};const void* zone_object{};const void* zone_entity{};const void* binder{};
     const void* global_ways{};const void* global_points{};const void* parents{};const void* fields{};
     const void* local_ways{};const void* local_points{};
-    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;std::optional<AnomalyPda> pda;
+    std::uint16_t zone{};std::uint32_t spawned{};std::vector<AnomalyRow> roster;std::optional<AnomalyPda> pda;std::optional<AnomalyMap> map;
     bool same_owner(const AnomalySource& b)const noexcept{
         return vm==b.vm&&zone_object==b.zone_object&&zone_entity==b.zone_entity&&binder==b.binder&&global_ways==b.global_ways&&
             global_points==b.global_points&&parents==b.parents&&fields==b.fields&&local_ways==b.local_ways&&local_points==b.local_points&&zone==b.zone&&spawned==b.spawned;
@@ -257,6 +292,8 @@ struct AnomalySource {
 inline bool valid(const AnomalySource& source,std::uint16_t target)noexcept{
     const std::array<const void*,10> identities{source.vm,source.zone_object,source.zone_entity,source.binder,
         source.global_ways,source.global_points,source.parents,source.fields,source.local_ways,source.local_points};
+    const bool need_map=source.pda&&source.pda->level==PdaLevel::jupiter&&source.pda->desired;
+    if(bool(source.map)!=need_map||(source.map&&!valid(*source.map)))return false;
     if(!source.zone||source.zone==UINT16_MAX||source.zone==target||source.roster.size()>64||(source.pda&&!valid(*source.pda))||
        std::any_of(identities.begin(),identities.end(),[](const auto* p){return p==nullptr;}))return false;
     for(std::size_t n=0;n<identities.size();++n)for(std::size_t j=0;j<n;++j)if(identities[n]==identities[j])return false;

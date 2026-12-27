@@ -183,6 +183,7 @@ CHECKS = (
     ("check_native_medusa_belt.py", "positional"),
     ("check_original_medusa_native.py", "flag"),
     ("check_native_anomaly_medusa_take.py", ""),
+    ("check_native_jupiter_scanner_map.py", ""),
     ("check_managed_echo_active.py", "positional"),
     ("check_managed_echo_drop.py", "positional"),
     ("check_native_jacket_activation.py", ""),

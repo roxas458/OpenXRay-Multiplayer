@@ -700,7 +700,8 @@ class Scene final {
                 if(stamp!=paid_party->stamps.end()){
                     if(party_gait::matches(stamp->second.gait,row.moving,row.direction))gait=stamp->second.gait;
                     if(exact&&exact->clip&&stamp->second.action.serial&&
-                       exact->actual&&exact->actual->held_model==stamp->second.action.held_model)paid=stamp->second.action.serial;
+                       exact->actual&&exact->actual->held_model==stamp->second.action.held_model&&exact->held==native_pm_presentation::held_section(stamp->second.action)&&
+                       exact->addons_known&&native_pm_presentation::matches_visual_addons(stamp->second.action,exact->addons))paid=stamp->second.action.serial;
                 }
             }
             if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid,
@@ -1235,7 +1236,7 @@ private:
             const auto stamp=p.stamps.find(row.visual);if(stamp==p.stamps.end()||stamp->second.slot<2||stamp->second.slot>bootstrap::max_managed_guests+1)continue;
             const auto& id=stamp->second;const auto index=std::size_t(id.slot-2);present[index]=true;
             const auto* gear=native_combat::match(p.gear,native_combat::Domain::companion,row.visual,row.model);
-            const auto cue=gear&&gear->held==av::held_section(id.action)&&gear->stock.held_model==id.action.held_model?id.action:av::Cue{};
+            const auto cue=gear&&gear->held==av::held_section(id.action)&&gear->stock.held_model==id.action.held_model&&av::matches_visual_addons(id.action,gear->addons)?id.action:av::Cue{};
             Fvector pos;pos.set(row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f);
             if(Level().ObjectSpace.GetBoundingVolume().contains(pos))play(paid_audio_[index],id.role,id.birth,cue,pos,false);
         }

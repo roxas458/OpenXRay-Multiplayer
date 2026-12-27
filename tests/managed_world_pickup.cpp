@@ -64,6 +64,15 @@ int main(){
     CHECK(p::valid(initial_pda));anomaly.pda=initial_pda;
     auto active_pda=initial_pda;active_pda.scanner_reward=true;active_pda.placed=5;active_pda.desired=5;CHECK(!p::valid(active_pda)); // actual Jupiter map writes still fenced
     active_pda.level=p::PdaLevel::pripyat;CHECK(p::valid(active_pda));auto wrong_projection=active_pda;wrong_projection.desired=4;CHECK(!p::valid(wrong_projection));
+    auto one_scanner=initial_pda;one_scanner.scanner_reward=true;one_scanner.placed=1;one_scanner.desired=1;
+    CHECK(p::valid(one_scanner));auto map_anomaly=anomaly;map_anomaly.pda=one_scanner;CHECK(!p::valid(map_anomaly,73));
+    int map_ids[8]{};p::AnomalyMap native_map;native_map.manager=&map_ids[0];native_map.registry=&map_ids[1];native_map.task_rows=&map_ids[2];
+    native_map.entity=&map_ids[3];native_map.marker=&map_ids[4];native_map.recipe=&map_ids[5];native_map.story_registry=&map_ids[6];native_map.object=91;native_map.hint="original localized hint";
+    native_map.roster.push_back({native_map.marker,native_map.object,"primary_object","",true,false,false});
+    native_map.tasks.push_back({&map_ids[7],0,nullptr});CHECK(p::valid(native_map));map_anomaly.map=native_map;CHECK(p::valid(map_anomaly,73));
+    auto task_owned=native_map;task_owned.tasks.front().marker=native_map.marker;CHECK(!p::valid(task_owned));
+    auto duplicate_marker=native_map;duplicate_marker.roster.push_back(native_map.roster.front());CHECK(!p::valid(duplicate_marker));
+    auto scripted_marker=native_map;scripted_marker.roster.front().owner="unrelated_task";CHECK(!p::valid(scripted_marker));
     CHECK(p::valid(anomaly,73));auto duplicate_path=anomaly;duplicate_path.roster[1].id=73;CHECK(!p::valid(duplicate_path,73));
     auto managed_art=source;managed_art.kind=personal::Kind::medusa;managed_art.anomaly=std::make_shared<const p::AnomalySource>(anomaly);
     auto fake_kind=managed_art;fake_kind.kind=personal::Kind::echo;CHECK(!j.begin(fake_kind,placement.mark(),now));
