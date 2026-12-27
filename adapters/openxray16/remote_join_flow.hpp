@@ -42,7 +42,7 @@ enum class Result {idle,off,invalid_endpoint,invalid_invite,connecting,authentic
     transferring,staging,verified_only,offline,changed,auth_failed,content_mismatch,transfer_failed,
     import_failed,timeout};
 constexpr std::uint64_t idle_ms=60000,absolute_ms=900000;
-struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};};
+struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};bool saved_member{};};
 struct Progress {std::uint64_t bytes{},total{};};
 template<class Client>class Flow final {
     using Offer=typename Client::Offer;
@@ -72,14 +72,16 @@ public:
         if(busy()){invite.clear();return;} // duplicate submit cannot replace the running owner
         cancel();
         if(!req.explicit_intent||!req.cold_title||!req.shared_campaign){invite.clear();result_=Result::off;return;}
-        if(!invite.complete()){invite.clear();result_=Result::invalid_invite;return;}
+        if(!req.saved_member&&!invite.complete()){invite.clear();result_=Result::invalid_invite;return;}
+        if(req.saved_member)invite.clear();
         try{
             if(!req.port||!client_.valid_endpoint(req.host)){invite.clear();result_=Result::invalid_endpoint;return;}
             if(owner_==UINT64_MAX){invite.clear();result_=Result::offline;return;}
             ++owner_;progress_=total_=0;started_=advanced_=now;closed_=false;
             // begin() must take protected ephemeral credential custody
             // synchronously, not hold our view into the edit buffer.
-            const bool began=client_.begin(req.host,req.port,invite.view(),owner_);
+            const bool began=req.saved_member?client_.begin_saved(req.host,req.port,owner_):
+                client_.begin(req.host,req.port,invite.view(),owner_);
             invite.clear();
             if(!began){finish(Result::offline);return;}
             result_=Result::connecting;

@@ -8,6 +8,7 @@ assert 'class Flow' in s and 'owner_' in s and 'client_.authenticated(' in s and
 assert 'client_.start_import(' in s and 'client_.verified_import(' in s and 'client_.offer()' in s
 assert 'Result::verified_only' in s and 'client_.stop()' in s
 assert 'client_.join(' not in s and 'client_.load(' not in s and 'menu_session::select' not in s
+assert 'req.saved_member?client_.begin_saved(' in s and 'if(!req.saved_member&&!invite.complete())' in s
 assert 'progress.bytes>progress_' in s and 'absolute_ms' in s and 'idle_ms' in s
 f=(r/'tests/remote_join_flow.cpp').read_text()
 for token in ('wrong offer','changed content','cancel wipes','failed authentication'):

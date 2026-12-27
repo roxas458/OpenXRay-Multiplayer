@@ -72,10 +72,14 @@ bool managed_world_drop_blocked() noexcept; // both pending world custody action
 // Exact receiver-only query, never blanket release of shared writer fences.
 bool managed_discharge_custody_current(const lifetime::Mark& transaction) noexcept;
 using PickupKey=managed_supply::world_pickup::Key;
-// Exact already-begun ordinary loose pickup ticket; no generic access to
-// a different guest's held journal, no box/gear/NPC or new begin authority.
-std::optional<PickupKey> managed_guest_ground_pickup_ticket(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,personal::Kind) noexcept;
+using DropKey=managed_supply::world_drop::Key;
+// Exact already-begun ordinary supply transfer tickets; no access to a
+// different guest's journal, gear or NPC handoff. Box identity is retained.
+std::optional<PickupKey> managed_guest_ground_pickup_ticket(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,personal::Kind,bool box=false) noexcept;
 managed_supply::world_drop::Outcome poll_managed_ground_pickup(const guest_story::Scope&,lifetime::Mark owner,const PickupKey&) noexcept;
+std::optional<DropKey> managed_guest_ground_drop_ticket(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag,personal::Kind) noexcept;
+managed_supply::world_drop::Outcome poll_managed_ground_drop(const guest_story::Scope&,lifetime::Mark owner,const DropKey&) noexcept;
+bool managed_world_ordinary_drop_available(const guest_story::Scope&,personal::Kind) noexcept;
 using PickupBegin=std::function<std::optional<PickupKey>(const guest_story::Scope&,const personal::State&,personal::Kind,bool box)>;
 using PickupPoll=std::function<managed_supply::world_drop::Status(const guest_story::Scope&,const PickupKey&,const personal::State&)>;
 bool bind_managed_world_pickup(lifetime::Mark,PickupBegin,PickupPoll) noexcept;

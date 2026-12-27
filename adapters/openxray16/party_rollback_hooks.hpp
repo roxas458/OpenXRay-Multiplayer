@@ -93,6 +93,11 @@ bool native_custody_clear() noexcept;
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept;
 void local_lineage_loaded(const void* p,std::size_t n,bool exact_registry) noexcept;
 void local_lineage_new_game() noexcept;
+// Read-only local package owner namespace. Ordinary launcherless menu
+// hosts export a real stock checkpoint without enabling local guest fixtures.
+bool menu_host_package_requested() noexcept;
+bool host_package_requested() noexcept;
+std::filesystem::path host_package_directory() noexcept;
 std::optional<dropin_local::Manifest> host_local_package() noexcept;
 std::optional<host_save_baseline::Metadata> host_baseline() noexcept;
 void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* header,const void* compressed,std::size_t count,

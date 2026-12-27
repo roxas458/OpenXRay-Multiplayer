@@ -15,6 +15,10 @@
 #include "dropin_menu_probe.hpp"
 #include "menu_session.hpp"
 #include "remote_level_entry_native.hpp"
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "remote_checkpoint_scene_native.hpp"
+#define OXRMP_REMOTE_STATIC_SCENE 1
+#endif
 #include "world_asset_native.hpp"
 #include "remote_npc_display.hpp"
 #include "spectator_renderer.hpp"
@@ -107,6 +111,9 @@ void request_disconnect(bool same_event_batch=false) {
     if(same_event_batch&&!Engine.Event.Peek("KERNEL:quit"))
         Engine.Event.Defer("KERNEL:console",u64(xr_strdup("main_menu on")));
 }
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+#include "remote_checkpoint_scene_owner.inc"
+#endif
 #if defined(OXRMP_PREPARED_GUEST_ACTOR)
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "prepared_guest_game_owner.inc"
@@ -952,7 +959,32 @@ void cancel_rejoin() noexcept{
 #endif
 }
 Outcome last() noexcept{return outcome;}
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+bool remote_map_available()noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+    return CallOfPripyatMode&&!GEnv.isDedicatedServer&&RendererLease::remote_available();
+#else
+    return false;
+#endif
+}
+bool queue_remote(std::unique_ptr<Endpoint> socket,remote_checkpoint::VerifiedImport imported,mounted_content::Match mounted,bool explicit_intent) noexcept{
+    try{
+        if(!explicit_intent||!remote_map_available()||!socket||loading||pending||remote_pending||g_pGameLevel||
+           !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||
+           Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
+        RemotePending source(std::move(socket),std::move(imported),std::move(mounted));
+        const auto checked=source.current();
+        if(!checked||!source.mounted.current()||!source.verified_disk(*checked)||
+           remote_entry::inspect_mounted(source.level())!=remote_entry::Assets::present)return false;
+        remote_pending.emplace(std::move(source));outcome=Outcome::none;
+        Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(remote_route)));return true;
+    }catch(...){remote_pending.reset();return false;}
+}
+#endif
 bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    if(remote_pending)return false;
+#endif
     if(!enabled()||!dropin_local::opt_in()||!observed||!stock_name(observed->level())||loading||pending||g_pGameLevel||
        !g_pGamePersistent||!g_pGamePersistent->m_pLoadingScreen||!g_pGamePersistent->IsMainMenuActive()||GEnv.isDedicatedServer||!CallOfPripyatMode||!observed->managed_pairing_authorized()||!observed->current()||!observed->rejoin_still_current()||!observed->initial_pairing_still_current()||!asset.current(observed->world(),nullptr)||
        Engine.Event.Peek("KERNEL:start")||Engine.Event.Peek("KERNEL:disconnect")||Engine.Event.Peek("KERNEL:quit"))return false;
@@ -978,6 +1010,32 @@ bool queue(std::unique_ptr<Ticket> observed,const world_asset::Match& asset){
     Engine.Event.Defer("KERNEL:start",0,u64(xr_strdup(route)));return true;
 }
 bool start(CLevel& level,const char* server,const char* client){
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    const bool remote=client&&std::strcmp(client,remote_route)==0;
+    if(remote||remote_pending){
+        // A forged/manual sentinel, missing reservation or conflicting
+        // stock route may not fall through to ordinary SP/Ready.
+        auto source=std::move(remote_pending);remote_pending.reset();pending.reset();
+        loading=&level;outcome=Outcome::cancelled;disconnect_requested=false;
+        try{
+            if(!server&&remote&&source&&source->owner()&&remote_map_available()&&cold(level)&&!level.pLevel&&
+               source->frontend.start(&level,true,true)==guest_frontend::Start::restricted&&level.OXRMP_PreparedGuestFrontend()){
+                const auto before=source->current();
+                if(before&&source->verified_disk(*before)&&source->mounted.current_serverless(&level)){
+                    const auto id=mounted_index(source->level());
+                    if(id>=0&&acquire_static(level,u32(id))&&source->map_current(level)&&
+                       level.OXRMP_SetPreparedLevelName(source->level().c_str())&&source->mounted.current_serverless(&level)){
+                        remote_scene=std::make_unique<RemoteScene>(level,std::move(*source));
+                        if(remote_scene->open()){outcome=Outcome::loaded;return true;}
+                        remote_scene.reset();
+                    }
+                }
+            }
+        }catch(...){remote_scene.reset();}
+        Msg("OXRMP: remote static map admission refused or changed; no Ready");
+        request_disconnect(true);return true;
+    }
+#endif
     const bool private_route=client&&std::strcmp(client,route)==0;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     const auto frontend=pending?pending->frontend.start(&level,private_route,native_persistent_requested()):guest_frontend::Start::ordinary;
@@ -1028,8 +1086,18 @@ bool start(CLevel& level,const char* server,const char* client){
 }
 bool stop(CLevel* level) noexcept{return level&&loading==level;}
 bool owned(const IGame_Level* level) noexcept {return level&&loading&&level==loading;}
-void leave(){if(viewer)viewer->close();else if(loading)request_disconnect();}
-void cleanup(CLevel* level) noexcept{if(stop(level))viewer.reset();}
+void leave(){
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    if(remote_scene){remote_scene->leave();return;}
+#endif
+    if(viewer)viewer->close();else if(loading)request_disconnect();
+}
+void cleanup(CLevel* level) noexcept{if(stop(level)){
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    remote_scene.reset();
+#endif
+    viewer.reset();
+}}
 void destroyed(CLevel* level) noexcept {
     if(stop(level)){cleanup(level);loading=nullptr;disconnect_requested=false;}
 }
@@ -1038,6 +1106,9 @@ void destroyed(CLevel* level) noexcept {
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 namespace oxrmp::guest_frontend {
 Claim claim_level(CLevel* level)noexcept{
+#if defined(OXRMP_REMOTE_STATIC_SCENE)
+    if(static_surface::remote_pending)return static_surface::remote_pending->frontend.claim(level);
+#endif
     if(!static_surface::pending)return Claim::ordinary;
     return static_surface::pending->frontend.claim(level);
 }

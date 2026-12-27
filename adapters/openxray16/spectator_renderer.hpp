@@ -29,16 +29,21 @@ class RendererLease final {
 #endif
         return nullptr;
     }
+    bool acquire_mode(bool control) noexcept {
+        if(owner_)return false;
+        auto fn=find(GEnv.Render,control);if(!fn||!fn(GEnv.Render,1))return false;
+        fn_=fn;owner_=GEnv.Render;control_=control;return true;
+    }
 public:
     RendererLease()=default;
     RendererLease(const RendererLease&)=delete;
     ~RendererLease(){clear();}
     static bool available() noexcept{return spectator_requested()&&find(GEnv.Render,control_requested());}
-    bool acquire() noexcept {
-        if(owner_)return false;
-        const bool control=control_requested();auto fn=find(GEnv.Render,control);if(!fn||!fn(GEnv.Render,1))return false;
-        fn_=fn;owner_=GEnv.Render;control_=control;return true;
-    }
+    bool acquire() noexcept {return acquire_mode(control_requested());}
+    // Explicit remote map verification has no local launch-mode flags. The
+    // v2 camera gate can remain disabled while the authenticated handoff waits.
+    static bool remote_available()noexcept{return find(GEnv.Render,true)!=nullptr;}
+    bool acquire_remote_map()noexcept{return acquire_mode(true);}
     bool live()const noexcept{return owner_&&owner_==GEnv.Render&&fn_&&fn_(owner_,0);}
     bool camera_ready(bool ready)noexcept{return live()&&(!control_||fn_(owner_,ready?5u:4u));}
     bool finish_render()noexcept{return live()&&fn_(owner_,3);}

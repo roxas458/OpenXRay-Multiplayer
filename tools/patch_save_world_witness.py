@@ -36,7 +36,7 @@ def save_world_edits(engine, checkpoints, extras):
     # The actual original reader already reconstructed and registered all
     # native IDs; check those exact object identities from the same raw file
     # BEFORE ordinary on_register / Lua effects. Never deserialize twice.
-    change(checkpoints,f,'    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());','''    const bool exact_roster=!oxrmp::dropin_local::opt_in() || (graph().actor() &&
+    change(checkpoints,f,'    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());','''    const bool exact_roster=!oxrmp::party_rollback::host_package_requested() || (graph().actor() &&
         oxrmp::save_world_witness::verify_loaded_registry(source.begin(),source.length(),objects().objects(),graph().actor()->ID));
     oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length(),exact_roster);''')
     a='            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);'

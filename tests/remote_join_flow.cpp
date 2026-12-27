@@ -15,6 +15,7 @@ struct Fake {
     bool begin(std::string_view,std::uint16_t,std::string_view secret,std::uint64_t exact){
         if(secret.size()!=invite_chars)return false;owner=exact;++starts;return true;
     }
+    bool begin_saved(std::string_view,std::uint16_t,std::uint64_t exact){owner=exact;++starts;return true;}
     void stop(){++stops;}
     bool poll(std::uint64_t exact){return up&&owner==exact;}
     auto offer(){return next;}
@@ -50,4 +51,9 @@ int main(){
     CHECK(invite.append(code));ui.start(req,invite,14);ui.cancel();CHECK(invite.size()==0&&ui.result()==R::idle); // cancel wipes
     f.auth=true;f.transfer.reset();f.reading={1,16};CHECK(invite.append(code));ui.start(req,invite,20);ui.tick(21);
     ui.tick(21+idle_ms);CHECK(ui.result()==R::timeout);
+    const Request saved{true,true,true,"192.168.1.5",29860,true};
+    ui.start(req,invite,22+idle_ms);CHECK(ui.result()==R::invalid_invite);
+    ui.start(saved,invite,23+idle_ms);CHECK(ui.result()==R::connecting&&invite.size()==0);
+    ui.cancel();CHECK(ui.result()==R::idle); // explicit saved member, never fallback
+
 }

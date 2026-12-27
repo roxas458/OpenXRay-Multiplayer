@@ -164,10 +164,10 @@ public:
 // Locally retained value, not authorization. Consumers must recheck the
 // exact retained authenticated transfer and private disk bytes before use.
 class VerifiedImport final{
-    fs::path directory_;dropin_local::Manifest manifest_;party_disk::Pinned image_;
+    fs::path directory_,cache_root_,stock_saves_;dropin_local::Manifest manifest_;party_disk::Pinned image_;
     bootstrap::Offer offer_;personal::Binding member_;Digest digest_,content_digest_;
-    VerifiedImport(fs::path d,dropin_local::Manifest manifest,party_disk::Pinned image,bootstrap::Offer offer,
-        personal::Binding member,Digest digest,Digest content):directory_(std::move(d)),manifest_(std::move(manifest)),image_(std::move(image)),
+    VerifiedImport(fs::path d,fs::path cache_root,fs::path stock_saves,dropin_local::Manifest manifest,party_disk::Pinned image,bootstrap::Offer offer,
+        personal::Binding member,Digest digest,Digest content):directory_(std::move(d)),cache_root_(std::move(cache_root)),stock_saves_(std::move(stock_saves)),manifest_(std::move(manifest)),image_(std::move(image)),
         offer_(std::move(offer)),member_(std::move(member)),digest_(digest),content_digest_(content){}
     friend std::optional<VerifiedImport> stage(const fs::path&,const fs::path&,const Profile&,const party_profile::World&,
         const Digest&,const bootstrap::Offer&,const personal::Binding&,const checkpoint_transfer::Completed&,const Witness&,ImportError*)noexcept;
@@ -179,6 +179,25 @@ public:
     const party_disk::Pinned& image()const noexcept{return image_;}
     const bootstrap::Offer& offer()const noexcept{return offer_;}
     const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return digest_;}
+    const Digest& content_digest()const noexcept{return content_digest_;}
+    // Native owner independently resolves the actual current $game_saves$
+    // directory. Never regard an old cache location as a stock load slot or
+    // accept a moved/replaced tree from a remote filename or menu text.
+    bool isolated_from(const fs::path& stock_saves)const noexcept{
+        try{
+            const auto root=cache_root_/"oxrmp-remote-checkpoints-v1";
+            return !stock_saves.empty()&&stock_saves==stock_saves_&&directory_.parent_path()==root&&
+                detail::session_name(directory_.filename().string())&&cache_detail::private_directory(cache_root_,true)&&
+                cache_detail::private_directory(root,true)&&cache_detail::private_directory(directory_,true)&&
+                io::separate(cache_root_,stock_saves)&&io::separate(directory_,stock_saves);
+        }catch(...){return false;}
+    }
+    bool receipt_current(const checkpoint_transfer::Completed& completed)const noexcept{
+        return completed.live()&&bootstrap::same(completed.offer(),offer_)&&same_member(completed.member(),member_)&&
+            completed.digest()==digest_&&completed.content_digest()==content_digest_&&completed.image()&&image_&&
+            image_->receipt==offer_.base.receipt&&image_->bytes.size()==offer_.base.byte_count;
+    }
     bool current(const checkpoint_transfer::Completed& completed,const Witness& still_current)const noexcept{
         try{
             if(!selected_current(completed,offer_,member_,content_digest_,still_current)||completed.digest()!=digest_||
@@ -232,7 +251,7 @@ inline std::optional<VerifiedImport> stage(const fs::path& trusted_cache_root,co
         const auto record=dropin_local::detail::discover_unlocked(session);
         if(!record||!dropin_local::same(*record,*manifest)||!detail::exact_image(session,*manifest,image)){if(why)*why=ImportError::disk;return {};}
         if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
-        VerifiedImport result(session,*manifest,std::move(image),selected,exact_member,completed.digest(),installed_content);
+        VerifiedImport result(session,trusted_cache_root,stock_saves,*manifest,std::move(image),selected,exact_member,completed.digest(),installed_content);
         cleanup.keep();if(why)*why=ImportError::none;return std::optional<VerifiedImport>(std::move(result));
     }catch(...){if(why)*why=ImportError::disk;return {};}
 }

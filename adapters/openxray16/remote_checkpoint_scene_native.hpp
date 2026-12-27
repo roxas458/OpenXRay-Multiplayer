@@ -1,0 +1,13 @@
+#pragma once
+#include "remote_checkpoint_import.hpp"
+#include "mounted_content_native.hpp"
+#include "oxrmp/endpoint.hpp"
+#include <memory>
+
+namespace oxrmp::static_surface {
+// Actual native owner-thread handoff of the already verified checkpoint
+//-only Endpoint, not a local stock save or the legacy loopback Ticket.
+// Once moved, the title cannot reuse the source even on queue refusal.
+bool queue_remote(std::unique_ptr<Endpoint>,remote_checkpoint::VerifiedImport,mounted_content::Match,bool explicit_intent) noexcept;
+bool remote_map_available()noexcept;
+}

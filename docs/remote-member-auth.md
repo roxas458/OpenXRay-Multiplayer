@@ -70,3 +70,44 @@ MAC checks, scope substitution, replay, retired links, invalid direction
 and payload tampering, but manual Windows build/runtime validation is
 still outstanding. No build, CI, CTest or game was launched during this
 source-only change.
+
+## Returning member discovery
+
+The local consenting owner can enumerate the exact role/campaign/manifest's
+stable IDs (`members`), not secrets. Only the application's exact Windows
+Credential Manager prefix is inspected, and each record is re-read against
+the requested manifest and binding. A malformed record denies the complete
+roster; absence is distinct from failure. The roster is limited to three
+managed guests. Host enrollment fills unused places only; a returning member
+can reuse the existing invitation through explicit local re-copy
+(`recover_host_invitation`) without replacing the existing secret. A locally
+remembered guest credential can be loaded by its exact stable member ID
+after the mounted-world proof, independently of any new invitation.
+
+## Native Host menu without a development launcher
+
+On a Windows CoP installation select **Host** and **Shared Campaign** from
+the native Cooperative menu, then start a new game or explicitly reload the
+intended stock save and make an ordinary save. The explicit menu host's
+legacy story bridge binds only loopback, leaving the selected LAN address
+and UDP port available to the separately authenticated checkpoint listener.
+This does not enable any development observer/custody flag.
+
+An actual canonical stock writer of a known unmarked world may allocate a
+new cryptographically random campaign directory under the current Windows
+user's `LocalAppData\OXRMP-Host-Private-v1`; its private `transfer`
+folder and campaign scope record are protected by the same current-user-only
+ACL provider as remote import. The actual native lineage marker is claimed
+by the original writer, and only its exact original object/journal witness
+and verified subsequent disk export can become a join checkpoint. A
+marked native save reopens only its exact already seeded campaign
+directory and stable mounted-world manifest. A missing, foreign, modified
+or unverified scope cannot silently create another campaign. Selecting Host
+in an ordinary world that has not been observed by the native new-game or
+load hook requires a real reload, not a synthetic lineage.
+
+This path cannot export a coherent shared preflight if ordinary Ready
+guests are already attached. The legacy same-PC fixture and its explicit
+launcher-owned membership/managed-player gates stay unchanged. It creates
+no remote actor or inventory and does not resolve the remaining native
+remote participant handoff. Windows runtime validation is still required.

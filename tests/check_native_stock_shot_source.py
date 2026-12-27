@@ -14,7 +14,7 @@ assert 'oxrmp::managed_projectile_native::born(bullet)' in patch
 born=source[source.index('void born(SBullet& bullet)'):source.index('std::optional<Candidate> probe(')]
 assert 'observe_stock_shot(bullet)' in born and 'stock_source(bullet)' in born
 capture=source[source.index('void observe_stock_shot('):source.index('bool target_current(')]
-for phrase in ('ordinary_projectile(bullet)','CWeaponPM','GetAmmoElapsed()','inv.ActiveItem()==weapon','source->owns(*shooter,true)',
+for phrase in ('ordinary_projectile(bullet)','CWeaponPM','GetAmmoElapsed()','inv.ActiveItem()==weapon','managed_npc_fire_stock::source_incarnation(*npc,*source,epoch,native::campaign_level())',
                'gun->ID_Parent==sender->ID','std::count(sender->children.begin(),sender->children.end(),gun->ID)==1',
                'visual_overlay::observe','native::record_native_combat_shot','last_stock_shot'):
     assert phrase in capture,phrase

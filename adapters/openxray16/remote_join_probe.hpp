@@ -2,6 +2,7 @@
 #include "remote_join_flow.hpp"
 #include "mounted_content_native.hpp"
 #include "remote_checkpoint_import.hpp"
+#include "remote_checkpoint_scene_native.hpp"
 #include "world_asset_native.hpp"
 #include "oxrmp/endpoint.hpp"
 #include "oxrmp/remote_member_auth.hpp"
@@ -72,7 +73,7 @@ class Probe final {
     std::optional<mc::WorldMatch> world_;
     std::optional<mc::Match> mounted_;
     ra::CredentialPtr credential_;
-    bool invited_{};
+    bool invited_{},saved_member_{};
     std::optional<cp::VerifiedImport> verified_;
     Clock::time_point rechecked_{};
     bool mounted_current(bool force=false){
@@ -102,11 +103,17 @@ public:
         host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
         return world_id_!=0;
     }
+    bool begin_saved(std::string_view host,std::uint16_t port,std::uint64_t owner){
+        stop();
+        if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!import_job().available())return false;
+        saved_member_=true;host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
+        return world_id_!=0;
+    }
     void stop()noexcept{
         import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel();if(content_id_)mc::guest_job().cancel();
         import_id_=world_id_=content_id_=owner_=0;
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
-        host_.clear();port_=0;invited_=false;rechecked_={};
+        host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};
     }
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
@@ -139,8 +146,19 @@ public:
     std::optional<bool> authenticated(std::uint64_t owner,const Offer& selected){
         if(owner!=owner_||!exact(selected)||!mounted_||!mounted_current())return false;
         if(!invited_){
-            if(!invite_.complete()||!mounted_current(true))return false;
-            credential_=ra::import_invitation(selected.offer.target,selected.offer.campaign,invite_.view(),true);invite_.clear();
+            if(!mounted_current(true))return false;
+            if(saved_member_){
+                // Explicit saved-profile button: resolve only this mounted,
+                // exact offered campaign. Never silently choose between two
+                // identities or fall back from an invalid pasted invitation.
+                const auto ids=ra::members(ra::Role::guest,selected.offer.target,selected.offer.campaign,true);
+                if(!ids||ids->size()!=1)return false;
+                credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,ids->front(),true);
+            }else{
+                if(!invite_.complete())return false;
+                credential_=ra::import_invitation(selected.offer.target,selected.offer.campaign,invite_.view(),true);
+            }
+            invite_.clear();
             if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
             invited_=true;
         }
@@ -157,6 +175,29 @@ public:
         if(!done)return {};
         return done->live()&&bootstrap::same(done->offer(),selected.offer)&&done->digest()==selected.digest&&
             done->content_digest()==selected.content&&credential_&&observer_action::same(done->member(),credential_->binding());
+    }
+    // Explicit transfer of the verified map and authenticated checkpoint link
+    // into the native application-owned restricted scene route. The route
+    // itself must revalidate all evidence, and no stock ALife save is loaded.
+    bool queue_verified_scene(bool consent){
+        if(!consent||g_pGameLevel||!verified_||!socket_||!owner_||!credential_||!mounted_current(true))return false;
+        const auto selected=offer();
+        const auto completed=socket_->received_checkpoint_transfer();
+        if(!selected||!completed||!completed->live()||!exact(*selected)||
+           !bootstrap::same(completed->offer(),verified_->offer())||
+           !bootstrap::same(selected->offer,verified_->offer())||
+           completed->digest()!=selected->digest||completed->content_digest()!=selected->content||
+           mounted_->witness().digest!=selected->content||
+           !observer_action::same(completed->member(),credential_->binding())||
+           !observer_action::same(verified_->member(),credential_->binding()))return false;
+        // Move exact local ownership. Never reopen another socket using the
+        // typed IP, construct a fake Ready, or leave this Probe able to retry.
+        auto socket=std::move(socket_);
+        auto imported=std::move(*verified_);
+        auto resources=std::move(*mounted_);
+        stop();
+        try{return static_surface::queue_remote(std::move(socket),std::move(imported),std::move(resources),true);}
+        catch(...){return false;}
     }
     bool remember_member(bool consent){
         if(!consent||!verified_||!socket_||!mounted_current(true))return false;

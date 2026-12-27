@@ -159,7 +159,8 @@ bool queue_managed_projectile(const CActor& target,const Observation& pose,u64 s
     auto* npc=smart_cast<CAI_Stalker*>(const_cast<IGameObject*>(&shot_source));
     auto* weapon=smart_cast<CWeapon*>(const_cast<IGameObject*>(&shot_weapon));
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!npc||!weapon||!source||!source->owns(*npc,true)||!npc->getReady()||npc->getDestroy()||
+    if(!npc||!weapon||!source||!managed_npc_fire_stock::source_incarnation(*npc,*source,scope_.session,native::campaign_level())||
+       !managed_npc_fire_stock::receiver_weapon_source(*npc,*weapon,*source)||!npc->getReady()||npc->getDestroy()||
        !weapon->getReady()||weapon->getDestroy()||weapon->H_Parent()!=npc)return false;
     const auto* server_weapon=dynamic_cast<const CSE_ALifeItemWeapon*>(server_.ID_to_entity(weapon->ID()));
     if(!server_weapon||server_weapon->owner!=&source->local||server_weapon->ID_Parent!=npc->ID()||

@@ -49,7 +49,7 @@ ordered(queue,"melee_owner(target,pose,step)","key.role!=r->managed->exact.manag
         "mutant->EnemyMan.is_enemy(&target)","mutant->OXRMP_MeleeIntent().same(intent)","bone!=rig->LL_GetBoneRoot()","r->managed->melee.push(hit,step)")
 # Existing unrelated stock firearm and generic direct source lanes are not
 # widened just because a script alias may use the isolated melee marker.
-assert "source->owns(npc,true)" in ai and "source->owns(*npc,true)" in registry.split("bool queue_managed_melee(")[0]
+assert "managed_npc_fire_stock::weapon_source(npc,*weapon,*source)" in ai and "managed_npc_fire_stock::receiver_weapon_source(*npc,*weapon,*source)" in registry.split("bool queue_managed_melee(")[0]
 assert "source.owns(obj,stalker)" in ai
 assert "source->owns(monster,false)" not in threat
 print("MANAGED_NATIVE_MELEE_ALIAS_SOURCE_OK canonical exact stock class/body/source on actual native marker, existing private wound/role fences and ordinary stock lanes preserved")

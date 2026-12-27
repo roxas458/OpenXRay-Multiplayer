@@ -191,6 +191,11 @@ void tick(Logger log,const char* level,const float* position,const float* look,f
             if(!local_ipv4(address.c_str()) || encode({Kind::hello,0,profile}).empty()) {
                 log("OXRMP: invalid local connection configuration"); return;
             }
+            // The explicit menu host needs the ordinary local story
+            // bridge for its native writer. Never expose that unauthenticated
+            // legacy gameplay listener on the LAN address requested for the
+            // separate authenticated remote checkpoint listener.
+            if(menu_session::native_menu_host_requested())address="127.0.0.1";
             const auto* probe=menu_session::launch_value("OXRMP_LOCAL_DROPIN");
             const bool local_probe=probe&&std::strcmp(probe,"1")==0;
             if(local_probe&&!hosting){

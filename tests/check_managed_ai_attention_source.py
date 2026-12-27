@@ -51,8 +51,8 @@ assert b'current_ray?p1:m_vStartPos,current_ray?d:m_vStartDir' in fire
 assert b'm_bFireSingleShot=false;StopShooting();SwitchState(eIdle);return' in fire
 assert b'GetState()==eIdle&&GetNextState()==eIdle' in weapon
 assert b'ShotPermit m_oxrmp_managed_fire{}' in out[game/'WeaponMagazined.h']
-for fact in ('source->owns(npc,true)','stock->ID_Parent!=npc.ID()','stock->owner!=&source->local','item->m_pInventory!=&npc.inventory()',
-             'typeid(*weapon)==typeid(CWeaponPM)','typeid(*weapon)==typeid(CWeaponFORT)','typeid(*weapon)==typeid(CWeaponHPSA)',
+for fact in ('managed_npc_fire_stock::weapon_source(npc,*weapon,*source)','managed_npc_fire_stock::source_incarnation','item->m_pInventory!=&npc.inventory()',
+             'managed_npc_fire_stock::ordinary_mode(weapon,*cls)',
              'managed_projectile_ready(guest,pose,solved.step)','form->Owner()!=static_cast<const IGameObject*>(&guest)',
              'npc.g_fireParams(&weapon,origin,direction)','live->incarnation==permit.incarnation','live->same_source(permit)','u32(Device.dwTimeGlobal-permit.issued)>250',
              'if(!npc.OXRMP_ManagedWeaponThreat())return true;','if(!owned_threat(npc))return false;', 'if(!permit.active())return true;'):

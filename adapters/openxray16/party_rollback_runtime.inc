@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "remote_host_campaign.hpp"
 #include "managed_scripted_emission.hpp"
 #include "managed_scripted_first_wave.hpp"
 #include "managed_scripted_final_wave.hpp"
@@ -354,11 +355,24 @@ bool native_sleep_preflight_blocked() noexcept{return native_checkpoint_inputs_b
 bool native_custody_clear() noexcept {
     return !native::is_host()||!native::shared_campaign()||ground_native::checkpoint_clear();
 }
+bool menu_host_package_requested() noexcept{return menu_session::native_menu_host_requested();}
+bool host_package_requested() noexcept{return dropin_local::opt_in()||menu_host_package_requested();}
+std::filesystem::path host_package_directory() noexcept{
+    using namespace impl;
+    try{
+        if(dropin_local::opt_in())return dropin_local::configured();
+        if(!menu_host_package_requested()||loaded_registry_bad||loaded_lineage.kind!=dropin_lineage::Kind::marked)return {};
+        const auto world=campaign_world::capture();const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
+        if(!label||!party_profile::label_ok(label))return {};
+        const auto resolved=remote_host_campaign::resolve(directory(),loaded_lineage.id,world,label);
+        return resolved?resolved->transfer:std::filesystem::path{};
+    }catch(...){return {};}
+}
 void host_save_started() noexcept {
     using namespace impl;
     cold_load.reset(); // the actual manual writer wins; no duplicate cold export
     if((r.managed_frozen||typed_story_unsafe())&&native::is_host())return; // preserve the previously verified recovery group
-    if(dropin_local::opt_in()&&native::is_host()){
+    if(host_package_requested()&&native::is_host()){
         if(!observer_recovery.fenced())observer_recovery.clear();
         // Capture the complete private custody set before invalidating the old
         // pending observer links. The stock save still runs; no new local join
@@ -388,7 +402,7 @@ void local_lineage_new_game() noexcept {
 void local_lineage_loaded(const void* bytes,std::size_t n,bool exact_registry) noexcept {
     // No disk or network call while stock ALife restores objects. This is a label,
     // NOT evidence that a guest has loaded/applied the correct world or gear.
-    impl::loaded_lineage=dropin_local::opt_in()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
+    impl::loaded_lineage=host_package_requested()?dropin_lineage::inspect(bytes,n):dropin_lineage::State{};
     const auto* role=menu_session::launch_value("OXRMP_MODE");
     impl::loaded_registry_bad=role&&!std::strcmp(role,"host")&&impl::loaded_lineage.kind==dropin_lineage::Kind::marked&&!exact_registry;
     if(impl::loaded_registry_bad)Msg("! OXRMP: actual native ALife registry does not match marked save; shared rejoin and new shared writes fenced");
@@ -399,7 +413,7 @@ bool managed_attribution_load_completed() noexcept {
     try{
         std::optional<managed_guest_attribution::Context> actual;
         if(!loaded_registry_bad&&loaded_lineage.kind==dropin_lineage::Kind::marked){
-            const auto world=campaign_world::capture();const auto marked=dropin_local::marker(dropin_local::configured());
+            const auto world=campaign_world::capture();const auto marked=dropin_local::marker(host_package_directory());
             if(world.valid()&&marked&&*marked==loaded_lineage.id)actual=managed_guest_attribution::Context{world,loaded_lineage.id};
         }
         return managed_guest_attribution::complete_native_load(actual);
@@ -419,9 +433,32 @@ std::optional<managed_guest_attribution::Bytes> managed_attribution_for_write(co
 std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) noexcept{
     using namespace impl;
     try{
-        const auto dir=dropin_local::configured();
-        if(loaded_registry_bad||dir.empty()||!native::shared_campaign()||!native::is_host()||!dropin_local::io::separate_candidate(dir,directory()))return {};
+        if(loaded_registry_bad||!native::shared_campaign()||!native::is_host()||!host_package_requested())return {};
         const bool first=may_enroll&&bind()&&host_context().valid();
+        if(menu_host_package_requested()&&!dropin_local::opt_in()){
+            // A standalone menu host claims only the canonical stock writer
+            // of a new or explicitly loaded campaign. No ordinary Ready
+            // guest, imported candidate, filename, or remote claim may pick
+            // or seed its private identity.
+            if(!native::sync_members().empty())return {};
+            if(loaded_lineage.kind==dropin_lineage::Kind::marked){
+                const auto exact=host_package_directory();
+                if(exact.empty()||dropin_local::marker(exact)!=loaded_lineage.id)return {};
+                return dropin_lineage::encode(loaded_lineage.id);
+            }
+            if(!first||loaded_lineage.kind!=dropin_lineage::Kind::unmarked)return {};
+            const auto world=campaign_world::capture();const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
+            if(!label||!party_profile::label_ok(label)||native::campaign_manifest()!=party_profile::manifest(world,label))return {};
+            const auto allocated=remote_host_campaign::create(directory(),world,label);
+            if(!allocated)return {};
+            const auto id=dropin_lineage::bind(loaded_lineage,allocated->campaign,true,[&]{
+                return dropin_local::claim(allocated->transfer,allocated->campaign);
+            });
+            if(!id||host_package_directory()!=allocated->transfer)return {};
+            return dropin_lineage::encode(*id);
+        }
+        const auto dir=dropin_local::configured();
+        if(dir.empty()||!dropin_local::io::separate_candidate(dir,directory()))return {};
         auto campaign=first?dropin_local::initialize(dir):dropin_local::marker(dir);
         if(!campaign)return {};
         if(loaded_lineage.kind==dropin_lineage::Kind::marked&&!dropin_local::seeded(dir))return {};
@@ -433,7 +470,11 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
 std::optional<dropin_local::Manifest> host_local_package() noexcept{
     using namespace impl;
     try{
-        if(!r.package||!dropin_local::opt_in())return {};
+        if(!r.package||!host_package_requested())return {};
+        const auto directory=host_package_directory();
+        if(directory.empty()||loaded_lineage.kind!=dropin_lineage::Kind::marked||loaded_lineage.id!=r.package->campaign||
+           dropin_local::marker(directory)!=r.package->campaign||!dropin_local::seeded(directory))return {};
+        if(menu_host_package_requested()&&!dropin_local::opt_in()&&(!native::session_ready()||!native::sync_members().empty()))return {};
         const auto ctx=host_context();
         if(!ctx.valid()||r.package->base.epoch!=ctx.epoch||r.package->base.level!=ctx.level||!(r.package->world==ctx.world))return {};
         return r.package; // only the network-ready candidate; not an acknowledgment of guest state
@@ -442,10 +483,10 @@ std::optional<dropin_local::Manifest> host_local_package() noexcept{
 save_world_witness::Scope host_writer_scope() noexcept{
     using namespace impl;
     try{
-        if(!owner_epoch||!dropin_local::opt_in()||owner_epoch!=native::connection_epoch())return {};
+        if(!owner_epoch||!host_package_requested()||owner_epoch!=native::connection_epoch())return {};
         const auto ctx=host_context();if(!ctx.valid()||owner_epoch!=ctx.epoch)return {};
         auto peers=native::sync_members(); // ready guests only, sorted; host excluded by this API
-        if(peers.size()>7)return {};
+        if(peers.size()>7||(menu_host_package_requested()&&!dropin_local::opt_in()&&!peers.empty()))return {};
         peers.insert(peers.begin(),1);
         return {ctx.world,ctx.epoch,ctx.level,g_actor->ID(),std::move(peers)};
     }catch(...){return {};}
@@ -616,7 +657,7 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
                 r.recorded_lineage=baseline->lineage;
                 r.proof=world_ledger.seal(baseline->world_sample,host_writer_scope(),r.recorded_lineage,
                     {context.epoch,context.level,r.incoming->receipt,r.incoming->bytes.size(),baseline_sequence},baseline->objects);
-                if(r.proof&&dropin_local::opt_in())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
+                if(r.proof&&host_package_requested())origin::writer_verified(context.world,context.epoch,context.level,baseline_sequence,
                     r.incoming->receipt,r.incoming->bytes.size(),baseline->objects);
             }
         }
@@ -625,7 +666,7 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
 namespace impl {
 bool publish_local()noexcept{
     try{
-        const auto dir=dropin_local::configured();
+        const auto dir=host_package_directory();
         if(dir.empty()||r.recorded_lineage==party_profile::Guid{}||loaded_lineage.kind!=dropin_lineage::Kind::marked||
             loaded_lineage.id!=r.recorded_lineage||!dropin_local::io::separate(dir,directory()))return false;
         const auto ctx=host_context();if(!ctx.valid())return false;
@@ -662,7 +703,7 @@ bool publish_local()noexcept{
             if(!dropin_local::publish(dir,*m,image,&why)){
                 if(why==dropin_local::ExportError::quota)notify("Host export limit or free-space reserve reached. No new join snapshot.",
                     u8"Лимит снимков или свободного места исчерпан. Новый снимок не опубликован.");
-                else Msg("! OXRMP: same-PC host package not published (reason %u); guest join fenced",static_cast<unsigned>(why));
+                else Msg("! OXRMP: host package not published (reason %u); guest join fenced",static_cast<unsigned>(why));
                 return false;
             }
             r.package=*m;
@@ -688,7 +729,7 @@ bool publish_local()noexcept{
             }
             origin::capture_verified(target,ctx.world,r.recorded_lineage,b);
             native::stage_dropin_base(target,r.recorded_lineage,b);
-            Msg("OXRMP: same-PC host package verified (generation %u); guest gameplay NOT authorized",meta.generation);
+            Msg("OXRMP: host package verified (generation %u); guest gameplay NOT authorized",meta.generation);
             return true;
         });
     }catch(...){fence_local();return false;}
@@ -701,7 +742,7 @@ void host_save_completed(){
     }
     if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
     if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save()){personal_checkpoint_native::finish(false);return;}
-    if(dropin_local::opt_in()&&r.recorded_lineage==party_profile::Guid{}){
+    if(host_package_requested()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
                u8"Снимок входа не опубликован: проверьте папку кампании и загрузите её помеченное сохранение либо выберите новую пустую папку.");
     }

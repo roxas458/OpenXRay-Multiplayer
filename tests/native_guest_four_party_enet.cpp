@@ -195,11 +195,12 @@ int main()try{
     wait("three independent private receipts",[&]{action_pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
         settled[i]=v&&v->status==na::Status::applied&&v->inventory_known&&v->medkits==2+g.birth;
     }return std::all_of(settled.begin(),settled.end(),[](bool v){return v;});});
-    // Closed ordinary shared pickup is separately enabled; it is not a
-    // grant for any drop, container, item transfer or combat verb.
+    // Shared custody caps remain separately stamped; pickup alone does not
+    // grant drop, box, gear or other broad native verbs.
     constexpr auto ground_caps=private_caps|na::pickup_medkit_cap;
-    CHECK(!host.set_native_guest_action_host(*a.lease,na::drop_medkit_cap,true,true));
-    CHECK(!host.set_native_guest_action_host(*a.lease,na::take_box_medkit_cap,true,true));
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::drop_medkit_cap,true,false));
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::take_box_medkit_cap,true,false));
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::reload_pm_cap,true,true));
     auto ground_pump=[&]{pump();for(auto g:guests){
         if(!host.set_native_guest_action_host(*g->lease,ground_caps,true,true))
             (void)host.set_native_guest_action_readonly_host(*g->lease,true);
@@ -226,6 +227,40 @@ int main()try{
     CHECK(!host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(3+a.birth),true}));
     wait("one retained native pickup credit",[&]{ground_pump();const auto own=a.action_view(),other=b.action_view();return own&&other&&
         own->status==na::Status::applied&&own->medkits==3+a.birth&&other->status==na::Status::denied;});
+    constexpr auto full_ground_caps=ground_caps|na::drop_medkit_cap|na::take_box_medkit_cap;
+    auto full_ground_pump=[&]{pump();for(auto g:guests){
+        if(!host.set_native_guest_action_host(*g->lease,full_ground_caps,true,true))
+            (void)host.set_native_guest_action_readonly_host(*g->lease,true);
+    }};
+    for(auto g:{&a,&b}){
+        wait("read exact ordinary direct drop and box provider",[&]{full_ground_pump();return g->ep.submit_native_guest_action(*g->offer,g->binding,g->grant,*g->local,na::Verb::refresh_weapon);});
+        wait("receive distinct ordinary supply capabilities",[&]{full_ground_pump();(void)host.handle_native_guest_action(*g->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==na::Verb::refresh_weapon);na::Outcome v{na::Status::applied,std::uint8_t((g==&a?3:2)+g->birth),true};v.weapon={true,false,false,0,0};return v;});
+            const auto v=g->action_view();return v&&v->capabilities==full_ground_caps;});
+    }
+    wait("one native direct supply promotion",[&]{full_ground_pump();return a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::drop_medkit);});
+    wait("retain exact owner stock promotion",[&]{full_ground_pump();return host.handle_native_guest_action(*a.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::drop_medkit&&req.lease().same_lifetime(*a.lease));return na::Outcome{na::Status::pending};});});
+    wait("another owner stale box selection while promotion held",[&]{full_ground_pump();return b.ep.submit_native_guest_action(*b.offer,b.binding,b.grant,*b.local,na::Verb::take_box_medkit);});
+    unsigned concurrent_box=0;
+    wait("box source must not mutate before promotion settles",[&]{full_ground_pump();
+        (void)host.handle_native_guest_action(*b.lease,[&](const auto&){++concurrent_box;return na::Outcome{na::Status::pending};});
+        const auto v=b.action_view();return v&&v->status==na::Status::denied;});
+    CHECK(!concurrent_box&&!host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true}));
+    wait("exact drop receipt",[&]{full_ground_pump();return host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(2+a.birth),true});});
+    CHECK(!host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(2+a.birth),true}));
+    wait("drop settled on original owner only",[&]{full_ground_pump();const auto own=a.action_view(),other=b.action_view();return own&&other&&own->status==na::Status::applied&&own->medkits==2+a.birth&&other->status==na::Status::denied;});
+    wait("another owner refreshes exact box readiness",[&]{full_ground_pump();return b.ep.submit_native_guest_action(*b.offer,b.binding,b.grant,*b.local,na::Verb::refresh_weapon);});
+    wait("box readiness recovered",[&]{full_ground_pump();(void)host.handle_native_guest_action(*b.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::refresh_weapon);na::Outcome v{na::Status::applied,std::uint8_t(2+b.birth),true};v.weapon={true,false,false,0,0};return v;});
+        const auto v=b.action_view();return v&&v->capabilities==full_ground_caps;});
+    wait("actual second owner box operation",[&]{full_ground_pump();return b.ep.submit_native_guest_action(*b.offer,b.binding,b.grant,*b.local,na::Verb::take_box_medkit);});
+    wait("only exact box owner accepted",[&]{full_ground_pump();return host.handle_native_guest_action(*b.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::take_box_medkit&&req.lease().same_lifetime(*b.lease));return na::Outcome{na::Status::pending};});});
+    CHECK(!host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(3+a.birth),true}));
+    wait("exact box owner receives one credit",[&]{full_ground_pump();return host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true});});
+    CHECK(!host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true}));
+    wait("box receipt leaves other bag unchanged",[&]{full_ground_pump();const auto own=b.action_view(),other=a.action_view();return own&&other&&own->status==na::Status::applied&&own->medkits==3+b.birth&&other->medkits==2+a.birth;});
     const auto old=*c.lease;c.proof.reset();c.role.reset();
     // Simulate the pending owner's Book rejection before native Registry
     // close. A dead exact lease still identifies its own inverse, not

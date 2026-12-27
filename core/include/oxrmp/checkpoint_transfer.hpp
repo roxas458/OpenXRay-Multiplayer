@@ -77,10 +77,61 @@ public:
     const std::shared_ptr<const Bytes>& image()const noexcept{return image_;}
     bool live()const noexcept{const auto p=proof_.lock();return link_.alive()&&p&&p->live()&&image_;}
 };
-enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed,pulse};
+// Local owner handoff is a second, separately approved protocol. It does
+// not claim a native actor, issue an observer lease, or turn the file copy
+// into an installed campaign. The exact weak marks cannot be serialized.
+constexpr auto native_request_timeout=std::chrono::seconds(120);
+enum class NativeSide:std::uint8_t{host,guest};
+class NativeRequest final{
+    friend class ::oxrmp::Endpoint;
+    Selection selected_;personal::Binding member_;std::uint64_t serial_{};
+    lifetime::Mark link_,pending_;Clock::time_point requested_{};
+    NativeRequest(Selection selected,personal::Binding member,std::uint64_t serial,lifetime::Mark link,lifetime::Mark pending,Clock::time_point requested)
+        :selected_(std::move(selected)),member_(std::move(member)),serial_(serial),link_(std::move(link)),pending_(std::move(pending)),requested_(requested){}
+public:
+    const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
+    const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return selected_.digest;}
+    const Digest& content_digest()const noexcept{return selected_.content;}
+    std::uint64_t request_serial()const noexcept{return serial_;}
+    lifetime::Mark link_lifetime()const noexcept{return link_;}
+    bool live()const noexcept{
+        const auto now=Clock::now();
+        return serial_&&link_.alive()&&pending_.alive()&&now>=requested_&&now-requested_<native_request_timeout;
+    }
+};
+class NativeReceipt final{
+    friend class ::oxrmp::Endpoint;
+    NativeSide side_;
+    Selection selected_;personal::Binding member_;std::uint64_t serial_{};
+    lifetime::Mark link_,owner_,source_;
+    std::weak_ptr<const LiveProof> proof_;
+    NativeReceipt(NativeSide side,Selection selected,personal::Binding member,std::uint64_t serial,
+        lifetime::Mark link,lifetime::Mark owner,lifetime::Mark source,const std::shared_ptr<LiveProof>& live)
+        :side_(side),selected_(std::move(selected)),member_(std::move(member)),serial_(serial),
+        link_(std::move(link)),owner_(std::move(owner)),source_(std::move(source)),proof_(live){}
+public:
+    NativeSide side()const noexcept{return side_;}
+    const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
+    const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return selected_.digest;}
+    const Digest& content_digest()const noexcept{return selected_.content;}
+    std::uint64_t request_serial()const noexcept{return serial_;}
+    lifetime::Mark link_lifetime()const noexcept{return link_;}
+    lifetime::Mark owner_lifetime()const noexcept{return owner_;}
+    lifetime::Mark install_lifetime()const noexcept{return side_==NativeSide::guest?owner_:lifetime::Mark{};}
+    bool live()const noexcept{
+        const auto p=proof_.lock();
+        return serial_&&link_.alive()&&owner_.alive()&&source_.alive()&&p&&p->live();
+    }
+};
+// Optional extension after an authenticated complete immutable image. Old
+// checkpoint readers remain read-only and simply never send native_request.
+enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed,pulse,
+    native_request,native_approved,native_ack,native_confirmed,native_keepalive};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
 inline bool valid(const Data& f){
-    if(f.op<Op::begin||f.op>Op::pulse||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+    if(f.op<Op::begin||f.op>Op::native_keepalive||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
     return f.op==Op::chunk?!f.bytes.empty()&&f.bytes.size()<=chunk_bytes&&f.bytes.size()<=checkpoint_size::compressed_max+checkpoint_size::header_bytes-f.offset:f.bytes.empty();
 }
@@ -123,7 +174,7 @@ inline Bytes payload(const Data& f){
 inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
     out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::pulse))return {};
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_keepalive))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

@@ -8,6 +8,7 @@
 #include "oxrmp/local_lifetime.hpp"
 #include <bcrypt.h>
 #include <array>
+#include <algorithm>
 #include <vector>
 #include <chrono>
 #include <future>
@@ -32,7 +33,7 @@ class HostTransfer final {
     std::optional<lifetime::Owner> source_life_;
     static constexpr unsigned invitation_count=bootstrap::max_managed_guests;
     std::array<std::optional<remote_member_auth::Invitation>,invitation_count> invites_{};
-    std::array<bool,invitation_count> copied_{};
+    std::array<bool,invitation_count> copied_{},fresh_{};
     unsigned next_invite_{};
     std::vector<remote_member_auth::CredentialPtr> approved_;
     std::string ip_;std::uint16_t port_{};
@@ -42,7 +43,7 @@ class HostTransfer final {
         try{
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
                !native::session_ready()||connection_!=native::connection_epoch()||party_rollback::actions_blocked()||
-               !party_rollback::native_custody_clear()||dropin_local::configured()!=root_)return false;
+               !party_rollback::native_custody_clear()||party_rollback::host_package_directory()!=root_)return false;
             const auto actual=party_rollback::host_local_package();
             const auto world=party_rollback::host_world_proof();
             return actual&&world&&world->data&&dropin_local::same(*actual,*source_)&&
@@ -56,11 +57,11 @@ class HostTransfer final {
         // Keep only credentials that the owner actually exported. Unused
         // locally generated invitations are not durable party approvals.
         for(unsigned n=0;n<invitation_count;++n){
-            if(source_&&invites_[n]&&!copied_[n])
+            if(source_&&invites_[n]&&fresh_[n]&&!copied_[n])
                 (void)remote_member_auth::revoke(remote_member_auth::Role::host,source_->target,source_->campaign,invites_[n]->member,true);
             invites_[n].reset();
         }
-        copied_.fill(false);next_invite_=0;
+        copied_.fill(false);fresh_.fill(false);next_invite_=0;
         if(content_id_)mounted_content::host_job().cancel();
         content_id_=connection_=0;mounted_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};
@@ -87,8 +88,8 @@ public:
             auto actual=party_rollback::host_local_package();
             if(!actual)return false;
             source_=*actual;scene_=g_pGameLevel;connection_=native::connection_epoch();
-            root_=dropin_local::configured();ip_.assign(ip);port_=port;
-            if(!connection_||!source_current()){close(HostState::refused);return false;}
+            root_=party_rollback::host_package_directory();ip_.assign(ip);port_=port;
+            if(root_.empty()||!connection_||!source_current()){close(HostState::refused);return false;}
             const auto level=std::string_view(source_->target.adapter).substr(11);
             content_id_=mounted_content::host_job().start(level,scene_);
             if(!content_id_){close(HostState::refused);return false;}
@@ -114,14 +115,18 @@ public:
                    !mounted_->current(scene_)||mounted_->witness().world!=source_->world||!source_current()){
                     close(HostState::refused);return;
                 }
-                // Explicit owner action creates one unique invitation for
-                // each of the three guest slots. Enrolment is all-or-nothing:
-                // a failed row is revoked together with every unpublished row.
+                // Explicit owner action preserves previous durable members
+                // and fills only empty slots. A failed batch revokes just the
+                // newly enrolled, unpublished rows, never returning members.
                 approved_.reserve(invitation_count);
+                const auto existing=remote_member_auth::members(remote_member_auth::Role::host,source_->target,source_->campaign,true);
+                if(!existing||existing->size()>invitation_count){close(HostState::refused);return;}
                 for(unsigned n=0;n<invitation_count;++n){
-                    auto invitation=remote_member_auth::enroll_host(source_->target,source_->campaign,true);
+                    const bool existing_member=n<existing->size();
+                    auto invitation=existing_member?remote_member_auth::recover_host_invitation(source_->target,source_->campaign,(*existing)[n],true):
+                        remote_member_auth::enroll_host(source_->target,source_->campaign,true);
                     if(!invitation){close(HostState::refused);return;}
-                    invites_[n].emplace(std::move(*invitation));
+                    invites_[n].emplace(std::move(*invitation));fresh_[n]=!existing_member;
                     auto approved=remote_member_auth::load(remote_member_auth::Role::host,source_->target,source_->campaign,invites_[n]->member,true);
                     if(!approved){close(HostState::refused);return;}
                     for(const auto& previous:approved_)
@@ -153,6 +158,19 @@ public:
     }
     // Called only on an explicit local copy action. The caller must wipe
     // this temporary string and never put it in status text or logs.
+    unsigned waiting_for_native_owner()const noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT)
+        try{
+            if(state_!=HostState::offering||!socket_||!source_current())return 0;
+            const auto requests=socket_->checkpoint_native_guest_requests();
+            unsigned waiting=0;
+            for(const auto& row:requests)if(row.live())++waiting;
+            return std::min(waiting,invitation_count);
+        }catch(...){return 0;}
+#else
+        return 0;
+#endif
+    }
     unsigned invitation_index()const noexcept{return next_invite_;}
     static constexpr unsigned guest_slots()noexcept{return invitation_count;}
     std::optional<std::string> invitation(unsigned index,bool consent)const noexcept{

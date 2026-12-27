@@ -45,6 +45,12 @@ class Grant;
 std::optional<Invitation> enroll_host(const Profile&,personal::Guid campaign,bool locally_confirmed)noexcept;
 std::optional<std::string> export_invitation(const Invitation&,bool locally_confirmed)noexcept;
 CredentialPtr load(Role,const Profile&,personal::Guid campaign,personal::Guid member,bool locally_confirmed)noexcept;
+// No credential material is returned by discovery. A malformed record for
+// this exact role/campaign denies the roster; a proven empty roster is empty.
+std::optional<std::vector<personal::Guid>> members(Role,const Profile&,personal::Guid campaign,bool locally_confirmed)noexcept;
+// Deliberate local re-copy of an EXISTING durable host member's invitation.
+// Never allocate a replacement/rotate a secret for a returning member.
+std::optional<Invitation> recover_host_invitation(const Profile&,personal::Guid campaign,personal::Guid member,bool locally_confirmed)noexcept;
 bool revoke(Role,const Profile&,personal::Guid campaign,personal::Guid member,bool locally_confirmed)noexcept;
 // First import is ephemeral. Only after the exact mutual host/guest proof
 // can the local owner explicitly persist it. Never overwrite another record.

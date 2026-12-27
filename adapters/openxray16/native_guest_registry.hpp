@@ -16,6 +16,7 @@
 #include <chrono>
 #include <functional>
 #include <thread>
+#include <variant>
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_life_edge.hpp"
 #include "party_rollback_hooks.hpp"
@@ -43,6 +44,7 @@
 #include "ai/stalker/ai_stalker.h"
 #include "ai/monsters/boar/boar.h"
 #include "managed_melee_species_native.hpp"
+#include "managed_npc_fire_stock.hpp"
 #include "Weapon.h"
 #include "MosquitoBald.h"
 #include "managed_zone_damage_native.hpp"
@@ -169,7 +171,16 @@ private:
         // physical party identity until the next real solver step. Empty is
         // the original sole-guest action; never reinterpret one as the other.
         std::vector<Endpoint::NativePartyMember> medkit_party;
-        struct IndependentGround{pending_inventory::PickupKey key;native_guest_action::Verb verb;std::uint8_t before;};
+        struct IndependentGround{
+            using Key=std::variant<pending_inventory::PickupKey,pending_inventory::DropKey>;
+            Key key;native_guest_action::Verb verb;std::uint8_t before;
+            bool same(const IndependentGround& b)const{
+                if(verb!=b.verb||before!=b.before||key.index()!=b.key.index())return false;
+                if(const auto* p=std::get_if<pending_inventory::PickupKey>(&key))
+                    return managed_supply::world_pickup::same(*p,std::get<pending_inventory::PickupKey>(b.key));
+                return managed_supply::world_drop::same(std::get<pending_inventory::DropKey>(key),std::get<pending_inventory::DropKey>(b.key));
+            }
+        };
         std::optional<IndependentGround> independent_ground;
         std::optional<native_guest_action::Outcome> action_receipt;
         bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{},echo_drop_pending{},medusa_pending{};

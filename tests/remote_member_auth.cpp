@@ -29,6 +29,15 @@ int main(){
         ~Cleanup(){(void)auth::revoke(auth::Role::host,profile,campaign,member,true);(void)auth::revoke(auth::Role::guest,profile,campaign,member,true);}
     } cleanup{profile,campaign,invite->member};
     auto host=auth::load(auth::Role::host,profile,campaign,invite->member,true);CHECK(host&&host->durable());
+    const auto recognized_members=auth::members(auth::Role::host,profile,campaign,true);
+    CHECK(recognized_members&&std::find(recognized_members->begin(),recognized_members->end(),invite->member)!=recognized_members->end());
+    CHECK(!auth::members(auth::Role::host,profile,campaign,false));
+    const personal::Guid other_campaign{campaign[0]+1,campaign[1]};
+    CHECK(!auth::recover_host_invitation(profile,other_campaign,invite->member,true));
+    const auto returning_invite=auth::recover_host_invitation(profile,campaign,invite->member,true);
+    CHECK(returning_invite&&returning_invite->member==invite->member);
+    CHECK(!auth::recover_host_invitation(profile,campaign,invite->member,false));
+
     CHECK(!auth::export_invitation(*invite,false));auto code=auth::export_invitation(*invite,true);CHECK(code&&code->size()==96);
     auto guest=auth::import_invitation(profile,campaign,*code,true);
     for(auto& c:*code)c=0;code.reset();

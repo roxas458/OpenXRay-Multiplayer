@@ -73,6 +73,16 @@ public:
     std::optional<bootstrap::Offer> checkpoint_transfer_offer()const;
     std::optional<checkpoint_transfer::Completed> received_checkpoint_transfer()const;
     bool persist_checkpoint_transfer_member(bool locally_confirmed);
+    // Private LAN native handoff handshake remains checkpoint-only. The menu
+    // must supply an actual independently acquired native static scene mark,
+    // never a copied file receipt. Host approval must be an exact local
+    // member owner mark, independent of source pin and socket lifetime.
+#define OXRMP_CHECKPOINT_NATIVE_HANDOFF_PRESENT 1
+    bool prepare_checkpoint_native_guest(const checkpoint_transfer::Completed&,lifetime::Mark private_install,bool consent);
+    std::vector<checkpoint_transfer::NativeRequest> checkpoint_native_guest_requests()const;
+    bool approve_checkpoint_native_guest(const checkpoint_transfer::NativeRequest&,lifetime::Mark host_native_owner,bool consent);
+    std::optional<checkpoint_transfer::NativeReceipt> checkpoint_native_guest_receipt()const;
+    std::vector<checkpoint_transfer::NativeReceipt> checkpoint_native_host_receipts()const;
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -268,9 +278,9 @@ public:
     bool enable_native_guest_action_readonly_host(); // exact inventory observation only in a held multi-body party
     // Exact local provider frame. Independent medicine is restricted to
     // self-use/refresh base caps; separate K/consumption stamps are required.
-    // A separate closed ground pickup opt-in adds only six ordinary pickup
-    // verbs, serialized across the full actual acknowledged physical cohort.
-    // Drop/box/gear/combat remain sole-owner lanes.
+    // A separate closed ordinary world-supply opt-in admits only exact stamped
+    // loose/box pickups and direct drops, serialized across the physical party.
+    // Gear, arbitrary object IDs and other shared mutations remain excluded.
     bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false,bool independent_ground=false);
     // Immediate lane withdrawal of all mutative authority; optional actual
     // read-only native inventory refresh. Historical ordinal receipts stay.

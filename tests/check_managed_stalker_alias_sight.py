@@ -40,11 +40,12 @@ assert 'return cohort_stalker_sight(npc,point,purpose)' in native
 assert 'look_current(npc,point,policy::Purpose::stock_sight)' in native
 assert 'look_current(npc,point,policy::Purpose::hostile_action)' in native
 weapon=native.split('CWeaponMagazined* stock_managed_weapon(',1)[1].split('bool ordinary_cartridge(',1)[0]
-assert 'source->owns(npc,true)' in weapon and 'source_incarnation(npc)' in weapon
+assert 'managed_npc_fire_stock::weapon_source(npc,*weapon,*source)' in weapon and 'source_incarnation(npc)' in weapon
+assert 'if(purpose==policy::Purpose::hostile_action)' in alias and 'managed_npc_fire_stock::source_incarnation' in alias
 assert 'stalker_sight_incarnation' not in weapon
 assert 'set_goal' not in alias and 'EnemyMan' not in alias and 'callback(' not in alias
 patch=read('tools/patch_managed_ai_attention.py')
 assert 'm_sight_type == SightManager::eSightTypeCover && !m_torso_look && m_path' in patch
 assert 'sight_look(object(), oxrmp_point)' in patch and 'SetPointLookAngles(oxrmp_point' in patch
 assert 'SetFirePointLookAngles(oxrmp_point' not in patch
-print('MANAGED_STALKER_ALIAS_SIGHT_SOURCE_OK exact AI_STL_S stock CAI_Stalker, canonical birth/current native CSE, real head-only sight and direct-only weapon gate')
+print('MANAGED_STALKER_ALIAS_SIGHT_SOURCE_OK exact AI_STL_S stock CAI_Stalker, canonical birth/current native CSE, real head-only sight and separately exact stock firearm alias gate')

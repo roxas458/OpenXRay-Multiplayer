@@ -6,6 +6,7 @@
 #include "host_agent_source.hpp"
 #include "managed_relation_native.hpp"
 #include "managed_melee_species_native.hpp"
+#include "managed_npc_fire_stock.hpp"
 #include "runtime_api.hpp"
 #include "campaign_native.hpp"
 #include "Inventory.h"
@@ -132,10 +133,18 @@ bool idle(CAI_Stalker& npc){
     return idle_action(npc)!=nullptr;
 }
 // This pinned stock script-factory alias may own a Lua-derived server CSE.
-// Only the exact native CAI_Stalker head-only free-idle sight pass can use
-// it. Do not grant the direct native factory's weapon or mutation authority.
+// Friendly head-only sight retains its original read-only gate. Hostile
+// stock magazine fire has its separate stricter installed factory/body
+// provenance; neither gives a script entity generic mutation authority.
 std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::HostAgentSource& source,policy::Purpose purpose,std::uint64_t observed_epoch=0){
     if(const auto direct=current_incarnation(npc,true,source,observed_epoch))return direct;
+    if(purpose==policy::Purpose::hostile_action){
+        // Keep the stock ordinary actor already visible to this NPC in
+        // priority. This extension never creates an ordinary enemy link.
+        if(!idle(npc)||npc.memory().visual().visible_right_now(g_actor))return 0;
+        return managed_npc_fire_stock::source_incarnation(npc,source,
+            observed_epoch?observed_epoch:native::connection_epoch(),native::campaign_level());
+    }
     if(purpose!=policy::Purpose::stock_sight||typeid(npc)!=typeid(CAI_Stalker)||
        npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc)||npc.animation_movement_controlled()||
        !npc.getVisible()||!npc.Visual()||!npc.GetCForm()||!npc.memory().visual().enabled())return 0;
@@ -205,34 +214,14 @@ bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&!sen
 std::uint64_t source_incarnation(CAI_Stalker& npc){
     if(sensory_hints.empty()||!g_actor)return 0;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    return source?current_incarnation(npc,true,*source):0;
+    return source?managed_npc_fire_stock::source_incarnation(npc,*source,native::connection_epoch(),native::campaign_level()):0;
 }
 CWeaponMagazined* stock_managed_weapon(CAI_Stalker& npc,CInventoryItem* item){
     if(!item||!allowed_world()||!idle(npc)||item!=npc.best_weapon()||item->m_pInventory!=&npc.inventory())return nullptr;
     auto* weapon=smart_cast<CWeaponMagazined*>(item);if(!weapon||weapon->H_Parent()!=&npc||!weapon->getReady()||weapon->getDestroy()||
        weapon->ID()==UINT16_MAX||Level().Objects.net_Find(weapon->ID())!=weapon)return nullptr;
-    const auto cls=weapon->GetClassId();
-    // Exact direct native factory classes inheriting the same original
-    // CWeaponMagazined::state_Fire loop. No generic magazine class,
-    // launcher, grenade/special mode, or peer-supplied weapon selection.
-    if(!((cls==CLSID_OBJECT_W_PM&&typeid(*weapon)==typeid(CWeaponPM))||
-         (cls==CLSID_OBJECT_W_FORT&&typeid(*weapon)==typeid(CWeaponFORT))||
-         (cls==CLSID_OBJECT_W_HPSA&&typeid(*weapon)==typeid(CWeaponHPSA))||
-         (cls==CLSID_OBJECT_W_WALTHER&&typeid(*weapon)==typeid(CWeaponWalther))||
-         (cls==CLSID_OBJECT_W_USP45&&typeid(*weapon)==typeid(CWeaponUSP45))||
-         (cls==CLSID_OBJECT_W_LR300&&typeid(*weapon)==typeid(CWeaponLR300))||
-         (cls==CLSID_OBJECT_W_VAL&&typeid(*weapon)==typeid(CWeaponVal))||
-         (cls==CLSID_OBJECT_W_VINTOREZ&&typeid(*weapon)==typeid(CWeaponVintorez)))||weapon->IsGrenadeLauncherAttached())return nullptr;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    if(!source||!source->owns(npc,true)||!source_incarnation(npc))return nullptr;
-    const auto* sender=source->host.ID_to_entity(npc.ID());
-    const auto* stock=dynamic_cast<const CSE_ALifeItemWeaponMagazined*>(source->host.ID_to_entity(weapon->ID()));
-    if(!sender||sender->owner!=&source->local||!stock||typeid(*stock)!=typeid(CSE_ALifeItemWeaponMagazined)||
-       stock->m_tClassID!=cls||stock->ID!=weapon->ID()||stock->ID_Parent!=npc.ID()||stock->owner!=&source->local||
-       std::count(sender->children.begin(),sender->children.end(),stock->ID)!=1||
-       !stock->s_name.c_str()||!weapon->cNameSect().c_str()||std::strcmp(stock->s_name.c_str(),weapon->cNameSect().c_str()))return nullptr;
-    const auto* registered=source->sim.objects().object(stock->ID,true);
-    if(stock->m_bALifeControl?(!stock->m_bOnline||registered!=stock):registered!=nullptr)return nullptr;
+    if(!source||!source_incarnation(npc)||!managed_npc_fire_stock::weapon_source(npc,*weapon,*source))return nullptr;
     return weapon;
 }
 // Only an actual loaded ordinary stock cartridge in this native gun can
@@ -250,7 +239,8 @@ bool ordinary_cartridge(const CWeaponMagazined& weapon){
 }
 bool stock_ready(CAI_Stalker& npc,CWeaponMagazined& weapon){
     const auto& inv=npc.inventory();const auto slot=inv.GetActiveSlot();
-    return inv.GetOwner()==&npc&&slot!=NO_ACTIVE_SLOT&&slot<=inv.LastSlot()&&
+    const auto cls=managed_npc_fire_stock::weapon_class(weapon);
+    return cls&&managed_npc_fire_stock::ordinary_mode(weapon,*cls)&&inv.GetOwner()==&npc&&slot!=NO_ACTIVE_SLOT&&slot<=inv.LastSlot()&&
         inv.ActiveItem()==static_cast<CInventoryItem*>(&weapon)&&weapon.m_pInventory==&inv&&
         weapon.CurrSlot()==slot&&weapon.CurrPlace()==eItemPlaceSlot&&
         std::count(inv.m_all.begin(),inv.m_all.end(),static_cast<CInventoryItem*>(&weapon))==1&&

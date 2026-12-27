@@ -109,13 +109,17 @@ public:
         if(g_pGameLevel||!filesystem_ready()||!resource("$game_spawn$","all.spawn","spawn/all.spawn")||g_pGameLevel||!filesystem_ready())return {};
         return std::move(snapshot_);
     }
-    std::optional<Snapshot> collect(std::string_view target,const IGame_Level* expected){
+    std::optional<Snapshot> collect(std::string_view target,const IGame_Level* expected,bool serverless=false){
         if(g_pGameLevel!=expected||!filesystem_ready())return {};
         const auto folder=target_folder(target);if(!folder)return {};
         const auto level=canonical_name(std::string_view(*folder).substr(0,folder->size()-1));
         if(!level||!remote_entry::component(*level))return {};
         snapshot_.level=*level;
-        if(expected){
+        // Remote serverless acquisition is independently rechecked against
+        // the same cold title snapshot; it must not borrow a host ALife
+        // observation or reinterpret an already running game as cold.
+        if(serverless&&(!expected||(g_ai_space&&ai().get_alife())))return {};
+        if(expected&&!serverless){
             const auto actual_name=g_pGameLevel->name();const auto* local_name=actual_name.c_str();
             if(!local_name||!g_ai_space||!ai().get_alife()||!remote_entry::same_component(local_name,*level))return {};
             const auto* spawn=ai().get_alife()->spawns().get_spawn_name().c_str();
@@ -140,6 +144,9 @@ public:
 };
 inline std::optional<Snapshot> capture(std::string_view level,const IGame_Level* expected)noexcept{
     try{return Collector{}.collect(level,expected);}catch(...){return {};}
+}
+inline std::optional<Snapshot> capture_serverless(std::string_view level,const IGame_Level* expected)noexcept{
+    try{return Collector{}.collect(level,expected,true);}catch(...){return {};}
 }
 inline std::optional<Snapshot> capture_world()noexcept{
     try{return Collector{}.collect_world();}catch(...){return {};}
@@ -247,6 +254,14 @@ public:
     bool current(const IGame_Level* expected=nullptr)const noexcept{
         if(thread_!=std::this_thread::get_id()||!valid(witness_))return false;
         const auto actual=detail::capture(source_.level,expected);return actual&&detail::same(source_,*actual);
+    }
+    // Only the real static scene owner may use this narrow recheck; it
+    // separately proves restricted CLevel, no Game/Server/actor, actual
+    // mounted folder + completed geometry. This is not a loader itself.
+    bool current_serverless(const IGame_Level* expected)const noexcept{
+        if(thread_!=std::this_thread::get_id()||!expected||source_.loaded||!valid(witness_))return false;
+        const auto actual=detail::capture_serverless(source_.level,expected);
+        return actual&&!actual->loaded&&detail::same(source_,*actual);
     }
 };
 enum class Status {unverified,verified};

@@ -106,3 +106,103 @@ bool Endpoint::persist_checkpoint_transfer_member(bool confirmed){
     const auto* grant=p_->checkpoint_guest_grant();
     return grant&&remote_member_auth::persist_guest(p_->checkpoint_guest_credential,*grant,true);
 }
+
+bool Endpoint::prepare_checkpoint_native_guest(const checkpoint_transfer::Completed& installed,lifetime::Mark owner,bool consent){
+    namespace ct=checkpoint_transfer;
+    try{
+        const auto now=Clock::now();
+        if(!consent||!active()||!p_->checkpoint_only||p_->server||!owner.alive()||
+           p_->checkpoint_native.phase!=Impl::CheckpointNativePhase::idle||
+           p_->checkpoint_phase!=ct::Phase::complete||!p_->checkpoint_client_current(now)||
+           !installed.live()||!p_->checkpoint_selected||!p_->checkpoint_link||
+           !installed.link_.same(p_->checkpoint_link->mark())||owner.same(installed.link_)||
+           !ct::same(installed.selected_,*p_->checkpoint_selected)||installed.image_!=p_->checkpoint_image||
+           installed.proof_.lock()!=p_->checkpoint_live)return false;
+        const auto* grant=p_->checkpoint_guest_grant();
+        if(!grant||!observer_action::same(grant->binding(),installed.member_)||
+           !p_->checkpoint_guest_signed_send(ct::Op::native_request,*grant))return false;
+        auto& native=p_->checkpoint_native;
+        native.request_serial=p_->checkpoint_sent_serial;native.owner=std::move(owner);
+        native.changed=now;native.phase=Impl::CheckpointNativePhase::requested;
+        enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
+std::vector<checkpoint_transfer::NativeRequest> Endpoint::checkpoint_native_guest_requests()const{
+    namespace ct=checkpoint_transfer;
+    std::vector<ct::NativeRequest> rows;
+    try{
+        if(!active()||!p_->checkpoint_only||!p_->server||!p_->checkpoint_source_current())return rows;
+        const auto now=Clock::now();
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;const auto& native=row.native;
+            if(item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+               !row.confirmed||native.phase!=Impl::CheckpointNativePhase::requested||!native.pending||!native.current(now))continue;
+            const auto* grant=p_->checkpoint_host_grant(row);if(!grant)continue;
+            rows.push_back(ct::NativeRequest(*row.selected,grant->binding(),native.request_serial,row.link.mark(),native.pending->mark(),native.changed));
+        }
+        // Deterministic independent stable members, never ENet addresses/slots.
+        std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.member().player()<b.member().player();});
+        return rows;
+    }catch(...){return {};}
+}
+bool Endpoint::approve_checkpoint_native_guest(const checkpoint_transfer::NativeRequest& request,lifetime::Mark owner,bool consent){
+    namespace ct=checkpoint_transfer;
+    try{
+        if(!consent||!active()||!p_->checkpoint_only||!p_->server||!owner.alive()||!request.live()||
+           !p_->checkpoint_source_current()||owner.same(p_->checkpoint_source->native)||
+           owner.same(request.link_)||owner.same(request.pending_))return false;
+        const auto now=Clock::now();
+        Impl::CheckpointPeer* target=nullptr;
+        for(auto& item:p_->checkpoint_peers){
+            auto& row=item.second;auto& native=row.native;
+            // Each exact native member must supply an independent owner.
+            // A host-global or reused per-body mark cannot approve another.
+            if(native.owner.same(owner)||row.link.mark().same(owner)||
+               (native.pending&&native.pending->mark().same(owner)))return false;
+            if(!row.link.mark().same(request.link_))continue;
+            if(target||item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+               !row.confirmed||native.phase!=Impl::CheckpointNativePhase::requested||!native.current(now)||
+               native.request_serial!=request.request_serial()||native.changed!=request.requested_||!native.pending||
+               !native.pending->mark().same(request.pending_)||!ct::same(*row.selected,request.selected_))return false;
+            const auto* grant=p_->checkpoint_host_grant(row);
+            if(!grant||!observer_action::same(grant->binding(),request.member_))return false;
+            target=&row;
+        }
+        if(!target||!owner.alive()||!request.live())return false;
+        auto& native=target->native;
+        native.owner=std::move(owner);native.phase=Impl::CheckpointNativePhase::approved;native.changed=now;
+        native.pending.reset(); // local approval one-shot: old copied requests immediately expire
+        return true;
+    }catch(...){return false;}
+}
+std::optional<checkpoint_transfer::NativeReceipt> Endpoint::checkpoint_native_guest_receipt()const{
+    namespace ct=checkpoint_transfer;
+    try{
+        if(!active()||!p_->checkpoint_only||p_->server||!p_->checkpoint_client_current(Clock::now())||
+           !p_->checkpoint_selected||!p_->checkpoint_link||p_->checkpoint_phase!=ct::Phase::complete)return {};
+        const auto& native=p_->checkpoint_native;const auto* grant=p_->checkpoint_guest_grant();
+        if(!grant||native.phase!=Impl::CheckpointNativePhase::active||!native.owner.alive()||
+           !native.proof||!native.proof->live())return {};
+        const auto link=p_->checkpoint_link->mark();
+        return ct::NativeReceipt(ct::NativeSide::guest,*p_->checkpoint_selected,grant->binding(),native.request_serial,
+            link,native.owner,link,native.proof);
+    }catch(...){return {};}
+}
+std::vector<checkpoint_transfer::NativeReceipt> Endpoint::checkpoint_native_host_receipts()const{
+    namespace ct=checkpoint_transfer;
+    std::vector<ct::NativeReceipt> rows;
+    try{
+        if(!active()||!p_->checkpoint_only||!p_->server||!p_->checkpoint_source_current())return rows;
+        const auto now=Clock::now();
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;const auto& native=row.native;
+            if(item.first->state!=ENET_PEER_STATE_CONNECTED||!row.selected||row.phase!=ct::Phase::complete||
+               !row.confirmed||native.phase!=Impl::CheckpointNativePhase::active||!native.current(now))continue;
+            const auto* grant=p_->checkpoint_host_grant(row);if(!grant)continue;
+            rows.push_back(ct::NativeReceipt(ct::NativeSide::host,*row.selected,grant->binding(),native.request_serial,
+                row.link.mark(),native.owner,p_->checkpoint_source->native,native.proof));
+        }
+        std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.member().player()<b.member().player();});
+        return rows;
+    }catch(...){return {};}
+}

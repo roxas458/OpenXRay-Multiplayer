@@ -9,6 +9,7 @@ runtime=(A/'runtime_impl.hpp').read_text(encoding='utf-8')
 labels=(A/'remote_join_menu_text.hpp').read_text(encoding='utf-8')
 assert '#include "remote_join_probe.hpp"' in menu
 assert 'remote_flow_.start({true,!g_pGameLevel,campaign_' in menu
+assert 'if(remote_panel_==1&&from==saved_member_button_){start_remote_guest(true);return;}' in menu
 assert 'if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}' in menu
 assert 'SDL_GetClipboardText()' in menu and 'void paste_remote_invitation()' in menu
 assert 'SDL_SetClipboardText(code->c_str())' in menu
@@ -22,7 +23,10 @@ assert 'invitation_count=bootstrap::max_managed_guests' in host
 assert 'approved_.push_back(std::move(approved))' in host
 assert 'session,ip_.c_str(),approved_,true)' in host
 assert 'previous->binding().player()==approved->binding().player()' in host
-assert 'if(source_&&invites_[n]&&!copied_[n])' in host
+assert 'if(source_&&invites_[n]&&fresh_[n]&&!copied_[n])' in host
+assert 'remote_member_auth::recover_host_invitation(' in host
+assert 'party_rollback::host_package_directory()' in host
+assert 'ids->size()!=1' in probe and 'ra::Role::guest' in probe
 assert 'host.invitation_copied(index,ok)' in menu
 assert 'next_invite_=(index+1)%invitation_count' in host
 assert 'copy_label(ru_,remote_join_menu::host_transfer().invitation_index())' in menu
@@ -30,5 +34,7 @@ assert 'cp::stage(' in probe and 'connect_checkpoint_transfer(' in probe
 assert 'mounted_->witness().digest==selected.content' in probe
 assert 'socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest' in probe
 assert 'remote_level_entry' not in probe and 'menu_session::select' not in probe
-assert 'Gameplay join is not enabled yet' in labels
+assert 'gameplay join is not enabled yet' in labels
+assert 'static_surface::queue_remote(std::move(socket),std::move(imported)' in probe
+assert 'exact&&remote_probe_.queue_verified_scene(true)' in menu
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')

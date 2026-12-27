@@ -36,7 +36,7 @@ class Dialog final: public CUIDialogWnd {
     std::uint64_t guid_job_=0;
     CUI3tButton* surface_=nullptr;
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-    CUI3tButton *remote_button_=nullptr,*invite_button_=nullptr,*local_surface_button_=nullptr;
+    CUI3tButton *remote_button_=nullptr,*invite_button_=nullptr,*local_surface_button_=nullptr,*saved_member_button_=nullptr;
     remote_join_menu::Probe remote_probe_;
     remote_join_menu::Flow<remote_join_menu::Probe> remote_flow_{remote_probe_};
     remote_join_menu::InviteEntry remote_invite_;
@@ -104,7 +104,7 @@ class Dialog final: public CUIDialogWnd {
         unsigned panel=0;menu_session::Settings cfg;
         if(campaign_){
             if(!g_pGameLevel&&remote_endpoint(cfg))panel=1;
-            else if(g_pGameLevel&&native::is_host()&&party_rollback::host_local_package())panel=2;
+            else if(g_pGameLevel&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
             stop_remote_guest();
@@ -122,13 +122,26 @@ class Dialog final: public CUIDialogWnd {
         }
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
         invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
+        const bool saved_available=panel==1&&!remote_flow_.busy()&&!remote_flow_.verified_only();
+        saved_member_button_->Show(saved_available);saved_member_button_->Enable(saved_available);
         if(panel==1){
-            remote_button_->SetText(remote_flow_.busy()||remote_flow_.verified_only()?remote_join_menu::cancel_label(ru_):remote_join_menu::check_label(ru_));
+            if(saved_available)map_assets_->SetText("");
+            const bool verified=remote_flow_.verified_only();
+            remote_button_->SetText(verified?remote_join_menu::open_map_label(ru_):
+                remote_flow_.busy()?remote_join_menu::cancel_label(ru_):remote_join_menu::check_label(ru_));
+            join_->SetText(verified?remote_join_menu::open_map_short(ru_):remote_join_menu::check_label(ru_));
+            const bool can_open=!verified||static_surface::remote_map_available();
+            remote_button_->Enable(can_open);join_->Enable(can_open);
+            if(verified&&!can_open)help_->SetText(remote_join_menu::map_renderer_needed(ru_));
+            else help_->SetText(remote_join_menu::guest_hint(ru_));
             invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):remote_join_menu::paste_label(ru_));
             invite_button_->Enable(!remote_flow_.busy());
         }else if(panel==2){
             const auto state=remote_join_menu::host_transfer().state();
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering;
+            const bool ready=bool(party_rollback::host_local_package());
+            world_assets_->SetText(ready?remote_join_menu::host_hint(ru_):remote_join_menu::host_save_required(ru_));
+            remote_button_->Enable(active||ready);
             remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
             invite_button_->SetText(remote_join_menu::copy_label(ru_,remote_join_menu::host_transfer().invitation_index()));invite_button_->Enable(state==remote_join_menu::HostState::offering);
         }
@@ -149,13 +162,29 @@ class Dialog final: public CUIDialogWnd {
         }
         world_assets_->SetText(remote_invite_.complete()?remote_join_menu::invite_valid(ru_):remote_join_menu::invite_bad(ru_));
     }
-    void start_remote_guest(){
-        if(remote_panel_!=1)return;
-        if(remote_flow_.busy()||remote_flow_.verified_only()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
+    void start_remote_guest(bool saved=false){
+        if(remote_panel_!=1||(saved&&(remote_flow_.busy()||remote_flow_.verified_only())))return;
+        if(remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
         menu_session::Settings cfg;
         if(!remote_endpoint(cfg)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
+        if(remote_flow_.verified_only()){
+            if(!static_surface::remote_map_available()){
+                remote_status(remote_join_menu::map_renderer_needed(ru_));return;
+            }
+            // A second explicit click, after the authenticated snapshot and
+            // installed content were verified by the separate preflight.
+            remote_flow_.tick(dropin_menu::time_ms());
+            const bool exact=remote_flow_.verified_only()&&!g_pGameLevel&&campaign_&&remote_address_==cfg.address&&remote_port_==cfg.port;
+            const bool queued=exact&&remote_probe_.queue_verified_scene(true);
+            stop_remote_guest();release_edit();
+            world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+            remote_status(queued?remote_join_menu::map_queued(ru_):remote_join_menu::map_refused(ru_));
+            // The application owns the deferred restricted route and title
+            // teardown; never call select() or emit a second stock start.
+            return;
+        }
         stop_probe();release_edit();remote_address_=cfg.address;remote_port_=cfg.port;
-        remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_},remote_invite_,dropin_menu::time_ms());
+        remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_,saved},remote_invite_,dropin_menu::time_ms());
         remote_shown_=remote_flow_.result();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
         remote_status(remote_join_menu::text(remote_shown_,ru_));
     }
@@ -196,6 +225,10 @@ class Dialog final: public CUIDialogWnd {
         }else if(remote_panel_==2){
             auto& host=remote_join_menu::host_transfer();host.tick();const auto state=host.state();
             if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
+            const auto waiting=host.waiting_for_native_owner();
+            if(state==remote_join_menu::HostState::offering&&waiting)
+                map_assets_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3").c_str());
+            else map_assets_->SetText("");
         }
     }
 #endif
@@ -382,6 +415,8 @@ public:
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
         remote_button_=button(225,569,373,remote_join_menu::check_label(ru_));
         invite_button_=button(540,430,190,remote_join_menu::paste_label(ru_));
+        saved_member_button_=button(225,430,300,remote_join_menu::saved_label(ru_));
+        saved_member_button_->Show(false);saved_member_button_->Enable(false);
         remote_button_->Show(false);remote_button_->Enable(false);
         invite_button_->Show(false);invite_button_->Enable(false);
 #endif
@@ -423,6 +458,7 @@ public:
         if(msg==BUTTON_CLICKED) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
             remote_controls();
+            if(remote_panel_==1&&from==saved_member_button_){start_remote_guest(true);return;}
             if((remote_panel_==1||remote_panel_==2)&&from==remote_button_){if(remote_panel_==1)start_remote_guest();else remote_host_button();return;}
             if((remote_panel_==1||remote_panel_==2)&&from==invite_button_){if(remote_panel_==1)paste_remote_invitation();else copy_remote_invitation();return;}
 #endif

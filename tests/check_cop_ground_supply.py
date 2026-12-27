@@ -43,7 +43,7 @@ provider=read('managed_medkit_registry.inc')
 ordered(provider,'managed_expanded_box_mask(','NativeSupply::private_recipe','managed_extended_drop_ready(','NativeSupply::config','managed_supply_caps(','caps&=~na::drop_medkit_cap','caps&=~na::drop_bandage_cap','set_native_guest_extended_supply_host(lease,mask,managed_extended_drop_ready','na::extended_drop(verb)&&!managed_extended_drop_ready','!resident_inventory::NativeSupply::config(kind)')
 net=(r/'net/src/native_guest_action_endpoint.inc').read_text()
 ordered(net,'set_native_guest_extended_supply_host(','lease.same_lifetime(lease)','a.extended_drop_ready=false','native_guest_role_current(lease)','a.extended_drop_ready=allow_drop','na::extended_drop(a.pending->verb)&&!a.extended_drop_ready')
-assert 'if(a.extended_drop_ready&&action_shared_single_current(peer,p,now))caps|=na::drop_extended_cap' in (r/'net/src/native_guest_action_impl.inc').read_text()
+assert 'if(a.extended_drop_ready&&(action_shared_single_current(peer,p,now)||action_ground_current(peer,p,now)))caps|=na::drop_extended_cap' in (r/'net/src/native_guest_action_impl.inc').read_text()
 stock=a.engine/'src'
 assert 'object->on_unregister();' in (stock/'xrGame/alife_simulator_base2.cpp').read_text()
 assert 'if (!m_ini_file)' in (stock/'xrServerEntities/xrServer_Object_Base.cpp').read_text()

@@ -37,5 +37,12 @@ int main(){
     CHECK(!ct::wire::decode(frame.data(),frame.size()-1));row.bytes.push_back(1);CHECK(ct::wire::encode(row).empty());
     row={ct::Op::end,offer.token,4,offer.base.byte_count,{1}};row.tag.fill(1);CHECK(ct::wire::encode(row).empty());
     row={ct::Op::chunk,offer.token,1,UINT64_MAX,{1}};row.tag.fill(1);CHECK(ct::wire::encode(row).empty());
+    for(auto op:{ct::Op::native_request,ct::Op::native_approved,ct::Op::native_ack,ct::Op::native_confirmed,ct::Op::native_keepalive}){
+        ct::Data native{op,offer.token,7,offer.base.byte_count};native.tag.fill(0x54);
+        const auto bytes=ct::wire::encode(native);
+        const auto decoded=ct::wire::decode(bytes.data(),bytes.size());
+        CHECK(decoded&&decoded->op==op&&decoded->serial==7&&decoded->offset==offer.base.byte_count&&decoded->bytes.empty());
+        native.bytes.push_back(1);CHECK(ct::wire::encode(native).empty());
+    }
     std::cout<<"CHECKPOINT_TRANSFER_CODEC_OK exact typed bounded image integrity, no path or native action\n";
 }

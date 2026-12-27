@@ -107,10 +107,14 @@ std::optional<personal::Guid> parse_guid(std::string_view s)noexcept{
     return g==personal::Guid{}?std::nullopt:std::optional<personal::Guid>(g);
 }
 #ifdef _WIN32
-std::wstring target_name(Role role,const personal::Binding& b){
+std::wstring target_prefix(Role role,personal::Guid campaign){
     std::string id=role==Role::host?"OXRMP.RemoteMember.V1.Host.":"OXRMP.RemoteMember.V1.Guest.";
-    append_guid(id,b.campaign());id.push_back('.');append_guid(id,b.player());
+    append_guid(id,campaign);id.push_back('.');
     return std::wstring(id.begin(),id.end());
+}
+std::wstring target_name(Role role,const personal::Binding& b){
+    auto prefix=target_prefix(role,b.campaign());std::string member;append_guid(member,b.player());
+    prefix.append(member.begin(),member.end());return prefix;
 }
 // Serialize cooperating writers/revocations, including simultaneous game
 // processes. Never break a held or non-owned lock. The current OS user
@@ -160,6 +164,38 @@ bool read_local(Role role,const personal::Binding& binding,Digest& key)noexcept{
         std::copy_n(in.d,key.size(),key.begin());return nonzero(key);
     }catch(...){return false;}
 }
+// Only the precise application-owned role/campaign prefix, never general
+// vault discovery. Credential contents returned by the OS are wiped before
+// releasing the enumeration; only validated stable member IDs leave it.
+std::optional<std::vector<personal::Guid>> enumerate_bindings(Role role,const Profile& profile,personal::Guid campaign)noexcept{
+    try{
+        if(!role_ok(role)||!party_profile::is_campaign(profile)||campaign==personal::Guid{})return {};
+        const auto prefix=target_prefix(role,campaign),filter=prefix+L"*";
+        struct Entries{
+            DWORD n{};PCREDENTIALW* rows{};
+            ~Entries(){if(rows){for(DWORD i=0;i<n;++i)if(rows[i]&&rows[i]->CredentialBlob)wipe(rows[i]->CredentialBlob,rows[i]->CredentialBlobSize);CredFree(rows);}}
+        } entries;
+        if(!CredEnumerateW(filter.c_str(),0,&entries.n,&entries.rows)){
+            if(GetLastError()==ERROR_NOT_FOUND)return std::vector<personal::Guid>{};
+            return {};
+        }
+        if(!entries.rows||entries.n>bootstrap::max_managed_guests)return {};
+        std::vector<personal::Guid> out;out.reserve(entries.n);
+        for(DWORD i=0;i<entries.n;++i){
+            const auto* row=entries.rows[i];
+            if(!row||!row->TargetName||row->Type!=CRED_TYPE_GENERIC||row->Persist!=CRED_PERSIST_LOCAL_MACHINE)return {};
+            const std::wstring_view target(row->TargetName);
+            if(target.size()!=prefix.size()+32||target.substr(0,prefix.size())!=prefix)return {};
+            std::string suffix;suffix.reserve(32);
+            for(const auto ch:target.substr(prefix.size())){if(static_cast<unsigned long>(ch)>127)return {};suffix.push_back(static_cast<char>(ch));}
+            const auto member=parse_guid(suffix);if(!member||*member==campaign||std::find(out.begin(),out.end(),*member)!=out.end())return {};
+            const auto binding=personal::bind_guest(profile,campaign,*member);if(!binding)return {};
+            Digest key{};const bool exact=read_local(role,*binding,key);wipe(key.data(),key.size());if(!exact)return {};
+            out.push_back(*member);
+        }
+        std::sort(out.begin(),out.end());return out;
+    }catch(...){return {};}
+}
 bool write_local(Role role,const personal::Binding& binding,const Digest& key)noexcept{
     try{
         const auto target=target_name(role,binding);VaultWriter lock(target);if(!lock)return false;
@@ -179,6 +215,7 @@ bool write_local(Role role,const personal::Binding& binding,const Digest& key)no
 #else
 bool read_local(Role,const personal::Binding&,Digest&)noexcept{return false;}
 bool write_local(Role,const personal::Binding&,const Digest&)noexcept{return false;}
+std::optional<std::vector<personal::Guid>> enumerate_bindings(Role,const Profile&,personal::Guid)noexcept{return {};}
 #endif
 }
 
@@ -223,6 +260,11 @@ bool frame_for(const Scope& scope,const CredentialPtr& credential,const Frame& f
 std::optional<Invitation> enroll_host(const Profile& profile,personal::Guid campaign,bool consent)noexcept{
     try{
         if(!consent||!party_profile::is_campaign(profile)||campaign==personal::Guid{})return {};
+#ifdef _WIN32
+        VaultWriter roster(target_prefix(Role::host,campaign)+L"roster");if(!roster)return {};
+        const auto enrolled=enumerate_bindings(Role::host,profile,campaign);
+        if(!enrolled||enrolled->size()>=bootstrap::max_managed_guests)return {};
+#endif
         Digest member_bytes{},key{};
         if(!random(member_bytes)||!random(key)){wipe(key.data(),key.size());return {};}
         auto secret=Access::secret(std::move(key));
@@ -247,6 +289,16 @@ CredentialPtr load(Role role,const Profile& profile,personal::Guid campaign,pers
         auto secret=Access::secret(std::move(key));if(!read)return {};
         return Access::credential(std::move(*binding),role,true,std::move(secret));
     }catch(...){return {};}
+}
+std::optional<std::vector<personal::Guid>> members(Role role,const Profile& profile,personal::Guid campaign,bool consent)noexcept{
+    if(!consent)return {};
+    return enumerate_bindings(role,profile,campaign);
+}
+std::optional<Invitation> recover_host_invitation(const Profile& profile,personal::Guid campaign,personal::Guid member,bool consent)noexcept{
+    const auto credential=load(Role::host,profile,campaign,member,consent);
+    if(!credential)return {};
+    Digest key=Access::key(*credential);
+    return Invitation{credential->binding().player(),Access::secret(std::move(key))};
 }
 bool revoke(Role role,const Profile& profile,personal::Guid campaign,personal::Guid member,bool consent)noexcept{
 #ifdef _WIN32
@@ -326,8 +378,19 @@ bool Grant::verify(Direction direction,std::uint64_t serial,const std::uint8_t* 
     }catch(...){return false;}
 }
 bool persist_guest(const CredentialPtr& credential,const Grant& grant,bool consent)noexcept{
-    return consent&&credential&&credential==grant.credential_&&credential->role()==Role::guest&&grant.live()&&
-        write_local(Role::guest,credential->binding(),Access::key(*credential));
+    try{
+        if(!consent||!credential||credential!=grant.credential_||credential->role()!=Role::guest||!grant.live())return false;
+#ifdef _WIN32
+        const auto& binding=credential->binding();
+        VaultWriter roster(target_prefix(Role::guest,binding.campaign())+L"roster");if(!roster)return false;
+        const auto enrolled=enumerate_bindings(Role::guest,grant.scope_.offer.target,binding.campaign());
+        if(!enrolled||(enrolled->size()>=bootstrap::max_managed_guests&&
+           std::find(enrolled->begin(),enrolled->end(),binding.player())==enrolled->end()))return false;
+        return write_local(Role::guest,binding,Access::key(*credential));
+#else
+        return false;
+#endif
+    }catch(...){return false;}
 }
 Host::Host(CredentialPtr credential,Scope scope,lifetime::Mark link,bool consent,std::uint64_t now)
     :credential_(std::move(credential)),scope_(std::move(scope)),link_(std::move(link)),owner_(std::this_thread::get_id()),started_(now){

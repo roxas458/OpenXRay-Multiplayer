@@ -7,7 +7,7 @@ namespace oxrmp::origin {
 class WriterPass {
     std::uint64_t serial_{};
 public:
-    explicit WriterPass(bool verified_host_capture) noexcept;
+    explicit WriterPass(bool verified_host_capture,bool explicit_menu_host=false) noexcept;
     ~WriterPass();
     WriterPass(const WriterPass&)=delete;WriterPass& operator=(const WriterPass&)=delete;
 };

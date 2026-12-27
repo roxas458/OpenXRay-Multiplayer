@@ -42,6 +42,10 @@ const char* launch_value(const char* key) noexcept {
     if(std::strcmp(key,"OXRMP_PORT")==0) return service;
     return std::getenv(key);
 }
+bool native_menu_host_requested() noexcept {
+    const auto* legacy=std::getenv("OXRMP_LOCAL_DROPIN");
+    return explicitly_selected&&selected.role==Role::host&&selected.shared_campaign&&(!legacy||!*legacy);
+}
 bool wants_campaign() noexcept {
     if(explicitly_selected) return selected.role!=Role::solo && selected.shared_campaign;
     const char* mode=std::getenv("OXRMP_MODE"),*flag=std::getenv("OXRMP_SHARED_CAMPAIGN");

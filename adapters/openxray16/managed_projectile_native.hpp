@@ -14,6 +14,7 @@
 #include "managed_scripted_emission.hpp"
 #include "campaign_native.hpp"
 #include "host_agent_source.hpp"
+#include "managed_npc_fire_stock.hpp"
 #include "alife_group_registry.h"
 #include "alife_graph_registry.h"
 #include "alife_level_registry.h"
@@ -71,18 +72,17 @@ std::optional<StockSource> stock_source(const SBullet& bullet){
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(bullet.parent_id));
     auto* weapon=smart_cast<CWeapon*>(Level().Objects.net_Find(bullet.weapon_id));
     if(!npc||!weapon||npc->ID()!=bullet.parent_id||weapon->ID()!=bullet.weapon_id||!npc->getReady()||npc->getDestroy()||!npc->g_Alive()||
-       !weapon->getReady()||weapon->getDestroy()||weapon->H_Parent()!=npc||!source->owns(*npc,true))return {};
+       !weapon->getReady()||weapon->getDestroy()||weapon->H_Parent()!=npc||!managed_npc_fire_stock::receiver_weapon_source(*npc,*weapon,*source))return {};
     const auto* sender=dynamic_cast<const CSE_ALifeMonsterAbstract*>(source->host.ID_to_entity(npc->ID()));
     const auto* gun=dynamic_cast<const CSE_ALifeItemWeapon*>(source->host.ID_to_entity(weapon->ID()));
     if(!sender||!gun||sender->owner!=&source->local||gun->owner!=&source->local||gun->ID!=weapon->ID()||gun->ID_Parent!=npc->ID()||
        !gun->s_name.c_str()||!weapon->cNameSect().c_str()||std::strcmp(gun->s_name.c_str(),weapon->cNameSect().c_str()))return {};
     const auto* registered=source->sim.objects().object(gun->ID,true);
     if(gun->m_bALifeControl?(!gun->m_bOnline||registered!=gun):registered!=nullptr)return {};
-    const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(npc->ID());
-    if(!scan.local_scan_complete||scan.epoch!=native::connection_epoch()||row==scan.agents.slots.end()||row->second.life!=AgentLife::alive||row->second.kind!=AgentKind::stalker||
-       row->second.level!=scan.level||row->second.story!=npc->story_id()||!npc->cNameSect().c_str()||row->second.section!=section_id(npc->cNameSect().c_str()))return {};
+    const auto incarnation=managed_npc_fire_stock::source_incarnation(*npc,*source,native::connection_epoch(),native::campaign_level());
+    if(!incarnation)return {};
     const auto revision=destroy_revision.load(std::memory_order_relaxed);if(!revision||revision==UINT64_MAX)return {};
-    return StockSource{npc,weapon,{native::connection_epoch(),revision,row->second.id,address(g_pGameLevel),address(npc),address(weapon),address(sender),address(gun)}};
+    return StockSource{npc,weapon,{native::connection_epoch(),revision,incarnation,address(g_pGameLevel),address(npc),address(weapon),address(sender),address(gun)}};
 }
 // Only AddBullet's primary-thread post-emplace hook invokes this. A packet,
 // a held trigger, or an active CWeapon state alone never creates a shot.
@@ -119,12 +119,9 @@ void observe_stock_shot(const SBullet& bullet){
         const auto visual=g_actor->inventory().ItemFromSlot(OUTFIT_SLOT)?g_actor->cNameVisual():g_actor->GetDefaultVisualOutfit();
         model=model_id(npc_scene::host_model(visual.c_str()?visual.c_str():""));
     }else{
-        if(!smart_cast<CAI_Stalker*>(shooter)||!source->owns(*shooter,true))return;
-        const auto& scan=campaign_native::state();const auto found=scan.agents.slots.find(shooter->ID());
-        if(!scan.local_scan_complete||scan.epoch!=epoch||found==scan.agents.slots.end()||found->second.life!=AgentLife::alive||found->second.kind!=AgentKind::stalker||
-           found->second.level!=scan.level||found->second.story!=shooter->story_id()||!shooter->cNameSect().c_str()||
-           found->second.section!=section_id(shooter->cNameSect().c_str()))return;
-        id=found->second.id;if(!id)return;
+        auto* npc=smart_cast<CAI_Stalker*>(shooter);
+        if(!npc||!managed_npc_fire_stock::receiver_weapon_source(*npc,*weapon,*source))return;
+        id=managed_npc_fire_stock::source_incarnation(*npc,*source,epoch,native::campaign_level());if(!id)return;
         const auto visual=shooter->cNameVisual();model=model_id(npc_scene::model(visual.c_str()?visual.c_str():""));
     }
     AgentState pose{};const auto& pos=shooter->Position();const auto& k=shooter->XFORM().k;

@@ -15,6 +15,8 @@ struct Settings {
 Input parse(Role, const char* ip, const char* port, Settings&) noexcept;
 Settings effective() noexcept;
 bool wants_campaign() noexcept;
+// An explicit stock menu Host/Shared selection, not inherited launch flags.
+bool native_menu_host_requested() noexcept;
 Link status() noexcept;
 void select(const Settings&) noexcept; // resets transport; game UI clears native world/UI first
 const char* launch_value(const char* key) noexcept;

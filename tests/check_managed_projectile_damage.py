@@ -27,7 +27,7 @@ assert 'string32 buffer;' in (stock/'damage_manager.cpp').read_text(encoding='ut
 assert '_CopyVal(ptr, dst, separator)' in (stock.parent/'xrCore/xr_trims.cpp').read_text(encoding='utf-8-sig')
 ordered(condition,'damage_fields(', 'damage_columns_fit(raw,sizeof(string32))','_GetItemCount(raw)','std::strtof(')
 assert 'width>=stock_capacity' in queue and "find(',',begin)" in queue
-ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'owns(*npc,true)', 'projectiles.push(')
+ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'prepare_projectile_damage(', 'managed_npc_fire_stock::receiver_weapon_source(*npc,*weapon,*source)', 'projectiles.push(')
 assert 'Level().Objects.net_Find(' in provider and 'weapon->H_Parent()' in provider and 'LL_GetData(' in provider
 assert 'hit.durable_wounds=r->managed->wound_known' in provider
 ordered(provider,'if(r->managed->wound_known){','profile_wounds(*r)','actual->has_value()','damage_wound_owner()','complete_supply_scene(*r)')

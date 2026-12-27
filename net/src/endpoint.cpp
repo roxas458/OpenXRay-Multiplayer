@@ -883,7 +883,7 @@ std::vector<Message> Endpoint::poll() {
             if(!p_->service_checkpoint_transfer(checkpoint_event)){close();return {};}
         }
         if(p_->server)p_->flush_checkpoint_transfer(Clock::now());
-        else if(!p_->checkpoint_client_current(Clock::now())){close();return {};}
+        else if(!p_->checkpoint_client_current(Clock::now())||!p_->flush_checkpoint_native_guest(Clock::now())){close();return {};}
         enet_host_flush(p_->host);return {}; // never ordinary/OB/OV dispatch
     }
     if(p_->dropin&&!p_->server&&(!p_->managed_probe_lifetime.open(Impl::millis(p_->started),Impl::millis(poll_at))||

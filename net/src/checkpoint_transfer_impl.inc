@@ -9,13 +9,32 @@ struct CheckpointSource{
 std::optional<CheckpointSource> checkpoint_source;
 std::optional<bootstrap::BaselineId> checkpoint_last_base;
 std::vector<remote_member_auth::CredentialPtr> checkpoint_approved;
+enum class CheckpointNativePhase{idle,requested,approved,awaiting_ack,acknowledged,confirming,active};
+struct CheckpointNativeOwner{
+    CheckpointNativePhase phase=CheckpointNativePhase::idle;
+    std::uint64_t request_serial{};
+    lifetime::Mark owner;std::optional<lifetime::Owner> pending;
+    Clock::time_point changed{},heartbeat{};
+    std::shared_ptr<checkpoint_transfer::LiveProof> proof;
+    bool current(Clock::time_point now)const noexcept{
+        namespace ct=checkpoint_transfer;
+        if(phase==CheckpointNativePhase::idle)return true;
+        if(!request_serial||changed==Clock::time_point{}||now<changed)return false;
+        if(phase==CheckpointNativePhase::active)return owner.alive()&&proof&&proof->live();
+        // Host pending approval has a distinct long UI budget. Once a local
+        // native owner is bound, the short ACK/confirmation budget applies.
+        if(phase!=CheckpointNativePhase::requested&&!owner.alive())return false;
+        return now-changed<(phase==CheckpointNativePhase::requested?ct::native_request_timeout:ct::idle_timeout);
+    }
+};
 struct CheckpointPeer{
     lifetime::Owner link;
     Clock::time_point started{},activity{},pulse{};
     checkpoint_transfer::Phase phase=checkpoint_transfer::Phase::waiting;
     std::optional<checkpoint_transfer::Selection> selected;
     std::unique_ptr<remote_member_auth::Host> auth;
-    std::uint64_t serial{},offset{};bool confirmed{};
+    std::uint64_t serial{},offset{},received_serial{};bool confirmed{};
+    CheckpointNativeOwner native;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
 checkpoint_transfer::ClientHello checkpoint_local;
@@ -25,7 +44,8 @@ remote_member_auth::CredentialPtr checkpoint_guest_credential;
 std::optional<lifetime::Owner> checkpoint_link;
 checkpoint_transfer::Phase checkpoint_phase=checkpoint_transfer::Phase::waiting;
 Clock::time_point checkpoint_activity{};
-std::uint64_t checkpoint_received_serial{},checkpoint_received_bytes{};
+std::uint64_t checkpoint_received_serial{},checkpoint_received_bytes{},checkpoint_sent_serial{};
+CheckpointNativeOwner checkpoint_native;
 std::shared_ptr<Bytes> checkpoint_receiving;
 checkpoint_digest::Sha256 checkpoint_receive_hash;
 std::uint64_t checkpoint_receive_receipt=14695981039346656037ull;
@@ -44,7 +64,9 @@ void checkpoint_drop(ENetPeer* peer){
 bool checkpoint_client_current(Clock::time_point now)const noexcept{
     namespace ct=checkpoint_transfer;
     if(server||!checkpoint_link||!checkpoint_link->mark().alive()||now<started||now-started>=ct::hard_timeout||
-       checkpoint_activity==Clock::time_point{}||now<checkpoint_activity)return false;
+       checkpoint_activity==Clock::time_point{}||now<checkpoint_activity||
+       !checkpoint_native.current(now)||
+       (checkpoint_native.phase!=CheckpointNativePhase::idle&&!checkpoint_native.owner.alive()))return false;
     if(checkpoint_phase==ct::Phase::complete)return checkpoint_live&&checkpoint_live->live();
     const auto age=now-checkpoint_activity;
     // The title may need a bounded asynchronous target-level scan or local
@@ -99,7 +121,7 @@ bool checkpoint_select(ENetPeer* peer,CheckpointPeer& row,const checkpoint_trans
 }
 bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t* d,std::size_t n){
     namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;const auto now=ct::now_ms();
-    if(!checkpoint_source_current())return false;
+    if(!checkpoint_source_current()||!row.native.current(Clock::now()))return false;
     if(auto hello=ct::wire::hello(d,n))return checkpoint_select(peer,row,*hello);
     if(!row.selected)return false;
     if(ra::wire::prefix(d,n)){
@@ -131,10 +153,44 @@ bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t
         return false;
     }
     const auto frame=ct::wire::decode(d,n);const auto* grant=checkpoint_host_grant(row);
-    if(!frame||!grant||row.phase!=ct::Phase::verified||frame->op!=ct::Op::complete||frame->serial!=1||
+    if(!frame||!grant||row.received_serial==UINT64_MAX||frame->serial!=row.received_serial+1||
        !(frame->token==row.selected->offer.token)||frame->offset!=row.selected->offer.base.byte_count||
        !checkpoint_signed_receive(*frame,*grant,ra::Direction::guest_to_host))return false;
-    row.phase=ct::Phase::complete;row.activity=Clock::now();return true;
+    const auto at=Clock::now();auto& native=row.native;
+    if(frame->op==ct::Op::complete){
+        if(row.phase!=ct::Phase::verified||frame->serial!=1)return false;
+        row.phase=ct::Phase::complete;
+    }else{
+        // The completed checkpoint alone never starts this transition.
+        // Authenticated member claims still require exact local approval.
+        if(row.phase!=ct::Phase::complete||!row.confirmed||!native.current(at))return false;
+        if(frame->op==ct::Op::native_request){
+            if(native.phase!=CheckpointNativePhase::idle)return false;
+            native.pending.emplace();native.phase=CheckpointNativePhase::requested;native.request_serial=frame->serial;native.changed=at;
+        }else if(frame->op==ct::Op::native_ack){
+            if(native.phase!=CheckpointNativePhase::awaiting_ack||!native.owner.alive())return false;
+            native.phase=CheckpointNativePhase::acknowledged;native.changed=at;
+        }else if(frame->op==ct::Op::native_keepalive){
+            if((native.phase!=CheckpointNativePhase::confirming&&native.phase!=CheckpointNativePhase::active)||
+               !native.owner.alive()||!native.proof)return false;
+            if(native.phase==CheckpointNativePhase::active&&!native.proof->live())return false;
+            if(native.phase==CheckpointNativePhase::confirming){
+                native.phase=CheckpointNativePhase::active;native.changed=at;
+            }
+            native.proof->at.store(now,std::memory_order_release);
+        }else return false;
+    }
+    row.received_serial=frame->serial;row.activity=at;return true;
+}
+bool checkpoint_guest_signed_send(checkpoint_transfer::Op op,const remote_member_auth::Grant& grant){
+    namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;
+    if(!checkpoint_selected||!checkpoint_image||checkpoint_sent_serial==UINT64_MAX)return false;
+    ct::Data frame{op,checkpoint_selected->offer.token,checkpoint_sent_serial+1,checkpoint_selected->offer.base.byte_count};
+    const auto body=ct::wire::payload(frame);
+    const auto tag=grant.sign(ra::Direction::guest_to_host,frame.serial,body.data(),body.size());
+    if(!tag)return false;frame.tag=*tag;
+    if(!bulk_room(remote,body.size()+32)||!send_bytes(remote,ct::wire::encode(frame)))return false;
+    ++checkpoint_sent_serial;return true;
 }
 bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
     namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;const auto now=ct::now_ms();
@@ -186,6 +242,7 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         const auto tag=grant->sign(ra::Direction::guest_to_host,complete.serial,body.data(),body.size());
         if(!tag)return false;complete.tag=*tag;
         if(!send_bytes(remote,ct::wire::encode(complete)))return false;
+        checkpoint_sent_serial=complete.serial;
         checkpoint_phase=ct::Phase::verified; // wait exact authenticated host confirmation
     }else if(frame->op==ct::Op::confirmed){
         if(checkpoint_phase!=ct::Phase::verified||!checkpoint_image||frame->offset!=total)return false;
@@ -193,7 +250,26 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         checkpoint_phase=ct::Phase::complete;
     }else if(frame->op==ct::Op::pulse){
         if(checkpoint_phase!=ct::Phase::complete||!checkpoint_live||!checkpoint_live->live()||frame->offset!=total)return false;
+        if(checkpoint_native.phase==CheckpointNativePhase::active){
+            if(!checkpoint_native.current(Clock::now()))return false;
+            checkpoint_native.proof->at.store(now,std::memory_order_release);
+        }
         checkpoint_live->at.store(now,std::memory_order_release);
+    }else if(frame->op==ct::Op::native_approved||frame->op==ct::Op::native_confirmed){
+        auto& native=checkpoint_native;const auto at=Clock::now();
+        if(checkpoint_phase!=ct::Phase::complete||!checkpoint_live||!checkpoint_live->live()||
+           frame->offset!=total||!native.current(at)||!native.owner.alive())return false;
+        if(frame->op==ct::Op::native_approved){
+            if(native.phase!=CheckpointNativePhase::requested||
+               !checkpoint_guest_signed_send(ct::Op::native_ack,*grant))return false;
+            native.phase=CheckpointNativePhase::acknowledged;native.changed=at;
+        }else{
+            if(native.phase!=CheckpointNativePhase::acknowledged||native.proof)return false;
+            native.proof=std::make_shared<ct::LiveProof>();
+            if(!checkpoint_guest_signed_send(ct::Op::native_keepalive,*grant))return false;
+            native.proof->at.store(now,std::memory_order_release);
+            native.phase=CheckpointNativePhase::active;native.changed=native.heartbeat=at;
+        }
     }else return false;
     checkpoint_received_serial=frame->serial;checkpoint_activity=Clock::now();return true;
 }
@@ -233,7 +309,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
         try{
             const auto allowed=row.phase==ct::Phase::selected&&!row.auth?std::chrono::seconds(120):ct::idle_timeout;
             if(now<row.started||now-row.started>=ct::hard_timeout||now<row.activity||now-row.activity>=allowed||
-               peer->state!=ENET_PEER_STATE_CONNECTED){checkpoint_drop(peer);continue;}
+               !row.native.current(now)||peer->state!=ENET_PEER_STATE_CONNECTED){checkpoint_drop(peer);continue;}
             if(row.phase==ct::Phase::waiting||row.phase==ct::Phase::selected)continue;
             const auto* grant=checkpoint_host_grant(row);if(!grant){checkpoint_drop(peer);continue;}
             bool sent=false;
@@ -263,6 +339,30 @@ void flush_checkpoint_transfer(Clock::time_point now){
                 if(!checkpoint_signed_send(peer,row,*grant,row.confirmed?ct::Op::pulse:ct::Op::confirmed,{},sent)){checkpoint_drop(peer);continue;}
                 if(sent){row.confirmed=true;row.pulse=Clock::now();}
             }
+            auto& native=row.native;
+            if(row.phase==ct::Phase::complete&&row.confirmed){
+                if(native.phase==CheckpointNativePhase::approved){
+                    if(!checkpoint_signed_send(peer,row,*grant,ct::Op::native_approved,{},sent)){checkpoint_drop(peer);continue;}
+                    if(sent){native.phase=CheckpointNativePhase::awaiting_ack;native.changed=Clock::now();}
+                }else if(native.phase==CheckpointNativePhase::acknowledged){
+                    if(!native.proof)native.proof=std::make_shared<ct::LiveProof>();
+                    if(!checkpoint_signed_send(peer,row,*grant,ct::Op::native_confirmed,{},sent)){checkpoint_drop(peer);continue;}
+                    if(sent){native.phase=CheckpointNativePhase::confirming;native.changed=Clock::now();}
+                    // Only the guest's first authenticated heartbeat makes
+                    // the matched host receipt usable, not this outbound send.
+                }
+            }
         }catch(...){checkpoint_drop(peer);}
     }
+}
+bool flush_checkpoint_native_guest(Clock::time_point now){
+    namespace ct=checkpoint_transfer;
+    auto& native=checkpoint_native;
+    if(native.phase!=CheckpointNativePhase::active)return true;
+    if(!native.current(now)||!native.owner.alive())return false;
+    if(now<native.heartbeat+std::chrono::milliseconds(500))return true;
+    const auto* grant=checkpoint_guest_grant();if(!grant)return false;
+    if(!bulk_room(remote,ct::wire::signed_header+32))return true;
+    if(!checkpoint_guest_signed_send(ct::Op::native_keepalive,*grant))return false;
+    native.heartbeat=Clock::now();return true;
 }

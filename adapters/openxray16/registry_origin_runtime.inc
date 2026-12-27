@@ -65,8 +65,8 @@ inline void finish(const void* registry,std::uint32_t n,Phase p)noexcept{
     auto& b=book();std::lock_guard<std::mutex> l(b.mutex);if(pass(b,p)&&b.owner==registry)b.scan.seal(n);
 }
 }
-WriterPass::WriterPass(bool captured) noexcept {
-    if(captured&&detail::opt_in())try{serial_=detail::open(detail::Phase::writer);}catch(...){invalidate();}
+WriterPass::WriterPass(bool captured,bool explicit_menu_host) noexcept {
+    if(captured&&(detail::opt_in()||explicit_menu_host))try{serial_=detail::open(detail::Phase::writer);}catch(...){invalidate();}
 }
 WriterPass::~WriterPass(){detail::close(serial_);}
 bool writer_verified(const party_profile::World& world,std::uint64_t epoch,std::uint64_t level,std::uint32_t generation,
