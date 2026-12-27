@@ -84,6 +84,10 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
+        enum class ScopeMode{readonly,single,private_medicine};
+        struct ScopeStamp{ScopeMode mode;native_guest_action::Caps base;native_guest_role::Frame acknowledged;
+            Clock::time_point at;std::vector<Endpoint::NativePartyMember> party;};
+        bool scoped_channel{};std::optional<ScopeStamp> scoped;
         bool subscribed{},handling{},pickup_protocol{},supply_protocol{},box_protocol{},weapon_protocol{},combat_protocol{},treatment_protocol{},flight_protocol{},extended_protocol{},consumption_protocol{},gear_protocol{},expanded_boxes_protocol{},jacket_drop_protocol{},echo_protocol{},echo_drop_protocol{},echo_active_protocol{},medusa_protocol{},flight_ready{},recovery{};std::uint32_t seen{};
         Clock::time_point combat_ready_at{},treatment_ready_at{},extended_ready_at{},consumption_ready_at{},jacket_ready_at{},expanded_boxes_ready_at{},jacket_drop_ready_at{},echo_ready_at{},echo_drop_ready_at{},echo_active_ready_at{},medusa_ready_at{};std::uint64_t discharge_highwater{};
         std::uint8_t extended_ready_mask{},consumption_ready_mask{},expanded_boxes_ready_mask{};bool extended_drop_ready{};
@@ -215,7 +219,7 @@ void drop_probe(ENetPeer* p){probe_left(p);enet_peer_disconnect_now(p,0);}
 void revoke_probes(){
     native_guest_dialogue_host_events.clear();native_guest_dialogue_enabled=false;native_guest_dialogue_host_seq=0;
     native_quest_marker_source={};
-    native_guest_action_enabled=false;native_guest_action_readonly=false;
+    native_guest_action_enabled=false;native_guest_action_readonly=false;native_guest_action_scoped=false;
     native_ground_rows.reset();native_ground_sampled={};
     native_world_props_source.reset();native_world_props_visible.clear();native_world_props_world=0;native_world_props_sampled={};
     native_atmosphere_source.reset();native_atmosphere_world=0;native_atmosphere_sampled={};

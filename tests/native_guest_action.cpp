@@ -249,6 +249,14 @@ int main(){
     na::Receipt prior_idle{ack,0,legacy_idle,true,true,true,true,true};
     na::Receipt upper_idle{ack,0,extended_idle,true,true,true,true,true,true};
     CHECK(na::upgrades_extended_idle(prior_idle,upper_idle)&&!na::upgrades_extended_idle(upper_idle,prior_idle)&&!na::upgrades_extended_idle(upper_idle,upper_idle));
+    // Known exact read-only inventory is an idle snapshot even with zero
+    // mutation capabilities. Only newer same-owner/dialect readback replaces
+    // it, never an old/reordered receipt or a successor role.
+    auto readonly=upper_idle;readonly.value.capabilities=0;readonly.value.extended_mask=0;
+    const auto ro_bytes=na::wire::encode(readonly);CHECK(!ro_bytes.empty()&&na::wire::receipt(ro_bytes.data(),ro_bytes.size()));
+    auto updated=readonly;++updated.ack.sequence;++updated.ack.solved.step;
+    CHECK(na::fresh_same_idle(readonly,updated)&&!na::fresh_same_idle(updated,readonly)&&!na::fresh_same_idle(readonly,readonly));
+    ++updated.ack.solved.role;CHECK(!na::fresh_same_idle(readonly,updated));
     auto invalid_upgrade=upper_idle;--invalid_upgrade.ack.sequence;CHECK(!na::upgrades_extended_idle(prior_idle,invalid_upgrade));
     invalid_upgrade=upper_idle;++invalid_upgrade.ack.scope.identity.birth;CHECK(!na::upgrades_extended_idle(prior_idle,invalid_upgrade));
     auto filled=extended_idle;filled.medkits=0;filled.bandages=0;filled.extended.counts={63,0,0,0};filled.weapon={true,true,true,8,1};

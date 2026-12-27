@@ -346,8 +346,11 @@ bool begin_managed(const Handle& h,const Lease& lease,const personal::Binding& b
     u64 before{},after{};if(!r->participant->body_native_exact(before)||!r->managed->controller.drive(*claim,witness)||!r->participant->body_native_exact(after)||after!=before)return false;
     r->managed->applied_step=after;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    if(managed_motion_&&std::count_if(rows_.begin(),rows_.end(),[](const auto& owner){return owner&&owner->managed;})>1)
-        if(!endpoint_.enable_native_guest_action_readonly_host())return false;
+    if(managed_motion_&&std::count_if(rows_.begin(),rows_.end(),[](const auto& owner){return owner&&owner->managed;})>1){
+        // Revoke any previously broad sole-guest action before the staged
+        // new role can become an acknowledged physical party member.
+        for(const auto& owner:rows_)if(owner&&owner->managed)(void)endpoint_.set_native_guest_action_readonly_host(owner->lease);
+    }
 #endif
     Msg("OXRMP fixture: actual host native solver body provisioned; no stock gameplay grant");return true;
 }
@@ -507,7 +510,7 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 void managed_readonly_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;
-    if(!managed_action_context()||!endpoint_.enable_native_guest_action_readonly_host())return;
+    if(!endpoint_.set_native_guest_action_readonly_host(lease)||!managed_action_context())return;
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!row->managed->ruck||
            !accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -559,7 +562,7 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;
         if(solved&&!r->managed->controller.stamina(story,witness,solved->step))return false;
         if(std::count_if(rows_.begin(),rows_.end(),[](const auto& owner){return owner&&owner->managed;})>1)
-            managed_readonly_action_frame(h,lease,binding);
+            managed_independent_medicine_frame(h,lease,binding);
         else managed_action_frame(h,lease,binding);
         if(const auto input=endpoint_.take_native_guest_motion(lease)){
             r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(role))return false;

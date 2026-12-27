@@ -19,7 +19,7 @@ def ordered(source,*seams):
     for seam in seams: at=source.index(seam,at)+len(seam)
 ordered(provider,'verified_managed_motion_scope(', 'acknowledged_motion(', 'medkit_request.emplace(accepted)', 'verified_managed_controller_scope(', 'debit_plan(', 'recipe(', 'commit_debit(', 'apply_managed_medkit_health(')
 assert 'complete_supply_scene(' in provider and 'native_solved_body_published(lease)' in provider
-assert provider.count('endpoint_.handle_native_guest_action(')==1
+assert provider.count('endpoint_.handle_native_guest_action(')==2 # separate independent and original sole-guest native dispatch
 ordered(provider,'poll_managed_world_drop(', 'complete_native_guest_action(lease,outcome)', 'managed_world_drop_blocked()', 'endpoint_.handle_native_guest_action(', 'begin_managed_world_drop(')
 assert 'row->managed->drop_pending=outcome.status==na::Status::pending' in provider
 ordered(recipe,'SMedicineInfluenceValues', '.Load(', 'SBooster', '.Load(')

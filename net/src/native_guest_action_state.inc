@@ -1,5 +1,5 @@
 native_guest_action::Caps native_guest_action_enabled{};
-bool native_guest_action_readonly{};
+bool native_guest_action_readonly{},native_guest_action_scoped{};
 std::uint32_t native_guest_action_ordinal{};
 std::uint64_t native_guest_action_discharge_highwater{};
 std::uint8_t native_guest_action_subscribe_attempts{},native_guest_action_upgrade_attempts{};

@@ -182,13 +182,14 @@ class Runtime final {
     struct PendingFirst{bootstrap::BaselineId base;lifetime::Mark owner;FirstEnrollment receipt;};
     std::optional<PendingFirst> pending_first_;
     lifetime::Mark view_life_,bag_life_;std::optional<guest_story::Scope> view_scope_;
+    std::thread::id view_thread_{};
     ManagedView view_;ReloadApply reload_apply_;HandApply hand_apply_;HandApply echo_apply_;EchoReady echo_ready_;DebitRead debit_read_;DebitApply debit_apply_;WorldBegin drop_begin_;WorldPoll drop_poll_;
     std::optional<WorldPromotion> drop_;std::optional<std::uint8_t> drop_count_before_;
     std::optional<personal::Item> drop_jacket_before_,drop_echo_before_;
     PickupBegin pickup_begin_;PickupPoll pickup_poll_;
     std::optional<PickupKey> pickup_;std::optional<personal::State> pickup_before_;
     NpcBegin npc_begin_;NpcPoll npc_poll_;std::optional<NpcHandoffPending> npc_handoff_;
-    void clear_view(){pending_first_.reset();view_={};view_life_={};bag_life_={};view_scope_.reset();reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
+    void clear_view(){pending_first_.reset();view_={};view_life_={};bag_life_={};view_scope_.reset();view_thread_={};reload_apply_={};hand_apply_={};echo_apply_={};echo_ready_={};debit_read_={};debit_apply_={};drop_begin_={};drop_poll_={};pickup_begin_={};pickup_poll_={};npc_begin_={};npc_poll_={};}
     wd::Outcome world_fault()noexcept{wd::journal().fail();wp::journal().fail();nh::journal().fail();rl::journal().fail();mark_capture_failed();frozen_=true;return {wd::Status::recovery};}
 
     std::optional<Capture> merge_retired(const managed_supply::Source& source,std::optional<Capture> actual,
@@ -379,7 +380,7 @@ public:
     }
     bool bind_view(lifetime::Mark owner,const guest_story::Scope& scope,ManagedView read){
         if(!custody_.owns(owner)||view_||!read||!known_||!same(*known_,scope.member)||(lane_&&!same(*lane_,scope.member))||scope.role!=guest_story::Role::managed_host_participant||!guest_story::valid(scope))return false;
-        view_=std::move(read);view_life_=owner;view_scope_=scope;return true;
+        view_=std::move(read);view_life_=owner;view_scope_=scope;view_thread_=std::this_thread::get_id();return true;
     }
     bool bind_bag(lifetime::Mark owner,lifetime::Mark bag){
         if(!custody_.owns(owner)||!view_life_.same(owner)||!view_||!view_scope_||bag_life_.alive()||!bag.alive()||
@@ -807,6 +808,30 @@ public:
         // is exhausted). The sentinel fences that unknown history, not
         // every future genuinely completed nonzero history.
         return failed==UINT64_MAX?!load:failed&&(!load||load<=failed);
+    }
+    // Actual deferred treatment consumes the next genuine owner solver step
+    // before its new motion frame is published. Do not recurse into view_
+    // (which independently requires that already-published motion sample).
+    // The Registry still verifies the actual native StockRuck/CSE/readback.
+    bool medicine_custody_current(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag)const{
+        const auto local=[&]{return managed_requested()&&view_thread_==std::this_thread::get_id()&&
+            !failed_&&!frozen_&&!capture_pending_&&!route_source_&&!pending_first_&&!world_busy()&&
+            !Device.Paused()&&!party_rollback::actions_blocked()&&!typed_stock_quest::native::transaction_active()&&
+            owner.alive()&&bag.alive()&&custody_.owns(owner)&&view_life_.same(owner)&&bag_life_.same(bag)&&
+            view_&&view_scope_&&guest_story::valid(exact)&&guest_story::same_owner_scope(*view_scope_,exact)&&
+            exact.role==guest_story::Role::managed_host_participant&&known_&&same(*known_,exact.member)&&
+            (!lane_||same(*lane_,exact.member));};
+        if(!local()||!managed_world_||!g_pGameLevel||&Level()!=exact.scene)return false;
+        const auto* base=custody_.base_source();const auto authority=native::companion_authority();
+        // Handoff already verified its immutable full group on acquisition.
+        // Keep this hot read-only witness value-only: no disk reads or native
+        // condition callbacks while the next solver step is being consumed.
+        return base&&same(base->member.key,exact.member)&&managed_supply::same_profile(base->profile,exact.profile)&&
+            base->campaign==exact.member.campaign()&&managed_supply::same_profile(managed_world_->profile,exact.profile)&&
+            managed_world_->campaign==base->campaign&&managed_world_->world==exact.world&&managed_world_->epoch==exact.session&&
+            private_route_native::scene_serial(&Level())==managed_world_->scene_birth&&
+            managed_scripted_emission::native_load_serial()==managed_world_->stock_load&&
+            authority.open()&&authority.session==exact.session&&authority.world==exact.generation&&local();
     }
     bool checkpoint_managed(const observer_control::Lease& lease,const personal::Binding& member,lifetime::Mark owner,const personal::State& audited)const{
         // No nested native view/condition capture. The Registry owns the
@@ -1548,6 +1573,13 @@ bool managed_world_postcondition_fault(const guest_story::Scope& exact,lifetime:
 }
 bool managed_world_drop_blocked()noexcept{return world_busy();}
 bool managed_checkpoint_faulted()noexcept{return runtime().checkpoint_faulted()||party_runtime().faulted();}
+bool managed_medicine_custody_current(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag)noexcept{
+    try{
+        if(provider!=CaptureProvider::none||managed_checkpoint_faulted())return false;
+        if(auto* lane=for_scope(exact))return lane->medicine_custody_current(exact,owner,bag);
+        return false;
+    }catch(...){return false;}
+}
 bool checkpoint_managed(const observer_control::Lease& lease,const personal::Binding& member,lifetime::Mark owner,const personal::State& audited)noexcept{
     try{if(auto* lane=for_owner(owner))return lane->checkpoint_managed(lease,member,owner,audited);return {};}catch(...){return false;}
 }

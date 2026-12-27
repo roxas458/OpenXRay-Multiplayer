@@ -146,28 +146,53 @@ int main()try{
     stale_c=false;
     wait("fresh independent body restores its own overlay",[&]{visual_pump();const auto view=a.ep.native_combat_view(*a.offer);
         return native_combat::match(view,native_combat::Domain::companion,b.grant,model)&&native_combat::match(view,native_combat::Domain::companion,c.grant,model);});
-    CHECK(host.enable_native_guest_action_host(na::all_caps));
-    wait("three exact action subscriptions",[&]{pump();bool complete=true;for(auto g:guests){
+    constexpr auto private_caps=na::use_medkit_cap|na::refresh_weapon_cap;
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::drop_medkit_cap,true)); // shared world mutation forbidden
+    bool c_readonly=false;
+    auto action_pump=[&]{pump();for(auto g:guests){
+        if(g==&c&&c_readonly)(void)host.set_native_guest_action_readonly_host(*g->lease,true);
+        else (void)host.set_native_guest_action_host(*g->lease,private_caps,true);
+    }};
+    wait("three exact action subscriptions",[&]{action_pump();bool complete=true;for(auto g:guests){
         (void)g->ep.subscribe_native_guest_action(*g->offer,g->binding,g->grant,*g->local);
         (void)host.handle_native_guest_action(*g->lease,[&](const na::Accepted& req){
             CHECK(req.request().verb==na::Verb::subscribe&&req.lease().same_lifetime(*g->lease));
-            return na::Outcome{na::Status::idle,std::uint8_t(3+g->birth),true};});
-        const auto v=g->action_view();complete=complete&&v&&v->status==na::Status::idle;
+            na::Outcome state{na::Status::idle,std::uint8_t(3+g->birth),true};state.weapon={true,false,false,0,0};return state;});
+        const auto v=g->action_view();complete=complete&&v&&v->status==na::Status::idle&&v->capabilities==private_caps;
     }return complete;});
+    CHECK(!host.enable_native_guest_action_host(na::all_caps)); // global API cannot overwrite scoped owners
+    CHECK(!a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::drop_medkit));
+    CHECK(!host.set_native_guest_action_host(*b.lease,na::drop_medkit_cap)); // single guard cannot be bypassed
+    c_readonly=true;
+    wait("stale capability revoked for one exact owner",[&]{action_pump();return c.ep.submit_native_guest_action(*c.offer,c.binding,c.grant,*c.local,na::Verb::use_medkit);});
+    unsigned denied_callbacks=0;
+    wait("old private display cannot invoke withdrawn owner",[&]{action_pump();
+        (void)host.handle_native_guest_action(*c.lease,[&](const auto&){++denied_callbacks;return na::Outcome{};});
+        const auto v=c.action_view();return v&&v->status==na::Status::denied;});
+    CHECK(!denied_callbacks&&c.action_view()->capabilities==na::refresh_weapon_cap);
+    CHECK((a.action_view()->capabilities&na::use_medkit_cap)&&(b.action_view()->capabilities&na::use_medkit_cap));
+    // Same exact read-only refresh is independently allowed, not a bag
+    // mutation; re-proved medicine later becomes visible without a rejoin.
+    c_readonly=false;
+    wait("exact personal read-only refresh",[&]{action_pump();return c.ep.submit_native_guest_action(*c.offer,c.binding,c.grant,*c.local,na::Verb::refresh_weapon);});
+    wait("independent readback receipt",[&]{action_pump();(void)host.handle_native_guest_action(*c.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::refresh_weapon&&req.request().ordinal==2&&req.lease().same_lifetime(*c.lease));
+        na::Outcome state{na::Status::applied,std::uint8_t(3+c.birth),true};state.weapon={true,false,false,0,0};return state;});
+        const auto v=c.action_view();return v&&v->status==na::Status::applied&&v->capabilities==private_caps;});
     std::array<bool,3> sent{},handled{},settled{};
-    wait("three independent reliable action ordinals",[&]{pump();for(std::size_t i=0;i<guests.size();++i){auto& g=*guests[i];
+    wait("three independent reliable action ordinals",[&]{action_pump();for(std::size_t i=0;i<guests.size();++i){auto& g=*guests[i];
         if(!sent[i])sent[i]=g.ep.submit_native_guest_action(*g.offer,g.binding,g.grant,*g.local,na::Verb::use_medkit);
         if(!handled[i])handled[i]=host.handle_native_guest_action(*g.lease,[&](const na::Accepted& req){
-            CHECK(req.lease().same_lifetime(*g.lease)&&req.request().ordinal==1&&req.request().ack.scope.identity.member==g.binding.player());
+            CHECK(req.lease().same_lifetime(*g.lease)&&req.request().verb==na::Verb::use_medkit&&req.request().ordinal==(i==2?3u:1u)&&req.request().ack.scope.identity.member==g.binding.player());
             return na::Outcome{na::Status::pending};});
     }return std::all_of(handled.begin(),handled.end(),[](bool v){return v;});});
     // Complete in reverse order. Every result names that guest's own native
-    // lease and count, despite equal request ordinals on all three sockets.
+    // lease and count, despite independent request ordinals.
     for(std::size_t k=guests.size();k--;) {auto& g=*guests[k];
-        wait("own private reverse-order result",[&]{pump();return host.complete_native_guest_action(*g.lease,{na::Status::applied,std::uint8_t(2+g.birth),true});});
+        wait("own private reverse-order result",[&]{action_pump();return host.complete_native_guest_action(*g.lease,{na::Status::applied,std::uint8_t(2+g.birth),true});});
         CHECK(!host.complete_native_guest_action(*g.lease,{na::Status::applied,std::uint8_t(2+g.birth),true}));
     }
-    wait("three independent private receipts",[&]{pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
+    wait("three independent private receipts",[&]{action_pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
         settled[i]=v&&v->status==na::Status::applied&&v->inventory_known&&v->medkits==2+g.birth;
     }return std::all_of(settled.begin(),settled.end(),[](bool v){return v;});});
     const auto old=*c.lease;c.proof.reset();c.role.reset();
@@ -194,6 +219,7 @@ int main()try{
     CHECK(extra.connect_dropin(port,profile,"127.0.0.1",true,true,true,false,true));
     wait("vacant third slot gets its own offer",[&]{pump();return extra.dropin_snapshot_complete();});
     CHECK(extra.dropin_offer()->token.peer>old.peer()&&!host.native_guest_party_members());
+    CHECK(!host.set_native_guest_action_host(*a.lease,private_caps,true)); // incomplete physical cohort has no private mutation stamp
     CHECK(host.native_guest_role_current(*a.lease)&&host.native_guest_role_current(*b.lease));
     std::cout<<"NATIVE_MANAGED_FOUR_PARTY_OK exact three remote owner leases, same-map cohort, private action ordinals and replacement socket"<<std::endl;
     return 0;

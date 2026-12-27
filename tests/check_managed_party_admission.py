@@ -32,13 +32,29 @@ assert 'm.jacket_pending||m.jacket_drop_pending||m.echo_pending||m.echo_drop_pen
 assert 'managed_admission_preflight' in owner and 'oxrmp_preflight_host_body_party' in owner
 wire=read('net/src/native_guest_action_impl.inc')
 endpoint=read('net/src/native_guest_action_endpoint.inc')
-single=wire.split('bool action_shared_single_current(',1)[1].split('bool action_combat_current(',1)[0]
-assert 'native_guest_action_readonly' in single and 'probes.size()!=1' in single and 'other->state!=ENET_PEER_STATE_DISCONNECTED' in single
-for name in ('action_caps','action_combat_current','action_treatment_current','action_extended_mask','action_consumption_mask','action_jacket_current','action_expanded_boxes_mask','action_jacket_drop_current','action_echo_current','action_echo_drop_current','action_echo_active_current','action_medusa_current'):
-    assert 'if(!action_shared_single_current(peer,p))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
-assert 'if(!action_shared_single_current(e.peer,p)||sleep_blocks_host(p)' in wire
-ordered(endpoint.split('bool Endpoint::handle_native_guest_action(',1)[1],'!na::subscription(a.pending->verb)&&!p_->action_shared_single_current','value=handle(accepted)')
-readonly=frame.split('void managed_readonly_action_frame(',1)[1].split('bool frame_managed(',1)[0]
-ordered(readonly,'enable_native_guest_action_readonly_host','!na::subscription','verified_managed_motion_scope','acknowledged_motion','managed_medkit_inventory','known_supply_outcome(na::Status::idle,*state,0)')
-assert 'else managed_action_frame(h,lease,binding)' in frame
+physical=wire.split('bool action_physical_single(',1)[1].split('bool action_shared_single_current(',1)[0]
+single=wire.split('bool action_shared_single_current(',1)[1].split('static bool independent_medicine_verb(',1)[0]
+assert 'probes.size()!=1' in physical and 'other->state!=ENET_PEER_STATE_DISCONNECTED' in physical
+assert 'native_guest_action_readonly' in single and 'action_physical_single(peer,p)' in single and 'ScopeMode::single' in single
+for name in ('action_combat_current','action_extended_mask','action_jacket_current','action_expanded_boxes_mask','action_jacket_drop_current','action_echo_current','action_echo_drop_current','action_echo_active_current','action_medusa_current'):
+    assert 'if(!action_shared_single_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
+for name in ('action_treatment_current','action_consumption_mask'):
+    assert 'if(!action_medicine_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
+ordered(wire,'bool action_private_current(', 'ScopeMode::private_medicine', 'stamp->party.size()!=probes.size()', 'other->state!=ENET_PEER_STATE_CONNECTED', 'observer_paired(', 'action_role_retained_ack(', 'expected.lease.same_lifetime(c.lease)', 'same(expected.binding,*c.actions.binding)', 'expected.acknowledged.solved.role==ack->solved.role', 'action_dialogue_blocks_host(', 'sleep_blocks_host(', 'a.deferred&&!independent_medicine_verb', 'found==stamp->party.size()')
+ordered(wire,'bool action_verb_current(', 'Verb::refresh_weapon', 'independent_medicine_verb(verb)', 'action_medicine_current(', 'else if(!action_shared_single_current(', 'action_consumption_mask(', 'action_caps(peer,p,now)&na::capability(verb)')
+assert 'action_verb_current(e.peer,p,now,req->verb)||sleep_blocks_host(p)' in wire
+ordered(endpoint.split('bool Endpoint::handle_native_guest_action(',1)[1],'!na::subscription(a.pending->verb)&&!p_->action_verb_current','value=handle(accepted)')
+ordered(endpoint,'bool Endpoint::set_native_guest_action_readonly_host(', 'clear_action_provider_stamps(a)', 'Mode::readonly',
+        'bool Endpoint::set_native_guest_action_host(', 'clear_action_provider_stamps(a)', 'private_base=na::use_medkit_cap|na::refresh_weapon_cap',
+        'capabilities&~private_base','native_guest_party_members()', 'Mode::private_medicine','action_private_current(', 'action_physical_single(', 'Mode::single')
+# The independent native provider is integrated separately; until that
+# source lands this branch still proves the existing readonly fallback.
+if 'managed_independent_medicine_frame(h,lease,binding)' in frame:
+    assert 'managed_independent_medicine_frame(h,lease,binding)' in frame and 'else managed_action_frame(h,lease,binding)' in frame
+    provider=read('adapters/openxray16/managed_medkit_registry.inc')
+    assert 'set_native_guest_action_readonly_host' in provider and 'set_native_guest_action_host' in provider
+else:
+    readonly=frame.split('void managed_readonly_action_frame(',1)[1].split('bool frame_managed(',1)[0]
+    ordered(readonly,'enable_native_guest_action_readonly_host','!na::subscription','verified_managed_motion_scope','acknowledged_motion','managed_medkit_inventory','known_supply_outcome(na::Status::idle,*state,0)')
+    assert 'else managed_action_frame(h,lease,binding)' in frame
 print('MANAGED_NATIVE_PARTY_ADMISSION_SOURCE_OK')

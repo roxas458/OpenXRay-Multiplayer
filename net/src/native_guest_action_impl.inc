@@ -2,15 +2,21 @@
 // A retained old grant can identify an already consumed ordinal during a
 // short issued-ACK age gap. It never gives permission to begin an effect or
 // send a result. Both paths below independently require a fresh issued ACK.
-std::optional<native_guest_role::Frame> action_host_retained_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+std::optional<native_guest_role::Frame> action_role_retained_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     namespace nr=native_guest_role;
-    if(!native_guest_action_enabled||!host_role_live(peer,p,now))return {};
+    if(!p.control||!host_role_live(peer,p,now))return {};
     const auto current=host_role_scope(peer,p,now);if(!current)return {};
     const auto& r=p.control->native_guest.role;
     if(!r.acknowledged||!r.ack_sequence||r.ack_sequence!=r.acknowledged->frame.sequence||!r.solved||
        now<r.acknowledged->at||!nr::follows(r.acknowledged->frame.scope,*current)||
        r.acknowledged->frame.solved.role!=r.solved->role||r.acknowledged->frame.solved.step>r.solved->step)return {};
     auto frame=r.acknowledged->frame;frame.op=nr::Op::acknowledge;return frame;
+}
+bool action_channel(const Probe& p)const{
+    return p.control&&(native_guest_action_scoped?p.control->native_guest.managed_action.scoped_channel:bool(native_guest_action_enabled));
+}
+std::optional<native_guest_role::Frame> action_host_retained_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    return action_channel(p)?action_role_retained_ack(peer,p,now):std::nullopt;
 }
 std::optional<native_guest_role::Frame> action_host_ack(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     const auto retained=action_host_retained_ack(peer,p,now);if(!retained)return {};
@@ -62,21 +68,100 @@ bool action_dialogue_blocks_host(const Probe& p)const{
     const auto& d=p.control->native_guest.dialogue;
     return d.pending||d.handling||d.deferred||(d.response&&d.response->first)||nd::has_offer(d.current.status)||d.current.status==nd::Status::recovery;
 }
-// A fresh native provider stamp is specific to this role, not the global
-// inventory mask. New/pending sockets immediately withdraw eligibility.
-bool action_shared_single_current(ENetPeer* peer,const Probe& p)const{
-    // One global legacy action capability value is insufficient to identify
-    // an independent native owner. Deny new mutations immediately even if a
-    // second socket is only preparing. Historical receipts remain valid.
-    if(native_guest_action_readonly||!host||!members.empty()||probes.size()!=1||!p.control)return false;
+// A bounded owner-frame stamp is NOT peer-supplied authority. It is
+// independent of the retained historical receipt channel and must be fresh.
+using ActionStage=NativeGuestStage::ActionStage;
+static void clear_action_provider_stamps(ActionStage& a){
+    a.scoped.reset();a.combat_ready_at=a.treatment_ready_at=a.extended_ready_at=a.consumption_ready_at=
+        a.jacket_ready_at=a.expanded_boxes_ready_at=a.jacket_drop_ready_at=a.echo_ready_at=a.echo_drop_ready_at=
+        a.echo_active_ready_at=a.medusa_ready_at={};
+    a.extended_ready_mask=a.consumption_ready_mask=a.expanded_boxes_ready_mask=0;
+    a.flight_ready=a.extended_drop_ready=false;
+}
+void enter_scoped_action_host(){
+    if(native_guest_action_scoped)return;
+    for(auto& row:probes)if(row.second.control){
+        auto& a=row.second.control->native_guest.managed_action;
+        // Already consumed historical/readonly channels survive the switch;
+        // global mutation authority never becomes a scoped provider stamp.
+        a.scoped_channel=a.subscribed||a.handling||bool(a.pending)||bool(a.response);
+        clear_action_provider_stamps(a);
+    }
+    native_guest_action_enabled=0;native_guest_action_readonly=false;native_guest_action_scoped=true;
+}
+const ActionStage::ScopeStamp* action_scope(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!native_guest_action_scoped||!p.control)return nullptr;
+    const auto& a=p.control->native_guest.managed_action;
+    if(!a.scoped_channel||!a.scoped||a.recovery||now<a.scoped->at||now-a.scoped->at>=std::chrono::milliseconds(250))return nullptr;
+    const auto ack=action_host_ack(peer,p,now);
+    return ack&&native_guest_role::follows(a.scoped->acknowledged.scope,ack->scope)&&
+        a.scoped->acknowledged.solved.role==ack->solved.role&&a.scoped->acknowledged.sequence<=ack->sequence&&
+        a.scoped->acknowledged.solved.step<=ack->solved.step?&*a.scoped:nullptr;
+}
+bool action_physical_single(ENetPeer* peer,const Probe& p)const{
+    if(!host||!members.empty()||probes.size()!=1||!p.control)return false;
     bool exact=false;
     for(std::size_t n=0;n<host->peerCount;++n){const auto* other=&host->peers[n];
         if(other==peer){if(other->state!=ENET_PEER_STATE_CONNECTED)return false;exact=true;}
         else if(other->state!=ENET_PEER_STATE_DISCONNECTED)return false;
     }return exact;
 }
+bool action_shared_single_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    if(!action_physical_single(peer,p))return false;
+    if(native_guest_action_scoped){
+        const auto* stamp=action_scope(peer,p,now);
+        return stamp&&stamp->mode==ActionStage::ScopeMode::single;
+    }
+    return native_guest_action_enabled&&!native_guest_action_readonly;
+}
+static bool independent_medicine_verb(native_guest_action::Verb verb){
+    namespace na=native_guest_action;
+    return na::treatment_verb(verb)||na::consume_verb(verb)||verb==na::Verb::refresh_weapon;
+}
+bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    const auto* stamp=action_scope(peer,p,now);
+    if(!stamp||stamp->mode!=ActionStage::ScopeMode::private_medicine||!host||!members.empty()||
+       stamp->party.empty()||stamp->party.size()!=probes.size()||stamp->party.size()>bootstrap::max_managed_guests)return false;
+    std::size_t found=0;
+    for(std::size_t n=0;n<host->peerCount;++n){
+        auto* other=&host->peers[n];
+        if(other->state==ENET_PEER_STATE_DISCONNECTED)continue;
+        if(other->state!=ENET_PEER_STATE_CONNECTED)return false;
+        const auto it=probes.find(other);
+        if(it==probes.end()||!it->second.native_guest_capable||!it->second.control||!observer_paired(other,it->second,now))return false;
+        const auto& c=*it->second.control;const auto ack=action_role_retained_ack(other,it->second,now);
+        if(!ack||now-c.native_guest.role.acknowledged->at>=native_guest_view_ttl||!c.actions.binding)return false;
+        bool matched=false;
+        for(const auto& expected:stamp->party)if(expected.lease.same_lifetime(c.lease)&&observer_action::same(expected.binding,*c.actions.binding)&&
+           native_guest_role::follows(expected.acknowledged.scope,ack->scope)&&expected.acknowledged.solved.role==ack->solved.role&&
+           expected.acknowledged.sequence<=ack->sequence&&expected.acknowledged.solved.step<=ack->solved.step){
+            if(matched)return false;matched=true;
+        }
+        if(!matched||action_dialogue_blocks_host(it->second)||sleep_blocks_host(it->second))return false;
+        // A shared native request accepted before another guest joined may
+        // still be resolving. Do not mix it with this private mutation.
+        const auto& a=c.native_guest.managed_action;
+        if((a.pending&&!native_guest_action::subscription(a.pending->verb)&&!independent_medicine_verb(a.pending->verb))||
+           (a.deferred&&!independent_medicine_verb(a.deferred->verb))||
+           (a.handling&&(a.receipt_request?!independent_medicine_verb(a.receipt_request->verb):a.seen!=0)))return false;
+        ++found;
+    }
+    return found==stamp->party.size();
+}
+bool action_medicine_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    return action_shared_single_current(peer,p,now)||action_private_current(peer,p,now);
+}
+native_guest_action::Caps action_base_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    namespace na=native_guest_action;
+    if(!native_guest_action_scoped)return action_shared_single_current(peer,p,now)?native_guest_action_enabled:0;
+    const auto* stamp=action_scope(peer,p,now);if(!stamp)return 0;
+    // Exactly scoped read-only refresh remains usable even while a second
+    // member prepares; shared and private mutation authority expires.
+    if(action_shared_single_current(peer,p,now)||action_private_current(peer,p,now))return stamp->base;
+    return stamp->base&na::refresh_weapon_cap;
+}
 bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     if(!host||!members.empty()||probes.size()!=1||a.recovery||a.combat_ready_at==Clock::time_point{}||
        now<a.combat_ready_at||now-a.combat_ready_at>=std::chrono::milliseconds(250)||!action_host_ack(peer,p,now))return false;
@@ -85,73 +170,94 @@ bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)c
     }return true;
 }
 bool action_treatment_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_medicine_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return !a.recovery&&a.treatment_ready_at!=Clock::time_point{}&&now>=a.treatment_ready_at&&
         now-a.treatment_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 std::uint8_t action_extended_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return 0;
+    if(!action_shared_single_current(peer,p,now))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.extended_protocol&&!a.recovery&&a.extended_ready_at!=Clock::time_point{}&&now>=a.extended_ready_at&&
         now-a.extended_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.extended_ready_mask:0;
 }
 std::uint8_t action_consumption_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return 0;
+    if(!action_medicine_current(peer,p,now))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.consumption_protocol&&!a.recovery&&a.consumption_ready_at!=Clock::time_point{}&&now>=a.consumption_ready_at&&
         now-a.consumption_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.consumption_ready_mask:0;
 }
 bool action_jacket_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.gear_protocol&&!a.recovery&&a.jacket_ready_at!=Clock::time_point{}&&now>=a.jacket_ready_at&&
         now-a.jacket_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 std::uint8_t action_expanded_boxes_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return 0;
+    if(!action_shared_single_current(peer,p,now))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.expanded_boxes_protocol&&!a.recovery&&a.expanded_boxes_ready_at!=Clock::time_point{}&&now>=a.expanded_boxes_ready_at&&
         now-a.expanded_boxes_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.expanded_boxes_ready_mask:0;
 }
 bool action_jacket_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.jacket_drop_protocol&&!a.recovery&&a.jacket_drop_ready_at!=Clock::time_point{}&&now>=a.jacket_drop_ready_at&&
         now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_protocol&&!a.recovery&&a.echo_ready_at!=Clock::time_point{}&&now>=a.echo_ready_at&&
         now-a.echo_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_drop_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_drop_protocol&&!a.recovery&&a.echo_drop_ready_at!=Clock::time_point{}&&now>=a.echo_drop_ready_at&&
         now-a.echo_drop_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_echo_active_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.echo_active_protocol&&!a.recovery&&a.echo_active_ready_at!=Clock::time_point{}&&now>=a.echo_active_ready_at&&
         now-a.echo_active_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 bool action_medusa_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return false;
+    if(!action_shared_single_current(peer,p,now))return false;
     const auto& a=p.control->native_guest.managed_action;
     return a.medusa_protocol&&!a.recovery&&a.medusa_ready_at!=Clock::time_point{}&&now>=a.medusa_ready_at&&
         now-a.medusa_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p))return 0;
+    if(!p.control)return 0;
     namespace na=native_guest_action;const auto& a=p.control->native_guest.managed_action;
-    auto caps=native_guest_action_enabled;
+    auto caps=action_base_caps(peer,p,now);
     if(a.combat_protocol&&action_combat_current(peer,p,now)){caps|=na::fire_pm_cap;if(a.flight_protocol&&a.flight_ready)caps|=na::flight_pm_cap;}
     if(a.treatment_protocol&&action_treatment_current(peer,p,now))caps|=na::use_bandage_cap;
     if(action_extended_mask(peer,p,now)){caps|=na::pickup_extended_cap;if(a.extended_drop_ready)caps|=na::drop_extended_cap;}
     return na::negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol);
+}
+// The exact same eligibility is tested on packet receipt AND just before
+// native owner callback. Read-only refresh is the only nonmedicine verb
+// admitted without the shared single-owner mutation fence.
+bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,native_guest_action::Verb verb)const{
+    namespace na=native_guest_action;
+    if(na::subscription(verb))return true;
+    if(verb==na::Verb::refresh_weapon)return bool(action_caps(peer,p,now)&na::refresh_weapon_cap);
+    if(independent_medicine_verb(verb)){
+        if(!action_medicine_current(peer,p,now))return false;
+    }else if(!action_shared_single_current(peer,p,now))return false;
+    if(na::consume_verb(verb))return bool(action_consumption_mask(peer,p,now)&na::consume_bit(verb));
+    if(na::jacket_verb(verb))return action_jacket_current(peer,p,now);
+    if(na::expanded_box_verb(verb))return bool(action_expanded_boxes_mask(peer,p,now)&na::expanded_box_bit(verb));
+    if(na::jacket_drop_verb(verb))return action_jacket_drop_current(peer,p,now);
+    if(na::echo_verb(verb))return action_echo_current(peer,p,now);
+    if(na::echo_drop_verb(verb))return action_echo_drop_current(peer,p,now);
+    if(na::echo_active_verb(verb))return action_echo_active_current(peer,p,now);
+    if(na::medusa_verb(verb))return action_medusa_current(peer,p,now);
+    if(na::extended_verb(verb)&&!(action_extended_mask(peer,p,now)&na::extended_bit(verb)))return false;
+    return bool(action_caps(peer,p,now)&na::capability(verb));
 }
 void action_expire(NativeGuestStage::ActionStage& a,Clock::time_point now){
     if(a.pending&&(now<a.received||now-a.received>=std::chrono::milliseconds(native_guest_action::request_ttl_ms(a.pending->verb)))){
@@ -264,11 +370,18 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
             // Subscription is nonmutating and safely retryable. Once an
             // action has been admitted, no idle frame may replace its result.
             if(!a.seen&&!a.pending&&!a.handling&&!a.response){
-                if(a.initial)a.response=std::make_pair(0u,*a.initial);
+                // Scoped read-only inventory can change while other guests
+                // finish admission. Obtain genuine owner readback instead
+                // of replaying the old initial bag with new capability bits.
+                if(a.initial&&!native_guest_action_scoped)a.response=std::make_pair(0u,*a.initial);
                 else {a.subscribed=true;a.pending=*req;a.pending->verb=na::Verb::subscribe;a.received=now;}
             }
             return true;
         }
+        // A queued ordinal-zero read refresh is disposable when a real
+        // next action arrives with a prior exact idle. Never lose that
+        // action behind an optional read that has not begun.
+        if(a.initial&&a.pending&&na::subscription(a.pending->verb))a.pending.reset();
         if(!a.subscribed||!a.initial||a.seen==UINT32_MAX||req->ordinal!=a.seen+1||a.pending||a.handling||
            (a.response&&!na::cached_idle_disposable(a.response->first,a.response->second)))return true;
         // A retransmitted ordinal-zero subscription may have queued a
@@ -283,17 +396,9 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
         // fresh ACK; never silently lose the ordinal or execute it later.
         if(!ack||!exact_ack){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::stale});return true;}
         if(a.recovery){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::recovery});return true;}
-        if(!action_shared_single_current(e.peer,p)||sleep_blocks_host(p)||action_dialogue_blocks_host(p)){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
-        if((!na::extended_provider_verb(req->verb)&&!(action_caps(e.peer,p,now)&na::capability(req->verb)))||
-           (na::consume_verb(req->verb)&&!(action_consumption_mask(e.peer,p,now)&na::consume_bit(req->verb)))||
-           (na::jacket_verb(req->verb)&&!action_jacket_current(e.peer,p,now))||
-           (na::expanded_box_verb(req->verb)&&!(action_expanded_boxes_mask(e.peer,p,now)&na::expanded_box_bit(req->verb)))||
-           (na::jacket_drop_verb(req->verb)&&!action_jacket_drop_current(e.peer,p,now))||
-           (na::echo_verb(req->verb)&&!action_echo_current(e.peer,p,now))||
-           (na::echo_drop_verb(req->verb)&&!action_echo_drop_current(e.peer,p,now))||
-           (na::echo_active_verb(req->verb)&&!action_echo_active_current(e.peer,p,now))||
-           (na::medusa_verb(req->verb)&&!action_medusa_current(e.peer,p,now))||
-           (na::extended_verb(req->verb)&&!(action_extended_mask(e.peer,p,now)&na::extended_bit(req->verb)))){a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;}
+        if(!action_verb_current(e.peer,p,now,req->verb)||sleep_blocks_host(p)||action_dialogue_blocks_host(p)){
+            a.response=std::make_pair(req->ordinal,na::Outcome{na::Status::denied});return true;
+        }
         a.pending=*req;a.received=now;return true;
     }
     if(e.peer!=remote||native_guest_action_subscribed_at==Clock::time_point{})return true;
@@ -302,7 +407,8 @@ bool service_native_guest_action(const ENetEvent& e,const std::uint8_t* d,std::s
     if(!reply->ordinal){
         if(native_guest_action_ordinal||native_guest_action_outstanding)return true;
         if(native_guest_action_response&&native_guest_action_response->value.status==na::Status::idle&&
-           !na::upgrades_extended_idle(*native_guest_action_response,*reply))return true;
+           !na::upgrades_extended_idle(*native_guest_action_response,*reply)&&
+           !na::fresh_same_idle(*native_guest_action_response,*reply))return true;
     }else{
         if(!native_guest_action_outstanding||native_guest_action_outstanding->ordinal!=reply->ordinal)return true;
         if(!na::matches_verb(native_guest_action_outstanding->verb,reply->value))return false;

@@ -27,7 +27,7 @@ ordered(n,'set_native_guest_jacket_drop_host','lease.same_lifetime','jacket_drop
 ordered(i,'action_jacket_drop_current','a.jacket_drop_protocol&&!a.recovery','now-a.jacket_drop_ready_at<std::chrono::milliseconds(250)','action_host_ack(peer,p,now)',
         'value.jacket_drop_available=value.jacket_known&&value.jacket_carried','if(!a.jacket_drop_protocol)','a.expanded_boxes_protocol,a.jacket_drop_protocol',
         '!a.seen&&req->verb==na::Verb::subscribe_jacket_drop','a.expanded_boxes_protocol=true;a.jacket_drop_protocol=true','req->ordinal!=a.seen+1',
-        'na::jacket_drop_verb(req->verb)&&!action_jacket_drop_current(e.peer,p,now)','action_guest_retained(reply->ack)',
+        'action_verb_current(e.peer,p,now,req->verb)','action_guest_retained(reply->ack)',
         'native_guest_action_outstanding->ordinal!=reply->ordinal','jacket_drop_receipt_follows')
 panel=read('adapters/openxray16/managed_action_panel.hpp');ordered(panel,'jacket_drop_held_','jacket_drop_key(bool down)','if(jacket_drop_held_)return','allowed(Verb::drop_jacket)&&!queued_')
 viewer=read('adapters/openxray16/static_surface_native.inc');ordered(viewer,'key==SDL_SCANCODE_0','jacket_key(down)','key==SDL_SCANCODE_9','motion_receipt()||dialogue_.active()','jacket_drop_key(down)')
@@ -36,4 +36,5 @@ fixture=read('tests/native_guest_action.cpp')
 for phrase in ('jacket_drop_bytes[3]==12','bad_jacket_drop.jacket_drop=false','bad_jacket_drop.ack.scope.identity.birth','impossible pre-promotion total 65','older held 9 cannot replay on op12','na::wire::encode(box_reply)==box_bytes'):
     assert phrase in fixture,phrase
 party=read('tests/native_guest_party_enet.cpp');assert 'custody_round(na::Verb::drop_jacket)' in party and '!host.set_native_guest_jacket_drop_host(old_lease,true)' in party
+assert 'if(na::jacket_drop_verb(verb))return action_jacket_drop_current(peer,p,now)' in i
 print('NATIVE_JACKET_DROP_TRANSPORT_SOURCE_OK separate op12 exact passive world promotion receipt, carried-before/absent-after, bounded per-role negotiation and input edge, older op2–11 unchanged')

@@ -73,9 +73,10 @@ developer path now stages additional managed bodies only with the exact
 sealed configured party, durable admission evidence, current independent
 previous-body ACK/solver/custody and prospective physical ownership checks.
 A third body waits for the second body's actual solve and acknowledgement.
-Legacy and body-only paths remain single-active; shared legacy action
-mutations are fenced when multiple guests are present (read-only
-inventory remains separate). No Ready or complete gameplay permission is
+Legacy and body-only paths remain single-active; shared legacy world/gear/weapon mutations are fenced when multiple guests
+are present. Exact per-owner private medicine and consumption have a
+separate complete-party readiness stamp and deferred verified debit;
+read-only inventory refresh remains separate. No Ready or complete gameplay permission is
 inferred from a prepared row. This is not a verified retail four-player
 simulation.
 

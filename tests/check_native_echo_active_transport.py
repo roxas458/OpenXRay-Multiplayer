@@ -21,7 +21,7 @@ ordered(ep,"set_native_guest_echo_active_host","lease.same_lifetime","echo_activ
         "prior->medusa","native_guest_action_upgrade_attempts>=27","na::medusa_candidate(attempts)",
         "value.echo_activation_available=false","action_echo_active_current(row.first,row.second,now)")
 ordered(impl,"action_echo_active_current","a.echo_active_protocol&&!a.recovery","now-a.echo_active_ready_at<std::chrono::milliseconds(250)",
-        "value.echo_activation_available=","if(!a.echo_active_protocol)","!a.seen&&req->verb==na::Verb::subscribe_echo_active","a.echo_active_protocol=true","action_echo_active_current(e.peer,p,now)","echo_active_receipt_follows")
+        "value.echo_activation_available=","if(!a.echo_active_protocol)","!a.seen&&req->verb==na::Verb::subscribe_echo_active","a.echo_active_protocol=true","action_verb_current(e.peer,p,now,req->verb)","echo_active_receipt_follows")
 panel=read("adapters/openxray16/managed_action_panel.hpp")
 ordered(panel,"echo_active_key(bool down)","if(echo_active_held_)return","view_->echo_active?Verb::deactivate_echo:Verb::activate_echo","allowed(verb)&&!queued_")
 viewer=read("adapters/openxray16/static_surface_native.inc")
@@ -30,4 +30,5 @@ fixture=read("tests/native_guest_action.cpp")
 assert "echo_active_bytes[3]==15" in fixture and "!na::echo_active_receipt_follows" in fixture
 party=read("tests/native_guest_party_enet.cpp")
 assert "one actual owner Echo toggle callback" in party and "!host.set_native_guest_echo_active_host(old_lease,true)" in party
+assert 'if(na::echo_active_verb(verb))return action_echo_active_current(peer,p,now)' in impl
 print("NATIVE_ECHO_ACTIVE_TRANSPORT_SOURCE_OK separate actual carried detector slot state, scoped current provider and once-only backslash toggle")

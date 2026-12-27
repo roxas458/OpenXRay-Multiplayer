@@ -311,8 +311,9 @@ inline bool valid(const Receipt& r){
     if(!r.weapon&&(r.value.weapon.known||(r.value.capabilities&~box_caps)))return false;
     if(!r.supplies&&(r.value.bandages||r.value.bandages_known||(r.value.capabilities&~full_caps)))return false;
     return r.ack.op==nr::Op::acknowledge&&nr::valid(r.ack)&&valid(r.value)&&
-        (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied)&&
-        (r.value.status==Status::idle?bool(r.value.capabilities||r.value.jacket_pickup_available||r.value.box_mask||r.value.jacket_drop_available||r.value.echo_pickup_available||r.value.echo_drop_available||r.value.echo_activation_available||r.value.medusa_pickup_available):true);
+        (r.ordinal?r.value.status!=Status::idle:r.value.status!=Status::applied);
+    // Idle already requires known actual inventory in valid(Outcome).
+    // No action capability is needed for an exact read-only snapshot.
 }
 // A cached ordinal-zero idle is only a disposable read-only reply, not
 // an admitted gameplay action. A following exact first ordinal may replace
@@ -371,6 +372,23 @@ inline bool upgrades_extended_idle(const Receipt& previous,const Receipt& next){
     return valid(previous)&&valid(next)&&cached_idle_disposable(previous.ordinal,previous.value)&&cached_idle_disposable(next.ordinal,next.value)&&
         ((!previous.medusa&&next.medusa)||(!previous.echo_active&&next.echo_active)||(!previous.echo_drop&&next.echo_drop)||(!previous.echo&&next.echo)||(!previous.jacket_drop&&next.jacket_drop)||(!previous.expanded_boxes&&next.expanded_boxes)||(!previous.gear&&next.gear)||(!previous.consumption&&next.consumption)||(!previous.extended&&next.extended))&&nr::follows(previous.ack.scope,next.ack.scope)&&previous.ack.sequence<=next.ack.sequence&&
         previous.ack.solved.role==next.ack.solved.role&&previous.ack.solved.step<=next.ack.solved.step;
+}
+inline Verb current_subscription(const Receipt& r){
+    return r.medusa?Verb::subscribe_medusa:r.echo_active?Verb::subscribe_echo_active:r.echo_drop?Verb::subscribe_echo_drop:
+        r.echo?Verb::subscribe_echo:r.jacket_drop?Verb::subscribe_jacket_drop:r.expanded_boxes?Verb::subscribe_expanded_boxes:
+        r.gear?Verb::subscribe_gear:r.consumption?Verb::subscribe_consumption:r.extended?Verb::subscribe_extended:
+        r.flight?Verb::subscribe_flight:r.treatment?Verb::subscribe_treatment:r.combat?Verb::subscribe_combat:
+        r.weapon?Verb::subscribe_weapon:(r.value.capabilities&(take_box_medkit_cap|take_box_bandage_cap))?Verb::subscribe_boxes:r.supplies?Verb::subscribe_supplies:
+        (r.value.capabilities&pickup_medkit_cap)?Verb::subscribe_pickup:Verb::subscribe;
+}
+inline bool fresh_same_idle(const Receipt& a,const Receipt& b){
+    // Only the same exact current role and newer acknowledged readback.
+    // The guest separately requires no admitted or outstanding ordinal.
+    return valid(a)&&valid(b)&&cached_idle_disposable(a.ordinal,a.value)&&cached_idle_disposable(b.ordinal,b.value)&&
+        a.supplies==b.supplies&&a.weapon==b.weapon&&a.combat==b.combat&&a.treatment==b.treatment&&a.flight==b.flight&&
+        a.extended==b.extended&&a.consumption==b.consumption&&a.gear==b.gear&&a.expanded_boxes==b.expanded_boxes&&
+        a.jacket_drop==b.jacket_drop&&a.echo==b.echo&&a.echo_drop==b.echo_drop&&a.echo_active==b.echo_active&&a.medusa==b.medusa&&
+        nr::follows(a.ack.scope,b.ack.scope)&&a.ack.sequence<b.ack.sequence&&a.ack.solved.role==b.ack.solved.role&&a.ack.solved.step<=b.ack.solved.step;
 }
 inline bool same_ack(const nr::Frame& a,const nr::Frame& b){return a.op==nr::Op::acknowledge&&b.op==nr::Op::acknowledge&&
     nr::valid(a)&&nr::valid(b)&&a.sequence==b.sequence&&a.solved==b.solved&&native_guest_motion::exact_scope(a.scope,b.scope);}

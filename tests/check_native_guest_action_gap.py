@@ -7,7 +7,9 @@ code=(r/'core/include/oxrmp/native_guest_action.hpp').read_text()
 registry=(r/'adapters/openxray16/managed_medkit_registry.inc').read_text()
 viewer=(r/'adapters/openxray16/static_surface_native.inc').read_text()
 assert 'action_host_retained_ack(' in impl and 'action_guest_retained(' in impl
-retained=impl[impl.index('action_host_retained_ack('):impl.index('action_host_ack(')]
+retained=impl[impl.index('action_role_retained_ack('):impl.index('bool action_channel(')]
+assert 'action_channel(p)?action_role_retained_ack(peer,p,now)' in impl
+assert 'native_guest_action_scoped?p.control->native_guest.managed_action.scoped_channel' in impl
 fresh=impl[impl.index('action_host_ack('):impl.index('action_guest_retained(')]
 assert 'host_role_live(peer,p,now)' in retained and 'host_role_scope(peer,p,now)' in retained
 assert 'now-r.acknowledged->at>=native_guest_view_ttl' not in retained

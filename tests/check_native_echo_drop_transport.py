@@ -24,7 +24,7 @@ ordered(ep,"set_native_guest_echo_drop_host","lease.same_lifetime","echo_drop_re
 ordered(impl,"action_echo_drop_current","a.echo_drop_protocol&&!a.recovery","now-a.echo_drop_ready_at<std::chrono::milliseconds(250)","action_host_ack(peer,p,now)",
         "value.echo_drop_available=value.echo_known&&value.echo_carried","if(!a.echo_drop_protocol)","a.echo_protocol,a.echo_drop_protocol",
         "!a.seen&&req->verb==na::Verb::subscribe_echo_drop","a.echo_protocol=true;a.echo_drop_protocol=true","req->ordinal!=a.seen+1",
-        "na::echo_drop_verb(req->verb)&&!action_echo_drop_current(e.peer,p,now)","echo_drop_receipt_follows")
+        "action_verb_current(e.peer,p,now,req->verb)","echo_drop_receipt_follows")
 ordered(read("adapters/openxray16/managed_action_panel.hpp"),"echo_drop_held_","echo_drop_key(bool down)","if(echo_drop_held_)return","allowed(Verb::drop_echo)&&!queued_")
 ordered(read("adapters/openxray16/static_surface_native.inc"),"key==SDL_SCANCODE_RIGHTBRACKET","echo_key(down);return;","key==SDL_SCANCODE_LEFTBRACKET",
         "motion_receipt()||dialogue_.active()","echo_drop_key(down);return;")
@@ -34,4 +34,5 @@ for phrase in ('echo_drop_bytes[3]==14','bad_echo_drop.echo_drop=false','bad_ech
     assert phrase in fixture,phrase
 party=read("tests/native_guest_party_enet.cpp")
 assert 'custody_round(na::Verb::drop_echo)' in party and '!host.set_native_guest_echo_drop_host(old_lease,true)' in party
+assert 'if(na::echo_drop_verb(verb))return action_echo_drop_current(peer,p,now)' in impl
 print("NATIVE_ECHO_DROP_TRANSPORT_SOURCE_OK separate actual passive Echo 1->0 promotion, distinct owner receipt and independent [ key, previous op2–13 unchanged")

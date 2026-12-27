@@ -244,6 +244,13 @@ public:
     // exact current role. Actual native mutation runs on the owner thread.
     bool enable_native_guest_action_host(native_guest_action::Caps capabilities=native_guest_action::use_medkit_cap);
     bool enable_native_guest_action_readonly_host(); // exact inventory observation only in a held multi-body party
+    // Exact local provider frame. Independent medicine is restricted to
+    // self-use/refresh base caps; separate K/consumption stamps are required.
+    // The full actual acknowledged cohort is rechecked at wire and dispatch.
+    bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false);
+    // Immediate lane withdrawal of all mutative authority; optional actual
+    // read-only native inventory refresh. Historical ordinal receipts stay.
+    bool set_native_guest_action_readonly_host(const observer_control::Lease&,bool refresh_weapon=false);
     // Experimental local native provider must renew this exact single-party role while genuinely ready.
     bool set_native_guest_combat_host(const observer_control::Lease&,bool ready,bool flight_ready=false);
     bool set_native_guest_treatment_host(const observer_control::Lease&,bool ready);

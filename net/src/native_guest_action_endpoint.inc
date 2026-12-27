@@ -1,13 +1,53 @@
 bool Endpoint::enable_native_guest_action_host(native_guest_action::Caps capabilities){
-    if(!capabilities||(capabilities&~native_guest_action::weapon_caps))return false;
+    if(!capabilities||(capabilities&~native_guest_action::weapon_caps)||p_->native_guest_action_scoped)return false;
     if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     p_->native_guest_action_enabled=capabilities;p_->native_guest_action_readonly=false;return true;
 }
 bool Endpoint::enable_native_guest_action_readonly_host(){
-    if(!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
+    if(p_->native_guest_action_scoped||!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address||!is_ready()||!ground_generation())return false;
     // Keep ACK/ordinal history and read-only inventory subscriptions alive.
     // The global ordinary capability mask is not a per-role authority.
     p_->native_guest_action_enabled=native_guest_action::use_medkit_cap;p_->native_guest_action_readonly=true;return true;
+}
+bool Endpoint::set_native_guest_action_readonly_host(const observer_control::Lease& lease,bool refresh_weapon){
+    namespace na=native_guest_action;using Mode=Impl::ActionStage::ScopeMode;
+    if(!lease.alive()||!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        p_->enter_scoped_action_host();
+        auto& a=row.second.control->native_guest.managed_action;
+        p_->clear_action_provider_stamps(a);a.scoped_channel=true;
+        const auto ack=native_guest_role_current(lease);if(!ack||a.recovery)return false;
+        a.scoped=Impl::ActionStage::ScopeStamp{Mode::readonly,na::Caps(refresh_weapon?na::refresh_weapon_cap:0),*ack,Clock::now(),{}};
+        return true;
+    }return false;
+}
+bool Endpoint::set_native_guest_action_host(const observer_control::Lease& lease,native_guest_action::Caps capabilities,bool independent_medicine){
+    namespace na=native_guest_action;using Mode=Impl::ActionStage::ScopeMode;
+    if(!lease.alive()||!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address)return false;
+    for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
+        p_->enter_scoped_action_host();
+        auto& a=row.second.control->native_guest.managed_action;
+        // Any failed revalidation immediately withdraws this lane's old
+        // capability/provider stamps without discarding its real receipts.
+        p_->clear_action_provider_stamps(a);a.scoped_channel=true;
+        if(capabilities&~na::weapon_caps)return false;
+        const auto ack=native_guest_role_current(lease);if(!ack||a.recovery)return false;
+        if(independent_medicine){
+            constexpr na::Caps private_base=na::use_medkit_cap|na::refresh_weapon_cap;
+            if(capabilities&~private_base)return false;
+            auto party=native_guest_party_members();if(!party)return false;
+            bool matched=false;
+            for(const auto& member:*party)if(member.lease.same_lifetime(lease)&&
+               native_guest_role::same_owner(member.acknowledged.scope,ack->scope)&&member.acknowledged.solved.role==ack->solved.role)matched=true;
+            if(!matched)return false;
+            a.scoped=Impl::ActionStage::ScopeStamp{Mode::private_medicine,capabilities,*ack,Clock::now(),std::move(*party)};
+            if(!p_->action_private_current(row.first,row.second,Clock::now())){a.scoped.reset();return false;}
+            return true;
+        }
+        if(!p_->action_physical_single(row.first,row.second))return false;
+        a.scoped=Impl::ActionStage::ScopeStamp{capabilities?Mode::single:Mode::readonly,capabilities,*ack,Clock::now(),{}};
+        return true;
+    }return false;
 }
 bool Endpoint::set_native_guest_combat_host(const observer_control::Lease& lease,bool ready,bool flight_ready){
     if(!lease.alive()||!p_->server)return false;
@@ -15,7 +55,7 @@ bool Endpoint::set_native_guest_combat_host(const observer_control::Lease& lease
         auto& a=row.second.control->native_guest.managed_action;
         a.combat_ready_at={};a.flight_ready=false;
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_only_party_member(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_only_party_member(lease))return false;
         a.combat_ready_at=Clock::now();a.flight_ready=flight_ready;return true;
     }return false;
 }
@@ -24,7 +64,7 @@ bool Endpoint::set_native_guest_treatment_host(const observer_control::Lease& le
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.treatment_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_medicine_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.treatment_ready_at=Clock::now();return true;
     }return false;
 }
@@ -35,7 +75,7 @@ bool Endpoint::set_native_guest_extended_supply_host(const observer_control::Lea
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.extended_ready_at={};a.extended_ready_mask=0;a.extended_drop_ready=false;
         if(!mask)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.extended_ready_at=Clock::now();a.extended_ready_mask=mask;a.extended_drop_ready=allow_drop;return true;
     }return false;
 }
@@ -44,7 +84,7 @@ bool Endpoint::set_native_guest_consumption_host(const observer_control::Lease& 
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.consumption_ready_at={};a.consumption_ready_mask=0;
         if(!mask)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_medicine_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.consumption_ready_at=Clock::now();a.consumption_ready_mask=mask;return true;
     }return false;
 }
@@ -55,7 +95,7 @@ bool Endpoint::set_native_guest_jacket_host(const observer_control::Lease& lease
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.jacket_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.jacket_ready_at=Clock::now();return true;
     }return false;
 }
@@ -64,7 +104,7 @@ bool Endpoint::set_native_guest_expanded_boxes_host(const observer_control::Leas
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.expanded_boxes_ready_at={};a.expanded_boxes_ready_mask=0;
         if(!mask)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.expanded_boxes_ready_at=Clock::now();a.expanded_boxes_ready_mask=mask;return true;
     }return false;
 }
@@ -75,7 +115,7 @@ bool Endpoint::set_native_guest_jacket_drop_host(const observer_control::Lease& 
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.jacket_drop_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.jacket_drop_ready_at=Clock::now();return true;
     }return false;
 }
@@ -86,7 +126,7 @@ bool Endpoint::set_native_guest_echo_host(const observer_control::Lease& lease,b
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.echo_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.echo_ready_at=Clock::now();return true;
     }return false;
 }
@@ -97,7 +137,7 @@ bool Endpoint::set_native_guest_echo_drop_host(const observer_control::Lease& le
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.echo_drop_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.echo_drop_ready_at=Clock::now();return true;
     }return false;
 }
@@ -106,7 +146,7 @@ bool Endpoint::set_native_guest_echo_active_host(const observer_control::Lease& 
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.echo_active_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.echo_active_ready_at=Clock::now();return true;
     }return false;
 }
@@ -117,7 +157,7 @@ bool Endpoint::set_native_guest_medusa_host(const observer_control::Lease& lease
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.medusa_ready_at={};
         if(!ready)return true;
-        if(!p_->native_guest_action_enabled||a.recovery||!native_guest_role_current(lease))return false;
+        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
         a.medusa_ready_at=Clock::now();return true;
     }return false;
 }
@@ -128,7 +168,7 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     if(p_->native_guest_action_ordinal||p_->native_guest_action_outstanding)return true;
     const auto& prior=p_->native_guest_action_response;
     const bool idle=prior&&prior->value.status==na::Status::idle;
-    if(idle&&(prior->medusa||p_->native_guest_action_upgrade_attempts>=27))return true;
+    const bool settled=idle&&(prior->medusa||p_->native_guest_action_upgrade_attempts>=27);
     const auto last=p_->native_guest_action_subscribed_at;
     if(last!=Clock::time_point{}&&now>=last&&now-last<std::chrono::milliseconds(idle?1000:500))return true;
     role->op=nr::Op::acknowledge;
@@ -136,10 +176,10 @@ bool Endpoint::subscribe_native_guest_action(const bootstrap::Offer& verified,co
     // action, retry only read-only newer vocabularies after older idle
     // fallback, at most three rounds of nine. No mutation is reissued.
     const auto attempts=p_->native_guest_action_subscribe_attempts;
-    const auto verb=idle?na::medusa_upgrade_candidate(*prior,p_->native_guest_action_upgrade_attempts):na::medusa_candidate(attempts);
+    const auto verb=settled?na::current_subscription(*prior):idle?na::medusa_upgrade_candidate(*prior,p_->native_guest_action_upgrade_attempts):na::medusa_candidate(attempts);
     if(!probe_control_room(p_->remote)||!send_bytes(p_->remote,na::wire::encode(na::Request{*role,verb,0})))return false;
     p_->native_guest_action_subscribed_at=now;
-    if(idle)++p_->native_guest_action_upgrade_attempts;
+    if(idle){if(!settled)++p_->native_guest_action_upgrade_attempts;}
     else if(attempts<na::medusa_last_attempt)++p_->native_guest_action_subscribe_attempts;
     return true;
 }
@@ -181,7 +221,7 @@ bool Endpoint::handle_native_guest_action(const observer_control::Lease& lease,c
         auto& a=row.second.control->native_guest.managed_action;
         if(!ack||!a.subscribed||a.handling||a.response)return false;
         p_->action_expire(a,now);if(!a.pending||!probe_control_room(row.first,na::wire::receipt_size(a.supply_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol,a.consumption_protocol,a.gear_protocol,a.expanded_boxes_protocol,a.jacket_drop_protocol,a.echo_protocol,a.echo_drop_protocol,a.echo_active_protocol,a.medusa_protocol)))return false;
-        if(!na::subscription(a.pending->verb)&&!p_->action_shared_single_current(row.first,row.second)){
+        if(!na::subscription(a.pending->verb)&&!p_->action_verb_current(row.first,row.second,now,a.pending->verb)){
             a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;
         }
         if(na::combat_verb(a.pending->verb)&&(!p_->action_combat_current(row.first,row.second,now)||!a.combat_protocol)){a.response=std::make_pair(a.pending->ordinal,na::Outcome{na::Status::denied});a.pending.reset();return false;}

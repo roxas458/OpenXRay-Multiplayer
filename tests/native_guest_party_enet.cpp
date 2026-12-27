@@ -210,8 +210,19 @@ int main(int argc,char** argv)try{
         b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
         (void)subscribe_owner(*a);(void)subscribe_owner(*b);
         const auto x=action_view(*a),y=action_view(*b);return x&&y&&x->status==na::Status::idle&&y->status==na::Status::idle;});
+    // Legacy global provider is intentionally read-only with two real
+    // sockets. Independent private scope is covered by four-party fixture;
+    // shared world effects below are exercised with an actual sole guest.
+    CHECK(!action_view(*a)->capabilities&&!action_view(*b)->capabilities);
+    CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit)&&
+          !b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::drop_medkit));
+    const auto departed_raven=*b->lease;b->proof.reset();b->role.reset();b->ep.close();
+    wait("actual sole peer before shared world fixture",[&]{pump();return host.native_guest_only_party_member(*a->lease)&&!departed_raven.alive();});
+    wait("sole owner capability readback without previous action replay",[&]{pump();(void)host.set_native_guest_treatment_host(*a->lease,true);
+        (void)a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);(void)subscribe_owner(*a);
+        const auto v=action_view(*a);return v&&v->status==na::Status::idle&&(v->capabilities&na::all_caps)==na::all_caps&&(v->capabilities&na::use_bandage_cap);});
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::fire_pm));
-    CHECK((action_view(*a)->capabilities&na::use_bandage_cap)&&!(action_view(*b)->capabilities&na::use_bandage_cap));
+    CHECK((action_view(*a)->capabilities&na::use_bandage_cap)&&!action_view(*b));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_bandage)); // actual count not known
     CHECK(host.set_native_guest_treatment_host(*a->lease,false));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit)); // old provider did not advertise pickup
@@ -237,7 +248,7 @@ int main(int argc,char** argv)try{
     wait("actual deferred health completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true});});
     CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true}));
     wait("private health receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->inventory_known&&value->medkits==2;});
-    CHECK(action_calls==1&&action_view(*b)->status==na::Status::idle);
+    CHECK(action_calls==1&&!action_view(*b));
     const auto dedup_until=steady_clock::now()+milliseconds(300);
     while(steady_clock::now()<dedup_until){pump();CHECK(!host.handle_native_guest_action(*a->lease,consume));std::this_thread::sleep_for(milliseconds(2));}
     CHECK(action_calls==1);
@@ -261,8 +272,8 @@ int main(int argc,char** argv)try{
     wait("fox async exact completion",[&]{pump();return host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true,0,2,true});});
     CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,1,true}));
     wait("fox async private receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==1;});
-    CHECK(drops_started==1&&action_view(*b)->status==na::Status::idle);
-    CHECK(action_view(*a)->capabilities==na::box_caps&&action_view(*a)->bandages==2&&action_view(*a)->bandages_known&&action_view(*b)->capabilities==na::all_caps);
+    CHECK(drops_started==1&&!action_view(*b));
+    CHECK(action_view(*a)->capabilities==na::box_caps&&action_view(*a)->bandages==2&&action_view(*a)->bandages_known&&!action_view(*b));
     CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_medkit));
     wait("fox closed pickup verb",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_medkit);});
     unsigned pickup_calls=0;
@@ -272,7 +283,7 @@ int main(int argc,char** argv)try{
             return na::Outcome{na::Status::applied,2,true,0,2,true}; // explicit fixture native post-count, no target claimed by guest
         });});
     wait("fox exact private pickup receipt",[&]{pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&value->medkits==2;});
-    CHECK(pickup_calls==1&&action_view(*b)->medkits==3&&!host.handle_native_guest_action(*a->lease,consume));
+    CHECK(pickup_calls==1&&!action_view(*b)&&!host.handle_native_guest_action(*a->lease,consume));
     CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::drop_bandage));
     unsigned supply_effects=0;
     auto bandage_round=[&](na::Verb verb,std::uint32_t ordinal,std::uint8_t remaining){
@@ -287,7 +298,7 @@ int main(int argc,char** argv)try{
         wait("fox private bandage receipt",[&]{pump();const auto value=action_view(*a);
             return value&&value->status==na::Status::applied&&value->inventory_known&&value->medkits==2&&value->bandages_known&&value->bandages==remaining;});
         CHECK(!host.complete_native_guest_action(*a->lease,{na::Status::applied,2,true,0,remaining,true}));
-        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&action_view(*b)->medkits==3);
+        CHECK(!host.handle_native_guest_action(*a->lease,consume)&&!action_view(*b));
     };
     bandage_round(na::Verb::drop_bandage,4,1);bandage_round(na::Verb::pickup_bandage,5,2);CHECK(supply_effects==2);
     // Box extraction is a separate exact owner intent. No request contains
@@ -315,7 +326,7 @@ int main(int argc,char** argv)try{
     // fixtures, never a native item ID or a request for stock fire/reload.
     unsigned weapon_effects=0;
     auto weapon_round=[&](na::Verb verb,std::uint32_t ordinal,na::WeaponState native_after){
-        CHECK(action_view(*a)->weapon.known&&!action_view(*b)->weapon.known);
+        CHECK(action_view(*a)->weapon.known&&!action_view(*b));
         CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,verb));
         wait("fox typed PM action",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb);});
         CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,verb));
@@ -370,7 +381,7 @@ int main(int argc,char** argv)try{
     // asset/provider test. Only Fox has the stamped exact recipe mask; an
     // absent native source or another owner cannot invoke its callback.
     CHECK(!host.enable_native_guest_action_host(na::extended_caps));
-    CHECK(action_view(*a)->extended.known&&action_view(*a)->extended_mask==11&&!(action_view(*b)->capabilities&na::extended_direction_caps));
+    CHECK(action_view(*a)->extended.known&&action_view(*a)->extended_mask==11&&!action_view(*b));
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::pickup_sausage));
     CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::pickup_bread));
     unsigned extended_effects=0;std::array<std::uint8_t,4> extra_counts{1,2,0,1};
@@ -392,7 +403,7 @@ int main(int argc,char** argv)try{
         wait("Fox exact op8 source readback",[&]{extended_pump();const auto value=action_view(*a);return value&&value->status==na::Status::applied&&
             value->extended.known&&value->extended.counts==extra_counts&&value->native_extended_code==na::extended_code(verb);});
         CHECK(!host.complete_native_guest_action(*a->lease,post)&&!host.handle_native_guest_action(*a->lease,consume)&&
-            !(action_view(*b)->capabilities&na::extended_direction_caps));
+            !action_view(*b));
     };
     extended_round(na::Verb::drop_bread);extended_round(na::Verb::pickup_bread);CHECK(extended_effects==2&&extra_counts[1]==2);
     // Independent op10/11 readiness and actual owner callback fixture.
@@ -482,11 +493,14 @@ int main(int argc,char** argv)try{
     CHECK(host.set_native_guest_extended_supply_host(*a->lease,0));
     CHECK(host.enable_native_guest_action_host(na::box_caps)); // original stale/supplies regression below
 
-    // Expired unconsumed action is rejected by the host; no effect, no
-    // extension of arrival time. A deliberate fresh key can later retry.
-    wait("Raven stale request",[&]{pump();return b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit);});
-    wait("Raven definitive stale receipt",[&]{pump();const auto value=action_view(*b);return value&&value->status==na::Status::stale;});
-    CHECK(!host.handle_native_guest_action(*b->lease,consume)&&action_view(*b)->capabilities==na::box_caps);
+    // Reconnect Raven now that the ordinary single-owner world lanes are
+    // settled. Old scope/ordinal remains unavailable; complete scene and
+    // both exact native actors precede the shared dialogue tests.
+    b=std::make_unique<Guest>(raven,4,5);connect(*b,rp);pair(*b);
+    CHECK(!b->lease->same_lifetime(departed_raven)&&!host.handle_native_guest_action(departed_raven,consume));
+    wait("returning Raven current read-only roster",[&]{pump();(void)b->ep.subscribe_native_guest_action(*b->offer,raven,b->grant,*b->local);
+        (void)subscribe_owner(*b);const auto value=action_view(*b);return complete(*b)&&value&&value->status==na::Status::idle&&!value->capabilities;});
+    CHECK(!b->ep.submit_native_guest_action(*b->offer,raven,b->grant,*b->local,na::Verb::use_medkit));
     wait("OV7 subscription before host provider",[&]{pump();const bool x=a->ep.subscribe_native_guest_dialogue(*a->offer,fox,a->grant,*a->local);
         const bool y=b->ep.subscribe_native_guest_dialogue(*b->offer,raven,b->grant,*b->local);return x&&y;});
     const auto before_dialogue_enable=steady_clock::now()+milliseconds(450);
@@ -646,12 +660,8 @@ int main(int argc,char** argv)try{
     CHECK(!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
     wait("new role new action capability",[&]{pump();a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
         (void)subscribe_owner(*a);auto value=action_view(*a);return value&&value->status==na::Status::idle;});
-    wait("new role action",[&]{pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit);});
-    wait("new role receipt independent sequence",[&]{pump();(void)host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
-        CHECK(req.request().ordinal==1&&req.lease().same_lifetime(*a->lease)&&!req.lease().same_lifetime(old_lease));++action_calls;
-        return na::Outcome{na::Status::denied,0,false};});
-        const auto value=action_view(*a);return value&&value->status==na::Status::denied;});
-    CHECK(action_calls==2);
+    CHECK(!action_view(*a)->capabilities&&!a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::use_medkit));
+    CHECK(action_calls==1&&!host.complete_native_guest_action(old_lease,{na::Status::applied,2,true}));
     // Actual native Registry per-row inverse retires only that role.
     host.retire_native_guest_role(*b->lease);
     CHECK(!host.native_guest_role_current(*b->lease)&&host.native_guest_role_current(*a->lease)&&host.observer_action_binding(*b->lease));
@@ -716,9 +726,11 @@ int main(int argc,char** argv)try{
     CHECK(!host.set_native_guest_combat_host(old_lease,true));
     CHECK(host.enable_native_guest_action_host(na::weapon_caps));
     auto combat_pump=[&]{pump();(void)host.set_native_guest_combat_host(*a->lease,true);(void)host.set_native_guest_treatment_host(*a->lease,true);};
+    wait("fresh sole role capabilities after read-only party",[&]{combat_pump();(void)a->ep.subscribe_native_guest_action(*a->offer,fox,a->grant,*a->local);
+        (void)subscribe_owner(*a);const auto value=action_view(*a);return value&&value->status==na::Status::idle&&(value->capabilities&na::refresh_weapon_cap);});
     wait("single exact provider readback",[&]{combat_pump();return a->ep.submit_native_guest_action(*a->offer,fox,a->grant,*a->local,na::Verb::refresh_weapon);});
     wait("known experimental source fixture",[&]{combat_pump();return host.handle_native_guest_action(*a->lease,[&](const na::Accepted& req){
-        CHECK(req.request().verb==na::Verb::refresh_weapon);return na::Outcome{na::Status::applied,2,true,0,1,true,{true,true,true,8,0}};});});
+        CHECK(req.request().verb==na::Verb::refresh_weapon&&req.request().ordinal==1);return na::Outcome{na::Status::applied,2,true,0,1,true,{true,true,true,8,0}};});});
     wait("negotiated exact combat capability",[&]{combat_pump();const auto value=action_view(*a);return value&&value->weapon.known&&(value->capabilities&na::fire_pm_cap);});
     // Real ENet exact owner K: test-only pre/post bag fixture, independent
     // of the actual native wound treatment (covered by source regression).

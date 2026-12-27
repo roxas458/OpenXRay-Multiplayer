@@ -165,6 +165,10 @@ private:
         u64 damage_order{};
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
         std::optional<native_guest_action::Accepted> medkit_request;
+        // A staged independent medicine request carries the exact complete
+        // physical party identity until the next real solver step. Empty is
+        // the original sole-guest action; never reinterpret one as the other.
+        std::vector<Endpoint::NativePartyMember> medkit_party;
         std::optional<native_guest_action::Outcome> action_receipt;
         bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{},echo_drop_pending{},medusa_pending{};
         std::uint8_t box_pending{};

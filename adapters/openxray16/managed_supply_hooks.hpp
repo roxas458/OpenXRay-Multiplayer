@@ -15,6 +15,10 @@ bool bind_managed_view(lifetime::Mark,const guest_story::Scope&,ManagedView) noe
 // Independent actual StockRuck incarnation, bound next to the exact native
 // view; a different lane may never borrow this mark for retirement.
 bool bind_managed_bag(lifetime::Mark owner,lifetime::Mark bag) noexcept;
+// Native deferred private treatment only: exact current role and bag
+// custody before its new owner-step motion publication. No nested readback
+// callback, gameplay permission, new enrollment or inventory mutation.
+bool managed_medicine_custody_current(const guest_story::Scope&,lifetime::Mark owner,lifetime::Mark bag) noexcept;
 using ReloadOutcome=managed_supply::reload::Outcome;
 using ReloadApply=std::function<ReloadOutcome(const guest_story::Scope&,const personal::State&)>;
 // Exact internal host-owner provider only. No OV11 capability or input/menu

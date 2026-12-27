@@ -39,8 +39,9 @@ ordered(impl,'action_jacket_current','a.gear_protocol&&!a.recovery','now-a.jacke
         'value.jacket_pickup_available=value.jacket_known&&!value.jacket_carried','value.box_mask=value.jacket_known','if(!a.gear_protocol)','if(!a.expanded_boxes_protocol)',
         'a.gear_protocol,a.expanded_boxes_protocol','!a.seen&&(req->verb==na::Verb::subscribe_gear||req->verb==na::Verb::subscribe_expanded_boxes)',
         'a.gear_protocol=true','if(req->verb==na::Verb::subscribe_expanded_boxes)a.expanded_boxes_protocol=true',
-        'req->ordinal!=a.seen+1','a.seen=req->ordinal','!ack||!exact_ack','na::jacket_verb(req->verb)&&!action_jacket_current','action_expanded_boxes_mask(e.peer,p,now)&na::expanded_box_bit(req->verb)',
+        'req->ordinal!=a.seen+1','a.seen=req->ordinal','!ack||!exact_ack','action_verb_current(e.peer,p,now,req->verb)',
         'action_guest_retained(reply->ack)','native_guest_action_outstanding->ordinal!=reply->ordinal','jacket_receipt_follows','expanded_box_receipt_follows')
+assert 'if(na::jacket_verb(verb))return action_jacket_current(peer,p,now)' in impl and 'action_expanded_boxes_mask(peer,p,now)&na::expanded_box_bit(verb)' in impl
 state=read('net/src/dropin_impl.inc');assert 'gear_protocol{},expanded_boxes_protocol{}' in state and 'jacket_ready_at{},expanded_boxes_ready_at{}' in state
 assert 'native_guest_action_upgrade_attempts=0' in read('net/src/native_guest_action_state.inc')
 fixture=read('tests/native_guest_action.cpp')
