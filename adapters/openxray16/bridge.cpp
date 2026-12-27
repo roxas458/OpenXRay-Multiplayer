@@ -506,6 +506,9 @@ std::optional<std::vector<PreparedParticipant>> paired_preparations(const std::v
     for(const auto& l:candidates){
         if(!local_observer_actions(l)||!endpoint->enable_native_guest_actor_host())continue;
         const auto m=endpoint->native_guest_actor_binding(l);if(!m)continue;
+        // Legacy observer candidates are filtered above; only actual paired
+        // native owners consume the bounded managed party capacity.
+        if(rows.size()>=bootstrap::max_managed_guests)return {};
         for(const auto& old:rows)if(old.lease.same_lifetime(l)||old.lease.peer()==l.peer()||
                 old.member.player()==m->player())return {};
         rows.push_back({l,*m});

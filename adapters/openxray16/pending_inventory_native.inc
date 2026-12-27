@@ -291,7 +291,7 @@ class Runtime final {
     }
 public:
     explicit Runtime(std::optional<personal::Binding> member={}):lane_(std::move(member)){}
-    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready){
+    std::optional<personal::State> acquire(const observer_control::Lease& lease,const personal::Binding& key,lifetime::Mark owner,const Witness& first_equipment_ready,std::vector<std::optional<FirstEnrollment>>* siblings=nullptr){
         if((lane_&&!same(*lane_,key))||!managed_requested()||!owner.alive()||book_||frozen_||failed_||capture_pending_||route_source_||custody_.live()||pending_first_||world_busy())return {};
         const auto a=current_anchor(&key);if(!a||!matches_offer(*a,lease,key))return {};
         // Prove the actual stock reader incarnation before a first-member
@@ -317,7 +317,7 @@ public:
         std::optional<FirstEnrollment> first;
         const auto kit=managed_first_kit().value_or(personal::StarterKit::managed_supplies);
         auto fresh_equipment=[&]{return !known_&&pristine_namespace()&&first_equipment_ready&&first_equipment_ready()&&witness()&&pristine_namespace();};
-        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first,kit,fresh_equipment,a->party);
+        auto group=prepare(store,a->package.target,a->package.campaign,a->key(),key,approval(),witness,true,&first,kit,fresh_equipment,a->party,siblings);
         if(!group||!witness())return {};
         const auto* selected=select_member(*group,key);if(!selected)return {};
         managed_supply::Source source{a->package.target,a->package.campaign,a->key(),*selected,a->party.size()>1?*group:Members{}};
@@ -1049,6 +1049,12 @@ class PartyRuntime final {
     struct Part{Runtime* lane;private_route_run::Source source;};
     std::vector<Part> route_parts_;
     std::vector<managed_supply::MemberImage> save_images_;
+    struct FirstSiblings{
+        managed_supply::Source source;
+        managed_supply::TransportWorld world;
+        std::vector<std::optional<FirstEnrollment>> receipts;
+    };
+    std::optional<FirstSiblings> first_siblings_;
     std::optional<private_route_run::Source> route_;
     Runtime* find(const personal::Binding& b)const{
         for(const auto& lane:lanes_)if(lane&&lane->lane_&&same(*lane->lane_,b))return lane.get();
@@ -1164,7 +1170,32 @@ public:
         if(!a||a->party.size()<2||!live||!paired||!same(*paired,binding)||!matches_offer(*a,lease,binding)||!share_base(*a,*live))return {};
         auto* lane=find(binding);
         if(!lane)for(auto& vacant:lanes_)if(!vacant){vacant=std::make_unique<Runtime>(binding);lane=vacant.get();break;}
-        return lane?lane->acquire(lease,binding,owner,first_equipment):std::nullopt;
+        if(!lane)return {};
+        try{
+            std::vector<std::optional<FirstEnrollment>> siblings;
+            auto state=lane->acquire(lease,binding,owner,first_equipment,&siblings);
+            if(!state)return {};
+            const auto* base=lane->custody_.base_source();
+            if(!base||!lane->managed_world_||!lane->custody_.owns(owner)){fault_all();return {};}
+            if(!siblings.empty()){
+                if(first_siblings_||!lane->pending_first_||siblings.size()+1!=a->party.size()){fault_all();return {};}
+                first_siblings_.emplace(FirstSiblings{*base,*lane->managed_world_,std::move(siblings)});
+            }else if(first_siblings_&&!lane->pending_first_){
+                // No reuse after a changed durable checkpoint, stock load,
+                // campaign, independently unproven native world or peer role.
+                if(!resident_inventory::same_checkpoint(first_siblings_->source.checkpoint,base->checkpoint)||
+                   !same_members(first_siblings_->source.group,base->group)||
+                   !managed_supply::same_stock_world(first_siblings_->world,*lane->managed_world_)||
+                   first_siblings_->world.epoch!=lane->managed_world_->epoch){fault_all();return {};}
+                for(auto& receipt:first_siblings_->receipts)if(receipt&&same(receipt->binding(),binding)){
+                    if(!receipt->secondary()||!(base->member.state==*state)){fault_all();return {};}
+                    lane->pending_first_.emplace(Runtime::PendingFirst{a->package.base,owner,std::move(*receipt)});
+                    receipt.reset(); // consumption cannot be repeated after a failed native bind
+                    break;
+                }
+            }
+            return state;
+        }catch(...){fault_all();return {};}
     }
     Capture capture(){
         const Capture blocked{CaptureState::blocked,{},{},{}};
@@ -1205,6 +1236,7 @@ public:
         if(!published){fault_all();return;}
         // Writer retirement has finished. No old short-lived callback is
         // retained; each stable member re-reads the newly sealed group.
+        first_siblings_.reset(); // successful new checkpoint no longer has the original pristine provenance
         for(auto& lane:lanes_)lane.reset();
         freezing_=false;
     }
@@ -1250,7 +1282,7 @@ public:
         for(const auto& part:route_parts_)if(!part.lane->finish_route(part.source,sealed,unchanged))ok=false;
         route_.reset();route_parts_.clear();
         if(!ok){fault_all();return false;}
-        if(sealed)for(auto& lane:lanes_)lane.reset();
+        if(sealed){first_siblings_.reset();for(auto& lane:lanes_)lane.reset();}
         freezing_=false;return true;
     }
     bool route_selected()const noexcept{return bool(route_)||!route_parts_.empty();}
@@ -1265,7 +1297,7 @@ public:
         if(nh::journal().blocked())fault_all();
     }
     void shutdown(){
-        route_parts_.clear();route_.reset();save_images_.clear();freezing_=false;
+        route_parts_.clear();route_.reset();save_images_.clear();first_siblings_.reset();freezing_=false;
         for(auto& lane:lanes_)if(lane){lane->shutdown();lane.reset();}
     }
 };

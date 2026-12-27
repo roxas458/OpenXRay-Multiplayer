@@ -101,7 +101,7 @@ ordered(observe,'oxrmp_read_host_participant_body(','active_sample_&&actual.step
 # for a valid physics receipt. Only a genuine same-step avatar is rendered.
 assert 'animated?managed_avatar::capture' in observe and ':std::nullopt' in observe
 assert 'sample.rig->step!=sample.step' in handoff and 'managed_avatar::valid(*sample.rig,sample.seed.body)' in handoff
-assert 'live(scope,lease)&&row_->actual' in handoff and 'sample.step<=row_->actual->solved.step' in handoff
+assert 'live_row(scope,lease)' in handoff and 'return row&&row->actual' in handoff and 'sample.step<=row->actual->solved.step' in handoff
 assert 'v&&v->solved.rig&&v->role.alive()' in pending
 assert 'row.role.alive()' in display and 'exact_pose_.bind(*bones,row.actual->bones)' in display
 assert 'exact_pose_.verify(row.actual->bones)' in display and 'if(exact_step_)return false;' in display
@@ -120,7 +120,7 @@ ordered(close,'retire_native_guest_role(','retire_ruck(r)','managed_hooks_.retir
         'role_life.retire()','participant->close()','controller.retire_after_detach()','native::release(')
 retire=pending[pending.index('bool retire_managed('):pending.index('static std::uint64_t preparation_time(')]
 ordered(retire,'managed_.retire(lease,role)','preparation_.forget(lease)','observer_stop_control(lease)')
-assert 'row_->retired=true;row_->actual.reset()' in handoff
+assert 'row->retired=true;row->actual.reset()' in handoff
 # PendingResidents is updated before the native Registry. Reject cannot
 # discard its Handoff until the real exact role, body and control inverse.
 lifetime=(root/'core/include/oxrmp/local_lifetime.hpp').read_text()
@@ -129,7 +129,7 @@ observer=(root/'net/src/observer_control_endpoint.inc').read_text()
 control=(root/'net/src/observer_control_impl.inc').read_text()
 ordered(lifetime,'bool same_retirement_origin(', 'const std::weak_ptr<const unsigned char> empty','birth_.owner_before(empty)','rhs.birth_')
 ordered(lease,'bool same_lifetime(', 'alive()&&b.alive()', 'bool same_retirement_lifetime(', 'same_retirement_origin(b.link_.socket)', 'same_retirement_origin(b.body_)')
-ordered(handoff,'bool reusable()', 'row_->retired', '!row_->role.alive()', '!row_->lease.body_lifetime().alive()', '!row_->lease.control_lifetime().alive()', 'bool available(', 'reusable()', 'bool retire(', 'same_retirement_lifetime(lease)', 'row_->retired=true', 'void withdraw(', 'row_->withdrawn=true;row_->actual.reset();stop(row_->lease)', 'bool clear()', '!reusable()')
+ordered(handoff,'bool reusable(const Row& row)', 'row.retired', '!row.role.alive()', '!row.lease.body_lifetime().alive()', '!row.lease.control_lifetime().alive()', 'bool available(', 'reusable(*row)', 'bool retire(', 'same_retirement_lifetime(lease)', 'row->retired=true', 'void withdraw(', 'row->withdrawn=true;row->actual.reset();stop(row->lease)', 'bool clear()', '!reusable(*row)')
 reject=pending[pending.index('void reject('):pending.index('void present(')]
 ordered(reject,'preparation_.clear()', 'managed_.withdraw(', 'observer_stop_control(lease)', 'book_.clear()', '(void)managed_.clear()')
 assert 'if(!lease.alive())return true' not in retire

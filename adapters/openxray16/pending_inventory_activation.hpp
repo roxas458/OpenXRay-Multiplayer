@@ -105,8 +105,8 @@ using Witness=std::function<bool()>;
 class FirstEnrollment final{
     personal::CheckpointKey key_;
     personal::CheckpointMember member_;
-    bool spent_{},confirmed_{};
-    FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member):key_(key),member_(std::move(member)){}
+    bool spent_{},confirmed_{},secondary_{};
+    FirstEnrollment(personal::CheckpointKey key,personal::CheckpointMember member,bool secondary=false):key_(key),member_(std::move(member)),secondary_(secondary){}
     friend class oxrmp::managed_supply::Handoff;
     // The successful original checkpoint arm can additionally authorize
     // exactly one fresh native survival readback. A failed or unconsumed
@@ -117,12 +117,15 @@ class FirstEnrollment final{
             member_.expected_revision==member.expected_revision&&member_.state==member.state;
     }
     friend std::optional<std::vector<personal::CheckpointMember>> prepare(const personal::Store&,const Profile&,
-        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&,const Roster&);
+        personal::Guid,personal::CheckpointKey,const personal::Binding&,Approval,const Witness&,bool,std::optional<FirstEnrollment>*,personal::StarterKit,const Witness&,const Roster&,std::vector<std::optional<FirstEnrollment>>*);
 public:
     FirstEnrollment(const FirstEnrollment&)=delete;
     FirstEnrollment& operator=(const FirstEnrollment&)=delete;
     FirstEnrollment(FirstEnrollment&& old) noexcept:key_(old.key_),member_(std::move(old.member_)),spent_(std::exchange(old.spent_,true)),
-        confirmed_(std::exchange(old.confirmed_,false)){}
+        confirmed_(std::exchange(old.confirmed_,false)),secondary_(old.secondary_){}
+    bool secondary()const noexcept{return secondary_;}
+    void invalidate()noexcept{spent_=true;confirmed_=false;}
+    const personal::Binding& binding()const noexcept{return member_.key;}
     bool consume(personal::CheckpointKey key,const personal::CheckpointMember& member) noexcept{
         if(std::exchange(spent_,true))return false;
         confirmed_=resident_inventory::same_checkpoint(key_,key)&&same(member_.key,member.key)&&
@@ -137,8 +140,10 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     const Profile& profile,personal::Guid campaign,personal::CheckpointKey key,
     const personal::Binding& member,Approval approval,const Witness& witness,bool managed=false,
     std::optional<FirstEnrollment>* initial=nullptr,personal::StarterKit kit=personal::StarterKit::managed_supplies,
-    const Witness& first_equipment_ready={},const Roster& configured={}){
+    const Witness& first_equipment_ready={},const Roster& configured={},
+    std::vector<std::optional<FirstEnrollment>>* siblings=nullptr){
     if(initial)initial->reset();
+    if(siblings)siblings->clear();
     if(!personal::managed_kit(kit)||(!managed&&kit!=personal::StarterKit::managed_supplies)||approval==Approval::off||!witness||!party_profile::is_campaign(profile)||member.manifest()!=profile.manifest||
        member.campaign()!=campaign||member.player()==personal::Guid{}||campaign==personal::Guid{}||!witness())return {};
     const Roster party=configured.empty()?Roster{member}:configured;
@@ -179,8 +184,14 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
     if(!exact_group(group,party,managed)||!same_members(group.members,proposed)||!witness())return {};
     const auto* selected=select_member(group.members,member);
     if(initial&&managed&&sealed.status==personal::Status::created&&selected&&selected->expected_revision==1&&
-       selected->state==personal::managed_recipe(kit))
+       selected->state==personal::managed_recipe(kit)){
         initial->emplace(FirstEnrollment(key,*selected));
+        // Sibling receipts exist only in the actual first publication call.
+        // Restoring an identical looking legacy starter never produces one.
+        if(siblings&&party.size()>1&&kit==personal::StarterKit::managed_supplies)
+            for(const auto& row:group.members)if(!same(row.key,selected->key))
+                siblings->emplace_back(FirstEnrollment(key,row,true));
+    }
     return std::move(group.members);
 }
 }

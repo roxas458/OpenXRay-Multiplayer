@@ -148,5 +148,57 @@ int main(){
         const auto original=store.load_checkpoint(profile,*campaign,key);
         CHECK(pi::exact_group(original,*member,true)&&original.members.front().state==recipe);
     }
+    // Actual pristine three-guest immutable group supplies two secondary
+    // body receipts exactly once, not a way to turn historical unknown into
+    // fresh condition. A failed early receipt is burned independently.
+    {
+        const auto dir=root/"party-first";CHECK(dropin_local::io::make_private_leaf(dir));
+        const auto transfer=dir/"transfer";const auto campaign=dropin_local::initialize(transfer);
+        CHECK(campaign&&dropin_local::claim(transfer,*campaign));
+        const std::string p2="00000000000000050000000000000006",p3="00000000000000070000000000000008";
+        const auto all=session+player+p2+p3;
+        CHECK(dropin_local::io::write(dir,"guest.member",dropin_local::Bytes(marker.begin(),marker.end())));
+        CHECK(dropin_local::io::write(dir,"guest.party",dropin_local::Bytes(all.begin(),all.end())));
+        const auto primary=dropin_member::binding(transfer,profile,*campaign);
+        const auto roster=dropin_member::party_bindings(transfer,profile,*campaign);
+        CHECK(primary&&roster&&roster->size()==3);
+        int server,scene,story,actor;hor::Owner owner{&server,&scene,&story,&actor,world,77,level,1,0,0};
+        const checkpoint_file::Header h{UINT32_MAX,7,128};const std::string data="pristine actual three-member writer";
+        const auto image=party_disk::capture(h.data(),data.data(),data.size());CHECK(image);
+        const bootstrap::BaselineId base{owner.epoch,level,image->receipt,image->bytes.size(),1};
+        const auto package=dropin_local::describe(profile,world,*campaign,base);CHECK(package);
+        save_world_witness::Ledger ledger;auto sample=std::make_shared<save_world_witness::Sample>();
+        sample->party={world,owner.epoch,level,owner.actor_id,{1}};
+        sample->objects.push_back({owner.actor_id,UINT16_MAX,UINT16_MAX,1});sample->journal={1,0,8,90};sample->object_digest=91;
+        const auto proof=ledger.seal(sample,sample->party,*campaign,base,1);
+        CHECK(proof&&dropin_local::publish(transfer,*package,image));
+        const auto key=hor::key(*package);const personal::Store store(dir);
+        const hor::Candidate candidate{*package,*proof,image,transfer,true};hor::Gate gate;
+        CHECK(gate.await_first(owner,hor::Life::alive,candidate));
+        std::optional<pi::FirstEnrollment> first,returning;std::vector<std::optional<pi::FirstEnrollment>> siblings,restored_siblings;
+        const auto group=pi::prepare(store,profile,*campaign,key,*primary,pi::Approval::first,[]{return true;},true,
+            &first,personal::StarterKit::managed_supplies,{},*roster,&siblings);
+        CHECK(group&&first&&!first->secondary()&&siblings.size()==2&&siblings[0]&&siblings[1]);
+        CHECK(siblings[0]->secondary()&&siblings[1]->secondary()&&!pi::same(siblings[0]->binding(),siblings[1]->binding()));
+        CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*siblings[0])); // cannot arm before actual primary
+        CHECK(gate.confirm_first(owner,hor::Life::alive,base,*first));
+        CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*siblings[0])); // burned early receipt
+        const auto* row=pi::select_member(*group,siblings[1]->binding());CHECK(row);
+        CHECK(gate.managed_checkpoint_ready(owner,base,row->key));
+        managed_supply::Source source{profile,*campaign,key,*row,*group};managed_supply::Handoff custody;
+        lifetime::Owner actual,foreign;CHECK(custody.acquire(source,actual.mark())==row->state);
+        CHECK(!custody.expect_first_survival(actual.mark(),source,row->state,*siblings[1]));
+        CHECK(gate.confirm_first(owner,hor::Life::alive,base,*siblings[1]));
+        CHECK(!custody.expect_first_survival(foreign.mark(),source,row->state,*siblings[1]));
+        CHECK(custody.expect_first_survival(actual.mark(),source,row->state,*siblings[1],true));
+        auto fresh=row->state;fresh.wounds=managed_wound::Snapshot{};
+        fresh.metabolism=managed_metabolism::capture(.8f,0.f,.85f,.95f);CHECK(fresh.metabolism);
+        fresh.psy_health_bits=managed_metabolism::one;fresh.survival=managed_survival::Snapshot{};fresh.survival->counter=0;
+        CHECK(custody.snapshot_live(source,actual.mark(),fresh)&&custody.retire(actual.mark(),fresh));
+        CHECK(!gate.confirm_first(owner,hor::Life::alive,base,*siblings[1])); // no replay
+        CHECK(pi::prepare(store,profile,*campaign,key,row->key,pi::Approval::first,[]{return true;},true,
+            &returning,personal::StarterKit::managed_supplies,{},*roster,&restored_siblings)&&!returning&&restored_siblings.empty());
+        CHECK(pi::same_members(store.load_checkpoint(profile,*campaign,key).members,*group));
+    }
     std::cout<<"FIRST_MANAGED_ENROLLMENT_OK exact single first group, first host/guest death, fences and returning non-mint\n";
 }

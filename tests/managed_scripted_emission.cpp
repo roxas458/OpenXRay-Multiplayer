@@ -47,6 +47,19 @@ int main(){
     CHECK(!sr::parse("17:1,17:0")&&!sr::parse("23:1,17:1")&&!sr::parse("17:2")&&!sr::parse("17:1,")&&!sr::parse("17:1, 23:0"));
     CHECK(sr::classify(false,false)==sr::Guest::outside&&sr::classify(true,false)==sr::Guest::unconditional);
     CHECK(sr::classify(false,true)==sr::Guest::conditional_unknown&&sr::classify(true,true)==sr::Guest::unconditional);
+    sr::PartyCoverage cover_states;cover_states.fill(sr::Guest::unavailable);
+    CHECK(sr::party_status(cover_states,0)==sr::Guest::unavailable);
+    cover_states[0]=sr::Guest::unconditional;
+    CHECK(sr::party_status(cover_states,1)==sr::Guest::unconditional);
+    cover_states[1]=sr::Guest::conditional_unknown;cover_states[2]=sr::Guest::outside;
+    CHECK(sr::party_status(cover_states,3)==sr::Guest::outside);
+    cover_states[2]=sr::Guest::unconditional;
+    CHECK(sr::party_status(cover_states,3)==sr::Guest::conditional_unknown);
+    cover_states[1]=sr::Guest::unconditional;
+    CHECK(sr::party_status(cover_states,3)==sr::Guest::unconditional);
+    cover_states[1]=sr::Guest::unavailable;
+    CHECK(sr::party_status(cover_states,3)==sr::Guest::unavailable&&sr::party_status(cover_states,1)==sr::Guest::unavailable);
+
     namespace adapter=oxrmp::original_surge_task;
     CHECK(!adapter::adapt("surge_manager",adapter::source_sha1));
     const std::string unknown(adapter::source_bytes,'x');

@@ -138,7 +138,8 @@ bool run(){
     CHECK(wait([&]{return bool(guest.observer_control_view(*offer));}));const auto lease=bodies.lease(offer->token);CHECK(lease);
     bool allow=true,reject_post=false;unsigned actual_rollback_checks=0,native_reads=0;
     std::function<void()> current_hook;std::function<void(u16,const CSE_Abstract*)> excluded_hook;
-    auto seed=[&](const Lease& l){std::optional<Registry::Seed> p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;};
+    std::optional<std::uint64_t> withheld_seed_peer;
+    auto seed=[&](const Lease& l){std::optional<Registry::Seed> p;if(withheld_seed_peer&&*withheld_seed_peer==l.peer())return p;bodies.observe(l,[&](auto& b){if(auto a=b.walk_pose())p=Registry::Seed{*a,b.walk_pitch()};return bool(p);});return p;};
     // Real stock ALife time manager in cold fixture config. There is NO live
     // Level/Game/ALife world, so actual production capture must refuse; the
     // fixture-only GameRead combines the real stock clock with explicitly
@@ -404,6 +405,9 @@ bool run(){
         const auto v=ep.observer_control_view(l.offer());
         return v?ep.native_guest_actor_view(l.offer(),b,v->grant_serial):std::nullopt;
     };
+    withheld_seed_peer=right->peer();
+    CHECK(registry->frame_party({{*left,true},{*right,true}})&&stock.server().GetClientsCount()==2&&stock.count()==2);
+    withheld_seed_peer.reset(); // genuinely fresh seed after safe preflight refusal can stage once
     CHECK(wait([&]{return registry->frame_party({{*left,true},{*right,true}})&&party_view(guest,*left,*member)&&party_view(unpaired,*right,*other);}));
     const auto left_view=party_view(guest,*left,*member),right_view=party_view(unpaired,*right,*other);
     CHECK(left_view&&right_view&&left_view->id!=right_view->id&&left_view->native_client!=right_view->native_client&&left_view->birth!=right_view->birth);

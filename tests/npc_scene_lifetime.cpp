@@ -1,3 +1,4 @@
+#include <limits>
 #include "oxrmp/scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include <chrono>
@@ -128,6 +129,15 @@ int main() {
     CHECK(burst.accept(5,{{2,0,0},tau/4,0},t+milliseconds(154))&&burst.moving(t+milliseconds(155))); // yaw-only new target still settling displacement
     CHECK(burst.accept(6,{{10,0,0},0,0},t+milliseconds(156))&&!burst.moving(t+milliseconds(157))); // actual teleport snaps
     CHECK(burst.sample(t+milliseconds(157)).metres[0]==10.f);
+    // Invalid local transforms cannot poison the last good render track.
+    Track angles;
+    CHECK(angles.accept(1,{{0,0,0},0,0},t));
+    const auto nan=std::numeric_limits<float>::quiet_NaN();
+    CHECK(!angles.accept(2,{{nan,0,0},0,0},t+milliseconds(100)));
+    CHECK(!angles.accept(2,{{0,0,0},0,nan},t+milliseconds(100)));
+    CHECK(!angles.accept(2,{{0,0,0},0,0},t+milliseconds(100),nan));
+    CHECK(angles.sequence()==1&&angles.accept(2,{{0,0,0},-tau*.5f,0},t+milliseconds(100)));
+    CHECK(std::abs(angles.sample(t+milliseconds(150)).yaw-tau*.25f)<.001f);
     // Actual renderer lanes all have high demand. Each gets the first two
     // real allocation opportunities in turn, not starvation behind props.
     RenderSchedule schedule;std::array<unsigned,render_lanes.size()> allocations{};

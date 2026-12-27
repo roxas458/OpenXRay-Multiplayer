@@ -85,6 +85,9 @@ inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch the
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
 constexpr int native_line=146,update_line=275,final_line=591;
+// Exact appended stock task wrappers, validated against the installed
+// vanilla manager. They are read-only and never enter a surge damage lane.
+constexpr int task_native_line=847,task_descr_line=851,task_target_line=856;
 inline constexpr std::array<Insertion,14> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},

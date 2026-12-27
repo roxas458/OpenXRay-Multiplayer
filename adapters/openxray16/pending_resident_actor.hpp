@@ -60,7 +60,10 @@ class PendingResidents final{
         // rate-rejected or unreported step.
         if(native::observer_feedback(lease,actual.seed.body,actual.seed.pitch))
             return current(lease)&&managed_.live(active_scope_,lease,role)&&preparation_.record(active_scope_,lease,actual.seed,now);
-        return bool(preparation_.current_sample(active_scope_,lease,now));
+        // The native solver did produce this exact local body. The outbound
+        // queue may withhold a feedback send, without expiring local evidence
+        // or renewing transmitted seed and transport grant/ACK deadlines.
+        return current(lease)&&managed_.live(active_scope_,lease,role)&&bool(managed_.observed_seed(active_scope_,lease,now));
     }
     bool retire_managed(const observer_control::Lease& lease,const lifetime::Mark& role){
         // Book rejection may precede Registry teardown; its expired
@@ -200,8 +203,8 @@ public:
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
         if(managed_.held(lease)){
             if(!managed_.live(active_scope_,lease))return {};
-            const auto v=preparation_.current(active_scope_,lease,preparation_time(Clock::now()));
-            return v?std::optional<Fvector>(foot(*v)):std::nullopt;
+            const auto v=managed_.observed_seed(active_scope_,lease,preparation_time(Clock::now()));
+            return v?std::optional<Fvector>(foot(v->seed)):std::nullopt;
         }
 #endif
         std::optional<Fvector> p;book_.observe(lease,[&](Body& b){p=b.walk_position();return bool(p);});
@@ -276,6 +279,14 @@ public:
     std::optional<native_guest_seed::Nomination> prepared_seed(const observer_control::Lease& lease)const{
         if(!current(lease))return {};
         const auto seed=preparation_.current_sample(active_scope_,lease,preparation_time(Clock::now()));
+        return seed?std::optional<native_guest_seed::Nomination>{{lease,active_scope_,seed->seed,seed->sampled_ms}}:std::nullopt;
+    }
+    // Actual local clock/context read is separate from the transmitted
+    // preparation seed. It cannot nominate a new managed role.
+    std::optional<native_guest_seed::Nomination> observed_seed(const observer_control::Lease& lease)const{
+        if(!current(lease))return {};
+        if(!managed_.held(lease))return prepared_seed(lease);
+        const auto seed=managed_.observed_seed(active_scope_,lease,preparation_time(Clock::now()));
         return seed?std::optional<native_guest_seed::Nomination>{{lease,active_scope_,seed->seed,seed->sampled_ms}}:std::nullopt;
     }
     std::vector<native_guest_seed::Nomination> preparation_candidates()const{

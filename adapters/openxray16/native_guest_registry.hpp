@@ -228,7 +228,7 @@ private:
     static inline std::uint32_t prepared_client_serial_=0x60000000u;
     std::array<std::optional<Row>,bootstrap::max_guests> rows_{};
     static inline std::array<std::optional<Lease>,bootstrap::max_guests> claimed_{};
-    static inline std::array<std::optional<Lease>,bootstrap::max_guests> frame_attempts_{};
+    static inline std::array<std::optional<Lease>,bootstrap::max_managed_guests> frame_attempts_{};
     bool story_anchor()const{
         return owns_domain_&&thread_==std::this_thread::get_id()&&settings_==pSettings&&scope_.active()&&scope_.server==&server_&&scope_.story==&story_&&
             server_.GetServerClient()==&host_&&host_.server==&server_&&host_.flags.bLocal&&host_.flags.bConnected&&
@@ -291,7 +291,7 @@ private:
             if(!row.owned_client||!exact_client(row)||!gate_->staged_client(&server_,static_cast<IClient*>(row.client)))return false;
             ++n;
         }
-        return n<=bootstrap::max_guests+1&&server_.GetClientsCount()==n;
+        return n<=bootstrap::max_managed_guests+1&&server_.GetClientsCount()==n;
     }
     bool enrolled(const Row& r)const{return enrolled_native(r)&&excluded_&&excluded_(r.id,static_cast<CSE_Abstract*>(r.actor.get()));}
     bool actor_settings()const{return pSettings&&g_object_factory&&pSettings->section_exist("actor")&&
@@ -390,8 +390,7 @@ private:
         auto fail=[&]()->std::optional<Handle>{if(!erase_stage())fault_=true;return {};};
         try{
             if(!gate_ready()||!paired(lease,binding)||!gate_ready()||staging_||!prepared_clients_exact()||
-               prepared_client_serial_==UINT32_MAX||birth_serial_==UINT64_MAX||!excluded_||!pose_||!actor_settings()||
-               !attempt_frame(lease))return {};
+               prepared_client_serial_==UINT32_MAX||birth_serial_==UINT64_MAX||!excluded_||!pose_||!actor_settings())return {};
             std::size_t slot=rows_.size();
             for(std::size_t i=0;i<rows_.size();++i){
                 const auto& row=rows_[i];
@@ -404,6 +403,9 @@ private:
             if(!claim)return {};
             std::optional<Lease> prepared_claim(lease);const auto seed=pose_(lease);
             if(!valid_seed(seed)||!gate_ready()||!paired(lease,binding)||!gate_ready())return {};
+            // A refused/stale safe preflight is not a native allocation.
+            // Consume this exact one-shot only immediately before mutation.
+            if(!attempt_frame(lease))return {};
             ClientID id;id.set(++prepared_client_serial_);if(server_.ID_to_client(id,true))return {};
             lifetime::Owner mark;ClientOwner client(xr_new<xrClientData>());if(!client)return {};
             client->ID=id;client->server=&server_;client->flags={};client->net_PassUpdates=FALSE;
@@ -1219,7 +1221,7 @@ public:
     // return says only that a dormant native row is current, never Ready.
     struct FrameMember {Lease lease;bool refresh=true;};
     bool frame_party(const std::vector<FrameMember>& desired){
-        if(thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||staging_||frame_active_||desired.size()>bootstrap::max_guests)return false;
+        if(thread_!=std::this_thread::get_id()||!owns_domain_||!gate_ready()||staging_||frame_active_||desired.size()>bootstrap::max_managed_guests)return false;
         struct FrameExit{bool& active;~FrameExit(){active=false;}} exit{frame_active_};frame_active_=true;
         struct CurrentMember {FrameMember frame;personal::Binding binding;};
         std::vector<CurrentMember> live;

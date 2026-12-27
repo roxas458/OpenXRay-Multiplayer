@@ -34,4 +34,24 @@ enum class Guest:int{unavailable=-1,outside=0,unconditional=1,conditional_unknow
 inline Guest classify(bool inside_unconditional,bool inside_conditional)noexcept{
     return inside_unconditional?Guest::unconditional:(inside_conditional?Guest::conditional_unknown:Guest::outside);
 }
+// Exactly one complete read-only observation per admitted native guest.
+// Any provably exposed member keeps the original task pointing to cover,
+// even if a different member's conditional shelter cannot be evaluated.
+// Unknown geometry/incomplete ownership is not a partial roster result.
+inline constexpr std::size_t party_limit=3;
+using PartyCoverage=std::array<Guest,party_limit>;
+inline Guest party_status(const PartyCoverage& rows,std::size_t count)noexcept{
+    if(!count||count>rows.size())return Guest::unavailable;
+    bool outside=false,conditional=false;
+    for(std::size_t i=0;i<rows.size();++i){
+        if(i>=count){if(rows[i]!=Guest::unavailable)return Guest::unavailable;continue;}
+        switch(rows[i]){
+        case Guest::outside:outside=true;break;
+        case Guest::unconditional:break;
+        case Guest::conditional_unknown:conditional=true;break;
+        default:return Guest::unavailable;
+        }
+    }
+    return outside?Guest::outside:(conditional?Guest::conditional_unknown:Guest::unconditional);
+}
 }

@@ -97,6 +97,25 @@ ordered(follow,'cop_final_event=nullptr','cop_final_event->kind!=se::Kind::cop_f
 assert '},final?&event:nullptr);' in group
 assert 'cop_repeat_party().faulted_history(load)||cop_final_party().faulted_history(load)' in receipt
 assert 'if(managed_scripted_emission::cop_party_busy())return true;' in read(a+'party_rollback_runtime.inc')
+# Original task UI stays stock; only a complete actual native cohort
+# may keep its cover marker when someone is provably exposed.
+task=native.split('inline int observe_cop_task_party(',1)[1].split('inline int original_surge_telepatic_pulse(',1)[0]
+ordered(task,'sr::party_limit==bootstrap::max_managed_guests','sr::parse(std::string_view(manifest,bytes))','roster->contains(host_cover)',
+    'same_vec(story->Position(),story_point.P)','Level().Objects.net_Find(host_cover)==host_target','host_target->inside(story_point)',
+    'owned(*exact)','cover[i]','auto cover_at','exact->spawn_time()==witness.spawned','(!verify_shape||owned(*exact))',
+    'visit_managed_sensory_party','guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
+    'exact->inside(proof.point)','proof.inside[i]','sr::classify(inside_unconditional,inside_conditional)',
+    'proofs.push_back','!current||malformed||proofs.empty()','cover_at(i,true)',
+    'exact->inside(proof.point)!=proof.inside[i]','sr::party_status(states,proofs.size())',
+    'task::enabled()','exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_descr_line)',
+    'exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_target_line)',
+    'observe_cop_task_party(manifest,nearest)','observe_original_surge_roster(manifest,nearest,true')
+assert not any(x in task for x in ('apply_scripted_emission','apply_cop_party','SetTaskState','TransferInfo','GE_HIT','SetHealth','change_game_time'))
+shelter=read(a+'original_surge_shelter_roster.hpp')
+ordered(shelter,'party_status(const PartyCoverage&','if(!count||count>rows.size())','case Guest::outside','case Guest::unconditional',
+    'case Guest::conditional_unknown','default:return Guest::unavailable',
+    'return outside?Guest::outside:(conditional?Guest::conditional_unknown:Guest::unconditional)')
+print('VANILLA_COP_PARTY_TASK_SOURCE_OK original task description/marker uses complete native cover status, no task mutation or generic Lua widening')
 print('VANILLA_COP_GROUP_SURGE_SOURCE_OK complete 1..3 actual owner cover roster, independent effect receipts and real terminal common recovery')
 print('VANILLA_COP_SURGE_SOURCE_OK exact vanilla stage + guest-only cover, native PSI/marked HP/terminal actor edge or unresolved hold')
 if args.scripts or args.configs:
@@ -132,6 +151,17 @@ if args.scripts or args.configs:
     assert 'level.oxrmp_cop_surge_event(roster' in lines[native_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,diff_sec,false)' in lines[update_line-1]
     assert 'oxrmp_cop_event(self,oxrmp_cop_raw,0,true)' in lines[final_line-1]
+    task_native,task_descr,task_target=map(int,re.search(r'task_native_line=(\d+),task_descr_line=(\d+),task_target_line=(\d+)',adapter).groups())
+    assert 'level.oxrmp_surge_roster_status(w.roster,w.nearest)' in lines[task_native-1]
+    assert 'task_observation(original_descr)' in lines[task_descr-1]
+    assert 'task_observation(original_target)' in lines[task_target-1]
+    with zipfile.ZipFile(args.configs) as z:
+        task_ltx=z.read('configs/misc/task_manager.ltx').decode('cp1251')
+    task_section=task_ltx.split('[hide_from_surge]',1)[1].split('[',1)[0]
+    assert re.search(r'descr_functor\s*=\s*surge_task_descr',task_section)
+    assert re.search(r'target_functor\s*=\s*surge_task_target',task_section)
+    assert re.search(r'condlist_0\s*=\s*\{=surge_complete\(\)\}\s*complete',task_section)
+
     # Check relative placement against the actual installed Lua, not fake fixtures.
     assert 'if(diff_sec>=140 and not(self.ui_disabled)' in lines[update_line]
     assert 'if(db.actor and db.actor:alive())' in lines[final_line]

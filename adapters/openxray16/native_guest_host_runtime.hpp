@@ -41,7 +41,7 @@ class Runtime final {
     std::vector<PeerFrame> peers_;
     observer_control::Scope scope_{};
     const IClient* host_{};
-    std::array<std::optional<Lease>,bootstrap::max_guests> attempted_{};
+    std::array<std::optional<Lease>,bootstrap::max_managed_guests> attempted_{};
     struct Anchor {xrServer* server{};CSE_ALifeCreatureActor* story{};xrClientData* host{};};
     static bool enabled()noexcept {
         const auto* a=std::getenv("OXRMP_HOST_NATIVE_GUEST_PREPARATION_FIXTURE");
@@ -69,7 +69,7 @@ class Runtime final {
             const auto count=server->GetClientsCount();
             if(!game||!local_game||!game->custom_sls_default()||&game->alife()!=&sim||
                game->Type()!=eGameIDSingle||local_game->Type()!=eGameIDSingle||
-               count<1||count>bootstrap::max_guests+1||server->oxrmp_visible_clients()!=1)return {};
+               count<1||count>bootstrap::max_managed_guests+1||server->oxrmp_visible_clients()!=1)return {};
         }
         return Anchor{server,story,story->owner};
     }
@@ -87,6 +87,11 @@ class Runtime final {
     }
     std::optional<Nomination> nomination(const Lease& lease)const{
         const auto sample=resident::pending_residents().prepared_seed(lease);
+        if(!sample||!scope_.same(sample->scope)||!anchor(scope_,host_,true))return {};
+        return sample;
+    }
+    std::optional<Nomination> context_observation(const Lease& lease)const{
+        const auto sample=resident::pending_residents().observed_seed(lease);
         if(!sample||!scope_.same(sample->scope)||!anchor(scope_,host_,true))return {};
         return sample;
     }
@@ -219,7 +224,7 @@ class Runtime final {
                 const auto n=nomination(lease);return n?std::optional<Registry::Seed>{{n->seed.body,n->seed.pitch}}:std::nullopt;
             },
             [this](const Lease& lease)->std::optional<native_guest_actor::GameClock>{
-                const auto n=nomination(lease);return n?native_guest_game_host::capture(*n):std::nullopt;
+                const auto n=context_observation(lease);return n?native_guest_game_host::capture(*n):std::nullopt;
             });
         const native_guest_lifecycle::Scope gate_scope{a->server,static_cast<IPureServer*>(a->server),
             &Level(),static_cast<IClient*>(a->host),static_cast<CSE_Abstract*>(a->story),a->story->ID};

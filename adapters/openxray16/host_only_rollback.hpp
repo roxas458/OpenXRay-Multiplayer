@@ -112,7 +112,7 @@ public:
     ConfirmedDeath& operator=(const ConfirmedDeath&)=delete;
 };
 class Gate final {
-    struct Armed {Candidate candidate;personal::CheckpointMember member;pending_inventory::Members party;};
+    struct Armed {Candidate candidate;personal::CheckpointMember member;pending_inventory::Members party;bool pristine_first{};};
     struct First {Candidate candidate;personal::Binding binding;personal::StarterKit kit;pending_inventory::Roster party;};
     std::optional<Owner> owner_;
     std::optional<Armed> armed_;
@@ -167,7 +167,32 @@ public:
             first_=First{c,*binding,kit,*party};owner_=owner;positive_=true;return true;
         }catch(...){fence();return false;}
     }
+    // A sibling receipt was produced by the SAME actual pristine group
+    // publication. Its independent pre-body ruck audit may initialize fresh
+    // native condition only AFTER the primary has armed that exact common
+    // image. This is not a second arm or a recreated receipt from disk.
+    bool confirm_secondary_first(const Owner& owner,Life life,const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt)noexcept{
+        // The outstanding native body attempt consumes its own receipt even
+        // on a stale/failed gate. No later body may retry the same proof.
+        struct Burn{pending_inventory::FirstEnrollment& receipt;bool accepted{};~Burn(){if(!accepted)receipt.invalidate();}} burn{receipt};
+        try{
+            if(!receipt.secondary()||first_||!armed_||!armed_->pristine_first||!positive_||!owner_||!owner_->same(owner)||life!=Life::alive||
+               !(armed_->candidate.package.base==base)||!armed_->candidate.managed_supplies||armed_->party.size()<2||
+               matching_binding(receipt.binding(),armed_->member.key)||!native_source(owner,armed_->candidate))return false;
+            pending_inventory::Members party;
+            const auto group=local_checkpoint(armed_->candidate,&party);
+            if(!group||!matching_member(armed_->member,*group)||!pending_inventory::same_members(armed_->party,party))return false;
+            const auto* row=pending_inventory::select_member(party,receipt.binding());
+            // Every profile was created together in the exact original
+            // pristine group, not a later or individually inferred starter.
+            if(!row||row->expected_revision!=1||!(row->state==personal::managed_recipe(personal::StarterKit::managed_supplies))||
+               std::any_of(party.begin(),party.end(),[](const auto& member){return member.expected_revision!=1||
+                   !(member.state==personal::managed_recipe(personal::StarterKit::managed_supplies));}))return false;
+            return burn.accepted=receipt.consume(key(armed_->candidate.package),*row);
+        }catch(...){return false;}
+    }
     bool confirm_first(const Owner& owner,Life life,const bootstrap::BaselineId& base,pending_inventory::FirstEnrollment& receipt)noexcept{
+        if(receipt.secondary())return confirm_secondary_first(owner,life,base,receipt);
         if(!first_)return false;
         // A stale native owner, unexpected cohort or failed re-read consumes
         // the one reservation. Do not repair it from a later disk state.
@@ -183,7 +208,7 @@ public:
                 std::any_of(party.begin(),party.end(),[&](const auto& member){
                     return member.expected_revision!=1||!(member.state==personal::managed_recipe(saved->kit));})||
                 !receipt.consume(key(saved->candidate.package),*group))return false;
-            armed_=Armed{std::move(saved->candidate),std::move(*group),std::move(party)};return true;
+            armed_=Armed{std::move(saved->candidate),std::move(*group),std::move(party),true};return true;
         }catch(...){return false;}
     }
     // Read-only owner-frame eligibility for an experimental native action

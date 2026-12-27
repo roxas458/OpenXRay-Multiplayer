@@ -718,7 +718,7 @@ bool managed_first_enrolled(const bootstrap::BaselineId& base,pending_inventory:
         if(!session()||r.managed_frozen||!r.package||!(r.package->base==base)||!pending_inventory::managed_requested())return false;
         if(const auto owner=observer_owner())
             if(r.observer_checkpoint.confirm_first(*owner,observer_life(g_actor->GetfHealth()),base,receipt)){
-                Msg("OXRMP: first paired private native ruck verified; common recovery armed generation %u",base.generation);return true;
+                Msg(receipt.secondary()?"OXRMP: first secondary native ruck verified against armed generation %u":"OXRMP: first paired private native ruck verified; common recovery armed generation %u",base.generation);return true;
             }
     }catch(...){}
     return false;
