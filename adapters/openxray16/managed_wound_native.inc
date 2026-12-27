@@ -156,22 +156,23 @@ bool CActorCondition::OXRMP_RestorePsyHealth(CActor* owner,u32 word)noexcept{
     if(!current||*current!=word){m_fPsyHealth=mw::value(*old);return false;}
     return true;
 }
-bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche,float radiation_restore,const CCustomOutfit* armor,float medusa_due,bool worn_medicine_paid,bool worn_radiation_paid,bool worn_belt_food_paid)noexcept{
+bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleeding_restore,float health_restore,bool metabolism,bool psyche,float radiation_restore,const CCustomOutfit* armor,float medusa_due,bool worn_medicine_paid,bool worn_radiation_paid,bool worn_belt_consumable_paid)noexcept{
     const auto base=m_change_v.m_fV_WoundIncarnation,health_base=m_change_v.m_fV_HealthRestore,rad_base=m_change_v.m_fV_Radiation;
     // The exact committed stock skin has all five native outfit restore
     // coefficients zero. Only its separately paid H/K native owner timer
     // may add original positive HP/bleeding and anti-rad restoration.
-    // The verified original food's only timed coefficient is HP. The
-    // exact active Medusa's only nonzero native restore is radiation.
-    // Preserve the prior queued artifact delta in the stock radiation pass.
+    // Original food contributes HP only. Original anti-rad contributes
+    // only a positive radiation decay coefficient. The exact Medusa's
+    // previous negative dose remains a separate pending delta until the
+    // stock radiation update subtracts the current paid decay coefficient.
     if(worn_radiation_paid&&!worn_medicine_paid)return false;
-    if(worn_belt_food_paid){
+    if(worn_belt_consumable_paid){
         const auto rate=oxrmp::managed_supply::private_medusa_belt_rate(owner);
-        if(!worn_medicine_paid||worn_radiation_paid||!armor||!rate||
+        if(!worn_medicine_paid||!armor||!rate||
            *rate!=oxrmp::managed_medusa_belt::stock_rate||!metabolism||!psyche||GodMode()||
-           bleeding_restore!=0.f||radiation_restore!=0.f)return false;
+           bleeding_restore!=0.f||(radiation_restore!=0.f&&!worn_radiation_paid))return false;
     }
-    if(worn_medicine_paid&&(!armor||!owner||(!worn_belt_food_paid&&(!owner->inventory().m_belt.empty()||medusa_due!=0.f))||
+    if(worn_medicine_paid&&(!armor||!owner||(!worn_belt_consumable_paid&&(!owner->inventory().m_belt.empty()||medusa_due!=0.f))||
        (radiation_restore!=0.f&&!worn_radiation_paid)))return false;
     if(armor&&(bleeding_restore!=0.f||health_restore!=0.f||radiation_restore!=0.f)&&!worn_medicine_paid)return false;
     if(!std::isfinite(medusa_due)||medusa_due>0.f||
@@ -189,9 +190,13 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     // coexistence lane. Entry proof guarantees zero native pending delta;
     // the external V13 clock supplies the only prior queued artifact dose.
     float expected_belt_rad=GetRadiation();
-    if(worn_belt_food_paid){
+    if(worn_belt_consumable_paid){
         float delta=medusa_due;
-        if(expected_belt_rad>0.f)delta-=rad_base*seconds;
+        float rate=rad_base;
+        if(radiation_restore>0.f)rate+=radiation_restore;
+        // Stock UpdateRadiation tests the current condition, NOT the
+        // pending artifact delta. Retain the order and exact float result.
+        if(expected_belt_rad>0.f)delta-=rate*seconds;
         expected_belt_rad+=delta;clamp(expected_belt_rad,0.f,m_fRadiationMax);
         if(!std::isfinite(expected_belt_rad))return false;
     }
@@ -244,7 +249,7 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     SetConditionDeltaTime(0.f);
     // Terminal HP still goes through the existing actual managed-life edge;
     // psyche is never interpreted as an artificial actor death.
-    return (!worn_belt_food_paid||mw::bits(GetRadiation())==mw::bits(expected_belt_rad))&&psy_delta_exact&&meta::capture_psy(GetPsyHealth())==expected_psy_word&&std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||
+    return (!worn_belt_consumable_paid||mw::bits(GetRadiation())==mw::bits(expected_belt_rad))&&psy_delta_exact&&meta::capture_psy(GetPsyHealth())==expected_psy_word&&std::isfinite(GetHealth())&&std::isfinite(GetPower())&&(!owner->g_Alive()||
         (OXRMP_CaptureWounds(owner,armor).has_value()&&(!metabolism||OXRMP_CaptureMetabolism(owner,armor).has_value())));
 }
 #include "managed_clock_change_native.hpp"
@@ -324,22 +329,22 @@ bool HostParticipant::advance_wound_clock(u64 step)noexcept{
         // GodMode freezes normal boosters, except stock AF_GODMODE_RT.
         const bool worn_paid=armor&&wound_medicine_.active();
         const bool worn_rad_paid=worn_paid&&worn_medicine_radiation_paid_;
-        const bool worn_belt_food_paid=worn_paid&&worn_medicine_belt_!=0;
-        if(worn_belt_food_paid&&(!ruck_||ruck_->exact_active_medusa_belt()!=std::optional<u16>{worn_medicine_belt_}||
-           wound_medicine_.bleeding_active()||wound_medicine_.radiation_active()))return false;
+        const bool worn_belt_consumable_paid=worn_paid&&worn_medicine_belt_!=0;
+        if(worn_belt_consumable_paid&&(!ruck_||ruck_->exact_active_medusa_belt()!=std::optional<u16>{worn_medicine_belt_}||
+           wound_medicine_.bleeding_active()))return false;
         if(wound_medicine_.active()&&(worn_medicine_armor_!=armor||
            (worn_paid&&(!worn_medicine_role_.same(active_role_)||worn_medicine_radiation_paid_!=wound_medicine_.radiation_active()||
-                       !ruck_||(!worn_belt_food_paid&&(ruck_->medusa_delta_pending()||
+                       !ruck_||(!worn_belt_consumable_paid&&(ruck_->medusa_delta_pending()||
                        !actor_->inventory().m_belt.empty()))||GodMode()))))return false;
         const auto restore=wound_medicine_.advance(seconds,level->GetGameTimeFactor(),!GodMode()||psActorFlags.test(AF_GODMODE_RT));
         std::optional<managed_supply::StockRuck::MedusaTick> medusa;
         if(ruck_&&ruck_->medusa_clock_known()){
             if(!metabolism_clock_bound_||!psy_clock_bound_)return false;
             medusa=ruck_->plan_medusa_tick(seconds);if(!medusa||
-               (worn_belt_food_paid&&medusa->belt!=worn_medicine_belt_)||
-               ((medusa->belt||medusa->due!=0.f)&&(GodMode()||(wound_medicine_.active()&&!worn_belt_food_paid))))return false;
+               (worn_belt_consumable_paid&&medusa->belt!=worn_medicine_belt_)||
+               ((medusa->belt||medusa->due!=0.f)&&(GodMode()||(wound_medicine_.active()&&!worn_belt_consumable_paid))))return false;
         }else if(!actor_->inventory().m_belt.empty())return false;
-        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid,worn_rad_paid,worn_belt_food_paid))return false;
+        if(!restore||!actor_->conditions().OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid,worn_rad_paid,worn_belt_consumable_paid))return false;
         if(worn_paid)worn_medicine_radiation_paid_=wound_medicine_.radiation_active();
         if(!wound_medicine_.active()){worn_medicine_armor_=nullptr;worn_medicine_role_={};worn_medicine_radiation_paid_=false;worn_medicine_belt_=0;}
         if(medusa&&!ruck_->commit_medusa_tick(*medusa))return false; // no retry of uncertain native condition effect

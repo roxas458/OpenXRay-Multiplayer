@@ -57,7 +57,7 @@ assert 'BoostRadiationRestore(const float value) { m_change_v.m_fV_Radiation += 
 w=(q/'managed_wound_native.inc').read_text()
 ordered(w,'BoostHpRestore(health_restore)','CEntityCondition::UpdateHealth();','BoostRadiationRestore(radiation_restore);',
         'CEntityCondition::UpdateRadiation();','m_change_v.m_fV_Radiation=rad_base;',
-        'wound_medicine_.advance','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid,worn_rad_paid,worn_belt_food_paid)')
+        'wound_medicine_.advance','OXRMP_TickWounds(actor_,seconds,restore->bleeding,restore->hp,metabolism_clock_bound_,psy_clock_bound_,restore->radiation,armor,medusa?medusa->due:0.f,worn_paid,worn_rad_paid,worn_belt_consumable_paid)')
 assert 'wound_medicine_.active()||r->managed->medkit_fault)return false' in (q/'native_guest_registry.hpp').read_text()
 if bool(a.configs)!=bool(a.scripts):p.error('supply both private references or neither')
 if a.configs:
@@ -83,6 +83,10 @@ if a.configs:
             # food coexistence lane, not active radiation or wound medicine.
             assert float(merged['eat_satiety'])>0 and float(merged['boost_health_restore'])>0
             assert all(float(merged.get(k,0))==0 for k in ('eat_health','eat_power','eat_radiation','eat_max_power','wounds_heal_perc','eat_alcohol'))
+        if name=='antirad':
+            assert float(merged['boost_radiation_restore'])>0
+            # No immediate dose is folded into the queued V13 artifact delta.
+            assert all(float(merged.get(k,0))==0 for k in ('eat_health','eat_power','eat_satiety','eat_radiation','eat_max_power','wounds_heal_perc','eat_alcohol'))
     with zipfile.ZipFile(a.scripts) as z:
         reg=z.read('scripts/class_registrator.script').decode('cp1251')
         assert re.search(r'cs_register\s*\(\s*object_factory\s*,\s*"CFoodItem"\s*,\s*"se_item.se_eatable"\s*,\s*"S_FOOD"\s*,\s*"obj_food_s"\s*\)',reg)

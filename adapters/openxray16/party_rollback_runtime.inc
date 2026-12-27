@@ -120,7 +120,7 @@ bool remote_vote_event(std::uint64_t id)noexcept{return (id&tag_mask)==remote_vo
 void restore_remote_cross_options()noexcept;
 void cancel_remote_manual()noexcept{
     restore_remote_cross_options();
-    if(remote_manual)native::cancel_remote_load_vote(remote_manual->ticket());
+    if(remote_manual&&!remote_manual->sole_host())native::cancel_remote_load_vote(remote_manual->ticket());
     remote_manual.reset();
 }
 
@@ -1115,21 +1115,42 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
     }catch(...){return {};}
 }
 }
+namespace {
+// No active OR voter, *and* no pending/retiring native owner, local stock
+// participant/client or incomplete physical transport socket. Existing
+// private member profiles may be dormant; absence alone is not consent
+// from a guest and must never manufacture a zero-member network ballot.
+bool sole_remote_manual_current()noexcept{
+    return menu_host_marked()&&!dropin_local::opt_in()&&!native_guest_host_runtime::remote_manual_load_required()&&
+        impl::private_owner_retired()&&native::remote_load_no_guests();
+}
+}
 bool manual_remote_load_server_blocked() noexcept{
-    return impl::remote_manual.has_value()||(menu_host_package_requested()&&native::is_host()&&native::shared_campaign()&&
-        native_guest_host_runtime::remote_manual_load_required());
+    if(impl::remote_manual)return true;
+    if(!menu_host_package_requested()||!native::is_host()||!native::shared_campaign())return false;
+    if(native_guest_host_runtime::remote_manual_load_required())return true;
+    if(!menu_host_marked()||dropin_local::opt_in())return false;
+    // Existing enrolled personal namespace cannot vanish simply because
+    // all its owners are disconnected. Unknown/inaccessible namespace is
+    // also not pristine. Initial unbound/host-only stock play is unchanged.
+    const auto transfer=host_package_directory();
+    return transfer.empty()||!menu_host_route::no_private_members(transfer);
 }
 bool manual_remote_load_requested(const char* local_slot) noexcept{
     using namespace impl;
-    if(!manual_remote_load_server_blocked())return false; // original single-player/absent-party path remains
+    if(!manual_remote_load_server_blocked())return false; // original solo/pristine host remains
     try{
         if(cancelled_cross_reply&&!(cancelled_cross_reply->history==native_reader_world()))cancelled_cross_reply.reset();
         if(cancelled_cross_reply){notify("Wait for the cancelled stock load response.",u8"Дождитесь ответа отменённой загрузки.");return true;}
-        if(remote_manual){notify("A common-load vote is already pending.",u8"Голосование за общую загрузку уже идёт.");return true;}
+        if(remote_manual){notify("A common-load request is already pending.",u8"Запрос общей загрузки уже выполняется.");return true;}
+        const bool sole_host=!native_guest_host_runtime::remote_manual_load_required();
+        if(sole_host&&!sole_remote_manual_current()){
+            notify("Wait for pending or departing players before loading.",u8"Дождитесь завершения подключения или выхода участников перед загрузкой.");return true;
+        }
         if(!local_slot||!remote_manual_load::local_slot_ok(local_slot)||!FS.path_exist("$game_saves$")||
            !FS.get_path("$game_saves$")->m_Path||std::strlen(FS.get_path("$game_saves$")->m_Path)+std::strlen(local_slot)+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path)||
            native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||
-           remote_vote_serial>=UINT32_MAX||!native_guest_host_runtime::remote_manual_load_required())return true;
+           remote_vote_serial>=UINT32_MAX)return true;
         const auto source=host_local_package();const auto proof=host_world_proof();const auto owner=host_writer_scope();
         const auto history=native_reader_world();const auto transfer=host_package_directory();
         if(!source||!proof||!owner.valid()||!history.scene||!history.load||transfer.empty())return true;
@@ -1143,7 +1164,16 @@ bool manual_remote_load_requested(const char* local_slot) noexcept{
         if(!(host_writer_scope()==owner)||!(native_reader_world()==history)||native_checkpoint_inputs_blocked(false,true))return true;
         const auto ticket=remote_vote_tag|++remote_vote_serial;
         const auto target_base=target->package().base;
-        remote_manual.emplace(std::move(*target),*source,owner,history,ticket,now());
+        remote_manual.emplace(std::move(*target),*source,owner,history,ticket,now(),sole_host);
+        if(sole_host){
+            // Actual local selection is the only present player's consent.
+            // Queue immediately like ordinary stock Load, even if the
+            // no-guest Main Menu is still paused. Every later native boundary
+            // independently rechecks absence before touching the world.
+            if(!sole_remote_manual_current()||!remote_manual->queue(now())){cancel_remote_manual();return true;}
+            Engine.Event.Defer("Game:QuickLoad",size_t(xr_strdup(remote_manual->target().slot().c_str())),remote_manual->ticket());
+            notify("Loading verified common save; absent profiles are retained.",u8"Загрузка проверенного общего сохранения. Профили отсутствующих участников сохранены.");return true;
+        }
         if(!native::begin_remote_load_vote(target_base,ticket,remote_manual->pin())){
             cancel_remote_manual();notify("Common-load vote unavailable: wait until every active guest is ready.",u8"Голосование недоступно: дождитесь готовности всех участников.");return true;
         }
@@ -1174,7 +1204,8 @@ bool authorize_remote_manual_event(const char* local_slot,std::uint64_t event,bo
         if(group.status!=personal::Status::restored){cancel_remote_manual();return false;}
         const remote_live_group_save::Source live{{source->target,source->world,source->campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},current,group.members};
         if(!native_guest_host_runtime::capture_remote_checkpoint(live)||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||
-           !remote_manual->authorize(local_slot,event,now())||!native::consume_remote_load_vote(remote_manual->target().package().base,event)){
+           !remote_manual->authorize(local_slot,event,now())||
+           (remote_manual->sole_host()? !sole_remote_manual_current():!native::consume_remote_load_vote(remote_manual->target().package().base,event))){
             cancel_remote_manual();return false;
         }
         return true; // existing exact native inverse and stock QuickLoad or cross-map dispatch follow
@@ -1252,7 +1283,8 @@ bool manual_remote_load_stock_allowed(const char* slot,std::uint32_t sender)noex
     using namespace impl;
     if(!manual_remote_load_server_blocked())return true;
     try{
-        if(!remote_manual||!remote_manual->server_expected(slot,now())||!psNET_direct_connect||!g_pGameLevel||!Level().Server)return false;
+        if(!remote_manual||!remote_manual->server_expected(slot,now())||!psNET_direct_connect||!g_pGameLevel||!Level().Server||
+           (remote_manual->sole_host()&&!sole_remote_manual_current()))return false;
         const auto source=host_local_package();const auto owner=host_writer_scope();const auto* local=Level().Server->GetServerClient();
         return source&&local&&local->flags.bLocal&&local->flags.bConnected&&local->ID.value()==sender&&
             Level().Server->ID_to_client(local->ID)==local&&remote_manual->same_source(*source,owner,native_reader_world());
@@ -1270,7 +1302,7 @@ bool manual_remote_load_client_expected(const char* slot)noexcept{
         if(remote_manual)remote_manual->note_response(slot);
         const auto source=host_local_package();
         return remote_manual&&source&&engine()&&Level().Server&&remote_manual->same_source(*source,host_writer_scope(),native_reader_world())&&
-            remote_manual->client_expected(slot,now());
+            (!remote_manual->sole_host()||sole_remote_manual_current())&&remote_manual->client_expected(slot,now());
     }catch(...){return false;}
 }
 bool manual_remote_load_cross_departing(const char* slot,const char* level,const char* options)noexcept{
@@ -1278,7 +1310,8 @@ bool manual_remote_load_cross_departing(const char* slot,const char* level,const
     try{
         const auto source=host_local_package();const auto owner=host_writer_scope();
         if(!remote_manual||!source||!remote_manual->same_source(*source,owner,native_reader_world())||
-           native::remote_load_vote_progress(remote_manual->target().package().base,remote_manual->ticket())!=native::RemoteLoadVote::unanimous||
+           (remote_manual->sole_host()? !sole_remote_manual_current():
+            native::remote_load_vote_progress(remote_manual->target().package().base,remote_manual->ticket())!=native::RemoteLoadVote::unanimous)||
            native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||!remote_manual->depart(slot,level,options,now())){
             cancel_remote_manual();return false;
         }
@@ -1876,7 +1909,7 @@ void remote_manual_tick(std::uint64_t t){
             return;
         }
         if(remote_manual->phase()==Phase::queued||remote_manual->phase()==Phase::dispatched){
-            if(remote_manual->expired(t))cancel_remote_manual();return;
+            if(remote_manual->expired(t)||(remote_manual->sole_host()&&!sole_remote_manual_current()))cancel_remote_manual();return;
         }
         if(remote_manual->phase()==Phase::failed){if(!remote_manual->pinned())cancel_remote_manual();return;}
         if(remote_manual->phase()!=Phase::loaded)return;
@@ -1894,7 +1927,7 @@ void remote_manual_tick(std::uint64_t t){
         const bool entered=remote_manual&&remote_manual->phase()==Phase::entered;
         if(wrote&&entered)host_save_completed();else personal_checkpoint_native::finish(false);
         r.rejoin_writing=false;cancel_remote_manual();
-        if(r.package&&r.package->base.generation>generation)notify("Voted common save restored and a fresh join snapshot verified.",u8"Общее сохранение загружено, новый снимок входа подтверждён.");
+        if(r.package&&r.package->base.generation>generation)notify("Common save restored and a fresh join snapshot verified.",u8"Общее сохранение загружено, новый снимок входа подтверждён.");
         else notify("Loaded common save; save again to verify a new join snapshot.",u8"Общее сохранение загружено. Сохраните игру снова для нового снимка входа.");
     }catch(...){personal_checkpoint_native::finish(false);r.rejoin_writing=false;cancel_remote_manual();}
 }

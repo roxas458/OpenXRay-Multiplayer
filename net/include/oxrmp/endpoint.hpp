@@ -228,7 +228,8 @@ public:
     bool capture_checkpoint_native_scene()const noexcept;
     void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
         const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions={},
-        const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={});
+        const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={},
+        const party_gait::HostAnimation& host_animation={});
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT 1
     bool capture_checkpoint_native_death()const noexcept;
     std::vector<corpse_pose::Position> checkpoint_native_death_interests()const;
@@ -269,6 +270,7 @@ public:
     std::optional<native_party_sleep::State> checkpoint_native_sleep_view(const native_guest_role::LocalSource&)const;
     bool answer_checkpoint_native_sleep(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);
     bool checkpoint_native_load_vote_active()const noexcept; // local stock mutation guard, not consent or permission
+    bool checkpoint_native_no_guests()const noexcept; // exact empty physical transport cohort, not a vote
     std::optional<remote_native_load_vote::State> checkpoint_native_load_vote_view(const native_guest_role::LocalSource&)const;
     bool answer_checkpoint_native_load_vote(const native_guest_role::LocalSource&,std::uint64_t ticket,bool consent);
 #define OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT 1

@@ -47,6 +47,28 @@ bool Endpoint::checkpoint_native_load_vote_active()const noexcept{
     if(p_->server){p_->checkpoint_load_vote_refresh(Clock::now());return p_->checkpoint_load_vote&&p_->checkpoint_load_vote->ballot.blocked();}
     return p_->checkpoint_load_vote_blocks_guest();
 }
+// Read-only absence witness for the already enrolled host's ordinary local
+// load. Incomplete sockets and pending handshakes are not absent players.
+// A configured credential is not a connection. No zero-member ballot is
+// constructed, and no new admission or transport authority is minted.
+bool Endpoint::checkpoint_native_no_guests()const noexcept{
+    try{
+        if(!p_->server||!is_ready()||p_->checkpoint_only||p_->dropin||p_->relay||p_->probe_host||
+           !p_->local_control_address||p_->self!=1||!p_->ground_open()||p_->travel_frozen||p_->dialogue_blocked||
+           !p_->host||!p_->members.empty()||!p_->probes.empty()||!p_->checkpoint_peers.empty()||
+           p_->checkpoint_sleep_active()||(p_->checkpoint_load_vote&&p_->checkpoint_load_vote->ballot.blocked())||
+           !p_->checkpoint_load_vote_controls_clear(Clock::now()))return false;
+        const auto disconnected=[](const ENetHost* host){
+            if(!host)return false;
+            for(std::size_t n=0;n<host->peerCount;++n)if(host->peers[n].state!=ENET_PEER_STATE_DISCONNECTED)return false;
+            return true;
+        };
+        if(!disconnected(p_->host))return false;
+        if(p_->checkpoint_listener||p_->checkpoint_attachment||p_->checkpoint_source)
+            return p_->checkpoint_attached_current()&&p_->checkpoint_source_current()&&disconnected(p_->checkpoint_listener);
+        return true; // no secondary listener currently exists
+    }catch(...){return false;}
+}
 std::optional<remote_native_load_vote::State> Endpoint::checkpoint_native_load_vote_view(const native_guest_role::LocalSource& owner)const{
     namespace rv=remote_native_load_vote;
     try{

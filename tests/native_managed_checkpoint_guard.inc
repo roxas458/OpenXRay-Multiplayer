@@ -98,7 +98,7 @@ struct Participant {
         return true;
     }
 };
-struct CSE {float hp=1.f;void set_health(float x){hp=x;}float get_health()const{return hp;}};
+struct CSE {float hp=1.f;std::uint16_t killer=UINT16_MAX;void set_health(float x){hp=x;}float get_health()const{return hp;}std::uint16_t get_killer_id()const{return killer;}};
 struct Managed {
     struct ManagedIdentity {u64 birth,grant,role;};
     struct Exact {std::optional<ManagedIdentity> managed;lifetime::Mark actor_life;NativeActor* actor;party_profile::World world;
@@ -147,7 +147,7 @@ struct Registry {
     bool checkpoint_managed_ruck(unsigned h,const Lease&,const personal::Binding&,u64 step){
         ++custody_checks;const auto* row=find(h);
         return custody_current&&row&&row->participant->step==step&&!row->managed->wound_capture_fault&&
-            guest_motion::living_health(row->participant->actor.hp)==guest_motion::living_health(row->actor->hp);
+            row->participant->actor.hp==row->actor->hp&&guest_motion::living_health(row->participant->actor.hp)==guest_motion::living_health(row->actor->hp);
     }
     /*NATIVE_LIFE*/
 #define OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE 1
@@ -321,7 +321,7 @@ int main(int argc,char** argv){
     row.managed->medkit_fault=true;CHECK(party_rollback::native_write_blocked()&&!r.managed_frozen);
     row.managed->medkit_fault=false;
     row.participant->actor.hp=0.0025f;CHECK(!party_rollback::native_write_blocked());
-    CHECK(guest_motion::living_health(row.actor->hp)==guest_motion::living_health(row.participant->actor.hp));
+    CHECK(row.actor->hp==row.participant->actor.hp&&guest_motion::living_health(row.actor->hp)==guest_motion::living_health(row.participant->actor.hp));
     const auto wound_ticks=row.participant->wound_ticks;
     if(wound_case||fault_case){
         if(wound_case)registry.endpoint_.ack.reset();

@@ -247,13 +247,14 @@ bool remote_consumption_ready(Row& r,const personal::State& state,u64 step,perso
     const auto* armor=r.participant->committed_jacket();const auto role=r.managed->role_life.mark();
     const auto& custody=r.managed->remote_active->custody;
     if(bool(armor)!=bool(state.native_worn))return false;
-    if(state.belt&&(!armor||!custody.belt_food_source(role,state)||
+    if(state.belt&&(!armor||!custody.belt_consumable_source(role,state)||
        r.managed->ruck->exact_active_medusa_belt()!=std::optional<u16>{state.belt}))return false;
     if(armor&&((!state.belt&&!custody.worn_medicine_source(role,state))||
        r.managed->ruck->exact_worn_jacket([&](const auto& e){return exact_supply(r,e);},
           [&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);})!=armor))return false;
     const auto recipe=managed_consumable::installed_recipe(kind);
-    return recipe&&(state.belt?(managed_consumable::belt_food_recipe(*recipe)&&debit::project_belt_food(state,kind,1).has_value()):
+    return recipe&&(state.belt?(managed_consumable::belt_consumable_recipe(*recipe)&&
+        (kind==personal::Kind::antirad?debit::project_belt_antirad(state,kind,1):debit::project_belt_food(state,kind,1)).has_value()):
         (armor?debit::project_worn_consumable(state,kind,1):debit::project(state,kind,1)).has_value())&&
         r.participant->preview_metabolism_supply(step,*recipe,armor).has_value();
 }
@@ -699,7 +700,7 @@ native_guest_action::Outcome consume_remote_metabolism_supply(Row& r,const perso
     if(!na::consume_verb(verb)||!managed_supply::reload::journal().owns(role)||bool(before.native_worn)!=bool(armor)||before.detector||
        !before.metabolism||!before.wounds||(!before.belt&&bag.medusa_delta_pending())||
        (armor&&!before.belt&&!custody.worn_medicine_source(role,before)))return denied;
-    if(before.belt&&(!armor||!custody.belt_food_source(role,before)||
+    if(before.belt&&(!armor||!custody.belt_consumable_source(role,before)||
        bag.exact_active_medusa_belt()!=std::optional<u16>{before.belt}))return denied;
     const auto current=remote_inventory_capture(r,step);if(!current||!(*current==before))return denied;
     const auto kind=na::extended_kinds[na::consume_index(verb)];const auto count=managed_supply::world_drop::count_kind(before,kind);
@@ -707,7 +708,7 @@ native_guest_action::Outcome consume_remote_metabolism_supply(Row& r,const perso
     const auto exact=[&](const auto& e){return exact_supply(r,e);};
     const auto owned=[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);};
     const auto remove=[&](auto& e,const auto& t){return remove_supply(r,e,t);};
-    const auto mode=before.belt?debit::Mode::belt_food:armor?debit::Mode::worn_consumable:debit::Mode::ordinary;
+    const auto mode=before.belt?(kind==personal::Kind::antirad?debit::Mode::belt_antirad:debit::Mode::belt_food):armor?debit::Mode::worn_consumable:debit::Mode::ordinary;
     bool paid=false;
     try{
         if(armor&&bag.exact_worn_jacket(exact,owned)!=armor)return denied;
@@ -716,7 +717,7 @@ native_guest_action::Outcome consume_remote_metabolism_supply(Row& r,const perso
         auto* item=object?smart_cast<CInventoryItem*>(object):nullptr;
         if(!item||&item->object()!=object||object->ID()!=plan->units.front().native||object->H_Parent()!=p.actor_||
            item->m_pInventory!=&p.actor_->inventory())return denied;
-        const auto recipe=managed_consumable::selected_recipe(*object,kind);if(!recipe||(before.belt&&!managed_consumable::belt_food_recipe(*recipe)))return denied;
+        const auto recipe=managed_consumable::selected_recipe(*object,kind);if(!recipe||(before.belt&&!managed_consumable::belt_consumable_recipe(*recipe)))return denied;
         const auto effect=p.preview_metabolism_supply(step,*recipe,armor);if(!effect)return denied;
         const auto hp=guest_motion::living_health(managed_wound::value(effect->health_bits));if(!hp)return denied;
         auto expected=plan->after;expected.health=*hp;expected.metabolism=effect->metabolism;expected.wounds=effect->wounds;

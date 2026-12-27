@@ -48,7 +48,7 @@ conditions=read(a+"remote_inventory_registry.inc")
 ordered(conditions,"remote_condition_members","checkpoint_native_condition_party","rows_.begin()","remote_inventory_world","remote_inventory_receipt","acknowledged_motion",
         "remote_condition_row","solved_body_observation","verified_managed_motion_scope","living_health","sample->solved.step")
 ordered(reg,"remote_sleep_members(){return remote_condition_members();}","remote_sleep_row","remote_condition_row(lease)",
-        "stationary&&","remote_pending_mode_)return remote_sleep_row(lease,true)","sleep_inventory","remote_inventory_capture","managed_medkit_inventory")
+        "stationary&&","remote_pending_mode_)return remote_sleep_row(lease,true)","sleep_inventory","remote_inventory_capture","complete_supply_scene(r)","r.managed->ruck->capture","managed_checkpoint_state(*state)")
 ordered(reg,"with_remote_sleep_party","frame_active_=true","remote_sleep_party_current(expected)&&cb(*this,expected)&&remote_sleep_party_current(expected)",
         "visit_remote_sleep_party","remote_sleep_members","remote_sleep_row(member.lease,true)")
 ordered(reg,"sleep_prepare(","sleep_inventory(*row,step)","bag->wounds->rows.empty()","bag->metabolism->radiation_bits","prepare_sleep",

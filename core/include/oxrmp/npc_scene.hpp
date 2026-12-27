@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/appearance.hpp"
+#include "oxrmp/party_gait.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include <algorithm>
 #include <bitset>
@@ -62,10 +63,11 @@ inline std::optional<HostActor> capture_host(std::string_view name,const std::ar
 }
 struct HostFrame {bootstrap::Token token;std::uint32_t sequence{};std::optional<HostActor> actor;};
 constexpr auto host_preview_period=std::chrono::milliseconds(70);
-// Local presentation metadata only. Wire remains the exact original
-// singleton host body, with no fabricated canonical agent ID or clock.
+// Local presentation metadata. Legacy ON host wire remains exact; signed
+// OY may attach an actual stock visual witness to this same singleton.
 struct HostImage {std::uint32_t sequence{};HostActor actor;
-    std::chrono::steady_clock::time_point received{};std::chrono::milliseconds nominal=host_preview_period;};
+    std::chrono::steady_clock::time_point received{};std::chrono::milliseconds nominal=host_preview_period;
+    party_gait::HostAnimation animation{};};
 class HostMirror {
     std::uint32_t sequence_{};std::optional<HostImage> view_;
 public:

@@ -33,6 +33,16 @@ inline bool belt_food_recipe(const Recipe& r)noexcept{
     return (r.kind==personal::Kind::bread||r.kind==personal::Kind::sausage||r.kind==personal::Kind::tin)&&belt_food_values(r.values)&&
         r.timed&&managed_medkit::valid(*r.timed)&&r.timed->rate>0.f&&r.timed->radiation_rate==0.f&&r.timed->bleeding_rate==0.f&&r.timed->immediate==0.f&&r.timed->wounds==0.f;
 }
+// The exact original anti-rad has no immediate condition change; its
+// positive timed radiation restore is a rate, not an instant artifact delta.
+inline bool belt_antirad_values(const SMedicineInfluenceValues& v)noexcept{
+    return instant(v)&&v.fHealth==0.f&&v.fRadiation==0.f&&v.fPower==0.f&&v.fMaxPowerUp==0.f&&v.fWoundsHeal==0.f&&v.fSatiety==0.f;
+}
+inline bool belt_antirad_recipe(const Recipe& r)noexcept{
+    return r.kind==personal::Kind::antirad&&belt_antirad_values(r.values)&&r.timed&&managed_medkit::valid(*r.timed)&&
+        r.timed->radiation_rate>0.f&&r.timed->rate==0.f&&r.timed->bleeding_rate==0.f&&r.timed->immediate==0.f&&r.timed->wounds==0.f;
+}
+inline bool belt_consumable_recipe(const Recipe& r)noexcept{return belt_food_recipe(r)||belt_antirad_recipe(r);}
 // Stock CInventory::Eat may invoke a mod's global inventory callback. Raw
 // inspection only; no executing a hook, auto-loading a script or Lua lookup
 // with a metatable. Unverified custom consumption must remain unavailable.

@@ -186,6 +186,7 @@ int main(int argc,char** argv){
     while(primary_port<47540&&!primary.listen(primary_port,profile))++primary_port;
     CHECK(primary_port<47540&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,901,
         "127.0.0.1",{host_credential},attachment_owner.mark(),true)&&primary.ready());
+    CHECK(primary.checkpoint_native_no_guests()); // actual solo ordinary host, not a synthetic zero-guest vote
     while(probe_port<47640&&!legacy_probe.listen_dropin(probe_port,profile,902))++probe_port;
     CHECK(probe_port<47640&&legacy_probe.ready()&&
           !legacy_probe.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,903,"127.0.0.1",
@@ -198,6 +199,7 @@ int main(int argc,char** argv){
             reader.poll();if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }return false;};
     CHECK(primary_wait([&]{return normal.is_ready()&&primary.sync_members().size()==1;}));
+    CHECK(!primary.checkpoint_native_no_guests()&&!normal.checkpoint_native_no_guests());
     const auto normal_id=normal.id();const auto primary_world=primary.ground_generation();
     CHECK(primary.id()==1&&primary.is_ready()&&primary_world&&normal_id>1);
     auto wrong_profile=profile;wrong_profile.adapter="openxray16:jupiter";
@@ -645,6 +647,28 @@ int main(int argc,char** argv){
     primary.dialogue_barrier(true); // actual ordinary world's destructive fence
     CHECK(!primary.attached_checkpoint_transfer_listener(replacement_owner.mark())&&primary.active()&&primary.is_ready());
     CHECK(primary.sync_members()==std::vector<std::uint64_t>{normal_after_vote});
+    // No physical guests is stronger than no Ready members. An attached
+    // listener with only a durable invitation is genuinely empty; even an
+    // unfinished authenticated checkpoint socket is not absent. After the
+    // exact disconnect, the host may independently choose a local load.
+    normal.close();reader.close();primary.close();
+    Endpoint no_guest_listener,joining;lifetime::Owner empty_owner,empty_source;
+    CHECK(no_guest_listener.listen(primary_port,profile)&&no_guest_listener.ready()&&
+          no_guest_listener.checkpoint_native_no_guests()&&
+          no_guest_listener.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,908,
+              "127.0.0.1",{host_credential},empty_owner.mark(),true));
+    CHECK(!no_guest_listener.checkpoint_native_no_guests()); // unpublished attachment is not a verified empty source
+    CHECK(no_guest_listener.publish_attached_checkpoint_transfer(empty_owner.mark(),profile,campaign,base,content,immutable,empty_source.mark())&&
+          no_guest_listener.checkpoint_native_no_guests());
+    CHECK(joining.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    auto empty_wait=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
+        while(std::chrono::steady_clock::now()<end){
+            no_guest_listener.poll();joining.poll();if(condition())return true;std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }return false;};
+    CHECK(empty_wait([&]{return joining.checkpoint_transfer_selection().has_value();})&&
+          no_guest_listener.sync_members().empty()&&!no_guest_listener.checkpoint_native_no_guests());
+    joining.close();
+    CHECK(empty_wait([&]{return no_guest_listener.checkpoint_native_no_guests();}));
     std::cout<<"CHECKPOINT_TRANSFER_ENET_OK authenticated distinct exact immutable bytes, live revocation, no Ready\n";
 #endif
 }

@@ -579,9 +579,9 @@ bool sample_managed_life(Row* r,const Lease& lease,const personal::Binding& bind
         // Current stock wound tick may change HP before the inventory action
         // phase. The actual private CSE must agree before any native bag
         // captures State; no separate client-supplied HP projection.
-        const auto read=guest_motion::living_health(hp);if(!read)return false;
-        r->actor->set_health(*read*.001f);
-        if(guest_motion::living_health(r->actor->get_health())!=read)return false;
+        const auto read=guest_motion::living_health(hp);if(!read||r->actor->get_killer_id()!=UINT16_MAX)return false;
+        r->actor->set_health(hp);
+        if(r->actor->get_health()!=hp||guest_motion::living_health(r->actor->get_health())!=read)return false;
     }
     return true;
 }
@@ -625,7 +625,9 @@ bool frame_managed(const Handle& h,const Lease& lease,const personal::Binding& b
         // must agree with the actual movement controller sample.
         const auto actual=r->participant->observe_body(*solved);
         if(!actual||actual->step!=solved->step||!(actual->body==solved->body)||actual->pitch!=solved->pitch)return false;
-        r->actor->apply({actual->body,actual->pitch});r->managed->solved=*solved;
+        const auto native_hp=r->participant->actor_->GetfHealth();
+        if(!r->participant->actor_->g_Alive()||!r->actor->apply({actual->body,actual->pitch},native_hp))return false;
+        r->managed->solved=*solved;
         if(!managed_hooks_.feedback(lease,role,{{actual->body,actual->pitch},actual->step,solved->moving,solved_direction(*solved),actual->rig}))return false;
         if(!verify(h,lease,binding))return false;
         const auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;

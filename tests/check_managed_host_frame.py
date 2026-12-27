@@ -31,7 +31,7 @@ ordered(life,'auto confirmed=','r->actor->set_health(0.f)','party_rollback::mana
         'return confirmed(*edge)','if(!after_alive)return terminal_ack(after)','consume_managed_damage(','apply_static_impact(m.damage_armed','native_life.observe(','return confirmed(*edge)')
 ordered(active,'body_native_exact(current_step)','sample_managed_life(r,lease,binding,current_step)','managed_medkit_step(','controller.observe(')
 write=registry[registry.index('bool managed_checkpoint_clear()'):registry.index('bool close_managed(',registry.index('bool managed_checkpoint_clear()'))]
-ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)','sample_managed_life(r,lease,binding,step)','projectiles.pending()','zones.pending()','medkit.active()','guest_motion::living_health(','r->actor->set_health(*hp*.001f)')
+ordered(write,'frame_active_','verify(h,lease,binding)','body_native_exact(step)','sample_managed_life(r,lease,binding,step)','projectiles.pending()','zones.pending()','medkit.active()','guest_motion::living_health(','r->actor->set_health(native_hp)','r->actor->get_health()!=native_hp')
 # An equal solver step cannot prove that the *game* clock stayed put.
 # A native clock advance or rewind (e.g. original script time jump) after
 # that step must not become a new private bag checkpoint or a retired bag.

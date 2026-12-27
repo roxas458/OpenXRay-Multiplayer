@@ -108,7 +108,7 @@ class HostParticipant final {
     managed_medkit::WoundRestore wound_medicine_;
     const CCustomOutfit* worn_medicine_armor_{}; // pointer identity only, always reborrow committed_jacket()
     lifetime::Mark worn_medicine_role_;
-    u16 worn_medicine_belt_{}; // actual exact logical V13 child; only paid HP-only food
+    u16 worn_medicine_belt_{}; // actual exact logical V13 child; only exact paid food/anti-rad
     bool worn_medicine_radiation_paid_{}; // actual stock antirad timer, never a belt dose
     int damage_difficulty_=-1;
     bool prepare_damage_difficulty();
@@ -158,6 +158,7 @@ class HostParticipant final {
         u8 hours{};
         managed_sleep_condition::Source source;
         bool durable_psy{};
+        const CCustomOutfit* armor{}; // actual committed private outfit, reborrow before the stock skip
     };
     std::optional<SleepCondition> sleep_condition_;
     bool prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy) noexcept;

@@ -4,13 +4,25 @@
 // owner executes only the local stock standing condition portions, under the
 // exact original cooperative sleep transaction; never full UpdateCondition
 // (host camera/tutorial/UI/scripts) or invented time/healing packets.
-std::optional<oxrmp::managed_sleep_condition::Source> CActorCondition::OXRMP_ReadSleepCondition(CActor* owner)noexcept{
+#include "CustomOutfit.h"
+namespace {
+// Stock UpdateArtefactsOnBeltAndOutfit is a separate scheduled contribution.
+// A supported neutral original worn outfit has no such condition delta.
+// Do not silently skip an active belt or any non-zero outfit restoration.
+bool sleep_stock_equipment(const CActor* owner,const CCustomOutfit* armor)noexcept{
+    return owner&&owner->GetOutfit()==armor&&owner->inventory().m_belt.empty()&&
+        (!armor||(armor->m_fHealthRestoreSpeed==0.f&&armor->m_fRadiationRestoreSpeed==0.f&&armor->m_fSatietyRestoreSpeed==0.f&&
+                  armor->m_fPowerRestoreSpeed==0.f&&armor->m_fBleedingRestoreSpeed==0.f));
+}
+}
+std::optional<oxrmp::managed_sleep_condition::Source> CActorCondition::OXRMP_ReadSleepCondition(CActor* owner,const CCustomOutfit* armor)noexcept{
     namespace sleep=oxrmp::managed_sleep_condition;
     try{
-        const auto wounds=OXRMP_CaptureWounds(owner);const auto metabolism=OXRMP_CaptureMetabolism(owner);
-        const auto psyche=OXRMP_CapturePsyHealth(owner);
+        if(!sleep_stock_equipment(owner,armor))return {};
+        const auto wounds=OXRMP_CaptureWounds(owner,armor);const auto metabolism=OXRMP_CaptureMetabolism(owner,armor);
+        const auto psyche=OXRMP_CapturePsyHealth(owner,armor);
         if(!wounds||!metabolism||!psyche||!wounds->rows.empty()||wounds->bleeding||BleedingSpeed()!=0.f||
-           !OXRMP_MetabolismClockReady(owner)||!OXRMP_PsyClockReady(owner)||(owner->MovingState()&mcAnyAction)||
+           !OXRMP_MetabolismClockReady(owner,armor)||!OXRMP_PsyClockReady(owner,armor)||(owner->MovingState()&mcAnyAction)||
            !OnServer()||GameID()!=eGameIDSingle||!CanBeHarmed()||GodMode()||psActorFlags.test(AF_GODMODE_RT)||
            m_fAlcohol!=0.f||m_fPsyHealthMax!=1.f||m_fEntityMorale!=1.f||m_fEntityMoraleMax!=1.f||
            m_fDeltaCircumspection!=0.f||m_fDeltaEntityMorale!=0.f||m_fDeltaTime!=0.f||m_death_effector||
@@ -23,10 +35,10 @@ std::optional<oxrmp::managed_sleep_condition::Source> CActorCondition::OXRMP_Rea
     }catch(...){return {};}
 }
 bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::managed_sleep_condition::Source& source,
-    u64 elapsed,const oxrmp::managed_sleep_condition::Result& expected)noexcept{
+    u64 elapsed,const oxrmp::managed_sleep_condition::Result& expected,const CCustomOutfit* armor)noexcept{
     namespace sleep=oxrmp::managed_sleep_condition;namespace mw=oxrmp::managed_wound;
     try{
-        const auto current=OXRMP_ReadSleepCondition(owner);const auto preview=sleep::project(source,elapsed);
+        const auto current=OXRMP_ReadSleepCondition(owner,armor);const auto preview=sleep::project(source,elapsed);
         if(!current||!(*current==source)||!preview||!(*preview==expected))return false;
         // Exact stock SP UpdateConditionTime converts the entire observed
         // game-time interval to one float. ConditionStand and max-power leak
@@ -51,7 +63,7 @@ bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::mana
         OXRMP_ClampHealthPower();clamp(m_fRadiation,0.f,m_fRadiationMax);
         clamp(m_fEntityMorale,0.f,m_fEntityMoraleMax);clamp(m_fPsyHealth,0.f,m_fPsyHealthMax);
         CEntityCondition::UpdateWounds();SetConditionDeltaTime(0.f);
-        const auto actual=OXRMP_ReadSleepCondition(owner);
+        const auto actual=OXRMP_ReadSleepCondition(owner,armor);
         return actual&&actual->metabolism==expected.metabolism&&mw::bits(actual->health)==expected.health&&
             actual->psy_health_bits==expected.psy_health_bits;
     }catch(...){return false;}
@@ -66,7 +78,13 @@ bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optio
         if(!level||!level->game||!body||!active_role_.alive()||!active_sample_||active_sample_->step!=step||
            before_game<wound_clock_game_||before_game-wound_clock_game_>sleep::drift_ms)return false;
         const auto now=level->GetGameTime();if(now<before_game||now-before_game>sleep::drift_ms)return false;
-        const auto source=actor_->conditions().OXRMP_ReadSleepCondition(actor_);
+        const auto* armor=committed_jacket();
+        // Preserve the actual durable stock outfit, even across a shared
+        // time skip. A previously acquired Medusa clock cannot yet settle
+        // the stock long elapsed artifact tick; never discard that ledger.
+        const auto belt_clock=ruck_->capture_medusa_clock();
+        if(!belt_clock||belt_clock->has_value()||!sleep_stock_equipment(actor_,armor))return false;
+        const auto source=actor_->conditions().OXRMP_ReadSleepCondition(actor_,armor);
         // Preserve V5/older unknown psyche as unknown. Only an independently
         // known V6 private clock and exact bag/native word can recover a
         // depleted guest. A legacy full-psyche sleeper remains full/unknown.
@@ -77,7 +95,7 @@ bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optio
         // and both ends of a bounded ordinary clock-read drift. Commit
         // repeats the prediction at the genuinely observed exact interval.
         if(!sleep::project(*source,elapsed)||!sleep::project(*source,elapsed+sleep::drift_ms))return false;
-        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value()};
+        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value(),armor};
         return true;
     }catch(...){return false;}
 }
@@ -96,10 +114,12 @@ bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game,std::
            wound_clock_step_!=step||wound_clock_game_!=staged.consumed||wound_medicine_.active()||psy_clock_bound_!=staged.durable_psy||
            !sleep::jump(staged.hours,before_game,after_game)||after_game<staged.consumed)return false;
         const auto now=level->GetGameTime();if(now<after_game||now-after_game>sleep::drift_ms)return false;
+        const auto* armor=committed_jacket();const auto belt_clock=ruck_->capture_medusa_clock();
+        if(armor!=staged.armor||!belt_clock||belt_clock->has_value()||!sleep_stock_equipment(actor_,armor))return false;
         const auto elapsed=after_game-staged.consumed;
         const auto expected=sleep::project(staged.source,elapsed);
         if(!expected||(!staged.durable_psy&&expected->psy_health_bits!=managed_metabolism::one)||
-           !actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected))return false;
+           !actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected,armor))return false;
         // The real private condition consumed this exact original time skip.
         // Leave any subsequent ordinary elapsed drift to its next solve.
         // Coordinator still owns complete bag and CSE mirror readback and

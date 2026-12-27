@@ -10,7 +10,7 @@ bool Endpoint::capture_checkpoint_native_scene()const noexcept{
 }
 void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
         const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
-        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses){
+        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation){
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
     try{
         if(!capture_checkpoint_native_scene())return;
@@ -52,6 +52,15 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
             }
             if(!unique)stock.clear();
         }
+        auto animation=host&&complete&&party_gait::valid(host_animation)?host_animation:party_gait::HostAnimation{};
+        if(host_animation.torso.hold!=party_gait::Hold::unknown){
+            const auto gear=stock.find(0);
+            const bool exact_empty=animation.torso.hold==party_gait::Hold::empty&&gear==stock.end();
+            const bool exact_armed=animation.torso.slot&&gear!=stock.end()&&gear->second.held==animation.held&&
+                gear->second.stock.held_model==animation.held_model&&gear->second.addons==animation.addons&&
+                gear->second.stock.kind==native_combat::Kind::idle&&!gear->second.stock.clip&&!gear->second.stock.zoom;
+            if(!exact_empty&&!exact_armed){animation.torso={};animation.held=animation.held_model=0;animation.addons=0;}
+        }
         for(auto& item:p_->checkpoint_peers){
             auto& row=item.second;auto& state=row.control;
             if(item.first->host!=p_->checkpoint_listener||item.first->state!=ENET_PEER_STATE_CONNECTED||
@@ -76,7 +85,7 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                     const auto x=dist(a),y=dist(b);return x==y?a.id<b.id:x<y;});
                 if(nearest.size()>rs::max_living)nearest.resize(rs::max_living);
                 std::sort(nearest.begin(),nearest.end(),[](const auto& a,const auto& b){return a.id<b.id;});
-                frame.living=std::move(nearest);frame.host=host;
+                frame.living=std::move(nearest);frame.host=host;frame.host_animation=animation;
             }
             if(p_->checkpoint_scene_send(item.first,*grant,frame)){
                 ++state.scene_sequence;state.scene_sent=now;state.scene_complete=complete;

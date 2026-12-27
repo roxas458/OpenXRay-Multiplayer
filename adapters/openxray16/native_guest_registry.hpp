@@ -116,13 +116,20 @@ private:
             s_flags.set(M_SPAWN_OBJECT_LOCAL|M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM,false);
             apply(seed);
         }
-        void apply(const Seed& seed){
+        void apply_pose(const Seed& seed){
             const auto& p=seed.body;
             o_Position.set(p.position[0]*.01f,p.position[1]*.01f,p.position[2]*.01f);
             const auto look=orientation::to_stock({p.yaw,seed.pitch});
             o_model=look.model_yaw;o_torso.yaw=look.torso_yaw;o_torso.pitch=look.torso_pitch;o_torso.roll=0.f;
             o_Angle.set(look.torso_pitch,look.torso_yaw,0.f); // native CSE STATE_Read seeds the torso from these angles
-            set_health(p.health*.001f);
+        }
+        void apply(const Seed& seed){apply_pose(seed);set_health(seed.body.health*.001f);} // non-managed observer/bootstrap seed only
+        bool apply(const Seed& seed,float actual_hp){
+            // A real managed CActor owns binary32 HP, never the projected
+            // permille moved through the solver/network. Preserve both proofs.
+            const auto word=guest_motion::living_health(actual_hp);
+            if(!word||*word!=seed.body.health||get_killer_id()!=UINT16_MAX)return false;
+            apply_pose(seed);set_health(actual_hp);return get_health()==actual_hp;
         }
         bool can_save() const override{return false;}
         void spawn_supplies() override{}
@@ -745,10 +752,11 @@ private:
             // before the usual full pose publication. Keep the native CSE's
             // health projection in agreement for the immediately following
             // stock private-bag capture. No position or input replay.
-            const auto hp=guest_motion::living_health(r->participant->actor_->GetfHealth());
-            if(!hp)return false;
-            r->actor->set_health(*hp*.001f);
-            if(guest_motion::living_health(r->actor->get_health())!=hp)return false;
+            const auto native_hp=r->participant->actor_->GetfHealth();
+            const auto hp=guest_motion::living_health(native_hp);
+            if(!hp||r->actor->get_killer_id()!=UINT16_MAX)return false;
+            r->actor->set_health(native_hp);
+            if(r->actor->get_health()!=native_hp||guest_motion::living_health(r->actor->get_health())!=hp)return false;
             // Exact whole bag (or the existing no-bag wound witness) wins
             // over a later writer failure. No private active outfit/skin
             // transaction, old item identity or changed V8 flags are sealed.

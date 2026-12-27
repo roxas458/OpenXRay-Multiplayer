@@ -62,3 +62,20 @@ order(first,'pending_inventory::prepare','pending_inventory::exact_group','host_
 assert 'remote_common_archive.hpp' in (r/'tools/patch_openxray.py').read_text()
 assert 'stock_save_request::valid_slot(slot)||(slot.size()<=95&&checkpoint_file::valid_slot' in header
 assert 'name.size()>stock_save_request::max_basename' in (a/'pending_inventory_startup.hpp').read_text()
+
+# An already enrolled campaign cannot use the ordinary solo Load fallback
+# just because its last guest disconnected. The sole host uses the SAME
+# verified local target and one-use native reader, but not a synthetic vote.
+net=(r/'net/src/checkpoint_native_load_vote_endpoint.inc').read_text()
+empty=net[net.index('bool Endpoint::checkpoint_native_no_guests()'):net.index('std::optional<remote_native_load_vote::State> Endpoint::checkpoint_native_load_vote_view') ]
+order(empty,'!p_->server','!is_ready()','p_->checkpoint_only','!p_->members.empty()','!p_->probes.empty()','!p_->checkpoint_peers.empty()','p_->checkpoint_load_vote->ballot.blocked()','checkpoint_load_vote_controls_clear','ENET_PEER_STATE_DISCONNECTED','disconnected(p_->host)','checkpoint_attached_current()','checkpoint_source_current()','disconnected(p_->checkpoint_listener)')
+order(rollback,'bool sole_remote_manual_current()','menu_host_marked()','!native_guest_host_runtime::remote_manual_load_required()','private_owner_retired()','native::remote_load_no_guests()','bool manual_remote_load_server_blocked()','menu_host_marked()','host_package_directory()','!menu_host_route::no_private_members(transfer)','bool manual_remote_load_requested','const bool sole_host=','sole_remote_manual_current()','Target::select','remote_manual.emplace','if(sole_host)','remote_manual->queue(now())','Engine.Event.Defer','begin_remote_load_vote')
+order(rollback,'bool authorize_remote_manual_event','same_source','capture_remote_checkpoint(live)','authorize(local_slot,event,now())','remote_manual->sole_host()? !sole_remote_manual_current()','consume_remote_load_vote')
+order(rollback,'bool manual_remote_load_stock_allowed','remote_manual->sole_host()','sole_remote_manual_current()','bool manual_remote_load_client_expected','remote_manual->sole_host()','sole_remote_manual_current()','bool manual_remote_load_cross_departing','same_source','remote_manual->sole_host()? !sole_remote_manual_current()','remote_load_vote_progress','RemoteLoadVote::unanimous')
+order(rollback,'void remote_manual_tick','Phase::queued||remote_manual->phase()==Phase::dispatched','remote_manual->sole_host()','sole_remote_manual_current()','cancel_remote_manual()')
+assert 'bool sole_host()const noexcept{return sole_host_;}' in header
+order(bridge,'bool remote_load_no_guests()','is_host()','shared_campaign()','host_load==LoadStage::idle','checkpoint_native_no_guests()','bool begin_remote_load_vote')
+assert 'if(remote_manual&&!remote_manual->sole_host())native::cancel_remote_load_vote' in rollback
+assert 'CHECK(primary.checkpoint_native_no_guests())' in (r/'tests/checkpoint_transfer_enet.cpp').read_text()
+assert 'no_guest_listener.checkpoint_native_no_guests()' in (r/'tests/checkpoint_transfer_enet.cpp').read_text()
+print('REMOTE_SOLE_HOST_LOAD_SOURCE_OK actual empty native owner and transport, selected historical group retained, no zero-member transport ballot')

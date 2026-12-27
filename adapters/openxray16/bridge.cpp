@@ -555,6 +555,14 @@ bool visit_remote_native_owner(std::uint64_t expected,const lifetime::Mark& list
     (void)expected;(void)listener;(void)writer_source;(void)visit;return false;
 #endif
 }
+bool remote_load_no_guests()noexcept{
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    try{return endpoint&&epoch&&is_host()&&shared_campaign()&&address=="127.0.0.1"&&host_load==LoadStage::idle&&endpoint->checkpoint_native_no_guests();}
+    catch(...){return false;}
+#else
+    return false;
+#endif
+}
 bool begin_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket,const lifetime::Mark& pin)noexcept{
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
     try{return pin.alive()&&remote_checkpoint_attachment&&remote_checkpoint_source&&remote_checkpoint_source->alive()&&
@@ -960,8 +968,8 @@ std::uint64_t campaign_level() noexcept { return session_ready()?campaign_level_
 bool capture_checkpoint_native_scene() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_scene();}
 void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
     const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
-    const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses){
-    if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_scene(complete,models,host,actions,dying,corpses);}
+    const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation){
+    if(endpoint&&is_host()&&shared_campaign())endpoint->publish_checkpoint_native_scene(complete,models,host,actions,dying,corpses,host_animation);}
 bool capture_checkpoint_native_death() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_death();}
 std::vector<corpse_pose::Position> checkpoint_native_death_interests(){return endpoint&&is_host()&&shared_campaign()?endpoint->checkpoint_native_death_interests():std::vector<corpse_pose::Position>{};}
 bool capture_checkpoint_native_scene_details() noexcept{return endpoint&&is_host()&&shared_campaign()&&endpoint->capture_checkpoint_native_scene_details();}

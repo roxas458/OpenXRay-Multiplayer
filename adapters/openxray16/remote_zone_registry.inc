@@ -70,10 +70,11 @@ std::optional<u16> remote_condition_health(Row& r,u64 step){
     if(!remote_inventory_world(r)||!remote_inventory_receipt(r)||!r.actor||!r.participant||!r.participant->actor_||
        r.actor->ID!=r.participant->actor_->ID()||!r.participant->actor_->g_Alive())return {};
     u64 physical{};if(!r.participant->body_native_exact(physical)||physical!=step)return {};
-    const auto hp=guest_motion::living_health(r.participant->actor_->GetfHealth());
-    if(!hp)return {};
-    r.actor->set_health(*hp*.001f);
-    return guest_motion::living_health(r.actor->get_health())==hp?hp:std::nullopt;
+    const auto native_hp=r.participant->actor_->GetfHealth();
+    const auto hp=guest_motion::living_health(native_hp);
+    if(!hp||r.actor->get_killer_id()!=UINT16_MAX)return {};
+    r.actor->set_health(native_hp);
+    return r.actor->get_health()==native_hp&&guest_motion::living_health(r.actor->get_health())==hp?hp:std::nullopt;
 }
 // Previously paid source/step remains local only. Do not lose a real accepted
 // dose if a different guest departs while this exact owner advances. The

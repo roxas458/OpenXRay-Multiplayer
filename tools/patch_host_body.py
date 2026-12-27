@@ -185,11 +185,11 @@ private:
     std::optional<u32> OXRMP_CapturePsyHealth(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_PsyClockReady(const CActor*,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_RestorePsyHealth(CActor*,u32) noexcept;
-    std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&,float hp_restore=0.f,float rad_restore=0.f,const CCustomOutfit* armor=nullptr,bool belt_food=false) const noexcept;
-    bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&,const CCustomOutfit* armor=nullptr,bool belt_food=false) noexcept;
-    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f,const CCustomOutfit* armor=nullptr,float medusa_due=0.f,bool worn_medicine_paid=false,bool worn_radiation_paid=false,bool worn_belt_food_paid=false) noexcept;
-    std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*) noexcept;
-    bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&) noexcept;
+    std::optional<oxrmp::managed_metabolism::SupplyEffect> OXRMP_PreviewMetabolismSupply(const CActor*,const SMedicineInfluenceValues&,float hp_restore=0.f,float rad_restore=0.f,const CCustomOutfit* armor=nullptr,bool belt_consumable=false) const noexcept;
+    bool OXRMP_CommitMetabolismSupply(CActor*,const SMedicineInfluenceValues&,const shared_str&,const oxrmp::managed_metabolism::SupplyEffect&,const CCustomOutfit* armor=nullptr,bool belt_consumable=false) noexcept;
+    bool OXRMP_TickWounds(CActor*,float,float bleeding_restore=0.f,float health_restore=0.f,bool metabolism=false,bool psyche=false,float radiation_restore=0.f,const CCustomOutfit* armor=nullptr,float medusa_due=0.f,bool worn_medicine_paid=false,bool worn_radiation_paid=false,bool worn_belt_consumable_paid=false) noexcept;
+    std::optional<oxrmp::managed_sleep_condition::Source> OXRMP_ReadSleepCondition(CActor*,const CCustomOutfit* armor=nullptr) noexcept;
+    bool OXRMP_CommitSleepCondition(CActor*,const oxrmp::managed_sleep_condition::Source&,u64,const oxrmp::managed_sleep_condition::Result&,const CCustomOutfit* armor=nullptr) noexcept;
     bool OXRMP_MedkitWoundReady(const CActor*,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr) noexcept;
     bool OXRMP_CommitMedkitWounds(CActor*,float hp,float heal,float boost,float health_restore,const CCustomOutfit* armor=nullptr) noexcept;
 public:""",'only the exact native owner may apply its consumed solver damage')

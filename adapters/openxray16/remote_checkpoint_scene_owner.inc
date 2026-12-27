@@ -171,6 +171,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
+    remote_native_optic::ScopeMask scope_mask_; // local original stock scope UI only, never inventory authority
     bool box_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(inventory_actions_.box_visible()&&((load_vote_&&remote_native_load_vote::active(load_vote_->phase))||
@@ -693,7 +694,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // the scene. The precision Wish and native stock host stay unchanged.
         if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()){
             const auto held=source_.socket->checkpoint_native_inventory_optic_view(*own);
-            if(held)installed_optic=remote_native_optic::installed_fov(*held,g_fov);
+            if(held){
+                installed_optic=remote_native_optic::installed_fov(*held,g_fov);
+                // A fixed original virtual scope is one projection + mask.
+                // No bare magnified view on absent/mismatched installed UI.
+                if(installed_optic&&remote_native_optic::fixed_scope(*held)&&!scope_mask_.prepare())installed_optic.reset();
+            }
         }
 #endif
         if(!camera_scene_.apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual,installed_optic)||
@@ -868,6 +874,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         remote_surge_av_.clear(); // no lingering sound while a native owner is closing
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        scope_mask_.clear(); // release original UI children while renderer/texture registry still exist
+#endif
         input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
 #endif
         install_.retire();source_.reservation_owner.retire();request_disconnect();
@@ -916,6 +925,9 @@ public:
     }
     void leave()noexcept{cancel_remote_rejoin();close();}
     void OnFrame()override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        scope_mask_.disarm(); // no cached mask may survive a lost native frame
+#endif
         if(closing_)return;
         try{
             const auto now=std::chrono::steady_clock::now();
@@ -1038,6 +1050,11 @@ public:
                 GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
                 if(!renderer_.finish_render()){close();return;}
             }
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+            // Stock fixed-scope presentation replaces the ordinary in-game
+            // indicators only for this exact freshly prepared rendered frame.
+            if(scope_mask_.draw(input_.precision_held()))return;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
             if(journal_.visible()){journal_.draw();UI().RenderFont();return;}
 #endif
@@ -1252,6 +1269,9 @@ public:
         if(registered_){Device.seqFrame.Remove(this);Device.seqRender.Remove(this);registered_=false;}
         if(captured_){if(pInput)IR_Release();captured_=false;}
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        scope_mask_.clear();
+#endif
         input_.focus(false);persistent_.retire();
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
         journal_.clear();

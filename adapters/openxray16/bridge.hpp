@@ -84,7 +84,8 @@ bool publish_agent_scan(bool complete,agent_roster::List rows);
 bool capture_checkpoint_native_scene() noexcept;
 void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
     const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions={},
-    const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={});
+    const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={},
+        const party_gait::HostAnimation& host_animation={});
 bool capture_checkpoint_native_death() noexcept;
 std::vector<corpse_pose::Position> checkpoint_native_death_interests();
 bool capture_checkpoint_native_scene_details() noexcept;

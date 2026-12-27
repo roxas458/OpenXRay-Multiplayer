@@ -124,12 +124,13 @@ private:
     std::uint64_t ticket_,deadline_;
     std::string writer_,server_before_,server_target_;
     std::uint64_t new_scene_{};
+    const bool sole_host_; // explicit sole active host, never a transport vote
     bool transition_sealed_{},stock_sent_{},response_seen_{};
     pending_inventory::ReaderWorld read_complete_{};
     bool on_thread()const noexcept{return thread_==std::this_thread::get_id()&&pin_life_.mark().alive();}
 public:
-    Run(Target target,dropin_local::Manifest source,save_world_witness::Scope owner,pending_inventory::ReaderWorld before,std::uint64_t ticket,std::uint64_t now):
-      target_(std::move(target)),source_(std::move(source)),owner_(std::move(owner)),read_before_(before),ticket_(ticket),deadline_(now+30000){}
+    Run(Target target,dropin_local::Manifest source,save_world_witness::Scope owner,pending_inventory::ReaderWorld before,std::uint64_t ticket,std::uint64_t now,bool sole_host):
+      target_(std::move(target)),source_(std::move(source)),owner_(std::move(owner)),read_before_(before),ticket_(ticket),deadline_(now+30000),sole_host_(sole_host){}
     const Target& target()const noexcept{return target_;}
     lifetime::Mark pin()const noexcept{return pin_life_.mark();}
     const dropin_local::Manifest& source()const noexcept{return source_;}
@@ -137,6 +138,7 @@ public:
     std::uint64_t ticket()const noexcept{return ticket_;}
     Phase phase()const noexcept{return phase_;}
     bool voting()const noexcept{return phase_==Phase::voting;}
+    bool sole_host()const noexcept{return sole_host_;}
     bool crosses()const noexcept{return source_.base.level!=target_.package().base.level;}
     bool pinned()const noexcept{return crosses()?
         transition_sealed_&&(phase_==Phase::departing||phase_==Phase::retired||phase_==Phase::destination||phase_==Phase::reader||phase_==Phase::returning||phase_==Phase::failed):

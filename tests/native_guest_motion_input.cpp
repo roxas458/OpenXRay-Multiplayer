@@ -250,6 +250,31 @@ int main(){
     CHECK(scene_mirror.apply(scene,42,receive)&&!scene_mirror.apply(scene,42,receive+milliseconds(50)));
     auto initial=scene_mirror.fresh(receive);CHECK(initial&&initial->received==receive&&initial->living->sequence==initial->roster->sequence);
     CHECK(scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-38))&&!scene_mirror.fresh(receive+milliseconds(ar::ttl_ms-37)));
+    // Genuine original actor stock loops attached to this exact singleton
+    // OY parent, never a forged canonical NPC or independently guessed pose.
+    using HostGait=party_gait::Gait;using HostHold=party_gait::Hold;
+    auto animated_host=scene;
+    animated_host.host_animation={HostGait::crouch_low_idle,Direction::forward,{HostHold::empty,0,true}};
+    CHECK(rs::valid(animated_host)&&party_gait::cycle_name(HostGait::crouch_low_idle,Direction::forward)=="cr_idle_1");
+    CHECK(party_gait::cycle_name(HostGait::sprint_left,Direction::left)=="norm_escape_ls_00");
+    const auto animated_host_bytes=rs::wire::encode(animated_host);
+    CHECK(animated_host_bytes[2]==2&&animated_host_bytes.size()==scene_bytes.size()+20&&animated_host_bytes.size()<=checkpoint_transfer::packet_limit);
+    const auto parsed_animation=rs::wire::decode(animated_host_bytes.data(),animated_host_bytes.size());
+    CHECK(parsed_animation&&parsed_animation->host==scene.host&&parsed_animation->host_animation==animated_host.host_animation);
+    auto wrong_animation=animated_host;wrong_animation.host.reset();CHECK(!rs::valid(wrong_animation));
+    wrong_animation=animated_host;wrong_animation.host_animation.torso.crouch=false;CHECK(!rs::valid(wrong_animation));
+    wrong_animation=animated_host;wrong_animation.host_animation.held=12;CHECK(!rs::valid(wrong_animation));
+    wrong_animation=animated_host;wrong_animation.host_animation.gait=HostGait::sprint_left;CHECK(!rs::valid(wrong_animation));
+    auto armed_animation=animated_host;
+    armed_animation.host_animation={HostGait::standing_run,Direction::forward,{HostHold::run,1,false},65,77,3};
+    CHECK(rs::valid(armed_animation)&&party_gait::valid(armed_animation.host_animation));
+    armed_animation.host_animation.held_model=0;CHECK(!rs::valid(armed_animation));
+    rs::Mirror host_animation_mirror;CHECK(host_animation_mirror.apply(animated_host,42,receive));
+    CHECK(host_animation_mirror.fresh(receive)->host->animation==animated_host.host_animation);
+    auto withdrawn_animation=scene;withdrawn_animation.serial=2;withdrawn_animation.roster->sequence=2;
+    CHECK(rs::wire::encode(withdrawn_animation)[2]==1);
+    CHECK(host_animation_mirror.apply(withdrawn_animation,42,receive+milliseconds(200)));
+    CHECK(!host_animation_mirror.fresh(receive+milliseconds(200))->host->animation.known());
     namespace rd=remote_live_scene::detail;namespace ni=native_npc_identity;
     namespace nc=native_combat;namespace np=native_npc_perception;namespace vo=visual_overlay;
     rd::Frame detail_request{rd::Op::subscribe,checkpoint,2,1,1,grant};detail_request.tag.fill(0x5a);

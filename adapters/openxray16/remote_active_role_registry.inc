@@ -226,7 +226,9 @@ bool frame_authenticated_managed(const Handle& h,const Lease& lease,const person
     if(solved){
         const auto actual=r->participant->observe_body(*solved);
         if(!actual||actual->step!=solved->step||!(actual->body==solved->body)||actual->pitch!=solved->pitch)return false;
-        r->actor->apply({actual->body,actual->pitch});r->managed->solved=*solved;
+        const auto native_hp=r->participant->actor_->GetfHealth();
+        if(!r->participant->actor_->g_Alive()||!r->actor->apply({actual->body,actual->pitch},native_hp))return false;
+        r->managed->solved=*solved;
         if(!resident::pending_residents().record_authenticated_body(endpoint_,remote_listener_,remote_writer_,lease,role,
             {{actual->body,actual->pitch},actual->step,solved->moving,solved_direction(*solved),actual->rig}))return false;
         const auto proof=evidence(h,lease,binding);if(!proof||!gate_ready())return false;
@@ -448,9 +450,10 @@ bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,
            !r->participant->checkpoint_resources_clear()||!m.ruck||r->participant->ruck_!=m.ruck.get()||
            !remote_live_group_save::same(source,active.durable)||!managed_supply::same_stock_world(active.world,source.world)||
            active.world.epoch!=source.world.epoch)return false;
-        const auto hp=guest_motion::living_health(r->participant->actor_->GetfHealth());if(!hp)return false;
-        r->actor->set_health(*hp*.001f);
-        if(guest_motion::living_health(r->actor->get_health())!=hp||!complete_supply_scene(*r))return false;
+        const auto native_hp=r->participant->actor_->GetfHealth();
+        const auto hp=guest_motion::living_health(native_hp);if(!hp||r->actor->get_killer_id()!=UINT16_MAX)return false;
+        r->actor->set_health(native_hp);
+        if(r->actor->get_health()!=native_hp||guest_motion::living_health(r->actor->get_health())!=hp||!complete_supply_scene(*r))return false;
         const auto state=m.ruck->capture([&](const auto& e){return exact_supply(*r,e);});
         const auto capture=state?active.custody.snapshot_live(active.durable,role,*state):std::nullopt;
         if(!capture||state->health!=*hp||!checkpoint_clock_clear(*r,step)||!complete_supply_scene(*r))return false;
@@ -566,9 +569,10 @@ bool close_authenticated_managed(Row& r){
     if(m.started&&m.wound_bound){
         u64 step{};const bool exact=r.participant->body_native_exact(step)&&!m.wound_capture_fault&&
             observe_wound_step(r,step)&&r.participant->actor_->g_Alive()&&complete_supply_scene(r);
-        const auto hp=exact?guest_motion::living_health(r.participant->actor_->GetfHealth()):std::nullopt;
-        if(hp)r.actor->set_health(*hp*.001f);
-        const auto audited=hp?m.ruck->capture([&](const auto& e){return exact_supply(r,e);}):std::nullopt;
+        const auto native_hp=exact?r.participant->actor_->GetfHealth():0.f;
+        const auto hp=exact&&r.actor->get_killer_id()==UINT16_MAX?guest_motion::living_health(native_hp):std::nullopt;
+        if(hp)r.actor->set_health(native_hp);
+        const auto audited=hp&&r.actor->get_health()==native_hp?m.ruck->capture([&](const auto& e){return exact_supply(r,e);}):std::nullopt;
         if(!audited||!active.custody.retire(role,*audited)||!retain_remote_retired(active)){
             const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;
         }

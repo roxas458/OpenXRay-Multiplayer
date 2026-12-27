@@ -31,6 +31,7 @@ bool visit_remote_native_owner(std::uint64_t epoch,const lifetime::Mark& listene
 // Signed native active-member ballot. The caller retains the actual local
 // selected verified save; only this existing baseline value enters ENet.
 enum class RemoteLoadVote{unavailable,voting,unanimous,declined,cancelled};
+bool remote_load_no_guests()noexcept; // exact current local host sockets only, not a vote
 bool begin_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket,const lifetime::Mark& pin)noexcept;
 RemoteLoadVote remote_load_vote_progress(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept;
 bool consume_remote_load_vote(const bootstrap::BaselineId& target,std::uint64_t ticket)noexcept;

@@ -171,9 +171,10 @@ class Mesh final:public SpatialBase,public RenderableBase {
     }
 
     bool play_party_torso(IKinematicsAnimated& anim,IKinematics& bones,party_gait::Torso torso,
-            unsigned held_slot,const visual_overlay::Row* gear){
-        if(!gear||!gear->actual||gear->actual->kind!=visual_overlay::Kind::idle||gear->actual->clip||gear->actual->zoom||
-           torso.slot!=held_slot||(torso.hold==party_gait::Hold::empty)!=!gear->held)return false;
+            unsigned held_slot,const visual_overlay::Row* gear,bool trusted_empty_host){
+        const bool exact_empty=trusted_empty_host&&torso.hold==party_gait::Hold::empty&&!held_slot&&!gear;
+        if(!exact_empty&&(!gear||!gear->actual||gear->actual->kind!=visual_overlay::Kind::idle||gear->actual->clip||gear->actual->zoom||
+           torso.slot!=held_slot||(torso.hold==party_gait::Hold::empty)!=!gear->held))return false;
         const auto clip=stock_party_gait::resolve_torso(anim,bones,torso);if(!clip)return false;
         const auto part=visual_overlay::PartMask(1u<<clip->part);
         if(motion_parts(anim,bones,clip->id)!=part||(observed_.active_parts()&part)||(creature_cycle_.active_parts()&part)||
@@ -317,7 +318,7 @@ public:
         const native_npc_perception::ExtraCycles* extra=nullptr,const native_npc_perception::SightPose* sight=nullptr,
         const remote_live_scene::DeathPresentation* remote_death=nullptr,
         party_gait::Gait gait=party_gait::Gait::unknown,Direction gait_direction=Direction::forward,
-        party_gait::Torso torso={}){
+        party_gait::Torso torso={},bool trusted_empty_host=false){
         if(!skeletal()||(remote_death&&(!overlay||!supports_remote_death(*overlay,*remote_death)))){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -403,7 +404,7 @@ public:
                 // Only a locally available stock humanoid aim/idle fallback.
                 // Never impose actor torso partitions on a mutant skeleton.
                 const bool exact_torso=!monster_model_&&torso.hold!=party_gait::Hold::unknown&&
-                    play_party_torso(*anim,*bones,torso,held_slot,overlay);
+                    play_party_torso(*anim,*bones,torso,held_slot,overlay,trusted_empty_host);
                 if(exact_torso)started=true;
                 else if(party_torso_parts_)retire_party_torso(*anim);
                 if(!exact_torso&&!monster_model_&&(overlay||changed||held_changed||retired_native||torso_changed)&&
@@ -687,7 +688,15 @@ class Scene final {
         const visual_overlay::Row* overlay=nullptr;std::optional<visual_overlay::Row> exact;const native_combat::Row* actual=nullptr;
         if(combat){actual=native_combat::match(combat,native_combat::Domain::host,0,h.model);if(actual)exact=native_combat::renderer_overlay(combat,actual);if(exact)overlay=&*exact;}
         else if(actions)for(const auto& row:actions->rows)if(!row.id&&row.model==h.model){overlay=&row;break;}
-        if(host_.mesh)host_.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,overlay,native_combat::matching_shot(actual,shots));
+        const auto animation=party_gait::valid(shot->animation)?shot->animation:party_gait::HostAnimation{};
+        auto torso=animation.torso;
+        // Exact same signed OY singleton and matching actual OD gear. Mere
+        // absence of an OD page is never taken as an empty-hand witness.
+        const bool trusted_empty_host=torso.hold==party_gait::Hold::empty&&!overlay;
+        if(torso.slot&&(!actual||actual->held!=animation.held||actual->stock.held_model!=animation.held_model||
+           actual->addons!=animation.addons||actual->stock.kind!=native_combat::Kind::idle||actual->stock.clip||actual->stock.zoom))torso={};
+        if(host_.mesh)host_.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,overlay,native_combat::matching_shot(actual,shots),
+            nullptr,0,0,nullptr,nullptr,nullptr,animation.gait,animation.direction,torso,trusted_empty_host);
     }
     void update_host(const Endpoint& peer,const bootstrap::Offer& verified,Clock::time_point now,unsigned& created,
                      const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
@@ -1074,7 +1083,7 @@ private:
            now<image.received||now-image.received+std::chrono::milliseconds(image.roster->source_age_ms)>=
                std::chrono::milliseconds(native_agent_roster::ttl_ms)||image.living->rows.size()>remote_live_scene::max_living||
            (image.host&&(image.host->sequence!=image.roster->sequence||image.host->received!=image.received||
-             image.host->nominal!=remote_live_scene::period||!npc_scene::valid_host(image.host->actor))))return false;
+             image.host->nominal!=remote_live_scene::period||!npc_scene::valid_host(image.host->actor)||!party_gait::valid(image.host->animation))))return false;
         // A sparse living pose is allowed only for a member of this complete
         // actual canonical lifetime census. Nonrenderable alive rows are
         // not missing NPCs; a dead/retired row can never be made to stand up.

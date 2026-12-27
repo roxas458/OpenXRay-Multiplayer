@@ -28,7 +28,7 @@ ordered(r,"remote_zone_state","remote_inventory_capture","remote_zone_condition:
         "damage_armed","zones.ready()","applied_step!=step","native_guest_actor::same_identity","inventory_medkit",
         "remote_zone_state(*r,step)","prepare_zone_damage(type)")
 ordered(r,"remote_condition_health","remote_inventory_receipt","r.actor->ID!=r.participant->actor_->ID()",
-        "body_native_exact","living_health(r.participant->actor_->GetfHealth())","set_health(*hp*.001f)","living_health(r.actor->get_health())==hp")
+        "body_native_exact","native_hp=r.participant->actor_->GetfHealth()","living_health(native_hp)","set_health(native_hp)","r.actor->get_health()==native_hp","living_health(r.actor->get_health())==hp")
 ordered(r,"remote_zone_settle","remote_fault_load_","remote_inventory_world","remote_inventory_receipt","hit.step!=r.managed->applied_step",
         "pickup_bag()","remote_condition_health(r,step)","before=remote_zone_state","apply_zone_damage(hit)","!p.actor_->g_Alive()","complete_supply_scene(r)",
         "hp=remote_condition_health(r,step)","after=remote_zone_state","remote_zone_condition::settled","apply_zone_motion(hit,step)","catch(...){return fault();}",

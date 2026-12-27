@@ -39,7 +39,7 @@ bool sleep_effect_clear(const Row& r)const noexcept{
     const auto& m=*r.managed;
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
     if(remote_pending_mode_&&(!m.remote_active||m.remote_active->inventory_medkit||m.remote_active->inventory_pickup||
-       m.remote_active->inventory_receipt||m.independent_ground))return false;
+       m.remote_active->inventory_receipt||m.remote_active->host_menu_transfer||m.remote_active->host_credit||m.independent_ground))return false;
 #endif
     return m.held&&m.started&&!m.closing&&m.ruck&&m.wound_bound&&m.wound_known&&m.metabolism_known&&!m.wound_capture_fault&&
         !m.projectiles.pending()&&!m.melee.pending()&&!m.zones.pending()&&!m.controller.zone_pull_pending()&&!m.medkit.active()&&!r.participant->wound_medicine_.active()&&
@@ -54,7 +54,11 @@ std::optional<personal::State> sleep_inventory(Row& r,u64 step){
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
     if(remote_pending_mode_)return remote_inventory_capture(r,step);
 #endif
-    return managed_medkit_inventory(r);
+    // This is a private condition-only snapshot, not an ordinary medkit
+    // action. Preserve native worn identity even in the matched local path.
+    if(!r.managed||!r.managed->ruck||!r.participant||!complete_supply_scene(r))return {};
+    const auto state=r.managed->ruck->capture([&](const auto& e){return exact_supply(r,e);});
+    return state&&pending_inventory::managed_checkpoint_state(*state)?state:std::nullopt;
 }
 public:
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_SLEEP_PRESENT)
@@ -105,13 +109,14 @@ std::optional<managed_sleep::Scope> sleep_current(const Lease& lease){
 std::optional<SleepPrepared> sleep_prepare(const Lease& lease,std::uint8_t hours,u64 before_game,bool hold){
     auto* row=sleep_row(lease);if(!row||!sleep_effect_clear(*row)||!row->actor)return {};
     const auto h=handle(*row);const auto exact=sleep_scope(*row);u64 step{};
-    if(!exact.valid()||!row->participant->body_native_exact(step))return {};
+    if(!exact.valid()||!row->participant->body_native_exact(step)||row->actor->get_killer_id()!=UINT16_MAX)return {};
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)||step!=row->managed->solved->step||!row->participant->wound_clock_current(step))return {};
     const auto bag=sleep_inventory(*row,step);
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)||!bag||!bag->wounds||!bag->metabolism||!bag->wounds->rows.empty()||bag->wounds->bleeding||
-       bag->metabolism->radiation_bits||row->managed->psy_known!=bag->psy_health_bits.has_value()||
+       bag->metabolism->radiation_bits||bag->belt||bag->medusa_clock||
+       bool(bag->native_worn)!=bool(row->participant->committed_jacket())||row->managed->psy_known!=bag->psy_health_bits.has_value()||
        !row->participant->prepare_sleep(step,hours,before_game,bag->psy_health_bits))return {};
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)){(void)sleep_cancel_prepared(lease,exact);return {};}
@@ -130,13 +135,17 @@ bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_ga
     if(!row->participant->body_native_exact(step)||step!=prepared.step)return false;
     row=sleep_reborrow(h,lease,prepared.scope);
     std::optional<u32> resulting_psy;
-    if(!row||!sleep_effect_clear(*row)||row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()||
+    if(!row||!sleep_effect_clear(*row)||prepared.bag.belt||prepared.bag.medusa_clock||
+       bool(prepared.bag.native_worn)!=bool(row->participant->committed_jacket())||row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()||
        !row->participant->commit_sleep(step,before_game,after_game,resulting_psy))return false;
     row=sleep_reborrow(h,lease,prepared.scope);
     if(!row||!sleep_effect_clear(*row)||!row->participant->actor_)return false;
-    const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());if(!hp||!row->participant->actor_->g_Alive())return false;
-    row->actor->set_health(*hp*.001f);
-    if(guest_motion::living_health(row->actor->get_health())!=hp)return false;
+    const auto native_hp=row->participant->actor_->GetfHealth();
+    const auto hp=guest_motion::living_health(native_hp);if(!hp||!row->participant->actor_->g_Alive()||row->actor->get_killer_id()!=UINT16_MAX)return false;
+    // Keep the actual binary32 native actor and authoritative CSE identical.
+    // Quantization belongs only to the independent logical/wire health.
+    row->actor->set_health(native_hp);
+    if(row->actor->get_health()!=native_hp||guest_motion::living_health(row->actor->get_health())!=hp)return false;
     // Native condition provider changed only permitted health/metabolism/psyche;
     // prove the complete real private ruck and unchanged durable equipment,
     // money, hand slot, wounds and logical IDs. No mint/debit on sleeping.
@@ -161,7 +170,7 @@ bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exa
         row=sleep_reborrow(h,lease,exact);
         if(!row||!row->participant->actor_||!row->participant->wound_clock_current(step)||!endpoint_.native_guest_role_current(lease))return false;
         const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());
-        return hp&&row->participant->actor_->g_Alive()&&guest_motion::living_health(row->actor->get_health())==hp;
+        return hp&&row->participant->actor_->g_Alive()&&row->actor->get_health()==row->participant->actor_->GetfHealth()&&guest_motion::living_health(row->actor->get_health())==hp;
     }
     return false;
 }
@@ -191,7 +200,7 @@ bool sleep_wake_current(const Lease& lease,const managed_sleep::Scope& exact,u64
         row=sleep_reborrow(h,lease,exact);
         if(!row||!row->participant->actor_||!actual||!actual->wounds||!actual->metabolism||!row->participant->wound_clock_current(step))return false;
         const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());
-        return hp&&row->participant->actor_->g_Alive()&&actual->health==*hp&&guest_motion::living_health(row->actor->get_health())==hp;
+        return hp&&row->participant->actor_->g_Alive()&&actual->health==*hp&&row->actor->get_health()==row->participant->actor_->GetfHealth()&&guest_motion::living_health(row->actor->get_health())==hp;
     }
     return false;
 }

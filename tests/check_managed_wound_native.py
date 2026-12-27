@@ -53,7 +53,7 @@ assert 'if(r.managed->wound_known)return r.participant->advance_wound_clock(step
 assert 'if(!observe_wound_step(*r,current_step))return fault();' in frame
 assert frame.index('if(!before_alive)return terminal_ack(before)')<frame.index('observe_wound_step(*r,current_step)')<frame.index('native_life.observe_wound_clock(')<frame.index('consume_managed_damage(*r,current_step,exact_ack)')
 assert frame.index('sample_managed_life(&r,r.lease,r.member,step)')<frame.index('if(!retire_ruck(r))return false;')
-assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(*read*.001f)' in frame
+assert 'guest_motion::living_health(hp)' in frame and 'r->actor->set_health(hp)' in frame and 'r->actor->get_health()!=hp' in frame
 assert 'WoundCapture wound_capture_' in ruck and 's.wounds=*wound;' in ruck
 # Only already accepted actual stock FireWound or closed melee marker
 # may add a wound, with independently known current durable ownership.
