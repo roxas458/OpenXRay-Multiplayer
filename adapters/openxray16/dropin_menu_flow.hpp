@@ -20,12 +20,12 @@ template<class Client> class Flow{
     std::optional<Ticket> offer_;
     std::uint64_t since_=0;
     Result result_=Result::idle;
-    void finish(Result r){client_.stop();offer_.reset();result_=r;}
+    void finish(Result r) noexcept{try{client_.stop();}catch(...){}offer_.reset();result_=r;}
 public:
     explicit Flow(Client& client):client_(client){}
     Result result()const noexcept{return result_;}
     bool busy()const noexcept{return result_==Result::connecting||result_==Result::receiving||result_==Result::checking_file;}
-    void cancel(){if(busy())client_.stop();offer_.reset();result_=Result::idle;}
+    void cancel(){if(busy()){finish(Result::idle);return;}offer_.reset();result_=Result::idle;}
     void start(const Request& r,std::uint64_t now){
         if(busy())return;
         if(!r.opt_in){result_=Result::off;return;}
@@ -35,12 +35,15 @@ public:
         if(r.host!="127.0.0.1"){result_=Result::loopback_only;return;}
         if(!r.port){result_=Result::bad_port;return;}
         since_=now;
-        const auto began=client_.begin(r.port);
-        if(began!=Result::connecting){finish(began);return;}
-        result_=Result::connecting;
+        try{
+            const auto began=client_.begin(r.port);
+            if(began!=Result::connecting){finish(began);return;}
+            result_=Result::connecting;
+        }catch(...){finish(Result::offline);}
     }
     void tick(std::uint64_t now){
         if(!busy())return;
+        try{
         if(now<since_||now-since_>=timeout_ms){finish(Result::timeout);return;}
         if(!client_.poll()){finish(Result::offline);return;}
         const auto live=client_.current();
@@ -60,6 +63,7 @@ public:
         }
         const auto bytes=client_.verified();
         if(bytes)finish(*bytes?Result::verified_locked:Result::bad_package);
+        }catch(...){finish(result_==Result::checking_file?Result::bad_package:Result::offline);}
     }
 };
 }

@@ -23,6 +23,7 @@ CHECKS = (
     ("windows_legacy_macro_audit.py", ""),
     ("check_managed_initial_pairing.py", ""),
     ("check_managed_menu_inputs.py", ""),
+    ("check_dropin_menu_failure_containment.py", ""),
     ("check_explicit_managed_reconnect.py", ""),
     ("check_managed_probe_endurance.py", ""),
     ("check_native_managed_four_party.py", ""),

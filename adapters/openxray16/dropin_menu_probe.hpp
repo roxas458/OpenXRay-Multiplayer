@@ -28,12 +28,15 @@ class FileCheck {
     std::uint64_t id_=0;
 public:
     void drain() noexcept {try{if(work_.valid())(void)work_.get();}catch(...){} }
-    bool available() {
-        if(!work_.valid())return true;
-        if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        (void)work_.get();return true;
+    bool available() noexcept {
+        try{
+            if(!work_.valid())return true;
+            if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            (void)work_.get();return true;
+        }catch(...){return false;}
     }
-    std::uint64_t start(std::filesystem::path root,dropin_local::Manifest m,bootstrap::Offer offer){
+    std::uint64_t start(std::filesystem::path root,dropin_local::Manifest m,bootstrap::Offer offer) noexcept{
+        try{
         if(!available()||id_==UINT64_MAX)return 0;
         work_=std::async(std::launch::async,[root=std::move(root),m=std::move(m),offer=std::move(offer)]()noexcept{
             try{
@@ -43,11 +46,14 @@ public:
                 return current&&dropin_local::same(*current,*rec);
             }catch(...){return false;}
         });return ++id_;
+        }catch(...){return 0;}
     }
-    std::optional<bool> result(std::uint64_t id){
+    std::optional<bool> result(std::uint64_t id) noexcept{
+        try{
         if(!id||id!=id_||!work_.valid())return false;
         if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
         return work_.get();
+        }catch(...){return false;}
     }
 };
 inline FileCheck& file_check(){static FileCheck job;return job;}
