@@ -630,6 +630,36 @@ int main(){
     CHECK(generic_read&&generic_read->value.weapon.section==nw::Section::fort&&generic_read->value.weapon.capacity==12&&generic_read->value.weapon.rounds==11);
     auto bad_generic=generic_bytes;bad_generic.back()=8;CHECK(!na::wire::receipt(bad_generic.data(),bad_generic.size()));
     CHECK(!na::wire::receipt(generic_bytes.data(),generic_bytes.size()-1));
+    auto pickup_ready=generic_receipt;pickup_ready.value.weapon={true,false,false,0,8};pickup_ready.value.weapon_pickup_available=true;
+    pickup_ready.value=*remote_native_inventory::project(pickup_ready.value);
+    CHECK(na::action_available(na::Verb::pickup_weapon,pickup_ready.value));
+    auto ready_bytes=na::wire::encode(pickup_ready);CHECK(!ready_bytes.empty()&&ready_bytes[3]==19);
+    CHECK(na::wire::receipt(ready_bytes.data(),ready_bytes.size())->value.weapon_pickup_available);
+    auto pickup_done=generic_receipt;pickup_done.ordinal=107;pickup_done.value.status=na::Status::applied;pickup_done.value.native_weapon_pickup=true;
+    pickup_done.value=*remote_native_inventory::project(pickup_done.value);
+    const auto acquired=na::wire::encode(pickup_done);CHECK(!acquired.empty()&&acquired[3]==19);
+    const auto acquired_read=na::wire::receipt(acquired.data(),acquired.size());CHECK(acquired_read&&acquired_read->value.native_weapon_pickup);
+    CHECK(remote_native_inventory::follows({ack,na::Verb::pickup_weapon,107},*acquired_read,pickup_ready.value));
+    auto fake_pickup=pickup_done;fake_pickup.value.weapon.reserve++;
+    CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_weapon,107},fake_pickup,pickup_ready.value));
+    fake_pickup=pickup_done;fake_pickup.value.native_weapon_pickup=false;CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_weapon,107},fake_pickup,pickup_ready.value));
+    auto invalid_flags=acquired;invalid_flags.back()=4;CHECK(!na::wire::receipt(invalid_flags.data(),invalid_flags.size()));
+    // Existing armed starter acquires a second genuine carried sidearm,
+    // while the actual original hand and ammo remain unchanged. The later
+    // targetless cycle changes only the owner-selected native slot summary.
+    auto armed=pickup_ready;armed.value.weapon={true,true,true,3,8};armed.value.jacket_activation_available=false;
+    auto bank=armed;bank.ordinal=108;bank.value.status=na::Status::applied;bank.value.weapon.owned=2;bank.value.weapon.selected=1;
+    bank.value.native_weapon_pickup=true;bank.value.weapon_cycle_available=true;
+    const auto bank_bytes=na::wire::encode(bank);CHECK(!bank_bytes.empty()&&bank_bytes[3]==20);
+    const auto bank_read=na::wire::receipt(bank_bytes.data(),bank_bytes.size());CHECK(bank_read&&bank_read->value.weapon.selected==1&&bank_read->value.weapon.owned==2);
+    CHECK(remote_native_inventory::follows({ack,na::Verb::pickup_weapon,108},*bank_read,armed.value));
+    auto cycle_before=bank.value;cycle_before.native_weapon_pickup=false;cycle_before.status=na::Status::idle;
+    auto cycled=bank;cycled.ordinal=109;cycled.value.native_weapon_pickup=false;cycled.value.native_weapon_cycle=true;
+    cycled.value.weapon={true,true,true,11,8,nw::Section::fort,12,2,7};
+    const auto cycle_bytes=na::wire::encode(cycled);CHECK(!cycle_bytes.empty()&&cycle_bytes[3]==20);
+    const auto cycle_read=na::wire::receipt(cycle_bytes.data(),cycle_bytes.size());CHECK(cycle_read&&remote_native_inventory::follows({ack,na::Verb::cycle_weapon,109},*cycle_read,cycle_before));
+    auto false_cycle=cycled;false_cycle.value.weapon.selected=1;CHECK(!remote_native_inventory::follows({ack,na::Verb::cycle_weapon,109},false_cycle,cycle_before));
+    auto over_bank=bank;over_bank.value.weapon.owned=nw::max_private_sidearms+1;CHECK(!na::valid(over_bank));
     CHECK(na::wire::encode(armor17_jacket_reply)==armor17_jacket_bytes);
     personal::State held_generic;held_generic.money=1;held_generic.hand=1;
     personal::Item gear{1,personal::Kind::weapon,1,1000,11};gear.native_weapon=nw::Record{nw::Section::fort,nw::Family::pistol,nw::Slot::sidearm,nw::Ammo::fmj9x18,12,0,0,false};

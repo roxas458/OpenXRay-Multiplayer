@@ -11,10 +11,24 @@ bool Endpoint::handle_checkpoint_native_gift(const checkpoint_transfer::NativeRe
            p_->native_party_sleep_active()||p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_sleep_blocks(*row)||p_->checkpoint_dialogue_blocks_inventory(*row,now)){
             state.response=Impl::CheckpointGiftPeer::Completed{request,rg::Status::denied};return false;
         }
-        state.inflight=true;rg::Status status=rg::Status::recovery;
+        state.inflight=request;rg::Status status=rg::Status::recovery;
         try{status=handle(pending.accepted);}catch(...){}
         row=p_->checkpoint_inventory_owner(receipt,lease,false);if(!row||!row->gift.inflight)return false;
-        auto& latest=row->gift;latest.inflight=false;
+        if(status==rg::Status::pending&&request.choice.target.slot==1){
+            // Exact actual host-public factory result retained by the
+            // native owner; only actual later actor0 readback settles it.
+            row->bag_edition.stamp.reset();row->bag_edition.published.reset();return true;
+        }
+        return complete_checkpoint_native_gift(receipt,lease,status);
+    }catch(...){return false;}
+}
+bool Endpoint::complete_checkpoint_native_gift(const checkpoint_transfer::NativeReceipt& receipt,const observer_control::Lease& lease,
+        remote_native_gift::Status status){
+    namespace rg=remote_native_gift;
+    try{
+        auto* row=p_->checkpoint_inventory_owner(receipt,lease,false);
+        if(!row||!row->gift.inflight||row->gift.response)return false;
+        auto& latest=row->gift;const auto request=*latest.inflight;latest.inflight.reset();
         if(status!=rg::Status::applied&&status!=rg::Status::denied)status=rg::Status::recovery;
         latest.recovery=status==rg::Status::recovery;latest.response=Impl::CheckpointGiftPeer::Completed{request,status};
         if(status!=rg::Status::denied){row->bag_edition.stamp.reset();row->bag_edition.published.reset();}

@@ -2,6 +2,7 @@
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include "pending_inventory_activation.hpp"
+#include "managed_pm_recipe.hpp"
 #include <chrono>
 #include <array>
 #include <mutex>
@@ -145,7 +146,7 @@ namespace oxrmp::managed_supply::world_pickup {
 using world_drop::Clock;using world_drop::Status;
 // Passive novice outfit can be acquired only from a proved ordinary loose
 // stock object. Existing drop and original NPC/box policies are unchanged.
-inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa;}
+inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon;}
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
 // The non-target children are part of the proof, not another bag. Their
@@ -212,21 +213,38 @@ struct Key {
     // this before the CSE disappears, not a later mutable installed class.
     bool cop_gear_alias{};
     std::shared_ptr<const HostRuck> host_ruck; // independent immutable original source roster
+    std::optional<personal::Item> weapon{}; // actual loose native source value, id is a placeholder not a NETID
 };
 inline bool same(const Key& a,const Key& b)noexcept{return a.serial&&a.serial==b.serial&&a.scene==b.scene&&a.server==b.server&&
-    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
+    a.registry==b.registry&&a.object==b.object&&a.entity==b.entity&&a.id==b.id&&a.graph==b.graph&&a.kind==b.kind&&a.bag.same(b.bag)&&a.cop_gear_alias==b.cop_gear_alias&&a.host_ruck==b.host_ruck&&a.weapon==b.weapon&&bool(a.box)==bool(b.box)&&(!a.box||same(*a.box,*b.box));}
 // Only a single pristine closed ordinary supply, selected by an explicit typed
 // action. Stable logical stack IDs, no change to currency or health.
-inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit){
-    if(!supported(kind)||!pending_inventory::managed_state(before))return {};
+inline std::optional<personal::State> project(const personal::State& before,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={}){
+    if(!supported(kind)||!pending_inventory::managed_state(before)||bool(weapon)!=(kind==personal::Kind::weapon))return {};
+    if(weapon&&(!pm_recipe::item(*weapon)||weapon->kind!=kind||!weapon->native_weapon||
+       std::count_if(before.items.begin(),before.items.end(),[](const auto& row){return personal::weapon_kind(row.kind); })>=native_weapon::max_private_sidearms))return {};
     const auto n=pending_inventory::managed_carry_units(before);
     if(n>=personal::capacity)return {};
     auto next=before;
-    for(auto& row:next.items)if(row.kind==kind){if(kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa)return {}; ++row.count;return next;}
+    for(auto& row:next.items)if(!weapon&&row.kind==kind){if(kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa)return {}; ++row.count;return next;}
     for(std::uint16_t id=1;id<=personal::capacity;++id){
         auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
-        if(at==next.items.end()||at->id!=id){next.items.insert(at,{id,kind,1,1000,0});return next;}
+        if(at==next.items.end()||at->id!=id){
+            auto row=weapon.value_or(personal::Item{id,kind,1,1000,0});row.id=id;next.items.insert(at,row);
+            return pending_inventory::managed_state(next)?std::optional<personal::State>{next}:std::nullopt;}
     }return {};
+}
+inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon);}
+// A generic weapon is a new independent physical row, NOT a stack or an
+// overwrite of an existing legacy PM. Resolve the exact newly allocated ID
+// solely from the proved complete before/after projection.
+inline const personal::Item* acquired_weapon(const personal::State& before,const personal::State& next){
+    const personal::Item* row=nullptr;
+    for(const auto& item:next.items)if(item.kind==personal::Kind::weapon&&
+        std::none_of(before.items.begin(),before.items.end(),[&](const auto& old){return old.id==item.id;})){
+        if(row)return nullptr;row=&item;
+    }
+    return row;
 }
 class Journal final {
     enum class Phase{idle,requesting,waiting,ready,crediting,fault};
@@ -235,7 +253,8 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+        if(phase_!=Phase::idle||!supported(k.kind)||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+           (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
         registry_removed_=local_destroyed_=false;box_detached_=host_detached_=false;return key_;
@@ -248,7 +267,7 @@ public:
     // public ground placement birth. A distinct transaction is never allowed
     // to reinterpret ordinary pickup as a box extraction.
     std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::box_supported(k.kind)||k.host_ruck||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
+        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::box_supported(k.kind)||k.weapon||k.host_ruck||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
             for(std::size_t n=0;n<k.box->remaining_count;++n)if(k.box->remaining[n].object==k.object||k.box->remaining[n].object==k.entity||k.box->remaining[n].entity==k.object||k.box->remaining[n].entity==k.entity)return {};
             return start(k,t);}catch(...){return {};}
     }

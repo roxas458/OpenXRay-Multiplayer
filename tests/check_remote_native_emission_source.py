@@ -51,7 +51,7 @@ ordered(r,"apply_remote_cop_party","remote_inventory_context()","checkpoint_nati
         "const auto party_current","!open()","checkpoint_native_condition_party()","remote_live_scene::same_grant",
         "remote_inventory_receipt(*r)","acknowledged_motion","solved_body_observation","verified_managed_motion_scope",
         "step!=r->managed->applied_step","cop_repeat_party().final_followup","auto checked=sample->sample.body","remote_inventory_capture")
-ordered(r,"remote_inventory_capture","remote_inventory_mutation_ready","inspect(","prepare()","targets.size()!=witnessed.size()",
+ordered(r,"remote_inventory_capture","remote_condition_mutation_ready","inspect(","prepare()","targets.size()!=witnessed.size()",
         "cop_marked_ready","cop_terminal_ready","scripted_telepatic_ready","double(w.hp)-.05",
         "const auto exact_before","sample->sample==w.initial.sample","remote_inventory_capture",
         "cop_plan_valid","std::all_of(witnessed.begin(),witnessed.end(),exact_before)","book.begin",

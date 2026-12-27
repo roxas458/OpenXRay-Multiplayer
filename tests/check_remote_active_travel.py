@@ -7,7 +7,7 @@ def order(s,*xs):
     for x in xs:n=s.index(x,n)+len(x)
 
 rb=(a/'party_rollback_runtime.inc').read_text(encoding="utf-8-sig")
-order(rb,'host_context(bool live_read=false)','live_read?(!checkpoints::travel_active()','safe_save()','!alive','matching_host_actor()')
+order(rb,'host_context(bool live_read=false)','(live_read||actual_packet)?(!checkpoints::travel_active()','safe_save()','!alive','matching_host_actor()')
 assert '!g_actor->IsTalking()' in rb.split('bool safe_save()',1)[1].split('bool matching_host_actor()',1)[0]
 order(rb,'bool native_travel_preflight_blocked()', 'menu_host_package_requested()', 'impl::r.package', 'native_checkpoint_inputs_blocked(false,remote)')
 assert 'bool host_source_admission_idle() noexcept{return impl::safe_save();}' in rb

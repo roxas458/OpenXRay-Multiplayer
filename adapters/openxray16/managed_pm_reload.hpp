@@ -59,7 +59,7 @@ inline std::optional<Plan> project(const personal::State& before){
     if(!pending_inventory::managed_state(before))return {};
     const personal::Item* pm=nullptr;const personal::Item* ammo=nullptr;
     for(const auto& row:before.items){
-        if(personal::weapon_kind(row.kind)){if(pm)return {};pm=&row;}
+        if(personal::weapon_kind(row.kind)&&(!before.hand?!pm:row.id==before.hand)){pm=&row;}
         else if(row.kind==personal::Kind::ammo9x18){if(ammo)return {};ammo=&row;}
     }
     if(!pm||!ammo||!pm_recipe::item(*pm)||pm->rounds>=pm_recipe::capacity_for(*pm)||!ammo->count)return {};

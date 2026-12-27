@@ -1,5 +1,6 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
+#include "stock_save_request.hpp"
 #include "remote_host_campaign.hpp"
 #include "menu_host_route.hpp"
 #include "menu_host_loaded_group.hpp"
@@ -30,6 +31,7 @@
 #include "cold_shared_rejoin.hpp"
 #include "managed_rejoin_timing.hpp"
 #include "game_sv_single.h"
+#include "MainMenu.h"
 #include "party_rollback_travel.hpp"
 #include "rescue_transport.hpp"
 #include "saved_game_wrapper.h"
@@ -91,7 +93,7 @@ struct Runtime {
     std::optional<save_world_witness::Proof> proof;
     std::unique_ptr<menu_host_loaded_group::Capture> menu_loaded_group;
     std::optional<remote_live_group_save::Capture> remote_save;
-    bool remote_packet_owner{}; // actual native local stock packet save stack only
+    bool remote_packet_owner{},remote_packet_marked{}; // actual native local stock packet save stack only
     struct LateWriter{std::string slot;std::uint32_t generation{};std::uint64_t prior{};bool entered{},marked{};};
     std::optional<LateWriter> late_writer;
     struct FirstWriter{std::string slot;save_world_witness::Scope owner;pending_inventory::ReaderWorld history;
@@ -139,6 +141,36 @@ struct MenuNewGame {
     std::uint64_t since{},deadline{};
 };
 std::optional<MenuNewGame> menu_new_game;
+// A failed local common writer must not erase the only real custody source.
+// This value-only previous verified stock writer + audited detached bags is
+// NOT an offered package, role or Ready receipt. Only the next real local
+// stock writer can consume it in the same actual native reader/world.
+struct RemoteSaveRetry {
+    dropin_local::Manifest package;
+    save_world_witness::Proof proof;
+    remote_live_group_save::Source source;
+    remote_live_group_save::Images audited;
+};
+std::optional<RemoteSaveRetry> remote_save_retry;
+// These are local original stock requests, never remote action commands.
+struct DeferredStockSave {
+    stock_save_request::Value value;
+    pending_inventory::ReaderWorld history;
+    party_profile::World world;
+    personal::Guid campaign{};
+    std::uint64_t level{},serial{},until{},next{};
+};
+struct LocalStockSave {
+    const NET_Packet* packet{};
+    DeferredStockSave request;
+};
+std::vector<DeferredStockSave> deferred_stock_saves; // small bounded local queue
+std::optional<LocalStockSave> local_stock_save;
+struct StockSaveFeedback{std::string slot;pending_inventory::ReaderWorld history;bool verified{};};
+std::optional<StockSaveFeedback> stock_save_result;
+std::uint64_t stock_save_serial{},stock_save_replay{};
+
+
 
 // Unlike Runtime (which dies with the old transport), this receipt carries
 // only scalar native scene/session identities, selected slot, verified loaded
@@ -296,7 +328,8 @@ host_save_baseline::Context host_context(bool live_read=false){
     // Talking to an original stock NPC does not invalidate the already
     // immutable host source. Only dedicated read/route continuity callers
     // may inspect it; ordinary stock writers still require !IsTalking().
-    const bool alive=live_read?(!checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f):safe_save();
+    const bool actual_packet=r.remote_packet_owner&&remote_death_mode();
+    const bool alive=(live_read||actual_packet)?(!checkpoints::travel_active()&&engine()&&g_actor->g_Alive()&&g_actor->GetfHealth()>0.f):safe_save();
     if(r.managed_frozen||managed_clock_change::checkpoint_blocked()||managed_scripted_emission::checkpoint_faulted()||pending_inventory::managed_checkpoint_faulted()||native::ordinary_host_pending()||!alive||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load||!matching_host_actor())return {};
     return {campaign_world::capture(),r.epoch,r.level};
 }
@@ -476,7 +509,7 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travel
            pending_inventory::managed_requested()||pending_inventory::route_enabled()||
            !native::companion_authority().open()||!matching_host_actor()||native::ordinary_host_pending()||
            (travelling?(checkpoints::travel_active()||!engine()||!g_actor->g_Alive()||g_actor->GetfHealth()<=0.f||
-                r.managed_frozen||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load):!safe_save()))return {};
+                r.managed_frozen||manual.held||r.busy||r.committed||r.ticket||r.unmanaged_load):!host_context().valid()))return {};
         const auto world=campaign_world::capture();
         // The native route may begin inside an original guide dialogue.
         // Do not invoke a host save or its no-dialogue context: only exact
@@ -500,47 +533,256 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travel
 // Reached only at the actual local stock NET_Packet save entry, BEFORE
 // the existing lifecycle callback retires native private bodies. Ordinary
 // exclusive recovery writers, travel and sleep cannot enter this lane.
-bool prepare_remote_host_save() noexcept{
+namespace impl {
+// Reconstitute only a retry writer's exact source from the actual old local
+// verified export and complete detached native state. A mere socket/epoch
+// change never invents or resets a private bag.
+std::optional<remote_live_group_save::Capture> retry_remote_host_save(const save_world_witness::Scope& owner,
+    const std::filesystem::path& transfer,pending_inventory::ReaderWorld history){
+    if(!remote_save_retry)return {};
+    const auto& prior=*remote_save_retry;
+    const auto& old=prior.source;
+    if(history.scene!=old.world.scene_birth||history.load!=old.world.stock_load){
+        remote_save_retry.reset();return {}; // an actual different stock history supersedes retained values
+    }
+    const Profile profile{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
+    if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0||owner.level!=old.key.level||
+       !managed_supply::same_profile(profile,old.world.profile)||!(owner.world==old.world.world)||owner.epoch<old.world.epoch||
+       transfer.parent_path()!=old.world.root||dropin_local::marker(transfer)!=old.world.campaign||
+       !prior.proof.data||!(prior.proof.base==prior.package.base)||!(prior.proof.data->party==
+           save_world_witness::Scope{old.world.world,old.world.epoch,old.key.level,old.world.actor,{1}}))return {};
+    const auto latest=dropin_local::discover(transfer);
+    if(!latest||!dropin_local::same(*latest,prior.package)||!dropin_local::detail::load_image(transfer,prior.package))return {};
+    const auto approved=remote_member_auth::members(remote_member_auth::Role::host,profile,old.world.campaign,true);
+    if(!approved)return {};
+    const auto group=personal::Store(old.world.root).load_closed_checkpoint(profile,old.world.campaign,old.key,*approved);
+    if(group.status!=personal::Status::restored||!pending_inventory::same_members(group.members,old.original))return {};
+    auto current=old;current.world.epoch=owner.epoch;
+    if(!managed_supply::same_stock_world(current.world,old.world))return {};
+    auto audited=prior.audited;
+    for(auto& image:audited){
+        if(!managed_supply::same_stock_world(image.world,current.world)||image.world.epoch!=old.world.epoch)return {};
+        image.world=current.world; // same actual reader, source values unchanged
+    }
+    auto detached=native_guest_host_runtime::detached_remote_checkpoint(current);
+    if(!private_owner_retired()||!detached||!remote_live_group_save::same_images(current,audited,*detached))return {};
+    return remote_live_group_save::Capture::begin(std::move(current),owner,transfer,*approved,std::move(*detached));
+}
+}
+namespace impl {
+bool current_stock_request(const DeferredStockSave& pending)noexcept{
+    return menu_host_package_requested()&&!dropin_local::opt_in()&&native::is_host()&&native::shared_campaign()&&
+        !loaded_registry_bad&&g_pGameLevel&&g_ai_space&&pending.history==native_reader_world()&&pending.level==native::campaign_level()&&
+        pending.world==campaign_world::capture()&&pending.campaign==(loaded_lineage.kind==dropin_lineage::Kind::marked?loaded_lineage.id:personal::Guid{});
+}
+bool pristine_unbound_stock_save()noexcept{
+    return menu_host_package_requested()&&!dropin_local::opt_in()&&!native::is_host()&&
+        loaded_lineage.kind==dropin_lineage::Kind::unmarked&&!r.package&&!remote_save_retry&&
+        !native_guest_host_runtime::remote_manual_load_required();
+}
+bool stock_save_local_owner(std::uint32_t sender)noexcept{
+    try{
+        if(!owner_epoch||owner_epoch!=r.epoch||owner_epoch!=native::connection_epoch()||
+           !engine()||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->GetfHealth()<=0.f||
+           !Level().Server||!matching_host_actor())return false;
+        auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
+        return story&&typeid(*story)==typeid(CSE_ALifeCreatureActor)&&story->m_tClassID==CLSID_OBJECT_ACTOR&&local&&
+            local->ID.value()==sender&&local->flags.bLocal&&local->flags.bConnected&&host.ID_to_client(local->ID)==local&&
+            story->owner==local&&local->owner==story&&story->ID==0&&story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
+            Level().Objects.net_Find(0)==g_actor&&host.ID_to_entity(0)==story&&sim.objects().object(0,true)==story;
+    }catch(...){return false;}
+}
+void queue_stock_save(DeferredStockSave value){
+    if(!current_stock_request(value)||value.until<=now()||r.managed_frozen||recovery_required()||checkpoints::travel_active()||
+       native::ordinary_host_pending())return;
+    if(stock_save_replay==value.serial)return; // same bounded retry, never refresh its lifetime
+    const auto same=[&](const auto& pending){return pending.history==value.history&&pending.campaign==value.campaign&&pending.value.slot==value.value.slot;};
+    if(const auto old=std::find_if(deferred_stock_saves.begin(),deferred_stock_saves.end(),same);old!=deferred_stock_saves.end()){
+        // Repeated same original stock basename coalesces, but does not
+        // prolong the first request's bounded retry window.
+        old->value.update=value.value.update;return;
+    }
+    if(deferred_stock_saves.size()>=4)return;
+    deferred_stock_saves.push_back(std::move(value));
+    notify("Shared save pending: waiting for safe native custody.",u8"Общее сохранение отложено до подтверждения состояния игроков.");
+}
+void consume_stock_save(const DeferredStockSave& value)noexcept{
+    deferred_stock_saves.erase(std::remove_if(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& pending){
+        return pending.history==value.history&&pending.campaign==value.campaign&&pending.value.slot==value.value.slot;
+    }),deferred_stock_saves.end());
+}
+}
+bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
+    using namespace impl;
+    if(!menu_host_package_requested()||dropin_local::opt_in()||pristine_unbound_stock_save())return true; // original untouched stock/legacy mode
+    stock_save_result.reset(); // every actual local packet gets its own observed completion
+    try{
+        if(!native::is_host()||!native::shared_campaign()||!stock_save_local_owner(sender)||packet.inistream)return false;
+        const auto start=packet.r_tell(),n=packet.r_elapsed();
+        if(start>packet.B.count||n>packet.B.count-start)return false;
+        const auto value=stock_save_request::decode(packet.B.data+start,n);
+        if(!value||!FS.path_exist("$game_saves$"))return false;
+        const auto* path=FS.get_path("$game_saves$")->m_Path;
+        if(!path||std::strlen(path)+value->slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return false;
+        const auto history=native_reader_world();const auto world=campaign_world::capture();const auto t=now();
+        if(!history.scene||!history.load||!world.valid()||stock_save_serial==UINT64_MAX)return false;
+        DeferredStockSave request{*value,history,world,
+            loaded_lineage.kind==dropin_lineage::Kind::marked?loaded_lineage.id:personal::Guid{},native::campaign_level(),++stock_save_serial,t+20000,t};
+        if(stock_save_replay){
+            const auto prior=std::find_if(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& row){return row.serial==stock_save_replay;});
+            if(prior==deferred_stock_saves.end()||!current_stock_request(*prior)||prior->value.slot!=value->slot||prior->value.update!=value->update)return false;
+            request=*prior;
+        }
+        if(local_stock_save){
+            // A reentrant original script cannot enter the writer or retire
+            // another role from inside the currently borrowed stock save.
+            if(local_stock_save->request.value.slot!=value->slot)queue_stock_save(std::move(request));
+            return false;
+        }
+        if(r.managed_frozen||recovery_required()||checkpoints::travel_active()||native::ordinary_host_pending())return false;
+        local_stock_save.emplace(LocalStockSave{&packet,std::move(request)});
+        return true;
+    }catch(...){return false;}
+}
+void end_remote_stock_save(NET_Packet& packet)noexcept{
+    using namespace impl;
+    if(local_stock_save&&local_stock_save->packet==&packet)local_stock_save.reset();
+}
+bool stock_save_feedback(const char* exact_slot)noexcept{
+    using namespace impl;
+    if(!menu_host_package_requested()||dropin_local::opt_in()||pristine_unbound_stock_save())return true;
+    try{
+    const bool recorded=stock_save_result&&exact_slot&&stock_save_result->slot==exact_slot&&
+        stock_save_result->history==native_reader_world();
+    const bool ok=recorded&&stock_save_result->verified;
+    if(!ok&&!recorded&&!stock_save_replay&&exact_slot&&std::none_of(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& pending){
+        return pending.value.slot==exact_slot&&current_stock_request(pending);
+    }))notify("Common save was not verified; try again when the team is ready.",u8"Общее сохранение не подтверждено. Повторите, когда группа будет готова.");
+    stock_save_result.reset();return ok;
+    }catch(...){stock_save_result.reset();return false;}
+}
+bool prepare_remote_host_save_now() noexcept{
     using namespace impl;
     if(r.remote_packet_owner||(remote_manual&&(remote_manual->phase()==remote_manual_load::Run::Phase::voting||
        remote_manual->phase()==remote_manual_load::Run::Phase::queued)))return false;
-    r.remote_save.reset();
-    if(!menu_host_package_requested()||dropin_local::opt_in()||!r.package)return true;
+    r.remote_save.reset();r.remote_packet_marked=false;
+    if(!menu_host_package_requested()||dropin_local::opt_in())return true;
     try{
-        const auto transfer=host_package_directory();
-        if(transfer.empty())return false;
-        if(menu_host_route::no_private_members(transfer))return true; // new pristine host only
+        // Actual local stock packet only. The original CoP scenario autosave
+        // can run while host is in a normal NPC dialogue. Its stock writer is
+        // not an admission/readiness grant; actual typed effects remain gated.
         r.remote_packet_owner=true;
         struct EndPreparation{bool keep{};~EndPreparation(){if(!keep)finish_remote_host_save();}} end;
         if(native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||pending_inventory::managed_requested()||
            pending_inventory::route_enabled()||!native::session_ready()||!native::sync_members().empty())return false;
-        const auto package=host_local_package();const auto proof=host_world_proof();const auto owner=host_writer_scope();
-        const auto history=native_reader_world();
-        if(!package||!proof||!proof->data||!(proof->data->party==owner)||!owner.valid()||owner.members.size()!=1||owner.actor!=0||
-           package->base.epoch!=owner.epoch||package->base.level!=owner.level||!history.scene||!history.load||
+        const auto transfer=host_package_directory();
+        const auto owner=host_writer_scope();const auto history=native_reader_world();
+        if(!owner.valid()||owner.members.size()!=1||owner.actor!=0||!history.scene||!history.load)return false;
+        if(!r.package){
+            if(remote_save_retry){
+                auto capture=retry_remote_host_save(owner,transfer,history);
+                if(capture){r.remote_save.emplace(std::move(*capture));end.keep=true;return true;}
+                if(remote_save_retry)return false; // uncertain previous live state cannot fall back to an old loaded bag
+            }
+            // New unmarked host or actual completed dormant reader. Let the
+            // existing exclusive loaded-group provider verify at stock write.
+            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return false;
+            end.keep=true;return true;
+        }
+        if(transfer.empty())return false;
+        if(menu_host_route::no_private_members(transfer)){
+            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return false;
+            end.keep=true;return true; // new pristine host only
+        }
+        const auto both=host_live_package_proof();if(!both)return false;
+        const auto& package=both->package;const auto& proof=both->proof;
+        if(!proof.data||!(proof.data->party==owner)||package.base.epoch!=owner.epoch||package.base.level!=owner.level||
            !dropin_local::io::separate(transfer,directory()))return false;
-        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package->target,package->campaign,true);
+        const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,true);
         if(!approved)return false;
-        const personal::CheckpointKey key{package->base.level,package->base.receipt,package->base.byte_count};
-        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(package->target,package->campaign,key,*approved);
+        const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(package.target,package.campaign,key,*approved);
         if(group.status!=personal::Status::restored||group.members.empty())return false;
-        remote_live_group_save::Source source{{package->target,package->world,package->campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
+        remote_live_group_save::Source source{{package.target,package.world,package.campaign,transfer.parent_path(),history.scene,owner.epoch,owner.actor,history.load},key,group.members};
         auto images=native_guest_host_runtime::capture_remote_checkpoint(source);if(!images)return false;
         auto capture=remote_live_group_save::Capture::begin(source,owner,transfer,*approved,std::move(*images));if(!capture)return false;
         if(!(host_writer_scope()==owner)||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return false;
-        // Synchronous existing inverse while the exact live leases/custody
-        // still exist. The listener and old role are retired only after all
-        // native bags and complete absent members have been captured.
         native::fence_dropin_base();
         const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
         if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(host_writer_scope(),transfer,*retired))return false;
+        remote_save_retry=RemoteSaveRetry{package,proof,source,*retired};
         r.remote_save.emplace(std::move(*capture));end.keep=true;return true;
     }catch(...){return false;}
+}
+bool prepare_remote_host_save(NET_Packet& packet)noexcept{
+    using namespace impl;
+    if(!menu_host_package_requested()||dropin_local::opt_in())return prepare_remote_host_save_now();
+    if(pristine_unbound_stock_save())return true;
+    try{
+        if(!local_stock_save||local_stock_save->packet!=&packet||!current_stock_request(local_stock_save->request))return false;
+        if(prepare_remote_host_save_now()){consume_stock_save(local_stock_save->request);return true;}
+        queue_stock_save(local_stock_save->request);return false;
+    }catch(...){return false;}
+}
+// Actual per-frame owner, AFTER the native Registry/bridge visitor returned.
+// No Lua callback or foreign socket may force this local replay.
+void try_deferred_stock_save()noexcept{
+    using namespace impl;
+    try{
+        if(deferred_stock_saves.empty()||local_stock_save||r.remote_packet_owner||r.first_writer||r.late_writer||remote_manual)return;
+        const auto t=now();
+        const bool expired=std::any_of(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& row){
+            return t>=row.until&&current_stock_request(row);
+        });
+        deferred_stock_saves.erase(std::remove_if(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& row){
+            return t>=row.until||!current_stock_request(row);
+        }),deferred_stock_saves.end());
+        if(expired)notify("Deferred common save expired without verification. Save again when the team is ready.",
+            u8"Отложенное общее сохранение не подтверждено. Повторите сохранение, когда группа будет готова.");
+        if(deferred_stock_saves.empty())return;
+        if(r.managed_frozen||recovery_required()||checkpoints::travel_active()||native::ordinary_host_pending()){
+            deferred_stock_saves.clear();return;
+        }
+        auto& row=deferred_stock_saves.front();
+        if(t<row.next||!native::session_ready()||!engine()||Device.Paused()||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return;
+        const auto value=row.value;stock_save_replay=row.serial;row.next=t+500;
+        struct EndReplay{~EndReplay(){stock_save_replay=0;}} end;
+        NET_Packet packet;packet.w_begin(M_SAVE_GAME);packet.w_stringZ(value.slot.c_str());packet.w_u8(value.update?1:0);
+        Level().Send(packet,net_flags(TRUE)); // only the previously verified actual local stock request, same basename
+        if(stock_save_feedback(value.slot.c_str())){
+            // The console's original game_saved UI was suppressed while
+            // pending. Only this real verified deferred writer may produce
+            // its actual same-scene save thumbnail and successful notice.
+            if(MainMenu()&&FS.path_exist("$game_saves$")){
+                string_path file{};const auto thumbnail=value.slot+".dds";
+                FS.update_path(file,"$game_saves$",thumbnail.c_str());
+                MainMenu()->Screenshot(IRender::SM_FOR_GAMESAVE,file);
+            }
+            notify("Deferred common save verified.",u8"Отложенное общее сохранение подтверждено.");
+        }
+    }catch(...){stock_save_replay=0;}
 }
 void finish_remote_host_save() noexcept{
     // Failed/early stock writer exit discards only this one-use candidate.
     // Audited detached bags and the previous immutable group remain intact.
-    impl::r.remote_save.reset();impl::r.remote_packet_owner=false;
+    impl::r.remote_save.reset();impl::r.remote_packet_owner=false;impl::r.remote_packet_marked=false;
+}
+std::optional<std::array<std::uint8_t,32>> packet_writer_marker() noexcept{
+    using namespace impl;
+    try{
+        if(!r.remote_packet_owner||r.remote_packet_marked||!r.remote_save||r.remote_save->late()||baseline_sequence==UINT32_MAX)return {};
+        const auto& source=r.remote_save->source();const auto history=native_reader_world();const auto owner=host_writer_scope();
+        if(history.scene!=source.world.scene_birth||history.load!=source.world.stock_load||!owner.valid()||
+           owner.epoch!=source.world.epoch||owner.level!=source.key.level||!private_owner_retired())return {};
+        // A private bag can legitimately change while every original ALife
+        // byte (including time) is identical. Bind its new immutable group
+        // to an independently distinct actual local stock writer edition,
+        // never overwrite the existing key or force a different bag into it.
+        std::array<std::uint8_t,32> bytes{'O','X','P','S',1,0,0,0};std::size_t p=8;
+        for(auto v:{owner.epoch,std::uint64_t(baseline_sequence+1),source.key.receipt})
+            for(unsigned n=0;n<8;++n)bytes[p++]=std::uint8_t(v>>(n*8));
+        r.remote_packet_marked=true;return bytes;
+    }catch(...){return {};}
 }
 // Only reached after the actual remote Registry owner frame unwound.
 // A real new signed role request, independently verified absent profile,
@@ -577,6 +819,7 @@ void try_remote_late_enrollment() noexcept{
         native::fence_dropin_base();
         const auto retired=native_guest_host_runtime::detached_remote_checkpoint(source);
         if(!private_owner_retired()||!(native_reader_world()==history)||!retired||!capture->current(host_writer_scope(),transfer,*retired))return;
+        remote_save_retry=RemoteSaveRetry{package,both->proof,source,*retired}; // exact already detached old enrolled group only
         r.remote_save.emplace(std::move(*capture));r.late_writer.emplace(Runtime::LateWriter{slot,generation,key.receipt});r.rejoin_writing=true;
         host_save_started();
         const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot.c_str(),true);
@@ -628,9 +871,14 @@ void host_save_failed() noexcept {
     if(!native::is_host()||!native::shared_campaign())return;
     personal_checkpoint_native::finish(false);
     r.incoming.reset();r.baseline.clear();fence_local();
+    if(remote_death_mode()&&local_stock_save){
+        const auto& request=local_stock_save->request;stock_save_result=StockSaveFeedback{request.value.slot,request.history,false};
+        notify("Common save failed; previous verified checkpoint retained.",u8"Не удалось сохранить общую точку. Предыдущее подтверждённое сохранение сохранено.");
+    }
 }
 void reject_native_create_fallback() noexcept{impl::menu_new_game.reset();(void)menu_session::take_native_create_entry();}
 void local_lineage_new_game() noexcept {
+    impl::remote_save_retry.reset();impl::deferred_stock_saves.clear();impl::stock_save_result.reset(); // actual stock new-game replaces the local custody namespace
     impl::menu_new_game.reset();
     if(menu_session::take_native_create_entry()&&!dropin_local::opt_in()&&CallOfPripyatMode){
         const auto before=impl::native_reader_world();
@@ -1100,7 +1348,8 @@ bool publish_local()noexcept{
             if(r.remote_save){
                 const auto retired=native_guest_host_runtime::detached_remote_checkpoint(r.remote_save->source());
                 const auto history=native_reader_world();const auto& source=r.remote_save->source().world;
-                if((!r.remote_packet_owner&&(!r.late_writer||!r.late_writer->entered||!r.late_writer->marked||!r.remote_save->late()))||
+                if((r.remote_packet_owner&&!r.remote_packet_marked)||
+                   (!r.remote_packet_owner&&(!r.late_writer||!r.late_writer->entered||!r.late_writer->marked||!r.remote_save->late()))||
                    history.scene!=source.scene_birth||history.load!=source.stock_load||
                    !private_owner_retired()||!retired||!personal_checkpoint_native::unused_for_closed_group()||
                    !r.remote_save->seal(host_writer_scope(),dir,*retired,{b.level,b.receipt,b.byte_count},*r.proof))return false;
@@ -1129,6 +1378,7 @@ bool publish_local()noexcept{
                 remote_live_group_save::first_bank().remember(key,native_reader_world().load,std::move(*receipt));
             }else if(r.remote_save)r.remote_save->carry_first_receipt({b.level,b.receipt,b.byte_count});
             r.package=*m;
+            if(r.remote_save)remote_save_retry.reset(); // new native export/group and old owner retirement verified
             private_loaded.clear(); // never fall back to an older native load after a new group/package
             // Keep a local eligibility witness only after the actual native
             // writer, immutable export, and exact private member group exist.
@@ -1172,13 +1422,18 @@ void host_save_completed(){
         r.incoming.reset();personal_checkpoint_native::finish(false);fence_local();r.baseline.clear();return;
     }
     if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
-    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!safe_save()){personal_checkpoint_native::finish(false);return;}
+    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!host_context().valid()){personal_checkpoint_native::finish(false);return;}
     if(host_package_requested()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
                u8"Снимок входа не опубликован: проверьте папку кампании и загрузите её помеченное сохранение либо выберите новую пустую папку.");
     }
     const bool published=impl::publish_local(); // before rescue seal moves r.incoming; works while hosting alone
     personal_checkpoint_native::finish(published);
+    if(remote_death_mode()&&local_stock_save){
+        const auto& request=local_stock_save->request;
+        stock_save_result=StockSaveFeedback{request.value.slot,request.history,published};
+        if(!published)notify("Stock save written, but common checkpoint not verified.",u8"Сохранение записано, но общая точка не подтверждена.");
+    }
     // The launcherless authenticated party has one real host stock writer
     // and independent grouped private custody, not the legacy Ready peers'
     // separate local saves. Do not start a spurious legacy rescue quorum.
@@ -1686,6 +1941,7 @@ party_disk::Pinned loading(const char* slot) noexcept {
 }
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
+    remote_save_retry.reset();deferred_stock_saves.clear();stock_save_result.reset(); // actual stock reader supersedes previous uncommitted detached state
     menu_new_game.reset(); // actual unrelated stock reader cannot become first-new-game authority
     (void)menu_session::take_native_create_entry();
     // Only the pinned host-only event can carry this one-use authorization
@@ -1859,6 +2115,7 @@ bool begin_travel(bool remote_carry){
         if(!r.package||!r.proof||!private_owner_retired()||native_write_blocked())return false;
         r.observer_checkpoint.fence();r.remote_death_source.reset();r.remote_arm_attempted=false;native::fence_dropin_base();origin::invalidate();
     }else fence_local();
+    deferred_stock_saves.clear(); // confirmed stock departure has its own verified arrival writer
     observer_recovery.clear();observer_actor_until=0;r.baseline.clear();private_loaded.clear(); // the confirmed native route no longer names this snapshot
     r.rejoin.reset();r.manual_rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;
     manual_cross_load_cancel();cold_load.reset();r.life.stop();

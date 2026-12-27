@@ -10,7 +10,8 @@ using namespace cop_supply;
 struct Variant{personal::Kind kind;const char* alias;const char* base;std::size_t begin,end;};
 inline constexpr Variant variants[]{
     {personal::Kind::jacket,"se_outfit","cse_alife_item_custom_outfit",795,930},
-    {personal::Kind::echo,"se_detector","cse_alife_item_detector",16337,16467}
+    {personal::Kind::echo,"se_detector","cse_alife_item_detector",16337,16467},
+    {personal::Kind::weapon,"se_weapon_magazined","cse_alife_item_weapon_magazined",5926,6064}
 };
 inline const Variant* variant(personal::Kind kind)noexcept{
     for(const auto& row:variants)if(row.kind==kind)return &row;return nullptr;

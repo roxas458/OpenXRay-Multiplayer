@@ -13,6 +13,6 @@ assert 'allows_flight()' in codec and 'flight_ready' in end and 'flight_protocol
 assert 'native_discharge_flight&&!accepted.allows_flight()' in end and 'fire_receipt_follows' in impl
 assert 'request.verb==Verb::fire_pm_flight' in codec and 'native_guest_action_discharge_highwater' in impl
 assert 'trigger(bool down)' in panel and 'managed_actions_.trigger(true)' in viewer and 'managed_actions_.trigger(false)' in viewer
-assert 'native_discharge_flight' in display and 'Shot confirmed (hit unconfirmed)' in display and 'Experimental PM hit confirmed' in display
+assert 'native_discharge_flight' in display and 'Shot confirmed (hit unconfirmed)' in display and 'Confirmed stock weapon hit' in display
 assert 'na::jacket_active_candidate(attempts)' in end and 'attempt==4?Verb::subscribe_treatment:attempt==5?Verb::subscribe_combat:' in codec
 print('NATIVE_FLIGHT_RECEIPT_SOURCE_OK exact flight request/source readiness, distinct hit vs discharge receipt, old op2–6 unchanged and one physical edge')

@@ -4,6 +4,7 @@
 #include "save_world_witness.hpp"
 #include "pending_inventory_startup.hpp"
 #include "managed_guest_attribution.hpp"
+class NET_Packet;
 namespace oxrmp::host_only_rollback {class ManagedEdge;class ManagedLife;}
 namespace oxrmp::lifetime {class Mark;}
 namespace oxrmp::observer_control {class Lease;}
@@ -92,8 +93,14 @@ std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;
 // One actual local stock packet save stack: audit all remote native private
 // owners before retirement and retain the independent group until publication.
-bool prepare_remote_host_save() noexcept;
+bool begin_remote_stock_save(NET_Packet&,std::uint32_t sender) noexcept;
+void end_remote_stock_save(NET_Packet&) noexcept;
+bool stock_save_feedback(const char* exact_slot) noexcept;
+bool prepare_remote_host_save(NET_Packet&) noexcept;
+void try_deferred_stock_save() noexcept;
 void finish_remote_host_save() noexcept;
+constexpr std::uint32_t packet_writer_chunk=0x5350584fu;
+std::optional<std::array<std::uint8_t,32>> packet_writer_marker() noexcept;
 // Checked local owner-frame supplemental new member writer (not a packet).
 void try_remote_late_enrollment() noexcept;
 constexpr std::uint32_t late_writer_chunk=0x4e4c584fu;

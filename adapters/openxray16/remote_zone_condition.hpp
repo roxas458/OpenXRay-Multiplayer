@@ -11,7 +11,7 @@ inline bool durable(const personal::State& state)noexcept{
     return state.health&&state.health<=1000&&state.wounds&&managed_wound::valid(*state.wounds)&&state.metabolism&&
         managed_metabolism::valid(*state.metabolism)&&state.psy_health_bits&&managed_metabolism::valid_psy(*state.psy_health_bits)&&
         state.survival&&managed_survival::valid(*state.survival)&&!state.survival->anabiotic&&
-        !state.outfit&&!state.native_worn&&!state.detector;
+        !state.outfit&&!state.native_worn; // exact active Echo slot is unchanged by stock condition effects
 }
 inline bool settled(const personal::State& before,const personal::State& after,Kind kind){
     if(!durable(before)||!durable(after)||kind<Kind::burn||kind>Kind::strike)return false;

@@ -128,6 +128,10 @@ int main(){
     auto dose=initial;dose.metabolism->radiation_bits=mw::bits(.1f);
     assert(rz::settled(initial,dose,Kind::radiation)&&!rz::settled(dose,initial,Kind::radiation));
     assert(!rz::settled(initial,dose,Kind::telepatic));
+    auto echo=initial;echo.items.push_back({2,personal::Kind::echo,1,1000,0});echo.detector=2;
+    auto echo_dose=echo;echo_dose.metabolism->radiation_bits=mw::bits(.1f);
+    assert(rz::durable(echo)&&rz::settled(echo,echo_dose,Kind::radiation));
+    echo_dose.detector=0;assert(!rz::settled(echo,echo_dose,Kind::radiation));
     auto psi=initial;psi.health=800;psi.metabolism->power_bits=mw::bits(.5f);psi.psy_health_bits=mw::bits(.6f);
     assert(rz::settled(initial,psi,Kind::telepatic)&&!rz::settled(initial,psi,Kind::shock));
     assert(!rz::settled(psi,initial,Kind::telepatic));

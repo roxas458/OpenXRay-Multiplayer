@@ -80,6 +80,7 @@ inline bool valid(const Record& r)noexcept{
 // First actual native implementation: the existing protected CWeaponPM
 // class, one stock FMJ magazine and no permanent/addon/zoom/jam state.
 // A valid record for another stock class is NOT a native spawn permission.
+inline constexpr unsigned max_private_sidearms=4;
 inline bool private_supported(const Record& r)noexcept{
     return valid(r)&&r.family==Family::pistol&&r.slot==Slot::sidearm&&r.ammo==Ammo::fmj9x18&&
         (r.section==Section::pm||r.section==Section::fort)&&!r.addons&&!r.fire_mode&&!r.misfire&&

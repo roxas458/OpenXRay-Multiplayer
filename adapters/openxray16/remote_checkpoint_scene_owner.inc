@@ -518,7 +518,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                 bag_page_.update(source_.socket->checkpoint_native_bag_view(*own));
 #if defined(OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT)
                 const auto scene=source_.socket->checkpoint_native_scene_view(*own);
-                bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample.body.position);
+                bag_page_.update_targets(scene?scene->party:nullptr,exact->body.sample.body.position,scene?scene->host:std::nullopt);
                 bag_page_.response(source_.socket->checkpoint_native_gift_view(*own));
                 if(const auto choice=bag_page_.take())bag_page_.submitted(source_.socket->submit_checkpoint_native_gift(*own,*choice));
 #endif
@@ -683,6 +683,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
            )inventory_actions_.update({},false);
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
+        if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
+        if(key==SDL_SCANCODE_X){inventory_actions_.weapon_cycle_key(down);return;}
+        if(key==SDL_SCANCODE_BACKSLASH){inventory_actions_.echo_active_key(down);return;}
         const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
             key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}

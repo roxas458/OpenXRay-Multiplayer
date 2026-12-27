@@ -16,7 +16,7 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
            !remote_inventory_receipt(r)||!acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return {};
         const auto& active=*r.managed->remote_active;
         if(active.inventory_medkit||active.inventory_pickup||active.inventory_receipt||active.host_menu_transfer||
-           r.managed->wound_capture_fault||r.managed->medkit_fault)return {};
+           (ready&&active.host_credit)||r.managed->wound_capture_fault||r.managed->medkit_fault)return {};
         u64 step{};if(!r.participant->body_native_exact(step)||step!=r.managed->applied_step)return {};
         const auto state=remote_inventory_capture(r,step,false);
         if(!state||state->native_worn||!pending_inventory::managed_state(*state)||
@@ -33,7 +33,7 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
         party.push_back({&r,step,r.managed->role_life.mark(),proof->bag,*state,*proof,
             r.participant->actor_->Visual(),r.participant->actor_->GetCForm()});
     }
-    return party.size()>=2&&party.size()<=bootstrap::max_managed_guests?std::optional<std::vector<GiftBag>>{std::move(party)}:std::nullopt;
+    return !party.empty()&&party.size()<=bootstrap::max_managed_guests?std::optional<std::vector<GiftBag>>{std::move(party)}:std::nullopt;
 }
 bool remote_gift_reach(Row& from,Row& to)const{
     if(&from==&to||!managed_pickup_origin(from)||!managed_pickup_origin(to)||!g_pGamePersistent||
@@ -68,12 +68,126 @@ static bool remote_gift_moved_units(const remote_native_bag::Source& before,cons
     }
     return found&&n==shorter.size();
 }
+bool remote_host_gift_reach(Row& sender)const{
+    if(!managed_pickup_origin(sender)||!sender.participant||!sender.participant->actor_||!g_actor||!g_actor->g_Alive()||
+       !g_pGamePersistent||!Level().ObjectSpace.GetStaticModel())return false;
+    auto* a=sender.participant->actor_;if(a==g_actor)return false;
+    namespace reach=resident::reach_geometry;reach::Eye eye;eye.foot=a->Position();a->Center(eye.origin);
+    Fvector point;g_actor->Center(point);eye.direction.sub(point,eye.origin);const float distance=eye.direction.magnitude();
+    if(!std::isfinite(distance)||distance<.025f)return false;eye.direction.mul(1.f/distance);
+    return reach::visible(*Level().ObjectSpace.GetStaticModel(),Level().ObjectSpace.GetBoundingVolume(),
+        g_pGamePersistent->SpatialSpace,eye,g_actor->Position(),point,[&](ISpatial& row){
+            const auto* object=row.dcast_GameObject();return object!=a&&object!=g_actor&&resident::dynamic_walk::stock_blocker(row);});
+}
+remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_native_gift::Accepted& accepted,const std::vector<GiftBag>& before){
+    namespace rg=remote_native_gift;namespace gear=managed_supply::reload;using S=rg::Status;
+    const auto found=std::find_if(before.begin(),before.end(),[&](const auto& member){return member.row==&sender;});
+    if(found==before.end()||!found->source.same(accepted.before)||!remote_host_gift_reach(sender))return S::denied;
+    const auto& a=*found;const auto logical=accepted.request.choice.logical;
+    auto expected=a.state;
+    auto item=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& row){return row.id==logical;});
+    if(item==expected.items.end()||item->kind!=personal::Kind::medkit||!item->count||item->condition!=1000)return S::denied;
+    if(!--item->count)expected.items.erase(item);
+    const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
+    if(unit==a.source.units.end()||!unit->born.alive()||!pending_inventory::managed_state(expected))return S::denied;
+    const auto born=unit->born;auto& m=*sender.managed;auto& active=*m.remote_active;auto& stock=*m.ruck;
+    const auto plan=ground_native::prepare_host_medkit_credit(*sender.participant->actor_,a.bag);
+    if(!plan)return S::denied; // no factory or private mutation on unknown original callback
+    std::vector<RemoteActive::HostCreditPeer> others;others.reserve(before.size()-1);
+    for(const auto& member:before)if(member.row!=&sender){
+        const auto receipt=remote_inventory_receipt(*member.row);
+        if(!receipt||!endpoint_.checkpoint_native_gift_target_clear(*receipt,member.row->lease))return S::denied;
+        others.push_back({member.row->lease,member.role,member.bag,member.source,member.visual,member.form});
+    }
+    const auto exact=[&](const auto& e){return exact_supply(sender,e);};
+    const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(sender,e,t,b);};
+    if(!gear::journal().begin(a.role))return S::denied;
+    const auto fault=[&](){(void)remote_inventory_fault(sender);return S::recovery;};
+    try{
+        const auto withdrawal=stock.begin_withdrawal(logical,personal::Kind::medkit,exact);
+        if(!withdrawal){
+            const auto actual=remote_gift_party(false);
+            if(!actual||!remote_gift_same_party(before,*actual)||!gear::journal().finish(a.role))return fault();
+            return S::denied;
+        }
+        // Physical source item no longer belongs to the usable guest
+        // rucksack. Keep the same private CSE/child ticket in escrow while
+        // the stock original public registration and actual actor0 Take run.
+        if(!stock.host_medkit_escrow_matches(*withdrawal,logical,born,exact,owned)||!complete_supply_scene(sender))return fault();
+        const auto result=ground_native::begin_host_medkit_credit(*sender.participant->actor_,*plan);
+        if(result.status==ground_native::HostCreditStatus::denied){
+            if(!stock.restore_withdrawal(*withdrawal,exact))return fault();
+            const auto restored=remote_gift_party(false);
+            if(!restored||!remote_gift_same_party(before,*restored)||!gear::journal().finish(a.role))return fault();
+            return S::denied;
+        }
+        if(result.status!=ground_native::HostCreditStatus::waiting||!result.key)return fault();
+        active.host_credit.emplace(RemoteActive::HostCredit{*result.key,*withdrawal,a.source,std::move(expected.items),
+            std::move(others),a.role,a.bag,born,logical,a.visual,a.form});
+        return S::pending; // no signed success until original actor0 local readback
+    }catch(...){return fault();}
+}
+static bool remote_host_gift_removed(const RemoteActive::HostCredit& escrow,const remote_native_bag::Source& after){
+    if(escrow.born.alive()||!escrow.bag.same(after.bag)||escrow.before.units.size()!=after.units.size()+1||
+       after.image.rows!=escrow.expected||after.image.money!=escrow.before.image.money||
+       after.image.hand!=escrow.before.image.hand||after.image.outfit!=escrow.before.image.outfit||
+       after.image.detector!=escrow.before.image.detector)return false;
+    std::size_t n=0;bool removed=false;
+    for(const auto& unit:escrow.before.units){
+        if(unit.born.same_retirement_origin(escrow.born)){
+            if(removed||unit.logical!=escrow.logical)return false;removed=true;continue;
+        }
+        if(n>=after.units.size()||unit.logical!=after.units[n].logical||!unit.born.same(after.units[n].born))return false;
+        ++n;
+    }
+    return removed&&n==after.units.size();
+}
+void remote_host_gift_settle(Row& sender){
+    namespace rg=remote_native_gift;namespace gear=managed_supply::reload;using S=rg::Status;
+    auto& active=*sender.managed->remote_active;if(!active.host_credit)return;
+    const auto receipt=remote_inventory_receipt(sender);auto& escrow=*active.host_credit;auto& stock=*sender.managed->ruck;
+    const auto fault=[&](){
+        if(receipt)(void)endpoint_.complete_checkpoint_native_gift(*receipt,sender.lease,S::recovery);
+        active.host_credit.reset();(void)remote_inventory_fault(sender);
+    };
+    try{
+        if(!receipt||!escrow.role.same(sender.managed->role_life.mark())||!escrow.bag.same(stock.pickup_bag())||
+           !gear::journal().owns(escrow.role)||!remote_inventory_world(sender,false)||
+           !escrow.born.alive())return fault();
+        const auto result=ground_native::poll_host_medkit_credit(escrow.key);
+        if(result==ground_native::HostCreditStatus::waiting)return;
+        if(result!=ground_native::HostCreditStatus::credited)return fault();
+        // Actual native public CSE + local inventory and entire actor0
+        // retained roster proved one real new ordinary medkit. Only now
+        // irreversibly debit this matching private escrow unit/child ticket.
+        const auto exact=[&](const auto& e){return exact_supply(sender,e);};
+        const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(sender,e,t,b);};
+        if(!stock.commit_host_medkit_escrow(escrow.withdrawal,escrow.logical,escrow.born,exact,owned,
+            [&](auto& e,const auto& t){return remove_supply(sender,e,t);}))return fault();
+        const auto after=remote_gift_party(false);
+        if(!after||after->size()!=escrow.others.size()+1)return fault();
+        const auto current=std::find_if(after->begin(),after->end(),[&](const auto& member){return member.row==&sender;});
+        if(current==after->end()||!current->role.same(escrow.role)||!current->bag.same(escrow.bag)||
+           current->visual!=escrow.visual||current->form!=escrow.form||!remote_host_gift_removed(escrow,current->source))return fault();
+        // Other actual complete Handoff bag images unchanged. Their body
+        // health/clock can naturally advance during the pending stock frame.
+        for(const auto& old:escrow.others){
+            const auto now=std::find_if(after->begin(),after->end(),[&](const auto& member){return member.row->lease.same_lifetime(old.lease);});
+            if(now==after->end()||!now->role.same(old.role)||!now->bag.same(old.bag)||now->visual!=old.visual||
+               now->form!=old.form||!old.source.same(now->source))return fault();
+        }
+        if(!ground_native::finish_host_medkit_credit(escrow.key)||!gear::journal().finish(escrow.role)||
+           !endpoint_.complete_checkpoint_native_gift(*receipt,sender.lease,S::applied))return fault();
+        active.host_credit.reset();
+    }catch(...){fault();}
+}
 remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_gift::Accepted& accepted){
     namespace rg=remote_native_gift;namespace gear=managed_supply::reload;namespace wp=managed_supply::world_pickup;
     using S=rg::Status;
     if(!remote_inventory_context()||!remote_inventory_new_writes_allowed()||!accepted.before.valid()||
        !rg::selectable(accepted.before.image,accepted.request.choice.logical))return S::denied;
     auto before=remote_gift_party(true);if(!before)return S::denied;
+    if(accepted.request.choice.target.slot==1)return remote_host_gift_begin(sender,accepted,*before);
     // Party display slots are GUID-sorted actual active members, not ENet
     // lease peer numbers. Reconstruct the same stable signed party ordering.
     std::vector<personal::Guid> approved;approved.reserve(before->size());
@@ -158,6 +272,9 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
 void drive_authenticated_gifts(){
 #if defined(OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT)
     if(frame_active_||!gate_ready())return;
+    for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->managed->remote_active->host_credit){
+        remote_host_gift_settle(*row);return; // pending real public custody first, no second mutation
+    }
     for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active){
         const auto receipt=remote_inventory_receipt(*row);if(!receipt)continue;
         if(endpoint_.handle_checkpoint_native_gift(*receipt,row->lease,[&](const remote_native_gift::Accepted& req){

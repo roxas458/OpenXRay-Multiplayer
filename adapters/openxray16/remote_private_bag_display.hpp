@@ -146,8 +146,12 @@ public:
         const auto count=(view_->image.rows.size()+page_size-1)/page_size;
         if(!count||page_>=count)page_=count?count-1:0;
     }
-    void update_targets(const std::shared_ptr<const remote_live_scene::PartyProjection>& party,const corpse_pose::Position& own){
-        targets_.clear();if(!shown_||!party||!party->poses)return;
+    void update_targets(const std::shared_ptr<const remote_live_scene::PartyProjection>& party,const corpse_pose::Position& own,
+            const std::optional<npc_scene::HostImage>& host={}){
+        targets_.clear();if(!shown_)return;
+        if(host&&npc_scene::valid_host(host->actor)&&corpse_pose::distance_cm2(own,host->actor.cm)<=40000u)
+            targets_.push_back({1,0,0}); // canonical actor0 singleton, never a peer/native object ID
+        if(!party||!party->poses)return;
         // Already signed complete actual native other-role pose census. Only
         // display nearby rows; authoritative host repeats native reach.
         for(const auto& row:party->poses->frame.rows){
@@ -267,7 +271,9 @@ public:
             font->SetColor(0xffb0e6cb);
             for(std::size_t n=0;n<offered_.size();++n){
                 if(std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end())continue;
-                const auto label=std::string(journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"))+std::to_string(offered_[n].slot);
+                const auto label=offered_[n].slot==1?
+                    std::string(journal_view::tr(ru,"Transfer to host",u8"Передать хосту")):
+                    std::string(journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"))+std::to_string(offered_[n].slot);
                 line(675.f*sx,(175.f+38.f*n)*sy,label);
             }
         }

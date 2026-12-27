@@ -7,10 +7,24 @@ using reload::Status;using reload::Outcome;
 inline std::optional<personal::State> project(const personal::State& before,bool equip){
     if(!pending_inventory::managed_state(before))return {};
     const personal::Item* pm=nullptr;
-    for(const auto& row:before.items)if(personal::weapon_kind(row.kind)){if(pm)return {};pm=&row;}
+    for(const auto& row:before.items)if(personal::weapon_kind(row.kind)&&(equip?!pm:row.id==before.hand))pm=&row;
     if(!pm||!pm_recipe::item(*pm)||(equip?bool(before.hand):before.hand!=pm->id))return {};
     auto after=before;after.hand=equip?pm->id:0;
     return pending_inventory::managed_state(after)?std::optional<personal::State>(std::move(after)):std::nullopt;
+}
+// Deterministic next real carried sidearm. This is a targetless action;
+// stable private logical IDs never escape the owner as native object IDs.
+inline std::optional<personal::State> project_cycle(const personal::State& before){
+    if(!pending_inventory::managed_state(before)||!before.hand||before.detector)return {};
+    const personal::Item* first=nullptr;const personal::Item* next=nullptr;bool held=false;
+    unsigned n=0;
+    for(const auto& row:before.items)if(personal::weapon_kind(row.kind)){
+        if(!pm_recipe::item(row))return {};if(!first)first=&row;++n;
+        if(row.id==before.hand)held=true;else if(held&&!next)next=&row;
+    }
+    if(n<2||!held||!first)return {};
+    auto after=before;after.hand=(next?next:first)->id;
+    return after.hand!=before.hand&&pending_inventory::managed_state(after)?std::optional<personal::State>{after}:std::nullopt;
 }
 // A known native armor descriptor and the independent actual PM slot may
 // coexist. This permits exactly idle hand/holster, not reload, fire, detector

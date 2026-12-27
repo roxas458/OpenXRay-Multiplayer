@@ -67,7 +67,7 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
         auto& pending=*r->managed->remote_active;
         if(pending.inventory_medkit||pending.inventory_pickup||pending.inventory_receipt||r->participant->wound_medicine_.active())return se::Result::unavailable;
         const auto before=remote_inventory_capture(*r,step);
-        if(!before||!remote_inventory_mutation_ready(*r,*before,step)||!before->survival||
+        if(!before||!remote_condition_mutation_ready(*r,*before,step)||!before->survival||
            !std::isfinite(hp)||hp<=0.f||hp>1.f||guest_motion::living_health(hp)!=std::optional<u16>{before->health}||
            pose->body.health!=before->health)return se::Result::unavailable;
         inspect(static_cast<const CActor&>(*r->participant->actor_),static_cast<const CSE_ALifeCreatureActor&>(*r->actor),
@@ -109,7 +109,7 @@ managed_scripted_emission::Result apply_remote_cop_party(const managed_scripted_
            !pose||!native_guest_actor::same_identity(*pose,w.pose)||!(pose->body==w.pose.body)||
            pose->pitch!=w.pose.pitch||r->participant->actor_->GetfHealth()!=w.hp)return false;
         const auto before=remote_inventory_capture(*r,step);
-        return before&&*before==w.before&&remote_inventory_mutation_ready(*r,*before,step);
+        return before&&*before==w.before&&remote_condition_mutation_ready(*r,*before,step);
     };
     if(!se::cop_plan_valid(event,plan,witnessed.size())||!std::all_of(witnessed.begin(),witnessed.end(),exact_before))return se::Result::unavailable;
     auto& book=final?se::cop_final_party():se::cop_repeat_party();

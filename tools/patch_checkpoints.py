@@ -58,6 +58,8 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         if (lineage) stream.w_chunk(oxrmp::dropin_lineage::tag,lineage->data(),lineage->size());
         if (const auto late=oxrmp::party_rollback::late_writer_marker())
             stream.w_chunk(oxrmp::party_rollback::late_writer_chunk,late->data(),late->size());
+        if (const auto edition=oxrmp::party_rollback::packet_writer_marker())
+            stream.w_chunk(oxrmp::party_rollback::packet_writer_chunk,edition->data(),edition->size());
         const auto attribution=oxrmp::party_rollback::managed_attribution_for_write(lineage);
         if (!attribution)
         {
@@ -161,12 +163,16 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     }
     else save(game_name.c_str(),update);''')
     change('game_sv_single.cpp','#include "game_sv_single.h"','#include "game_sv_single.h"\n#include "checkpoint_hooks.hpp"\n#include "party_rollback_hooks.hpp"')
+    change('game_sv_single.cpp','    alife().save(net_packet);','''    if (!oxrmp::party_rollback::begin_remote_stock_save(net_packet,sender.value())) return;
+    struct OXRMPStockSaveRequest { NET_Packet& packet; ~OXRMPStockSaveRequest(){ oxrmp::party_rollback::end_remote_stock_save(packet); } } oxrmp_stock_save{net_packet};
+    alife().save(net_packet);''')
     change('game_sv_single.cpp','    return (alife().load_game(game_name.c_str(), true));','''    if (oxrmp::party_rollback::manual_remote_load_server_blocked()) return false;
     const bool loaded=alife().load_game(game_name.c_str(), true);
     if (loaded) oxrmp::party_rollback::manual_cross_load_accepted(game_name.c_str(),sender.value());
     return loaded;''')
     # Direct-single Level::Send synchronously invokes the local stock server.
     # That exact call must acknowledge the ordinary console load request tag.
+    change('console_commands.cpp','        StaticDrawableWrapper* _s = CurrentGameUI()->AddCustomStatic("game_saved", true, compat ? 3.0f : -1.0f);','        if (!oxrmp::party_rollback::stock_save_feedback(S)) return;\n        StaticDrawableWrapper* _s = CurrentGameUI()->AddCustomStatic("game_saved", true, compat ? 3.0f : -1.0f);')
     change('console_commands.cpp','#include "saved_game_wrapper.h"','#include "saved_game_wrapper.h"\n#include "party_rollback_hooks.hpp"')
     change('console_commands.cpp','''        NET_Packet net_packet;
         net_packet.w_begin(M_LOAD_GAME);

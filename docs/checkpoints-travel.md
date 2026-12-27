@@ -88,3 +88,43 @@ common snapshot verification before the invite pane becomes ready. A
 failed attempt does not create a Ready role or retry indefinitely; the
 user can perform a normal original save later. The source guards and
 menu intent fixture are not Windows/game-runtime validation.
+
+### Original manual and scripted autosaves
+
+The original CoP scripted scenario autosave and the ordinary/quick-save
+console all enter the native local stock single-player packet writer. The
+authenticated host now validates the actual local stock actor/server sender
+and exact original basename (localized bytes retained; no paths or
+reserved recovery slots), and may serialize an original normal-dialogue
+stock save after exact private Handoff retirement. New role admission still
+requires the ordinary safe owner; no unsettled quest, inventory, emission,
+sleep, or other typed effect is bypassed. A transient pre-writer refusal
+can defer the exact local request (coalesced by basename, bounded to four
+and 20 seconds) after the owner visitor unwinds. This does not claim
+success, issue another save after a writer already entered, extend its
+retry lifetime, or replay on another actual stock reader/location. The
+stock saved HUD and thumbnail are emitted only after actual verified
+common publication; an actual successful deferred replay generates the
+matching stock thumbnail at the current original scene.
+
+If a real common writer fails after retiring the actual native guests,
+the immutable prior stock export and the independently audited detached
+private group are retained as a **writer-only** recovery anchor, not a
+public stale join offer. The next true original local stock writer can
+recover this anchor only in the same actual world/scene/load, with the
+same verified prior immutable export, complete saved profile roster and
+exact retained bags, including absent members. A strictly later transport
+generation alone may rebind those same values; it never resets them.
+Actual stock load/new-game supersedes the anchor. Success consumes the
+anchor only after the actual common group, new stock export and old
+physical custody retirement are verified.
+
+An ordinary private common writer also emits its own small non-executable
+edition chunk only after exact packet-owner entry. This distinguishes
+two genuine stock writers even when only a guest's private inventory
+changed and all original ALife bytes were identical, so neither the
+earlier independent player state nor its immutable checkpoint key needs
+to be overwritten. Normal original stock basename semantics remain
+unchanged; no extra duplicate local save is fabricated on failure. The
+source regressions and packet fixture have not been compiled or run
+against the user's Windows game.

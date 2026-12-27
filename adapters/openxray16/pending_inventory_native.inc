@@ -473,13 +473,13 @@ public:
     bool echo_available(const guest_story::Scope& exact,bool equip)const{
         if(!echo_context(exact))return false;
         const auto actual=view(exact);
-        return actual&&managed_supply::echo_active::project(*actual,equip)&&echo_context(exact)&&echo_ready_(exact,*actual,equip)&&echo_context(exact);
+        return actual&&custody_.echo_activation_source(view_life_,*actual,equip)&&managed_supply::echo_active::project(*actual,equip)&&echo_context(exact)&&echo_ready_(exact,*actual,equip)&&echo_context(exact);
     }
     HandOutcome activate_echo(const guest_story::Scope& exact,bool equip){
         if(!echo_context(exact))return {};
         const auto before=view(exact);if(!before||!echo_context(exact))return {};
         const auto projected=managed_supply::echo_active::project(*before,equip);
-        if(!projected||!echo_ready_(exact,*before,equip)||!echo_context(exact))return {ph::Status::denied,before};
+        if(!projected||!custody_.echo_activation_source(view_life_,*before,equip)||!echo_ready_(exact,*before,equip)||!echo_context(exact))return {ph::Status::denied,before};
         const auto apply=echo_apply_;const auto owner=view_life_;
         if(!rl::journal().begin(owner))return {};
         try{
@@ -487,7 +487,7 @@ public:
             if(outcome.status==ph::Status::recovery||!rl::journal().owns(owner)||!custody_.owns(owner))return reload_fault();
             auto current=view(exact);if(!current||!custody_.owns(owner))return reload_fault();
             if(outcome.status==ph::Status::applied){
-                if(!outcome.state||!(*outcome.state==*current)||!(*current==*projected))return reload_fault();
+                if(!outcome.state||!(*outcome.state==*current)||!(*current==*projected)||!custody_.note_echo_activation(owner,*before,*current,equip))return reload_fault();
             }else if(outcome.status!=ph::Status::denied||!(*current==*before)||(outcome.state&&!(*outcome.state==*before)))return reload_fault();
             if(!rl::journal().finish(owner))return reload_fault();
             return {outcome.status,std::move(current)};

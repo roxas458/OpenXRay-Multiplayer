@@ -110,7 +110,7 @@ protected:''')
     change('../xrScriptEngine/script_callback_ex.h','    CScriptCallbackEx() {}',
            '    const luabind::object& OXRMP_CallbackFunctor() const noexcept { return m_functor; }\n    const luabind::object& OXRMP_CallbackReceiver() const noexcept { return m_object; }\n    CScriptCallbackEx() {}')
     change('GameObject.h','    void clear_callbacks() const;',
-           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    bool OXRMP_StockInfoCallback() const noexcept;\n    bool OXRMP_EmptyItemDropCallback() const noexcept;\n    const CScriptGameObject* OXRMP_ExistingLuaGameObject() const noexcept { return m_lua_game_object; }\n    void clear_callbacks() const;')
+           '    // Read-only witness; never create a callback slot to inspect one.\n    bool OXRMP_NoBoundCallback(GameObject::ECallbackType type) const noexcept;\n    bool OXRMP_StockInfoCallback() const noexcept;\n    bool OXRMP_EmptyItemDropCallback() const noexcept;\n    bool OXRMP_OriginalMedkitTakeCallback(CLASS_ID) noexcept;\n    const CScriptGameObject* OXRMP_ExistingLuaGameObject() const noexcept { return m_lua_game_object; }\n    void clear_callbacks() const;')
     change('../xrServerEntities/character_info.h','    shared_str Profile() const;','''    const shared_str& OXRMP_SpecificCharacterId() const noexcept { return m_SpecificCharacterId; }
     shared_str Profile() const;''')
     for f,anchor in [('../xrServerEntities/xml_str_id_loader.h','    static int GetMaxIndex()'),('ini_id_loader.h','    static const T_INDEX GetMaxIndex()')]:

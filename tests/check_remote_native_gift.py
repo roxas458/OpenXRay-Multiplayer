@@ -25,7 +25,7 @@ ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to
         "local.bag_edition.mirror.withdraw()","flush_checkpoint_gift","state.response","checkpoint_gift_send")
 ep=read("net/src/checkpoint_native_gift_endpoint.inc")
 ordered(ep,"checkpoint_inventory_owner(receipt,lease,false)","state.pending.reset()","checkpoint_inventory_host_ack","now-pending.at>=rg::ttl",
-        "checkpoint_load_vote_blocks(*row)","state.inflight=true","handle(pending.accepted)",
+        "checkpoint_load_vote_blocks(*row)","state.inflight=request","handle(pending.accepted)",
         "latest.response","row->bag_edition.published.reset()","checkpoint_native_gift_target_clear",
         "revoke_checkpoint_native_gift_target_bag","row->bag_edition.published.reset()","submit_checkpoint_native_gift",
         "view->serial!=choice.basis","view->edition!=choice.edition","checkpoint_inventory_guest_ack","state.pending=packet")

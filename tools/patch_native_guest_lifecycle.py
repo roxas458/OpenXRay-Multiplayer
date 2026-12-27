@@ -34,7 +34,7 @@ def edits(engine, staged):
         # any actual stock writer/transition executes.
         guard = f"\n    if (oxrmp::party_rollback::native_write_blocked()) {failure}" if boundary in ("save","travel") else ""
         if sig == "void CALifeStorageManager::save(NET_Packet& net_packet)":
-            guard = "\n    if (!oxrmp::party_rollback::prepare_remote_host_save()) return;" \
+            guard = "\n    if (!oxrmp::party_rollback::prepare_remote_host_save(net_packet)) return;" \
                     "\n    struct OXRMPRemoteSaveEnd { ~OXRMPRemoteSaveEnd(){ oxrmp::party_rollback::finish_remote_host_save(); } } oxrmp_remote_save_end;" + guard
         change(path, key, key + guard + f"\n    if (!{ns}engine_before({ns}Target::{target}, {ns}Boundary::{boundary}))"
                               f'\n    {{\n        Msg("! OXRMP fixture: staged native guest retirement refused {boundary}");'

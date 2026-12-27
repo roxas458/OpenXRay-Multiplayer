@@ -262,9 +262,15 @@ int main(){
         CHECK(echo_custody.echo_pickup_source(born.mark(),jacket)&&!echo_custody.echo_pickup_source(born.mark(),*echo)&&!echo_custody.snapshot_live(jacket_source,born.mark(),*echo));
         CHECK(!echo_custody.note_echo_pickup(other.mark(),*echo,echo_receipt)&&echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt));
         CHECK(!echo_custody.note_echo_pickup(born.mark(),*echo,echo_receipt)&&!echo_custody.snapshot_live(jacket_source,born.mark(),jacket));
+        CHECK(!echo_custody.snapshot_live(jacket_source,born.mark(),active_echo));
+        CHECK(echo_custody.echo_activation_source(born.mark(),*echo,true));
+        CHECK(!echo_custody.note_echo_activation(other.mark(),*echo,active_echo,true));
+        CHECK(echo_custody.note_echo_activation(born.mark(),*echo,active_echo,true));
+        CHECK(!echo_custody.note_echo_activation(born.mark(),*echo,active_echo,true));
         CHECK(echo_custody.snapshot_live(jacket_source,born.mark(),active_echo)&&!echo_custody.echo_drop_source(born.mark(),active_echo));
         CHECK(echo_custody.retire(born.mark(),active_echo)&&echo_custody.acquire(jacket_source,other.mark())==std::optional<personal::State>(active_echo)&&!echo_custody.retire(other.mark(),jacket));
-        CHECK(echo_custody.retire(other.mark(),*echo));
+        CHECK(!echo_custody.retire(other.mark(),*echo));
+        CHECK(echo_custody.note_echo_activation(other.mark(),active_echo,*echo,false)&&echo_custody.retire(other.mark(),*echo));
         CHECK(echo_custody.acquire(jacket_source,born.mark())==echo&&echo_custody.echo_drop_source(born.mark(),*echo));
         auto wrong_echo=*echo_row;wrong_echo.id=43;auto replaced_echo=*echo;std::find_if(replaced_echo.items.begin(),replaced_echo.items.end(),[](const auto& row){return row.kind==personal::Kind::echo;})->id=43;
         CHECK(!echo_custody.echo_drop_source(born.mark(),replaced_echo)&&!echo_custody.note_echo_drop(born.mark(),wrong_echo,jacket,echo_drop_receipt));
@@ -295,9 +301,9 @@ int main(){
         CHECK(echo_v6_custody.acquire(echo_v6_source,echo_v6_owner.mark())==std::optional<personal::State>(active_v6));
         auto lost_psy=inactive_v6;lost_psy.psy_health_bits.reset();
         CHECK(!echo_v6_custody.snapshot_live(echo_v6_source,echo_v6_owner.mark(),lost_psy)&&!echo_v6_custody.retire(echo_v6_owner.mark(),lost_psy));
-        CHECK(echo_v6_custody.retire(echo_v6_owner.mark(),inactive_v6));
+        CHECK(echo_v6_custody.note_echo_activation(echo_v6_owner.mark(),active_v6,inactive_v6,false)&&echo_v6_custody.retire(echo_v6_owner.mark(),inactive_v6));
         CHECK(echo_v6_custody.acquire(echo_v6_source,echo_v6_rejoin.mark())==std::optional<personal::State>(inactive_v6));
-        CHECK(echo_v6_custody.retire(echo_v6_rejoin.mark(),active_v6));
+        CHECK(echo_v6_custody.note_echo_activation(echo_v6_rejoin.mark(),inactive_v6,active_v6,true)&&echo_v6_custody.retire(echo_v6_rejoin.mark(),active_v6));
         const auto echo_v6_checkpoint=echo_v6_custody.snapshot(echo_v6_source);
         CHECK(echo_v6_checkpoint&&echo_v6_checkpoint->members.front().state==active_v6);
 

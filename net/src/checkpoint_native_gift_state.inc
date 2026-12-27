@@ -4,7 +4,7 @@ struct CheckpointGiftPeer{
     std::optional<Pending> pending;
     std::optional<Completed> response;
     std::uint64_t sent{},received{};
-    bool inflight{},recovery{};
+    std::optional<remote_native_gift::Frame> inflight;bool recovery{};
     bool busy(bool require_receipts=true)const noexcept{return pending||inflight||recovery||(require_receipts&&response); }
 };
 struct CheckpointGiftGuest{

@@ -23,11 +23,15 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     const auto verb=panel.last();const bool combat_last=verb&&na::combat_verb(*verb);
     if(combat_last&&view->status==na::Status::applied&&view->native_discharge)text=view->native_discharge_flight?
         journal_view::tr(ru,"Shot confirmed (hit unconfirmed)",u8"Выстрел подтверждён (попадание не подтверждено)"):
-        journal_view::tr(ru,"Experimental PM hit confirmed",u8"Экспериментальное попадание ПМ подтверждено");
+        journal_view::tr(ru,"Confirmed stock weapon hit",u8"Попадание оружия подтверждено");
     else if(combat_last&&(view->status==na::Status::denied||view->status==na::Status::stale))text=journal_view::tr(ru,"Shot refused (no confirmed effect)",u8"Выстрел отклонён (эффект не подтверждён)");
     else if(view->status==na::Status::waiting)text=journal_view::tr(ru,"Supply action: waiting for host",u8"Предмет: ожидание ответа хоста");
     else if(view->status==na::Status::recovery)text=journal_view::tr(ru,"Supply action unresolved; do not repeat",u8"Действие не подтверждено; не повторяйте");
     else if(view->status==na::Status::denied||view->status==na::Status::stale)text=journal_view::tr(ru,"Supply action refused",u8"Действие с предметом отклонено");
+    else if(verb==na::Verb::cycle_weapon&&view->status==na::Status::applied&&view->native_weapon_cycle)
+        text=journal_view::tr(ru,"Weapon switched (actual native slot)",u8"Оружие сменено (штатный слот)");
+    else if(verb==na::Verb::pickup_weapon&&view->status==na::Status::applied&&view->native_weapon_pickup)
+        text=journal_view::tr(ru,"Weapon picked up (actual private custody)",u8"Оружие подобрано (личный рюкзак подтверждён)");
     else if(verb==na::Verb::activate_jacket&&view->status==na::Status::applied&&view->native_jacket_activate)
         text=journal_view::tr(ru,"Novice outfit equipped",u8"Куртка новичка надета");
     else if(verb==na::Verb::deactivate_jacket&&view->status==na::Status::applied&&view->native_jacket_deactivate)
@@ -74,6 +78,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::use_medkit_cap)help=journal_view::tr(ru,"H: use medkit",u8"H: использовать аптечку");
     if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
     if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
+    if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);
     if(!help.empty())line(std::move(help),top+spacing);
     std::string supplies;
@@ -86,13 +91,17 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
     if(!boxes.empty())line(std::move(boxes),top+3.f*spacing);
     if(view->weapon.known&&view->weapon.present){
-        std::string weapon=journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
+        const bool fort=view->weapon.section==native_weapon::Section::fort;
+        std::string weapon=fort?journal_view::tr(ru,view->weapon.hand?"Fort in hand: ":"Fort carried: ",view->weapon.hand?u8"Форт в руке: ":u8"Форт в рюкзаке: "):
+            journal_view::tr(ru,view->weapon.hand?"PM in hand: ":"PM carried: ",view->weapon.hand?u8"ПМ в руке: ":u8"ПМ в рюкзаке: ");
         weapon+=std::to_string(view->weapon.rounds)+"/"+std::to_string(na::magazine_capacity(view->weapon))+" | "+std::to_string(view->weapon.reserve)+journal_view::tr(ru," reserve (last receipt)",u8" запас (ответ хоста)");
+        if(view->weapon.owned)weapon+=" | "+journal_view::tr(ru,"carried: ",u8"в рюкзаке: ")+std::to_string(view->weapon.owned);
         line(std::move(weapon),top+4.f*spacing);
         std::string keys;
         if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");
-        if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip PM",u8"T: взять ПМ в руки");}
-        if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster PM",u8"Y: убрать ПМ");}
+        if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip weapon",u8"T: взять оружие в руки");}
+        if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster weapon",u8"Y: убрать оружие");}
+        if(view->weapon_cycle_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"X: switch carried weapon",u8"X: сменить оружие");}
         if(!keys.empty())line(std::move(keys),top+5.f*spacing);
     }
     if(view->capabilities&na::refresh_weapon_cap)line(journal_view::tr(ru,"U: refresh personal inventory",u8"U: обновить личный инвентарь"),top+6.f*spacing);

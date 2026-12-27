@@ -208,6 +208,7 @@ public:
 #define OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT 1
     bool handle_checkpoint_native_gift(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
         const std::function<remote_native_gift::Status(const remote_native_gift::Accepted&)>&);
+    bool complete_checkpoint_native_gift(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,remote_native_gift::Status);
     bool checkpoint_native_gift_target_clear(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&)const;
     bool revoke_checkpoint_native_gift_target_bag(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&);
     bool submit_checkpoint_native_gift(const native_guest_role::LocalSource&,const remote_native_gift::Choice&);

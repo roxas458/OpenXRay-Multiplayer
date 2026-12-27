@@ -13,5 +13,12 @@ def edits(engine, prior):
         if data.count(find)!=1 or data.count(start)!=1:raise SystemExit('Unexpected live inventory observation context: '+fname)
         data=data.replace(find,find+nl+b'#include "live_inventory_events.hpp"',1)
         data=data.replace(start,start+nl+b'    oxrmp::live_inventory::Events::note();',1)
+        if fname=='InventoryOwner.cpp':
+            needle=b'#include "live_inventory_events.hpp"'
+            data=data.replace(needle,needle+nl+b'#include "ground_loot_hooks.hpp"',1)
+            take=b'    object->callback(GameObject::eOnItemTake)(inventory_item->object().lua_game_object());'
+            if data.count(take)!=1:raise SystemExit('Unexpected original item take callback context')
+            data=data.replace(take,b'    oxrmp::ground_native::stock_host_credit_take_before(*object,*inventory_item);'+nl+take+nl+
+                b'    oxrmp::ground_native::stock_host_credit_take_after(*object,*inventory_item);',1)
         result[p]=data
     return result

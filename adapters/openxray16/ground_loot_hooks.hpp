@@ -2,9 +2,11 @@
 #include <cstdint>
 #include <array>
 #include <optional>
+#include <functional>
 #include "oxrmp/local_lifetime.hpp"
 class CGameObject;class CSE_Abstract;class IGameObject;class CActor;class CInventoryBox;class CInventoryItem;
 #include "managed_world_drop.hpp"
+#include "host_medkit_credit.hpp"
 namespace oxrmp::ground_native {
 // Notification after the real local actor successfully detached the item.
 // Never initiate/replay an engine ownership or spawn event from a packet.
@@ -37,7 +39,8 @@ bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 // source verification, not the old consent-only handoff preview.
 bool host_ruck_transfer_source(CInventoryItem&)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag)noexcept;
-std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit) noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit,
+    const std::function<bool(const personal::Item&)>& weapon_preflight={}) noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind) noexcept;
 // Exact ordinary host box stays unavailable to host loot UI while a guest's
 // own queued detach/destruction is in flight. All unrelated boxes unchanged.
@@ -52,6 +55,10 @@ void gone(std::uint16_t local) noexcept;
 // Stock owner-thread lifecycle. Never call around a synthetic local proxy.
 void stock_parent_changing(CGameObject&,IGameObject* target,bool just_before_destroy=false) noexcept;
 void stock_destroying(CGameObject&) noexcept;
+// Actual native InventoryOwner::OnItemTake callback observation for the
+// single exact guest→actor0 stock factory transfer. No callback invoked or skipped.
+void stock_host_credit_take_before(CGameObject&,CInventoryItem&) noexcept;
+void stock_host_credit_take_after(CGameObject&,CInventoryItem&) noexcept;
 // Saving a native world and private bags must not cross a queued ownership
 // transition. This only seals a shared checkpoint, not a local stock save.
 bool checkpoint_clear() noexcept;

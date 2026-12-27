@@ -54,6 +54,21 @@ int main(){
     auto no_exact=generic;no_exact.items.front().condition_bits.reset();CHECK(!p::valid(no_exact));
     auto wrong_capacity=generic;wrong_capacity.items.front().native_weapon->capacity=11;CHECK(p::valid(wrong_capacity)&&!pending_inventory::managed_state(wrong_capacity));
     auto bad_rounds=generic;bad_rounds.items.front().rounds=13;CHECK(!p::valid(bad_rounds));
+    auto empty=generic;empty.items.erase(empty.items.begin());
+    const auto picked=managed_supply::world_pickup::project(empty,p::Kind::weapon,sidearm);
+    CHECK(picked&&*picked==generic);
+    // Normal armed starter genuinely retains its existing PM while a new
+    // exact loose Fort becomes an independent physical/logical row.
+    const auto additional=managed_supply::world_pickup::project(precise,p::Kind::weapon,sidearm);
+    CHECK(additional&&additional->items.size()==precise.items.size()+1&&!managed_supply::closed_pm_continuity(precise,*additional));
+    const auto* acquired=managed_supply::world_pickup::acquired_weapon(precise,*additional);CHECK(acquired&&acquired->id!=precise.items.front().id&&acquired->native_weapon==sidearm.native_weapon);
+    auto held_first=ph::project(*additional,true);CHECK(held_first&&held_first->hand==precise.items.front().id);
+    auto held_second=ph::project_cycle(*held_first);CHECK(held_second&&held_second->hand==acquired->id&&held_second->items==additional->items);
+    CHECK(ph::project_cycle(*held_second)==held_first&&ph::project(*held_second,false)==additional);
+    auto ring=*additional;for(unsigned i=2;i<nw::max_private_sidearms;++i){const auto extra=managed_supply::world_pickup::project(ring,p::Kind::weapon,sidearm);CHECK(extra);ring=*extra;}
+    CHECK(!managed_supply::world_pickup::project(ring,p::Kind::weapon,sidearm));
+    CHECK(p::valid(*additional)&&pending_inventory::managed_state(*additional)&&p::decode(*fox,p::encode(*fox,{2,*additional}))->state==*additional);
+    CHECK(!managed_supply::world_pickup::project(empty,p::Kind::weapon)&&!managed_supply::closed_pm_continuity(empty,generic));
     auto disguised10=v10;disguised10[4]=4;CHECK(!p::decode(*fox,repair(disguised10)));
     const auto at=v2.size()-4;
     for(auto invalid:{std::uint32_t{0x80000000u},std::uint32_t{0xbf800000u},std::uint32_t{0x7f800000u},std::uint32_t{0x7fc00000u},std::uint32_t{0x3f800001u},std::uint32_t{0x3f000000u}}){

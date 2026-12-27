@@ -481,6 +481,31 @@ public:
         if(!debit::supply(kind))return {}; // never grant generic equipment escrow/transfer
         return checkout_world(logical,kind,actual,false);
     }
+    // Host-bound conversion paid exactly once, only after the actual
+    // original public actor0 medkit has settled. The private stock unit was
+    // already removed from both owner lists in begin_withdrawal; native
+    // child ticket and exact same escrow birth must still be held here.
+    bool host_medkit_escrow_matches(const Withdrawal& receipt,u16 logical,const lifetime::Mark& born,
+        const Exact& actual,const Own& owned)const{
+        if(!pending_||!logical||!born.alive()||!actual||!owned||!shape(se_)||
+           !pending_->transaction.mark().same(receipt.transaction_)||pending_->index>=units_.size())return false;
+        const auto& u=units_[pending_->index];
+        return u.kind==personal::Kind::medkit&&u.logical==logical&&u.born.mark().same(receipt.unit_)&&u.born.mark().same(born)&&
+            u.ticket&&u.entity&&u.entity->owner==&client_&&u.entity->ID_Parent==UINT16_MAX&&actual(*u.entity)&&
+            owned(*u.entity,*u.ticket,u.born.mark());
+    }
+    bool commit_host_medkit_escrow(const Withdrawal& receipt,u16 logical,const lifetime::Mark& born,
+        const Exact& actual,const Own& owned,const Remove& remove){
+        if(!remove||!host_medkit_escrow_matches(receipt,logical,born,actual,owned))return false;
+        const auto n=pending_->index;auto& u=units_[n];auto& e=*u.entity;
+        // Already in private escrow: no Take, Drop, script, new native
+        // supply, arbitrary ID or restoration to the carried inventory.
+        e.owner=nullptr;
+        try{if(!remove(e,*u.ticket))std::terminate();}catch(...){std::terminate();}
+        u.ticket.reset();u.born.retire();u.local->object().setID(UINT16_MAX);
+        pending_.reset();units_.erase(units_.begin()+n);
+        return shape(se_);
+    }
     bool restore_withdrawal(const Withdrawal& receipt,const Exact& actual){
         if(!pending_||!pending_->transaction.mark().same(receipt.transaction_)||!actual||!shape(se_))return false;
         const auto n=pending_->index;auto& u=units_[n];auto& item=u.local->item();
@@ -675,7 +700,7 @@ private:
         for(std::size_t n=0;n<units_.size();++n){
             const auto& u=units_[n];if(!u.entity||!u.local||!actual(*u.entity)||!u.ticket||
                 !owned(*u.entity,*u.ticket,u.born.mark()))return false;
-            if(!personal::weapon_kind(u.kind))continue;
+            if(!personal::weapon_kind(u.kind)||u.entity->ID!=source.weapon_id)continue;
             const auto* pm=dynamic_cast<const LocalPM*>(u.local.get());
             if(++matched!=1||!pm||!(pm->native_identity()==source.weapon_record)||u.entity->ID!=source.weapon_id||
                source.weapon!=reinterpret_cast<std::uintptr_t>(&u.local->object())||
@@ -914,6 +939,35 @@ public:
             auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};
         }catch(...){return {S::recovery,{}};}
     }
+    // One exclusive owner-frame transaction, two exact private stock slot
+    // changes. Neither child is recreated; the old hand is restored on a
+    // refused second equip or failed complete native bag readback.
+    hand::Outcome cycle_carried_weapon(const personal::State& expected,const Exact& actual,const Own& owned){
+        using S=hand::Status;
+        if(!actual||!owned||pending_||world_drop::journal().blocked()||world_pickup::journal().blocked()||npc_handoff::journal().blocked())return {};
+        try{
+            const auto before=capture(actual);if(!before||!(*before==expected))return {};
+            const auto projected=hand::project_cycle(*before);if(!projected)return {S::denied,before};
+            const auto owned_at=[&](u16 id)->std::optional<std::size_t>{
+                const auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return personal::weapon_kind(u.kind)&&u.logical==id;});
+                if(it==units_.end()||!it->ticket||!actual(*it->entity)||!owned(*it->entity,*it->ticket,it->born.mark()))return {};
+                return std::size_t(it-units_.begin());
+            };
+            const auto old=owned_at(before->hand),next=owned_at(projected->hand);if(!old||!next||*old==*next)return {};
+            auto& from=units_[*old];auto& to=units_[*next];
+            const auto prior=pm_exact(*from.local,*from.entity,from.logical),candidate=pm_exact(*to.local,*to.entity,to.logical);
+            if(!prior||!candidate)return {};
+            const auto deny=[&](){auto restored=capture(actual);return restored&&*restored==*before?hand::Outcome{S::denied,std::move(restored)}:hand::Outcome{S::recovery,{}};};
+            if(!change_native_hand(*old,false,*prior,actual))return deny();
+            if(!change_native_hand(*next,true,*candidate,actual)){
+                if(!change_native_hand(*old,true,*prior,actual))return {S::recovery,{}};return deny();
+            }
+            const auto after=capture(actual);
+            if(after&&*after==*projected&&owned_at(from.logical)==old&&owned_at(to.logical)==next)return {S::applied,after};
+            if(!change_native_hand(*next,false,*candidate,actual)||!change_native_hand(*old,true,*prior,actual))return {S::recovery,{}};
+            return deny();
+        }catch(...){return {S::recovery,{}};}
+    }
     bool can_change_echo(const personal::State& expected,bool equip,const Exact& actual,const Own& owned){
         if(!actual||!owned||pending_)return false;
         const auto before=capture(actual);if(!before||!(*before==expected)||!echo_active::project(*before,equip))return false;
@@ -1125,13 +1179,19 @@ public:
             return {S::applied,std::move(after)}; // actual native conserved assets, not a projected result
         }catch(...){return committed_empty?reload::Outcome{S::recovery,{}}:inverse();}
     }
-    bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit)const{
+    bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={})const{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto* recipe=resident_inventory::recipe(kind);
-        if(!world_pickup::supported(kind)||(!jacket&&!echo&&!medusa&&!recipe))return false;
-        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind);
+        if(!world_pickup::supported(kind)||(!jacket&&!echo&&!medusa&&!weapon&&!recipe))return false;
+        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind,weapon);
         if(!now||!(*now==expected)||!projected)return false;
         float weight{};
-        if(jacket){
+        if(weapon){
+            const auto* row=world_pickup::acquired_weapon(expected,*projected);
+            if(!row)return false;
+            auto local=create_pm_local(*row);EntityOwner e(create_pm_entity(*row));
+            if(!local||!e)return false;const auto readback=pm_exact(*local,*e,row->id);
+            if(!readback||!(*readback==*row))return false;weight=local->item().Weight();
+        }else if(jacket){
             // Before destroying a real public jacket, prove the exact next
             // detached private native resource/CSE and full capacity. No
             // child registration or durable grant in this preflight.
@@ -1189,15 +1249,21 @@ public:
     }
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
     bool grant_removed_supply(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
-        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind))return false;
-        const auto result=world_pickup::project(expected,key.kind);if(!result)return false;
-        u16 logical=0;for(const auto& row:result->items)if(row.kind==key.kind){logical=row.id;break;}
+        if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind,key.weapon))return false;
+        const auto result=world_pickup::project(expected,key);if(!result)return false;
+        u16 logical=0;
+        if(key.weapon){const auto* row=world_pickup::acquired_weapon(expected,*result);if(row)logical=row->id;}
+        else for(const auto& row:result->items)if(row.kind==key.kind){logical=row.id;break;}
         if(!logical)return false;
         if(!world_pickup::journal().claim(key,identity_.mark(),world_pickup::Clock::now()))return false;
         // Construct the private unit only after real public source removal.
         // No public spawn, stock actor inventory call or cloning old CSE.
         std::unique_ptr<LocalUnit> local;EntityOwner e;
-        if(key.kind==personal::Kind::jacket){
+        if(key.kind==personal::Kind::weapon){
+            const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
+            if(row==result->items.end())return false;local=create_pm_local(*row);e.reset(create_pm_entity(*row));
+            if(!local||!e)return false;const auto actual=pm_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;
+        }else if(key.kind==personal::Kind::jacket){
             const auto row=std::find_if(result->items.begin(),result->items.end(),[&](const auto& item){return item.id==logical&&item.kind==key.kind;});
             if(row==result->items.end())return false;local=create_jacket_local(*row);e.reset(create_jacket_entity(*row));
             if(!local||!e)return false;const auto actual=jacket_exact(*local,*e,logical);if(!actual||!(*actual==*row))return false;

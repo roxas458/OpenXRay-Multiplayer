@@ -35,11 +35,12 @@ inline unsigned managed_carry_units(const personal::State& state) noexcept{
 inline bool managed_state(const personal::State& state) {
     if(!personal::valid(state)||!state.health||state.outfit||(state.detector&&state.hand)||state.native_worn||!state.money||
        !managed_survival::checkpointable(state.survival))return false; // transient drug continuation is not restored by a bare flag
-    unsigned pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
+    unsigned pm=0,legacy_pm=0,passive_ammo=0,passive_jacket=0,passive_echo=0,passive_medusa=0;
     bool matching_hand=!state.hand,matching_detector=!state.detector;
     for(const auto& item:state.items){
         if(personal::weapon_kind(item.kind)){
-            if(++pm>1||item.count!=1||(item.native_weapon&&!native_weapon::private_supported(*item.native_weapon)))return false;
+            if(++pm>native_weapon::max_private_sidearms||item.count!=1||(item.kind==personal::Kind::pm&&++legacy_pm>1)||
+               (item.native_weapon&&!native_weapon::private_supported(*item.native_weapon)))return false;
             matching_hand=matching_hand||item.id==state.hand;
         }else if(item.kind==personal::Kind::ammo9x18){
             if(++passive_ammo>1||item.count>64)return false;

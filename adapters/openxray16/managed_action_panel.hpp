@@ -10,12 +10,12 @@ class ManagedActionPanel final{
     // Three separate physical edges: C selects a recipe, Z drops it, L
     // picks it up. O uses it and Q takes it from an eligible native box.
     // Changing selection cannot replay an already held key.
-    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{},medusa_held_{},jacket_active_held_{};unsigned selected_{};
+    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{},medusa_held_{},jacket_active_held_{},weapon_pickup_held_{},weapon_cycle_held_{};unsigned selected_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         native_guest_action::action_available(verb,*view_)&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
-    void clear()noexcept{held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=jacket_active_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=jacket_active_held_=weapon_pickup_held_=weapon_cycle_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -95,6 +95,14 @@ public:
     void medusa_key(bool down)noexcept{
         if(!down){medusa_held_=false;return;}if(medusa_held_)return;medusa_held_=true;
         if(allowed(Verb::pickup_medusa)&&!queued_)queued_=Verb::pickup_medusa;
+    }
+    void weapon_pickup_key(bool down)noexcept{
+        if(!down){weapon_pickup_held_=false;return;}if(weapon_pickup_held_)return;weapon_pickup_held_=true;
+        if(allowed(Verb::pickup_weapon)&&!queued_)queued_=Verb::pickup_weapon;
+    }
+    void weapon_cycle_key(bool down)noexcept{
+        if(!down){weapon_cycle_held_=false;return;}if(weapon_cycle_held_)return;weapon_cycle_held_=true;
+        if(allowed(Verb::cycle_weapon)&&!queued_)queued_=Verb::cycle_weapon;
     }
     unsigned selected_extended()const noexcept{return selected_;}
     // One physical mouse edge, not two independent verb buttons. A newer

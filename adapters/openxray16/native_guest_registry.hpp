@@ -184,6 +184,13 @@ private:
         struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;};
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
+        struct HostCreditPeer{Lease lease;lifetime::Mark role,bag;remote_native_bag::Source source;const void* visual{};const void* form{};};
+        struct HostCredit{
+            ground_native::HostCreditKey key;managed_supply::StockRuck::Withdrawal withdrawal;
+            remote_native_bag::Source before;std::vector<personal::Item> expected;std::vector<HostCreditPeer> others;
+            lifetime::Mark role,bag,born;u16 logical{};const void* visual{};const void* form{};
+        };
+        std::optional<HostCredit> host_credit;
         std::optional<native_guest_action::Outcome> inventory_receipt;
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_DEFERRED_PRESENT)
         // Actual promoted stock item and exact NPC recipient. This is not

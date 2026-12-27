@@ -4,10 +4,10 @@ namespace oxrmp::remote_native_gift {
 namespace nr=native_guest_role;namespace rb=remote_native_bag;namespace c=bootstrap::wire::codec;
 constexpr auto ttl=std::chrono::milliseconds(750);
 enum class Op:std::uint8_t {intent=1,receipt};
-enum class Status:std::uint8_t {none=0,denied,applied,recovery};
+enum class Status:std::uint8_t {none=0,denied,applied,recovery,pending}; // pending is owner-local only
 struct Target {std::uint8_t slot{};std::uint64_t birth{},role{};};
 inline bool operator==(const Target& a,const Target& b){return a.slot==b.slot&&a.birth==b.birth&&a.role==b.role;}
-inline bool valid(const Target& t){return t.slot>=2&&t.slot<=bootstrap::max_managed_guests+1&&t.birth&&t.role;}
+inline bool valid(const Target& t){return t.slot==1?!t.birth&&!t.role:t.slot>=2&&t.slot<=bootstrap::max_managed_guests+1&&t.birth&&t.role;}
 struct Choice {std::uint64_t basis{},edition{};std::uint16_t logical{};Target target;};
 inline bool operator==(const Choice& a,const Choice& b){return a.basis==b.basis&&a.edition==b.edition&&a.logical==b.logical&&a.target==b.target;}
 inline bool valid(const Choice& c){return c.basis&&c.edition&&c.logical&&valid(c.target);}
