@@ -192,6 +192,9 @@ public:
     // permission for checkpoint, sleep, combat or independent inventory.
     std::optional<std::vector<NativePartyMember>> native_guest_party_members()const noexcept;
     // Native stock host UI owner only; never invoked by ENet polling.
+    std::optional<std::uint64_t> request_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint8_t hours);
+    bool begin_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);
+    bool finish_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);
     std::optional<std::uint64_t> request_native_party_sleep(const observer_control::Lease&,std::uint8_t hours);
     std::optional<native_party_sleep::Vote> native_party_sleep_vote(const observer_control::Lease&,std::uint64_t ticket)const;
     bool begin_native_party_sleep(const observer_control::Lease&,std::uint64_t ticket);

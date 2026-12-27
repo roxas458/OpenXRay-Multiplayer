@@ -73,5 +73,26 @@ int main(){
     CHECK(delayed.retain_answer(received,issued,time+seconds(42)));
     delayed.expire(time+seconds(43),false);
     CHECK(!delayed.confirm_answer(renewed,time+seconds(44))&&delayed.state().vote==ns::Vote::cancelled);
+    // Three independent ballots: neither a subset nor a duplicate owner
+    // can start the one host ticket. A declined row leaves all live rows
+    // unchanged, and an executing subset cannot publish a group success.
+    ns::Ballot first,second,third;
+    std::vector<ns::Ballot*> party{&first,&second,&third};
+    const auto at=time+seconds(200);
+    CHECK(!ns::transition_party(std::vector<ns::Ballot*>{&first,&first},[&](auto& b){return b.request(11,6,at);}));
+    CHECK(first.state().vote==ns::Vote::idle);
+    CHECK(ns::transition_party(party,[&](auto& b){return b.request(11,6,at);}));
+    CHECK(first.answer({11,6,ns::Vote::consented},at)&&second.answer({11,6,ns::Vote::consented},at));
+    CHECK(!ns::transition_party(party,[&](auto& b){return b.begin(11,at);}));
+    CHECK(first.state().vote==ns::Vote::consented&&second.state().vote==ns::Vote::consented&&third.state().vote==ns::Vote::pending);
+    CHECK(third.answer({11,6,ns::Vote::declined},at));
+    CHECK(!ns::transition_party(party,[&](auto& b){return b.begin(11,at);}));
+    CHECK(first.finish(11,false)&&second.finish(11,false)&&third.state().vote==ns::Vote::declined);
+    CHECK(ns::transition_party(party,[&](auto& b){return b.request(12,2,at);}));
+    for(auto* b:party)CHECK(b->answer({12,2,ns::Vote::consented},at));
+    CHECK(!ns::transition_party(party,[&](auto& b){return b.finish(12,true);}));
+    CHECK(ns::transition_party(party,[&](auto& b){return b.begin(12,at);}));
+    CHECK(ns::transition_party(party,[&](auto& b){return b.finish(12,true);}));
+    for(auto* b:party)CHECK(b->state().vote==ns::Vote::committed);
     return 0;
 }

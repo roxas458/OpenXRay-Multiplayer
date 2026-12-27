@@ -134,6 +134,33 @@ int main(int argc,char** argv)try{
           !a->ep.native_guest_role_view(*a->offer,fox,a->grant,*b->local));
     CHECK(host.native_guest_actor_binding(*a->lease)->player()==fox.player()&&host.native_guest_actor_binding(*b->lease)->player()==raven.player());
 
+    // Complete actual two-socket OV16 group, with separate owner ACKs.
+    // These are transport fixtures, not a retail clock/condition test.
+    {
+        namespace vote=native_party_sleep;
+        const std::vector<observer_control::Lease> group{*b->lease,*a->lease};
+        auto view=[&](Guest& g){return g.ep.native_party_sleep_view(*g.offer,g.binding,g.grant,*g.local);};
+        wait("OV16 complete group subscription",[&]{pump();
+            for(auto* g:{a.get(),b.get()})(void)g->ep.subscribe_native_party_sleep(*g->offer,g->binding,g->grant,*g->local);
+            return view(*a)&&view(*b)&&view(*a)->vote==vote::Vote::idle&&view(*b)->vote==vote::Vote::idle;});
+        CHECK(!host.request_native_party_sleep(*a->lease,6));
+        std::optional<std::uint64_t> shared;
+        wait("all exact group recipients have same host ticket",[&]{pump();shared=host.request_native_party_sleep(group,6);return bool(shared);});
+        wait("both group proposals",[&]{pump();return view(*a)&&view(*b)&&view(*a)->ticket==*shared&&view(*b)->ticket==*shared;});
+        wait("first group member votes",[&]{pump();return a->ep.answer_native_party_sleep(*a->offer,fox,a->grant,*a->local,*shared,true);});
+        wait("one vote is not quorum",[&]{pump();return host.native_party_sleep_vote(*a->lease,*shared)==vote::Vote::consented;});
+        CHECK(!host.begin_native_party_sleep(group,*shared)&&!host.begin_native_party_sleep(*a->lease,*shared));
+        wait("second group member declines",[&]{pump();return b->ep.answer_native_party_sleep(*b->offer,raven,b->grant,*b->local,*shared,false);});
+        wait("decline prevents entire group sleep",[&]{pump();return host.native_party_sleep_vote(*b->lease,*shared)==vote::Vote::declined;});
+        CHECK(!host.begin_native_party_sleep(group,*shared)&&host.finish_native_party_sleep(*a->lease,*shared,false));
+        wait("group cancel receipt",[&]{pump();return view(*a)&&view(*b)&&view(*a)->vote==vote::Vote::cancelled&&view(*b)->vote==vote::Vote::declined;});
+        wait("fresh group ticket",[&]{pump();shared=host.request_native_party_sleep(group,2);return bool(shared);});
+        wait("fresh group prompts",[&]{pump();return view(*a)&&view(*b)&&view(*a)->ticket==*shared&&view(*b)->ticket==*shared;});
+        for(auto* g:{a.get(),b.get()})wait("independent group consent",[&]{pump();return g->ep.answer_native_party_sleep(*g->offer,g->binding,g->grant,*g->local,*shared,true);});
+        wait("unanimous group begin",[&]{pump();return host.begin_native_party_sleep(group,*shared);});
+        CHECK(!host.finish_native_party_sleep(*a->lease,*shared,true)&&host.finish_native_party_sleep(group,*shared));
+        wait("atomic group terminal receipt",[&]{pump();return view(*a)&&view(*b)&&view(*a)->vote==vote::Vote::committed&&view(*b)->vote==vote::Vote::committed;});
+    }
     // Actual scoped nickname packet on each distinct managed socket;
     // host's ordinary roster contains only its own canonical nickname.
     CHECK(!a->ep.subscribe_native_player_names(*a->offer,raven,a->grant,*a->local,"Fake")&&
@@ -643,7 +670,7 @@ int main(int argc,char** argv)try{
     namespace sl=native_party_sleep;
     auto sleep_view=[&]{return a->ep.native_party_sleep_view(*a->offer,fox,a->grant,*a->local);};
     wait("OV16 exact sleep subscription",[&]{pump();(void)a->ep.subscribe_native_party_sleep(*a->offer,fox,a->grant,*a->local);
-        const auto v=sleep_view();return v&&v->vote==sl::Vote::idle;});
+        const auto v=sleep_view();return v&&(v->vote==sl::Vote::idle||v->vote==sl::Vote::committed);});
     CHECK(!host.request_native_party_sleep(old_lease,8)&&!host.request_native_party_sleep(*a->lease,25));
     std::optional<std::uint64_t> ticket;
     wait("host-only sleep proposal",[&]{pump();ticket=host.request_native_party_sleep(*a->lease,8);return bool(ticket);});

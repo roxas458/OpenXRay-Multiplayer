@@ -3,7 +3,7 @@
 private:
 Row* sleep_row(const Lease& lease){
     bool visited=false;
-    if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
+    if(!visit_managed_zone_member(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& exact,
         const Observation&,const guest_motion::SolvedBody& solved){visited=exact.same_lifetime(lease)&&solved.step&&solved.grounded&&solved.stance==guest_motion::Box::standing&&!solved.moving&&!solved.jumping;} )||!visited)return nullptr;
     for(auto& row:rows_)if(row&&row->lease.same_lifetime(lease)&&row->managed&&row->participant)return &*row;
     return nullptr;
@@ -29,6 +29,24 @@ bool sleep_effect_clear(const Row& r)const noexcept{
         ;
 }
 public:
+// Independent complete endpoint roster proof before/after the owner
+// transaction. Unlike the pre-clock geometry witness, this does not need
+// the old solved HP after a real condition commit changed it. Per-member
+// native body/step/condition readbacks remain mandatory below.
+bool sleep_party_current(const std::vector<Lease>& expected){
+    if(thread_!=std::this_thread::get_id()||frame_active_||!gate_ready()||!managed_motion_||staging_||!prepared_clients_exact())return false;
+    const auto party=endpoint_.native_guest_party_members();
+    if(!party||party->empty()||party->size()!=expected.size()||
+       std::size_t(std::count_if(rows_.begin(),rows_.end(),[](const auto& row){return bool(row);}))!=party->size())return false;
+    for(const auto& member:*party){
+        if(std::count_if(expected.begin(),expected.end(),[&](const auto& lease){return lease.same_lifetime(member.lease);})!=1)return false;
+        unsigned found=0;
+        for(const auto& row:rows_)if(row&&row->lease.same_lifetime(member.lease)&&observer_action::same(row->member,member.binding)&&
+           row->managed&&row->managed->solved&&row->managed->story&&row->actor&&row->participant)++found;
+        if(found!=1)return false;
+    }
+    return true;
+}
 struct SleepPrepared{managed_sleep::Scope scope;u64 step;personal::State bag;};
 std::optional<managed_sleep::Scope> sleep_current(const Lease& lease){
     auto* row=sleep_row(lease);if(!row)return {};
@@ -80,7 +98,7 @@ bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_ga
 // native pose publication; reborrow its same actual body/role without
 // demanding an impossible already-updated solved HP. No new mutation here.
 bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exact,u64 step){
-    if(!step||!endpoint_.native_guest_only_party_member(lease))return false;
+    if(!step||!endpoint_.native_guest_role_current(lease))return false;
     for(auto& slot:rows_)if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->participant&&sleep_scope(*slot).same(exact)){
         const auto h=handle(*slot);const auto member=slot->member;
         if(!verify(h,lease,member))return false;
@@ -101,7 +119,7 @@ bool sleep_post_clock_current(const Lease& lease,const managed_sleep::Scope& exa
 bool sleep_wake_current(const Lease& lease,const managed_sleep::Scope& exact,u64 settled_step){
     if(!settled_step||!exact.valid())return false;
     u64 observed{};
-    if(!visit_single_managed_party(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& current,
+    if(!visit_managed_zone_member(lease,[&](const CActor&,const CSE_ALifeCreatureActor&,const Lease& current,
         const Observation&,const guest_motion::SolvedBody& solved){if(current.same_lifetime(lease)&&solved.step>settled_step)observed=solved.step;})||!observed)return false;
     for(auto& slot:rows_)if(slot&&slot->lease.same_lifetime(lease)&&slot->managed&&slot->participant&&sleep_scope(*slot).same(exact)){
         const auto h=handle(*slot);u64 step{};
@@ -135,7 +153,7 @@ bool sleep_cancel_prepared(const Lease& lease,const managed_sleep::Scope& exact)
     }
     return !exact.role.alive();
 }
-std::optional<std::uint64_t> sleep_request(const Lease& lease,std::uint8_t hours){return endpoint_.request_native_party_sleep(lease,hours);}
+std::optional<std::uint64_t> sleep_request(const std::vector<Lease>& leases,std::uint8_t hours){return endpoint_.request_native_party_sleep(leases,hours);}
 std::optional<native_party_sleep::Vote> sleep_vote(const Lease& lease,std::uint64_t ticket)const{return endpoint_.native_party_sleep_vote(lease,ticket);}
-bool sleep_begin(const Lease& lease,std::uint64_t ticket){return endpoint_.begin_native_party_sleep(lease,ticket);}
-bool sleep_finish(const Lease& lease,std::uint64_t ticket,bool committed){return endpoint_.finish_native_party_sleep(lease,ticket,committed);}
+bool sleep_begin(const std::vector<Lease>& leases,std::uint64_t ticket){return endpoint_.begin_native_party_sleep(leases,ticket);}
+bool sleep_finish(const std::vector<Lease>& leases,std::uint64_t ticket){return endpoint_.finish_native_party_sleep(leases,ticket);}

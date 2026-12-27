@@ -768,7 +768,7 @@ public:
                         using Vote=native_party_sleep::Vote;
                         const auto v=sleep_state_->vote;const auto ru=observer_action_display::russian();
                         const auto message=v==Vote::pending?(sleep_answered_?journal_view::tr(ru,"Vote sent; waiting for host",u8"Голос отправлен; ждём хоста"):journal_view::tr(ru,"Host requests sleep: F8 accept / F9 decline",u8"Хост предлагает сон: F8 согласие / F9 отказ")):
-                            v==Vote::consented?journal_view::tr(ru,"Sleep accepted; host must confirm",u8"Сон согласован; требуется подтверждение хоста"):
+                            v==Vote::consented?journal_view::tr(ru,"You accepted; waiting for party / host",u8"Вы согласились; ждём всех игроков и хоста"):
                             v==Vote::executing?journal_view::tr(ru,"Host is executing shared sleep",u8"Хост выполняет общий сон"):
                             v==Vote::committed?journal_view::tr(ru,"Shared sleep confirmed by host",u8"Общий сон подтверждён хостом"):
                             v==Vote::declined?journal_view::tr(ru,"Sleep declined",u8"Сон отклонён"):journal_view::tr(ru,"Sleep cancelled",u8"Сон отменён");

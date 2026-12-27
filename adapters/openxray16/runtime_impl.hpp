@@ -122,7 +122,7 @@ const char* sleep_status(double hours,CGameFont* actual_font) noexcept{
         const char* text=nullptr;
         switch(view){
         case V::request:text=journal_view::tr(ru,"Request",u8"Запросить");break;
-        case V::waiting:text=journal_view::tr(ru,"Waiting...",u8"Ждём ответ");break;
+        case V::waiting:text=journal_view::tr(ru,"Waiting for all",u8"Ждём всех");break;
         case V::confirm:text=journal_view::tr(ru,"Click again",u8"Подтвердить");break;
         case V::declined:text=journal_view::tr(ru,"Declined",u8"Отказано");break;
         case V::expired:text=journal_view::tr(ru,"Expired",u8"Истекло");break;

@@ -37,7 +37,7 @@ sleep=read("net/src/native_party_sleep_impl.inc")
 endpoint=read("net/src/native_party_sleep_endpoint.inc")
 ordered(sleep,"void sleep_motion_fence(","role.motion.suspend_through(role.sent?role.sent->sequence:0)","flush_native_party_sleep","if(stage.ballot.blocked())sleep_motion_fence(p)","ballot.expire")
 ordered(sleep,"sleep_answer_issued(e.peer,p,f->ack,now)","if(stage.ballot.blocked())sleep_motion_fence(p)","ballot.retain_answer")
-ordered(endpoint,"request_native_party_sleep","sleep_motion_fence(row.second)","ballot.expire","ballot.request","sleep_motion_fence(row.second)","begin_native_party_sleep","sleep_motion_fence(row.second)","ballot.begin","finish_native_party_sleep","ballot.finish","sleep_motion_fence(row.second)")
+ordered(endpoint,"request_native_party_sleep","sleep_motion_fence(row.second)","ballot.expire","ballot.request","sleep_motion_fence(row.second)","begin_native_party_sleep","sleep_motion_fence(row.second)","ballot.begin","finish_native_party_sleep","ballot.finish(ticket,true)","sleep_motion_fence(row.second)")
 fixture=read("tests/native_guest_motion_input.cpp")
 assert 'wake.suspend_through(next_grant.sequence)' in fixture and '!wake.confirm_ack(ack_next,150)' in fixture
 assert 'actual motion resumes after fresh post-sleep ACK' in read("tests/native_guest_party_enet.cpp")

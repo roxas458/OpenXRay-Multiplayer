@@ -178,6 +178,7 @@ struct Probe {
 };
 std::map<ENetPeer*,Probe> probes;
 std::uint64_t native_party_sleep_ticket{};
+std::vector<observer_control::Lease> native_party_sleep_members;
 std::optional<bootstrap::Offer> remote_offer;
     #include "entity_probe_impl.inc"
     #include "npc_scene_impl.inc"
@@ -250,7 +251,7 @@ bool service_probe(const ENetEvent& e){
     if(server)discard_sleep_handshakes(now,e.peer);
     if(e.type==ENET_EVENT_TYPE_CONNECT){
         if(server){
-            if(const auto owner=sleep_admission_owner(now);owner&&owner!=e.peer){drop_probe(e.peer);return true;}
+            if(sleep_admission_owner(now)&&probes.find(e.peer)==probes.end()){drop_probe(e.peer);return true;}
             const bool managed=e.data==native_guest_actor::capability;
             if(!probe_host||probes.size()>=max_guests||!next||
                (managed&&managed_probe_count()>=max_managed_guests)){drop_probe(e.peer);return true;}

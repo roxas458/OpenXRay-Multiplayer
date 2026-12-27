@@ -1,5 +1,7 @@
 #pragma once
 #include "oxrmp/native_player_names.hpp"
+#include <array>
+#include <vector>
 
 namespace oxrmp::native_party_sleep {
 // OV16: a vote on the host's actual stock UI intention, not a time command.
@@ -88,7 +90,7 @@ public:
         if(pending_answer_||!matches_answer(vote))return false;
         state_.vote=vote.vote;return true;
     }
-    // The host transport already checked the sole live original socket and
+    // The host transport already checked the exact original recipient socket and
     // found a real issued grant copy. Retain the answer without admitting a
     // vote or advancing its original host deadline. Only a fresh actual ACK
     // covering that grant may settle it; a different decision never replaces it.
@@ -114,6 +116,21 @@ public:
         pending_answer_.reset();state_.vote=committed?Vote::committed:Vote::cancelled;return true;
     }
 };
+// A single host ticket, independently owned ballot per recipient. Stage
+// copies before changing any live ballot: a refusal or a missing consent
+// cannot start a subset of the party. No allocations or callbacks after
+// successful staging. The endpoint separately proves the exact roster.
+template<class Transition>bool transition_party(const std::vector<Ballot*>& owners,Transition&& transition){
+    if(owners.empty()||owners.size()>bootstrap::max_managed_guests)return false;
+    std::array<Ballot,bootstrap::max_managed_guests> staged{};
+    for(std::size_t n=0;n<owners.size();++n){
+        if(!owners[n])return false;
+        for(std::size_t j=0;j<n;++j)if(owners[n]==owners[j])return false;
+        staged[n]=*owners[n];if(!transition(staged[n]))return false;
+    }
+    for(std::size_t n=0;n<owners.size();++n)*owners[n]=staged[n];
+    return true;
+}
 class Mirror{
     std::optional<Frame> frame_;bool answered_{};
 public:

@@ -38,8 +38,8 @@ assert "target.getVisible()" not in proof and "target.getEnabled()" not in proof
 world=source.split("std::optional<managed_scripted_emission::World> world()")[1].split("inline void stock_destroyed")[0]
 assert "ordinary_host_pending()" in world and "checkpoints::travel_active()" in world and "party_rollback::recovery_required()" in world
 assert "campaign_actions_blocked()" not in world
-actual=source.split("inline std::optional<Membership> current()")[1]
-ordered(actual,"visit_single_managed_party","lease.alive()","native_guest_actor::valid(pose)","pose.body==solved.body",
+actual=source.split("inline std::optional<std::vector<Membership>> current()")[1]
+ordered(actual,"visit_managed_sensory_party","++visited","lease.alive()","native_guest_actor::valid(pose)","pose.body==solved.body",
         "!solved.grounded","solved.stance!=guest_motion::Box::standing","same_solved_position(guest.Position(),pose)","idle_story(*g_actor)",
         "HostAgentSource::bind(*host)","source->sim.graph().actor()","source->sim.objects().object(0,true)!=story",
         "host_position=host->Position()","guest_position=guest.Position()","bounds.contains(host_position)","bounds.contains(guest_position)",
@@ -47,7 +47,7 @@ ordered(actual,"visit_single_managed_party","lease.alive()","native_guest_actor:
         "source->sim.objects().objects()","row->ID!=id","source->graph.valid_vertex_id(row->m_tGraphID)","Level().name().c_str()",
         "candidate->facts.entity!=reinterpret_cast<std::uintptr_t>(canonical)","detail::inside(*candidate.target,host_position)",
         "detail::inside(*candidate.target,guest_position)","if(common)return;","rechecked->same(candidate.facts)",
-        "detail::watch(*common)","result=Membership","if(!present||!result||!detail::watched(result->zone))return {}")
+        "detail::watch(*common)","result.front().zone.same(*common)","result.push_back(Membership","result.size()!=visited","detail::watched(row.zone)")
 assert "sphere.P=p;sphere.R=EPS_L" in source and "return zone.inside(sphere)" in source
 assert "actor.MovingState()&(mcAnyMove" in source and "body->CheckInvironment()!=peOnGround" in source
 assert "body->GetVelocity(velocity);return stationary(velocity)" in source

@@ -22,19 +22,19 @@ assert 'case Phase::started:case Phase::authorized:stage(Phase::cancelled_ui)' i
 assert 'void reset_loaded_world()noexcept{clear();thread_={};}' in gate
 assert 'real_loader.join();CHECK(!gate.busy());' in r('tests/managed_sleep_state.cpp')
 native=a('managed_sleep_native.hpp'); req=native[native.index('int request(double value)'):native.index('bool time_begin(double value)')]
-ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_sleep_preflight_blocked()', 'sleep_prepare(', 'sleep_request(', 'gate.propose(', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'sleep_prepare(', 'sleep_begin(', 'accepted=true;return true;', 'gate.begin(', 'return 2;')
+ordered(req,'!menu_session::wants_campaign()&&!native::shared_campaign()','input_phase(false)','echo_idle()', 'native_sleep_preflight_blocked()', 'sleep_prepare(', 'sleep_request(leases,', 'gate.propose(scopes_.front()', 'return 0;', 'current_role(', 'sleep_vote(', 'Vote::consented', 'if(!all)return true;', 'sleep_prepare(', 'sleep_begin(leases,', 'accepted=true;return true;', 'gate.begin(', 'return 2;')
 # No original button has run if the outer native reborrow fails after network
 # consent was consumed. The UI-start phase belongs only AFTER that check.
 second=req[req.index('// Explicit SECOND click after consent.'):]
-ordered(second,'accepted=true;return true;', 'if(!ok||!gate.begin(*scope_,ticket_,hours_,now_ms()))','cancel();return 0;', 'return 2;')
-# The exact negative ticket remains cancelable during ACK/ground loss. An
-# executing ballot has no transport timeout; preserve/retry a failed cleanup.
+ordered(second,'accepted=true;return true;', 'if(!ok||!gate.begin(scopes_.front(),ticket_,hours_,now_ms()))','cancel();return 0;', 'return 2;')
+# Every negative ticket remains cancelable during ACK/ground loss. An
+# executing ballot has no transport timeout; preserve/retry failed cleanup.
 retry=native[native.index('bool retry_cancelled()'):native.index('template<class Callback>')]
-ordered(retry,'cancel_sleep_plan(', 'cancel_native_sleep_vote(', 'if(!plan||!ballot)return false;', 'ballot_.reset()')
+ordered(retry,'for(const auto& c:ballots_)','cancel_sleep_plan(', 'cancel_native_sleep_vote(', 'if(!plan||!ballot)cleared=false;', 'if(!cleared)return false;', 'ballots_.clear()')
 cancel=native[native.index('void cancel()noexcept'):native.index('// Patched stock button')]
 ordered(cancel,'remember_cancelled()', 'gate.cancel()', 'retry_cancelled()')
 assert all(x not in retry+cancel for x in ('r.sleep_current(', 'current_role(', 'live_zone('))
-ordered(req,'reserve_cancel(lease,candidate->scope)', 'sleep_request(lease,*requested)', 'ballot_->ticket=*ticket')
+ordered(req,'ballots_.reserve(zone_.size())','for(std::size_t n=0;n<leases.size();++n)','reserve_cancel(leases[n],candidate->scope)', 'sleep_request(leases,*requested)', 'if(ticket)for(auto& row:ballots_)row.ticket=*ticket')
 assert 'if(!retry_cancelled())return 0;' in req
 assert 'retry_cancelled();' in native[native.index('void tick()'):]
 bridge=a('bridge.cpp');negative=bridge[bridge.index('bool cancel_native_sleep_vote('):bridge.index('companion::Authority companion_authority')]
@@ -46,19 +46,23 @@ regcancel=a('managed_sleep_registry.inc'); regcancel=regcancel[regcancel.index('
 ordered(regcancel,'!exact.role.alive()', 'role_life.mark().same(exact.role)', 'actual.epoch!=exact.epoch','actual.scene!=exact.scene','bootstrap::same(row->lease.offer(),lease.offer())','lease.alive()&&!row->lease.same_lifetime(lease)','cancel_sleep();return true;')
 assert 'body_native_exact(' not in regcancel and 'sleep_current(' not in regcancel
 assert 'vote.begin(9,at)' in r('tests/managed_sleep_state.cpp') and 'vote.finish(9,false)' in r('tests/managed_sleep_state.cpp')
-ordered(native,'bool time_begin(double value)', 'input_phase(true)', 'executing(', 'gate.authorize(', 'int clock_prepare(', 'Phase::authorized', 'sleep_prepare(lease,hours_,before,true)', 'prepared_=std::move(plan)', 'gate.prepare_clock(', 'return 1;', 'bool clock_applied(', 'gate.clock_matches(', 'sleep_commit(', 'gate.applied(', 'settled_step_=prepared_->step;prepared_.reset();return true;', 'bool time_end(', 'sleep_post_clock_current(', 'gate.end_clock(', 'void stock_ui_finished()', 'completed_flags()', 'callback2_seen_=true', 'void tick()', 'gate.ui_finished(', 'echo_idle()', 'sleep_finish(lease,ticket_,true)', 'gate.finish(')
+ordered(native,'bool time_begin(double value)', 'input_phase(true)', 'executing(', 'gate.authorize(', 'int clock_prepare(', 'Phase::authorized', 'sleep_prepare(leases[n],hours_,before,true)', 'prepared_.push_back(std::move(*plan))', 'prepared_.size()==scopes_.size()', 'gate.prepare_clock(', 'return 1;', 'bool clock_applied(', 'gate.clock_matches(', 'sleep_commit(leases[n],prepared_[n],before,after)', 'settled_steps_.push_back(prepared_[n].step)', 'sleep_post_clock_current(leases[n],scopes_[n],settled_steps_[n])', 'gate.applied(', 'prepared_.clear();return true;', 'bool time_end(', 'sleep_post_clock_current(', 'gate.end_clock(', 'void stock_ui_finished()', 'completed_flags()', 'callback2_seen_=true', 'void tick()', 'sleep_wake_current(leases[n],scopes_[n],settled_steps_[n])', 'gate.ui_finished(', 'echo_idle()', 'sleep_finish(leases,ticket_)', 'gate.finish(')
 # Original callback2 has already enabled the host UI. A subsequent host
 # movement may leave the restrictor before the echo drain. Complete against
-# the actual new solved native body/clock in the same world, not a bed pose.
+# every actual new solved native body/clock in the same world, not a bed pose.
 wake=native[native.index('if(!callback2_seen_)return;'):native.index('Session& session()')]
-ordered(wake,'completed_flags()', 'wake_owner_current()', 'sleep_wake_current(', 'gate.ui_finished(', 'echo_idle()', 'sleep_wake_current(', 'sleep_finish(lease,ticket_,true)')
+ordered(wake,'completed_flags()', 'wake_owner_current()', 'for(std::size_t n=0;n<leases.size();++n)', 'sleep_wake_current(', 'gate.ui_finished(', 'echo_idle()', 'awake(r,leases)&&r.sleep_finish(leases,ticket_)')
 assert 'current();' not in wake and 'live_zone(' not in wake
 regwake=a('managed_sleep_registry.inc');regwake=regwake[regwake.index('bool sleep_wake_current('):regwake.index('bool sleep_cancel_prepared(')]
-ordered(regwake,'visit_single_managed_party(', 'solved.step>settled_step', 'sleep_scope(*slot).same(exact)', 'body_native_exact(step)', 'sleep_reborrow(', 'wound_clock_current(step)', 'managed_medkit_inventory(', 'sleep_reborrow(', 'actual->health==*hp')
+ordered(regwake,'visit_managed_zone_member(', 'solved.step>settled_step', 'sleep_scope(*slot).same(exact)', 'body_native_exact(step)', 'sleep_reborrow(', 'wound_clock_current(step)', 'managed_medkit_inventory(', 'sleep_reborrow(', 'actual->health==*hp')
 assert 'solved.grounded' not in regwake and 'solved.moving' not in regwake and 'sleep_row(' not in regwake
-assert 'zone_->same_scope(*actual)' in native and 'package->base==zone->lease.offer().base' in native and 'proof->data->party.members!=std::vector<std::uint64_t>{1}' in native
+assert 'zone_[n].same_scope((*actual)[n])' in native and 'package->base==row.lease.offer().base' in native and 'proof->data->party.members!=std::vector<std::uint64_t>{1}' in native
 reg=a('managed_sleep_registry.inc')
-ordered(reg,'visit_single_managed_party(', 'solved.grounded', 'guest_motion::Box::standing', 'sleep_reborrow(', 'sleep_effect_clear(', 'sleep_prepare(', 'body_native_exact(step)', 'sleep_reborrow(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'prepare_sleep(', 'sleep_reborrow(', 'cancel_sleep()', 'sleep_commit(', 'body_native_exact(step)', 'sleep_reborrow(', 'commit_sleep(', 'sleep_reborrow(', 'living_health(', 'set_health(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'expected.health=*hp;expected.metabolism=actual->metabolism', '*actual==expected')
+ordered(reg,'visit_managed_zone_member(', 'solved.grounded', 'guest_motion::Box::standing', 'sleep_reborrow(', 'sleep_effect_clear(', 'sleep_party_current(', 'native_guest_party_members()', 'party->size()!=expected.size()', 'same_lifetime(member.lease)', 'observer_action::same(row->member,member.binding)', 'found!=1', 'sleep_prepare(', 'body_native_exact(step)', 'sleep_reborrow(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'prepare_sleep(', 'sleep_reborrow(', 'cancel_sleep()', 'sleep_commit(', 'body_native_exact(step)', 'sleep_reborrow(', 'commit_sleep(', 'sleep_reborrow(', 'living_health(', 'set_health(', 'managed_medkit_inventory(', 'sleep_reborrow(', 'expected.health=*hp;expected.metabolism=actual->metabolism', '*actual==expected')
+runtime=a('native_guest_host_runtime.hpp');runtime=runtime[runtime.index('bool with_sleep_party('):runtime.index('bool cancel_sleep_plan(')]
+ordered(runtime,'peers_.size()!=expected.size()','row.participant.lease.same_lifetime(lease)','exact_live(', 'found!=1','owner_.frame(', 'registry.sleep_party_current(expected)&&inspect(registry,expected)&&registry.sleep_party_current(expected)', 'same_party()')
+quorum=native[native.index('std::optional<Vote> vote_view()'):native.index('bool reserve_cancel(')]
+ordered(quorum,'for(const auto& row:ballots_)','observe_native_sleep_vote(', 'Vote::declined||*v==Vote::cancelled','unknown','return pending?Vote::pending:Vote::consented')
 rollback=a('party_rollback_runtime.inc');assert 'if(menu_session::wants_campaign()&&managed_sleep::busy())return true;' in rollback and 'managed_sleep::faulted()' in rollback
 writer=rollback[rollback.index('static bool native_checkpoint_inputs_blocked('):rollback.index('bool native_custody_clear()')]
 ordered(writer,'if(menu_session::wants_campaign()&&managed_sleep::busy())return true;', 'typed_stock_quest::native::transaction_active()',
@@ -98,4 +102,4 @@ assert 'endpoint->native_party_sleep_vote(lease,ticket)' in observe and 'begin_n
 assert 'def("oxrmp_sleep_status"' in clock
 impl=a('runtime_impl.hpp');caption=impl[impl.index('const char* sleep_status('):impl.index('int sleep_request(')]
 ordered(caption,'managed_sleep_native::status(hours)','if(view==V::solo)return ""','V::waiting','V::confirm','V::declined','V::expired','actual_font&&actual_font->IsMultibyte()', 'converted.c_str()')
-print('MANAGED_NATIVE_SHARED_SLEEP_SOURCE_OK actual original sleep path, explicit two-click+vote gate, one exact native clock/condition settlement, verified UI cleanup + echo, prior checkpoint retained on uncertain mutation')
+print('MANAGED_NATIVE_SHARED_SLEEP_SOURCE_OK actual original sleep path, explicit two-click+unanimous group vote, one exact native clock and per-owner condition settlement, verified UI cleanup + echo, prior checkpoint retained on uncertain mutation')

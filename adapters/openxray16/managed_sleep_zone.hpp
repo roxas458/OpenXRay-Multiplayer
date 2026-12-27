@@ -7,6 +7,7 @@
 #include <cstring>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "native_guest_host_runtime.hpp"
@@ -161,15 +162,17 @@ inline void stock_destroyed(std::uint16_t id)noexcept{
     (void)id;
 #endif
 }
-inline std::optional<Membership> current()noexcept{
+inline std::optional<std::vector<Membership>> current()noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
-        std::optional<Membership> result;
-        // The current runtime supports exactly one admitted guest. This
-        // visitor proves the whole current native party (including absence
-        // of a pending or extra owner), not an arbitrary first companion.
-        const bool present=native_guest_host_runtime::visit_single_managed_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        std::vector<Membership> result;result.reserve(bootstrap::max_managed_guests);
+        std::size_t visited=0;
+        // Complete current native cohort, not a local first guest. The
+        // actual solved owner, zone and host position are independently
+        // verified for EACH member and must identify one common shape.
+        const bool present=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+            const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+            ++visited;
             const auto scope=detail::world();if(!scope||!lease.alive()||lease.session()!=scope->epoch||lease.world()!=scope->generation||
                !native_guest_actor::valid(pose)||pose.world!=scope->generation||guest.ID()!=pose.id||entity.ID!=pose.id||
                &guest==g_actor||guest.getDestroy()||!guest.g_Alive()||!entity.g_Alive()||guest.spatial.node_ptr||
@@ -227,10 +230,13 @@ inline std::optional<Membership> current()noexcept{
             if(!common||g_actor!=host||!detail::same_position(host->Position(),host_position)||
                !detail::same_position(guest.Position(),guest_position)||!detail::idle_story(*host)||!detail::watch(*common))return;
             const auto after=detail::world();if(!after||!(*after==*scope))return;
-            result=Membership{lease,pose,solved.step,*scope,*common};
+            if(!result.empty()&&(!(result.front().world==*scope)||!result.front().zone.same(*common)))return;
+            result.push_back(Membership{lease,pose,solved.step,*scope,*common});
         });
-        if(!present||!result||!detail::watched(result->zone))return {};
-        const auto after=detail::world();return after&&*after==result->world?result:std::nullopt;
+        if(!present||result.empty()||result.size()!=visited||result.size()>bootstrap::max_managed_guests)return {};
+        const auto after=detail::world();if(!after)return {};
+        for(const auto& row:result)if(!detail::watched(row.zone)||!(*after==row.world))return {};
+        return result;
     }catch(...){return {};}
 #else
     return {};

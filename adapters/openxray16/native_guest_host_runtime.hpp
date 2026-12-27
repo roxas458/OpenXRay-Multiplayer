@@ -345,12 +345,20 @@ public:
 #endif
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    template<class Visitor>bool with_sleep_party(const Lease& expected,Visitor&& inspect){
-        if(!owner_.owner_thread()||peers_.size()!=1||!peers_.front().participant.lease.same_lifetime(expected))return false;
-        const auto lease=peers_.front().participant.lease;const auto member=peers_.front().participant.member;
-        if(!exact_live(lease,member))return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return inspect(registry,lease);})&&
-            peers_.size()==1&&peers_.front().participant.lease.same_lifetime(lease)&&exact_live(lease,member);
+    template<class Visitor>bool with_sleep_party(const std::vector<Lease>& expected,Visitor&& inspect){
+        if(!owner_.owner_thread()||expected.empty()||expected.size()>bootstrap::max_managed_guests)return false;
+        const auto same_party=[&]{
+            if(peers_.size()!=expected.size())return false;
+            for(const auto& lease:expected){
+                unsigned found=0;
+                for(const auto& row:peers_)if(row.participant.lease.same_lifetime(lease)&&exact_live(lease,row.participant.member))++found;
+                if(found!=1)return false;
+            }
+            return true;
+        };
+        return same_party()&&owner_.frame([&](Registry& registry,const Borrow&){
+            return registry.sleep_party_current(expected)&&inspect(registry,expected)&&registry.sleep_party_current(expected);
+        })&&same_party();
     }
     bool cancel_sleep_plan(const Lease& lease,const managed_sleep::Scope& scope)noexcept{
         if(!scope.role.alive())return true;
