@@ -22,7 +22,7 @@ assert '[IO.FileShare]::Read' in hash_fn and 'ComputeHash($stream)' in hash_fn a
 assert 'Get-OxrContactResourceHash $left[$key]' in launcher and 'Get-OxrContactResourceHash $right[$key]' in launcher
 assert '$a.Sha -cne $b.Sha' in launcher and 'Game resource set changed during check' in launcher
 invoke=launcher[launcher.index('function Invoke-OxrNativeHostContact'): ]
-assert invoke.index('Assert-OxrContactResources $layout')<invoke.index('Initialize-OxrContactParty')
+assert invoke.index('Assert-OxrContactResources $layout')<invoke.index('Initialize-OxrParty')
 assert invoke.index("if($a.Mode -ne 'setup'){Assert-OxrContactResources $p}")<invoke.index('[Diagnostics.Process]::Start')
 assert 'same-length script replacement with preserved timestamp' in fixture
 assert 'extra archive refused' in fixture and 'missing root archive refused' in fixture
