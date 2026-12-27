@@ -141,10 +141,11 @@ class HostParticipant final {
         u64 step{},before{},consumed{};
         u8 hours{};
         managed_sleep_condition::Source source;
+        bool durable_psy{};
     };
     std::optional<SleepCondition> sleep_condition_;
-    bool prepare_sleep(u64 step,u8 hours,u64 before_game) noexcept;
-    bool commit_sleep(u64 step,u64 before_game,u64 after_game) noexcept;
+    bool prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy) noexcept;
+    bool commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy) noexcept;
     void cancel_sleep() noexcept {sleep_condition_.reset();}
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
     bool psy_clock_bound_{}; // exact known V6 psyche uses the SAME consumed condition clock

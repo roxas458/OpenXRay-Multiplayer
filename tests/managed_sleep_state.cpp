@@ -1,4 +1,5 @@
 #include "managed_sleep_state.hpp"
+#include "managed_sleep_condition.hpp"
 #include "oxrmp/native_party_sleep.hpp"
 #include <iostream>
 #include <thread>
@@ -6,6 +7,22 @@ using namespace oxrmp;
 namespace sl=managed_sleep;
 #define CHECK(x) do{if(!(x)){std::cerr<<"managed sleep state line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
 int main(){
+    // Same exact one stock sleep clock, independent durable psyche words.
+    // The test uses a synthetic supported loaded rate (not retail data) so
+    // both partial native recovery and upper clamp are exercised.
+    namespace sc=managed_sleep_condition;namespace mw=managed_wound;
+    sc::Source physiology{};physiology.metabolism=*managed_metabolism::capture(1.f,0.f,.4f,1.f);
+    physiology.health=.8f;physiology.carry=50.f;physiology.satiety_critical=.5f;physiology.psy_rate=.0001f;
+    physiology.psy_health_bits=mw::bits(.2f);const auto a=sc::project(physiology,sc::hour_ms);
+    auto peer=physiology;peer.psy_health_bits=mw::bits(.7f);const auto b=sc::project(peer,sc::hour_ms);
+    const float expected=.2f+physiology.psy_rate*3600.f;
+    CHECK(a&&b&&a->psy_health_bits==mw::bits(expected)&&b->psy_health_bits==managed_metabolism::one);
+    CHECK(a->health==b->health&&a->metabolism==b->metabolism&& !(*a==*b)&&!(physiology==peer));
+    peer.psy_health_bits=managed_metabolism::one;const auto c=sc::project(peer,sc::hour_ms);CHECK(c&&*b==*c);
+    physiology.psy_rate=0.f;const auto unchanged=sc::project(physiology,sc::hour_ms);CHECK(unchanged&&unchanged->psy_health_bits==physiology.psy_health_bits);
+    physiology.psy_health_bits=0x7fc00000u;CHECK(!sc::project(physiology,sc::hour_ms));
+    physiology.psy_health_bits=0;physiology.metabolism.radiation_bits=mw::bits(.01f);CHECK(!sc::project(physiology,sc::hour_ms));
+    physiology.metabolism.radiation_bits=0;CHECK(!sc::project(physiology,sc::hour_ms-1));
     sl::Gate gate; lifetime::Owner lease,role,other;
     // Merely reading the independent save/travel latch must not bind its
     // owner to the first foreign reader thread.

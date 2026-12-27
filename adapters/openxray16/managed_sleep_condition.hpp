@@ -12,17 +12,18 @@ struct Source {
     managed_metabolism::Snapshot metabolism;
     float health{},weight{},carry{},stand{},leak{},satiety_decay{},satiety_critical{},
         satiety_health{},satiety_power{},health_restore{},alcohol_rate{},psy_rate{};
+    std::uint32_t psy_health_bits=managed_metabolism::one;
     bool operator==(const Source& x)const noexcept{
         return metabolism==x.metabolism&&health==x.health&&weight==x.weight&&carry==x.carry&&
             stand==x.stand&&leak==x.leak&&satiety_decay==x.satiety_decay&&satiety_critical==x.satiety_critical&&
             satiety_health==x.satiety_health&&satiety_power==x.satiety_power&&health_restore==x.health_restore&&
-            alcohol_rate==x.alcohol_rate&&psy_rate==x.psy_rate;
+            alcohol_rate==x.alcohol_rate&&psy_rate==x.psy_rate&&psy_health_bits==x.psy_health_bits;
     }
 };
 struct Result {
     managed_metabolism::Snapshot metabolism;
-    std::uint32_t health{};
-    bool operator==(const Result& x)const noexcept{return metabolism==x.metabolism&&health==x.health;}
+    std::uint32_t health{},psy_health_bits=managed_metabolism::one;
+    bool operator==(const Result& x)const noexcept{return metabolism==x.metabolism&&health==x.health&&psy_health_bits==x.psy_health_bits;}
 };
 inline constexpr std::uint64_t hour_ms=3600000,drift_ms=5000;
 inline bool jump(unsigned hours,std::uint64_t before,std::uint64_t after)noexcept{
@@ -30,7 +31,7 @@ inline bool jump(unsigned hours,std::uint64_t before,std::uint64_t after)noexcep
 }
 inline bool valid(const Source& s)noexcept{
     const auto bounded=[](float v){return std::isfinite(v)&&std::abs(v)<=100.f;};
-    return managed_metabolism::valid(s.metabolism)&&!s.metabolism.radiation_bits&&std::isfinite(s.health)&&s.health>=.05f&&s.health<=1.f&&
+    return managed_metabolism::valid(s.metabolism)&&managed_metabolism::valid_psy(s.psy_health_bits)&&!s.metabolism.radiation_bits&&std::isfinite(s.health)&&s.health>=.05f&&s.health<=1.f&&
         std::isfinite(s.weight)&&s.weight>=0.f&&s.weight<=1000.f&&std::isfinite(s.carry)&&s.carry>0.f&&s.carry<=1000.f&&
         bounded(s.stand)&&bounded(s.leak)&&s.leak>=0.f&&bounded(s.satiety_decay)&&s.satiety_decay>=0.f&&
         std::isfinite(s.satiety_critical)&&s.satiety_critical>0.f&&s.satiety_critical<1.f&&bounded(s.satiety_health)&&bounded(s.satiety_power)&&
@@ -62,8 +63,17 @@ inline std::optional<Result> project(const Source& s,std::uint64_t elapsed)noexc
     const float hp=s.health+delta_health;power+=delta_power;
     if(!std::isfinite(hp)||hp<.05f||!std::isfinite(power))return {};
     power=(std::max)(0.f,(std::min)(maximum,power));
+    // Stock CEntityCondition::UpdatePsyHealth adds the actual loaded
+    // m_change_v.m_fV_PsyHealth * the SAME elapsed stock tick, then the
+    // original condition commit clamps its own native word. No new clock
+    // or unconditional full-heal. Original sleep only rejects bleeding/rad.
+    float psyche=mw::value(s.psy_health_bits);
+    float delta_psy=0.f;delta_psy+=s.psy_rate*seconds;psyche+=delta_psy;
+    if(!std::isfinite(psyche))return {};
+    psyche=(std::max)(0.f,(std::min)(1.f,psyche));
+    const auto psyche_word=managed_metabolism::capture_psy(psyche);
     const auto metabolism=managed_metabolism::capture(satiety,0.f,power,maximum);
-    if(!metabolism)return {};
-    return Result{*metabolism,mw::bits((std::min)(1.f,hp))};
+    if(!metabolism||!psyche_word)return {};
+    return Result{*metabolism,mw::bits((std::min)(1.f,hp)),*psyche_word};
 }
 }

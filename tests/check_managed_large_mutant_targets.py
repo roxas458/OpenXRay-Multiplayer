@@ -19,9 +19,11 @@ for name,folder,file,manager in (('CChimera','chimera','chimera','CStateManagerC
 for fact in ('SM_CHIMS','SM_GIANT','OXRMP_MatchesScriptPair','se_monster.se_monster','direct(body)','scripted(body)','no native terminal alias'):
     assert fact in species,fact
 assert 'if(direct(body)!=species||species==Species::none)return false;' in species
-alias=species.split('inline bool scripted_body_ready(',1)[1].split('inline bool terminal(',1)[0]
-for token in ('OXRMP_NoCombatCallbacks()','PhysicsRefObject()!=&body','RestrictionType()!=rtMonsterMedium','physics->CastAICharacter()','spatial.node_ptr'):
+alias=species.split('inline bool scripted_contact_ready(',1)[1].split('inline bool scripted_body_ready(',1)[0]
+for token in ('PhysicsRefObject()!=&body','RestrictionType()!=rtMonsterMedium','physics->CastAICharacter()','spatial.node_ptr'):
     assert token in alias,token
+strict=species.split('inline bool scripted_body_ready(',1)[1].split('inline bool terminal(',1)[0]
+assert 'scripted_contact_ready(body)&&body.OXRMP_NoCombatCallbacks()' in strict
 chimera=species.split('if(species==Species::chimera)switch(',1)[1].split('switch(body.StateMan->get_state_type())',1)[0]
 assert 'eStateAttack_' not in chimera and 'default:return false;' in chimera
 assert 'void critical_finalize();' in (stock/'xrGame/ai/monsters/chimera/chimera_attack_state.h').read_text()

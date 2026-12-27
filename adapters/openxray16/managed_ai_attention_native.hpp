@@ -7,6 +7,7 @@
 #include "managed_relation_native.hpp"
 #include "managed_melee_species_native.hpp"
 #include "managed_npc_fire_stock.hpp"
+#include "managed_guest_contact_threat.hpp"
 #include "runtime_api.hpp"
 #include "campaign_native.hpp"
 #include "Inventory.h"
@@ -359,7 +360,7 @@ bool sensory_near(const CCustomMonster& npc){
     }
     return nearby;
 }
-struct VisualCandidate{policy::SightRank rank;Fvector point;Fvector intersection;bool blocked{},focused{};};
+struct VisualCandidate{policy::SightRank rank;Fvector point;Fvector intersection;bool blocked{},focused{},provoked{};};
 std::optional<VisualCandidate> candidate(const CCustomMonster& npc,const Frame& f,const policy::Vec& intersection,const Fvector& point,bool hostile){
     const auto hit=vector(intersection);
     if(!_valid(hit)||!_valid(point)||!_valid(npc.eye_matrix.c))return {};
@@ -419,7 +420,7 @@ template<class Probe>std::optional<VisualCandidate> select_sensory_candidate(CCu
     }))return {};
     const VisualCandidate* best=nullptr;
     for(const auto& c:candidates)if(!c.blocked&&(!best||
-        (c.focused!=best->focused?c.focused:policy::better(c.rank,best->rank))))best=&c;
+        (c.provoked!=best->provoked?c.provoked:(c.focused!=best->focused?c.focused:policy::better(c.rank,best->rank)))))best=&c;
     return best?std::optional<VisualCandidate>(*best):std::nullopt;
 }
 template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster& npc,Probe&& probe){
@@ -546,7 +547,7 @@ struct SelectedThreat {
 std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
     if(!sensory_near(monster))return {};
     if(!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||monster.H_Parent()||monster.GetScriptControl()||
-       !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||monster.HitMemory.is_hit()||
+       !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||
        monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return {};
     const auto state=monster.StateMan->get_state_type();
     if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return {};
@@ -556,6 +557,11 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
     const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
     if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return {};
     const auto source_id=monster.ID();
+    const auto provoked=managed_guest_contact_threat::current(native::connection_epoch(),native::campaign_level(),native::ground_generation(),source_id,incarnation);
+    // Stock hit memory with an actual ordinary enemy retains priority.
+    // The existing sanitized hit records no attacker pointer; only a still
+    // exact paid-contact preference may keep normal visible guest selection.
+    if(monster.HitMemory.is_hit()&&(!provoked||monster.HitMemory.get_num_hits()!=1||monster.HitMemory.get_last_hit_object()))return {};
     std::vector<SelectedThreat> candidates;
     // A complete read-only native cohort: direct stock view/geometry plus
     // occlusion by nearer private skeletons. Current exact path focus takes
@@ -582,6 +588,8 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         if(!std::isfinite(distance)||distance>16.f||!range_valid(range,maximum))return {};
         auto ranked=candidate(monster,frame,*visible,guest.Position(),true);if(!ranked)return {};
         ranked->focused=focus;
+        ranked->provoked=!monster.OXRMP_MeleeIntent().active()&&managed_guest_contact_threat::preferred(
+            frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose);
         candidates.push_back({lease,pose,frame,{guest.Position(),vertex,retreat,distance<=range||
             (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth}});
         return ranked;
@@ -602,6 +610,8 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         if(!lease.same_lifetime(target->lease)||!exact_frame_body(guest,entity,pose,solved,frame)||
            !native_guest_actor::same_identity(target->pose,pose)||!(target->pose.body==pose.body)||target->pose.pitch!=pose.pitch||
            !sensory_current(frame)||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return;
+        if(selected->provoked&&(monster.OXRMP_MeleeIntent().active()||!managed_guest_contact_threat::preferred(
+           frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose)))return;
         auto& actual=target->threat;
         const auto seed=managed_relation::monster_source(entity);
         const auto& foot=guest.Position();

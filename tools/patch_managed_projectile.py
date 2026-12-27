@@ -328,7 +328,7 @@ bool CBulletManager::OXRMP_StockTerminalMutantImpact(SBullet& bullet,collide::rq
     // on the manager's actual current later native projectile, not a ray
     // from a packet or a newly constructed muzzle/target.
     auto* body=dynamic_cast<CBaseMonster*>(smart_cast<CGameObject*>(hit.O));
-    if(!body||!oxrmp::managed_projectile_native::mutant_species::ready(*body)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target.target||
+    if(!body||!oxrmp::managed_projectile_native::mutant_species::contact_ready(*body)||!body->g_Alive()||!body->in_solid_state()||body->ID()!=target.target||
        reinterpret_cast<std::uintptr_t>(static_cast<CGameObject*>(body))!=target.target_object||body->GetfHealth()!=target.health||
        hit.element!=target.bone||hit.range!=target.range||bullet.speed!=target.speed||!_valid(point)||!_valid(direction))return false;
     auto* rig=body->Visual()?body->Visual()->dcast_PKinematics():nullptr;
@@ -346,7 +346,9 @@ bool CBulletManager::OXRMP_StockTerminalMutantImpact(SBullet& bullet,collide::rq
     if(!ObjectHit(&stock_hit,&bullet,point,hit,target.material,normal))return false;
     if(bullet.speed!=0.f||bullet.flags.ricochet_was||!_valid(normal)||!std::isfinite(stock_hit.power)||stock_hit.power<=0.f||
        !std::isfinite(stock_hit.impulse)||stock_hit.impulse<0.f)return false;
-    // Sanitized actual stock receiver, true guest attribution is separate.
+    // Actual material contact, independently consumed by the sealed owner.
+    // Callback-equipped living bodies can be observed without granting HP
+    // mutation; the typed condition receiver still rechecks its strict gate.
     Fvector dir=direction;
     actual=SHit(stock_hit.power,dir,nullptr,target.bone,point_bone,stock_hit.impulse,bullet.hit_type,ap,bullet.flags.aim_bullet);
     return true;

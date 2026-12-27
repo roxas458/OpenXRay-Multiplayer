@@ -61,7 +61,8 @@ std::optional<SleepPrepared> sleep_prepare(const Lease& lease,std::uint8_t hours
     const auto bag=managed_medkit_inventory(*row);
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)||!bag||!bag->wounds||!bag->metabolism||!bag->wounds->rows.empty()||bag->wounds->bleeding||
-       bag->metabolism->radiation_bits||!row->participant->prepare_sleep(step,hours,before_game))return {};
+       bag->metabolism->radiation_bits||row->managed->psy_known!=bag->psy_health_bits.has_value()||
+       !row->participant->prepare_sleep(step,hours,before_game,bag->psy_health_bits))return {};
     row=sleep_reborrow(h,lease,exact);
     if(!row||!sleep_effect_clear(*row)){(void)sleep_cancel_prepared(lease,exact);return {};}
     // The local non-mutating plan exists now. Do not lose it if constructing
@@ -78,19 +79,22 @@ bool sleep_commit(const Lease& lease,const SleepPrepared& prepared,u64 before_ga
     const auto h=handle(*row);u64 step{};
     if(!row->participant->body_native_exact(step)||step!=prepared.step)return false;
     row=sleep_reborrow(h,lease,prepared.scope);
-    if(!row||!sleep_effect_clear(*row)||!row->participant->commit_sleep(step,before_game,after_game))return false;
+    std::optional<u32> resulting_psy;
+    if(!row||!sleep_effect_clear(*row)||row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()||
+       !row->participant->commit_sleep(step,before_game,after_game,resulting_psy))return false;
     row=sleep_reborrow(h,lease,prepared.scope);
     if(!row||!sleep_effect_clear(*row)||!row->participant->actor_)return false;
     const auto hp=guest_motion::living_health(row->participant->actor_->GetfHealth());if(!hp||!row->participant->actor_->g_Alive())return false;
     row->actor->set_health(*hp*.001f);
     if(guest_motion::living_health(row->actor->get_health())!=hp)return false;
-    // Native condition provider changed only permitted health/metabolism;
+    // Native condition provider changed only permitted health/metabolism/psyche;
     // prove the complete real private ruck and unchanged durable equipment,
     // money, hand slot, wounds and logical IDs. No mint/debit on sleeping.
     const auto actual=managed_medkit_inventory(*row);
     row=sleep_reborrow(h,lease,prepared.scope);
-    if(!row||!sleep_effect_clear(*row)||!actual||!actual->metabolism||actual->health!=*hp)return false;
-    auto expected=prepared.bag;expected.health=*hp;expected.metabolism=actual->metabolism;
+    if(!row||!sleep_effect_clear(*row)||!actual||!actual->metabolism||actual->health!=*hp||
+       resulting_psy.has_value()!=prepared.bag.psy_health_bits.has_value()||actual->psy_health_bits!=resulting_psy)return false;
+    auto expected=prepared.bag;expected.health=*hp;expected.metabolism=actual->metabolism;expected.psy_health_bits=resulting_psy;
     return *actual==expected&&row->participant->wound_clock_current(step);
 }
 // The exact just-committed HP can differ from the previously published

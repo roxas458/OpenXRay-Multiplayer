@@ -2,6 +2,35 @@
 // The manager holds the actual already paid flight until this synchronous
 // native target transaction either commits or fences recovery.
 class FlightTargetReceiver final {
+    // Read-only actual original material impact. No HP/callback/death
+    // authority: the existing TargetReceiver still independently decides
+    // whether its original condition receiver is supported.
+    static void note_paid_contact(const MutantImpact& impact,const GuestFlightContact& contact,
+        const managed_guest_attribution::Source& stamp)noexcept{
+        try{
+            const auto& t=impact.target_;const auto& source=t.source;
+            if(!t.valid()||t.kind!=u8(AgentKind::mutant)||!allowed_world()||
+               t.world!=native::ground_generation()||t.frame!=Device.dwFrame||t.destroy_revision!=destroy_revision.load(std::memory_order_relaxed)||
+               !Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(stamp))return;
+            auto* target=dynamic_cast<CBaseMonster*>(Level().Objects.net_Find(t.target));
+            const auto owner=campaign_native::HostAgentSource::bind(*g_actor);
+            if(!target||!owner||address(static_cast<CGameObject*>(target))!=t.target_object||
+               !mutant_species::contact_ready(*target)||target->GetfHealth()!=t.health||target->story_id()!=INVALID_STORY_ID)return;
+            const auto* entity=dynamic_cast<const CSE_ALifeMonsterBase*>(owner->host.ID_to_entity(t.target));
+            if(!entity||address(static_cast<const CSE_Abstract*>(entity))!=t.target_entity||entity->m_tClassID!=target->GetClassId()||
+               entity->m_story_id!=INVALID_STORY_ID||entity->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
+               !entity->m_bALifeControl||!entity->m_bOnline||owner->sim.objects().object(t.target,true)!=entity||
+               (mutant_species::scripted(*target)?!owner->owns_checked(*target,false,true):!owner->owns(*target,false)))return;
+            const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(t.target);
+            const auto birth=owner->birth(*target,false);
+            if(!birth||!scan.agents.same_birth(t.target,birth)||!scan.local_scan_complete||scan.epoch!=source.epoch||
+               scan.level!=native::campaign_level()||row==scan.agents.slots.end()||row->second.id!=t.incarnation||
+               row->second.life!=AgentLife::alive||row->second.kind!=AgentKind::mutant||row->second.level!=scan.level||
+               row->second.story!=target->story_id()||!target->cNameSect().c_str()||row->second.section!=section_id(target->cNameSect().c_str()))return;
+            if(!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(stamp))return;
+            (void)managed_guest_contact_threat::record(t,contact.member_,contact.lease_,contact.flight_,stamp.serial,scan.level);
+        }catch(...){}
+    }
 public:
     static bool resolve(GuestFlightContact& contact) noexcept{
         using namespace managed_guest_attribution;
@@ -13,6 +42,7 @@ public:
                contact.lease_.session()!=source.epoch||contact.lease_.world()!=t.world)return false;
             const Source stamp{contact.lease_.body_lifetime(),source.role,source.child,impact.serial_,contact.flight_,SourceDomain::flight};
             if(!stamp.valid()||!Level().BulletManager().OXRMP_ManagedFlightAttributionCurrent(stamp))return false;
+            note_paid_contact(impact,contact,stamp); // true stock contact, not damage or credit
             const auto plan=TargetReceiver::prepare(impact);const auto now=TargetReceiver::current(impact);
             if(!plan||!now)return false;
             const auto actual=TargetReceiver::target_stamp(impact,*now);if(!actual)return false;

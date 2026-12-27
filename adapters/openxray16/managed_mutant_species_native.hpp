@@ -75,12 +75,12 @@ inline Species exact(CBaseMonster& body)noexcept{
 inline bool scripted(CBaseMonster& body)noexcept{
     return direct(body)==Species::none&&scripted_species(body)!=Species::none;
 }
-inline bool scripted_body_ready(CBaseMonster& body){
+inline bool scripted_contact_ready(CBaseMonster& body){
     if(!scripted(body)||!body.g_Alive()||!body.getReady()||body.getDestroy()||body.H_Parent()||body.PPhysicsShell()||
        body.GetScriptControl()||body.animation_movement_controlled()||body.anim().has_override_animation()||
        body.control().is_captured_pure()||body.com_man().ta_is_active()||body.com_man().is_jumping()||
        (body.m_controlled&&body.m_controlled->is_under_control())||!body.getVisible()||!body.Visual()||!body.GetCForm()||
-       !body.OXRMP_NoCombatCallbacks()||!g_pGamePersistent)return false;
+       !g_pGamePersistent)return false;
     auto* support=body.character_physics_support();
     auto* physics=support&&support->movement()?support->movement()->PHCharacter():nullptr;
     if(!physics||physics->PhysicsRefObject()!=&body||!physics->CastAICharacter()||!physics->b_exist||!physics->get_body()||
@@ -88,6 +88,9 @@ inline bool scripted_body_ready(CBaseMonster& body){
     const auto& spatial=physics->GetSpatialData();
     return spatial.space==&g_pGamePersistent->SpatialSpacePhysic&&spatial.node_ptr&&
         (spatial.type&~u32(STYPEFLAG_INVALIDSECTOR))==STYPE_PHYSIC;
+}
+inline bool scripted_body_ready(CBaseMonster& body){
+    return scripted_contact_ready(body)&&body.OXRMP_NoCombatCallbacks();
 }
 inline bool terminal(CBaseMonster& body)noexcept{
     // Only the direct native factory's exact inherited physical death.
@@ -165,8 +168,13 @@ inline bool ordinary_controls(CBaseMonster& body){
     auto& dog=static_cast<CAI_Dog&>(body);
     return !dog.is_under_control()&&!dog.get_custom_anim_state();
 }
-inline bool ready(CBaseMonster& body){
+// Physical stock material contact and perception can be observed
+// independently of the stricter native condition/terminal callback gate.
+inline bool contact_ready(CBaseMonster& body){
     return body.g_Alive()&&body.getReady()&&!body.getDestroy()&&ordinary_controls(body)&&
-        (direct(body)!=Species::none||scripted_body_ready(body));
+        (direct(body)!=Species::none||scripted_contact_ready(body));
+}
+inline bool ready(CBaseMonster& body){
+    return contact_ready(body)&&(direct(body)!=Species::none||scripted_body_ready(body));
 }
 }

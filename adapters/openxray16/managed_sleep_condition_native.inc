@@ -8,16 +8,17 @@ std::optional<oxrmp::managed_sleep_condition::Source> CActorCondition::OXRMP_Rea
     namespace sleep=oxrmp::managed_sleep_condition;
     try{
         const auto wounds=OXRMP_CaptureWounds(owner);const auto metabolism=OXRMP_CaptureMetabolism(owner);
-        if(!wounds||!metabolism||!wounds->rows.empty()||wounds->bleeding||BleedingSpeed()!=0.f||
-           !OXRMP_MetabolismClockReady(owner)||(owner->MovingState()&mcAnyAction)||
+        const auto psyche=OXRMP_CapturePsyHealth(owner);
+        if(!wounds||!metabolism||!psyche||!wounds->rows.empty()||wounds->bleeding||BleedingSpeed()!=0.f||
+           !OXRMP_MetabolismClockReady(owner)||!OXRMP_PsyClockReady(owner)||(owner->MovingState()&mcAnyAction)||
            !OnServer()||GameID()!=eGameIDSingle||!CanBeHarmed()||GodMode()||psActorFlags.test(AF_GODMODE_RT)||
-           m_fAlcohol!=0.f||m_fPsyHealth!=1.f||m_fPsyHealthMax!=1.f||m_fEntityMorale!=1.f||m_fEntityMoraleMax!=1.f||
+           m_fAlcohol!=0.f||m_fPsyHealthMax!=1.f||m_fEntityMorale!=1.f||m_fEntityMoraleMax!=1.f||
            m_fDeltaCircumspection!=0.f||m_fDeltaEntityMorale!=0.f||m_fDeltaTime!=0.f||m_death_effector||
            !std::isfinite(Device.fTimeGlobal)||!std::isfinite(m_fInvulnerableTime)||Device.fTimeGlobal<=m_fInvulnerableTime||
            owner->GetPDA()||GetInjuriousMaterialDamage()!=0.f)return {};
         sleep::Source source{*metabolism,GetHealth(),owner->inventory().TotalWeight(),owner->MaxCarryWeight(),
             m_fStandPower,m_fPowerLeakSpeed,m_fV_Satiety,m_fSatietyCritical,m_fV_SatietyHealth,m_fV_SatietyPower,
-            m_change_v.m_fV_HealthRestore,m_fV_Alcohol,m_change_v.m_fV_PsyHealth};
+            m_change_v.m_fV_HealthRestore,m_fV_Alcohol,m_change_v.m_fV_PsyHealth,*psyche};
         return sleep::valid(source)?std::optional<sleep::Source>{source}:std::nullopt;
     }catch(...){return {};}
 }
@@ -51,11 +52,12 @@ bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::mana
         clamp(m_fEntityMorale,0.f,m_fEntityMoraleMax);clamp(m_fPsyHealth,0.f,m_fPsyHealthMax);
         CEntityCondition::UpdateWounds();SetConditionDeltaTime(0.f);
         const auto actual=OXRMP_ReadSleepCondition(owner);
-        return actual&&actual->metabolism==expected.metabolism&&mw::bits(actual->health)==expected.health;
+        return actual&&actual->metabolism==expected.metabolism&&mw::bits(actual->health)==expected.health&&
+            actual->psy_health_bits==expected.psy_health_bits;
     }catch(...){return false;}
 }
 namespace oxrmp::native_guest {
-bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game)noexcept{
+bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy)noexcept{
     namespace sleep=managed_sleep_condition;
     try{
         if(sleep_condition_||!actor_||!ruck_||hours<1||hours>24||
@@ -65,20 +67,25 @@ bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game)noexcept{
            before_game<wound_clock_game_||before_game-wound_clock_game_>sleep::drift_ms)return false;
         const auto now=level->GetGameTime();if(now<before_game||now-before_game>sleep::drift_ms)return false;
         const auto source=actor_->conditions().OXRMP_ReadSleepCondition(actor_);
-        if(!source)return false;
+        // Preserve V5/older unknown psyche as unknown. Only an independently
+        // known V6 private clock and exact bag/native word can recover a
+        // depleted guest. A legacy full-psyche sleeper remains full/unknown.
+        if(!source||psy_clock_bound_!=saved_psy.has_value()||
+           source->psy_health_bits!=saved_psy.value_or(managed_metabolism::one))return false;
         const auto elapsed=before_game-wound_clock_game_+sleep::hour_ms*hours;
         // Before the original stock mutation, prove the condition source
         // and both ends of a bounded ordinary clock-read drift. Commit
         // repeats the prediction at the genuinely observed exact interval.
         if(!sleep::project(*source,elapsed)||!sleep::project(*source,elapsed+sleep::drift_ms))return false;
-        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source};
+        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value()};
         return true;
     }catch(...){return false;}
 }
-bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game)noexcept{
+bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy)noexcept{
     namespace sleep=managed_sleep_condition;
     // Single-use even on refusal; coordinator fences the old checkpoint
     // after any irreversible stock time boundary. Never rerun sleep.
+    resulting_psy.reset();
     if(!sleep_condition_)return false;
     const auto staged=*sleep_condition_;sleep_condition_.reset();
     try{
@@ -86,17 +93,19 @@ bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game)noexc
         if(!level||!level->game||!actor_||!ruck_||!body||!body->same(staged.body)||!active_role_.same(staged.role)||
            !body_native_exact(actual_step)||actual_step!=step||staged.step!=step||staged.before!=before_game||
            !active_sample_||active_sample_->step!=step||!wound_clock_bound_||!metabolism_clock_bound_||
-           wound_clock_step_!=step||wound_clock_game_!=staged.consumed||wound_medicine_.active()||
+           wound_clock_step_!=step||wound_clock_game_!=staged.consumed||wound_medicine_.active()||psy_clock_bound_!=staged.durable_psy||
            !sleep::jump(staged.hours,before_game,after_game)||after_game<staged.consumed)return false;
         const auto now=level->GetGameTime();if(now<after_game||now-after_game>sleep::drift_ms)return false;
         const auto elapsed=after_game-staged.consumed;
         const auto expected=sleep::project(staged.source,elapsed);
-        if(!expected||!actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected))return false;
+        if(!expected||(!staged.durable_psy&&expected->psy_health_bits!=managed_metabolism::one)||
+           !actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected))return false;
         // The real private condition consumed this exact original time skip.
         // Leave any subsequent ordinary elapsed drift to its next solve.
         // Coordinator still owns complete bag and CSE mirror readback and
         // releases its sleep/checkpoint fence only after the stock callback.
         wound_clock_game_=after_game;wound_clock_step_=step;
+        if(staged.durable_psy)resulting_psy=expected->psy_health_bits;
         return true;
     }catch(...){return false;}
 }

@@ -48,8 +48,9 @@ pb=projectile.edits(engine,prior)[game/'Level_Bullet_Manager.cpp'].decode()
 for a,b in (('CBulletManager::OXRMP_ManagedDischarge(','CBulletManager::OXRMP_ManagedFlightAttributionCurrent('),
             ('CBulletManager::OXRMP_StockTerminalMutantImpact(','CBulletManager::OXRMP_ProtectedDynamicContact(')):
     lane=pb.split(a,1)[1].split(b,1)[0]
-    assert 'dynamic_cast<CBaseMonster*>' in lane and 'mutant_species::ready(*body)' in lane
-    assert lane.index('mutant_species::ready(*body)')<lane.index('test_callback(')<lane.index('ObjectHit(')
+    admission='mutant_species::ready(*body)' if 'ManagedDischarge' in a else 'mutant_species::contact_ready(*body)'
+    assert 'dynamic_cast<CBaseMonster*>' in lane and admission in lane
+    assert lane.index(admission)<lane.index('test_callback(')<lane.index('ObjectHit(')
     assert 'GE_HIT(' not in lane
 native=(root/'adapters/openxray16/managed_projectile_native.hpp').read_text()
 receiver=native.split('class TargetReceiver final',1)[1].split('struct DeathPlan',1)[0]

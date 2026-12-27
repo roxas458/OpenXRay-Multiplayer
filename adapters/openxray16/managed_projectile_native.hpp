@@ -15,6 +15,7 @@
 #include "campaign_native.hpp"
 #include "host_agent_source.hpp"
 #include "managed_npc_fire_stock.hpp"
+#include "managed_guest_contact_threat.hpp"
 #include "alife_group_registry.h"
 #include "alife_graph_registry.h"
 #include "alife_level_registry.h"
@@ -196,7 +197,7 @@ bool nearest(const SBullet& bullet,const collide::ray_defs& ray,const Candidate&
     IGameObject* ignore=bullet.fly_dist<parent_ignore&&!bullet.flags.ricochet_was?source.npc:nullptr;
     return !Level().ObjectSpace.RayQuery(blockers,upto,nullptr,nullptr,nullptr,ignore)&&!blockers.r_count();
 }
-std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot(const managed_projectile::GuestBirth&,const collide::rq_result&,const Fvector&,const Fvector&,float,float,std::uint32_t,std::uint32_t,std::uint64_t);
+std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot(const managed_projectile::GuestBirth&,const collide::rq_result&,const Fvector&,const Fvector&,float,float,std::uint32_t,std::uint32_t,std::uint64_t,bool paid_contact=false);
 std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const managed_projectile::GuestBirth& source,const SBullet& draft){
     if(!allowed_world()||!source.valid()||source.epoch!=native::connection_epoch()||source.scene!=address(g_pGameLevel)||draft.parent_id!=source.actor_id||draft.weapon_id!=source.weapon_id||draft.flags.allow_sendhit||!Level().Objects.OXRMP_IsHostParticipantID(source.actor_id))return {};
     auto* server=Level().Server;const auto* actor=dynamic_cast<const CSE_ALifeCreatureActor*>(server->ID_to_entity(source.actor_id));
@@ -213,7 +214,7 @@ std::optional<managed_projectile::GuestTargetProbe> guest_target_once(const mana
 // exact same native CSE/census/bone proof, never a retained target pointer.
 std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot(const managed_projectile::GuestBirth& source,
         const collide::rq_result& hit,const Fvector& point,const Fvector& direction,float time,float speed,
-        std::uint32_t world,std::uint32_t frame,std::uint64_t revision){
+        std::uint32_t world,std::uint32_t frame,std::uint64_t revision,bool paid_contact){
     if(!world||!frame||!revision||revision==UINT64_MAX||!source.valid()||!allowed_world()||source.epoch!=native::connection_epoch()||
        source.scene!=address(g_pGameLevel)||world!=native::ground_generation()||frame!=Device.dwFrame||revision!=destroy_revision.load(std::memory_order_relaxed))return {};
     auto* target=smart_cast<CGameObject*>(hit.O);const auto owner=campaign_native::HostAgentSource::bind(*g_actor);
@@ -222,7 +223,7 @@ std::optional<managed_projectile::GuestTargetProbe> guest_flight_target_snapshot
     if(!living||!living->g_Alive()||stalker==mutant)return {};
     auto* native_mutant=dynamic_cast<CBaseMonster*>(target);
     const bool alias=mutant&&native_mutant&&mutant_species::scripted(*native_mutant)&&
-        mutant_species::ready(*native_mutant)&&mutant_species::scripted_body_ready(*native_mutant);
+        (paid_contact?mutant_species::contact_ready(*native_mutant):mutant_species::ready(*native_mutant));
     if(alias?!owner->owns_checked(*target,false,true):!owner->owns(*target,stalker))return {};
     const auto* entity=dynamic_cast<const CSE_ALifeMonsterAbstract*>(owner->host.ID_to_entity(target->ID()));
     // Only canonical online ALife creature rows (explicitly no transient scripted targets).
@@ -278,7 +279,7 @@ std::optional<managed_projectile::GuestTargetProbe> probe_guest_flight_contact(c
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!world||guest_flight_world(source)!=world)return {};
-        return guest_flight_target_snapshot(source,hit,point,direction,time,speed,world,Device.dwFrame,destroy_revision.load(std::memory_order_relaxed));
+        return guest_flight_target_snapshot(source,hit,point,direction,time,speed,world,Device.dwFrame,destroy_revision.load(std::memory_order_relaxed),true);
     }catch(...){return {};}
 #else
     (void)source;(void)world;(void)hit;(void)point;(void)direction;(void)time;(void)speed;return {};
@@ -296,7 +297,7 @@ std::optional<managed_projectile::GuestTargetProbe> recheck_guest_flight_contact
         if(!object||object!=hit.O)return {}; // comparison only; no dereference of an obsolete result
         auto* target=smart_cast<CGameObject*>(object);
         if(!target||address(target)!=expected.target_object)return {};
-        const auto now=guest_flight_target_snapshot(expected.source,hit,point,direction,time,speed,expected.world,expected.frame,expected.destroy_revision);
+        const auto now=guest_flight_target_snapshot(expected.source,hit,point,direction,time,speed,expected.world,expected.frame,expected.destroy_revision,true);
         return now&&now->same(expected)?now:std::nullopt;
     }catch(...){return {};}
 #else
