@@ -49,7 +49,7 @@ static std::uint8_t managed_expanded_box_mask(const guest_story::Scope& exact){
     if(!pending_inventory::managed_world_box_available(exact))return 0;
     auto mask=managed_extended_supply_mask(exact);
     for(unsigned n=0;n<native_guest_action::extended_kinds.size();++n)
-        if(!resident_inventory::NativeSupply::config(native_guest_action::extended_kinds[n]))mask&=~native_guest_action::extended_bit(native_guest_action::extended_action(n,true));
+        if(!resident_inventory::NativeSupply::private_recipe(native_guest_action::extended_kinds[n]))mask&=~native_guest_action::extended_bit(native_guest_action::extended_action(n,true));
     return mask;
 }
 // OV11 uses one four-bit recipe mask for both movement directions.

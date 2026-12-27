@@ -71,6 +71,27 @@ public:
         const auto* entry=recipe(kind);return entry&&ordinary_config(entry,entry->cls);
     }
     static constexpr CLASS_ID cop_food=xray::make_clsid("S_FOOD  ");
+    // Installed box recipe is only a capability. Actual world admission
+    // must reborrow its native server/client identities, original binder,
+    // inactive logic and whole retained child roster.
+    static std::optional<CLASS_ID> box_class(){
+        auto* cfg=pSettings;const char* section="inventory_box";
+        if(!cfg||!g_object_factory||!cfg->section_exist(section)||!cfg->line_exist(section,"class")||
+           (cfg->line_exist(section,"quest_item")&&cfg->r_bool(section,"quest_item"))||cfg->line_exist(section,"story_id"))return {};
+        const auto cls=cfg->r_clsid(section,"class");
+        if(cls==CLSID_INVENTORY_BOX)return !item_script_policy::protected_section(cfg,section)?std::optional<CLASS_ID>(cls):std::nullopt;
+#ifdef OXRMP_SCRIPT_PAIR_WITNESS_PRESENT
+        const auto* binding=cfg->line_exist(section,"script_binding")?cfg->r_string(section,"script_binding"):nullptr;
+        if(cls==xray::make_clsid("S_INVBOX")&&g_object_factory->OXRMP_MatchesScriptPair(cls,"CInventoryBox","se_item.se_invbox","inventory_box_s")&&
+           binding&&!std::strcmp(binding,"bind_physic_object.init")){
+            constexpr const char* forbidden[]{"custom_data","use1_functor","use2_functor","use3_functor","use4_functor",
+                "use1_action_functor","use2_action_functor","use3_action_functor","use4_action_functor"};
+            for(const auto* key:forbidden)if(cfg->line_exist(section,key))return {};
+            return cls;
+        }
+#endif
+        return {};
+    }
     // Installed CoP maps six ordinary one-use sections to CFoodItem. This
     // is only the private, unspawned bag: never promote its base CSE as if
     // it were a public Lua se_eatable, never run its ALife callbacks.

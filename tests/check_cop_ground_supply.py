@@ -40,7 +40,7 @@ ordered(ground,'bool exact_cop_food(','entity.m_tClassID!=recipe.cls','pSettings
 bag=read('managed_stock_ruck.hpp')
 ordered(bag,'can_pickup(const personal::State&','NativeSupply::private_recipe(kind)','Unit trial{kind','unit_ok(trial,false)','grant_removed_supply(','!key.bag.same(identity_.mark())','world_pickup::journal().claim(key,identity_.mark()','NativeSupply::private_recipe(key.kind)','create_local(*recipe)','entity.owner=&client_','entity.ID_Parent=se_.ID','capture(exact)')
 provider=read('managed_medkit_registry.inc')
-ordered(provider,'managed_expanded_box_mask(','NativeSupply::config','managed_extended_drop_ready(','NativeSupply::config','managed_supply_caps(','caps&=~na::drop_medkit_cap','caps&=~na::drop_bandage_cap','set_native_guest_extended_supply_host(lease,mask,managed_extended_drop_ready','na::extended_drop(verb)&&!managed_extended_drop_ready','!resident_inventory::NativeSupply::config(kind)')
+ordered(provider,'managed_expanded_box_mask(','NativeSupply::private_recipe','managed_extended_drop_ready(','NativeSupply::config','managed_supply_caps(','caps&=~na::drop_medkit_cap','caps&=~na::drop_bandage_cap','set_native_guest_extended_supply_host(lease,mask,managed_extended_drop_ready','na::extended_drop(verb)&&!managed_extended_drop_ready','!resident_inventory::NativeSupply::config(kind)')
 net=(r/'net/src/native_guest_action_endpoint.inc').read_text()
 ordered(net,'set_native_guest_extended_supply_host(','lease.same_lifetime(lease)','a.extended_drop_ready=false','native_guest_role_current(lease)','a.extended_drop_ready=allow_drop','na::extended_drop(a.pending->verb)&&!a.extended_drop_ready')
 assert 'if(a.extended_drop_ready)caps|=na::drop_extended_cap' in (r/'net/src/native_guest_action_impl.inc').read_text()

@@ -578,10 +578,8 @@ public:
     }
     bool box_available(const guest_story::Scope& exact)const{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-        const char* section="inventory_box";
-        return pickup_available(exact)&&bandage_available(exact)&&resident_inventory::NativeSupply::config(personal::Kind::bandage)&&resident_inventory::NativeSupply::config(personal::Kind::medkit)&&pSettings&&pSettings->section_exist(section)&&
-            !item_script_policy::protected_section(pSettings,section)&&pSettings->line_exist(section,"class")&&
-            pSettings->r_clsid(section,"class")==CLSID_INVENTORY_BOX&&(!pSettings->line_exist(section,"quest_item")||!pSettings->r_bool(section,"quest_item"));
+        return pickup_available(exact)&&bandage_available(exact)&&resident_inventory::NativeSupply::private_recipe(personal::Kind::bandage)&&
+            resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit)&&resident_inventory::NativeSupply::box_class();
 #else
         (void)exact;return false;
 #endif

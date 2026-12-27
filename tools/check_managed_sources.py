@@ -102,6 +102,7 @@ CHECKS = (
     ("check_managed_world_pickup.py", "flag"),
     ("check_native_inventory_reach.py", "flag"),
     ("check_managed_box_pickup.py", "flag"),
+    ("check_original_cop_box_pickup.py", "flag"),
     ("check_native_expanded_box_activation.py", ""),
     ("check_managed_npc_handoff.py", "flag"),
     ("check_stock_npc_supply_handoff.py", "flag"),

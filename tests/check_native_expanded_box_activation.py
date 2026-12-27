@@ -15,7 +15,7 @@ ordered(runtime,'begin_pickup(const guest_story::Scope& exact','box&&(!wd::box_s
         'poll(exact,key,*current)','status!=wd::Status::applied','after=view(exact)','*after==*expected',
         'movement_receipt(*after,key.kind,wd::count_kind(before,key.kind),false,bool(key.box))','journal().credited','return receipt')
 handler=(a/'managed_medkit_registry.inc').read_text()
-ordered(handler,'managed_expanded_box_mask(const guest_story::Scope& exact)','managed_world_box_available(exact)','managed_extended_supply_mask(exact)','NativeSupply::config(native_guest_action::extended_kinds[n])','return mask',
+ordered(handler,'managed_expanded_box_mask(const guest_story::Scope& exact)','managed_world_box_available(exact)','managed_extended_supply_mask(exact)','NativeSupply::private_recipe(native_guest_action::extended_kinds[n])','return mask',
         'world_drop_outcome(', 'if(result.moved_box)','result.moved_drop||kind>=na::extended_kinds.size()',
         'native_box_code=na::expanded_box_code(na::expanded_box_action(kind))','native_box_before=result.moved_before','native_extended_code=na::extended_code',
         'else if(result.moved_box)return {na::Status::recovery}','return value;')
