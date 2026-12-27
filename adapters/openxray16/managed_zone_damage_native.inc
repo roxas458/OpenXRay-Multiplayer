@@ -12,6 +12,8 @@ bool HostParticipant::prepare_zone_damage(ALife::EHitType type,const CCustomOutf
            (type==ALife::eHitTypeTelepatic&&(!psy_clock_bound_||!capture_psy(step))))return false;
         return true;
     }
+    if(type==ALife::eHitTypeStrike)
+        return actor_->conditions().GetHitImmunity(type)==g_actor->conditions().GetHitImmunity(type);
     // Stock LightBurn deliberately uses the same immunity as Burn. Require
     // exact current local difficulty coefficients, not a zone's guessed HP.
     for(auto immunity_type:{ALife::eHitTypeBurn,ALife::eHitTypeShock,ALife::eHitTypeChemicalBurn})
@@ -47,6 +49,11 @@ bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType 
         return durable_wounds&&durable_metabolism&&durable_psy&&OXRMP_MetabolismClockReady(owner)&&OXRMP_PsyClockReady(owner)&&
             m_fBoostTelepaticProtection==0.f&&m_fBoostTelepaticImmunity==0.f&&
             std::isfinite(immunity)&&immunity>=0.f&&immunity<=1000.f;
+    }
+    if(type==ALife::eHitTypeStrike){
+        const auto immunity=GetHitImmunity(type);
+        return durable_wounds&&durable_metabolism&&OXRMP_CaptureMetabolism(owner,armor).has_value()&&
+            m_fBoostStrikeImmunity==0.f&&std::isfinite(immunity)&&immunity>=0.f&&immunity<=1000.f;
     }
     return m_fBoostBurnImmunity==0.f&&m_fBoostShockImmunity==0.f&&m_fBoostChemicalBurnImmunity==0.f&&m_fBoostChemicalBurnProtection==0.f;
 }
@@ -137,26 +144,35 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     }
     // Actual no-wound zone HP/power. Stock Burn and LightBurn share
     // Burn immunity and the bone HP multiplier; chemical and shock do not
-    // use that multiplier. The armor preview is the original effective
-    // power BEFORE these stock condition branches.
-    const auto before=armor?OXRMP_CaptureWounds(owner,outfit):std::nullopt;
+    // use that multiplier. Stock Strike is also no-wound and unscaled;
+    // its actual raw source is the one independently proven gravity lane.
+    // The armor preview is the original effective power BEFORE these
+    // stock condition branches. Also verify the naked Strike receiver.
+    const bool strike=type==ALife::eHitTypeStrike,checked=armor||strike;
+    const auto before=checked?OXRMP_CaptureWounds(owner,outfit):std::nullopt;
+    const auto physiology=strike?OXRMP_CaptureMetabolism(owner,outfit):std::nullopt;
     const bool burn=type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn;
-    const auto immunity=armor?GetHitImmunity(burn?ALife::eHitTypeBurn:type):0.f;
-    const float effective=armor?armor->effective*immunity:0.f;
+    const auto immunity=checked?GetHitImmunity(burn?ALife::eHitTypeBurn:type):0.f;
+    const float effective=checked?(armor?armor->effective:power)*immunity:0.f;
     const float expected_hp=burn?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart;
     const float expected_power=effective*m_fPowerHitPart;
-    if(armor&&(!before||!std::isfinite(immunity)||immunity<0.f||immunity>1000.f||
-       !std::isfinite(expected_hp)||!std::isfinite(expected_power))){
+    if(checked&&(!before||!std::isfinite(immunity)||immunity<0.f||immunity>1000.f||
+       !std::isfinite(expected_hp)||!std::isfinite(expected_power)||(strike&&!physiology))){
         m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;return false;
     }
+    auto expected_physiology=physiology;
+    if(expected_physiology){float after=GetPower()-expected_power;clamp(after,0.f,GetMaxPower());
+        expected_physiology->power_bits=oxrmp::managed_wound::bits(after);}
     CWound* actual{};
     try{if(attempted)*attempted=true;actual=CEntityCondition::ConditionHit(&hit);}catch(...){
         m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;m_fDeltaHealth=0.f;m_fDeltaPower=0.f;return false;
     }
-    const bool stock_result=!armor||(!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp&&m_fDeltaPower==-expected_power&&
+    const bool stock_result=!checked||(!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp&&m_fDeltaPower==-expected_power&&
         m_fDeltaRadiation==0.f&&m_fDeltaPsyHealth==0.f);
     OXRMP_CommitHealthPowerDeltas();m_fDeltaHealth=0.f;m_fDeltaPower=0.f;OXRMP_ClampHealthPower();
     m_fHitBoneScale=before_h;m_fWoundBoneScale=before_w;
     if(!stock_result||!std::isfinite(GetHealth())||!std::isfinite(GetPower()))return false;
-    return !armor||!owner->g_Alive()||OXRMP_CaptureWounds(owner,outfit)==before;
+    if(!owner->g_Alive())return true; // actual native terminal/rollback owner
+    if(checked&&OXRMP_CaptureWounds(owner,outfit)!=before)return false;
+    return !strike||OXRMP_CaptureMetabolism(owner,outfit)==expected_physiology;
 }

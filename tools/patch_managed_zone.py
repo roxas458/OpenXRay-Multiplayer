@@ -256,6 +256,7 @@ void CRadioactiveZone::Affect(SZoneObjectInfo* O)'''),
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeStrike: // exact common CoP weak gravity lane, verified by bridge
     case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;
@@ -331,6 +332,7 @@ bool CCustomZone::OXRMP_ManagedPrimaryPulse(u32 frame, oxrmp::managed_zone_nativ
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeStrike: // exact common CoP weak gravity lane, verified by bridge
     case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;
@@ -396,6 +398,7 @@ bool CMosquitoBald::OXRMP_ManagedSecondaryPulse(u32 frame,oxrmp::managed_zone_na
     case ALife::eHitTypeLightBurn:
     case ALife::eHitTypeChemicalBurn:
     case ALife::eHitTypeShock:
+    case ALife::eHitTypeStrike: // exact common CoP weak gravity lane, verified by bridge
     case ALife::eHitTypeTelepatic:
     case ALife::eHitTypeRadiation: break;
     default: return false;

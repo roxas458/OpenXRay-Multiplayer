@@ -5,6 +5,7 @@
 #include "native_guest_motion_native.hpp"
 #include "managed_weapon_visual_native.hpp"
 #include "managed_projectile.hpp"
+#include "managed_zone_damage_native.hpp"
 namespace oxrmp::native_guest {
 namespace {
 bool condition_config(){
@@ -144,6 +145,42 @@ bool HostParticipant::body_native_exact(u64& step)const noexcept{
        actor_->character_physics_support()->movement()!=resources_->movement)return false;
     auto* body=resources_->movement->PHCharacter();return body&&oxrmp_host_participant_body_exact(&level->ObjectSpace,&level->Objects,body,actor_,step);
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+bool HostParticipant::apply_zone_motion(const managed_zone_damage::Impact& hit,u64 step){
+    namespace zd=managed_zone_damage;
+    if(!zd::valid(hit)||!step||step<=hit.step)return false;
+    if(!zd::stops_ground_motion(hit.type))return true;
+    // Original CCharacterPhysicsSupport::in_Hit -> CPHMovementControl::ApplyHit
+    // for a living actor without an active shell. Stock Burn/Shock/Strike
+    // ignore P and stop velocity only on ground/wall; never invent knockback
+    // from the zone's nominal impulse or call the global CActor::Hit path.
+    auto* level=anchor();const auto type=zd::stock_type(hit.type);
+    if(!type||!level||!actor_||!actor_->g_Alive()||actor_->PPhysicsShell()||!active_body_intact()||!resources_||!resources_->movement)return false;
+    auto* support=actor_->character_physics_support();
+    if(!support||support!=resources_->support||support->Type()!=CCharacterPhysicsSupport::etActor||
+       support->m_eState!=CCharacterPhysicsSupport::esAlive||support->m_flags.test(CCharacterPhysicsSupport::fl_block_hit)||
+       support->movement()!=resources_->movement)return false;
+    auto* movement=resources_->movement;auto* body=movement->PHCharacter();OXRMPHostBodySample before{},after{};
+    if(!body||!body->CastActorCharacter()||body->PhysicsRefObject()!=actor_||
+       !oxrmp_read_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_,before)||before.step!=step)return false;
+    const auto env=body->CheckInvironment();
+    if(env!=peOnGround&&env!=peAtWall&&env!=peInAir)return false;
+    const auto old=movement->eEnvironment,older=movement->eOldEnvironment;
+    // Reborrow actual solver environment for the stock receiver, then
+    // restore only its cached interval; HostController::observe owns the
+    // regular next environment/pose sample and must see the real transition.
+    struct Restore{CPHMovementControl::EEnvironment& now,&previous;CPHMovementControl::EEnvironment old,older;
+        ~Restore(){now=old;previous=older;}} restore{movement->eEnvironment,movement->eOldEnvironment,old,older};
+    movement->CheckEnvironment(before.foot);
+    const auto expected=env==peOnGround?CPHMovementControl::peOnGround:env==peAtWall?CPHMovementControl::peAtWall:CPHMovementControl::peInAir;
+    if(movement->Environment()!=expected)return false;
+    movement->ApplyHit(Fvector().set(hit.direction[0],hit.direction[1],hit.direction[2]),0.f,*type);
+    if(!oxrmp_read_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_,after)||after.step!=step||
+       before.foot.x!=after.foot.x||before.foot.y!=after.foot.y||before.foot.z!=after.foot.z)return false;
+    return env==peInAir?before.velocity.x==after.velocity.x&&before.velocity.y==after.velocity.y&&before.velocity.z==after.velocity.z:
+        after.velocity.x==0.f&&after.velocity.y==0.f&&after.velocity.z==0.f;
+}
+#endif
 bool HostParticipant::active_body_intact()const noexcept{
     u64 step{};
     return active_body_life_&&active_body_life_->mark().alive()&&active_role_.alive()&&

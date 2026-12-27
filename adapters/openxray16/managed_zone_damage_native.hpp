@@ -6,7 +6,7 @@ namespace oxrmp::managed_zone_damage {
 // receipt. Radiation/telepathic have distinct durable effects and stay
 // outside this armor lane until separately implemented.
 inline bool worn_condition_type(ALife::EHitType type)noexcept{
-    return type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn||type==ALife::eHitTypeChemicalBurn||type==ALife::eHitTypeShock;
+    return type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn||type==ALife::eHitTypeChemicalBurn||type==ALife::eHitTypeShock||type==ALife::eHitTypeStrike;
 }
 inline std::optional<Kind> from_stock(ALife::EHitType type)noexcept{
     switch(type){
@@ -16,6 +16,7 @@ inline std::optional<Kind> from_stock(ALife::EHitType type)noexcept{
     case ALife::eHitTypeShock:return Kind::shock;
     case ALife::eHitTypeRadiation:return Kind::radiation;
     case ALife::eHitTypeTelepatic:return Kind::telepatic;
+    case ALife::eHitTypeStrike:return Kind::strike;
     default:return {};
     }
 }
@@ -27,6 +28,7 @@ inline std::optional<ALife::EHitType> stock_type(Kind kind)noexcept{
     case Kind::shock:return ALife::eHitTypeShock;
     case Kind::radiation:return ALife::eHitTypeRadiation;
     case Kind::telepatic:return ALife::eHitTypeTelepatic;
+    case Kind::strike:return ALife::eHitTypeStrike;
     }
     return {};
 }

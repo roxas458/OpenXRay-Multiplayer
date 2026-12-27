@@ -178,9 +178,9 @@ for name,next_name in [('eHitTypeChemicalBurn','eHitTypeShock'),('eHitTypeShock'
 native=(root/'adapters/openxray16/managed_zone_damage_native.inc').read_text()
 worn=native[native.index('// Actual no-wound zone HP/power.'):];ordered(worn,'OXRMP_CaptureWounds(owner,outfit)',
     'type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn','GetHitImmunity(burn?ALife::eHitTypeBurn:type)',
-    'armor->effective*immunity','expected_hp=burn?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart',
+    '(armor?armor->effective:power)*immunity','expected_hp=burn?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart',
     'if(attempted)*attempted=true','CEntityCondition::ConditionHit(&hit)','!actual&&m_fHealthLost==expected_hp&&m_fDeltaHealth==-expected_hp',
-    'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)==before')
+    'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)!=before')
 assert worn.count('CEntityCondition::ConditionHit(&hit)')==1
 assert 'SHit hit(power,actual_direction,nullptr,bone' in native and 'hit.add_wound=false' in native
 assert 'field||count!=1||scripted_telepatic||first_wave' in native
@@ -191,3 +191,57 @@ ordered(provider,'target.GetOutfit()','!managed_zone_damage::worn_condition_type
     'prepare_zone_damage(type,worn->jacket)','else if(!r->participant->prepare_zone_damage(type))',
     'p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit)')
 print('PINNED_MANAGED_WORN_ORDINARY_ZONE_SOURCE_OK exact original HP/power, no wound, original raw hit and one wear scope, no radiation/psy or live outfit activation')
+
+# Exact original weak gravity anomaly: the installed CoP class is
+# ZS_MBALD/CMosquitoBald (not CMincer). Native no-wound Strike damage
+# differs from static self/BI_NONE and keeps original bone 0 armor wear.
+strike_stock=stock_condition.split('case ALife::eHitTypeStrike:')[1].split('case ALife::eHitTypeFireWound:')[0]
+ordered(strike_stock,'case ALife::eHitTypePhysicStrike:', 'GetHitImmunity(pHDS->hit_type) - m_fBoostStrikeImmunity','m_fHealthLost = hit_power * m_fHealthHitPart','m_fDeltaHealth -= CanBeHarmed() ? m_fHealthLost : 0','m_fDeltaPower -= hit_power * m_fPowerHitPart','bAddWound = false')
+assert 'm_fHitBoneScale' not in strike_stock
+assert 'ADD(CMosquitoBald, CSE_ALifeAnomalousZone, make_clsid("ZS_MBALD")' in factory
+assert 'ADD(CMincer, CSE_ALifeAnomalousZone, make_clsid("ZS_MINCE")' in factory and 'ADD(CMincer, CSE_ALifeAnomalousZone, make_clsid("ZS_GALAN")' in factory
+ordered(closed,'if(zone.GetHitType()==ALife::eHitTypeStrike)','typeid(zone)==typeid(CMosquitoBald)','xray::make_clsid("ZS_MBALD")','std::strcmp(section.c_str(),"zone_mine_gravitational_weak")')
+assert active.count('case ALife::eHitTypeStrike:')==1
+assert overlay[overlay.index('bool CCustomZone::OXRMP_ManagedPrimaryPulse'):overlay.index('bool CCustomZone::feel_touch_contact')].count('case ALife::eHitTypeStrike:')==1
+assert mosquito[mosquito.index('bool CMosquitoBald::OXRMP_ManagedSecondaryPulse'):mosquito.index('bool CMosquitoBald::OXRMP_PrimaryHit')].count('case ALife::eHitTypeStrike:')==1
+assert 'case ALife::eHitTypeStrike:return Kind::strike' in condition and 'case Kind::strike:return ALife::eHitTypeStrike' in condition
+ordered(condition,'if(type==ALife::eHitTypeStrike)','GetHitImmunity(type)==g_actor->conditions().GetHitImmunity(type)','if(type==ALife::eHitTypeStrike){','durable_wounds&&durable_metabolism&&OXRMP_CaptureMetabolism(owner,armor).has_value()','m_fBoostStrikeImmunity==0.f','const bool strike=type==ALife::eHitTypeStrike,checked=armor||strike','OXRMP_CaptureWounds(owner,outfit)','physiology=strike?OXRMP_CaptureMetabolism(owner,outfit)','expected_physiology->power_bits=','CEntityCondition::ConditionHit(&hit)','stock_result=!checked||(!actual','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)!=before','OXRMP_CaptureMetabolism(owner,outfit)==expected_physiology')
+armor=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
+ordered(armor,'strike=type==ALife::eHitTypeStrike&&bone==static_cast<s16>(BI_NONE)','zone=!strike&&managed_zone_damage::worn_condition_type(type)','(strike?(bone!=static_cast<s16>(BI_NONE)||ap!=0.f)', '(zone&&(bone!=0||ap!=0.f))','prepare_stock_armor_wear(owner,exact,owned,power,bone,ap,!strike&&!zone,type)')
+assert 'type==ALife::eHitTypeStrike&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r))' in provider
+assert '(type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common)' in provider
+assert 'const bool strike=hit.type==managed_zone_damage::Kind::strike' in provider
+# The stock living actor physics hit STOPS grounded/wall motion for strike,
+# burn and shock. It never uses the nominal zone impulse in those domains.
+move=(stock/'PHMovementControl.cpp').read_text(encoding='utf-8-sig')
+apply=move[move.index('void CPHMovementControl::ApplyHit('):move.index('void CPHMovementControl::SetFrictionFactor')]
+ordered(apply,'m_character->CastActorCharacter()', 'Environment() == CPHMovementControl::peOnGround || Environment() == CPHMovementControl::peAtWall','case ALife::eHitTypeBurn','case ALife::eHitTypeShock','case ALife::eHitTypeStrike','SetVelocity(Fvector().set(0, 0, 0))','if (hit_type == ALife::eHitTypeExplosion || hit_type == ALife::eHitTypeWound)','ApplyImpulse(dir, P)')
+physics=(stock/'CharacterPhysicsSupport.cpp').read_text(encoding='utf-8-sig')
+ordered(physics[physics.index('void CCharacterPhysicsSupport::in_Hit('):],'if (!(m_pPhysicsShell && m_pPhysicsShell->isActive()))','if (!is_killing && m_EntityAlife.g_Alive())','m_PhysicMovementControl->ApplyHit(H.direction(), H.phys_impulse(), H.type())')
+body=(root/'adapters/openxray16/native_host_body_owner.inc').read_text()
+stop=body[body.index('bool HostParticipant::apply_zone_motion('):body.index('bool HostParticipant::active_body_intact()')]
+ordered(stop,'step<=hit.step','zd::stops_ground_motion','actor_->g_Alive()','actor_->PPhysicsShell()','active_body_intact()','support->Type()!=CCharacterPhysicsSupport::etActor','support->m_eState!=CCharacterPhysicsSupport::esAlive','support->m_flags.test(CCharacterPhysicsSupport::fl_block_hit)','body->PhysicsRefObject()!=actor_','oxrmp_read_host_participant_body','before.step!=step','body->CheckInvironment()','struct Restore','movement->CheckEnvironment(before.foot)','movement->Environment()!=expected','movement->ApplyHit(','0.f,*type','oxrmp_read_host_participant_body','after.step!=step','before.foot.x!=after.foot.x','env==peInAir?before.velocity.x==after.velocity.x','after.velocity.x==0.f')
+assert 'ApplyImpulse(' not in stop and 'SetPosition(' not in stop and 'CActor::Hit(' not in stop
+ordered(provider,'p.apply_zone_damage(hit)','p.actor_->g_Alive()&&!p.apply_zone_motion(hit,step)','last=hit.order')
+print('PINNED_MANAGED_GRAVITY_STRIKE_SOURCE_OK exact CoP weak native gravity source, actual no-wound health/power/armor effect and stock living ground/wall movement stop; no synthetic impulse')
+
+# Optional original user-provided config oracle. Inspect in-place only,
+# never extract or include any retail asset in the repository or package.
+if len(sys.argv)>2:
+    import hashlib,re,zipfile
+    assert len(sys.argv)==4 and sys.argv[2]=='--configs'
+    with zipfile.ZipFile(sys.argv[3]) as archive:
+        raw=archive.read('configs/zones/zone_mine_gravitational.ltx')
+    assert hashlib.sha256(raw).hexdigest()=='5610d8156d2fd765b99e774e47f1ed0021059ebbff82f8573bb10c7b6025bc85'
+    rows=raw.decode('cp1251').splitlines()
+    parsed={};section=None
+    for row in rows:
+        row=row.split(';',1)[0].strip()
+        if row.startswith('['):
+            section=row.split(']',1)[0][1:];parsed[section]={}
+        elif section and '=' in row:
+            name,value=row.split('=',1);parsed[section][name.strip()]=value.strip()
+    weak=parsed['zone_mine_gravitational_weak']
+    assert weak['class']=='ZS_MBALD' and weak['hit_type']=='strike' and float(weak['hit_impulse_scale'])>0
+    assert parsed['zone_mine_gravitational_strong']['class']=='ZS_MINCE' and parsed['zone_mine_gravitational_average']['class']=='ZS_GALAN'
+    print('PRIVATE_COP_WEAK_GRAVITY_ORACLE_OK exact original config identity, common native strike rather than Mincer, nonzero nominal stock impulse')

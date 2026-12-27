@@ -215,7 +215,7 @@ ordered(projectile,'worn_condition_readback','exact_worn_jacket(exact,owned)','b
         'p.prepare_zone_damage(*type,jacket)','p.apply_zone_damage(hit,&armor,&attempted)')
 shared=projectile[projectile.index('bool apply_worn_condition('):projectile.index('bool apply_worn_projectile(')]
 assert shared.count('prepare_stock_armor_wear(')==1 and shared.count('finish_stock_armor_wear(')==1 and shared.count('settle_managed_jacket_damage(')==1
-ordered(shared,'const bool strike=','zone=managed_zone_damage::worn_condition_type(type)','zone&&(bone!=0||ap!=0.f)',
+ordered(shared,'const bool strike=','zone=!strike&&managed_zone_damage::worn_condition_type(type)','zone&&(bone!=0||ap!=0.f)',
         'prepare_stock_armor_wear(owner,exact,owned,power,bone,ap,!strike&&!zone,type)')
 melee=projectile[projectile.index('Row* melee_owner('):projectile.index('bool queue_managed_melee(')]
 ordered(melee,'target.GetOutfit()','worn_condition_readback','managed_jacket_damage_source','prepare_melee_damage(worn->jacket)','profile_wounds(*r)')

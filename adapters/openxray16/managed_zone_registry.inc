@@ -13,6 +13,7 @@ Row* zone_owner(const CActor& target,const Observation& pose,u64 step,ALife::EHi
     if(type==ALife::eHitTypeRadiation&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
     if(type==ALife::eHitTypeTelepatic&&(!r->managed->psy_known||!r->managed->metabolism_known||!r->managed->wound_known||
        !complete_supply_scene(*r)))return nullptr;
+    if(type==ALife::eHitTypeStrike&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)))return nullptr;
     return r;
 }
 bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u64 serial,const managed_zone_native::StockSource& expected,
@@ -32,7 +33,8 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
        !zone->Local()||!zone->is_spawned()||!managed_zone_stock::family(*zone)||!source||zone->getDestroy()||!zone->getReady()||zone->H_Parent()||
        !zone->GetCForm()||!zone->IsEnabled()||(!secondary&&zone->ZoneState()!=CCustomZone::eZoneStateBlowout)||zone->GetHitType()!=type)return false;
     const auto family=managed_zone_stock::family(*zone);
-    if(!family||field!=(*family==managed_zone_stock::Family::radiation))return false;
+    if(!family||field!=(*family==managed_zone_stock::Family::radiation)||
+       (type==ALife::eHitTypeStrike&&*family!=managed_zone_stock::Family::common))return false;
     managed_zone_native::StockPulse pulse;
     const bool witnessed=managed_zone_stock::pulse(*zone,Device.dwFrame,secondary,pulse);
     if(!witnessed||pulse.secondary!=secondary||pulse.state!=u8(zone->ZoneState())||pulse.type!=static_cast<u16>(type)||!(pulse==expected.phase))return false;
@@ -100,10 +102,17 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
         else{if(zone==count_zones)return false;const auto& hit=zones->hits[zone++];
             const bool rad=hit.type==managed_zone_damage::Kind::radiation;
             const bool psyche=hit.type==managed_zone_damage::Kind::telepatic;
-            const bool custody=!(rad||psyche)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
+            const bool strike=hit.type==managed_zone_damage::Kind::strike;
+            const bool custody=!(rad||psyche||strike)||(m.metabolism_known&&m.wound_known&&(!psyche||m.psy_known)&&
                 (wound_custody_checked||complete_supply_scene(r)));
-            if((rad||psyche)&&custody)wound_custody_checked=true;
+            if((rad||psyche||strike)&&custody)wound_custody_checked=true;
             if(hit.order<=last||!custody||(p.actor_->GetOutfit()?!apply_worn_zone(r,hit,step):!p.apply_zone_damage(hit))){
+                if(m.wound_known)m.wound_capture_fault=true;return false;
+            }
+            // The same actually accepted owner/body hit also receives the
+            // original living actor movement response on this owner solve,
+            // before the next genuine movement observation. No new hit.
+            if(p.actor_->g_Alive()&&!p.apply_zone_motion(hit,step)){
                 if(m.wound_known)m.wound_capture_fault=true;return false;
             }
             last=hit.order;}

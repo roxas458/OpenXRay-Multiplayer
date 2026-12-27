@@ -57,7 +57,11 @@ std::optional<WornConditionReadback> worn_condition_readback(Row& r,u64 step){
 template<class Prepare,class Apply>
 bool apply_worn_condition(Row& r,u64 step,ALife::EHitType type,s16 bone,float power,float ap,
         const Prepare& prepare,const Apply& apply){
-    const bool strike=type==ALife::eHitTypeStrike,zone=managed_zone_damage::worn_condition_type(type);
+    // Distinct source geometry: static impact uses BI_NONE, the actual
+    // common gravity anomaly uses stock bone 0. Both share ordinary
+    // Strike armor immunity/wear; no arbitrary body bone gains authority.
+    const bool strike=type==ALife::eHitTypeStrike&&bone==static_cast<s16>(BI_NONE);
+    const bool zone=!strike&&managed_zone_damage::worn_condition_type(type);
     if((!strike&&!zone&&type!=ALife::eHitTypeFireWound&&type!=ALife::eHitTypeWound)||
        !std::isfinite(power)||power<=0.f||power>1000.f||!std::isfinite(ap)||ap<0.f||ap>1000.f||
        (strike?(bone!=static_cast<s16>(BI_NONE)||ap!=0.f):(bone<0||bone>=64))||

@@ -10,6 +10,7 @@
 #include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
 #include "xrServerEntities/clsid_game.h"
 #include <optional>
+#include <cstring>
 #include <typeinfo>
 
 namespace oxrmp::managed_zone_stock {
@@ -25,6 +26,15 @@ inline bool hairs_factory(CLASS_ID cls)noexcept{
     return cls==CLSID_Z_BFUZZ||cls==CLSID_Z_RUSTYH||cls==xray::make_clsid("ZS_BFUZZ");
 }
 inline std::optional<Family> family(CCustomZone& zone){
+    // The supplied original CoP gravity mine has three distinct recipes.
+    // Only the weak one is the common native CMosquitoBald (ZS_MBALD);
+    // strong/average CMincer need their actual pull/throw/telekinesis and
+    // cannot inherit this single stock strike pulse.
+    if(zone.GetHitType()==ALife::eHitTypeStrike){
+        const auto section=zone.cNameSect();
+        return typeid(zone)==typeid(CMosquitoBald)&&zone.GetClassId()==xray::make_clsid("ZS_MBALD")&&
+            section.c_str()&&!std::strcmp(section.c_str(),"zone_mine_gravitational_weak")?std::optional<Family>(Family::common):std::nullopt;
+    }
     if(typeid(zone)==typeid(CMosquitoBald)&&common_factory(zone.GetClassId()))return Family::common;
     if(typeid(zone)==typeid(CHairsZone)&&hairs_factory(zone.GetClassId())&&
        zone.Visual()&&zone.Visual()->dcast_PKinematicsAnimated())return Family::hairs;

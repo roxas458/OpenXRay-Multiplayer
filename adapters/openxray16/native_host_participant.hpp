@@ -107,6 +107,7 @@ class HostParticipant final {
     bool prepare_melee_damage(const CCustomOutfit* armor=nullptr);
     bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr);
     bool apply_zone_damage(const managed_zone_damage::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
+    bool apply_zone_motion(const managed_zone_damage::Impact&,u64);
     bool scripted_emission_ready();
     bool apply_scripted_emission(float,managed_scripted_emission::Readback&);
     bool scripted_telepatic_ready();
