@@ -26,6 +26,7 @@ class Owner final {
     std::vector<Active> active_;
     std::uint32_t frame_{};
     checkpoint_transfer::Digest installed_content_{};
+    bool condition_borrow_{};
     struct Anchor {xrServer* server{};CSE_ALifeCreatureActor* story{};xrClientData* host{};};
     std::optional<Anchor> anchor()const{
         if(!scope_.active()||!g_pGameLevel||&Level()!=scope_.scene||Level().Server!=scope_.server||
@@ -71,7 +72,26 @@ class Owner final {
             if(body.lease.same_lifetime(lease)&&body.role.alive()&&scope_.same(body.scope)&&observer_action::same(body.member,*member))return body;
         return {};
     }
+    bool condition_cohort_current()const{
+        const auto* borrow=owner_.borrow();
+        if(!condition_borrow_||!borrow||!borrow->endpoint||!anchor()||!listener_.alive()||!writer_.alive()||
+           Device.Paused()||!bodies_.empty()||active_.empty()||
+           (frame_!=Device.dwFrame&&(!frame_||frame_==UINT32_MAX||frame_+1u!=Device.dwFrame)))return false;
+        const auto rows=resident::pending_residents().authenticated_condition_bodies(*borrow->endpoint,listener_,writer_);
+        if(rows.size()!=active_.size())return false;
+        for(const auto& held:active_){
+            const auto member=native::current_prepared_guest_transport(borrow->ticket,owner_.mark(),held.lease);
+            if(!member||!observer_action::same(*member,held.member))return false;
+            const auto found=std::count_if(rows.begin(),rows.end(),[&](const Active& row){
+                return row.lease.same_lifetime(held.lease)&&row.role.same(held.role)&&scope_.same(row.scope)&&
+                    observer_action::same(row.member,held.member)&&row.solved.has_value();
+            });
+            if(found!=1)return false;
+        }
+        return true;
+    }
     bool current()const{
+        if(condition_borrow_)return condition_cohort_current();
         for(const auto& row:bodies_)if(current_body(row.lease)||current_active(row.lease))return true;
         for(const auto& row:active_)if(current_active(row.lease))return true;
         return false;
@@ -112,6 +132,44 @@ public:
         return owner_.idle()||owner_.frame([](Registry& registry,const Borrow&){return registry.checkpoint_clear();});
     }
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    // Fault-only presence is distinct from the strict condition transaction.
+    // The genuine stock final may arrive while a current active role is
+    // awaiting its next solved sample. An admitted receipt is not a hit.
+    bool emission_role_witness(const managed_scripted_emission::World& world)const noexcept{
+        try{
+            const auto* borrow=owner_.borrow();
+            if(!owner_.owner_thread()||!borrow||!borrow->endpoint||!anchor()||!listener_.alive()||!writer_.alive()||
+               scope_.session!=world.epoch||scope_.level!=world.level||scope_.world!=world.generation)return false;
+            if(!borrow->endpoint->attached_checkpoint_transfer_listener(listener_))return false;
+            for(const auto& receipt:borrow->endpoint->checkpoint_native_host_receipts())
+                if(receipt.live()&&receipt.side()==checkpoint_transfer::NativeSide::host){
+                    for(const auto& row:active_)if(row.role.same(receipt.owner_lifetime())&&
+                        row.lease.control_lifetime().same(receipt.link_lifetime())&&observer_action::same(row.member,receipt.member()))return true;
+                    // Receipt may have activated after the previous pending
+                    // owner frame unwound. Exact request/offer/bytes still
+                    // witness that actual admitted role for fault-only hold.
+                    for(const auto& row:bodies_)if(row.lease.control_lifetime().same(receipt.link_lifetime())&&
+                        observer_action::same(row.member,receipt.member())&&row.request.request_serial()==receipt.request_serial()&&
+                        bootstrap::same(row.request.offer(),receipt.offer())&&row.request.digest()==receipt.digest()&&
+                        row.request.content_digest()==receipt.content_digest())return true;
+                }
+            return false;
+        }catch(...){return false;}
+    }
+    template<class Targets,class Inspect,class Prepare,class Verify>
+    managed_scripted_emission::Result apply_cop_party(const managed_scripted_emission::Pulse& event,Targets& targets,
+            Inspect&& inspect,Prepare&& prepare,Verify&& source_current)noexcept{
+        namespace se=managed_scripted_emission;
+        if(!owner_.owner_thread()||owner_.idle()||condition_borrow_)return se::Result::unavailable;
+        struct End{bool& flag;~End(){flag=false;}} end{condition_borrow_};condition_borrow_=true;
+        if(!condition_cohort_current())return se::Result::unavailable;
+        auto result=se::Result::unavailable;
+        return owner_.frame([&](Registry& registry,const Borrow&){
+            result=registry.apply_remote_cop_party(event,targets,inspect,prepare,source_current);return true;
+        })?result:se::Result::unavailable;
+    }
+#endif
     template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;

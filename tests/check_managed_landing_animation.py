@@ -25,7 +25,7 @@ assert 'contact->step==step' in view and 'elapsed-*airborne_since_' in view and 
 assert '"_jump_end_1"' in view and '"_jump_end"' in view
 ordered(anim,'if(cue&&cue->step>landing_seen_', 'landing_seen_=cue->step', 'ID_Cycle_Safe(landing_name(', 'def->bone_or_part==next->parts[0]', 'start_landing=true', 'else if(cue&&cue->step==landing_seen_', 'if(!playing(0))', 'a.PlayCycle(')
 assert 'cue->step==step' in anim and 'if(i==0&&keep_landing){if(!playing(i))return false;continue;}' in anim
-assert 'if(!playing(0)){next->ids[0]=normal_leg;landing_motion_.reset();}' in anim and 'if(i==1&&preserved){if(!playing(i))return false;continue;}' in anim
+assert 'if(!playing(0)){next->ids[0]=normal_leg;landing_motion_.reset();}' in anim and 'if(i==1&&!start_paid&&(preserved||keep_paid)){if(!playing(i))return false;continue;}' in anim
 assert 'blend->Callback||blend->CallbackParam' in anim
 ordered(frame,'sample_managed_life(', 'managed_medkit_step(', 'controller.observe(', 'observe_body(*solved)')
 print('native landing leg animation from exact selected stock floor strike and actual solver contact, one event and bounded native time, no new Ready or item state')

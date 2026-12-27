@@ -17,6 +17,38 @@ constexpr std::size_t active_feedback_receipts=10;
 // Even the oldest still-fresh ACK remains in its exact per-role ring when
 // a later packet is issued at the new cadence. No freshness budget added.
 static_assert((active_feedback_receipts-1)*active_feedback_period.count()>=source_ttl.count(),"active OR receipt ring must cover all fresh issued samples");
+// The live actor/Game descriptor still gets re-read each actual owner frame.
+// Once the native OR role has been installed/ACKed, its wire cadence only
+// needs to match the actual 10Hz solved feedback instead of duplicating 20Hz.
+constexpr auto descriptor_period(bool active_ack,bool requested)noexcept{
+    return active_ack?active_feedback_period:(requested?std::chrono::milliseconds(50):feedback_period);
+}
+inline bool ack_fresh(Clock::time_point now,Clock::time_point issued,Clock::time_point arrived)noexcept{
+    return now>=issued&&now>=arrived&&now-issued<source_ttl&&now-arrived<source_ttl;
+}
+enum class AckDisposition{invalid,stale,fresh};
+struct AckDecision{AckDisposition kind=AckDisposition::invalid;std::size_t slot{};};
+// Ordered signed control ACKs may have been held behind a retransmission.
+// A stale genuine same-role ordinal may consume its transport serial, but
+// only an EXACT still-fresh previously issued sample can authorize input.
+// Never let an expired/overwritten/repeated sample renew either timestamp.
+template<class Ring>AckDecision classify_ack(const nr::Frame& ack,const nr::Scope& latest,const nr::Solved& actual,
+        std::uint32_t first,std::uint32_t last,std::uint32_t confirmed,const Ring& issued,Clock::time_point now){
+    if(!first||last<first||ack.sequence<first||ack.sequence>last||ack.op!=nr::Op::acknowledge||!nr::valid(ack)||
+       !nr::follows(ack.scope,latest)||ack.solved.role!=actual.role||ack.solved.step>actual.step)return {};
+    std::uint32_t floor=UINT32_MAX;
+    for(std::size_t i=0;i<issued.size();++i)if(issued[i]){
+        const auto& original=*issued[i];floor=(std::min)(floor,original.frame.sequence);
+        if(original.frame.sequence!=ack.sequence)continue;
+        if(now<original.at||original.frame.op!=nr::Op::grant||!nr::valid(original.frame)||
+           !(ack.solved==original.frame.solved)||!nm::exact_scope(ack.scope,original.frame.scope))return {};
+        return {ack.sequence<=confirmed||now-original.at>=source_ttl?AckDisposition::stale:AckDisposition::fresh,i};
+    }
+    // The ring is sized to retain every still-fresh issue. An authenticated
+    // older same-owner ordinal below its actual retained floor is harmless
+    // to discard, never evidence of a role install or input permission.
+    return floor!=UINT32_MAX&&ack.sequence<floor?AckDecision{AckDisposition::stale,0}:AckDecision{};
+}
 constexpr auto wish_period=std::chrono::milliseconds(50);
 constexpr auto subscribe_timeout=std::chrono::seconds(5);
 // Closed typed movement protocol. No arbitrary inner packet, stock packet,

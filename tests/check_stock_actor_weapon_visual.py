@@ -22,7 +22,7 @@ body=(root/'adapters/openxray16/native_host_body_owner.inc').read_text()
 assert 'managed_weapon_visual::sample(a,identity_)' in body and 'r.animation.apply' in body
 animation=(root/'adapters/openxray16/managed_avatar_native.hpp').read_text()
 assert 'stock_weapon_animation::hold_name' in animation and 'preserve_actual_action' in animation
-assert 'if(i==1&&preserved){if(!playing(i))return false;continue;}' in animation, 'never play a newly synthesized event clip from a wire/weapon label'
+assert 'if(i==1&&!start_paid&&(preserved||keep_paid)){if(!playing(i))return false;continue;}' in animation, 'never play a newly synthesized event clip from a wire/weapon label'
 assert 'g_SetAnimation(' not in animation and '->FireStart(' not in animation and '->Reload(' not in animation
 assert 'blend->Callback||blend->CallbackParam' in animation
 pending=(root/'adapters/openxray16/pending_resident_actor.hpp').read_text()

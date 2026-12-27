@@ -5,6 +5,7 @@
 #include "native_host_participant_bank.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar.hpp"
+#include "oxrmp/native_pm_presentation.hpp"
 #include "managed_medkit.hpp"
 #include "oxrmp/managed_wound.hpp"
 #include "oxrmp/managed_metabolism.hpp"
@@ -169,6 +170,8 @@ class HostParticipant final {
     bool active_body_intact()const noexcept;
     std::optional<lifetime::Mark> active_body_witness()const noexcept;
     std::optional<ActiveSample> observe_body(const guest_motion::SolvedBody&);
+    void note_paid_pm(u64 step,bool reload,bool empty_reload)noexcept;
+    std::optional<native_pm_presentation::Sample> paid_pm_presentation()const noexcept;
     std::optional<float> private_weapon_accuracy(u64 step)const noexcept; // exact current readback, not shot authority
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     bool managed_admission_preflight(HostParticipant* const*,u32)const noexcept;

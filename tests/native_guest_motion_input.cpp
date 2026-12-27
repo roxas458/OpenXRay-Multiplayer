@@ -100,6 +100,36 @@ int main(){
         if(sequence>2)CHECK(receipts[(sequence-2)%receipts.size()]==sequence-2);
     }
     CHECK(rm::active_feedback_period==std::chrono::milliseconds(100)&&rm::feedback_period==std::chrono::milliseconds(250));
+    CHECK(rm::descriptor_period(false,false)==std::chrono::milliseconds(250)&&rm::descriptor_period(false,true)==std::chrono::milliseconds(50)&&
+          rm::descriptor_period(true,true)==std::chrono::milliseconds(100));
+    // Deterministic host clock: brief reliable HOL stalls can deliver an
+    // exact old ACK after the source TTL even while newer feedback keeps
+    // arriving. Such a signed ordinal is no-effect stale, not a fatal
+    // disconnect and never a fresh receipt or a staged movement confirmation.
+    struct Issued{nr::Frame frame;rm::Clock::time_point at;};
+    std::array<std::optional<Issued>,rm::active_feedback_receipts> retained{};
+    const auto ack_epoch=rm::Clock::time_point{}+std::chrono::seconds(2);
+    nr::Frame generated=grant;generated.sequence=101;
+    for(unsigned i=0;i<retained.size();++i){auto issued=generated;issued.sequence+=i;issued.solved.step+=i;
+        issued.scope.actor_sequence+=i;issued.scope.game_sequence+=i;retained[issued.sequence%retained.size()]=Issued{issued,ack_epoch+i*rm::active_feedback_period};}
+    auto latest_issue=*retained[110%retained.size()];auto actual_ack=retained[103%retained.size()]->frame;actual_ack.op=nr::Op::acknowledge;
+    const auto ack_receive=ack_epoch+std::chrono::milliseconds(950);
+    auto decision=rm::classify_ack(actual_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive);
+    CHECK(decision.kind==rm::AckDisposition::stale); // exact 750ms old, no refresh
+    actual_ack=retained[105%retained.size()]->frame;actual_ack.op=nr::Op::acknowledge;
+    decision=rm::classify_ack(actual_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive);
+    CHECK(decision.kind==rm::AckDisposition::fresh&&decision.slot==105%retained.size());
+    CHECK(rm::classify_ack(actual_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,105,retained,ack_receive).kind==rm::AckDisposition::stale);
+    auto forged_ack=actual_ack;++forged_ack.solved.step;CHECK(rm::classify_ack(forged_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive).kind==rm::AckDisposition::invalid);
+    forged_ack=actual_ack;++forged_ack.scope.identity.birth;CHECK(rm::classify_ack(forged_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive).kind==rm::AckDisposition::invalid);
+    auto overwritten=retained[101%retained.size()]->frame;overwritten.op=nr::Op::acknowledge;
+    ++latest_issue.frame.sequence;++latest_issue.frame.solved.step;++latest_issue.frame.scope.actor_sequence;++latest_issue.frame.scope.game_sequence;
+    latest_issue.at=ack_epoch+std::chrono::milliseconds(1000);retained[111%retained.size()]=latest_issue;
+    CHECK(rm::classify_ack(overwritten,latest_issue.frame.scope,latest_issue.frame.solved,101,111,105,retained,latest_issue.at).kind==rm::AckDisposition::stale);
+    auto future=overwritten;future.sequence=112;CHECK(rm::classify_ack(future,latest_issue.frame.scope,latest_issue.frame.solved,101,111,105,retained,latest_issue.at).kind==rm::AckDisposition::invalid);
+    CHECK(!rm::ack_fresh(ack_receive,ack_epoch,ack_receive)&&rm::ack_fresh(ack_receive,ack_epoch+std::chrono::milliseconds(400),ack_receive)&&
+          !rm::ack_fresh(ack_receive,ack_receive,ack_epoch));
+
     const bootstrap::Token checkpoint{90,71,3,7};
     ns::Sample solved{{{120,0,350},0,1000},0,{.7f,1.6f,.7f},.35f,{0,0,0},12,.02f,.24,
         ns::Stance::standing,false,false,true,false,true};
@@ -262,6 +292,23 @@ int main(){
     const auto party_bytes=rp::wire::encode(party_frame);const auto parsed_party=rp::wire::decode(party_bytes.data(),party_bytes.size());
     CHECK(parsed_party&&parsed_party->poses->rows==party_frame.poses->rows&&parsed_party->stamps==party_frame.stamps&&
         parsed_party->gear->rows==party_frame.gear->rows&&parsed_party->names->rows==party_frame.names->rows&&rp::channel(party_frame.op)==2);
+    // Genuine already paid PM presentation, bound to actual subject
+    // held model and own current recipient. No self mesh or remote hit.
+    namespace pa=native_pm_presentation;
+    auto paid=party_frame;paid.gear->rows[0].held=section_id("wpn_pm");paid.gear->rows[0].addons=0;
+    paid.gear->rows[0].stock.kind=vo::Kind::fire;paid.gear->rows[0].stock.clip=vo::clip_id("norm_torso_1_attack_1",vo::Kind::fire);
+    paid.stamps[0].action={4,77,pa::Kind::fire,40,false};paid.own_action={8,77,pa::Kind::reload,20,true};
+    CHECK(rp::valid(paid));const auto paid_bytes=rp::wire::encode(paid);
+    const auto paid_wire=rp::wire::decode(paid_bytes.data(),paid_bytes.size());
+    CHECK(paid_wire&&paid_wire->stamps[0].action==paid.stamps[0].action&&paid_wire->own_action==paid.own_action);
+    auto wrong_paid=paid;wrong_paid.stamps[0].action.held_model++;CHECK(!rp::valid(wrong_paid));
+    wrong_paid=paid;wrong_paid.own_action.empty_reload=true;wrong_paid.own_action.kind=pa::Kind::fire;CHECK(!rp::valid(wrong_paid));
+    rp::Mirror paid_mirror;CHECK(paid_mirror.apply(paid,receive));
+    wrong_paid=paid;wrong_paid.serial=2;wrong_paid.poses->sequence=wrong_paid.gear->sequence=wrong_paid.names->sequence=2;
+    wrong_paid.stamps[0].action.age_ms--;CHECK(!paid_mirror.apply(wrong_paid,receive+milliseconds(100)));
+    wrong_paid.stamps[0].action=paid.stamps[0].action;wrong_paid.own_action.serial--;CHECK(!paid_mirror.apply(wrong_paid,receive+milliseconds(100)));
+    wrong_paid.own_action=paid.own_action;wrong_paid.own_action.age_ms++;wrong_paid.stamps[0].action.age_ms++;
+    CHECK(paid_mirror.apply(wrong_paid,receive+milliseconds(100)));
     CHECK(!rp::wire::decode(party_bytes.data(),party_bytes.size()-1));
     auto bad_party=party_frame;bad_party.poses->rows[0].visual=grant.scope.grant;CHECK(!rp::valid(bad_party));
     bad_party=party_frame;bad_party.stamps[1].slot=bad_party.stamps[0].slot;CHECK(!rp::valid(bad_party));

@@ -74,7 +74,7 @@ struct CheckpointMotionHostLane{
     struct Issued{native_guest_role::Frame frame;Clock::time_point at;};
     std::array<std::optional<Issued>,remote_native_motion::active_feedback_receipts> issued{};
     std::optional<Issued> acknowledged;
-    std::uint32_t feedback_sequence{};std::uint64_t continuity_step{};
+    std::uint32_t feedback_sequence{},first_issued_sequence{};std::uint64_t continuity_step{};
     std::optional<native_guest_role::Scope> continuity_scope;
     native_guest_motion::Buffer motion;
     bool retired{};
@@ -578,6 +578,7 @@ bool checkpoint_motion_publish_verified(ENetPeer* peer,CheckpointPeer& row,const
     packet.feedback=rm::Feedback{grant_frame,solved_frame};
     if(!checkpoint_motion_send(peer,*grant,std::move(packet)))return false;
     ++transport.sent_reliable;lane.feedback_sequence=grant_frame.sequence;lane.sent_at=now;
+    if(!lane.first_issued_sequence)lane.first_issued_sequence=grant_frame.sequence;
     lane.issued[grant_frame.sequence%lane.issued.size()]=CheckpointMotionHostLane::Issued{grant_frame,now};
     return true;
 }
@@ -606,7 +607,7 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
            input.solved.role!=lane.solved.role)return false;
         if(native_party_sleep_active()||checkpoint_load_vote_blocks(row)){lane.motion.suspend_through(lane.feedback_sequence);return true;}
         const auto received=nm::millis(now);
-        if(lane.acknowledged&&now>=lane.ack_at&&now-lane.ack_at<rm::source_ttl&&
+        if(lane.acknowledged&&rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at)&&
            nm::exact_ack(input,lane.acknowledged->frame)){
             (void)lane.motion.push(input,received);return true;
         }
@@ -627,15 +628,17 @@ bool checkpoint_motion_host_frame(CheckpointPeer& row,const remote_native_motion
     }else if(frame.op==rm::Op::ack){
         if(!transport.lane||!transport.subscribed||!(frame.native==*transport.subscribed))return false;
         auto& lane=*transport.lane;const auto& ack=*frame.ack;
-        if(!observer_action::same(lane.member,grant->binding())||!nr::follows(ack.scope,lane.scope)||ack.solved.role!=lane.solved.role)return false;
-        if(lane.acknowledged&&ack.sequence<=lane.acknowledged->frame.sequence)return false;
-        bool matched=false;
-        for(const auto& issued:lane.issued)if(issued&&now>=issued->at&&now-issued->at<rm::source_ttl&&
-            ack.sequence==issued->frame.sequence&&ack.solved==issued->frame.solved&&nm::exact_scope(ack.scope,issued->frame.scope)){
-            lane.acknowledged=*issued;lane.ack_at=now;
-            (void)lane.motion.confirm_ack(ack,nm::millis(now));matched=true;break;
+        if(!observer_action::same(lane.member,grant->binding()))return false;
+        const auto confirmed=lane.acknowledged?lane.acknowledged->frame.sequence:0;
+        const auto decision=rm::classify_ack(ack,lane.scope,lane.solved,lane.first_issued_sequence,lane.feedback_sequence,confirmed,lane.issued,now);
+        if(decision.kind==rm::AckDisposition::invalid)return false;
+        if(decision.kind==rm::AckDisposition::fresh){
+            const auto& issued=lane.issued[decision.slot];lane.acknowledged=*issued;lane.ack_at=now;
+            (void)lane.motion.confirm_ack(ack,nm::millis(now));
         }
-        if(!matched)return false;
+        // Stale genuine same-role ACK: consume this ordered reliable serial
+        // only. A later exact fresh issue can recover without a disconnect;
+        // the old sample never refreshes proof or releases staged input.
     }else return false;
     transport.received_reliable=frame.serial;return true;
 }

@@ -374,6 +374,9 @@ public:
     // pending, foreign, stale or ambiguous socket/body/role. Does not grant
     // permission for checkpoint, sleep, combat or independent inventory.
     std::optional<std::vector<NativePartyMember>> native_guest_party_members()const noexcept;
+    // Attached listener, every actual authenticated active native role, no
+    // pending socket or unsettled action. This read proof grants no mutation.
+    std::optional<std::vector<NativePartyMember>> checkpoint_native_condition_party()const noexcept;
     // Native stock host UI owner only; never invoked by ENet polling.
     std::optional<std::uint64_t> request_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint8_t hours);
     bool begin_native_party_sleep(const std::vector<observer_control::Lease>&,std::uint64_t ticket);

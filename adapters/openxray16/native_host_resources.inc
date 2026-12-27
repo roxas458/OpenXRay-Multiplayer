@@ -4,6 +4,8 @@
 #include "prepared_guest_view_native.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 #include "managed_avatar_native.hpp"
+#include "native_pm_sound.hpp"
+#include "visual_overlay_native.hpp"
 #include "oxrmp/managed_actor_accuracy.hpp"
 #endif
 #include "PHMovementControl.h"
@@ -39,6 +41,10 @@ struct HostParticipant::Resources {
     };
     std::unique_ptr<RetainedJacketSkin> retained_jacket_skin;
     managed_avatar::StockAnimation animation;
+    struct PaidPM {native_pm_presentation::Cue cue;std::chrono::steady_clock::time_point at;u16 item{};IRenderVisual* rig{};};
+    std::optional<PaidPM> paid_pm;
+    std::uint64_t paid_pm_sequence{};
+    native_pm_presentation::Sound paid_pm_sound;
     managed_avatar::LandingTrack landing;
     std::optional<managed_avatar::LandingContact> landing_contact;
     std::optional<bool> exact_visual_available,exact_muzzle_available,exact_accuracy_available;

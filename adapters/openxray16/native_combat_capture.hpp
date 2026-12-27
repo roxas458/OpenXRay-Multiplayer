@@ -63,7 +63,8 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
         const bool current=native_guest_host_runtime::remote_pending::native_owner().visit_visuals(
             [&](const CActor& actor,const observer_control::Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
                 const native_guest_role::Frame& acknowledged,const native_guest_actor::Observation& pose,
-                const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted){
+                const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted,
+                const std::optional<native_pm_presentation::Sample>& paid){
                 // Real installed stock visual only. No fallback to the
                 // original host's outfit or a peer's model declaration.
                 if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
@@ -80,7 +81,12 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                         gear=std::move(visual);
                     }
                 }
-                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now()};
+                native_pm_presentation::Cue cue;
+                if(paid&&gear&&gear->held==section_id("wpn_pm")&&gear->stock.held_model==paid->cue.held_model){
+                    cue=paid->cue;
+                    if(paid->clip){gear->stock.kind=cue.kind==native_pm_presentation::Kind::fire?vo::Kind::fire:vo::Kind::reload;gear->stock.clip=paid->clip;}
+                }
+                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue};
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();

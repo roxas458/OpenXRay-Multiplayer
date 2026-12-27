@@ -74,3 +74,19 @@ bool Endpoint::answer_checkpoint_native_load_vote(const native_guest_role::Local
         ++state.sent;state.submitted=choice;return true; // wait for actual signed host roster receipt
     }catch(...){return false;}
 }
+
+std::optional<std::vector<Endpoint::NativePartyMember>> Endpoint::checkpoint_native_condition_party()const noexcept{
+    try{
+        const auto now=Clock::now();
+        if(checkpoint_native_load_vote_active()||!p_->checkpoint_load_vote_controls_clear(now))return {};
+        const auto actual=p_->checkpoint_load_vote_cohort(now);
+        if(!actual||actual->empty())return {};
+        std::vector<NativePartyMember> rows;rows.reserve(actual->size());
+        for(const auto& row:*actual){
+            const auto ack=native_guest_role_current(row.lease);
+            if(!ack||!native_guest_motion::exact_scope(row.scope,ack->scope)||ack->solved.role!=row.role)return {};
+            rows.push_back({row.lease,row.member,*ack});
+        }
+        return rows;
+    }catch(...){return {};}
+}

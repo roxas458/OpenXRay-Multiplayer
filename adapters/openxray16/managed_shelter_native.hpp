@@ -570,10 +570,10 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
             target.sheltered=status==sr::Guest::unconditional;
             targets.push_back(std::move(target));
         };
-        const bool current=final?native_guest_host_runtime::visit_managed_cop_final_party(pulse,inspect):
-            native_guest_host_runtime::visit_managed_sensory_party(inspect);
-        if(!current||malformed||targets.empty()||!source_current())return unavailable;
-        std::sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.pose.member<b.pose.member;});
+        const auto prepare=[&]{
+            if(malformed||targets.empty()||!source_current())return false;
+            std::sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.pose.member<b.pose.member;});return true;
+        };
         const auto roster_current=[&]{
             if(!source_current()||!cop_shared_cover_current(*roster))return false;
             for(const auto& target:targets){
@@ -588,8 +588,20 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
             }
             return source_current();
         };
-        if(!roster_current())return unavailable;
-        const auto result=native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current);
+        auto result=se::Result::unavailable;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(native_guest_host_runtime::remote_manual_load_required()){
+            if(!native_guest_host_runtime::runtime().idle())return unavailable; // never mix independent native owners
+            result=native_guest_host_runtime::remote_pending::native_owner().apply_cop_party(
+                pulse,targets,inspect,[&]{return prepare()&&roster_current();},roster_current);
+        }else
+#endif
+        {
+            const bool current=final?native_guest_host_runtime::visit_managed_cop_final_party(pulse,inspect):
+                native_guest_host_runtime::visit_managed_sensory_party(inspect);
+            if(!current||!prepare()||!roster_current())return unavailable;
+            result=native_guest_host_runtime::apply_cop_party(pulse,targets,roster_current);
+        }
         // Only a fully settled actual group may publish personal outcomes.
         // A terminal rollback or partial/unknown result has no fake survival.
         if(result==se::Result::sheltered||result==se::Result::applied){
@@ -643,7 +655,11 @@ inline int cop_surge_event(const char* manifest,double serial,double phase,bool 
             witnessed=scope()==initial&&lease.alive()&&&guest!=g_actor&&guest.g_Alive()&&!guest.getDestroy()&&
                 guest.ID()==pose.id&&entity.ID==pose.id&&solved.step&&pose.body==solved.body&&pose.pitch==solved.pitch&&!guest.spatial.node_ptr;
         });
-        if((!prior&&(!current||!witnessed))||!(scope()==initial))return unavailable;
+        bool remote_witnessed=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        remote_witnessed=native_guest_host_runtime::remote_pending::native_owner().emission_role_witness(initial);
+#endif
+        if((!prior&&!remote_witnessed&&(!current||!witnessed))||!(scope()==initial))return unavailable;
         se::unresolved_final_survival(initial.load);
         party_rollback::managed_emission_fault(initial.epoch,initial.level,initial.generation);
         return static_cast<int>(se::Result::recovery);

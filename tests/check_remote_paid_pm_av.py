@@ -1,0 +1,26 @@
+"""Source audit only: original mounted PM AV after exact native source settlement."""
+from pathlib import Path
+r=Path(__file__).resolve().parents[1]
+def read(n):return (r/n).read_text(encoding="utf-8-sig")
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:
+        i=s.find(token,at);assert i>=0,token;at=i+len(token)
+reg=read('adapters/openxray16/remote_inventory_registry.inc')
+ordered(reg,'remote_inventory_gear','stock.reload_carried_pm','same_independent_equipment_peers','gear::journal().finish(role)','na::weapon_follows','na::matches_verb','note_paid_pm(step,true,denied.weapon.rounds==0)','remote_pm_discharge','consume_managed_discharge','Status::recovery','remote_inventory_capture','same_independent_equipment_peers','value.native_discharge=result.native_discharge','na::weapon_follows','na::matches_verb','note_paid_pm(step,false,false)')
+body=read('adapters/openxray16/native_host_body_owner.inc')
+ordered(body,'const auto paid=paid_pm_presentation()','r.animation.apply(*anim,*k,*motion,actual.step,weapon,landing,paid?&paid->cue:nullptr)','refresh_resources()','managed_avatar::capture','HostParticipant::note_paid_pm','active_role_.alive()','body_native_exact','managed_weapon_visual::sample','held->held->held!=section_id("wpn_pm")','r.paid_pm_sequence','r.paid_pm=','paid_pm_sound.play','HostParticipant::paid_pm_presentation','actor_->Visual()!=resources_->paid_pm->rig','held->held->native_item!=paid.item','held->held->model!=paid.cue.held_model','animation.paid_current(cue)','visual_overlay::active_clip','paid_pm.reset();resources_->paid_pm_sound.clear()')
+anim=read('adapters/openxray16/managed_avatar_native.hpp')
+ordered(anim,'paid_current(','paid_seen_','bool apply(','blend->Callback||blend->CallbackParam','native_pm_presentation::valid(*paid)','paid->serial>paid_seen_','paid_seen_=paid->serial','stock_weapon_animation::action_names','ID_Cycle_Safe(names[0]','def->StopAtEnd()','def->bone_or_part==next->parts[1]','start_paid=true','keep_paid=true','a.PlayCycle(next->parts[i],next->ids[i],TRUE,nullptr,nullptr)')
+assert 'FireStart(' not in anim and 'g_SetAnimation(' not in anim and '->Reload(' not in anim
+sound=read('adapters/openxray16/native_pm_sound.hpp')
+ordered(sound,'recipe(const Cue& c)','pSettings->section_exist("wpn_pm")','model_id(normalize_model(model))!=c.held_model','"snd_shoot"','"snd_reload_empty"','"snd_reload"','pSettings->section_exist(out.path.c_str())','FS.exist(file,"$game_sounds$"','void play(','c.serial<=heard_','heard_=c.serial','c.age_ms>=sound_ms','recipe(c)','sound_.create(stock->path.c_str(),st_Effect,SOUND_TYPE_NO_SOUND)','sound_.play_at_pos(nullptr','sound_.set_volume')
+core=read('core/include/oxrmp/remote_native_party.hpp')
+ordered(core,'native_pm_presentation::Cue action','s.gear->held!=section_id("wpn_pm")','native_pm_presentation::Cue own_action','native_pm_presentation::valid(f.own_action)','f.stamps[n].action.serial','gear->stock.held_model!=cue.held_model','cue_width=20','d[2]==2','cue_put','cue_get','cue_put(b,s.action)','cue_put(b,f.own_action)','stamp.action=*cue','f.own_action=*own','follows_action','newer.held_model==old.held_model','newer.age_ms>=old.age_ms','!follows_action(own_action_seen_','!follows_action(slot.action','p.own_action=frame_->own_action')
+cap=read('adapters/openxray16/native_combat_capture.hpp')
+ordered(cap,'gear->held==section_id("wpn_pm")','gear->stock.held_model==paid->cue.held_model','cue=paid->cue','if(paid->clip)','gear->stock.clip=paid->clip','rp::Source source','rp::valid(source)')
+ep=read('net/src/checkpoint_native_party_endpoint.inc')
+ordered(ep,'row->native.owner.same(source.role)','source.action','if(!visual.gear)visual.stamp.action={}','visual.lease.same_lifetime(lane.lease)','frame.own_action=visual.stamp.action','frame.stamps.push_back')
+view=read('adapters/openxray16/remote_npc_display.hpp')
+ordered(view,'paid_party->stamps.find(row.visual)','exact->actual->held_model==stamp->second.action.held_model','shown->moving,shown->direction,exact?&*exact:nullptr,paid','present_pm_audio','slot.role!=role||slot.birth!=birth','cue.age_ms+elapsed','slot.sound.play','p.own_action','native_combat::match(p.gear','gear->stock.held_model==id.action.held_model','remote_party_=current_remote_party','present_pm_audio(*remote_party_')
+print('REMOTE_PAID_PM_AV_SOURCE_OK actual stock paid source/refill, installed finite torso blend and local original sound; exact signed role/gear/serial and no input or AI event')

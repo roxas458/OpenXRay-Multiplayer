@@ -1054,6 +1054,9 @@ public:
         return false;
     }
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+#include "remote_emission_registry.inc"
+#endif
     // The attached checkpoint owner has no ordinary Probe roster. Borrow
     // its actual independent stock rows only after a genuine NativeReceipt
     // and current solved/installed motion ACK. No gameplay capability is
@@ -1105,7 +1108,7 @@ public:
             auto* r=find(w.handle);if(!r||!r->participant||!r->participant->actor_||!r->managed||!r->managed->solved)return false;
             const auto solved=*r->managed->solved;const auto direction=solved_direction(solved);
             inspect(static_cast<const CActor&>(*r->participant->actor_),w.lease,w.member,w.role,w.acknowledged,
-                w.pose,w.initial,solved,direction,w.gear_admitted);
+                w.pose,w.initial,solved,direction,w.gear_admitted,r->participant->paid_pm_presentation());
             if(!current(w))return false;
         }
         return gate_ready()&&prepared_clients_exact()&&std::all_of(witnessed.begin(),witnessed.end(),current);

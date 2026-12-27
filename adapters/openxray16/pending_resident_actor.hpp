@@ -216,6 +216,9 @@ public:
     auto authenticated_active_bodies(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
         return authenticated_pending_.active(endpoint,listener,writer);
     }
+    auto authenticated_condition_bodies(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
+        return authenticated_pending_.active_for_stock_condition(endpoint,listener,writer);
+    }
     bool record_authenticated_body(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
         const observer_control::Lease& lease,const lifetime::Mark& role,const native_guest_seed::Solved& solved)noexcept{
         return authenticated_pending_.record_active(endpoint,listener,writer,lease,role,solved);

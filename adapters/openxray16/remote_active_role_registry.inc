@@ -497,7 +497,13 @@ std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images
         if(!endpoint_.request_checkpoint_native_late_first(request,lease,*role,late_ticket_->trial.mark(),generation))late_ticket_.reset();
         return {}; // real signed guest ACK still required; no writer or first profile yet
     }
-    if(!endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation))return {};
+    if(!endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation)){
+        // Bounded same-ticket retry only until the initial signed notice
+        // enters ENet's reliable queue. The transport does not mint a new
+        // nonce/deadline or refresh an already-sent trial while waiting ACK.
+        (void)endpoint_.request_checkpoint_native_late_first(request,lease,*role,late_ticket_->trial.mark(),generation);
+        return {};
+    }
     // Reverify original immutable group and actual prepared kit after the
     // exact signed pending retry acknowledgement, before active capture.
     if(!source_current()||!remote_stock_ready(h,lease,member))return {};

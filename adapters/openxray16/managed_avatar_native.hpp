@@ -2,6 +2,7 @@
 #include "managed_avatar.hpp"
 #include "corpse_rig_native.hpp"
 #include "stock_weapon_animation.hpp"
+#include "oxrmp/native_pm_presentation.hpp"
 
 namespace oxrmp::managed_avatar {
 // Passive animation of the actual protected CActor rig. Only existing stock
@@ -13,6 +14,8 @@ class StockAnimation final {
     std::array<MotionID,3> current_{};
     std::uint64_t step_{},landing_seen_{};
     std::optional<MotionID> landing_motion_;
+    std::uint64_t paid_seen_{};std::optional<MotionID> paid_motion_;
+    native_pm_presentation::Kind paid_kind_{};
     struct Clips {std::array<MotionID,3> ids;std::array<u16,3> parts;};
     static std::optional<Clips> resolve(IKinematicsAnimated& a,const IKinematics& k,const Pose& p,
         const stock_weapon_animation::State* weapon=nullptr){
@@ -56,8 +59,12 @@ class StockAnimation final {
         return found;
     }
 public:
+    bool paid_current(const native_pm_presentation::Cue& cue)const noexcept{
+        return cue.serial==paid_seen_&&paid_motion_.has_value()&&cue.kind==paid_kind_;
+    }
     bool apply(IKinematicsAnimated& a,const IKinematics& k,const Pose& pose,std::uint64_t step,
-               const stock_weapon_animation::State* weapon=nullptr,const std::optional<LandingCue>& cue={}){
+               const stock_weapon_animation::State* weapon=nullptr,const std::optional<LandingCue>& cue={},
+               const native_pm_presentation::Cue* paid=nullptr){
         if(!step||step<=step_)return false;
         // First establish the actual idle partition layout. Validate every
         // replacement clip before mutating ANY native animation part.
@@ -110,9 +117,34 @@ public:
         }else landing_motion_.reset();
         const auto preserved=weapon?preserve_actual_action(a,next->parts[1],*weapon):std::nullopt;
         if(preserved)next->ids[1]=*preserved;
-        for(unsigned i=0;i<next->ids.size();++i)if((i==0&&start_landing)||next->ids[i]!=current_[i]||!playing(i)){
+        // A native PM action is now a sealed, already paid stock event
+        // rather than a guessed state label. Only its installed finite
+        // ordinary torso cycle can begin; no weapon/gameplay callback.
+        bool start_paid=false,keep_paid=false;
+        if(paid&&weapon&&native_pm_presentation::valid(*paid)&&paid->serial>paid_seen_){
+            paid_seen_=paid->serial;paid_motion_.reset();paid_kind_=paid->kind;
+            if(paid->age_ms<native_pm_presentation::sound_ms){
+                auto state=*weapon;state.phase=paid->kind==native_pm_presentation::Kind::fire?
+                    stock_weapon_animation::Phase::fire:stock_weapon_animation::Phase::reload;
+                const auto kind=paid->kind==native_pm_presentation::Kind::fire?visual_overlay::Kind::fire:visual_overlay::Kind::reload;
+                const auto names=stock_weapon_animation::action_names(state,kind);
+                if(!names[0].empty()){
+                    const auto id=a.ID_Cycle_Safe(names[0].c_str());auto* def=id.valid()?a.LL_GetMotionDef(id):nullptr;
+                    const auto* root=id.valid()?a.LL_GetRootMotion(id):nullptr;
+                    if(def&&root&&def->StopAtEnd()&&def->bone_or_part==next->parts[1]&&
+                       std::isfinite(root->GetLength())&&root->GetLength()>SAMPLE_SPF&&root->GetLength()<=3.f){
+                        paid_motion_=id;next->ids[1]=id;start_paid=true;
+                    }
+                }
+            }
+        }else if(paid&&weapon&&paid->serial==paid_seen_&&paid_motion_&&paid_kind_==paid->kind){
+            const auto prior=next->ids[1];next->ids[1]=*paid_motion_;
+            if(playing(1))keep_paid=true;
+            else{next->ids[1]=prior;paid_motion_.reset();}
+        }else paid_motion_.reset();
+        for(unsigned i=0;i<next->ids.size();++i)if((i==0&&start_landing)||(i==1&&start_paid)||next->ids[i]!=current_[i]||!playing(i)){
             if(i==0&&keep_landing){if(!playing(i))return false;continue;} // never replay after a partial visual frame
-            if(i==1&&preserved){if(!playing(i))return false;continue;} // existing event only
+            if(i==1&&!start_paid&&(preserved||keep_paid)){if(!playing(i))return false;continue;} // existing event only
             auto* blend=a.PlayCycle(next->parts[i],next->ids[i],TRUE,nullptr,nullptr);
             if(!blend||blend->motionID!=next->ids[i]||blend->Callback||blend->CallbackParam||!playing(i))return false;
         }

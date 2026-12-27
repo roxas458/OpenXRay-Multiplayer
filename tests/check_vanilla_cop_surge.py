@@ -36,10 +36,10 @@ ordered(p,'sr::parse(std::string_view(manifest,bytes),true)','std::string_view(e
     'const double ramp=1.-(185.-phase)/45.','ramp*ramp*ramp*0.3','se::Kind::cop_final:se::Kind::cop_repeat',
     'guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
     'owned(*exact)','exact->inside(target.point)','target.cover[i]','sr::Guest::outside','sr::Guest::unconditional',
-    'targets.push_back','visit_managed_cop_final_party(pulse,inspect)','visit_managed_sensory_party(inspect)',
-    '!current||malformed||targets.empty()','std::sort(targets.begin(),targets.end()',
+    'targets.push_back','malformed||targets.empty()','std::sort(targets.begin(),targets.end()',
     'roster_current','exact->spawn_time()!=witness.spawned','exact->inside(target.point)!=witness.inside',
-    'native_guest_host_runtime::apply_cop_party','exact_original_surge_callsite','observe_cop_surge_party(manifest,initial',
+    'remote_pending::native_owner().apply_cop_party','visit_managed_cop_final_party(pulse,inspect)','visit_managed_sensory_party(inspect)',
+    '!current||!prepare()||!roster_current()','native_guest_host_runtime::apply_cop_party','exact_original_surge_callsite','observe_cop_surge_party(manifest,initial',
     'if(!final||observation!=unavailable','cop_repeat_party().precedes_final','visit_managed_attention','unresolved_final_survival(initial.load)')
 ordered(reg,'const bool final=pulse.kind==se::Kind::cop_final','final?se::cop_final_party():se::cop_repeat_party()','book.owns(pulse,cop_receipt,owner)','if(!cop)','visit_single_managed_party','if(sheltered)','ledger.sheltered(pulse)',
     'const auto before=managed_medkit_inventory','if(!before->survival)','before->survival','if(survival.anabiotic)return',

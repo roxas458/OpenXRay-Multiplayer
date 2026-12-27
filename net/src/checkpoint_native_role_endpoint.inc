@@ -48,7 +48,9 @@ bool Endpoint::publish_checkpoint_native_actor(const native_guest_actor::Evidenc
         auto& hold=row->context_hold;
         if(hold.phase==Impl::CheckpointContextPhase::holding||hold.phase==Impl::CheckpointContextPhase::awaiting_ack)return true;
         const bool refreshing=hold.phase==Impl::CheckpointContextPhase::resuming;
-        const auto interval=stage.requested?std::chrono::milliseconds(50):rm::feedback_period;
+        const bool active_ack=row->native.phase==Impl::CheckpointNativePhase::active&&row->control.lane&&
+            row->control.lane->acknowledged&&p_->checkpoint_motion_host_open(*row,now);
+        const auto interval=rm::descriptor_period(active_ack,stage.requested.has_value());
         if(!refreshing&&stage.context&&now-stage.sent_at<interval)return true;
         const auto sequence=stage.context?stage.context->frame.actor.sequence:0;
         if(sequence==UINT32_MAX){stage.retired=true;return false;}

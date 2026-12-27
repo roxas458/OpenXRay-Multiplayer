@@ -8,6 +8,9 @@
 #include "oxrmp/companion_scene_motion.hpp"
 #include "oxrmp/scene_render_schedule.hpp"
 #include "visual_overlay_native.hpp"
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+#include "native_pm_sound.hpp"
+#endif
 #include "native_creature_cycle.hpp"
 #include "native_stalker_sight.hpp"
 #include "corpse_rig_native.hpp"
@@ -288,7 +291,7 @@ public:
             // Replaying the same actual fire clip needs a newly observed
             // genuine stock discharge. The first receipt may coincide with
             // the normal state transition, so never play that clip twice.
-            if(actual_shot>last_actual_shot_&&kind==visual_overlay::Kind::fire&&clip){
+            if(actual_shot>last_actual_shot_&&(kind==visual_overlay::Kind::fire||kind==visual_overlay::Kind::reload)&&clip){
                 if(last_actual_shot_&&!changed&&local_action_.valid())observed_started_=false;
                 last_actual_shot_=actual_shot;
             }
@@ -479,10 +482,20 @@ class Scene final {
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
     std::optional<remote_live_scene::PartyProjection> remote_party_;
+    struct PaidAudioSlot {std::uint64_t role{},birth{};native_pm_presentation::Sound sound;};
+    std::array<PaidAudioSlot,bootstrap::max_managed_guests> paid_audio_;
+    PaidAudioSlot own_paid_audio_;
+    void silence_pm_audio(bool reset=false)noexcept{
+        const auto silence=[&](auto& slot){if(reset){slot.sound.clear();slot.role=slot.birth=0;}else slot.sound.silence();};
+        for(auto& slot:paid_audio_)silence(slot);silence(own_paid_audio_);
+    }
 #endif
 #endif
     std::uint64_t last_reported_=0,last_host_reported_=0,last_companion_reported_=0,last_corpse_reported_=0,shot_seen_=0;
     void clear_presentation(){pool_.clear();companions_.clear();deaths_.clear();corpses_.clear();host_={};render_schedule_.reset();roster_frame_=u32(-1);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        silence_pm_audio();
+#endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
@@ -605,7 +618,8 @@ class Scene final {
                      const visual_overlay::Frame* actions,const native_combat::View& combat,const native_combat::ShotRows& shots){
         update_host(peer.npc_host_view(verified),now,created,actions,combat,shots);
     }
-    void update_companions(const std::optional<observer_scene::TimedFrame>& image,Clock::time_point now,unsigned& created,const native_combat::View& combat){
+    void update_companions(const std::optional<observer_scene::TimedFrame>& image,Clock::time_point now,unsigned& created,const native_combat::View& combat,
+        const remote_live_scene::PartyProjection* paid_party=nullptr){
         if(!image){companions_.clear();return;}
         const auto& bounds=Level().ObjectSpace.GetBoundingVolume();const auto& eye=Device.vCameraPosition;
         const std::array<float,3> camera{eye.x,eye.y,eye.z};
@@ -638,7 +652,13 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr);
+            std::uint64_t paid=0;
+            if(paid_party&&exact&&exact->clip){
+                const auto stamp=paid_party->stamps.find(row.visual);
+                if(stamp!=paid_party->stamps.end()&&stamp->second.action.serial&&
+                   exact->actual&&exact->actual->held_model==stamp->second.action.held_model)paid=stamp->second.action.serial;
+            }
+            if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
@@ -795,7 +815,7 @@ public:
         remote_death_.reset();
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
-        remote_party_.reset();
+        remote_party_.reset();silence_pm_audio(true);
 #endif
 #endif
         clear_presentation();npc_life_={};roster_required_=false;roster_.reset();models_.clear();token_.reset();link_={};camera_track_={};camera_valid_=false;native_level_=nullptr;native_persistent_=nullptr;native_renderer_=nullptr;
@@ -1105,7 +1125,8 @@ private:
            !pn::valid(*image.party->names)||image.party->names->sequence!=image.party->serial)return out;
         const auto& p=*image.party;auto role=p.names->ack;role.op=native_guest_role::Op::grant;
         if(!rs::follows_grant(role,installed))return out;
-        if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty())return {};
+        if(!native_pm_presentation::valid(p.own_action))return {};
+        if(!p.poses){if(p.gear||!p.slots.empty()||!p.stamps.empty()||p.own_action.serial)return {};
             for(const auto& row:p.names->rows)if(row.visual)return {};
             return p;}
         const auto& poses=p.poses->frame;
@@ -1118,7 +1139,7 @@ private:
             if(s==p.stamps.end()||slot==p.slots.end()||slot->second!=s->second.slot||
                slot->second<2||slot->second>bootstrap::max_managed_guests+1||!slots.insert(slot->second).second||
                !s->second.birth||!s->second.role||!s->second.step||s->second.birth==installed.scope.identity.birth||
-               s->second.role==installed.solved.role)return {};
+               s->second.role==installed.solved.role||!native_pm_presentation::valid(s->second.action))return {};
         }
         if(p.gear){
             if(!nc::valid(*p.gear)||!nc::timed_snapshot(p.gear->op)||p.gear->sequence!=p.serial||
@@ -1136,12 +1157,37 @@ private:
         return p;
     }
     static bool same_remote_party(const remote_live_scene::PartyProjection& a,const remote_live_scene::PartyProjection& b){
-        if(a.serial!=b.serial||a.slots!=b.slots||a.stamps!=b.stamps||bool(a.poses)!=bool(b.poses)||
+        if(a.serial!=b.serial||!(a.own_action==b.own_action)||a.slots!=b.slots||a.stamps!=b.stamps||bool(a.poses)!=bool(b.poses)||
            bool(a.gear)!=bool(b.gear)||bool(a.names)!=bool(b.names))return false;
         if(a.poses&&(a.poses->received!=b.poses->received||a.poses->frame.rows!=b.poses->frame.rows))return false;
         if(a.gear&&(a.gear->rows!=b.gear->rows||a.gear->source_age_ms!=b.gear->source_age_ms))return false;
         if(a.names&&(a.names->rows!=b.names->rows||a.names->nickname!=b.names->nickname||a.names->proposal!=b.names->proposal))return false;
         return true;
+    }
+    // Genuine already settled stock PM sounds. The serial follows the
+    // exact current role across mesh culling and packet repeats; not the
+    // local LMB/R key, inferred animation, or a peer-supplied filename.
+    void present_pm_audio(const remote_live_scene::PartyProjection& p,const native_guest_role::Frame& installed,Clock::time_point now){
+        namespace av=native_pm_presentation;
+        if(!p.poses||now<p.poses->received){silence_pm_audio();return;}
+        const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(now-p.poses->received).count();
+        std::array<bool,bootstrap::max_managed_guests> present{};
+        const auto play=[&](PaidAudioSlot& slot,std::uint64_t role,std::uint64_t birth,av::Cue cue,const Fvector& pos,bool own){
+            if(slot.role!=role||slot.birth!=birth){slot.sound.clear();slot.role=role;slot.birth=birth;}
+            if(!cue.serial||elapsed>=av::lifetime_ms||cue.age_ms+elapsed>=av::lifetime_ms)return;
+            cue.age_ms=std::uint16_t(cue.age_ms+elapsed);
+            slot.sound.play(cue,pos,own);
+        };
+        play(own_paid_audio_,installed.solved.role,installed.scope.identity.birth,p.own_action,Device.vCameraPosition,true);
+        for(const auto& row:p.poses->frame.rows){
+            const auto stamp=p.stamps.find(row.visual);if(stamp==p.stamps.end()||stamp->second.slot<2||stamp->second.slot>bootstrap::max_managed_guests+1)continue;
+            const auto& id=stamp->second;const auto index=std::size_t(id.slot-2);present[index]=true;
+            const auto* gear=native_combat::match(p.gear,native_combat::Domain::companion,row.visual,row.model);
+            const auto cue=gear&&gear->held==section_id("wpn_pm")&&gear->stock.held_model==id.action.held_model?id.action:av::Cue{};
+            Fvector pos;pos.set(row.cm[0]*.01f,row.cm[1]*.01f,row.cm[2]*.01f);
+            if(Level().ObjectSpace.GetBoundingVolume().contains(pos))play(paid_audio_[index],id.role,id.birth,cue,pos,false);
+        }
+        for(std::size_t i=0;i<present.size();++i)if(!present[i])paid_audio_[i].sound.silence();
     }
     static std::string remote_party_name(const remote_live_scene::PartyProjection& p,std::uint64_t visual,std::uint64_t model){
         if(const auto* name=native_player_names::match(p.names,visual,model))return name->nickname;
@@ -1201,6 +1247,7 @@ public:
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
         remote_party_=current_remote_party(*image,installed.grant);
+        present_pm_audio(*remote_party_,installed.grant,now);
         if(remote_party_->gear&&!remote_party_->gear->rows.empty()){
             try{held::catalog().configure(pSettings,"actor");}catch(...){held::catalog()=held::Catalog{};}
         }
@@ -1232,7 +1279,7 @@ public:
                 );break;
         case npc_scene::RenderLane::companions:
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
-            update_companions(remote_party_->poses,now,created,remote_party_->gear);
+            update_companions(remote_party_->poses,now,created,remote_party_->gear,&*remote_party_);
 #else
             companions_.clear();
 #endif

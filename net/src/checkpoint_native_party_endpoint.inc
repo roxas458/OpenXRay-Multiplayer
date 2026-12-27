@@ -45,7 +45,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
             if(stable==approved.end()||*stable!=source.member.player()){complete=false;break;}
             const auto slot=std::uint8_t(2+std::distance(approved.begin(),stable));
             Row visual{source.lease,os::Row{proof.scope.grant,source.model,source.actor.body.position,source.actor.body.yaw,
-                source.solved.sample.moving,source.direction},rp::Stamp{slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step},
+                source.solved.sample.moving,source.direction},rp::Stamp{slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action},
                 {},{},std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-source.at).count())};
             // Each other member's name was supplied on their own exact
             // authenticated OR role, never by the viewing guest.
@@ -60,6 +60,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                     visual.pose.model,g.held,g.stock,g.addons,visual.pose.cm,visual.pose.yaw};
                 if(nc::valid(gear))visual.gear=std::move(gear); // unavailable actual gear never leaves old gun visible
             }
+            if(!visual.gear)visual.stamp.action={};
             for(const auto& old:rows)if(old.pose.visual==visual.pose.visual||old.stamp.slot==slot||
                old.stamp.birth==visual.stamp.birth||old.stamp.role==visual.stamp.role||old.lease.same_lifetime(source.lease)){complete=false;break;}
             if(!complete)break;
@@ -85,7 +86,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                 frame.names->rows.push_back({0,actual_host_model,actual_host_name});
             std::vector<std::pair<std::uint64_t,std::uint64_t>> membership;
             for(const auto& visual:rows){
-                if(visual.lease.same_lifetime(lane.lease))continue; // never render own guest as another player
+                if(visual.lease.same_lifetime(lane.lease)){frame.own_action=visual.stamp.action;continue;} // never render own guest as another player
                 frame.poses->rows.push_back(visual.pose);frame.stamps.push_back(visual.stamp);
                 membership.emplace_back(visual.pose.visual,visual.pose.model);
                 frame.source_age_ms=(std::max)(frame.source_age_ms,visual.age);

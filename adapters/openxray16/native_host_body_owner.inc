@@ -233,7 +233,8 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     const auto landing=r.landing.observe(actual.step,solved.elapsed_seconds,solved.stance,solved.grounded,solved.at_wall,
         solved.support_contact,r.movement->gcontact_Was,r.landing_contact,s_fFallTime);
     r.landing_contact.reset(); // local exact one-step source consumed by presentation
-    const bool animated=k&&anim&&equipment&&motion&&r.animation.apply(*anim,*k,*motion,actual.step,weapon,landing);
+    const auto paid=paid_pm_presentation();
+    const bool animated=k&&anim&&equipment&&motion&&r.animation.apply(*anim,*k,*motion,actual.step,weapon,landing,paid?&paid->cue:nullptr);
     if(!refresh_resources())return {};
     u64 still{};if(!active_body_intact()||!body_native_exact(still)||still!=actual.step)return {};
     auto rig=animated?managed_avatar::capture(*k,a.XFORM(),r.name,a.ID(),pose,actual.step):std::nullopt;
@@ -287,6 +288,40 @@ std::optional<HostParticipant::ActiveSample> HostParticipant::observe_body(const
     }
     double path{};if(!oxrmp_read_host_foot_path(&level->ObjectSpace,&level->Objects,body,&a,actual.step,path))return {};
     active_sample_=ActiveSample{pose,look->pitch,actual.step,path,std::move(rig)};return active_sample_;
+}
+// The Registry invokes this only AFTER exact native shot/refill/whole-bag
+// settlement. A detached clip is optional presentation, never a new shot.
+void HostParticipant::note_paid_pm(u64 step,bool reload,bool empty_reload)noexcept{
+    try{
+        u64 still{};if(!resources_||!actor_||!actor_->g_Alive()||!active_role_.alive()||!body_native_exact(still)||still!=step||
+           !active_body_intact()||resources_->paid_pm_sequence==UINT64_MAX)return;
+        const auto held=managed_weapon_visual::sample(*actor_,identity_);
+        if(!held||!held->private_pm||!held->held||held->held->held!=section_id("wpn_pm")||!held->held->model)return;
+        auto& r=*resources_;using namespace native_pm_presentation;
+        Cue cue{++r.paid_pm_sequence,held->held->model,reload?Kind::reload:Kind::fire,0,reload&&empty_reload};
+        r.paid_pm=Resources::PaidPM{cue,std::chrono::steady_clock::now(),held->held->native_item,actor_->Visual()};
+        r.paid_pm_sound.play(cue,actor_->Position()); // actual stock installed original sound, no AI side effect
+    }catch(...){}
+}
+std::optional<native_pm_presentation::Sample> HostParticipant::paid_pm_presentation()const noexcept{
+    try{
+        using namespace native_pm_presentation;
+        if(!resources_||!resources_->paid_pm||!actor_||!actor_->g_Alive()||!active_role_.alive()||
+           actor_->Visual()!=resources_->paid_pm->rig||Device.Paused())return {};
+        const auto& paid=*resources_->paid_pm;const auto now=std::chrono::steady_clock::now();
+        if(now<paid.at||now-paid.at>=std::chrono::milliseconds(lifetime_ms))return {};
+        const auto held=managed_weapon_visual::sample(*actor_,identity_);
+        if(!held||!held->private_pm||!held->held||held->held->held!=section_id("wpn_pm")||
+           held->held->native_item!=paid.item||held->held->model!=paid.cue.held_model)return {};
+        auto cue=paid.cue;cue.age_ms=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-paid.at).count());
+        auto state=held->held->state;
+        state.phase=cue.kind==Kind::fire?stock_weapon_animation::Phase::fire:stock_weapon_animation::Phase::reload;
+        const auto kind=cue.kind==Kind::fire?visual_overlay::Kind::fire:visual_overlay::Kind::reload;
+        const auto names=stock_weapon_animation::action_names(state,kind);
+        // Only the actual current native blend, not merely the authored
+        // cycle name selected above, can enter the read-only scene image.
+        return Sample{cue,resources_->animation.paid_current(cue)?visual_overlay::active_clip(*actor_,kind,&names):0};
+    }catch(...){return {};}
 }
 // Future owner-frame stock shot code must reborrow this same actual solved
 // step, current camera and exact native PM again. A cached diagnostic flag,
@@ -369,7 +404,8 @@ bool HostParticipant::close_body()noexcept{
     // retire synchronously, before actor CForm/model or controller deletion.
     resource_busy_=true;struct Busy{bool& active;~Busy(){active=false;}} busy{resource_busy_};
     if(!oxrmp_destroy_host_participant_body(&level->ObjectSpace,&level->Objects,body,actor_))return false;
-    active_body_bound_=false;active_sample_.reset();active_role_={};cancel_sleep();reset_survival_info();
+    active_body_bound_=false;active_sample_.reset();active_role_={};
+    if(resources_){resources_->paid_pm.reset();resources_->paid_pm_sound.clear();}cancel_sleep();reset_survival_info();
     auto& r=*resources_;r.angular.reset();r.accuracy_step=0;r.exact_accuracy_available.reset();
     wound_clock_bound_=false;wound_clock_step_=0;wound_clock_game_=0;metabolism_clock_bound_=false;psy_clock_bound_=false;wound_medicine_.cancel();
     if(active_body_life_){active_body_life_->retire();active_body_life_.reset();}

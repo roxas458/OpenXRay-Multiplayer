@@ -53,9 +53,9 @@ private:
             link.socket.same(request.link_lifetime())&&source.writer().epoch==scope.session&&source.writer().level==scope.level&&
             remote_member_continuity::matched_offer(request.offer(),link.offer,source.package(),request.member());
     }
-    bool frame_current(const Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const noexcept{
+    bool frame_current(const Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,bool stock_condition=false)const noexcept{
         try{
-            if(!frame_live_||owner_thread_!=std::this_thread::get_id()||frame_!=Device.dwFrame||
+            if(!frame_live_||owner_thread_!=std::this_thread::get_id()||(frame_!=Device.dwFrame&&(!stock_condition||!frame_||frame_==UINT32_MAX||frame_+1u!=Device.dwFrame))||
                !listener_.same(listener)||!writer_.same(writer)||!endpoint.attached_checkpoint_transfer_listener(listener)||
                !g_pGameLevel||&Level()!=scope_.scene||Level().Server!=scope_.server||
                Device.Paused()||!g_pGamePersistent||g_pGamePersistent->IsMainMenuActive()||
@@ -356,9 +356,10 @@ public:
         }
         return false;
     }
-    std::vector<ActiveBody> active(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
+private:
+    std::vector<ActiveBody> active_rows(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,bool stock_condition)const{
         std::vector<ActiveBody> out;
-        if(!frame_current(endpoint,listener,writer))return out;
+        if(!frame_current(endpoint,listener,writer,stock_condition))return out;
         for(const auto& row:rows_)if(row&&row->role.alive()&&!row->withdrawn){
             const auto lease=book_.lease(row->lease.offer().token);
             if(!lease||!lease->same_lifetime(row->lease))continue;
@@ -367,6 +368,20 @@ public:
             out.push_back({*lease,*member,scope_,row->role,row->solved,row->sampled_ms});
         }
         return out;
+    }
+public:
+    std::vector<ActiveBody> active(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
+        return active_rows(endpoint,listener,writer,false);
+    }
+    // CGamePersistent invokes the stock actor scheduler before CLevel's
+    // regular owner update. Read the immediately preceding Book only for
+    // a synchronous stock condition event. Registry still proves the
+    // unchanged actual native physics step, role and complete private bag.
+    std::vector<ActiveBody> active_for_stock_condition(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer)const{
+        auto rows=active_rows(endpoint,listener,writer,true);const auto now=now_ms();
+        for(const auto& row:rows)if(!row.solved||!row.sampled_ms||now<row.sampled_ms||
+           now-row.sampled_ms>=bootstrap::observed_grace_ms)return {};
+        return rows;
     }
     bool record_active(Endpoint& endpoint,const lifetime::Mark& listener,const lifetime::Mark& writer,
         const Lease& lease,const lifetime::Mark& role,const native_guest_seed::Solved& solved)noexcept{

@@ -61,7 +61,8 @@ ordered(impl,"bool native_party_sleep_active()","if(!native_party_sleep_ticket)r
 # A completed or cancelled legacy ticket is still the next ID's high water,
 # never the permanent remote action/motion lock. No remote sleep admission.
 for remote in ("checkpoint_native_inventory_impl.inc","checkpoint_transfer_impl.inc","checkpoint_native_inventory_endpoint.inc",
-               "native_guest_role_endpoint.inc","checkpoint_native_dialogue_endpoint.inc","checkpoint_native_dialogue_impl.inc"):
+               "native_guest_role_endpoint.inc","checkpoint_native_dialogue_endpoint.inc","checkpoint_native_dialogue_impl.inc",
+               "checkpoint_native_load_vote_impl.inc"):
     data=read("net/src/"+remote)
     assert "native_party_sleep_active()" in data and "native_party_sleep_ticket" not in data
 ordered(impl,"sleep_roster_current(","native_party_sleep_members.size()!=probes.size()","sleep_party_socket(probes.begin()->first)","lease.same_lifetime(lease)","host_role_live","guest.sleep.request->solved.role==guest.role.solved->role","guest.sleep.ballot.state().ticket==native_party_sleep_ticket","found!=1")

@@ -211,7 +211,9 @@ native_guest_action::Outcome remote_inventory_gear(Row& r,const personal::State&
         auto reply=remote_inventory_outcome(r,*after,step,na::Status::applied);
         if(jacket){reply.native_jacket_activate=equip;reply.native_jacket_deactivate=!equip;}
         else if(!na::weapon_follows(verb,denied,reply))return remote_inventory_fault(r);
-        return na::matches_verb(verb,reply)?reply:remote_inventory_fault(r);
+        if(!na::matches_verb(verb,reply))return remote_inventory_fault(r);
+        if(reload)r.participant->note_paid_pm(step,true,denied.weapon.rounds==0);
+        return reply;
     }catch(...){return remote_inventory_fault(r);}
 }
 // Genuine remote role one-shot: reuse the existing stock projectile
@@ -237,8 +239,9 @@ native_guest_action::Outcome remote_pm_discharge(Row& r,const personal::State& b
     if(result.status!=na::Status::applied||!result.native_discharge)return remote_inventory_fault(r);
     auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
     value.native_discharge=result.native_discharge;value.native_discharge_flight=result.native_discharge_flight;
-    return na::weapon_follows(accepted.request().verb,denied,value)&&na::matches_verb(accepted.request().verb,value)?
-        value:remote_inventory_fault(r);
+    if(!na::weapon_follows(accepted.request().verb,denied,value)||!na::matches_verb(accepted.request().verb,value))return remote_inventory_fault(r);
+    r.participant->note_paid_pm(step,false,false);
+    return value;
 }
 // Host chose the recipient through the ORIGINAL stock inventory context
 // menu. Require both real native body and a clear actual two-metre path;
