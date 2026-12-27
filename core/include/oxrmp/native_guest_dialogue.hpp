@@ -44,14 +44,17 @@ inline bool valid(const WalletDelta& delta){return delta.amount&&delta.amount<=2
 struct Outcome{
     Status status=Status::denied;Contact contact;std::uint64_t token{};std::vector<std::string> options;
     std::string selected,npc_reply;
-    std::optional<WalletDelta> wallet{}; // actual own committed receipt only, not public speech
+    std::optional<WalletDelta> wallet{}; // actual own committed effect receipt only, not public speech
     bool operator==(const Outcome& o)const{return std::tie(status,contact,token,options,selected,npc_reply,wallet)==std::tie(o.status,o.contact,o.token,o.options,o.selected,o.npc_reply,o.wallet);}
 };
 inline bool accepted(Status s){return s==Status::spoken||s==Status::closed||s==Status::committed;}
 inline bool has_offer(Status s){return s==Status::offered||s==Status::spoken;}
 inline bool valid(const Outcome& o){
     if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
-    if(o.wallet&&(o.status!=Status::committed||!valid(*o.wallet)))return false;
+    // The existing private receipt can also acknowledge a fully committed
+    // original NPC credit before an authored member close. Fresh spoken
+    // token/options remain mandatory; no offer, denial or public money.
+    if(o.wallet&&((o.status!=Status::committed&&o.status!=Status::spoken)||!valid(*o.wallet)))return false;
     if(has_offer(o.status)){if(!o.token||o.options.empty())return false;for(const auto& l:o.options)if(!valid_dialogue_label(l))return false;}
     else if(o.token||!o.options.empty())return false;
     if(accepted(o.status))return valid(o.contact)&&valid_dialogue_label(o.selected)&&

@@ -1260,7 +1260,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // from the exact locally loaded prototype rather than inventing
             // an XML give_info or executing the guest Lua callback.
             std::optional<stock_script_shape::Plan> shape;
-            const auto* relocation=remote_bag_read&&remote_wallet_read&&GEnv.ScriptEngine&&g_actor&&!n.action.empty()&&(n.next.empty()||(roles->at(n.id)&&n.more_info.empty()&&sd::pure_closing_replies(frame.graph,n)))?
+            const bool npc_wallet_close=s->managed&&!roles->at(n.id)&&sd::money_staged_npc_close(frame.graph,n)&&GEnv.ScriptEngine&&
+                stock_close_idle(*actor,*contact_match)&&stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog");
+            const auto* relocation=remote_bag_read&&remote_wallet_read&&GEnv.ScriptEngine&&g_actor&&!n.action.empty()&&(n.next.empty()||npc_wallet_close||(roles->at(n.id)&&n.more_info.empty()&&sd::pure_closing_replies(frame.graph,n)))?
                 stock_dialogue_money::review(GEnv.ScriptEngine->lua(),n.action,g_actor->OXRMP_ExistingLuaGameObject()):nullptr;
             if(!relocation&&!n.action.empty()&&n.action!="dialogs.break_dialog"&&roles->at(n.id)&&GEnv.ScriptEngine&&
                (n.next.empty()||(n.info.empty()&&sd::pure_closing_replies(frame.graph,n))))
@@ -1316,7 +1318,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // read-only native bag cannot authorize item delivery.
                     if(!s->managed||!GEnv.ScriptEngine)continue;
                     if(!relocation&&(!roles->at(n.id)||!n.next.empty()||!gb->custody))continue; // original direct/handoff lane unchanged
-                    if(relocation&&(!gb->custody||(!n.next.empty()&&(!roles->at(n.id)||!sd::pure_closing_replies(frame.graph,n)))))continue;
+                    if(relocation&&(!gb->custody||(!n.next.empty()&&!npc_wallet_close&&(!roles->at(n.id)||!sd::pure_closing_replies(frame.graph,n)))))continue;
                     if(remote_bag_read&&(!remote_wallet_read||!gb->wallet_settlement||!shape||
                        (shape->debit?(!remote_handoff||!gb->handoff_settlement):!shape->money)))continue;
                     if(!shape||shape->required||shape->minimum_money||shape->info_test||(shape->info_give&&!direct_info)||shape->credit||shape->absent||shape->community_test)continue;
@@ -2325,7 +2327,9 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             return {closed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
         }
         if(!step->quest)return {step->next?Status::spoken:Status::closed,std::move(step->next),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
-        if(step->resume&&(!managed_visit||!original_request||!remote_bag_read||!sd::stageable(*step->quest)||step->next))return {Status::stale,{},{},{},{}};
+        if(step->resume){const auto* giving=inspected->frame.graph.get(step->resume->effect);
+            if(!managed_visit||!original_request||!remote_bag_read||!giving||!sd::stageable_effect(inspected->frame.graph,*giving,*step->quest)||step->next)return {Status::stale,{},{},{},{}};}
+
         const auto native=inspected->roots.find(step->quest->phrase);if(native==inspected->roots.end())return {Status::stale,{},{},{},{}};
         Inspection terminal{{inspected->frame.scope,*step->quest,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
         if(remote_bag_read&&((terminal.proof.definition.item_payment&&(!remote_handoff||!terminal.proof.bags.guest.handoff_settlement))||
@@ -2377,6 +2381,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         }
         const auto outcome=execute(&terminal,ticket,witness,*receipt,exclusive,read_actor);
         if(outcome!=Status::committed)return {outcome,{},{},{},{}};
+        const auto& reward=terminal.proof.definition.reward;
+        const auto wallet=reward&&reward->stock_member_first?std::optional<native_guest_dialogue::WalletDelta>{{reward->amount,reward->to_contact}}:std::nullopt;
         if(step->resume){
             // The canonical original effect really happened once. The
             // global Gate invalidated all older visits. Keep this exact
@@ -2390,17 +2396,15 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                         // For stock reply predicates that depend on the exact
                         // just-committed member flag, only now can the genuine
                         // original NPC line be announced, never the cold line.
-                        if(step->resume->reactive){const auto* reply=next->frame.graph.get(step->resume->reply);if(!reply){visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),{},exact};}step->npc_reply=reply->label;}
-                        return {Status::spoken,std::move(offer),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+                        if(step->resume->reactive){const auto* reply=next->frame.graph.get(step->resume->reply);if(!reply){visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),{},exact,wallet};}step->npc_reply=reply->label;}
+                        return {Status::spoken,std::move(offer),inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact,wallet};
                     }
                 }
             }catch(...){visit.clear();}
             // Never undo, repeat or report denied after the accepted real
             // pure effect. Missing continuation closes this visit only.
-            visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact};
+            visit.clear();return {Status::committed,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact,wallet};
         }
-        const auto& reward=terminal.proof.definition.reward;
-        const auto wallet=reward&&reward->stock_member_first?std::optional<native_guest_dialogue::WalletDelta>{{reward->amount,reward->to_contact}}:std::nullopt;
         return {outcome,{},inspected->npc,std::move(step->selected),std::move(step->npc_reply),exact,wallet};
     }catch(...){
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)

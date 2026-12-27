@@ -78,6 +78,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
         out.nodes.push_back({key,text,*text?"?":"",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
     }
+    stock_dialogue::strip_dormant_leaves(out); // stock root-recursive loader omits isolated empty XML dummy rows
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
 inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={},const std::vector<std::string>& more_info={}){

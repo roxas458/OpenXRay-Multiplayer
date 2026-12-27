@@ -30,7 +30,7 @@ inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
         line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
         if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
     }
-    // Actual own terminal wallet delta, signed only to the requesting
+    // Actual own committed wallet delta (including before stock close), signed only to the requesting
     // role. Preserve public accepted speech exactly as in original dialogue.
     if(panel.ready()&&panel.view()->wallet){const auto& money=*panel.view()->wallet;
         font->SetColor(0xfff0b765);

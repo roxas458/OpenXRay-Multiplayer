@@ -91,6 +91,17 @@ int main(){
     local_money[3]=2;CHECK(!nd::wire::reply(local_money.data(),local_money.size()));
     auto wrong_money=wallet_final;wrong_money.receipt->value.wallet->amount=0;CHECK(rd::wire::encode(wrong_money).empty());
     wrong_money=wallet_final;wrong_money.receipt->value.status=nd::Status::closed;CHECK(rd::wire::encode(wrong_money).empty());
+    // Same exact private wallet reply can acknowledge a committed original
+    // NPC credit followed by the sole fresh member close. No private amount
+    // is published in the public Event and no old token survives.
+    auto wallet_close=wallet_final;auto& continuation=wallet_close.receipt->value;
+    continuation.status=nd::Status::spoken;continuation.token=102;continuation.options={"Leave"};
+    const auto close_bytes=rd::wire::encode(wallet_close);const auto close_read=rd::wire::decode(close_bytes.data(),close_bytes.size());
+    CHECK(close_read&&close_read->receipt&&close_read->receipt->value==continuation&&rd::follows(req,before,*close_read->receipt));
+    auto replay_close=*close_read->receipt;replay_close.value.token=before.token;CHECK(!rd::follows(req,before,replay_close));
+    wrong_money=wallet_close;wrong_money.receipt->value.options.clear();CHECK(rd::wire::encode(wrong_money).empty());
+    wrong_money=wallet_close;wrong_money.receipt->value.token=0;CHECK(rd::wire::encode(wrong_money).empty());
+
 
     auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
     mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));

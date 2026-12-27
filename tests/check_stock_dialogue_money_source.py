@@ -28,7 +28,9 @@ assert 'story_money_helper(d)' in commit and 'sealed_helper_flags=*flags' in com
 assert commit.index('sealed_helper_flags=*flags')<commit.index('gate().claim_reward(receipt')<commit.index('personal_currency::native::managed_observed_wallet_reward')
 assert 'relocation_current()' in commit and 'story_roots_unchanged(d,*after,*story)' in commit
 assert 'sealed_helper_flags?*sealed_helper_flags!=*flags' in commit
-assert 'std::optional<WalletDelta> wallet' in wire and 'o.wallet&&(o.status!=Status::committed' in wire
+assert 'std::optional<WalletDelta> wallet' in wire and 'o.wallet&&((o.status!=Status::committed&&o.status!=Status::spoken)' in wire
+assert 'money_staged_npc_close' in graph and 'money_close_effect(before.graph,*giving,effect->second)' in graph
+assert 'npc_wallet_close' in native and 'exact,wallet}' in native
 assert 'start(r.value.wallet?4:2,r.ack)' in wire and 'if(r.n!=5)return {}' in wire
 assert 'WalletDelta>{{reward->amount,reward->to_contact}}' in native
 assert 'panel.view()->wallet' in ui and 'money.amount' in ui

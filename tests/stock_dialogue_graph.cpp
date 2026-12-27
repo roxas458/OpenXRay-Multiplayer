@@ -588,6 +588,65 @@ int main(){
         auto bad=vano;bad.graph.nodes[1].lacks={"other_flag"};CHECK(!sd::valid(bad));
         bad=vano;bad.graph.nodes[2].action="unreviewed";CHECK(!sd::valid(bad));
     }
+    {
+        // Actual original Vano debt quest graph: his first explanation
+        // remembers the story, then the original NPC gives the task and
+        // 5000 credit before the authored final member close. The member
+        // close cannot replay that credit and a different wallet cannot
+        // continue the already committed original receipt.
+        int told_index=0,told_data=0,task_index=0,task_data=0,end_index=0,end_data=0;
+        auto vano=f;vano.scope.managed=tq::ManagedVisit{1,2,3,&body};vano.graph.id="jup_a10_vano_give_duty";
+        const std::string told="jup_a10_vano_told_story",quest="jup_a10_vano_give_task",ended="jup_a10_vano_give_task_end",bandit_out="jup_a10_bandit_out",credit="dialogs_jupiter.jup_a10_vano_give_money";
+        vano.graph.lacks={quest,ended};vano.graph.nodes={
+            {"0","Ask","Ask",{},{},{},"",{"1","2"},false},
+            {"1","Story","Story",{},{told},{},"",{"11","1112"},false},
+            {"2","Reminder","Reminder",{told},{},{},"",{"111111","111113","111112"},false},
+            {"11","Hear","Hear",{},{},{},"",{"111"},false},
+            {"111","Continue","Continue",{},{},{},"",{"1111","1112"},false},
+            {"1111","Ask more","Ask more",{},{},{},"",{"11111"},false},
+            {"11111","Explained","Explained",{},{},{},told,{"111111","111113","111112"},false},
+            {"1112","Leave now","Leave now",{},{},{},"",{},false},
+            {"111111","Accept","Accept",{},{bandit_out},{},"",{"1111111"},false},
+            {"1111111","Here","Here",{},{},{},quest,{"11111111"},false,credit},
+            {"11111111","Close","Close",{},{},{},"",{},true,"dialogs.break_dialog"},
+            {"111113","Already done","Already done",{bandit_out},{},{},"",{"1111131"},false},
+            {"1111131","Received","Received",{},{},{},ended,{},false,credit},
+            {"111112","Later","Later",{},{},{},"",{},false},
+            {"12","","",{},{},{},"",{},false}};
+        // Exact original empty isolated XML row 12 is not loaded by stock
+        // AddPhrase starting at 0. It is the only row normalization may omit.
+        auto edited=vano.graph;edited.nodes.back().action="hidden";sd::strip_dormant_leaves(edited);CHECK(!sd::roles(edited));
+        edited=vano.graph;edited.nodes.front().next.push_back("12");sd::strip_dormant_leaves(edited);CHECK(!sd::roles(edited));
+        edited=vano.graph;edited.nodes.back().id="0";sd::strip_dormant_leaves(edited);CHECK(!sd::roles(edited));
+        sd::strip_dormant_leaves(vano.graph);CHECK(vano.graph.nodes.size()==14&&sd::roles(vano.graph));
+        auto explain=flag;explain.dialogue=vano.graph.id;explain.phrase="11111";explain.give_info=told;explain.label="Explained";
+        explain.story_info=tq::StoryInfo{&told_index,&told_data,{}};explain.source_identity={"fixture","fixture","pure_original_info",told,"0"};
+        auto pay=flag;pay.dialogue=vano.graph.id;pay.phrase="1111111";pay.give_info=quest;pay.label="Here";
+        pay.story_info=tq::StoryInfo{&task_index,&task_data,{}};pay.source_identity={"fixture","fixture","pure_original_info",quest,"0"};
+        pay.reward=tq::MintReward{credit,5000,false,false,false};
+        auto alternative=pay;alternative.phrase="1111131";alternative.give_info=ended;alternative.label="Received";
+        alternative.story_info=tq::StoryInfo{&end_index,&end_data,{}};alternative.source_identity={"fixture","fixture","pure_original_info",ended,"0"};
+        vano.bags.guest.money=100;vano.bags.guest.custody=personal::State{};vano.bags.guest.custody->money=100;
+        vano.eligible={"0","1","11","111","1111","11111","1112","111111","1111111","11111111","1111131","111112"};
+        vano.effects={{"11111",explain},{"1111111",pay},{"1111131",alternative}};vano.passive_closes={{"11111111",true}};
+        vano.info_reads={{told,false},{quest,false},{ended,false},{bandit_out,false}};
+        CHECK(sd::valid(vano));auto enter=s.begin(vano,now);CHECK(enter);
+        auto first=s.choose(vano,enter->token,"0",now);CHECK(first&&first->next);
+        auto second=s.choose(vano,first->next->token,"11",now);CHECK(second&&second->next);
+        auto explanation=s.choose(vano,second->next->token,"1111",now);CHECK(explanation&&explanation->quest&&explanation->resume&&explanation->quest->give_info==told);
+        auto after=vano;after.effects.erase("11111");after.eligible.erase("1");after.eligible.insert("2");after.resumed_gives={told};after.info_reads[told]=true;
+        auto next=s.resume(vano,after,*explanation->resume,now);CHECK(next&&next->options[0].id=="111111");
+        auto received=s.choose(after,next->token,"111111",now);CHECK(received&&received->quest&&received->quest->give_info==quest&&received->quest->reward==pay.reward&&received->resume&&!received->next);
+        auto settled=after;settled.effects.erase("1111111");settled.resumed_gives.insert(quest);settled.info_reads[quest]=true;
+        CHECK(!s.resume(after,settled,*received->resume,now)); // unchanged wallet is NOT the actual credit
+        settled.bags.guest.money+=5000;*settled.bags.guest.custody->money+=5000;
+        auto final=s.resume(after,settled,*received->resume,now);CHECK(final&&final->options.size()==1&&final->options[0].id=="11111111");
+        auto close=s.choose(settled,final->token,"11111111",now);CHECK(close&&close->passive_close==true&&!close->quest&&!s.active());
+        CHECK(!s.resume(after,settled,*received->resume,now));
+        auto bad=vano;bad.graph.nodes[10].finalizer=false;CHECK(!sd::valid(bad));
+        bad=vano;bad.effects.at("1111111").reward->stock_member_first=true;CHECK(!sd::valid(bad));
+        bad=vano;bad.passive_closes.clear();CHECK(!sd::valid(bad));
+    }
     // Exact direct stock give_info_portion on the guest's own utterance
     // is the same real flag effect, not an added XML give_info.
     auto direct_narrative=narrative_frame;direct_narrative.graph.nodes[4].info.clear();

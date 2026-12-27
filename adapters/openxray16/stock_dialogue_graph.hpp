@@ -149,14 +149,45 @@ inline bool pure_staged_npc(const Graph& g,const Node& n){
     return stageable_topic(g)&&!n.info.empty()&&n.disable.empty()&&n.action.empty()&&
         n.conditions.empty()&&!n.text.empty()&&!n.next.empty();
 }
+// Original NPC XML flag + reviewed positive native wallet credit, then
+// exactly one actual final member break_dialog line. This is not a debit,
+// arbitrary action, auto-close or new payout on the subsequent member line.
+inline bool money_staged_npc_close(const Graph& g,const Node& n){
+    const auto* money=stock_dialogue_money::find(n.action);
+    if(!stageable_topic(g)||!money||money->payment||n.info.empty()||!n.more_info.empty()||!n.disable.empty()||!n.conditions.empty()||n.next.size()!=1)return false;
+    const auto* close=g.get(n.next.front());
+    return close&&close->finalizer&&close->next.empty()&&!close->text.empty()&&close->action=="dialogs.break_dialog"&&
+        !info_effect(*close)&&close->have.empty()&&close->lacks.empty()&&close->conditions.empty();
+}
 inline bool stageable(const tq::Definition& d){
     return (d.kind==tq::Kind::story||d.kind==tq::Kind::story_sequence||d.kind==tq::Kind::grant)&&
         !d.reward&&!d.item_payment&&!d.info_action&&!d.close_member_first&&!d.replacement;
 }
+inline bool money_close_effect(const Graph& g,const Node& n,const tq::Definition& d){
+    return money_staged_npc_close(g,n)&&d.kind==tq::Kind::story&&tq::story_money_helper(d)&&d.reward&&
+        d.reward->stock_member_first&&!*d.reward->stock_member_first&&!d.reward->from_contact&&!d.reward->to_contact&&d.reward->action==n.action;
+}
+inline bool stageable_effect(const Graph& g,const Node& n,const tq::Definition& d){return stageable(d)||money_close_effect(g,n,d);}
 // A stock "ask another question" hub consists of an invisible member line
 // followed by an invisible NPC line. The originals automatically say BOTH and
 // present the latter's outgoing REAL member choices. Keep all source vertices
 // and edges in the visit identity. No synthetic phrase or stateful loop.
+// CPhraseDialog::Load/AddPhrase starts at XML root 0. Vanilla also has
+// completely disconnected empty dummy lines (e.g. Vano debt row 12), which
+// stock never loads. Normalize ONLY those proven inert rows; an unreachable
+// action, text, condition, edge, or attached dummy remains an error.
+inline bool dormant_leaf(const Graph& g,const Node& n){
+    if(n.id=="0"||!n.text.empty()||!n.label.empty()||!n.next.empty()||n.finalizer||info_effect(n)||!n.action.empty()||
+       !n.have.empty()||!n.lacks.empty()||!n.conditions.empty())return false;
+    return std::none_of(g.nodes.begin(),g.nodes.end(),[&](const Node& parent){return std::find(parent.next.begin(),parent.next.end(),n.id)!=parent.next.end();});
+}
+inline void strip_dormant_leaves(Graph& g){
+    // Never let normalization hide a malformed/duplicate XML ID.
+    std::set<std::string> ids,dormant;
+    for(const auto& n:g.nodes)if(!tq::id(n.id)||!ids.insert(n.id).second)return;
+    for(const auto& n:g.nodes)if(dormant_leaf(g,n))dormant.insert(n.id);
+    g.nodes.erase(std::remove_if(g.nodes.begin(),g.nodes.end(),[&](const Node& n){return dormant.count(n.id)!=0;}),g.nodes.end());
+}
 inline bool has_silent_nodes(const Graph& g){
     return std::any_of(g.nodes.begin(),g.nodes.end(),[](const Node& n){return n.text.empty();});
 }
@@ -293,7 +324,7 @@ inline bool valid(const Frame& f){
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
-            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)):pure_staged_npc(f.graph,n))&&
+            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)):(pure_staged_npc(f.graph,n)||money_staged_npc_close(f.graph,n)))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
@@ -317,8 +348,10 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
-        if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):pure_staged_npc(f.graph,*n))&&
-           (!f.scope.managed||!stageable(d)))return false;
+        if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):(pure_staged_npc(f.graph,*n)||money_staged_npc_close(f.graph,*n)))&&
+           (!f.scope.managed||!stageable_effect(f.graph,*n,d)))return false;
+        if(!parity->at(id)&&money_staged_npc_close(f.graph,*n)&&(!money_close_effect(f.graph,*n,d)||
+           !f.passive_closes.count(n->next.front())||!f.passive_closes.at(n->next.front())))return false;
         if(d.close_member_first){
             if(!f.scope.managed||*d.close_member_first!=parity->at(id)||!terminal_close_effect(*n,d))return false;
             continue; // compatible() already verified every independently derived original effect
@@ -359,7 +392,7 @@ inline bool valid(const Frame& f){
             // original action or substitute a debit for a real NPC handoff.
             const auto& action=d.reward?d.reward->action:d.item_payment->action;
             const bool helper_closing=d.reward&&tq::original_money_helper(*d.reward)&&*d.reward->stock_member_first&&pure_closing_replies(f.graph,*n);
-            if(n->action!=action||(!n->next.empty()&&!helper_closing))return false;
+            if(n->action!=action||(!n->next.empty()&&!helper_closing&&!(!parity->at(id)&&money_close_effect(f.graph,*n,d))))return false;
             if(d.reward&&d.reward->stock_member_first){
                 if(!tq::original_money_helper(*d.reward)||*d.reward->stock_member_first!=parity->at(id))return false;
             }else if(!parity->at(id))return false;
@@ -435,7 +468,9 @@ class Session final{
                 const bool native_money=closing!=f.effects.end()&&closing->second.reward&&
                     tq::original_money_helper(*closing->second.reward)&&!(*closing->second.reward->stock_member_first)&&npc->next.empty()&&
                     closing->second.reward->action==npc->action;
-                if(pure_staged_npc(f.graph,*npc))ok=!info_effect(n)&&n.action.empty()&&effect==f.effects.end()&&
+                if(money_staged_npc_close(f.graph,*npc))ok=!info_effect(n)&&n.action.empty()&&effect==f.effects.end()&&
+                    f.scope.managed&&closing!=f.effects.end()&&money_close_effect(f.graph,*npc,closing->second)&&f.passive_closes.count(npc->next.front());
+                else if(pure_staged_npc(f.graph,*npc))ok=!info_effect(n)&&n.action.empty()&&effect==f.effects.end()&&
                     f.scope.managed&&closing!=f.effects.end()&&stageable(closing->second);
                 else if(native_money)ok=!info_effect(n)&&n.action.empty(); // exact actual NPC's original payout, no other member mutation
                 else if(!npc->action.empty()&&!proven_close&&!pure_close)ok=false; // never skip an original eligible NPC alternative
@@ -503,7 +538,7 @@ public:
             const auto* giving=before.graph.get(next.effect);const auto effect=before.effects.find(next.effect);
             const auto parity=roles(before.graph);
             if(!selected||!reply||!giving||!parity||!parity->at(selected->id)||parity->at(reply->id)||!eligible(before,*selected)||
-               effect==before.effects.end()||!stageable(effect->second)||reply->next!=next.successors)return {};
+               effect==before.effects.end()||!stageable_effect(before.graph,*giving,effect->second)||reply->next!=next.successors)return {};
             if(next.reactive){
                 const auto absent=before.info_reads.find(selected->info);
                 const auto* fresh_selected=fresh.graph.get(selected->id);const auto* fresh_reply=fresh.graph.get(reply->id);
@@ -512,7 +547,11 @@ public:
             }else{
                 if(npc_after(before,*selected)!=reply)return {};
                 if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
-                else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||!pure_staged_npc(before.graph,*reply))return {};
+                else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||(!pure_staged_npc(before.graph,*reply)&&!money_close_effect(before.graph,*reply,effect->second)))return {};
+            }
+            if(money_close_effect(before.graph,*giving,effect->second)){
+                const auto expected=tq::projected_bags(effect->second,before.scope,before.bags);
+                if(!expected||!(*expected==fresh.bags))return {}; // actual settled private wallet, never re-credit on resume
             }
             auto grants=before.resumed_gives;grants.insert(giving->info);grants.insert(giving->more_info.begin(),giving->more_info.end());
             if(grants!=next.gives)return {};
@@ -595,10 +634,10 @@ public:
                 // Never combine two actions or hide a different NPC branch.
                 const bool member_gives=info_effect(*selected);
                 if(member_gives?(info_effect(*terminal)||!pure_staged_replies(f.graph,*selected)):
-                    (!selected->action.empty()||f.effects.count(selected->id)||!pure_staged_npc(f.graph,*terminal))){clear();return {};}
+                    (!selected->action.empty()||f.effects.count(selected->id)||(!pure_staged_npc(f.graph,*terminal)&&!money_staged_npc_close(f.graph,*terminal)))){clear();return {};}
                 const auto* giving=member_gives?selected:terminal;
                 const auto intermediate=f.effects.find(giving->id);
-                if(intermediate==f.effects.end()||!f.scope.managed||!stageable(intermediate->second)){clear();return {};}
+                if(intermediate==f.effects.end()||!f.scope.managed||!stageable_effect(f.graph,*giving,intermediate->second)){clear();return {};}
                 auto gives=f.resumed_gives;gives.insert(giving->info);gives.insert(giving->more_info.begin(),giving->more_info.end());
                 result.quest=intermediate->second;result.resume=Continuation{token,selected->id,terminal->id,giving->id,terminal->next,std::move(gives)};
                 clear();return result;

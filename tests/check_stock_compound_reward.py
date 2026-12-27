@@ -39,7 +39,10 @@ assert '(!info_receipt_required(b.definition)||inflight_->progress_confirmed)' i
 graph=read('adapters/openxray16/stock_dialogue_graph.hpp')
 assert '(!guest&&!n.more_info.empty()&&!n.action.empty()&&((n.action!="dialogs.break_dialog"&&!stock_dialogue_money::find(n.action))||!n.next.empty()))' in graph
 assert '(!n->action.empty()&&(!d.conjunction_source||(!d.reward&&!d.item_payment)))' in graph
-assert 'n->action!=action||(!n->next.empty()&&!helper_closing)' in graph and 'else if(!parity->at(id))return false' in graph
+assert 'n->action!=action||(!n->next.empty()&&!helper_closing&&!(!parity->at(id)&&money_close_effect(f.graph,*n,d)))' in graph and 'else if(!parity->at(id))return false' in graph
+# The separate exact single story flag / NPC credit / terminal member close
+# cannot carry a compound give, a task reward or arbitrary continuation.
+assert 'n.info.empty()||!n.more_info.empty()' in graph and 'money_staged_npc_close(g,n)&&d.kind==tq::Kind::story&&tq::story_money_helper(d)' in graph
 assert 'tq::original_money_helper(*d.reward)||*d.reward->stock_member_first!=parity->at(id)' in graph
 fixture=read('tests/typed_stock_quest.cpp')
 assert 'group_credit_receipt' in fixture and 'group_transfer_receipt' in fixture
