@@ -1,0 +1,26 @@
+"""Static adapter linkage and fail-closed remote preflight boundaries; no build."""
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+A=ROOT/'adapters/openxray16'
+menu=(A/'coop_menu.hpp').read_text(encoding='utf-8')
+probe=(A/'remote_join_probe.hpp').read_text(encoding='utf-8')
+host=(A/'remote_checkpoint_host.hpp').read_text(encoding='utf-8')
+runtime=(A/'runtime_impl.hpp').read_text(encoding='utf-8')
+labels=(A/'remote_join_menu_text.hpp').read_text(encoding='utf-8')
+assert '#include "remote_join_probe.hpp"' in menu
+assert 'remote_flow_.start({true,!g_pGameLevel,campaign_' in menu
+assert 'if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}' in menu
+assert 'SDL_GetClipboardText()' in menu and 'void paste_remote_invitation()' in menu
+assert 'SDL_SetClipboardText(code->c_str())' in menu
+assert 'remote_probe_.remember_member(true)' in menu
+assert 'remote_join_menu::host_transfer().stop()' in runtime
+assert 'remote_join_menu::host_transfer().tick()' in runtime
+assert 'party_rollback::host_world_proof()' in host
+assert 'dropin_local::same(*actual,*source_)' in host
+assert 'listen_checkpoint_transfer(' in host and 'publish_checkpoint_transfer(' in host
+assert 'cp::stage(' in probe and 'connect_checkpoint_transfer(' in probe
+assert 'mounted_->witness().digest==selected.content' in probe
+assert 'socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest' in probe
+assert 'remote_level_entry' not in probe and 'menu_session::select' not in probe
+assert 'Gameplay join is not enabled yet' in labels
+print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')

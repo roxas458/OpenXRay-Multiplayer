@@ -43,6 +43,9 @@
 #include "managed_stalker_contact_native.hpp"
 #include "managed_projectile_native.hpp"
 #include "managed_zone_native.hpp"
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "remote_checkpoint_host.hpp"
+#endif
 #include "managed_shelter_native.hpp"
 #include "native_combat_capture.hpp"
 #include "native_npc_perception_capture.hpp"
@@ -179,6 +182,9 @@ void route_level_birth(const void* scene) noexcept{
     party_rollback::manual_cross_scene_birth(private_route_native::scene_serial(scene));
 }
 void shutdown(const void* scene,bool retiring) noexcept {
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    remote_join_menu::host_transfer().stop();
+#endif
     party_rollback::manual_cross_scene_teardown(private_route_native::scene_serial(scene),retiring);
     native::clear_native_shelter_contacts();
     managed_zone_native::clear();
@@ -360,6 +366,9 @@ void frame(CActor* actor,const char* level) {
             }catch(...){native::publish_observer_scene({});}
         }
         native_combat_capture::update(); // actual managed source, after same-frame companion body publication
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        remote_join_menu::host_transfer().tick();
+#endif
         if(!native::session_ready()) { clear_components(); return; }
         auto views=native::visible();
         resident::live().presentation(views);

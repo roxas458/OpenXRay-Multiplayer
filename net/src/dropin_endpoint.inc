@@ -17,7 +17,7 @@ bool Endpoint::connect_dropin(std::uint16_t port,const Profile& p,const char* ip
 lifetime::Mark Endpoint::dropin_link_lifetime()const noexcept{
     return active()&&p_->dropin&&!p_->server&&p_->observer_link?p_->observer_link->mark():lifetime::Mark{};
 }
-void Endpoint::fence_dropin(){p_->invalidate_probe();}
+void Endpoint::fence_dropin(){if(p_->checkpoint_only){fence_checkpoint_transfer();return;}p_->invalidate_probe();}
 std::optional<bootstrap::Offer> Endpoint::dropin_offer()const{
     if(!active()||!p_->dropin||p_->server||!p_->remote_offer||
        Clock::now()-p_->last_probe_frame>=Impl::probe_ttl)return {};

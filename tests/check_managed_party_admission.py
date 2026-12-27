@@ -36,17 +36,17 @@ physical=wire.split('bool action_physical_single(',1)[1].split('bool action_shar
 single=wire.split('bool action_shared_single_current(',1)[1].split('static bool independent_medicine_verb(',1)[0]
 assert 'probes.size()!=1' in physical and 'other->state!=ENET_PEER_STATE_DISCONNECTED' in physical
 assert 'native_guest_action_readonly' in single and 'action_physical_single(peer,p)' in single and 'ScopeMode::single' in single
-for name in ('action_combat_current','action_extended_mask','action_jacket_current','action_expanded_boxes_mask','action_jacket_drop_current','action_echo_current','action_echo_drop_current','action_echo_active_current','action_medusa_current'):
+for name in ('action_combat_current','action_jacket_current','action_expanded_boxes_mask','action_jacket_drop_current','action_echo_current','action_echo_drop_current','action_echo_active_current','action_medusa_current'):
     assert 'if(!action_shared_single_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
 for name in ('action_treatment_current','action_consumption_mask'):
     assert 'if(!action_medicine_current(peer,p,now))return ' in wire.split(name+'(ENetPeer* peer',1)[1].split('\n}',1)[0],name
-ordered(wire,'bool action_private_current(', 'ScopeMode::private_medicine', 'stamp->party.size()!=probes.size()', 'other->state!=ENET_PEER_STATE_CONNECTED', 'observer_paired(', 'action_role_retained_ack(', 'expected.lease.same_lifetime(c.lease)', 'same(expected.binding,*c.actions.binding)', 'expected.acknowledged.solved.role==ack->solved.role', 'action_dialogue_blocks_host(', 'sleep_blocks_host(', 'a.deferred&&!independent_medicine_verb', 'found==stamp->party.size()')
+ordered(wire,'bool action_private_current(', 'ScopeMode::private_medicine', 'stamp->party.size()!=probes.size()', 'other->state!=ENET_PEER_STATE_CONNECTED', 'observer_paired(', 'action_role_retained_ack(', 'expected.lease.same_lifetime(c.lease)', 'same(expected.binding,*c.actions.binding)', 'expected.acknowledged.solved.role==ack->solved.role', 'action_dialogue_blocks_host(', 'sleep_blocks_host(', 'a.deferred&&!compatible', 'found==stamp->party.size()')
 ordered(wire,'bool action_verb_current(', 'Verb::refresh_weapon', 'independent_medicine_verb(verb)', 'action_medicine_current(', 'else if(!action_shared_single_current(', 'action_consumption_mask(', 'action_caps(peer,p,now)&na::capability(verb)')
 assert 'action_verb_current(e.peer,p,now,req->verb)||sleep_blocks_host(p)' in wire
 ordered(endpoint.split('bool Endpoint::handle_native_guest_action(',1)[1],'!na::subscription(a.pending->verb)&&!p_->action_verb_current','value=handle(accepted)')
 ordered(endpoint,'bool Endpoint::set_native_guest_action_readonly_host(', 'clear_action_provider_stamps(a)', 'Mode::readonly',
         'bool Endpoint::set_native_guest_action_host(', 'clear_action_provider_stamps(a)', 'private_base=na::use_medkit_cap|na::refresh_weapon_cap',
-        'capabilities&~private_base','native_guest_party_members()', 'Mode::private_medicine','action_private_current(', 'action_physical_single(', 'Mode::single')
+        'capabilities&~(private_base|(independent_ground?ground_base:0))','native_guest_party_members()', 'Mode::private_medicine','action_private_current(', 'action_physical_single(', 'Mode::single')
 # The independent native provider is integrated separately; until that
 # source lands this branch still proves the existing readonly fallback.
 if 'managed_independent_medicine_frame(h,lease,binding)' in frame:

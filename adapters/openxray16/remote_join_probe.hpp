@@ -1,0 +1,190 @@
+#pragma once
+#include "remote_join_flow.hpp"
+#include "mounted_content_native.hpp"
+#include "remote_checkpoint_import.hpp"
+#include "world_asset_native.hpp"
+#include "oxrmp/endpoint.hpp"
+#include "oxrmp/remote_member_auth.hpp"
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
+#include <string>
+
+namespace oxrmp::remote_join_menu {
+namespace ct=checkpoint_transfer;
+namespace mc=mounted_content;
+namespace ra=remote_member_auth;
+namespace cp=remote_checkpoint;
+using Clock=std::chrono::steady_clock;
+// One protected disk worker shared by title dialogs. Cancellation expires
+// its exact value-only witness; closing a menu never waits on or reuses
+// the worker. Stock FS/Level and Endpoint are not touched by this worker.
+class ImportJob final {
+    std::future<std::optional<cp::VerifiedImport>> work_;
+    std::shared_ptr<std::atomic_bool> live_;
+    std::uint64_t id_{};
+public:
+    bool available()noexcept{
+        try{
+            if(!work_.valid())return true;
+            if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
+            (void)work_.get();live_.reset();return true;
+        }catch(...){live_.reset();return false;}
+    }
+    void cancel(std::uint64_t id)noexcept{
+        if(id&&id==id_&&live_)live_->store(false,std::memory_order_release);
+    }
+    std::uint64_t start(std::filesystem::path root,std::filesystem::path saves,
+        const ct::Selection& selected,const party_profile::World& world,const ct::Digest& installed_content,const personal::Binding& member,ct::Completed completed){
+        if(!available()||id_==UINT64_MAX||!completed.live())return 0;
+        live_=std::make_shared<std::atomic_bool>(true);
+        try{
+            work_=std::async(std::launch::async,[root=std::move(root),saves=std::move(saves),selected,world,installed_content,member,
+                completed=std::move(completed),live=live_]()mutable{
+                const cp::Witness witness=[live,selected,member](const bootstrap::Offer& offer,const personal::Binding& actual){
+                    return live->load(std::memory_order_acquire)&&bootstrap::same(offer,selected.offer)&&observer_action::same(actual,member);
+                };
+                return cp::stage(root,saves,selected.offer.target,world,installed_content,selected.offer,member,completed,witness);
+            });
+            return ++id_;
+        }catch(...){live_->store(false,std::memory_order_release);live_.reset();return 0;}
+    }
+    // nullopt = worker busy; a present result with empty proof = refused.
+    std::optional<std::optional<cp::VerifiedImport>> poll(std::uint64_t id)noexcept{
+        try{
+            if(!id||id!=id_||!work_.valid())return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
+            if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
+            return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,work_.get());
+        }catch(...){return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);}
+    }
+};
+inline ImportJob& import_job(){static ImportJob job;return job;}
+inline std::filesystem::path stock_saves(){
+    string_path filename{};if(!FS.update_path(filename,"$game_saves$","oxrmp.remote"))return {};
+    return world_asset::file_path(filename).parent_path();
+}
+class Probe final {
+    std::unique_ptr<Endpoint> socket_;
+    std::string host_;std::uint16_t port_{};
+    std::uint64_t owner_{},world_id_{},content_id_{},import_id_{};
+    InviteEntry invite_;
+    std::optional<mc::WorldMatch> world_;
+    std::optional<mc::Match> mounted_;
+    ra::CredentialPtr credential_;
+    bool invited_{};
+    std::optional<cp::VerifiedImport> verified_;
+    Clock::time_point rechecked_{};
+    bool mounted_current(bool force=false){
+        if(!mounted_)return false;
+        const auto now=Clock::now();
+        if(force||now>=rechecked_+std::chrono::seconds(1)){
+            if(!mounted_->current()||!world_||!world_->current())return false;
+            rechecked_=now;
+        }
+        return true;
+    }
+    bool exact(const ct::Selection& s)const{
+        const auto actual=socket_?socket_->checkpoint_transfer_selection():std::nullopt;
+        return actual&&ct::same(*actual,s);
+    }
+public:
+    using Offer=ct::Selection;
+    ~Probe(){stop();}
+    bool valid_endpoint(std::string_view host)const{
+        if(host.empty()||host.size()>15||host.find('\0')!=std::string_view::npos)return false;
+        return local_ipv4(std::string(host).c_str());
+    }
+    bool begin(std::string_view host,std::uint16_t port,std::string_view code,std::uint64_t owner){
+        stop();
+        if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!invite_.append(code)||!invite_.complete())return false;
+        if(!import_job().available())return false;
+        host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
+        return world_id_!=0;
+    }
+    void stop()noexcept{
+        import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel();if(content_id_)mc::guest_job().cancel();
+        import_id_=world_id_=content_id_=owner_=0;
+        verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
+        host_.clear();port_=0;invited_=false;rechecked_={};
+    }
+    bool poll(std::uint64_t owner){
+        if(!owner_||owner!=owner_||g_pGameLevel)return false;
+        if(!socket_){
+            if(!world_id_)return false;
+            auto ready=mc::world_job().poll(world_id_);if(!ready)return true;
+            world_id_=0;if(!ready->proof||!ready->proof->current())return false;
+            world_.emplace(std::move(*ready->proof));
+            socket_=std::make_unique<Endpoint>();
+            if(!socket_->connect_checkpoint_transfer(port_,host_.c_str(),world_->world(),true))return false;
+        }
+        for(const auto& message:socket_->poll())if(message.kind==Kind::reject)return false;
+        return socket_->active();
+    }
+    std::optional<Offer> offer()const{return socket_?socket_->checkpoint_transfer_selection():std::nullopt;}
+    bool same(const Offer& a,const Offer& b)const{return ct::same(a,b);}
+    std::optional<bool> content_matches(std::uint64_t owner,const Offer& selected){
+        if(owner!=owner_||!exact(selected)||!world_||!ct::world_matches(world_->world(),selected.offer.target))return false;
+        if(!mounted_){
+            if(!content_id_){
+                const auto level=std::string_view(selected.offer.target.adapter).substr(11);
+                content_id_=mc::guest_job().start(level);if(!content_id_)return false;
+            }
+            auto decoded=mc::guest_job().poll(content_id_);if(!decoded)return {};
+            content_id_=0;if(!decoded->proof)return false;
+            mounted_.emplace(std::move(*decoded->proof));if(!mounted_current(true))return false;
+        }
+        return mounted_current()&&mounted_->witness().world==world_->world()&&mounted_->witness().digest==selected.content;
+    }
+    std::optional<bool> authenticated(std::uint64_t owner,const Offer& selected){
+        if(owner!=owner_||!exact(selected)||!mounted_||!mounted_current())return false;
+        if(!invited_){
+            if(!invite_.complete()||!mounted_current(true))return false;
+            credential_=ra::import_invitation(selected.offer.target,selected.offer.campaign,invite_.view(),true);invite_.clear();
+            if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
+            invited_=true;
+        }
+        const auto proof=socket_->checkpoint_transfer_offer();
+        return proof?std::optional<bool>(bootstrap::same(*proof,selected.offer)):std::nullopt;
+    }
+    Progress progress(std::uint64_t owner,const Offer& selected){
+        if(owner!=owner_||!exact(selected))return {};
+        const auto p=socket_->checkpoint_transfer_progress();return {p.received,p.total};
+    }
+    std::optional<bool> transfer_complete(std::uint64_t owner,const Offer& selected){
+        if(owner!=owner_||!exact(selected)||!socket_->active())return false;
+        const auto done=socket_->received_checkpoint_transfer();
+        if(!done)return {};
+        return done->live()&&bootstrap::same(done->offer(),selected.offer)&&done->digest()==selected.digest&&
+            done->content_digest()==selected.content&&credential_&&observer_action::same(done->member(),credential_->binding());
+    }
+    bool remember_member(bool consent){
+        if(!consent||!verified_||!socket_||!mounted_current(true))return false;
+        const auto done=socket_->received_checkpoint_transfer();
+        return done&&done->live()&&bootstrap::same(done->offer(),verified_->offer())&&
+            observer_action::same(done->member(),verified_->member())&&socket_->persist_checkpoint_transfer_member(true);
+    }
+    bool start_import(std::uint64_t owner,const Offer& selected){
+        if(import_id_||owner!=owner_||!exact(selected)||!mounted_current(true)||!credential_)return false;
+        auto complete=socket_->received_checkpoint_transfer();if(!complete||!complete->live())return false;
+        const auto saves=stock_saves();const auto cache=cp::cache_root(saves);if(!cache)return false;
+        import_id_=import_job().start(*cache,saves,selected,world_->world(),mounted_->witness().digest,credential_->binding(),std::move(*complete));
+        return import_id_!=0;
+    }
+    std::optional<bool> verified_import(std::uint64_t owner,const Offer& selected){
+        if(owner!=owner_||!exact(selected)||!mounted_current()||!credential_)return false;
+        const auto exact_receipt=socket_->received_checkpoint_transfer();
+        if(!exact_receipt||!exact_receipt->live())return false;
+        if(!verified_){
+            auto result=import_job().poll(import_id_);if(!result)return {};
+            if(!*result)return false;
+            verified_.emplace(std::move(**result));
+        }
+        // Full stage readback occurred on the worker; never reread a large
+        // file at UI frame rate. A future native installer must independently
+        // revalidate private disk bytes and all live authority, not use this.
+        return bootstrap::same(verified_->offer(),selected.offer)&&observer_action::same(verified_->member(),credential_->binding())&&
+            verified_->image()&&bootstrap::same(exact_receipt->offer(),selected.offer)&&exact_receipt->digest()==selected.digest;
+    }
+};
+}

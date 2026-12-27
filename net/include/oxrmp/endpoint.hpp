@@ -2,6 +2,8 @@
 #include "oxrmp/resident_links.hpp"
 #include "oxrmp/protocol.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
+#include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/remote_member_auth.hpp"
 #include "oxrmp/observer_control.hpp"
 #include "oxrmp/observer_scene.hpp"
 #include "oxrmp/visual_overlay.hpp"
@@ -51,6 +53,26 @@ public:
     // Explicit, loopback-only experiment. A probe is NOT an admitted player.
     bool listen_dropin(std::uint16_t port,const Profile&,std::uint64_t unique_session,const char* ip="127.0.0.1");
     bool connect_dropin(std::uint16_t port,const Profile& installed,const char* ip="127.0.0.1",bool observe_scene=false,bool control_observer=false,bool action_observer=false,bool visual_observer=false,bool native_actor_observer=false,bool corpse_observer=false);
+    // Dedicated authenticated checkpoint-only socket. No ordinary
+    // membership, Ready, observer/actor role or gameplay dispatch. The
+    // installed title supplies actual world+mounted digest before seeing
+    // the host's map, manifest or checkpoint selection.
+    bool listen_checkpoint_transfer(std::uint16_t port,const Profile&,std::uint64_t session,const char* ip,
+        const std::vector<remote_member_auth::CredentialPtr>& approved,bool consent);
+    bool connect_checkpoint_transfer(std::uint16_t port,const char* ip,const party_profile::World& local_world,bool consent);
+    // Presented map/manifest is untrusted until mutual authentication.
+    // Caller observes the actual installed target-level mounted content
+    // and imports an explicitly approved local credential outside poll.
+    std::optional<checkpoint_transfer::Selection> checkpoint_transfer_selection()const;
+    bool authorize_checkpoint_transfer(const checkpoint_transfer::Selection&,
+        const checkpoint_transfer::Digest& independently_observed_local_content,const remote_member_auth::CredentialPtr&,bool consent);
+    bool publish_checkpoint_transfer(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId&,
+        const checkpoint_transfer::Digest& mounted_content,std::shared_ptr<const Bytes> immutable_image,lifetime::Mark native_source);
+    void fence_checkpoint_transfer();
+    checkpoint_transfer::Progress checkpoint_transfer_progress()const noexcept;
+    std::optional<bootstrap::Offer> checkpoint_transfer_offer()const;
+    std::optional<checkpoint_transfer::Completed> received_checkpoint_transfer()const;
+    bool persist_checkpoint_transfer_member(bool locally_confirmed);
     bool capture_npc_models() const;
     bool observe_npc_models(const std::map<std::uint64_t,std::uint64_t>& local_mesh_by_incarnation);
     npc_scene::View npc_scene_view(const bootstrap::Offer& verified) const;
@@ -246,8 +268,10 @@ public:
     bool enable_native_guest_action_readonly_host(); // exact inventory observation only in a held multi-body party
     // Exact local provider frame. Independent medicine is restricted to
     // self-use/refresh base caps; separate K/consumption stamps are required.
-    // The full actual acknowledged cohort is rechecked at wire and dispatch.
-    bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false);
+    // A separate closed ground pickup opt-in adds only six ordinary pickup
+    // verbs, serialized across the full actual acknowledged physical cohort.
+    // Drop/box/gear/combat remain sole-owner lanes.
+    bool set_native_guest_action_host(const observer_control::Lease&,native_guest_action::Caps,bool independent_medicine=false,bool independent_ground=false);
     // Immediate lane withdrawal of all mutative authority; optional actual
     // read-only native inventory refresh. Historical ordinal receipts stay.
     bool set_native_guest_action_readonly_host(const observer_control::Lease&,bool refresh_weapon=false);

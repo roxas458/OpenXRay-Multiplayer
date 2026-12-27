@@ -21,7 +21,7 @@ bool Endpoint::set_native_guest_action_readonly_host(const observer_control::Lea
         return true;
     }return false;
 }
-bool Endpoint::set_native_guest_action_host(const observer_control::Lease& lease,native_guest_action::Caps capabilities,bool independent_medicine){
+bool Endpoint::set_native_guest_action_host(const observer_control::Lease& lease,native_guest_action::Caps capabilities,bool independent_medicine,bool independent_ground){
     namespace na=native_guest_action;using Mode=Impl::ActionStage::ScopeMode;
     if(!lease.alive()||!p_->server||!p_->dropin||!p_->native_guest_role_host_enabled||!p_->local_control_address)return false;
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
@@ -30,17 +30,18 @@ bool Endpoint::set_native_guest_action_host(const observer_control::Lease& lease
         // Any failed revalidation immediately withdraws this lane's old
         // capability/provider stamps without discarding its real receipts.
         p_->clear_action_provider_stamps(a);a.scoped_channel=true;
-        if(capabilities&~na::weapon_caps)return false;
+        if((independent_ground&&!independent_medicine)||(capabilities&~na::weapon_caps))return false;
         const auto ack=native_guest_role_current(lease);if(!ack||a.recovery)return false;
         if(independent_medicine){
             constexpr na::Caps private_base=na::use_medkit_cap|na::refresh_weapon_cap;
-            if(capabilities&~private_base)return false;
-            auto party=native_guest_party_members();if(!party)return false;
+            constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap;
+            if(capabilities&~(private_base|(independent_ground?ground_base:0)))return false;
+            auto party=native_guest_party_members();if(!party||(independent_ground&&party->size()<2))return false;
             bool matched=false;
             for(const auto& member:*party)if(member.lease.same_lifetime(lease)&&
                native_guest_role::same_owner(member.acknowledged.scope,ack->scope)&&member.acknowledged.solved.role==ack->solved.role)matched=true;
             if(!matched)return false;
-            a.scoped=Impl::ActionStage::ScopeStamp{Mode::private_medicine,capabilities,*ack,Clock::now(),std::move(*party)};
+            a.scoped=Impl::ActionStage::ScopeStamp{independent_ground?Mode::private_ground:Mode::private_medicine,capabilities,*ack,Clock::now(),std::move(*party)};
             if(!p_->action_private_current(row.first,row.second,Clock::now())){a.scoped.reset();return false;}
             return true;
         }
@@ -75,7 +76,8 @@ bool Endpoint::set_native_guest_extended_supply_host(const observer_control::Lea
     for(auto& row:p_->probes)if(row.second.control&&row.second.control->lease.same_lifetime(lease)){
         auto& a=row.second.control->native_guest.managed_action;a.extended_ready_at={};a.extended_ready_mask=0;a.extended_drop_ready=false;
         if(!mask)return true;
-        if(!p_->action_shared_single_current(row.first,row.second,Clock::now())||a.recovery||!native_guest_role_current(lease))return false;
+        if((!p_->action_shared_single_current(row.first,row.second,Clock::now())&&
+            (allow_drop||!p_->action_ground_current(row.first,row.second,Clock::now())))||a.recovery||!native_guest_role_current(lease))return false;
         a.extended_ready_at=Clock::now();a.extended_ready_mask=mask;a.extended_drop_ready=allow_drop;return true;
     }return false;
 }

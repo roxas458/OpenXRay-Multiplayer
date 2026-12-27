@@ -118,9 +118,13 @@ static bool independent_medicine_verb(native_guest_action::Verb verb){
     namespace na=native_guest_action;
     return na::treatment_verb(verb)||na::consume_verb(verb)||verb==na::Verb::refresh_weapon;
 }
+static bool independent_ground_pickup_verb(native_guest_action::Verb verb){
+    namespace na=native_guest_action;
+    return verb==na::Verb::pickup_medkit||verb==na::Verb::pickup_bandage||(na::extended_verb(verb)&&!na::extended_drop(verb));
+}
 bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     const auto* stamp=action_scope(peer,p,now);
-    if(!stamp||stamp->mode!=ActionStage::ScopeMode::private_medicine||!host||!members.empty()||
+    if(!stamp||(stamp->mode!=ActionStage::ScopeMode::private_medicine&&stamp->mode!=ActionStage::ScopeMode::private_ground)||!host||!members.empty()||
        stamp->party.empty()||stamp->party.size()!=probes.size()||stamp->party.size()>bootstrap::max_managed_guests)return false;
     std::size_t found=0;
     for(std::size_t n=0;n<host->peerCount;++n){
@@ -141,12 +145,32 @@ bool action_private_current(ENetPeer* peer,const Probe& p,Clock::time_point now)
         // A shared native request accepted before another guest joined may
         // still be resolving. Do not mix it with this private mutation.
         const auto& a=c.native_guest.managed_action;
-        if((a.pending&&!native_guest_action::subscription(a.pending->verb)&&!independent_medicine_verb(a.pending->verb))||
-           (a.deferred&&!independent_medicine_verb(a.deferred->verb))||
-           (a.handling&&(a.receipt_request?!independent_medicine_verb(a.receipt_request->verb):a.seen!=0)))return false;
+        const bool own_ground=other==peer&&stamp->mode==ActionStage::ScopeMode::private_ground;
+        const auto compatible=[&](native_guest_action::Verb verb){
+            return independent_medicine_verb(verb)||(own_ground&&independent_ground_pickup_verb(verb));
+        };
+        if((a.pending&&!native_guest_action::subscription(a.pending->verb)&&!compatible(a.pending->verb))||
+           (a.deferred&&!compatible(a.deferred->verb))||
+           (a.handling&&(a.receipt_request?!compatible(a.receipt_request->verb):a.seen!=0)))return false;
         ++found;
     }
     return found==stamp->party.size();
+}
+// A ground removal is shared and strictly serialized. The chosen exact
+// owner may finish its own pending begin, but a second guest's native
+// mutation must settle before this capability is issued or executed.
+bool action_ground_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
+    namespace na=native_guest_action;
+    const auto* stamp=action_scope(peer,p,now);
+    if(!stamp||stamp->mode!=ActionStage::ScopeMode::private_ground||!action_private_current(peer,p,now))return false;
+    const auto read_only=[](na::Verb verb){return na::subscription(verb)||verb==na::Verb::refresh_weapon;};
+    for(const auto& row:probes)if(row.first!=peer){
+        if(!row.second.control)return false;
+        const auto& a=row.second.control->native_guest.managed_action;
+        if((a.pending&&!read_only(a.pending->verb))||(a.deferred&&!read_only(a.deferred->verb))||
+           (a.handling&&(a.receipt_request?!read_only(a.receipt_request->verb):a.seen!=0)))return false;
+    }
+    return true;
 }
 bool action_medicine_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
     return action_shared_single_current(peer,p,now)||action_private_current(peer,p,now);
@@ -157,7 +181,11 @@ native_guest_action::Caps action_base_caps(ENetPeer* peer,const Probe& p,Clock::
     const auto* stamp=action_scope(peer,p,now);if(!stamp)return 0;
     // Exactly scoped read-only refresh remains usable even while a second
     // member prepares; shared and private mutation authority expires.
-    if(action_shared_single_current(peer,p,now)||action_private_current(peer,p,now))return stamp->base;
+    if(action_shared_single_current(peer,p,now))return stamp->base;
+    if(action_private_current(peer,p,now)){
+        constexpr na::Caps ground_base=na::pickup_medkit_cap|na::pickup_bandage_cap;
+        return action_ground_current(peer,p,now)?stamp->base:(stamp->base&~ground_base);
+    }
     return stamp->base&na::refresh_weapon_cap;
 }
 bool action_combat_current(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
@@ -176,7 +204,7 @@ bool action_treatment_current(ENetPeer* peer,const Probe& p,Clock::time_point no
         now-a.treatment_ready_at<std::chrono::milliseconds(250)&&bool(action_host_ack(peer,p,now));
 }
 std::uint8_t action_extended_mask(ENetPeer* peer,const Probe& p,Clock::time_point now)const{
-    if(!action_shared_single_current(peer,p,now))return 0;
+    if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return 0;
     const auto& a=p.control->native_guest.managed_action;
     return a.extended_protocol&&!a.recovery&&a.extended_ready_at!=Clock::time_point{}&&now>=a.extended_ready_at&&
         now-a.extended_ready_at<std::chrono::milliseconds(250)&&action_host_ack(peer,p,now)?a.extended_ready_mask:0;
@@ -235,7 +263,7 @@ native_guest_action::Caps action_caps(ENetPeer* peer,const Probe& p,Clock::time_
     auto caps=action_base_caps(peer,p,now);
     if(a.combat_protocol&&action_combat_current(peer,p,now)){caps|=na::fire_pm_cap;if(a.flight_protocol&&a.flight_ready)caps|=na::flight_pm_cap;}
     if(a.treatment_protocol&&action_treatment_current(peer,p,now))caps|=na::use_bandage_cap;
-    if(action_extended_mask(peer,p,now)){caps|=na::pickup_extended_cap;if(a.extended_drop_ready)caps|=na::drop_extended_cap;}
+    if(action_extended_mask(peer,p,now)){caps|=na::pickup_extended_cap;if(a.extended_drop_ready&&action_shared_single_current(peer,p,now))caps|=na::drop_extended_cap;}
     return na::negotiated_caps(caps,a.pickup_protocol,a.supply_protocol,a.box_protocol,a.weapon_protocol,a.combat_protocol,a.treatment_protocol,a.flight_protocol,a.extended_protocol);
 }
 // The exact same eligibility is tested on packet receipt AND just before
@@ -247,6 +275,8 @@ bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,nat
     if(verb==na::Verb::refresh_weapon)return bool(action_caps(peer,p,now)&na::refresh_weapon_cap);
     if(independent_medicine_verb(verb)){
         if(!action_medicine_current(peer,p,now))return false;
+    }else if(independent_ground_pickup_verb(verb)){
+        if(!action_shared_single_current(peer,p,now)&&!action_ground_current(peer,p,now))return false;
     }else if(!action_shared_single_current(peer,p,now))return false;
     if(na::consume_verb(verb))return bool(action_consumption_mask(peer,p,now)&na::consume_bit(verb));
     if(na::jacket_verb(verb))return action_jacket_current(peer,p,now);

@@ -1,0 +1,239 @@
+#pragma once
+#include "dropin_local_package.hpp"
+#include "remote_checkpoint_cache.hpp"
+#include "host_save_baseline.hpp"
+#include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/dropin_bootstrap_wire.hpp"
+#include <functional>
+#include <random>
+#include <optional>
+#include <string_view>
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
+
+// Remote import is private byte custody, NOT a stock save, native load,
+// gameplay grant, host trust discovery, or installation of remote scripts.
+// A trusted owner supplies the exact current authenticated transport proof
+// and independently observed local installed content. No remote path/API
+// may choose a destination. The actual native stock loader stays gated.
+namespace oxrmp::remote_checkpoint {
+namespace fs=std::filesystem;
+namespace io=dropin_local::io;
+using Bytes=dropin_local::Bytes;
+using Digest=checkpoint_transfer::Digest;
+using Witness=std::function<bool(const bootstrap::Offer&,const personal::Binding&)>;
+enum class ImportError{none,invalid,changed,decoder_unavailable,source_mismatch,quota,disk};
+inline bool same_profile(const Profile& a,const Profile& b)noexcept{
+    return a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
+}
+inline bool same_member(const personal::Binding& a,const personal::Binding& b)noexcept{
+    return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();
+}
+inline bool selected_current(const checkpoint_transfer::Completed& completed,const bootstrap::Offer& selected,
+        const personal::Binding& member,const Digest& installed_content,const Witness& still_current){
+    return still_current&&completed.live()&&bootstrap::same(completed.offer(),selected)&&same_member(completed.member(),member)&&
+        installed_content!=Digest{}&&completed.content_digest()==installed_content&&still_current(selected,member)&&completed.live();
+}
+namespace detail {
+// Reuse the optional existing pinned xrCore safe reader, not the stock
+// assert-on-error RTC decompressor. The one-DLL kit without this export must
+// refuse remote bytes. Resolve only the already loaded runtime module.
+using Decoder=bool(*)(const void*,std::uint32_t,void*,std::uint32_t);
+inline Decoder native_decoder()noexcept{
+#if defined(_WIN32)
+    auto module=GetModuleHandleW(L"xrCore.dll");
+    return module?reinterpret_cast<Decoder>(GetProcAddress(module,"oxrmp_local_lzo_exact_v1")):nullptr;
+#elif defined(__linux__)
+    auto* module=dlopen("xrCore.so",RTLD_NOLOAD|RTLD_NOW);
+    if(!module)return nullptr;
+    auto fn=reinterpret_cast<Decoder>(dlsym(module,"oxrmp_local_lzo_exact_v1"));dlclose(module);
+    return fn; // normal xrGame dependency retains module lifetime
+#else
+    return nullptr;
+#endif
+}
+inline constexpr std::uint64_t packed_max=32ull*1024*1024,expanded_max=64ull*1024*1024,ratio_max=128;
+inline bool header_ok(const Bytes& bytes,checkpoint_file::Header& h)noexcept{
+    if(!checkpoint_size::valid_image(bytes.size()))return false;
+    std::memcpy(h.data(),bytes.data(),sizeof(h));
+    const auto packed=bytes.size()-sizeof(h);
+    return h[0]==UINT32_MAX&&h[1]==7&&h[2]&&packed<h[2]&&packed<=packed_max&&h[2]<=expanded_max&&
+        std::uint64_t(h[2])<=std::uint64_t(packed)*ratio_max;
+}
+// Inspect inert bounded stock root chunks, not native object deserialization.
+// Stock CoP records the spawn GUID and marked lineage; graph identity is
+// independently checked against the installed exact content witness. The
+// optional historical attribution world must also agree when it is present.
+inline bool source_matches(const Bytes& raw,const party_profile::World& world,personal::Guid campaign,std::uint32_t size)noexcept{
+    if(!world.valid()||campaign==personal::Guid{}||raw.size()!=size)return false;
+    const auto facts=host_save_baseline::inspect(raw.data(),raw.size());
+    return facts&&facts->source_size==size&&facts->objects&&facts->spawn==world.spawn&&facts->lineage==campaign&&
+        (!facts->attribution_world||*facts->attribution_world==world);
+}
+inline bool verify_source(const Bytes& image,const party_profile::World& world,personal::Guid campaign,Decoder decode){
+    checkpoint_file::Header h{};
+    if(!decode||!header_ok(image,h))return false;
+    Bytes raw(h[2]);
+    return decode(image.data()+sizeof(h),static_cast<std::uint32_t>(image.size()-sizeof(h)),raw.data(),h[2])&&
+        source_matches(raw,world,campaign,h[2]);
+}
+inline bool exact_image(const fs::path& directory,const dropin_local::Manifest& manifest,const party_disk::Pinned& image){
+    if(!image||image->receipt!=manifest.base.receipt||image->bytes.size()!=manifest.base.byte_count)return false;
+    const auto file=directory/(manifest.slot+".scop");
+    return dropin_local::detail::single_cache_file(file)&&io::equal_bytes(file,image->bytes);
+}
+inline constexpr std::uintmax_t root_capacity=512ull*1024*1024,free_reserve=32ull*1024*1024;
+inline constexpr unsigned max_sessions=16;
+inline bool session_name(std::string_view name)noexcept{
+    constexpr std::string_view prefix="session-";
+    if(name.size()!=prefix.size()+32||name.substr(0,prefix.size())!=prefix)return false;
+    for(auto c:name.substr(prefix.size()))if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+    return true;
+}
+inline std::string new_session_name(){
+    std::random_device random;std::string value="session-";constexpr char hex[]="0123456789abcdef";
+    for(unsigned i=0;i<4;++i){const auto word=static_cast<std::uint32_t>(random());for(int n=28;n>=0;n-=4)value+=hex[(word>>n)&15u];}
+    return value;
+}
+inline bool import_child(const fs::path& file){
+    if(!dropin_local::detail::single_cache_file(file))return false;
+    const auto name=file.filename().string();
+    if(name=="campaign.id"||name=="lineage.claim")return fs::file_size(file)==24;
+    if(name=="candidate.bin")return fs::file_size(file)>0&&fs::file_size(file)<=dropin_local::format::max_bytes;
+    if(name=="cache-use.lock"||name=="publish.lock")return !fs::file_size(file);
+    const auto ext=file.extension().string();
+    if(!dropin_local::owned_stem(file.stem().string()))return false;
+    if(ext==".scop")return checkpoint_size::valid_image(fs::file_size(file));
+    return ext==".baseline"&&fs::file_size(file)>0&&fs::file_size(file)<=dropin_local::format::max_bytes;
+}
+inline bool room(const fs::path& root,std::uint64_t image_bytes){
+    unsigned sessions=0,scanned=0;std::uintmax_t used=0;
+    for(const auto& e:fs::directory_iterator(root)){
+        if(++scanned>max_sessions+1)return false;
+        if(e.path().filename()=="publish.lock"){
+            if(!dropin_local::detail::single_cache_file(e.path())||e.file_size()!=0)return false;
+            continue;
+        }
+        if(++sessions>=max_sessions||!session_name(e.path().filename().string())||!io::private_dir(e.path()))return false;
+        unsigned entries=0;
+        for(const auto& entry:fs::directory_iterator(e.path())){
+            if(++entries>7||!import_child(entry.path()))return false;
+            const auto size=entry.file_size();if(size>root_capacity-used)return false;used+=size;
+        }
+    }
+    constexpr std::uintmax_t overhead=2*dropin_local::format::max_bytes+48;
+    const auto need=image_bytes+overhead;
+    return checkpoint_size::valid_image(image_bytes)&&need<=root_capacity-used&&fs::space(root).available>=need+free_reserve;
+}
+// Exact cleanup of only the artifacts installed by THIS uniquely allocated
+// private leaf. Never recursively delete an unknown path or prior import.
+class Attempt final{
+    struct File {std::string name;std::uint64_t bytes,receipt;};
+    fs::path directory_;
+    std::array<std::optional<File>,5> files_{};
+    std::size_t count_{};bool keep_{};
+public:
+    explicit Attempt(fs::path directory):directory_(std::move(directory)){}
+    Attempt(const Attempt&)=delete;
+    bool write(const std::string& generated,const Bytes& bytes){
+        const fs::path file(generated);const auto ext=file.extension().string();
+        if(file.has_root_path()||file.filename().string()!=generated||
+           (generated!="campaign.id"&&generated!="lineage.claim"&&generated!="candidate.bin"&&
+            !((ext==".scop"||ext==".baseline")&&dropin_local::owned_stem(file.stem().string())))||
+           count_==files_.size()||bytes.empty())return false;
+        File exact{generated,bytes.size(),checkpoint_file::fingerprint(bytes.data(),bytes.size())};
+        if(!exact.receipt||!io::write(directory_,generated,bytes))return false;
+        files_[count_++].emplace(std::move(exact));return true;
+    }
+    void keep()noexcept{keep_=true;}
+    ~Attempt(){
+        if(keep_)return;
+        try{
+            if(!io::private_dir(directory_))return;
+            while(count_){const auto& file=*files_[--count_];
+                // remove_cache_file independently opens the exact single-link
+                // generated artifact and rechecks its recorded bytes receipt.
+                (void)io::remove_cache_file(directory_/file.name,file.bytes,file.receipt);
+            }
+            std::error_code ec;fs::remove(directory_,ec); // only our now-empty leaf
+        }catch(...){}
+    }
+};
+}
+// Locally retained value, not authorization. Consumers must recheck the
+// exact retained authenticated transfer and private disk bytes before use.
+class VerifiedImport final{
+    fs::path directory_;dropin_local::Manifest manifest_;party_disk::Pinned image_;
+    bootstrap::Offer offer_;personal::Binding member_;Digest digest_,content_digest_;
+    VerifiedImport(fs::path d,dropin_local::Manifest manifest,party_disk::Pinned image,bootstrap::Offer offer,
+        personal::Binding member,Digest digest,Digest content):directory_(std::move(d)),manifest_(std::move(manifest)),image_(std::move(image)),
+        offer_(std::move(offer)),member_(std::move(member)),digest_(digest),content_digest_(content){}
+    friend std::optional<VerifiedImport> stage(const fs::path&,const fs::path&,const Profile&,const party_profile::World&,
+        const Digest&,const bootstrap::Offer&,const personal::Binding&,const checkpoint_transfer::Completed&,const Witness&,ImportError*)noexcept;
+public:
+    VerifiedImport(VerifiedImport&&)noexcept=default;
+    VerifiedImport(const VerifiedImport&)=delete;
+    const fs::path& directory()const noexcept{return directory_;}
+    const dropin_local::Manifest& manifest()const noexcept{return manifest_;}
+    const party_disk::Pinned& image()const noexcept{return image_;}
+    const bootstrap::Offer& offer()const noexcept{return offer_;}
+    const personal::Binding& member()const noexcept{return member_;}
+    bool current(const checkpoint_transfer::Completed& completed,const Witness& still_current)const noexcept{
+        try{
+            if(!selected_current(completed,offer_,member_,content_digest_,still_current)||completed.digest()!=digest_||
+               !completed.image()||!image_||*completed.image()!=image_->bytes||!cache_detail::private_directory(directory_,true))return false;
+            const auto record=dropin_local::discover(directory_);
+            return record&&dropin_local::same(*record,manifest_)&&detail::exact_image(directory_,manifest_,image_)&&
+                selected_current(completed,offer_,member_,content_digest_,still_current);
+        }catch(...){return false;}
+    }
+};
+inline std::optional<VerifiedImport> stage(const fs::path& trusted_cache_root,const fs::path& stock_saves,
+        const Profile& expected_local,const party_profile::World& local_world,const Digest& installed_content,
+        const bootstrap::Offer& selected,const personal::Binding& exact_member,const checkpoint_transfer::Completed& completed,
+        const Witness& still_current,ImportError* why=nullptr)noexcept{
+    if(why)*why=ImportError::invalid;
+    try{
+        if(!io::private_dir(trusted_cache_root)||!cache_detail::private_directory(trusted_cache_root,true)||!io::separate(trusted_cache_root,stock_saves)||
+           !checkpoint_transfer::offer_ok(selected)||!same_profile(expected_local,selected.target)||
+           exact_member.manifest()!=expected_local.manifest||exact_member.campaign()!=selected.campaign||
+           exact_member.player()==selected.campaign||!selected_current(completed,selected,exact_member,installed_content,still_current))return {};
+        const auto manifest=dropin_local::describe(expected_local,local_world,selected.campaign,selected.base);
+        const auto bytes=completed.image();checkpoint_file::Header header{};
+        if(!manifest||!bytes||!detail::header_ok(*bytes,header)||!checkpoint_transfer::verify_image(selected,*bytes,completed.digest()))return {};
+        const auto decode=detail::native_decoder();if(!decode){if(why)*why=ImportError::decoder_unavailable;return {};}
+        if(!detail::verify_source(*bytes,local_world,selected.campaign,decode)){if(why)*why=ImportError::source_mismatch;return {};}
+        auto image=std::make_shared<party_disk::Image>();image->bytes=*bytes;image->receipt=selected.base.receipt;
+        // Bounded immutable copy, before writing any file; no editable
+        // image or peer-provided data path reaches the native owner later.
+        if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
+        const auto root=trusted_cache_root/"oxrmp-remote-checkpoints-v1";
+        if(!fs::exists(fs::symlink_status(root))&&!cache_detail::make_private_directory(root)){if(why)*why=ImportError::disk;return {};}
+        if(!io::private_dir(root)||!cache_detail::private_directory(root,true)||!io::separate(root,stock_saves)){if(why)*why=ImportError::disk;return {};}
+        const auto lockfile=root/"publish.lock";
+        if(fs::exists(fs::symlink_status(lockfile))&&!dropin_local::detail::single_cache_file(lockfile))return {};
+        io::PublishLock lock(root);if(!lock){if(why)*why=ImportError::disk;return {};}
+        if(!detail::room(root,selected.base.byte_count)){if(why)*why=ImportError::quota;return {};}
+        const auto session=root/detail::new_session_name();
+        if(!cache_detail::make_private_directory(session)||!cache_detail::private_directory(session,true)){if(why)*why=ImportError::disk;return {};}
+        detail::Attempt cleanup(session);const auto marker=dropin_local::format::id(manifest->campaign);
+        const auto metadata=dropin_local::format::encode(*manifest);
+        if(!cleanup.write("campaign.id",marker)||!cleanup.write("lineage.claim",marker)||!dropin_local::seeded(session)||
+           !cleanup.write(manifest->slot+".scop",image->bytes)||!detail::exact_image(session,*manifest,image)||
+           !cleanup.write(manifest->slot+".baseline",metadata)){if(why)*why=ImportError::disk;return {};}
+        const auto prior=dropin_local::detail::read_unlocked(session,expected_local,selected.base);
+        if(!prior||!dropin_local::same(*prior,*manifest)){if(why)*why=ImportError::disk;return {};}
+        if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
+        // Single commit marker LAST. No existing candidate or user file is
+        // replaced. A partially imported session is never a discoverable
+        // verified package, and is never handed to a stock loader.
+        if(!cleanup.write("candidate.bin",metadata)){if(why)*why=ImportError::disk;return {};}
+        const auto record=dropin_local::detail::discover_unlocked(session);
+        if(!record||!dropin_local::same(*record,*manifest)||!detail::exact_image(session,*manifest,image)){if(why)*why=ImportError::disk;return {};}
+        if(!selected_current(completed,selected,exact_member,installed_content,still_current)){if(why)*why=ImportError::changed;return {};}
+        VerifiedImport result(session,*manifest,std::move(image),selected,exact_member,completed.digest(),installed_content);
+        cleanup.keep();if(why)*why=ImportError::none;return std::optional<VerifiedImport>(std::move(result));
+    }catch(...){if(why)*why=ImportError::disk;return {};}
+}
+}

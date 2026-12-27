@@ -18,8 +18,10 @@ assert 'wound_medicine_.active()' not in cohort and 'm.medkit_request' not in co
 ready=reg.split('private_medicine_ready(',1)[1].split('static std::uint8_t managed_extended_supply_mask',1)[0]
 ordered(ready,'managed_medicine_custody_current','wound_bound','wound_known','metabolism_known','damage_wound_owner','managed_medkit_inventory','state->wounds','state->metabolism','managed_medicine_custody_current')
 lane=reg.split('void managed_independent_medicine_frame(',1)[1].split('void managed_action_frame(',1)[0]
-ordered(lane,'private_medicine_party','private_medicine_ready','managed_medkit::installed_recipe(personal::Kind::medkit,true)','use_medkit_cap','set_native_guest_action_host(lease','true)','set_native_guest_treatment_host','set_native_guest_consumption_host','handle_native_guest_action','private_medicine_party','private_medicine_ready','na::subscription','na::Verb::refresh_weapon','na::treatment_verb','na::consume_verb','medkit_party=std::move','medkit_request.emplace(accepted)')
-for forbidden in ('managed_world_pickup','managed_world_drop(*','consume_managed_discharge','managed_echo_scan','reload_carried_pm','activate_echo','fire_pm_cap'):
+stamp=reg.split('stamp_independent_actions(',1)[1].split('void managed_independent_ground_poll',1)[0]
+ordered(stamp,'managed_medkit::installed_recipe(personal::Kind::medkit,true)','use_medkit_cap','set_native_guest_action_host(lease','true,ground_enabled)','set_native_guest_treatment_host','set_native_guest_consumption_host')
+ordered(lane,'private_medicine_party','private_medicine_ready','stamp_independent_actions','handle_native_guest_action','private_medicine_party','private_medicine_ready','na::subscription','na::Verb::refresh_weapon','na::treatment_verb','na::consume_verb','medkit_party=std::move','medkit_request.emplace(accepted)')
+for forbidden in ('begin_managed_world_drop','begin_managed_box_pickup','consume_managed_discharge','managed_echo_scan','reload_carried_pm','activate_echo','fire_pm_cap'):
     assert forbidden not in lane,forbidden
 current=reg.split('Row* medkit_current(',1)[1].split('native_guest_action::Outcome consume_managed_medkit',1)[0]
 ordered(current,'accepted->lease().same_lifetime(lease)','req.sequence>ack->sequence','private_medicine_party','same_private_medicine_party','private_medicine_ready')
@@ -29,4 +31,4 @@ ordered(step,'const auto accepted=*r->managed->medkit_request','std::move(r->man
 frame=read('native_guest_managed_frame.inc')
 ordered(frame,'sample_managed_life','managed_medkit_step(h,lease,binding,current_step)','controller.observe','publish_solved_body_observation','managed_independent_medicine_frame(h,lease,binding)','else managed_action_frame(h,lease,binding)')
 assert 'set_native_guest_action_readonly_host(lease' in frame
-print('INDEPENDENT_GUEST_MEDICINE_SOURCE_OK complete physical cohort, per-owner clock/custody, deferred retained cohort revalidation; shared mutations closed')
+print('INDEPENDENT_GUEST_MEDICINE_SOURCE_OK complete physical cohort, per-owner clock/custody, deferred retained cohort revalidation; other shared mutations closed')

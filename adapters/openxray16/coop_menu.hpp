@@ -12,6 +12,11 @@
 #include "peer_name_edit.hpp"
 #include "peer_identity_native.hpp"
 #include "runtime_api.hpp"
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+#include "remote_join_probe.hpp"
+#include "remote_join_menu_text.hpp"
+#define OXRMP_MENU_REMOTE_PREFLIGHT 1
+#endif
 #include "ui/UIDialogWnd.h"
 #include "xrUICore/Buttons/UI3tButton.h"
 #include "xrUICore/EditBox/UIEditBox.h"
@@ -30,6 +35,17 @@ class Dialog final: public CUIDialogWnd {
     bool probe_controls_=false,map_present_=false;
     std::uint64_t guid_job_=0;
     CUI3tButton* surface_=nullptr;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+    CUI3tButton *remote_button_=nullptr,*invite_button_=nullptr,*local_surface_button_=nullptr;
+    remote_join_menu::Probe remote_probe_;
+    remote_join_menu::Flow<remote_join_menu::Probe> remote_flow_{remote_probe_};
+    remote_join_menu::InviteEntry remote_invite_;
+    unsigned remote_panel_{}; // 1 cold guest, 2 currently verified native host
+    std::string remote_address_;
+    std::uint16_t remote_port_{};
+    remote_join_menu::Result remote_shown_=remote_join_menu::Result::off;
+    remote_join_menu::HostState host_shown_=remote_join_menu::HostState::off;
+#endif
     std::optional<world_asset::Match> asset_;
     std::chrono::steady_clock::time_point surface_until_{};
     dropin_menu::Probe probe_;
@@ -74,6 +90,112 @@ class Dialog final: public CUIDialogWnd {
         if(notify){release_edit();error_=true;status_->SetTextColor(0xffe9cf95);status_->SetText(menu_text::nick_saved(ru_));}
         return true;
     }
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+    void stop_remote_guest(){
+        remote_flow_.cancel();remote_invite_.clear();remote_address_.clear();remote_port_=0;
+        remote_shown_=remote_join_menu::Result::off;
+    }
+    void remote_status(const char* line){status_->SetTextColor(0xffe9cf95);status_->SetText(line);}
+    bool remote_endpoint(menu_session::Settings& cfg) const {
+        return menu_session::parse(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
+            std::string_view(cfg.address).substr(0,4)!="127.";
+    }
+    void remote_controls(){
+        unsigned panel=0;menu_session::Settings cfg;
+        if(campaign_){
+            if(!g_pGameLevel&&remote_endpoint(cfg))panel=1;
+            else if(g_pGameLevel&&native::is_host()&&party_rollback::host_local_package())panel=2;
+        }
+        if(panel!=remote_panel_){
+            stop_remote_guest();
+            if(panel)stop_probe();
+            remote_panel_=panel;
+            host_shown_=remote_join_menu::HostState::off;
+            if(local_surface_button_)local_surface_button_->Show(panel==0);
+            join_->Enable(panel!=2);
+            join_->SetText(panel==1?remote_join_menu::check_label(ru_):
+                probe_controls_?dropin_menu::probe_label(ru_):menu_text::client(ru_));
+            latency_->Show(!probe_controls_&&!panel);
+            if(!panel&&!probe_controls_){world_assets_->SetText(menu_text::localhost(ru_));map_assets_->SetText(menu_text::lan(ru_));help_->SetText(menu_text::world(ru_));}
+            else if(panel==1){world_assets_->SetText(remote_join_menu::invite_empty(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));}
+            else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));}
+        }
+        remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
+        invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
+        if(panel==1){
+            remote_button_->SetText(remote_flow_.busy()||remote_flow_.verified_only()?remote_join_menu::cancel_label(ru_):remote_join_menu::check_label(ru_));
+            invite_button_->SetText(remote_flow_.verified_only()?remote_join_menu::remember_label(ru_):remote_join_menu::paste_label(ru_));
+            invite_button_->Enable(!remote_flow_.busy());
+        }else if(panel==2){
+            const auto state=remote_join_menu::host_transfer().state();
+            const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering;
+            remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
+            invite_button_->SetText(remote_join_menu::copy_label(ru_));invite_button_->Enable(state==remote_join_menu::HostState::offering);
+        }
+    }
+    void paste_remote_invitation(){
+        if(remote_flow_.busy())return;
+        if(remote_flow_.verified_only()){
+            const bool ok=remote_probe_.remember_member(true);
+            remote_status(ok?remote_join_menu::remembered(ru_):remote_join_menu::remember_failed(ru_));return;
+        }
+        remote_invite_.clear();
+        // This is the explicit Paste button; never read the clipboard from
+        // a frame tick or put its contents into an engine edit/log/settings.
+        if(SDL_HasClipboardText())if(char* code=SDL_GetClipboardText()){
+            std::size_t n=0;while(n<=remote_join_menu::invite_chars&&code[n])++n;
+            if(n==remote_join_menu::invite_chars)remote_invite_.append(std::string_view(code,n));
+            volatile char* wipe=code;for(std::size_t i=0;i<n;++i)wipe[i]=0;SDL_free(code);
+        }
+        world_assets_->SetText(remote_invite_.complete()?remote_join_menu::invite_valid(ru_):remote_join_menu::invite_bad(ru_));
+    }
+    void start_remote_guest(){
+        if(remote_panel_!=1)return;
+        if(remote_flow_.busy()||remote_flow_.verified_only()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
+        menu_session::Settings cfg;
+        if(!remote_endpoint(cfg)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
+        stop_probe();release_edit();remote_address_=cfg.address;remote_port_=cfg.port;
+        remote_flow_.start({true,!g_pGameLevel,campaign_,remote_address_,remote_port_},remote_invite_,dropin_menu::time_ms());
+        remote_shown_=remote_flow_.result();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+        remote_status(remote_join_menu::text(remote_shown_,ru_));
+    }
+    void remote_host_button(){
+        auto& host=remote_join_menu::host_transfer();
+        const auto state=host.state();
+        if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering){host.stop();return;}
+        menu_session::Settings cfg;
+        if(!remote_endpoint(cfg)||!host.start(cfg.address,cfg.port)){
+            remote_status(remote_join_menu::text(remote_join_menu::HostState::refused,ru_));host_shown_=remote_join_menu::HostState::refused;return;
+        }
+        host_shown_=host.state();remote_status(remote_join_menu::text(host_shown_,ru_));
+    }
+    void copy_remote_invitation(){
+        auto code=remote_join_menu::host_transfer().invitation(true);
+        if(!code){remote_status(remote_join_menu::copy_failed(ru_));return;}
+        const bool ok=SDL_SetClipboardText(code->c_str())==0;
+        volatile char* wipe=code->data();for(std::size_t i=0;i<code->size();++i)wipe[i]=0;code->clear();
+        remote_status(ok?remote_join_menu::copied(ru_):remote_join_menu::copy_failed(ru_));
+    }
+    void tick_remote(){
+        remote_controls();
+        if(remote_panel_==1){
+            menu_session::Settings cfg;
+            if((remote_flow_.busy()||remote_flow_.verified_only())&&
+               (!remote_endpoint(cfg)||remote_address_!=cfg.address||remote_port_!=cfg.port)){
+                stop_remote_guest();remote_status(remote_join_menu::text(remote_join_menu::Result::changed,ru_));return;
+            }
+            remote_flow_.tick(dropin_menu::time_ms());const auto state=remote_flow_.result();
+            if(state!=remote_shown_){remote_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
+            if(state==remote_join_menu::Result::transferring){
+                const auto total=remote_flow_.total();
+                if(total){const auto percent=100*remote_flow_.received()/total;map_assets_->SetText((std::to_string(percent)+"%").c_str());}
+            }
+        }else if(remote_panel_==2){
+            auto& host=remote_join_menu::host_transfer();host.tick();const auto state=host.state();
+            if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
+        }
+    }
+#endif
     void revoke_surface(){
         asset_.reset();probe_.forget_surface();
         if(surface_)surface_->Enable(false);
@@ -158,6 +280,13 @@ class Dialog final: public CUIDialogWnd {
         }catch(...){stop_probe();error_=true;status_->SetText(dropin_menu::message(dropin_menu::Result::bad_package,ru_));}
     }
     void submit(Role role) {
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        remote_controls();
+        if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}
+        if(role==Role::client&&remote_panel_==2)return;
+        stop_remote_guest();
+        if(role==Role::solo)remote_join_menu::host_transfer().stop();
+#endif
         if(role==Role::client&&probe_controls_){start_probe();return;} // do not downgrade to ordinary Join in the opt-in lab
         stop_probe();
         menu_session::Settings next;
@@ -182,6 +311,9 @@ class Dialog final: public CUIDialogWnd {
         latency_->SetText(stats.c_str());
     }
     void refresh() {
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        if(remote_panel_)return;
+#endif
         if(error_||check_.result()!=dropin_menu::Result::idle) return;
         const auto cfg=menu_session::effective(); const char* s=nullptr;
         if(cfg.role==Role::solo) s=menu_text::off(ru_);
@@ -226,6 +358,9 @@ public:
             latency_->Show(false);map_assets_->SetText("");world_assets_->SetText("");
             probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
             auto* unavailable=button(225,569,373,dropin_menu::load_label(ru_));
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+            local_surface_button_=unavailable;
+#endif
             unavailable->SetStateTextColor(0xffa99e8a,S_Disabled);unavailable->Enable(false);
             const auto* role=std::getenv("OXRMP_MODE");
             if(static_surface::enabled()&&role&&std::string_view(role)=="client"){
@@ -241,16 +376,31 @@ public:
                 }else{surface_->SetText(dropin_menu::surface_label(ru_));help_->SetText(dropin_menu::surface_hint(ru_));}
             }else help_->SetText(dropin_menu::disabled_reason(ru_));
         }
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        remote_button_=button(225,569,373,remote_join_menu::check_label(ru_));
+        invite_button_=button(540,430,190,remote_join_menu::paste_label(ru_));
+        remote_button_->Show(false);remote_button_->Enable(false);
+        invite_button_->Show(false);invite_button_->Enable(false);
+#endif
     }
     void Show(bool value) override {
-        if(!value) { stop_probe();release_edit(); restore_root(); }
+        if(!value) {
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+            stop_remote_guest();remote_panel_=~0u;
+#endif
+            stop_probe();release_edit(); restore_root();
+        }
         CUIDialogWnd::Show(value);
         if(value) {
             const auto cfg=menu_session::effective();
             campaign_=cfg.shared_campaign;mode_->SetText(menu_text::mode(ru_,campaign_));
             const auto port_text=std::to_string(cfg.port);
             nick_->SetText(peer_nick::edit_bytes(identity_native::desired()).c_str());
-            ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;refresh();
+            ip_->SetText(cfg.address); port_->SetText(port_text.c_str()); error_=false;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+            remote_controls();
+#endif
+            refresh();
             if(surface_&&static_surface::last()!=static_surface::Outcome::none)
                 help_->SetText(static_surface::native_managed_requested()?dropin_menu::managed_restart_hint(ru_):
                     static_surface::control_requested()?
@@ -260,9 +410,19 @@ public:
                     dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
         }
     }
-    void Update() override { CUIDialogWnd::Update(); tick_probe();refresh();if(!probe_controls_)refresh_stats(); }
+    void Update() override { CUIDialogWnd::Update();
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        tick_remote();
+        if(remote_panel_)return;
+#endif
+        tick_probe();refresh();if(!probe_controls_)refresh_stats(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+            remote_controls();
+            if((remote_panel_==1||remote_panel_==2)&&from==remote_button_){if(remote_panel_==1)start_remote_guest();else remote_host_button();return;}
+            if((remote_panel_==1||remote_panel_==2)&&from==invite_button_){if(remote_panel_==1)paste_remote_invitation();else copy_remote_invitation();return;}
+#endif
             if(surface_&&from==surface_){
                 // Do not spend a still-live ticket or persist the nickname just
                 // because the original eligible renderer disappeared.
@@ -306,7 +466,12 @@ public:
                 }else revoke_surface();
                 return;
             }
-            if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));return; }
+            if(from==mode_) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+                if(!campaign_)remote_join_menu::host_transfer().stop();
+                remote_controls();
+#endif
+                return; }
             if(from==shared_) {
                 auto& enabled=checkpoint_options::shared(); enabled=!enabled;
                 shared_->SetText(enabled?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
@@ -331,7 +496,11 @@ public:
             case SDL_SCANCODE_F1: submit(Role::host); return true;
             case SDL_SCANCODE_F2: submit(Role::client); return true;
             case SDL_SCANCODE_F3: submit(Role::solo); return true;
-            case SDL_SCANCODE_F4: if(probe_controls_){start_probe();return true;}break;
+            case SDL_SCANCODE_F4:
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+                remote_controls();if(remote_panel_==1){start_remote_guest();return true;}
+#endif
+                if(probe_controls_){start_probe();return true;}break;
             }
         }
         return CUIDialogWnd::OnKeyboardAction(key,event);

@@ -15,7 +15,7 @@ class File {
         a.nFileSizeHigh==b.nFileSizeHigh&&a.nFileSizeLow==b.nFileSizeLow&&CompareFileTime(&a.ftLastWriteTime,&b.ftLastWriteTime)==0;}
 #elif defined(__linux__)
     int fd_=-1;struct stat initial_{};
-    bool stat(struct stat& x)const{return fd_>=0&&!::fstat(fd_,&x)&&S_ISREG(x.st_mode)&&x.st_size>0;}
+    bool stat(struct stat& x)const{return fd_>=0&&!::fstat(fd_,&x)&&S_ISREG(x.st_mode)&&x.st_size>=0;}
     static bool identical(const struct stat& a,const struct stat& b)noexcept{return a.st_dev==b.st_dev&&a.st_ino==b.st_ino&&a.st_size==b.st_size&&
         a.st_mtim.tv_sec==b.st_mtim.tv_sec&&a.st_mtim.tv_nsec==b.st_mtim.tv_nsec&&
         a.st_ctim.tv_sec==b.st_ctim.tv_sec&&a.st_ctim.tv_nsec==b.st_ctim.tv_nsec;}

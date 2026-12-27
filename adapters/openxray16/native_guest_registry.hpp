@@ -169,6 +169,8 @@ private:
         // physical party identity until the next real solver step. Empty is
         // the original sole-guest action; never reinterpret one as the other.
         std::vector<Endpoint::NativePartyMember> medkit_party;
+        struct IndependentGround{pending_inventory::PickupKey key;native_guest_action::Verb verb;std::uint8_t before;};
+        std::optional<IndependentGround> independent_ground;
         std::optional<native_guest_action::Outcome> action_receipt;
         bool medkit_fault{},drop_pending{},jacket_pending{},jacket_drop_pending{},echo_pending{},echo_drop_pending{},medusa_pending{};
         std::uint8_t box_pending{};

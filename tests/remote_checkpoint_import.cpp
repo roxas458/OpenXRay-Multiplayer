@@ -1,0 +1,73 @@
+#include "remote_checkpoint_import.hpp"
+#include <iostream>
+using namespace oxrmp;
+namespace r=remote_checkpoint;namespace fs=std::filesystem;
+#define CHECK(x) do{if(!(x)){std::cerr<<"remote checkpoint import line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
+void le(r::Bytes& b,std::uint64_t x,unsigned n){while(n--){b.push_back(static_cast<std::uint8_t>(x));x>>=8;}}
+void chunk(r::Bytes& b,std::uint32_t tag,const r::Bytes& data){le(b,tag,4);le(b,data.size(),4);b.insert(b.end(),data.begin(),data.end());}
+r::Bytes source(const party_profile::World& world,personal::Guid campaign){
+    // Synthetic stock-format root only: no retail assets or game execution.
+    r::Bytes raw,spawn,name{'a','l','l',0},objects,time;
+    le(name,world.spawn[0],8);le(name,world.spawn[1],8);chunk(spawn,0,name);chunk(spawn,1,{0,0,0,0});
+    chunk(raw,0,{7,0,0,0});chunk(raw,1,spawn);
+    le(objects,1,4);le(objects,2,2);le(objects,1,2);le(objects,2,2);le(objects,0,2);chunk(raw,2,objects);
+    le(time,1,8);le(time,0x3f800000,4);le(time,0x3f800000,4);chunk(raw,5,time);chunk(raw,9,{0});
+    const auto marked=dropin_lineage::encode(campaign);chunk(raw,dropin_lineage::tag,r::Bytes(marked.begin(),marked.end()));
+    return raw;
+}
+int main(){
+    const party_profile::World world{{11,12},{21,22}};const personal::Guid campaign{31,32};
+    const auto raw=source(world,campaign);CHECK(r::detail::source_matches(raw,world,campaign,static_cast<std::uint32_t>(raw.size())));
+    auto foreign=world;foreign.spawn[0]++;CHECK(!r::detail::source_matches(raw,foreign,campaign,raw.size()));
+    CHECK(!r::detail::source_matches(raw,world,{31,33},raw.size()));
+    auto cut=raw;cut.pop_back();CHECK(!r::detail::source_matches(cut,world,campaign,cut.size()));
+    CHECK(!r::detail::source_matches(raw,world,campaign,raw.size()+1));
+    namespace ga=managed_guest_attribution;
+    const ga::Target target{9,10,11,12,13,14,15,16,17,2,18};
+    auto with_graph=raw;chunk(with_graph,ga::chunk_tag,ga::encode({{world,campaign},{{1,{71,72},target,.8f,.7f,true}}}));
+    CHECK(r::detail::source_matches(with_graph,world,campaign,with_graph.size()));
+    foreign=world;foreign.graph[0]++;CHECK(!r::detail::source_matches(with_graph,foreign,campaign,with_graph.size()));
+    // Opaque stock-header fixture is deliberately not decompressed. Only
+    // actual safe xrCore output may be accepted by production stage().
+    r::Bytes image;le(image,UINT32_MAX,4);le(image,7,4);le(image,raw.size(),4);image.insert(image.end(),raw.size()/2,0x44);
+    checkpoint_file::Header h{};CHECK(r::detail::header_ok(image,h));
+    auto bad=image;bad[4]=6;CHECK(!r::detail::header_ok(bad,h));
+    bad=image;bad[8]=bad[9]=bad[10]=bad[11]=0;CHECK(!r::detail::header_ok(bad,h));
+    bad=image;bad[8]=0xff;bad[9]=0xff;bad[10]=0xff;bad[11]=0x7f;CHECK(!r::detail::header_ok(bad,h));
+    CHECK(!r::detail::verify_source(image,world,campaign,nullptr));
+    // Exact private owned leaf commit and cleanup; a stock sibling and an
+    // existing prior complete import are never overwritten or removed.
+    const auto root=fs::temp_directory_path()/("oxrmp-remote-fixture-"+r::detail::new_session_name());
+    CHECK(r::io::make_private_leaf(root));
+    struct Cleanup{fs::path d;~Cleanup(){std::error_code e;fs::remove_all(d,e);}} cleanup{root};
+    const auto cache=root/"private",saves=root/"saves";
+    CHECK(r::io::make_private_leaf(cache)&&r::io::make_private_leaf(saves)&&r::io::separate(cache,saves));
+    const r::Bytes solo{9,8,7};CHECK(r::io::write(saves,"solo.scop",solo));
+    const auto area=cache/"oxrmp-remote-checkpoints-v1";CHECK(r::io::make_private_leaf(area)&&r::detail::room(area,image.size()));
+    const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"fixture"),wire_version};
+    const bootstrap::BaselineId base{1,campaign_level_id(profile.adapter),checkpoint_file::fingerprint(image.data(),image.size()),image.size(),1};
+    const auto manifest=dropin_local::describe(profile,world,campaign,base);CHECK(manifest);
+    const auto marker=dropin_local::format::id(campaign),metadata=dropin_local::format::encode(*manifest);
+    const auto first=area/r::detail::new_session_name();CHECK(r::detail::session_name(first.filename().string())&&r::io::make_private_leaf(first));
+    {
+        r::detail::Attempt attempt(first);
+        CHECK(!attempt.write("../solo.scop",image));
+        CHECK(attempt.write("campaign.id",marker)&&attempt.write("lineage.claim",marker)&&dropin_local::seeded(first));
+        CHECK(attempt.write(manifest->slot+".scop",image)&&attempt.write(manifest->slot+".baseline",metadata));
+        CHECK(!dropin_local::detail::discover_unlocked(first)); // incomplete never visible
+        CHECK(attempt.write("candidate.bin",metadata));
+        CHECK(!attempt.write("candidate.bin",{1,2,3})); // no replacement
+        const auto candidate=dropin_local::detail::discover_unlocked(first);CHECK(candidate&&dropin_local::same(*candidate,*manifest));
+        attempt.keep();
+    }
+    CHECK(r::detail::room(area,image.size())&&r::io::equal_bytes(first/"candidate.bin",metadata)&&r::io::equal_bytes(saves/"solo.scop",solo));
+    const auto interrupted=area/r::detail::new_session_name();CHECK(r::io::make_private_leaf(interrupted));
+    {
+        r::detail::Attempt attempt(interrupted);
+        CHECK(attempt.write("campaign.id",marker)&&attempt.write("lineage.claim",marker)&&attempt.write(manifest->slot+".scop",image));
+        CHECK(!dropin_local::detail::discover_unlocked(interrupted));
+    }
+    CHECK(!fs::exists(interrupted)&&r::io::equal_bytes(first/"candidate.bin",metadata)&&r::io::equal_bytes(saves/"solo.scop",solo));
+    CHECK(!r::detail::session_name("../saves")&&!r::detail::session_name("session-bad"));
+    std::cout<<"REMOTE_CHECKPOINT_IMPORT_OK synthetic bounded stock facts and isolated commit marker, no native loader\n";
+}

@@ -26,6 +26,19 @@ namespace {
 using Clock=std::chrono::steady_clock;
 std::mutex library_mutex;
 unsigned refs=0;
+// Across distinct checkpoint listeners in this process, one actual
+// authenticated stable member owns at most one still-live transfer link.
+// Dead weak marks are reaped; unproved claims never reserve a member.
+struct CheckpointReadClaim{personal::Binding member;lifetime::Mark link;};
+std::mutex checkpoint_claim_mutex;
+std::vector<CheckpointReadClaim> checkpoint_claims;
+bool reserve_checkpoint_member(const personal::Binding& member,const lifetime::Mark& link){
+    std::lock_guard<std::mutex> lock(checkpoint_claim_mutex);
+    checkpoint_claims.erase(std::remove_if(checkpoint_claims.begin(),checkpoint_claims.end(),[](const auto& c){return !c.link.alive();}),checkpoint_claims.end());
+    if(!link.alive()||checkpoint_claims.size()>=64)return false;
+    for(const auto& old:checkpoint_claims)if(observer_action::same(old.member,member))return old.link.same(link);
+    checkpoint_claims.push_back({member,link});return true;
+}
 bool acquire() {
     std::lock_guard<std::mutex> lock(library_mutex);
     if(!refs && enet_initialize()!=0) return false;
@@ -374,11 +387,13 @@ struct Endpoint::Impl {
     #include "ground_impl.inc"
     #include "agent_roster_impl.inc"
     #include "dropin_impl.inc"
+    #include "checkpoint_transfer_impl.inc"
     #include "companion_input_impl.inc"
     #include "handoff_impl.inc"
 };
 #include "ground_endpoint.inc"
 #include "dropin_endpoint.inc"
+#include "checkpoint_transfer_endpoint.inc"
 #include "companion_endpoint.inc"
 #include "companion_input_endpoint.inc"
 #include "agent_roster_endpoint.inc"
@@ -413,6 +428,8 @@ void Endpoint::release_transport() noexcept {
         if(p_->remote) enet_peer_disconnect_now(p_->remote,0);
         for(auto& e:p_->members) enet_peer_disconnect_now(e.first,0);
         for(auto& e:p_->probes) enet_peer_disconnect_now(e.first,0);
+        for(auto& e:p_->checkpoint_peers) enet_peer_disconnect_now(e.first,0);
+        p_->checkpoint_peers.clear();p_->checkpoint_link.reset();p_->checkpoint_live.reset();
         enet_host_destroy(p_->host);
         p_->host=nullptr;
         p_->remote=nullptr;
@@ -856,6 +873,19 @@ std::vector<Message> Endpoint::poll() {
     if(!active()) return out;
     // A resumed menu must not make queued, pre-pause traffic fresh again.
     const auto poll_at=Clock::now();
+    if(p_->checkpoint_only){
+        if(!p_->server&&!p_->checkpoint_client_current(poll_at)){close();return {};}
+        ENetEvent checkpoint_event{};
+        for(unsigned budget=0;budget<64;++budget){
+            const auto rc=enet_host_service(p_->host,&checkpoint_event,0);
+            if(rc<0){close();return {};}
+            if(!rc)break;
+            if(!p_->service_checkpoint_transfer(checkpoint_event)){close();return {};}
+        }
+        if(p_->server)p_->flush_checkpoint_transfer(Clock::now());
+        else if(!p_->checkpoint_client_current(Clock::now())){close();return {};}
+        enet_host_flush(p_->host);return {}; // never ordinary/OB/OV dispatch
+    }
     if(p_->dropin&&!p_->server&&(!p_->managed_probe_lifetime.open(Impl::millis(p_->started),Impl::millis(poll_at))||
        (p_->remote_offer&&poll_at-p_->last_probe_frame>=Impl::probe_ttl))){
         close();return {};

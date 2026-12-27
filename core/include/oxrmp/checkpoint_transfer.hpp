@@ -1,0 +1,133 @@
+#pragma once
+#include "oxrmp/checkpoint_digest.hpp"
+#include "oxrmp/dropin_bootstrap_wire.hpp"
+#include "oxrmp/personal_profile.hpp"
+#include "oxrmp/local_lifetime.hpp"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <memory>
+
+namespace oxrmp {class Endpoint;}
+namespace oxrmp::checkpoint_transfer {
+using Digest=checkpoint_digest::Digest;
+using Clock=std::chrono::steady_clock;
+constexpr std::uint32_t capability=0x4f435031u; // dedicated checkpoint-only connect
+constexpr std::size_t chunk_bytes=4096,packet_limit=chunk_bytes+128;
+constexpr auto idle_timeout=std::chrono::seconds(15);
+constexpr auto hard_timeout=std::chrono::minutes(20); // largest bounded image over a high-latency private LAN
+constexpr std::uint64_t proof_ms=2500;
+inline std::uint64_t now_ms()noexcept{return static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());}
+inline std::uint64_t fingerprint(const void* p,std::size_t n)noexcept{
+    const auto* d=static_cast<const std::uint8_t*>(p);std::uint64_t h=14695981039346656037ull;
+    for(std::size_t i=0;i<n;++i){h^=d[i];h*=1099511628211ull;}return h;
+}
+inline bool valid_header(const Bytes& b)noexcept{
+    if(!checkpoint_size::valid_image(b.size()))return false;
+    auto word=[&](unsigned at){std::uint32_t value=0;for(unsigned n=0;n<4;++n)value|=std::uint32_t(b[at+n])<<(8*n);return value;};
+    return word(0)==UINT32_MAX&&word(4)&&word(8)&&word(8)<=512u*1024u*1024u;
+}
+inline bool offer_ok(const bootstrap::Offer& o){
+    // Separate checkpoint-only selection; never an OB snapshot or native
+    // actor admission. Checksum is the legacy image receipt, not quest rows.
+    return bootstrap::wire::codec::offer_ok(o)&&o.basis==bootstrap::Basis::checkpoint_bound&&
+        !o.agents&&!o.quests&&o.checksum==o.base.receipt;
+}
+inline bool verify_image(const bootstrap::Offer& o,const Bytes& image,const Digest& digest)noexcept{
+    return offer_ok(o)&&image.size()==o.base.byte_count&&valid_header(image)&&checkpoint_digest::valid(digest)&&
+        fingerprint(image.data(),image.size())==o.base.receipt&&checkpoint_digest::sha256(image.data(),image.size())==digest;
+}
+struct ClientHello{party_profile::World world;};
+inline bool world_matches(const party_profile::World& world,const Profile& target){
+    if(!world.valid()||!bootstrap::campaign_profile(target))return false;
+    const auto at=target.manifest.rfind(':');
+    return at!=std::string::npos&&party_profile::manifest(world,std::string_view(target.manifest).substr(at+1))==target.manifest;
+}
+struct Selection {bootstrap::Offer offer;Digest digest{},content{};};
+inline bool valid(const Selection& s){return offer_ok(s.offer)&&checkpoint_digest::valid(s.digest)&&checkpoint_digest::valid(s.content);}
+inline Digest auth_content(const Selection& s)noexcept{
+    // One authenticated scope commits BOTH distinct digest domains.
+    if(!valid(s))return {};
+    constexpr std::uint8_t label[]{'O','X','R','M','P','-','C','P','-','1'};
+    checkpoint_digest::Sha256 hash;return hash.update(label,sizeof label)&&hash.update(s.digest.data(),s.digest.size())&&
+        hash.update(s.content.data(),s.content.size())?hash.finish():Digest{};
+}
+inline bool same(const Selection& a,const Selection& b){return bootstrap::same(a.offer,b.offer)&&a.digest==b.digest&&a.content==b.content;}
+enum class Phase:std::uint8_t {offline,waiting,selected,authenticated,receiving,verified,complete};
+struct Progress{Phase phase=Phase::waiting;std::uint64_t received{},total{};};
+struct LiveProof {
+    // Weak read leases can be carried to the private disk staging worker;
+    // a resumed menu cannot refresh an expired old proof from queued data.
+    std::atomic<std::uint64_t> at{};
+    bool live()const noexcept{const auto n=now_ms(),v=at.load(std::memory_order_acquire);return v&&n>=v&&n-v<proof_ms;}
+};
+class Completed final{
+    friend class ::oxrmp::Endpoint;
+    Selection selected_;personal::Binding member_;std::shared_ptr<const Bytes> image_;
+    std::weak_ptr<const LiveProof> proof_;lifetime::Mark link_;
+    Completed(Selection selected,personal::Binding member,std::shared_ptr<const Bytes> image,
+        const std::shared_ptr<LiveProof>& live,lifetime::Mark link)
+        :selected_(std::move(selected)),member_(std::move(member)),image_(std::move(image)),proof_(live),link_(std::move(link)){}
+public:
+    const bootstrap::Offer& offer()const noexcept{return selected_.offer;}
+    const personal::Binding& member()const noexcept{return member_;}
+    const Digest& digest()const noexcept{return selected_.digest;}
+    const Digest& content_digest()const noexcept{return selected_.content;}
+    const std::shared_ptr<const Bytes>& image()const noexcept{return image_;}
+    bool live()const noexcept{const auto p=proof_.lock();return link_.alive()&&p&&p->live()&&image_;}
+};
+enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed,pulse};
+struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
+inline bool valid(const Data& f){
+    if(f.op<Op::begin||f.op>Op::pulse||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
+       f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
+    return f.op==Op::chunk?!f.bytes.empty()&&f.bytes.size()<=chunk_bytes&&f.bytes.size()<=checkpoint_size::compressed_max+checkpoint_size::header_bytes-f.offset:f.bytes.empty();
+}
+namespace wire {
+namespace c=bootstrap::wire::codec;
+constexpr std::size_t signed_header=4+32+8+8+2;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='T'&&d[2]==1;}
+inline Bytes hello(const ClientHello& h){
+    if(!h.world.valid())return {};
+    Bytes out{'O','T',1,std::uint8_t(Op::hello)};c::put(out,wire_version,4);
+    for(const auto& id:{h.world.spawn,h.world.graph})for(auto v:id)c::put(out,v,8);
+    return out;
+}
+inline std::optional<ClientHello> hello(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||d[3]!=std::uint8_t(Op::hello)||n!=40)return {};
+    c::Reader r{d+4,n-4};if(r.get(4)!=wire_version)return {};
+    ClientHello h;for(auto id:{&h.world.spawn,&h.world.graph})for(auto& v:*id)v=r.get(8);
+    return h.world.valid()&&!r.n?std::optional<ClientHello>(h):std::nullopt;
+}
+inline Bytes selection(const Selection& s){
+    if(!valid(s))return {};
+    const auto encoded=bootstrap::wire::pack(s.offer);if(encoded.empty()||encoded.size()>bootstrap::wire::limit)return {};
+    Bytes out{'O','T',1,std::uint8_t(Op::selection)};out.insert(out.end(),s.digest.begin(),s.digest.end());
+    out.insert(out.end(),s.content.begin(),s.content.end());out.insert(out.end(),encoded.begin(),encoded.end());return out;
+}
+inline std::optional<Selection> selection(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||d[3]!=std::uint8_t(Op::selection)||n<=68||n>68+bootstrap::wire::limit)return {};
+    Selection s;std::copy(d+4,d+36,s.digest.begin());std::copy(d+36,d+68,s.content.begin());
+    const auto f=bootstrap::wire::unpack(d+68,n-68);if(!f)return {};
+    const auto* o=std::get_if<bootstrap::Offer>(&*f);if(!o)return {};s.offer=*o;
+    return valid(s)?std::optional<Selection>(std::move(s)):std::nullopt;
+}
+// Authentication covers the entire canonical fixed header, offset, length
+// and actual bytes. The tag is appended only after a local Grant signs.
+inline Bytes payload(const Data& f){
+    if(!valid(f))return {};
+    Bytes out{'O','T',1,std::uint8_t(f.op)};c::put_token(out,f.token);c::put(out,f.serial,8);
+    c::put(out,f.offset,8);c::put(out,f.bytes.size(),2);out.insert(out.end(),f.bytes.begin(),f.bytes.end());return out;
+}
+inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
+    out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
+inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::pulse))return {};
+    c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
+    const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
+    f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());
+    return valid(f)&&checkpoint_digest::valid(f.tag)?std::optional<Data>(std::move(f)):std::nullopt;
+}
+}
+}

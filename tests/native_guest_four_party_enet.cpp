@@ -195,6 +195,37 @@ int main()try{
     wait("three independent private receipts",[&]{action_pump();for(std::size_t i=0;i<guests.size();++i){const auto& g=*guests[i];const auto v=g.action_view();
         settled[i]=v&&v->status==na::Status::applied&&v->inventory_known&&v->medkits==2+g.birth;
     }return std::all_of(settled.begin(),settled.end(),[](bool v){return v;});});
+    // Closed ordinary shared pickup is separately enabled; it is not a
+    // grant for any drop, container, item transfer or combat verb.
+    constexpr auto ground_caps=private_caps|na::pickup_medkit_cap;
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::drop_medkit_cap,true,true));
+    CHECK(!host.set_native_guest_action_host(*a.lease,na::take_box_medkit_cap,true,true));
+    auto ground_pump=[&]{pump();for(auto g:guests){
+        if(!host.set_native_guest_action_host(*g->lease,ground_caps,true,true))
+            (void)host.set_native_guest_action_readonly_host(*g->lease,true);
+    }};
+    for(auto g:{&a,&b}){
+        wait("read-only actual bag refresh advertises only ground pickup",[&]{ground_pump();return g->ep.submit_native_guest_action(*g->offer,g->binding,g->grant,*g->local,na::Verb::refresh_weapon);});
+        wait("exact ordinary pickup readiness",[&]{ground_pump();(void)host.handle_native_guest_action(*g->lease,[&](const na::Accepted& req){
+            CHECK(req.request().verb==na::Verb::refresh_weapon);
+            na::Outcome state{na::Status::applied,std::uint8_t(2+g->birth),true};state.weapon={true,false,false,0,0};return state;});
+            const auto v=g->action_view();return v&&v->capabilities==ground_caps;});
+    }
+    CHECK(!a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::drop_medkit));
+    CHECK(!a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::take_box_medkit));
+    wait("first same-world stock pickup request",[&]{ground_pump();return a.ep.submit_native_guest_action(*a.offer,a.binding,a.grant,*a.local,na::Verb::pickup_medkit);});
+    wait("retain first exact owner shared removal",[&]{ground_pump();return host.handle_native_guest_action(*a.lease,[&](const na::Accepted& req){
+        CHECK(req.request().verb==na::Verb::pickup_medkit&&req.lease().same_lifetime(*a.lease));return na::Outcome{na::Status::pending};});});
+    wait("second stale excited pickup request",[&]{ground_pump();return b.ep.submit_native_guest_action(*b.offer,b.binding,b.grant,*b.local,na::Verb::pickup_medkit);});
+    unsigned second_begin=0;
+    wait("other owner may not enter shared removal while first retained",[&]{ground_pump();
+        (void)host.handle_native_guest_action(*b.lease,[&](const auto&){++second_begin;return na::Outcome{na::Status::pending};});
+        const auto v=b.action_view();return v&&v->status==na::Status::denied;});
+    CHECK(!second_begin&&!host.complete_native_guest_action(*b.lease,{na::Status::applied,std::uint8_t(3+b.birth),true}));
+    wait("only exact first owner receives the historical pickup",[&]{ground_pump();return host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(3+a.birth),true});});
+    CHECK(!host.complete_native_guest_action(*a.lease,{na::Status::applied,std::uint8_t(3+a.birth),true}));
+    wait("one retained native pickup credit",[&]{ground_pump();const auto own=a.action_view(),other=b.action_view();return own&&other&&
+        own->status==na::Status::applied&&own->medkits==3+a.birth&&other->status==na::Status::denied;});
     const auto old=*c.lease;c.proof.reset();c.role.reset();
     // Simulate the pending owner's Book rejection before native Registry
     // close. A dead exact lease still identifies its own inverse, not

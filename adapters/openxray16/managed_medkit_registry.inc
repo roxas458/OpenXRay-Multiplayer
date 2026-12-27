@@ -546,11 +546,105 @@ void managed_echo_scan(const Handle& h,const Lease& lease,const personal::Bindin
         });}catch(...){}
     if(attempted&&!ok)pending_inventory::managed_equipment_postcondition_fault(*admitted,owner);
 }
-// Separate closed private action lane. None of the shared world, weapon,
-// quest or equipment callbacks are reachable from its accepted verb set.
+// The sole shared operation admitted to this owner lane is one ordinary
+// loose supply pickup. No container, promotion/drop, equipment or story
+// operation is mapped by this fixed vocabulary.
+static std::optional<personal::Kind> private_ground_pickup_kind(native_guest_action::Verb verb){
+    namespace na=native_guest_action;
+    if(verb==na::Verb::pickup_medkit)return personal::Kind::medkit;
+    if(verb==na::Verb::pickup_bandage)return personal::Kind::bandage;
+    if(na::extended_verb(verb)&&!na::extended_drop(verb))return na::extended_kinds[na::extended_index(verb)];
+    return {};
+}
+struct IndependentActionCaps{native_guest_action::Caps caps{};std::uint8_t consumption{},ground{};};
+std::optional<IndependentActionCaps> stamp_independent_actions(const Handle& h,const Lease& lease,const personal::Binding& binding,
+    const StoryScope& exact,const lifetime::Mark& owner,const personal::State& state){
+    namespace na=native_guest_action;
+    auto* row=find(h);if(!row||!row->managed||!row->participant||!row->managed->role_life.mark().same(owner))return {};
+    na::Caps caps=na::refresh_weapon_cap;
+    const auto medkit=managed_medkit::installed_recipe(personal::Kind::medkit,true);
+    if(medkit&&row->participant->medkit_treatment_ready(*medkit))caps|=na::use_medkit_cap;
+    const auto bandage=managed_medkit::installed_recipe(personal::Kind::bandage,true);
+    const bool treatment=bandage&&row->participant->medkit_treatment_ready(*bandage)&&managed_bandage_treatment_ready(h,lease,binding,exact);
+    if(treatment)caps|=na::use_bandage_cap;
+    const auto consumption=managed_consumption_mask(h,lease,binding,exact);
+    namespace wp=managed_supply::world_pickup;
+    if(pending_inventory::managed_world_pickup_available(exact)&&resident_inventory::NativeSupply::private_recipe(personal::Kind::medkit)&&
+       wp::project(state,personal::Kind::medkit))caps|=na::pickup_medkit_cap;
+    if(pending_inventory::managed_world_bandage_available(exact)&&wp::project(state,personal::Kind::bandage))caps|=na::pickup_bandage_cap;
+    auto ground=managed_extended_supply_mask(exact);
+    for(unsigned n=0;n<na::extended_kinds.size();++n)
+        if(!wp::project(state,na::extended_kinds[n]))ground&=~na::extended_bit(na::extended_action(n,false));
+    const bool ground_enabled=ground||bool(caps&(na::pickup_medkit_cap|na::pickup_bandage_cap));
+    row=find(h);if(!row||!row->managed||!row->managed->role_life.mark().same(owner)||
+       !endpoint_.set_native_guest_action_host(lease,caps&~na::use_bandage_cap,true,ground_enabled))return {};
+    (void)endpoint_.set_native_guest_treatment_host(lease,treatment);
+    (void)endpoint_.set_native_guest_consumption_host(lease,consumption);
+    // Explicit no-drop stamp, even when the installation has a direct CSE
+    // recipe. The party pickup lane cannot promote any private item.
+    (void)endpoint_.set_native_guest_extended_supply_host(lease,ground,false);
+    return IndependentActionCaps{caps,consumption,ground};
+}
+void managed_independent_ground_poll(const Handle& h,const Lease& lease,const personal::Binding& binding){
+    namespace na=native_guest_action;namespace wd=managed_supply::world_drop;
+    auto* r=find(h);if(!r||!r->managed||!r->managed->independent_ground||!r->managed->drop_pending||!r->managed->story)return;
+    const auto mark=r->managed->role_life.mark();const auto retained=*r->managed->independent_ground;
+    // The world removal has already begun. Revoke new mutations, preserve
+    // its exact historical receipt even if another guest has left.
+    (void)endpoint_.set_native_guest_action_readonly_host(lease);
+    if(!managed_action_context())return;
+    const auto admitted=guest_story::native::verified_managed_motion_scope(*r->managed->story,controller_witness(h,lease,binding));
+    if(!admitted||!acknowledged_motion(h,lease,binding,*admitted))return;
+    r=find(h);if(!r||!r->managed||!r->managed->independent_ground||!r->managed->role_life.mark().same(mark)||
+       !guest_story::same_owner_scope(*admitted,r->managed->exact)||!managed_supply::world_pickup::same(r->managed->independent_ground->key,retained.key))return;
+    const auto result=pending_inventory::poll_managed_ground_pickup(*admitted,mark,retained.key);
+    if(result.status==wd::Status::pending)return;
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark)||!r->managed->independent_ground)return;
+    auto outcome=world_drop_outcome(result);
+    const auto state=managed_medkit_inventory(*r);
+    const auto kind=private_ground_pickup_kind(retained.verb);
+    bool applied=false;
+    if(result.status==wd::Status::applied&&kind&&*kind==retained.key.kind&&!retained.key.box&&!result.moved_box&&!result.moved_drop&&state&&
+       wd::count_kind(*state,*kind)==unsigned(retained.before)+1u&&
+       (na::extended_verb(retained.verb)?(result.moved_kind==*kind&&result.moved_before==retained.before):result.moved_kind==personal::Kind{})&&
+       !pending_inventory::managed_world_drop_blocked()){
+        auto complete=known_supply_outcome(na::Status::applied,*state);
+        if(outcome.inventory_known&&outcome.bandages_known&&outcome.extended.known&&outcome.jacket_known&&outcome.echo_known&&outcome.medusa_known&&
+           complete.inventory_known&&complete.medkits==outcome.medkits&&complete.bandages==outcome.bandages&&complete.extended.counts==outcome.extended.counts&&
+           complete.jacket_carried==outcome.jacket_carried&&complete.echo_carried==outcome.echo_carried&&complete.medusa_carried==outcome.medusa_carried){
+            complete.native_extended_code=outcome.native_extended_code;complete.native_extended_before=outcome.native_extended_before;
+            if(na::matches_verb(retained.verb,complete)&&na::valid(complete)){outcome=complete;applied=true;}
+        }
+    }
+    if(!applied){
+        (void)pending_inventory::managed_world_postcondition_fault(*admitted,mark);
+        outcome={na::Status::recovery};
+    }
+    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(mark))return;
+    r->managed->drop_pending=false;r->managed->independent_ground.reset();
+    r->managed->action_receipt=outcome;
+    const bool settled=endpoint_.complete_native_guest_action(lease,outcome);
+    if(settled)r->managed->action_receipt.reset();
+    // The historical native effect is settled first, so a now-full bag
+    // can return to medicine-only mode even though its old world receipt
+    // is still queued for reliable delivery. Never replay the old begin.
+    if(applied&&state){
+        (void)endpoint_.set_native_guest_action_readonly_host(lease,true);
+        u64 step{};
+        if(settled&&r->participant&&r->participant->body_native_exact(step)&&private_medicine_party(h,lease,binding,*admitted,step)){
+            r=find(h);
+            if(r&&r->managed&&r->managed->role_life.mark().same(mark)&&private_medicine_ready(*r,step))
+                if(!stamp_independent_actions(h,lease,binding,*admitted,mark,*state))
+                    (void)endpoint_.set_native_guest_action_readonly_host(lease,true);
+        }
+    }
+}
+// Separate closed private medicine and ordinary loose pickup owner lane.
 void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;namespace nr=native_guest_role;
-    auto* r=find(h);if(!r||!r->managed||!r->managed->story||!r->participant||!managed_action_context()){
+    auto* r=find(h);
+    if(r&&r->managed&&r->managed->independent_ground){managed_independent_ground_poll(h,lease,binding);return;}
+    if(!r||!r->managed||!r->managed->story||!r->participant||!managed_action_context()){
         (void)endpoint_.set_native_guest_action_readonly_host(lease);return;
     }
     if(r->managed->action_receipt){
@@ -563,24 +657,11 @@ void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const
     const auto party=private_medicine_party(h,lease,binding,exact,step);
     r=find(h);if(!party||!r||!r->managed||!r->managed->role_life.mark().same(owner)||!r->participant||
        !acknowledged_motion(h,lease,binding,exact)){managed_readonly_action_frame(h,lease,binding);return;}
-    r=find(h);if(!r||!r->managed||!r->managed->role_life.mark().same(owner)||!private_medicine_ready(*r,step)){
-        managed_readonly_action_frame(h,lease,binding);return;
-    }
-    r=find(h);if(!r||!r->managed||!r->participant||!r->managed->role_life.mark().same(owner)){
-        managed_readonly_action_frame(h,lease,binding);return;
-    }
-    na::Caps caps=na::refresh_weapon_cap;
-    const auto medkit=managed_medkit::installed_recipe(personal::Kind::medkit,true);
-    if(medkit&&r->participant->medkit_treatment_ready(*medkit))caps|=na::use_medkit_cap;
-    const auto bandage=managed_medkit::installed_recipe(personal::Kind::bandage,true);
-    const bool treatment=bandage&&r->participant->medkit_treatment_ready(*bandage)&&managed_bandage_treatment_ready(h,lease,binding,exact);
-    if(treatment)caps|=na::use_bandage_cap;
-    const auto consumption=managed_consumption_mask(h,lease,binding,exact);
-    if(!endpoint_.set_native_guest_action_host(lease,caps&~na::use_bandage_cap,true)){
-        managed_readonly_action_frame(h,lease,binding);return;
-    }
-    (void)endpoint_.set_native_guest_treatment_host(lease,treatment);
-    (void)endpoint_.set_native_guest_consumption_host(lease,consumption);
+    r=find(h);
+    const auto state=r&&r->managed&&r->managed->role_life.mark().same(owner)?private_medicine_ready(*r,step):std::nullopt;
+    const auto stamped=state?stamp_independent_actions(h,lease,binding,exact,owner,*state):std::nullopt;
+    if(!stamped){managed_readonly_action_frame(h,lease,binding);return;}
+    const auto caps=stamped->caps;const auto consumption=stamped->consumption;
     (void)endpoint_.handle_native_guest_action(lease,[&](const na::Accepted& accepted)->na::Outcome{
         auto* row=find(h);if(!row||!row->managed||!row->managed->story||!row->managed->role_life.mark().same(owner)||
            !accepted.lease().same_lifetime(lease)||!accepted.live(managed_action_now()))return {na::Status::stale};
@@ -596,6 +677,32 @@ void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const
         const auto denied=known_supply_outcome(na::Status::denied,*before);const auto verb=accepted.request().verb;
         if(na::subscription(verb))return known_supply_outcome(na::Status::idle,*before,caps);
         if(verb==na::Verb::refresh_weapon)return known_supply_outcome(na::Status::applied,*before);
+        if(const auto kind=private_ground_pickup_kind(verb)){
+            namespace wd=managed_supply::world_drop;namespace wp=managed_supply::world_pickup;
+            if(na::extended_verb(verb)?!(stamped->ground&na::extended_bit(verb)):!(caps&na::capability(verb)))return denied;
+            if(!wp::project(*before,*kind)||pending_inventory::managed_world_drop_blocked())return denied;
+            for(const auto& other:rows_)if(other&&(&*other)!=row&&other->managed&&
+                (other->managed->medkit_request||other->managed->drop_pending||other->managed->independent_ground))return denied;
+            const auto bag=row->managed->ruck->pickup_bag();const auto count=wd::count_kind(*before,*kind);
+            if(count>=personal::capacity||!pending_inventory::managed_medicine_custody_current(exact,owner,bag))return denied;
+            // begin performs actual native visibility/reach + bag weight +
+            // original harmless stock/config proof and claims the global
+            // removal journal before DestroyObject; no peer item ID.
+            const auto result=pending_inventory::begin_managed_world_pickup(exact,*kind);
+            row=find(h);if(!row||!row->managed||!row->managed->ruck||!row->managed->role_life.mark().same(owner)||
+               !row->managed->ruck->pickup_bag().same(bag))return {na::Status::recovery};
+            if(result.status==wd::Status::denied&&!pending_inventory::managed_world_drop_blocked()){
+                const auto actual=managed_medkit_inventory(*row);if(actual&&*actual==*before)return denied;
+            }else if(result.status==wd::Status::pending){
+                const auto key=pending_inventory::managed_guest_ground_pickup_ticket(exact,owner,bag,*kind);
+                if(key&&!key->box){
+                    row->managed->independent_ground.emplace(ManagedState::IndependentGround{*key,verb,static_cast<std::uint8_t>(count)});
+                    row->managed->drop_pending=true;
+                    return {na::Status::pending};
+                }
+            }
+            (void)pending_inventory::managed_world_postcondition_fault(exact,owner);return {na::Status::recovery};
+        }
         if(na::treatment_verb(verb)){
             const auto kind=na::bandage_treatment(verb)?personal::Kind::bandage:personal::Kind::medkit;
             const auto installed=managed_medkit::installed_recipe(kind,true);
@@ -613,6 +720,9 @@ void managed_independent_medicine_frame(const Handle& h,const Lease& lease,const
 }
 void managed_action_frame(const Handle& h,const Lease& lease,const personal::Binding& binding){
     namespace na=native_guest_action;namespace nr=native_guest_role;
+    // Historical shared removal remains owned by this exact live role
+    // whether or not a different member has since retired.
+    if(auto* row=find(h);row&&row->managed&&row->managed->independent_ground){managed_independent_ground_poll(h,lease,binding);return;}
     // A prepared/pending second socket is not a sole physical party.
     // Revoke broad provider readiness before even reading Echo/world lanes.
     if(!endpoint_.native_guest_only_party_member(lease)){managed_readonly_action_frame(h,lease,binding);return;}

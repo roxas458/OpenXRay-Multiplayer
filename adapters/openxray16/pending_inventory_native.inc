@@ -625,6 +625,23 @@ public:
             pickup_.reset();pickup_before_.reset();return receipt;
         }catch(...){return world_fault();}
     }
+    std::optional<PickupKey> ground_pickup_ticket(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,personal::Kind kind)const{
+        if(!wd::supported(kind)||view_thread_!=std::this_thread::get_id()||failed_||frozen_||capture_pending_||route_source_||
+           !view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!view_life_.same(owner)||!custody_.owns(owner)||!bag_life_.same(bag)||
+           !pickup_||!pickup_before_||pickup_->box||pickup_->kind!=kind||!pickup_->bag.same(bag)||
+           wd::journal().blocked()||nh::journal().blocked()||rl::journal().blocked())return {};
+        const auto activity=wp::journal().retirement_activity(bag,wp::Clock::now());
+        return activity&&*activity&&wp::journal().state(*pickup_,wp::Clock::now())==wd::Status::pending?pickup_:std::nullopt;
+    }
+    wd::Outcome poll_ground_pickup(const guest_story::Scope& exact,lifetime::Mark owner,const PickupKey& key){
+        if(!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||!view_life_.same(owner)||!custody_.owns(owner)||
+           !pickup_||!wp::same(*pickup_,key)||key.box||!wd::supported(key.kind))return {wd::Status::recovery};
+        // This is the exact retained owner operation after actual stock
+        // removal, not permission to start any other shared operation.
+        const auto retained=ground_pickup_ticket(exact,owner,key.bag,key.kind);
+        if(!retained||!wp::same(*retained,key))return world_fault();
+        return poll_pickup(exact);
+    }
     bool world_readback_fault(const guest_story::Scope& exact,lifetime::Mark owner){
         if(!guest_story::live(exact)||!view_scope_||!guest_story::same_owner_scope(*view_scope_,exact)||
            !view_life_.same(owner)||!custody_.owns(owner)||!drop_begin_||!pickup_begin_)return false;
@@ -1568,6 +1585,12 @@ bool managed_npc_handoff_finish(const guest_story::Scope& exact,CGameObject& npc
     try{if(auto* lane=for_scope(exact))return lane->finish_npc(exact,npc,receipt,committed,rewarded_wallet);return {};}catch(...){wd::journal().fail();nh::journal().fail();return false;}
 }
 void managed_npc_handoff_abort()noexcept{if(party_runtime().selected())party_runtime().abort_npc();else runtime().abort_npc();}
+std::optional<PickupKey> managed_guest_ground_pickup_ticket(const guest_story::Scope& exact,lifetime::Mark owner,lifetime::Mark bag,personal::Kind kind)noexcept{
+    try{if(auto* lane=for_scope(exact))return lane->ground_pickup_ticket(exact,owner,bag,kind);return {};}catch(...){return {};}
+}
+wd::Outcome poll_managed_ground_pickup(const guest_story::Scope& exact,lifetime::Mark owner,const PickupKey& key)noexcept{
+    try{if(auto* lane=for_scope(exact))return lane->poll_ground_pickup(exact,owner,key);return {wd::Status::recovery};}catch(...){return {wd::Status::recovery};}
+}
 bool managed_world_postcondition_fault(const guest_story::Scope& exact,lifetime::Mark owner)noexcept{
     try{if(auto* lane=for_scope(exact))return lane->world_readback_fault(exact,owner);return {};}catch(...){return false;}
 }

@@ -84,7 +84,7 @@ struct NativeGuestStage {
         std::deque<std::pair<Clock::time_point,native_guest_dialogue::Event>> events;
     } dialogue;
     struct ActionStage {
-        enum class ScopeMode{readonly,single,private_medicine};
+        enum class ScopeMode{readonly,single,private_medicine,private_ground};
         struct ScopeStamp{ScopeMode mode;native_guest_action::Caps base;native_guest_role::Frame acknowledged;
             Clock::time_point at;std::vector<Endpoint::NativePartyMember> party;};
         bool scoped_channel{};std::optional<ScopeStamp> scoped;
