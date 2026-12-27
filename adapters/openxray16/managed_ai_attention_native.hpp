@@ -737,10 +737,15 @@ bool gigant_stomp_target(CPseudoGigant& giant,const MeleeKey* expected,StompTarg
         const auto idle_source=[&](){
             if(!allowed_world()||!giant.g_Alive()||giant.getDestroy()||giant.GetScriptControl()||giant.is_under_control()||
                giant.EnemyMan.get_enemy()||giant.memory().enemy().selected()||giant.HitMemory.is_hit()||giant.hear_dangerous_sound||giant.hear_interesting_sound||
-               giant.com_man().ta_is_active()||giant.com_man().is_jumping()||giant.anim().has_override_animation()||!giant.Home||!giant.StateMan)return false;
+               giant.com_man().ta_is_active()||giant.com_man().is_jumping()||giant.anim().has_override_animation()||!giant.StateMan)return false;
             const auto state=giant.StateMan->get_state_type();
             if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return false;
-            if(!expected)return managed_melee_species_native::ready(giant)==MeleeSpecies::gigant;
+            // This is the stock special Threaten controller, not the
+            // ordinary eWeak melee FSM. Its own native StateMan ability,
+            // cooldown, facing and loaded range govern activation. In
+            // particular a nonzero stock panic threshold never forbids
+            // Threaten; requiring zero made the original CoP class inert.
+            if(!expected)return !giant.control().is_captured_pure()&&!giant.animation_movement_controlled();
             auto* control=dynamic_cast<CControlThreaten*>(giant.control().get_capturer(ControlCom::eControlAnimation));
             return expected->active()&&expected->species==MeleeSpecies::gigant&&expected->epoch==origin->epoch&&
                 expected->incarnation==origin->birth&&expected->npc==giant.ID()&&control&&control->is_active()&&
@@ -752,13 +757,14 @@ bool gigant_stomp_target(CPseudoGigant& giant,const MeleeKey* expected,StompTarg
         const auto matches=[&](const native_guest_actor::Observation& pose){return !expected||
             (pose.id==expected->guest&&pose.birth==expected->birth&&pose.native_client==expected->client);};
         const auto hostile=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity){
-            const auto relation=managed_relation::monster_source(entity);const auto threshold=giant.panic_threshold();
-            // Same original eWeak/home condition as the independently
-            // supported ordinary attack, without a new squad/EF target.
+            const auto relation=managed_relation::monster_source(entity);
+            // Original check_start_conditions(eControlThreaten) does not
+            // query EnemyMan danger or home. Require an actual hostile
+            // visible guest and the exact installed special start range;
+            // ordinary melee still uses its separate conservative eWeak gate.
             return relation&&managed_relation::monster_matches(guest,*relation)&&giant.EnemyMan.is_enemy(&guest)&&
-                !guest.GetOutfit()&&_valid(guest.Position())&&std::isfinite(threshold)&&threshold>=0.f&&threshold<=1.f&&fis_zero(threshold)&&
-                giant.Home&&giant.at_home()&&giant.Home->at_home()&&giant.Home->at_home(guest.Position())&&!giant.Morale.is_despondent()&&
-                (expected||giant.OXRMP_ManagedStompRange(guest.Position())); // start-only stock interval; the committed marker computes the real impact distance
+                !guest.GetOutfit()&&_valid(guest.Position())&&
+                (expected||giant.OXRMP_ManagedStompRange(guest.Position())); // start-only stock interval; marker computes real impact distance
         };
         struct Pick {observer_control::Lease lease;native_guest_actor::Observation pose;Frame frame;Fvector point;};
         std::vector<Pick> candidates;

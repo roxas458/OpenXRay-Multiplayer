@@ -47,6 +47,8 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     change('ui/UITalkWnd.cpp','        m_sound.set_position(P);\n    }\n}', '        m_sound.set_position(P);\n    }\n    OXRMP_Update();\n}')
     change('ui/UITalkWnd.cpp','    inherited::Show(status);','    if (status && oxrmp::runtime::campaign_actions_blocked()) { OXRMP_Blocked(); return; }\n    m_oxrmpRestart=false;\n    if (!status) { OXRMP_Close(); m_oxrmpRows.clear(); }\n    inherited::Show(status);')
     change('Level_input.cpp','#include "xrEngine/xr_level_controller.h"','#include "xrEngine/xr_level_controller.h"\n#include "runtime_api.hpp"\n#include "dialogue_input.hpp"')
+    change('Level_input.cpp','    if (_curr == kPAUSE)\n    {',
+        '    if (_curr == kPAUSE)\n    {\n        if (oxrmp::runtime::shared_host_pause_disabled()) return; // common world clock continues while live guests exist')
     change('HUDManager.h','    void SetRenderable(bool renderable)',
            '    bool OXRMP_CanDrawReplies() const noexcept { return b_online && psHUD_Flags.is(HUD_DRAW_RT2); }\n    void SetRenderable(bool renderable)')
     change('Level_input.cpp','    if (Device.dwPrecacheFrame)\n        return;\n\n    bool b_ui_exist',
@@ -90,7 +92,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     if (!g_bDisableAllInput && !Device.Paused() && g_actor && pInput &&
         key == SDL_SCANCODE_RETURN''')
     change('Level_input.cpp','void CLevel::IR_OnKeyboardPress(int key)\n{',
-           'void CLevel::IR_OnKeyboardPress(int key)\n{\n    if (oxrmp::dialogue_input::keys().held(key)) return;')
+           'void CLevel::IR_OnKeyboardPress(int key)\n{\n    if (oxrmp::runtime::shared_host_menu_running() || oxrmp::dialogue_input::keys().held(key)) return;')
     # Local-only dead host confirmation; prior to stock/UI/Lua input dispatch.
     # The runtime will consume this key only while an exact death recovery exists.
     change('Level_input.cpp','    if (Device.dwPrecacheFrame)\n        return;',
@@ -104,7 +106,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
     }''')
     # Do not fire end-of-action callbacks for presses consumed by the journal.
     # A key already held before opening can still receive its normal release.
-    for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::dialogue_input::keys().held(key) || oxrmp::runtime::journal_hold(key)) return;'),
+    for sig, guard in (('IR_OnKeyboardHold(int key)','if (oxrmp::runtime::shared_host_menu_running() || oxrmp::dialogue_input::keys().held(key) || oxrmp::runtime::journal_hold(key)) return;'),
                        ('IR_OnKeyboardRelease(int key)','const bool oxrmpConsumed=oxrmp::dialogue_input::keys().release(key);\n    if (oxrmp::runtime::journal_release(key) || oxrmpConsumed) return;'),
                        ('IR_OnDeactivate()','oxrmp::dialogue_input::keys().clear();\n    oxrmp::runtime::talk_input_blur();\n    oxrmp::runtime::journal_blur();')):
         anchor='void CLevel::'+sig+'\n{'
@@ -113,7 +115,7 @@ void CUITalkWnd::OXRMP_OriginalAskQuestion()''')
                       'IR_OnMouseWheel(float x, float y)', 'IR_OnControllerPress(int key, const ControllerAxisState& state)',
                       'IR_OnControllerHold(int key, const ControllerAxisState& state)', 'IR_OnControllerAttitudeChange(Fvector change)'):
         anchor='void CLevel::'+signature+'\n{'
-        change('Level_input.cpp',anchor,anchor+'\n    if (oxrmp::runtime::journal_open()) return;')
+        change('Level_input.cpp',anchor,anchor+'\n    if (oxrmp::runtime::shared_host_menu_running() || oxrmp::runtime::journal_open()) return;')
     change('HUDCrosshair.h','    u32 cross_color;', '    u32 cross_color;\n    IUIShader& OXRMP_PanelShader() {return *hShader;}')
     change('../xrEngine/GameFont.h','    virtual void SetAligment(EAligment aligment) override', '    friend EAligment OXRMP_Alignment(const CGameFont& f) { return f.eCurrentAlignment; }\n    virtual void SetAligment(EAligment aligment) override')
     return files

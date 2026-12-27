@@ -34,6 +34,7 @@ extern float cammera_into_collision_shift;
 #include "stock_alife_condition_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
+#include "stock_dynamic_reward_native.hpp"
 #include "stock_actor_info_callback_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -1461,6 +1462,30 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #endif
 
     const auto& d=v->proof.definition;auto* story=v->story;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    std::optional<stock_dynamic_reward::Plan> dynamic_claim;
+    // These are actual original terminal flags, not a requester-provided
+    // task ID. Do not lose the stock reward to actor zero when a guest
+    // chooses the exact original pure flag which completes an active root.
+    const auto dynamic_selected=stock_dynamic_reward::select(d.give_info,v->proof.journal);
+    bool extra_reward_flag=false;
+    const auto check_extra=[&](const std::string& flag){const auto choice=stock_dynamic_reward::select(flag,v->proof.journal);return choice.ambiguous||choice.rule;};
+    extra_reward_flag=check_extra(selected_signal(d));
+    for(const auto& addition:d.story_additions)extra_reward_flag=extra_reward_flag||check_extra(addition.flag);
+    for(const auto& addition:d.outcome_additions)extra_reward_flag=extra_reward_flag||check_extra(addition.flag);
+    for(const auto& prefix:d.grant_prefix)extra_reward_flag=extra_reward_flag||check_extra(prefix.flag);
+    if(extra_reward_flag||dynamic_selected.ambiguous){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
+    if(dynamic_selected.rule){
+        if(d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
+           !remote_dialogue_receipt||!remote_dialogue_receipt->live()||!v->proof.bags.guest.custody||!v->proof.bags.guest.wallet_settlement){
+            gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
+        const auto own=read_actor(ticket,witness);const MintReward payout{"task_manager.task_complete",dynamic_selected.rule->money,false,false};
+        if(own&&observer_action::same(remote_dialogue_receipt->member(),own->scope.member)&&
+           personal_currency::native::managed_observed_wallet_available(ticket,witness,own->scope,v->proof.scope,*v->proof.bags.guest.custody,{},payout,*remote_wallet_read))
+            dynamic_claim=stock_dynamic_reward::prepare(dynamic_selected,v->proof.journal,own->scope,v->proof.scope);
+        if(!dynamic_claim||!exclusive.clean()){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
+    }
+#endif
     const auto safe_callbacks=[&]{return story_only(d.kind)?story_callbacks_readable(*story):callbacks_clear(*story);};
     const auto relocation_current=[&]{
         if(!d.reward||!d.reward->stock_member_first)return true;
@@ -2061,6 +2086,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
        !current_outcome_sources(d,*story,true))){quarantine(receipt);return Status::requires_recovery;}
     if((d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    // The genuine stock flag and unchanged canonical native root have been
+    // committed. Retain the single claimant before returning to stock's
+    // later task evaluation. No guest payment has occurred in this choice.
+    if(dynamic_claim&&!stock_dynamic_reward::arm(std::move(*dynamic_claim),*after,*scope)){
+        quarantine(receipt);return Status::requires_recovery;}
+#endif
     // Existing canonical owner-frame journal updater publishes the actual
     // native postcondition only. No synthetic guest dialogue/reward card.
     // A deferred item's native provider must also complete its final actual
@@ -2140,6 +2172,44 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
 #endif
 }
 bool poisoned()noexcept{return corrupt.load();}
+int dynamic_reward_due(CGameTask* root,const char* id,double amount,bool no_items)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    return stock_dynamic_reward::observe(root,id,amount,no_items);
+#else
+    (void)root;(void)id;(void)amount;(void)no_items;return 0;
+#endif
+}
+bool dynamic_reward_pending()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    return stock_dynamic_reward::pending();
+#else
+    return false;
+#endif
+}
+bool dynamic_reward_faulted()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    return stock_dynamic_reward::faulted();
+#else
+    return false;
+#endif
+}
+void dynamic_reward_tick()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    stock_dynamic_reward::tick();
+#endif
+}
+void dynamic_reward_verified_load(personal::Guid campaign,const party_profile::World& world,std::uint64_t load)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    stock_dynamic_reward::verified_load(campaign,world,load);
+#else
+    (void)campaign;(void)world;(void)load;
+#endif
+}
+void dynamic_reward_new_game()noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    stock_dynamic_reward::new_game();
+#endif
+}
 Result offer(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness)noexcept{
     if(poisoned())return {Status::requires_recovery,{}};
     if(conversation_active())return {};
@@ -2710,6 +2780,27 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
 #endif
             conversation_cancel_managed(lease);return false;
         }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // Actual native task manager earned this amount only after its
+        // original successful condition and suppressed its actor-zero
+        // currency relocation. Wait for the real canonical COMPLETED root,
+        // then pay this exact original role once using existing wallet proof.
+        if(const auto* earned=stock_dynamic_reward::earned(*scope);earned&&wallet){
+            const auto plan=*earned; // value witness; no pointer escapes provider
+            const MintReward reward{"task_manager.task_complete",plan.rule->money,false,false};
+            const auto before=wallet(*scope);const auto story_before=g_actor?bag(*g_actor):std::nullopt;
+            stock_quest::Window exclusive(true);
+            if(before&&before->money&&story_before&&exclusive.clean()&&
+               personal_currency::native::managed_observed_wallet_available(ticket,exact_receipt,*scope,plan.contact,*before,{},reward,wallet)){
+                EffectWindow effect;
+                const bool applied=personal_currency::native::managed_observed_wallet_reward(ticket,exact_receipt,*scope,plan.contact,*before,{},reward,wallet);
+                auto expected=*before;expected.money=*before->money+reward.amount;
+                const auto after=wallet(*scope);const auto host_after=g_actor?bag(*g_actor):std::nullopt;
+                if(!applied||!after||!(*after==expected)||!(host_after==story_before)||!exclusive.clean()||!stock_dynamic_reward::finish(plan,*scope))stock_dynamic_reward::fault();
+            }
+        }
+        if(dynamic_reward_pending())return false; // no concurrent guest narrative write while the stock payout is unsettled
+#endif
         if(!endpoint.enable_checkpoint_native_dialogue_host(receipt,lease))return false;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
         if(handoff()&&handoff()->remote&&retained_lease(*handoff(),lease))poll_handoff(endpoint,lease,ticket,exact_receipt);

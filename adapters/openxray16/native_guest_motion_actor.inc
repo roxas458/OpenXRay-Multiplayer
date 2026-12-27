@@ -1,6 +1,7 @@
 // Pinned actual CActor movement owner. No generic IR_/net_Spawn/g_Physics
 // callback, raw peer packet, stock story actor, or manual body placement.
 #include "native_guest_motion_native.hpp"
+#include "runtime_api.hpp"
 #include "managed_stamina.hpp"
 #include "native_guest_orientation.hpp"
 #include "prepared_guest_body_config.hpp"
@@ -38,7 +39,7 @@ ControllerSource source_of(const Resolved& r){
 bool bound(const HostController* owner,const Resolved& r){return active_owners.owns_exact(owner,source_of(r));}
 bool context(const Scope& s,bool running){
     return guest_story::live(s)&&s.role==guest_story::Role::managed_host_participant&&s.managed&&g_pGameLevel&&s.scene==&Level()&&Level().Server&&Level().game&&
-        g_pGamePersistent&&!GEnv.isDedicatedServer&&!g_bRendering&&(!running||(!Device.Paused()&&!g_pGamePersistent->IsMainMenuActive()));
+        g_pGamePersistent&&!GEnv.isDedicatedServer&&!g_bRendering&&(!running||(!Device.Paused()&&(!g_pGamePersistent->IsMainMenuActive()||runtime::shared_host_menu_running())));
 }
 CActor* exact_actor(const Scope& s,bool running){
     if(!context(s,running))return nullptr;

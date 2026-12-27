@@ -60,7 +60,7 @@ namespace oxrmp::party_rollback {
 namespace impl {
 bool typed_story_unsafe()noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    return menu_session::wants_campaign()&&(typed_stock_quest::native::poisoned()||personal_currency::native::checkpoint_blocked());
+    return menu_session::wants_campaign()&&(typed_stock_quest::native::poisoned()||personal_currency::native::checkpoint_blocked()||typed_stock_quest::native::dynamic_reward_faulted());
 #else
     return false;
 #endif
@@ -449,6 +449,7 @@ static bool native_checkpoint_inputs_blocked(bool sleep_preflight,bool remote_ca
     if(pending_inventory::managed_world_drop_blocked())return true;
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(typed_stock_quest::native::transaction_active())return true;
+    if(typed_stock_quest::native::dynamic_reward_pending())return true; // do not checkpoint the half-settled stock entitlement
     // Original xr_effects.sleep sets sleep_active BEFORE the initial vote,
     // and a declined/expired vote can leave that stock dialog open. Never
     // serialize/route a shared native campaign with either transient story
@@ -904,6 +905,9 @@ void local_lineage_new_game() noexcept {
     }
     impl::cancel_remote_manual();
     managed_guest_attribution::new_native_game(); // actual stock new-game entry, never a transport reset
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    typed_stock_quest::native::dynamic_reward_new_game();
+#endif
     ground_native::reset_stock_world();
     private_route_native::abandon_arrival_input(); // actual new game cancels the value-only departure intent
     pending_inventory::native_shutdown();
@@ -947,7 +951,11 @@ bool managed_attribution_load_completed() noexcept {
                     actual=managed_guest_attribution::Context{world,loaded_lineage.id};
             }
         }
-        return managed_guest_attribution::complete_native_load(actual);
+        const bool ok=managed_guest_attribution::complete_native_load(actual);
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+        if(ok&&actual)typed_stock_quest::native::dynamic_reward_verified_load(actual->campaign,actual->world,managed_scripted_emission::native_load_serial());
+#endif
+        return ok;
     }catch(...){return managed_guest_attribution::complete_native_load({});}
 }
 std::optional<managed_guest_attribution::Bytes> managed_attribution_for_write(const std::optional<dropin_lineage::Payload>& lineage) noexcept {

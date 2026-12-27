@@ -81,6 +81,9 @@ u16 local_id=u16(-1);
 using FrameClock=std::chrono::steady_clock;
 FrameClock::time_point last_valid{}, last_frame_report{}, last_visual_error{};
 bool background_override=false;
+struct LiveHostMenu {std::uint64_t scene{},epoch{};std::uint32_t world{};};
+LiveHostMenu live_host_menu; // value-only actual scene and native owner generation
+
 unsigned frames=0;
 bool playtest_enabled() {
     const char* mode=menu_session::launch_value("OXRMP_MODE");
@@ -116,15 +119,68 @@ void clear_components() {
     visual::clear();
 }
 }
+bool shared_host_pause_disabled() noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT)
+    // Includes actual pending/retiring native rows; their custody must not
+    // be silently detached by a host-local pause while a vote is possible.
+    return CallOfPripyatMode&&party_rollback::menu_host_package_requested()&&!dropin_local::opt_in()&&
+        native::is_host()&&native::shared_campaign()&&g_pGameLevel&&Level().Server&&
+        native_guest_host_runtime::remote_manual_load_required();
+#else
+    return false;
+#endif
+}
+bool shared_host_menu_begin() noexcept{
+    live_host_menu={};
+    const auto refuse=[]()noexcept{
+        try{native::talk_local(journal_view::tr(dialogue_hud::russian(),
+            "Wait for the current cooperative transaction before opening the menu.",
+            u8"Дождитесь завершения текущего действия кооператива перед открытием меню."));}catch(...){}
+        return false;
+    };
+    try{
+        if(!shared_host_pause_disabled()||Device.Paused()||!g_pGameLevel||!Level().bReady||!g_actor||!g_actor->getReady()||
+           g_actor->getDestroy()||!g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor||!Level().IsServer()||
+           !IsGameTypeSingle()||!psNET_direct_connect||native::ordinary_host_pending())return refuse();
+        const auto authority=native::companion_authority();const auto history=private_route_native::scene_serial(&Level());
+        const auto both=party_rollback::host_live_package_proof();
+        if(!authority.open()||!history||!both||(!both->proof.data)||both->package.base.epoch!=authority.session||
+           both->package.base.level!=native::campaign_level()||both->proof.data->party.actor!=g_actor->ID())return refuse();
+        // Exact actual host's own ordinary stock input, not a guest or
+        // fabricated movement/health state. The original dialog holder
+        // also releases zoom/fire when its stock Main Menu becomes visible.
+        g_actor->StopAnyMove();
+        live_host_menu={history,authority.session,authority.world};return true;
+    }catch(...){live_host_menu={};return refuse();}
+}
+bool shared_host_menu_running() noexcept{
+    if(!live_host_menu.scene||Device.Paused()||!g_pGameLevel||!Level().bReady||!Level().Server||
+       !g_pGamePersistent||!g_pGamePersistent->IsMainMenuActive())return false;
+    const auto authority=native::companion_authority();
+    // Only the same actual native source opened this live menu. No old
+    // scene, endpoint/world generation or local pause can borrow it.
+    return private_route_native::scene_serial(&Level())==live_host_menu.scene&&
+        authority.open()&&authority.session==live_host_menu.epoch&&authority.world==live_host_menu.world&&
+        native::is_host()&&native::shared_campaign()&&!native::ordinary_host_pending();
+}
+void shared_host_menu_end() noexcept{live_host_menu={};}
 bool campaign_actions_blocked() noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;
+    if(menu_session::wants_campaign()&&typed_stock_quest::native::dynamic_reward_faulted())return true;
     if(menu_session::wants_campaign()&&personal_currency::native::checkpoint_blocked())return true;
 #endif
     return party_rollback::actions_blocked();
 }
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 bool stock_task_party_zone(CGameTask* root,const char* id,const CScriptGameObject* zone) noexcept {return stock_task_party::party_zone(root,id,zone);}
+int stock_task_money_due(CGameTask* root,const char* id,double amount,bool no_items) noexcept {
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    return typed_stock_quest::native::dynamic_reward_due(root,id,amount,no_items);
+#else
+    (void)root;(void)id;(void)amount;(void)no_items;return 0;
+#endif
+}
 int cop_surge_event(const char* roster,double serial,double phase,bool final) noexcept {return managed_shelter_native::cop_surge_event(roster,serial,phase,final);}
 int original_surge_party_active() noexcept { return managed_shelter_native::original_surge_party_active(); }
 int cop_loaded_final_ready() noexcept {return managed_shelter_native::cop_loaded_final_ready();}
@@ -204,6 +260,7 @@ void route_level_birth(const void* scene) noexcept{
     party_rollback::manual_cross_scene_birth(private_route_native::scene_serial(scene));
 }
 void shutdown(const void* scene,bool retiring) noexcept {
+    if(retiring||!scene)shared_host_menu_end(); // actual scene/runtime lifetime, not a menu animation
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     remote_join_menu::host_transfer().scene_lost();
 #endif
@@ -235,6 +292,9 @@ void frame(CActor* actor,const char* level) {
     managed_stalker_contact_native::clear();
     if(!playtest_enabled()){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     stock_quest::owner_frame=true;
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    typed_stock_quest::native::dynamic_reward_tick();
+#endif
     const auto now=FrameClock::now();
     if(faulted){native::clear_native_shelter_contacts();managed_zone_native::clear();managed_ai_attention_native::clear();native_guest_host_runtime::close();return;}
     if(!level || !*level) { shutdown(); return; }
@@ -393,7 +453,7 @@ void frame(CActor* actor,const char* level) {
 #if defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
         // The menu owns consent/immutable source, but pending host bodies
         // are created ONLY here on the actual unpaused native owner frame.
-        const bool prepared=!Device.Paused()&&g_pGamePersistent&&!g_pGamePersistent->IsMainMenuActive()&&
+        const bool prepared=!Device.Paused()&&g_pGamePersistent&&(!g_pGamePersistent->IsMainMenuActive()||shared_host_menu_running())&&
             remote_join_menu::host_transfer().visit_native_owner([&](Endpoint& endpoint,const lifetime::Mark& listener,
                 const lifetime::Mark& writer,const remote_native_owner_startup::Bank& bank,const checkpoint_transfer::Digest& content){
                     const bool local=resident::pending_residents().prepare_authenticated(endpoint,listener,writer,bank,content,actor,

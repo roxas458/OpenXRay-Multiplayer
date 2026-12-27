@@ -10,10 +10,11 @@ struct NamedPin{const char* alias;const char* path;Pin pin;};
 // Original CoP task_objects.script, exact owner-supplied source. Only a new
 // positive completion predicate is inserted; the retail text is not shipped.
 inline constexpr Pin objects_pin{12607,{{0xa5,0x8d,0x9b,0x40,0xde,0x8c,0x0d,0x6d,0xbc,0xd7,0x1a,0x35,0x95,0x57,0x67,0x1d,0xf1,0x55,0x4b,0x3b}},UINT64_C(0x5e8628ce88b784ac)};
-inline constexpr std::array<NamedPin,8> dependencies{{
+inline constexpr std::array<NamedPin,9> dependencies{{
     {"$game_scripts$","task_manager.script",{3162,{{0xf1,0x6b,0x59,0x01,0x7f,0x0a,0x92,0xd7,0x5d,0xf4,0xcc,0xdc,0x07,0xe8,0x0b,0x98,0xe6,0x54,0x44,0x40}},UINT64_C(0x2a74d94d06d28f4)}},
     {"$game_scripts$","xr_logic.script",original_surge_task::cop::cover_inputs[0].pin},
     {"$game_scripts$","xr_conditions.script",original_surge_task::cop::cover_inputs[1].pin},
+    {"$game_scripts$","dialogs.script",{31661,{{0x6d,0x88,0xb4,0x15,0xb9,0x36,0xa0,0x4d,0xa9,0x56,0x73,0xa4,0x95,0x62,0xdb,0x77,0x66,0x70,0x31,0xe5}},UINT64_C(0xa88d984bff058820)}},
     {"$game_scripts$","utils.script",{22087,{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,0x29,0x39,0x7e,0x33,0xbe,0x42,0xdd,0x3a,0x5c,0x03,0xe2}},UINT64_C(0xf91d80eac3ead2e9)}},
     {"$game_config$","misc\\task_manager.ltx",{6468,{{0xf2,0x1e,0x8f,0x14,0xf3,0xe7,0x5f,0x7c,0xd9,0x85,0x96,0x72,0x74,0x4f,0x3b,0x50,0x2e,0x75,0xb1,0x0d}},UINT64_C(0x50b5adc29374f816)}},
     {"$game_config$","misc\\tm_zaton.ltx",{40941,{{0xa5,0x46,0x0b,0x57,0xb0,0x47,0xd5,0x3c,0xb2,0x76,0x5f,0xa7,0x3a,0x06,0xf5,0x6b,0xdd,0x57,0x24,0x99}},UINT64_C(0x175255708f862e74)}},
@@ -52,8 +53,28 @@ inline constexpr std::string_view fallback=R"LUA(		if t == nil and k == 0 and se
 		end
 )LUA";
 inline constexpr int party_query_line=238; // original line 224 + fallback line 14
+// Exact original dynamic terminal flag, native task and literal reward.
+struct RewardRule{std::string_view task,level,flag;std::uint32_t money;};
+inline constexpr std::array<RewardRule,3> rewards{{
+    {"zat_b14_learn_about_strange_occurrence","zaton","zat_b14_give_item_linker",3000},
+    {"zat_b14_learn_about_strange_occurrence_by_stalkers","zaton","zat_b14_give_item_linker",3000},
+    {"jup_b6_employ_stalkers","jupiter","jup_b6_employed_stalker_reward_taken",3000}
+}};
+inline bool reward_flag(std::string_view id)noexcept{for(const auto& r:rewards)if(r.flag==id)return true;return false;}
+inline constexpr std::size_t reward_begin=9034,reward_end=9088; // original stock money invocation, line 249
+inline constexpr std::size_t reward_body=8564,reward_body_end=9478;
+// Preserve the original invocation verbatim for host and unrelated tasks.
+// A positive/failed matching guest entitlement never pays the host alias.
+inline constexpr std::string_view reward_prefix=R"LUA(		local oxrmp_payout=0
+		if level and type(level.oxrmp_task_money_due)=='function' then
+			oxrmp_payout=level.oxrmp_task_money_due(self.t,self.id,tonumber(money),items==nil)
+		end
+		if oxrmp_payout==0 then
+)LUA";
+inline constexpr std::string_view reward_suffix="\t\tend\n";
+inline constexpr int reward_query_line=268,reward_method_begin_line=255,reward_method_end_line=289;
 inline std::optional<std::string> adapt(std::string_view source,const original_surge_task::Digest& digest,bool inputs){
     if(!inputs||!matches(objects_pin,source,digest)||insertion>=source.size())return {};
-    std::string out(source);out.insert(insertion,fallback);return out;
+    std::string out(source);out.insert(reward_end,reward_suffix);out.insert(reward_begin,reward_prefix);out.insert(insertion,fallback);return out;
 }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "runtime_api.hpp"
 #include "oxrmp/endpoint.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
 #include "resident_actor.hpp"
@@ -58,7 +59,7 @@ private:
             if(!frame_live_||owner_thread_!=std::this_thread::get_id()||(frame_!=Device.dwFrame&&(!stock_condition||!frame_||frame_==UINT32_MAX||frame_+1u!=Device.dwFrame))||
                !listener_.same(listener)||!writer_.same(writer)||!endpoint.attached_checkpoint_transfer_listener(listener)||
                !g_pGameLevel||&Level()!=scope_.scene||Level().Server!=scope_.server||
-               Device.Paused()||!g_pGamePersistent||g_pGamePersistent->IsMainMenuActive()||
+               Device.Paused()||!g_pGamePersistent||(g_pGamePersistent->IsMainMenuActive()&&!runtime::shared_host_menu_running())||
                runtime::campaign_actions_blocked())return false;
             const auto authority=native::companion_authority();
             if(!authority.open()||&endpoint!=authority.endpoint||authority.session!=scope_.session||authority.world!=scope_.world||
@@ -126,7 +127,7 @@ public:
             if(!consent||blocked||!listener.alive()||!writer.alive()||listener.same(writer)||
                !endpoint.attached_checkpoint_transfer_listener(listener)||!native::is_host()||!native::shared_campaign()||
                !party_rollback::menu_host_package_requested()||dropin_local::opt_in()||
-               Device.Paused()||!g_pGamePersistent||g_pGamePersistent->IsMainMenuActive()||
+               Device.Paused()||!g_pGamePersistent||(g_pGamePersistent->IsMainMenuActive()&&!runtime::shared_host_menu_running())||
                runtime::campaign_actions_blocked()||native::ordinary_host_pending()||
                !g_pGameLevel||!actor||actor!=g_actor||actor->getDestroy()||!actor->getReady()||!actor->g_Alive()||
                Level().CurrentControlEntity()!=actor||!Level().IsServer()||!IsGameTypeSingle()||!psNET_direct_connect||

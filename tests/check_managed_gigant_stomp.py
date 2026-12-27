@@ -53,8 +53,20 @@ ordered(ctrl,'if(exact)m_oxrmp_stomp_consumed=true','if(m_oxrmp_stomp_target.key
 ordered(out,'bool CPseudoGigant::OXRMP_ManagedStompCooldownReady()','inherited::check_start_conditions(ControlCom::eControlThreaten)','m_time_next_threaten<=time()','bool CPseudoGigant::OXRMP_ManagedStompCanStart','OXRMP_ManagedStompCooldownReady()&&OXRMP_ManagedStompRange(point)','void CPseudoGigant::OXRMP_ManagedGuestStompExecute()','m_oxrmp_stomp_world_only=true','on_threaten_execute();','OXRMP_ManagedStompPulse();','void CPseudoGigant::on_threaten_execute()','PlayParticles(m_kick_particles, pos, Direction())','if(m_oxrmp_stomp_world_only)return;','Actor()->Cameras()')
 ai=read('adapters/openxray16/managed_ai_attention_native.hpp')
 sel=ai[ai.index('bool gigant_stomp_target('):ai.index('bool monster_notice(')]
-ordered(sel,'managed_gigant_stomp::canonical(giant)','giant.EnemyMan.get_enemy()','managed_melee_species_native::ready(giant)==MeleeSpecies::gigant','expected->incarnation==origin->birth','control->OXRMP_ManagedTarget(*expected)','pose.id==expected->guest','pose.birth==expected->birth','pose.native_client==expected->client','monster_matches(guest,*relation)','giant.OXRMP_ManagedStompRange','select_sensory_candidate(giant','direct_guest_view(giant,guest','with_managed_zone_member(pick->lease','lease.same_lifetime','exact_frame_body','registry.managed_gigant_stomp_role','MeleeKey key{','expected&&!expected->same(key)','after->birth!=origin->birth')
+ordered(sel,'managed_gigant_stomp::canonical(giant)','giant.EnemyMan.get_enemy()','if(!expected)return !giant.control().is_captured_pure()&&!giant.animation_movement_controlled()','expected->incarnation==origin->birth','control->OXRMP_ManagedTarget(*expected)','pose.id==expected->guest','pose.birth==expected->birth','pose.native_client==expected->client','monster_matches(guest,*relation)','giant.OXRMP_ManagedStompRange','select_sensory_candidate(giant','direct_guest_view(giant,guest','with_managed_zone_member(pick->lease','lease.same_lifetime','exact_frame_body','registry.managed_gigant_stomp_role','MeleeKey key{','expected&&!expected->same(key)','after->birth!=origin->birth')
 for forbidden in ('EnemyMan.add_enemy','set_enemy(','u_EventSend(','Actor()->','new CActor'):assert forbidden not in sel,forbidden
 reg=read('adapters/openxray16/native_guest_registry.hpp')
 ordered(reg[reg.index('bool managed_gigant_stomp_role('):reg.index('bool record_managed_gigant_stomp(')],'target.GetOutfit()','zone_owner(target,pose,step,ALife::eHitTypeStrike)','r->managed->solved->step!=step','melee_motion_ready(step)','LL_GetBoneRoot()!=0','role=r->managed->exact.managed->role')
 print('MANAGED_GIGANT_TARGET_SOURCE_OK original cooldown/capture/activation, exact guest role and current marker, no actor0 fallback')
+
+# The given CoP data has a nonzero panic threshold for the giant. No retail
+# config is bundled here: the actual pinned original controller body is the
+# behavioral witness, with the original ordinary melee gate kept separate.
+stock_start=old[old.index('bool CPseudoGigant::check_start_conditions('):old.index('void CPseudoGigant::on_activate_control(')]
+ordered(stock_start,'inherited::check_start_conditions(type)','type == ControlCom::eControlThreaten','m_time_next_threaten > time()','!EnemyMan.get_enemy()','dist > m_threaten_dist_max','dist < m_threaten_dist_min')
+for forbidden in ('panic_threshold(', 'get_danger_type(', 'at_home(', 'Morale.', 'can_attack_on_move('):
+    assert forbidden not in stock_start and forbidden not in sel,forbidden
+assert 'managed_melee_species_native::ready(giant)' not in sel
+ordinary=read('adapters/openxray16/managed_melee_species_native.hpp')
+assert 'monster.panic_threshold()' in ordinary and 'threshold<=1.f&&fis_zero(threshold)' in ordinary
+print('MANAGED_GIGANT_STOCK_RANGE_COMPAT_SOURCE_OK actual special-state cooldown/range independent of ordinary panic decision')

@@ -12,8 +12,37 @@ def menu_edits(engine):
             data=data.replace(old,after.encode().replace(b"\n",nl),1)
         return data
     main_changes=[
-        ('#include "ui/UIDialogWnd.h"','#include "ui/UIDialogWnd.h"\n#include "coop_menu.hpp"'),
-        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    oxrmp::static_surface::cancel_rejoin();\n    oxrmp::coop_menu::clear_dialog();\n    oxrmp::dropin_menu::file_check().drain();\n    oxrmp::world_asset::archive_job().drain();'),
+        ('#include "ui/UIDialogWnd.h"','#include "ui/UIDialogWnd.h"\n#include "coop_menu.hpp"\n#include "runtime_api.hpp"'),
+        ('    bool b_is_single = IsGameTypeSingle();', """    if (bActivate)
+    {
+        m_oxrmp_live_host_menu = false;
+        if (oxrmp::runtime::shared_host_pause_disabled())
+        {
+            m_oxrmp_live_host_menu = oxrmp::runtime::shared_host_menu_begin();
+            if (!m_oxrmp_live_host_menu)
+            {
+                Msg("OXRMP: finish the current cooperative transaction before opening the menu");
+                return;
+            }
+        }
+    }
+    // Real native co-op continues the Level owner frame and clock while
+    // the original menu draws. Never change stock single-player GameID.
+    const bool b_is_single = IsGameTypeSingle() && !m_oxrmp_live_host_menu;"""),
+        ('        if (!ReloadUI())\n            return;', """        if (!ReloadUI())
+        {
+            if (m_oxrmp_live_host_menu) oxrmp::runtime::shared_host_menu_end();
+            m_oxrmp_live_host_menu = false;
+            return;
+        }"""),
+        ('        Device.Pause(FALSE, TRUE, TRUE, "mm_deactivate2");', """        Device.Pause(FALSE, TRUE, TRUE, "mm_deactivate2");
+        if (m_oxrmp_live_host_menu) oxrmp::runtime::shared_host_menu_end();
+        m_oxrmp_live_host_menu = false;"""),
+        ('            Device.seqFrame.Remove(g_pGameLevel);\n            Device.seqRender.Remove(g_pGameLevel);', """            if (!m_oxrmp_live_host_menu) Device.seqFrame.Remove(g_pGameLevel);
+            Device.seqRender.Remove(g_pGameLevel);"""),
+        ('            Device.seqFrame.Add(g_pGameLevel);\n            Device.seqRender.Add(g_pGameLevel);', """            if (!m_oxrmp_live_host_menu) Device.seqFrame.Add(g_pGameLevel);
+            Device.seqRender.Add(g_pGameLevel);"""),
+        ('CMainMenu::~CMainMenu()\n{','CMainMenu::~CMainMenu()\n{\n    if (m_oxrmp_live_host_menu) oxrmp::runtime::shared_host_menu_end();\n    oxrmp::static_surface::cancel_rejoin();\n    oxrmp::coop_menu::clear_dialog();\n    oxrmp::dropin_menu::file_check().drain();\n    oxrmp::world_asset::archive_job().drain();'),
         ('void CMainMenu::OnFrame()\n{','void CMainMenu::OnFrame()\n{\n    if (IsActive()) oxrmp::static_surface::rejoin_tick();'),
         ('void CMainMenu::IR_OnKeyboardPress(int dik)\n{','void CMainMenu::IR_OnKeyboardPress(int dik)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
         ('void CMainMenu::IR_OnControllerPress(int dik, const ControllerAxisState& state)\n{','void CMainMenu::IR_OnControllerPress(int dik, const ControllerAxisState& state)\n{\n    if (IsActive()) oxrmp::static_surface::cancel_rejoin();'),
@@ -164,4 +193,6 @@ void CUIMMShniaga::ShowMain()'''),
         ShowMain();
     else if (0 == xr_strcmp("btn_new_game", m_selected->WindowName()))'''),
         ('        return (int)m_buttons_new_network.size();','        return (int)m_buttons_new_network.size();\n    else if (m_page == epi_cooperative)\n        return (int)m_buttons_cooperative.size();')]
-    return {menu:change(menu,main_changes),list_ui:change(list_ui,list_changes),header_ui:change(header_ui,header_changes)}
+    menu_header=engine/"src/xrGame/MainMenu.h"
+    return {menu:change(menu,main_changes),menu_header:change(menu_header,[('    Flags16 m_Flags;',
+        '    Flags16 m_Flags;\n    bool m_oxrmp_live_host_menu = false;')]),list_ui:change(list_ui,list_changes),header_ui:change(header_ui,header_changes)}

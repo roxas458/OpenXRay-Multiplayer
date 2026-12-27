@@ -26,10 +26,19 @@ std::uint64_t talk_agent(std::uint16_t local) noexcept;
 bool talk_shortcut(unsigned row);
 void talk_input_blur() noexcept;
 bool campaign_actions_blocked() noexcept;
+// Actual native host menu only: keep the original Level frame/clock alive
+// with current remote owners. Never changes the stock GameID or grants a
+// new guest role merely because a menu is visible.
+bool shared_host_pause_disabled() noexcept;
+bool shared_host_menu_begin() noexcept;
+bool shared_host_menu_running() noexcept;
+void shared_host_menu_end() noexcept;
+
 // Local host Lua query: -1 unavailable; 0 outside; 1 host+guest both inside.
 int party_restrictor_status(double id) noexcept;
 // Exact original dynamic CoP task root, its actual Lua zone and current owner frame.
 bool stock_task_party_zone(CGameTask*,const char*,const CScriptGameObject*) noexcept;
+int stock_task_money_due(CGameTask*,const char*,double,bool) noexcept;
 // Exact original AtmosFear task-roster compatibility; read-only.
 int original_surge_party_active() noexcept;
 int cop_loaded_final_ready() noexcept;

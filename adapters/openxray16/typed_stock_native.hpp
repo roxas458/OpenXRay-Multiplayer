@@ -4,6 +4,7 @@
 #include "oxrmp/native_guest_dialogue.hpp"
 #include "guest_story_native.hpp"
 #include "oxrmp/checkpoint_transfer.hpp"
+class CGameTask;
 namespace oxrmp::typed_stock_quest::native {
 // Native owner-frame guard visible to checkpoint/teardown paths. Not a
 // general role permission and does not suppress our own canonical readback.
@@ -74,4 +75,13 @@ bool conversation_update_remote(Endpoint&,const checkpoint_transfer::NativeRecei
     const RemoteHandoffProvider& handoff={})noexcept;
 void conversation_cancel_managed(const observer_control::Lease&)noexcept;
 bool poisoned()noexcept;
+// The original stock task manager can earn a previously claimed fixed
+// member reward on a later owner frame. Only its actual native root enters
+// this callback; no packet carries a task ID or amount for mutation.
+int dynamic_reward_due(CGameTask*,const char*,double,bool)noexcept;
+bool dynamic_reward_pending()noexcept;
+bool dynamic_reward_faulted()noexcept;
+void dynamic_reward_tick()noexcept;
+void dynamic_reward_verified_load(personal::Guid,const party_profile::World&,std::uint64_t)noexcept;
+void dynamic_reward_new_game()noexcept;
 }
