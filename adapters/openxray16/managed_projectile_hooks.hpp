@@ -13,7 +13,7 @@ namespace collide {struct ray_defs;struct rq_result;}
 namespace oxrmp::managed_projectile_native {
 // Numeric candidate only; the true native CForm/result is reborrowed for the
 // synchronous callback. Nothing lives in the stock deferred-event list.
-struct Candidate {std::uint64_t epoch{},birth{},step{};std::uint32_t frame{};std::uint16_t actor{},bone{},material{};float range{};};
+struct Candidate {std::uint64_t epoch{},birth{},step{};std::uint32_t frame{};std::uint16_t actor{},bone{},material{};float range{};std::uint32_t native_client{};personal::Guid member{};};
 struct Impact {float power{},ap{};Fvector direction{};};
 std::optional<managed_projectile::GuestTargetProbe> probe_guest_target(const managed_projectile::GuestBirth&,const SBullet&) noexcept;
 bool guest_transaction_current(const managed_projectile::GuestBirth&,const lifetime::Mark&) noexcept;

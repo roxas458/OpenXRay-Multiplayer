@@ -33,9 +33,10 @@ ordered(alias,'current_incarnation(npc,true,source,observed_epoch)','purpose!=po
         'npc.memory().visual().visible_right_now(g_actor)','canonical_incarnation(npc,true,source,observed_epoch)')
 attention=native.split('std::optional<policy::Vec> attention(',1)[1].split('bool owned_threat(',1)[0]
 assert 'stalker_sight_incarnation(npc,*source,purpose,frame.epoch)' in attention and 'IdleFacts facts{allowed_world(),incarnation!=0' in attention
-look=native.split('bool look_current(',1)[1].split('bool look(',1)[0]
-ordered(look,'stalker_sight_incarnation(npc,*source,purpose)','visit_managed_attention','Level().Objects.net_Find(id)!=&npc',
-        'HostAgentSource::bind(*g_actor)','stalker_sight_incarnation(npc,*current_source,purpose)!=incarnation','point=vector(*hit)')
+look=native.split('bool cohort_stalker_sight(',1)[1].split('bool look_current(',1)[0]
+ordered(look,'stalker_sight_incarnation(npc,*source,purpose,epoch)','select_sensory_point(npc','Level().Objects.net_Find(id)!=&npc',
+        'HostAgentSource::bind(*g_actor)','stalker_sight_incarnation(npc,*proof,purpose,epoch)!=incarnation','point=*result')
+assert 'return cohort_stalker_sight(npc,point,purpose)' in native
 assert 'look_current(npc,point,policy::Purpose::stock_sight)' in native
 assert 'look_current(npc,point,policy::Purpose::hostile_action)' in native
 weapon=native.split('CWeaponMagazined* stock_managed_weapon(',1)[1].split('bool ordinary_cartridge(',1)[0]

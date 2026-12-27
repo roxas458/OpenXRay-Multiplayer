@@ -31,7 +31,7 @@ for inc in ['stalker_movement_manager_smart_cover.h','stalker_alife_actions.h','
 assert 'CStalkerActionNoALife' in new and 'eWorldOperatorALifeEmulation' in new
 assert 'tfGetRelationType(&guest)' in new and 'form->_RayQuery' in new and 'ObjectSpace.RayPick' in new
 assert 'GetCommunityRelation(npc.Community(),guest.Community())' in new
-assert 'thread_local std::optional<Frame> hint;' in new
+assert 'thread_local std::vector<Frame> sensory_hints;' in new and 'thread_local std::optional<Frame> hint;' not in new
 assert all(word not in new for word in ('force_enemy','set_enemy','net_Relcase','spatial_register'))
 assert 'refresh_owner_frame();' in (root/'adapters/openxray16/runtime_impl.hpp').read_text()
 action=out[game/'stalker_alife_actions.cpp']
@@ -54,7 +54,7 @@ assert b'ShotPermit m_oxrmp_managed_fire{}' in out[game/'WeaponMagazined.h']
 for fact in ('source->owns(npc,true)','stock->ID_Parent!=npc.ID()','stock->owner!=&source->local','item->m_pInventory!=&npc.inventory()',
              'typeid(*weapon)==typeid(CWeaponPM)','typeid(*weapon)==typeid(CWeaponFORT)','typeid(*weapon)==typeid(CWeaponHPSA)',
              'managed_projectile_ready(guest,pose,solved.step)','form->Owner()!=static_cast<const IGameObject*>(&guest)',
-             'npc.g_fireParams(&weapon,origin,direction)','live->incarnation==permit.incarnation','hint->actor.birth!=permit.birth','u32(Device.dwTimeGlobal-permit.issued)>250',
+             'npc.g_fireParams(&weapon,origin,direction)','live->incarnation==permit.incarnation','live->same_source(permit)','u32(Device.dwTimeGlobal-permit.issued)>250',
              'if(!npc.OXRMP_ManagedWeaponThreat())return true;','if(!owned_threat(npc))return false;', 'if(!permit.active())return true;'):
     assert fact in new, fact
 assert 'FireTrace(' not in new and 'u_EventSend(' not in new and 'AddBullet(' not in new
@@ -177,7 +177,7 @@ assert 'allowed=(std::min)(allowed,(std::min)(v.cap,24.));' in policy
 identity=new.split('std::uint64_t canonical_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
 for fact in ('source.owns(obj,stalker)','source.birth(obj,stalker)','scan.agents.same_birth(obj.ID(),witness)','scan.local_scan_complete'):
     assert fact in identity, fact
-assert 'if((!hint&&!observed_epoch)||!source.owns(obj,stalker))return 0;' in identity
+assert 'if((sensory_hints.empty()&&!observed_epoch)||!source.owns(obj,stalker))return 0;' in identity
 assert 'return canonical_incarnation(obj,stalker,source,observed_epoch);' in identity
 visible=new.split('std::optional<policy::Vec> direct_guest_view(')[1].split('std::uint64_t canonical_incarnation(')[0]
 for fact in ('form->Owner()!=static_cast<const IGameObject*>(&guest)','rig->LL_GetBoneVisible(u16(hit.element))','form->_RayQuery','ObjectSpace.RayPick'):

@@ -29,11 +29,11 @@ for fact in ('solved.step==frame.step','native_guest_actor::same_identity(frame.
              'guest.ID()==pose.id','entity.ID==pose.id','!guest.spatial.node_ptr','!Level().Objects.net_Find(guest.ID())'):
     assert fact in exact,fact
 refresh=native[native.index('void refresh_owner_frame()'):native.index('bool look_current(')]
-for fact in ('visit_managed_attention','solved.step,g_pGameLevel','exact_frame_body(guest,entity,pose,solved,frame)',
+for fact in ('visit_managed_sensory_party','solved.step,g_pGameLevel','exact_frame_body(guest,entity,pose,solved,frame)',
              'form->Owner()!=static_cast<const IGameObject*>(&guest)','form->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame)',
-             'if(current&&observed)hint=std::move(observed)'):
+             'if(complete&&!malformed&&!collected.empty())sensory_hints=std::move(collected)'):
     assert fact in refresh,fact
-assert refresh.index('exact_frame_body(')<refresh.index('form->OXRMP_RefreshManagedProjectile(')<refresh.index('hint=std::move(observed)')
+assert refresh.index('exact_frame_body(')<refresh.index('form->OXRMP_RefreshManagedProjectile(')<refresh.index('sensory_hints=std::move(collected)')
 for beginning,ending in (('std::optional<SelectedThreat> select_monster_threat(','bool monster_threat('),('bool monster_notice(','bool stock_melee_marker('),('bool stock_melee_marker(',None)):
     part=native[native.index(beginning):native.index(ending) if ending else len(native)]
     assert 'exact_frame_body(guest,entity,pose,solved,frame)' in part,beginning

@@ -19,13 +19,13 @@ bool sight_look(CAI_Stalker&,Fvector&) noexcept;
 enum class WeaponGoal {none,ready,fire};
 struct ShotPermit {
     std::uint64_t epoch{},birth{},incarnation{};
-    std::uint32_t issued{};
+    std::uint32_t issued{},native_client{};
     std::uint16_t guest{},npc{},weapon{};
     bool spent{};
-    bool active()const noexcept{return epoch&&birth&&incarnation;}
+    bool active()const noexcept{return epoch&&birth&&incarnation&&native_client;}
     bool same_source(const ShotPermit& b)const noexcept{
         return active()&&b.active()&&epoch==b.epoch&&birth==b.birth&&incarnation==b.incarnation&&
-            guest==b.guest&&npc==b.npc&&weapon==b.weapon;
+            guest==b.guest&&npc==b.npc&&weapon==b.weapon&&native_client==b.native_client;
     }
 };
 WeaponGoal weapon_goal(CAI_Stalker&,CInventoryItem*) noexcept;

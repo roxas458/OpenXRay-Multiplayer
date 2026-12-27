@@ -60,7 +60,6 @@ struct Frame {native_guest_actor::Observation actor;std::string profile,specific
 // Only the real Level owner-frame can populate this thread-local hint. AI
 // worker threads have no hint and do not touch the native runtime/Endpoint.
 // This hint contains NO game object pointer and grants no live ownership.
-thread_local std::optional<Frame> hint;
 thread_local std::vector<Frame> sensory_hints;
 policy::Vec vec(const Fvector& v){return {v.x,v.y,v.z};}
 Fvector vector(const policy::Vec& v){return Fvector().set(float(v[0]),float(v[1]),float(v[2]));}
@@ -105,7 +104,7 @@ std::optional<policy::Vec> direct_guest_view(CCustomMonster& npc,const CActor& g
 }
 // Observation identity alone is not a native gameplay mutation gate.
 std::uint64_t canonical_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source,std::uint64_t observed_epoch=0){
-    const auto epoch=observed_epoch?observed_epoch:(hint?hint->epoch:0);
+    const auto epoch=observed_epoch?observed_epoch:(!sensory_hints.empty()?native::connection_epoch():0);
     if(!epoch||epoch!=native::connection_epoch())return 0;
     const auto& scan=campaign_native::state();const auto row=scan.agents.slots.find(obj.ID());
     const auto witness=source.birth(obj,stalker);
@@ -116,7 +115,7 @@ std::uint64_t canonical_incarnation(CGameObject& obj,bool stalker,const campaign
     return row->second.id;
 }
 std::uint64_t current_incarnation(CGameObject& obj,bool stalker,const campaign_native::HostAgentSource& source,std::uint64_t observed_epoch=0){
-    if((!hint&&!observed_epoch)||!source.owns(obj,stalker))return 0; // mutation remains exact direct stock factory only
+    if((sensory_hints.empty()&&!observed_epoch)||!source.owns(obj,stalker))return 0; // mutation remains exact direct stock factory only
     return canonical_incarnation(obj,stalker,source,observed_epoch);
 }
 CStalkerActionNoALife* idle_action(CAI_Stalker& npc){
@@ -202,9 +201,9 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
     if(hit&&noticed_hostile)*noticed_hostile=hostile;
     return hit;
 }
-bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&hint&&idle_action(npc);}
+bool owned_threat(CAI_Stalker& npc){return npc.OXRMP_ManagedWeaponThreat()&&!sensory_hints.empty()&&idle_action(npc);}
 std::uint64_t source_incarnation(CAI_Stalker& npc){
-    if(!hint||!g_actor)return 0;
+    if(sensory_hints.empty()||!g_actor)return 0;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     return source?current_incarnation(npc,true,*source):0;
 }
@@ -257,32 +256,64 @@ bool stock_ready(CAI_Stalker& npc,CWeaponMagazined& weapon){
         std::count(inv.m_all.begin(),inv.m_all.end(),static_cast<CInventoryItem*>(&weapon))==1&&
         weapon.ready_to_kill()&&ordinary_cartridge(weapon);
 }
+bool sensory_current(const Frame&);
+bool sensory_near(const CCustomMonster&);
+struct StockRayHit {float range{};u16 bone{};};
+bool stock_ray_geometry(const CActor& guest,const Fvector& origin,const Fvector& direction,std::optional<StockRayHit>& hit){
+    hit.reset();auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());auto* rig=smart_cast<IKinematics*>(guest.Visual());
+    if(!form||!rig||form->Owner()!=static_cast<const IGameObject*>(&guest))return false;
+    collide::rq_results hits;
+    const collide::ray_defs ray(origin,direction,26.f,CDB::OPT_ONLYNEAREST,collide::rqtObject);
+    if(!form->_RayQuery(ray,hits))return !hits.r_count();
+    if(hits.r_count()!=1)return false;
+    const auto& first=*hits.r_begin();
+    if(first.O!=static_cast<const IGameObject*>(&guest)||first.element<0||std::uint32_t(first.element)>=rig->LL_BoneCount()||
+       !rig->LL_GetBoneVisible(u16(first.element))||!std::isfinite(first.range)||first.range<=EPS_L||first.range>ray.range)return false;
+    const auto material=rig->LL_GetData(u16(first.element)).game_mtl_idx;
+    if(material==UINT16_MAX||material>=GMLib.CountMaterial()||!GMLib.GetMaterialByIdx(material))return false;
+    hit=StockRayHit{first.range,u16(first.element)};return true;
+}
 std::optional<ShotPermit> actual_ray(CAI_Stalker& npc,CWeaponMagazined& weapon,const Fvector& origin,const Fvector& direction){
-    if(!hint||!_valid(origin)||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L))return {};
-    // Reborrow the same role and actual solved guest body for this precise
-    // stock ray. Never aim by replacing the stock ray or create a synthetic
-    // projectile. Actual bullet probabilities/dispersion and hit effect are
-    // still evaluated by the existing stock projectile owner bridge.
+    if(!sensory_near(npc)||!_valid(origin)||!_valid(direction)||!fsimilar(direction.square_magnitude(),1.f,EPS_L)||
+       !Level().ObjectSpace.GetBoundingVolume().contains(origin))return {};
     const auto incarnation=source_incarnation(npc);if(!incarnation)return {};
-    const auto frame=*hint;std::optional<ShotPermit> captured;
-    const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-        const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-        if(!attention(npc,guest,entity,pose,solved,frame)||!native_guest_host_runtime::managed_projectile_ready(guest,pose,solved.step))return;
-        auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());auto* rig=smart_cast<IKinematics*>(guest.Visual());
-        if(!form||!rig||form->Owner()!=static_cast<const IGameObject*>(&guest))return;
-        const auto& bounds=Level().ObjectSpace.GetBoundingVolume();if(!bounds.contains(origin))return;
-        collide::rq_results hits;
-        const collide::ray_defs ray(origin,direction,26.f,CDB::OPT_ONLYNEAREST,collide::rqtObject);
-        if(!form->_RayQuery(ray,hits)||hits.r_count()!=1)return;
-        const auto& hit=*hits.r_begin();
-        if(hit.O!=static_cast<const IGameObject*>(&guest)||hit.element<0||std::uint32_t(hit.element)>=rig->LL_BoneCount()||
-           !rig->LL_GetBoneVisible(u16(hit.element))||!std::isfinite(hit.range)||hit.range<=EPS_L||hit.range>ray.range)return;
-        collide::rq_result obstruction{};
-        if(Level().ObjectSpace.RayPick(origin,direction,hit.range+.001f,
-            collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc))return;
-        captured=ShotPermit{frame.epoch,pose.birth,incarnation,Device.dwTimeGlobal,pose.id,npc.ID(),weapon.ID()};
+    const auto source_id=npc.ID();const auto weapon_id=weapon.ID();
+    // Work on the exact native stock fire ray -- not an invented aim or
+    // target pointer. Collect every actual private intersection BEFORE
+    // applying the existing hostile/equipment receiver readiness gate.
+    struct RayCandidate{observer_control::Lease lease;Frame frame;StockRayHit hit;bool hostile{};};
+    const auto frames=sensory_hints;std::array<bool,bootstrap::max_managed_guests> seen{};
+    std::vector<RayCandidate> found;found.reserve(frames.size());bool malformed=false;
+    const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+        std::size_t n=0;while(n<frames.size()&&!native_guest_actor::same_identity(frames[n].actor,pose))++n;
+        if(n==frames.size()||seen[n]||!sensory_current(frames[n])||!exact_frame_body(guest,entity,pose,solved,frames[n])){malformed=true;return;}
+        std::optional<StockRayHit> hit;
+        if(!stock_ray_geometry(guest,origin,direction,hit)){malformed=true;return;}
+        seen[n]=true;
+        if(hit)found.push_back({lease,frames[n],*hit,attention(npc,guest,entity,pose,solved,frames[n]).has_value()});
     });
-    if(!current||!captured||!allowed_world()||!idle(npc)||native::connection_epoch()!=captured->epoch||source_incarnation(npc)!=incarnation)return {};
+    if(!current||malformed||found.empty()||sensory_hints.size()!=frames.size()||!allowed_world()||
+       Level().Objects.net_Find(source_id)!=&npc||Level().Objects.net_Find(weapon_id)!=&weapon||!idle(npc)||source_incarnation(npc)!=incarnation)return {};
+    for(std::size_t n=0;n<frames.size();++n)if(!seen[n]||!sensory_current(sensory_hints[n])||sensory_hints[n].step!=frames[n].step||
+       sensory_hints[n].at!=frames[n].at||!native_guest_actor::same_identity(sensory_hints[n].actor,frames[n].actor))return {};
+    const auto best=std::min_element(found.begin(),found.end(),[](const auto& a,const auto& b){return a.hit.range<b.hit.range;});
+    for(auto i=found.begin();i!=found.end();++i)if(i!=best&&i->hit.range<=best->hit.range+.001f)return {};
+    if(!best->hostile)return {}; // a different nearer private body blocks this original stock ray
+    collide::rq_result obstruction{};
+    if(Level().ObjectSpace.RayPick(origin,direction,best->hit.range+.001f,
+        collide::rq_target(collide::rqtStatic|collide::rqtObject|collide::rqtObstacle),obstruction,&npc))return {};
+    std::optional<ShotPermit> captured;
+    const bool exact=native_guest_host_runtime::with_managed_projectile_member(best->lease,[&](auto& registry,const CActor& guest,
+        const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
+        const auto& frame=best->frame;std::optional<StockRayHit> hit;
+        if(!lease.same_lifetime(best->lease)||!sensory_current(frame)||!exact_frame_body(guest,entity,pose,solved,frame)||
+           !stock_ray_geometry(guest,origin,direction,hit)||!hit||hit->range!=best->hit.range||hit->bone!=best->hit.bone||
+           !attention(npc,guest,entity,pose,solved,frame)||!registry.managed_projectile_ready(guest,pose,solved.step))return;
+        captured=ShotPermit{frame.epoch,pose.birth,incarnation,Device.dwTimeGlobal,pose.native_client,pose.id,npc.ID(),weapon.ID()};
+    });
+    if(!exact||!captured||!allowed_world()||!idle(npc)||Level().Objects.net_Find(source_id)!=&npc||
+       Level().Objects.net_Find(weapon_id)!=&weapon||native::connection_epoch()!=captured->epoch||source_incarnation(npc)!=incarnation)return {};
     return captured;
 }
 std::optional<ShotPermit> fire_parameter_proof(CAI_Stalker& npc,CWeaponMagazined& weapon){
@@ -294,32 +325,16 @@ std::optional<ShotPermit> fire_parameter_proof(CAI_Stalker& npc,CWeaponMagazined
 }
 void clear() noexcept {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
-    hint.reset();sensory_hints.clear();
+    sensory_hints.clear();
 #endif
 }
 void refresh_owner_frame() noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     clear();try{
         if(!allowed_world())return;
-        std::optional<Frame> observed;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){
-            const auto seed=managed_relation::source(entity);if(!seed||!managed_relation::matches(guest,*seed))return;
-            const Frame frame{pose,seed->profile.c_str(),seed->specific.c_str(),seed->community,seed->rank,seed->reputation,
-                native::connection_epoch(),solved.step,g_pGameLevel,pSettings,Clock::now()};
-            if(!exact_frame_body(guest,entity,pose,solved,frame))return;
-            auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());
-            if(!form||form->Owner()!=static_cast<const IGameObject*>(&guest)||!guest.Visual()->dcast_PKinematics())return;
-            // Same actual stock CForm cache as native projectile contact.
-            // Refresh once after this real managed pose, before any AI hint.
-            form->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame);
-            observed=frame;
-        });
-        if(current&&observed)hint=std::move(observed);
-        // Separate full-party sight cache. Ordinary melee may select from
-        // this exact cohort, but only its separately reborrowed stock
-        // marker/condition receiver grants the owning body's receipt.
-        // The singular stock firearm hint is not changed.
+        // A complete actual native body cohort feeds both the read-only
+        // sights and independently reborrowed stock firearm/melee receipts.
+        // No singular first-owner attack hint remains.
         std::vector<Frame> collected;bool malformed=false;
         const bool complete=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
@@ -423,10 +438,10 @@ template<class Probe>std::optional<Fvector> select_sensory_point(CCustomMonster&
     });
     return selected?std::optional<Fvector>(selected->point):std::nullopt;
 }
-bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point){
+bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point,policy::Purpose purpose=policy::Purpose::stock_sight){
     if(!sensory_near(npc)||!idle(npc))return false;
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-    const auto epoch=native::connection_epoch();const auto purpose=policy::Purpose::stock_sight;
+    const auto epoch=native::connection_epoch();
     const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose,epoch):0;if(!incarnation)return false;
     const auto id=npc.ID();
     const auto result=select_sensory_point(npc,[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,const auto& pose,const auto& solved,const Frame& frame){
@@ -441,24 +456,7 @@ bool cohort_stalker_sight(CAI_Stalker& npc,Fvector& point){
 bool look_current(CAI_Stalker& npc,Fvector& point,policy::Purpose purpose) noexcept{
     try{
         if(purpose==policy::Purpose::stock_sight)return cohort_stalker_sight(npc,point);
-        const auto now=Clock::now();if(!hint||now<hint->at||now-hint->at>=std::chrono::milliseconds(250))return false;
-        // Same owner thread, actual live world. No foreign thread reads.
-        if(!allowed_world()||hint->epoch!=native::connection_epoch()||hint->level!=g_pGameLevel||hint->settings!=pSettings||!idle(npc))return false;
-        const auto& p=hint->actor.body.position;
-        const auto approx=Fvector().set(p[0]*.01f,p[1]*.01f,p[2]*.01f);
-        if(npc.Position().distance_to_sqr(approx)>26.f*26.f)return false; // optimization only, not perception
-        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
-        const auto incarnation=source?stalker_sight_incarnation(npc,*source,purpose):0;
-        if(!incarnation)return false;
-        const auto id=npc.ID();const auto frame=*hint;std::optional<policy::Vec> hit;
-        const bool current=native_guest_host_runtime::visit_managed_attention([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
-            const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){hit=attention(npc,guest,entity,pose,solved,frame,purpose);});
-        if(!current||!hit||!allowed_world()||Level().Objects.net_Find(id)!=&npc||!idle(npc))return false;
-        // Reborrow after visiting the private owner; a despawn/reused ID,
-        // new source or changed ordinary stock state withdraws the point.
-        const auto current_source=campaign_native::HostAgentSource::bind(*g_actor);
-        if(!current_source||stalker_sight_incarnation(npc,*current_source,purpose)!=incarnation)return false;
-        point=vector(*hit);return _valid(point);
+        return cohort_stalker_sight(npc,point,purpose);
     }catch(...){return false;}
 }
 #endif
@@ -513,12 +511,12 @@ bool permit_stock_shot(CWeaponMagazined& weapon,const ShotPermit& permit,const F
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!permit.active())return true; // ordinary solo and host gunfire unchanged
-        if(permit.spent||u32(Device.dwTimeGlobal-permit.issued)>250||!hint||hint->epoch!=permit.epoch||hint->actor.birth!=permit.birth||hint->actor.id!=permit.guest)return false;
+        if(permit.spent||u32(Device.dwTimeGlobal-permit.issued)>250||sensory_hints.empty()||native::connection_epoch()!=permit.epoch)return false;
         auto* npc=smart_cast<CAI_Stalker*>(weapon.H_Parent());
         if(!npc||npc->ID()!=permit.npc||weapon.ID()!=permit.weapon||!owned_threat(*npc))return false;
         Fvector point{};if(!look(*npc,point)||stock_managed_weapon(*npc,&weapon)!=&weapon||!stock_ready(*npc,weapon))return false;
         const auto live=actual_ray(*npc,weapon,origin,direction);
-        return live&&live->epoch==permit.epoch&&live->birth==permit.birth&&live->incarnation==permit.incarnation&&live->guest==permit.guest&&live->npc==permit.npc&&live->weapon==permit.weapon;
+        return live&&live->same_source(permit)&&live->incarnation==permit.incarnation&&live->native_client==permit.native_client;
     }catch(...){return false;}
 #else
     (void)weapon;(void)permit;(void)origin;(void)direction;return true;

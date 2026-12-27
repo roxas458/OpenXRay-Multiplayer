@@ -469,6 +469,11 @@ public:
     // stock zone and melee receipts. Its callback is owner-thread-only;
     // it does not mint damage authority. Melee still independently checks
     // its original animation marker and Registry::melee_owner.
+    template<class Visitor>bool with_managed_projectile_member(const Lease& expected,Visitor&& inspect){
+        // Same exact native member borrow; only Registry's stock projectile
+        // receiver can accept the actual typed native impact.
+        return with_managed_zone_member(expected,std::forward<Visitor>(inspect));
+    }
     template<class Visitor>bool with_managed_melee_member(const Lease& expected,Visitor&& inspect){
         return with_managed_zone_member(expected,std::forward<Visitor>(inspect));
     }
@@ -548,6 +553,9 @@ inline bool record_managed_melee(const CActor& actor,const native_guest_actor::O
 }
 template<class Visitor>inline bool with_managed_zone_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
     try{return runtime().with_managed_zone_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
+}
+template<class Visitor>inline bool with_managed_projectile_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
+    try{return runtime().with_managed_projectile_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
 }
 template<class Visitor>inline bool with_managed_melee_member(const observer_control::Lease& lease,Visitor&& inspect)noexcept{
     try{return runtime().with_managed_melee_member(lease,std::forward<Visitor>(inspect));}catch(...){return false;}
