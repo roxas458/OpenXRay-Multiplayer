@@ -92,7 +92,20 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                 if(auto* anim=actor.Visual()->dcast_PKinematicsAnimated())
                     if(auto* bones=actor.Visual()->dcast_PKinematics())
                         gait=stock_party_gait::observe(*anim,*bones,initial.sample,direction);
-                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue,gait};
+                party_gait::Torso torso{};
+                // Reborrow actual exact native custody after the paid action
+                // overlay was selected. No guessed weapon group or posture.
+                if(gear&&gear->stock.kind==nc::Kind::idle&&!gear->stock.clip&&!gear->stock.zoom)
+                    if(const auto actual=managed_weapon_visual::sample(actor,pose)){
+                        const bool empty=!actual->held&&!gear->held&&!gear->native_item;
+                        const bool held=actual->held&&actual->held->held==gear->held&&actual->held->model==gear->stock.held_model&&
+                            actual->held->addons==gear->addons&&actual->held->native_item==gear->native_item;
+                        if(empty||held)if(auto* anim=actor.Visual()->dcast_PKinematicsAnimated())
+                            if(auto* bones=actor.Visual()->dcast_PKinematics())
+                                torso=stock_party_gait::observe_torso(*anim,*bones,initial.sample,
+                                    held?std::optional<stock_weapon_animation::State>(actual->held->state):std::nullopt);
+                    }
+                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue,gait,torso};
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();

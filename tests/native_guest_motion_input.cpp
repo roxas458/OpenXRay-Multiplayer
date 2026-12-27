@@ -462,6 +462,40 @@ int main(){
     const auto withdrawn_bytes=rp::wire::encode(withdrawn_gait);CHECK(withdrawn_bytes[2]==3);
     CHECK(gait_mirror.apply(withdrawn_gait,receive+milliseconds(100)));
     CHECK(gait_mirror.fresh(receive+milliseconds(100))->stamps.at(21).gait==Gait::unknown);
+    // Genuine stock ordinary torso hold independently follows the
+    // actual same-row gear, not a received stance or a requested action.
+    using Hold=party_gait::Hold;
+    auto torso_frame=gait_frame;
+    torso_frame.gear->rows[0].stock.kind=nc::Kind::idle;torso_frame.gear->rows[0].stock.clip=0;
+    torso_frame.stamps[0].action={};
+    torso_frame.stamps[0].torso={Hold::run,1,true};
+    torso_frame.gear->rows.push_back({nc::Domain::companion,22,66,99,20,23,0,{vo::Kind::idle,0,0,1000,false},0,{20,30,40},0});
+    torso_frame.gear->source_age_ms.push_back(20);
+    torso_frame.stamps[1].torso={Hold::empty,0,false};
+    CHECK(rp::valid(torso_frame));
+    CHECK(party_gait::torso_name(torso_frame.stamps[0].torso)=="cr_torso_1_aim_3");
+    CHECK(party_gait::torso_name(torso_frame.stamps[1].torso)=="norm_torso_0_aim_0");
+    const auto torso_token=party_gait::unpack(party_gait::pack(torso_frame.stamps[0].torso));
+    CHECK(!party_gait::unpack(255)&&torso_token&&*torso_token==torso_frame.stamps[0].torso);
+    const auto torso_bytes=rp::wire::encode(torso_frame);
+    CHECK(torso_bytes[2]==5&&torso_bytes.size()<=rp::wire::limit);
+    const auto torso_read=rp::wire::decode(torso_bytes.data(),torso_bytes.size());
+    CHECK(torso_read&&torso_read->stamps==torso_frame.stamps&&torso_read->own_action==gait_frame.own_action);
+    auto wrong_torso=torso_frame;wrong_torso.stamps[0].torso={Hold::empty,0,true};
+    CHECK(!rp::valid(wrong_torso)); // held row cannot claim empty hand
+    wrong_torso=torso_frame;wrong_torso.stamps[0].torso={Hold::run,1,false};CHECK(!rp::valid(wrong_torso));
+    wrong_torso=torso_frame;wrong_torso.gear->rows[0].stock.kind=nc::Kind::reload;
+    CHECK(!rp::valid(wrong_torso)); // cannot overwrite paid/actual action
+    rp::Mirror torso_mirror;CHECK(torso_mirror.apply(torso_frame,receive));
+    CHECK(torso_mirror.fresh(receive)->stamps.at(21).torso==torso_frame.stamps[0].torso);
+    const auto aged_hold=torso_mirror.fresh(receive+milliseconds(nc::view_ttl_ms));
+    CHECK(aged_hold&&aged_hold->poses&&aged_hold->stamps.at(21).torso.hold==Hold::unknown);
+    auto withdrawn_torso=torso_frame;
+    withdrawn_torso.serial=2;withdrawn_torso.poses->sequence=withdrawn_torso.gear->sequence=withdrawn_torso.names->sequence=2;
+    withdrawn_torso.stamps[0].torso=withdrawn_torso.stamps[1].torso={};
+    const auto withdrawn_torso_bytes=rp::wire::encode(withdrawn_torso);CHECK(withdrawn_torso_bytes[2]==4);
+    CHECK(torso_mirror.apply(withdrawn_torso,receive+milliseconds(nc::view_ttl_ms+10)));
+    CHECK(torso_mirror.fresh(receive+milliseconds(nc::view_ttl_ms+10))->stamps.at(21).torso.hold==Hold::unknown);
     auto wrong_section=fort;wrong_section.gear->rows[0].held=section_id("wpn_pm");CHECK(!rp::valid(wrong_section));
     wrong_section=fort;wrong_section.own_action.section=native_weapon::Section::ak74u_snag;CHECK(!rp::valid(wrong_section));
     auto changed_type=fort;changed_type.serial=3;changed_type.poses->sequence=changed_type.gear->sequence=changed_type.names->sequence=3;

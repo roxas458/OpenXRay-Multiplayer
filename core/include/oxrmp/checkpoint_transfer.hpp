@@ -14,11 +14,11 @@ namespace oxrmp {class Endpoint;}
 namespace oxrmp::checkpoint_transfer {
 using Digest=checkpoint_digest::Digest;
 using Clock=std::chrono::steady_clock;
-// OCP4: negotiate the checkpoint-only lane layout and exact OG4 gait vocabulary, not the ordinary 3-channel
+// OCP5: negotiate the checkpoint-only lane layout and exact OG5 gait/torso vocabulary, not the ordinary 3-channel
 // session's wire version. ENet's fragmented unreliable sequence is per
 // channel; unrelated completed snapshots must not retire each other's partial
 // fragments. Wishes and party snapshots only share opposite directions.
-constexpr std::uint32_t capability=0x4f435034u;
+constexpr std::uint32_t capability=0x4f435035u;
 constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,detail_channels=5,
     death_channel=8,props_channel=9,weather_channel=10,channel_count=11;
 static_assert(detail_channel+detail_channels==death_channel,"OD uses exactly the bounded presentation-page range");

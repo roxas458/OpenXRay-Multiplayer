@@ -86,6 +86,7 @@ class Mesh final:public SpatialBase,public RenderableBase {
     bool animated_=false,gait_attempted_=false,moving_=false;Direction moving_direction_=Direction::forward;
     party_gait::Gait party_gait_=party_gait::Gait::unknown;Direction party_gait_direction_=Direction::forward;
     visual_overlay::PartMask party_leg_parts_{};
+    party_gait::Torso party_torso_{};visual_overlay::PartMask party_torso_parts_{};
     const bool monster_model_;
     std::atomic<std::uint64_t>& submitted_;
     visual_overlay::RenderHandover observed_;
@@ -167,6 +168,32 @@ class Mesh final:public SpatialBase,public RenderableBase {
         // an optional gait witness. The normal fallback owns only free legs.
         retire_parts(anim,visual_overlay::PartMask(party_leg_parts_&~observed_.active_parts()&~creature_cycle_.active_parts()));
         party_leg_parts_=0;
+    }
+
+    bool play_party_torso(IKinematicsAnimated& anim,IKinematics& bones,party_gait::Torso torso,
+            unsigned held_slot,const visual_overlay::Row* gear){
+        if(!gear||!gear->actual||gear->actual->kind!=visual_overlay::Kind::idle||gear->actual->clip||gear->actual->zoom||
+           torso.slot!=held_slot||(torso.hold==party_gait::Hold::empty)!=!gear->held)return false;
+        const auto clip=stock_party_gait::resolve_torso(anim,bones,torso);if(!clip)return false;
+        const auto part=visual_overlay::PartMask(1u<<clip->part);
+        if(motion_parts(anim,bones,clip->id)!=part||(observed_.active_parts()&part)||(creature_cycle_.active_parts()&part)||
+           (party_leg_parts_&part))return false;
+        const auto count=anim.LL_PartBlendsCount(clip->part);if(count>32)return false;
+        bool playing=false;
+        for(u32 n=0;n<count;++n){
+            const auto* blend=anim.LL_PartBlend(clip->part,n);
+            if(!blend||blend->Callback||blend->CallbackParam)return false;
+            if(blend->playing&&blend->blend_state()==CBlend::eAccrue&&blend->motionID==clip->id)playing=true;
+        }
+        if(!playing){
+            const auto* blend=anim.PlayCycle(clip->part,clip->id,animated_?TRUE:FALSE,nullptr,nullptr);
+            if(!blend||blend->motionID!=clip->id||blend->Callback||blend->CallbackParam)return false;
+        }
+        party_torso_parts_=part;return true;
+    }
+    void retire_party_torso(IKinematicsAnimated& anim){
+        retire_parts(anim,visual_overlay::PartMask(party_torso_parts_&~party_leg_parts_&~observed_.active_parts()&~creature_cycle_.active_parts()));
+        party_torso_parts_=0;
     }
 
     // Correct only an already started renderer-owned ordinary finite
@@ -289,7 +316,8 @@ public:
         const native_npc_perception::CreatureCycle* cycle=nullptr,std::uint32_t cycle_sequence=0,std::uint16_t known_age_ms=0,
         const native_npc_perception::ExtraCycles* extra=nullptr,const native_npc_perception::SightPose* sight=nullptr,
         const remote_live_scene::DeathPresentation* remote_death=nullptr,
-        party_gait::Gait gait=party_gait::Gait::unknown,Direction gait_direction=Direction::forward){
+        party_gait::Gait gait=party_gait::Gait::unknown,Direction gait_direction=Direction::forward,
+        party_gait::Torso torso={}){
         if(!skeletal()||(remote_death&&(!overlay||!supports_remote_death(*overlay,*remote_death)))){hide();return;}
         renderable.xform.identity();
         // Host sends atan2(forward.x,forward.z); form the basis explicitly so
@@ -343,9 +371,10 @@ public:
             const bool native_full=native_cycle&&monster_model_;
             if(!party_gait::looping_move(gait))gait_direction=Direction::forward;
             const bool gait_changed=gait!=party_gait_||gait_direction!=party_gait_direction_;
+            const bool torso_changed=torso!=party_torso_;
             // Real humanoid pairs own only their respective authored parts. Preserve
             // exact held/action torso parts and the old disjoint gait fallback.
-            if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed||gait_changed)){
+            if(!native_full&&!death&&(!gait_attempted_||moving!=moving_||direction!=moving_direction_||changed||held_changed||gait_changed||torso_changed)){
                 bool started=false;
                 const auto try_cycles=[&](const auto& cycles){
                     for(auto* cycle:cycles){
@@ -373,13 +402,17 @@ public:
                 }
                 // Only a locally available stock humanoid aim/idle fallback.
                 // Never impose actor torso partitions on a mutant skeleton.
-                if(!monster_model_&&(overlay||changed||held_changed||retired_native)&&
-                   (!animated_||changed||held_changed||retired_native)&&(!local_action_.valid()||(!death&&!held_slot))){
+                const bool exact_torso=!monster_model_&&torso.hold!=party_gait::Hold::unknown&&
+                    play_party_torso(*anim,*bones,torso,held_slot,overlay);
+                if(exact_torso)started=true;
+                else if(party_torso_parts_)retire_party_torso(*anim);
+                if(!exact_torso&&!monster_model_&&(overlay||changed||held_changed||retired_native||torso_changed)&&
+                   (!animated_||changed||held_changed||retired_native||torso_changed)&&(!local_action_.valid()||(!death&&!held_slot))){
                     const auto name=held_slot?std::string("norm_torso_")+std::to_string(held_slot)+"_aim_1":"norm_torso_0_aim_0";
                     const auto idle=anim->ID_Cycle_Safe(name.c_str());started=play_gait(*anim,*bones,idle,TRUE)||started;
                 }
                 if(started)animated_=true;
-                gait_attempted_=true;moving_=moving;moving_direction_=direction;party_gait_=gait;party_gait_direction_=gait_direction;
+                gait_attempted_=true;moving_=moving;moving_direction_=direction;party_gait_=gait;party_gait_direction_=gait_direction;party_torso_=torso;
             }
             // Play only on observed state/clip change; repeated reliable
             // snapshots must not retrigger a one-shot reload/death animation.
@@ -694,18 +727,19 @@ class Scene final {
             }
             std::optional<visual_overlay::Row> exact;
             if(const auto* observed=native_combat::match(combat,native_combat::Domain::companion,row.visual,row.model))exact=native_combat::overlay(*observed);
-            std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;
+            std::uint64_t paid=0;auto gait=party_gait::Gait::unknown;party_gait::Torso torso{};
             if(paid_party){
                 const auto stamp=paid_party->stamps.find(row.visual);
                 if(stamp!=paid_party->stamps.end()){
                     if(party_gait::matches(stamp->second.gait,row.moving,row.direction))gait=stamp->second.gait;
+                    if(exact&&party_gait::valid(stamp->second.torso))torso=stamp->second.torso;
                     if(exact&&exact->clip&&stamp->second.action.serial&&
                        exact->actual&&exact->actual->held_model==stamp->second.action.held_model&&exact->held==native_pm_presentation::held_section(stamp->second.action)&&
                        exact->addons_known&&native_pm_presentation::matches_visual_addons(stamp->second.action,exact->addons))paid=stamp->second.action.serial;
                 }
             }
             if(e.mesh)e.mesh->place(position(shown->pose),shown->pose.yaw,shown->moving,shown->direction,exact?&*exact:nullptr,paid,
-                nullptr,0,0,nullptr,nullptr,nullptr,gait,row.direction);
+                nullptr,0,0,nullptr,nullptr,nullptr,gait,row.direction,torso);
         }
         for(auto it=companions_.begin();it!=companions_.end();)if(!seen.count(it->first))it=companions_.erase(it);else ++it;
         const auto n=submitted_companions_.load(std::memory_order_relaxed);
@@ -1191,7 +1225,7 @@ private:
                slot->second<2||slot->second>bootstrap::max_managed_guests+1||!slots.insert(slot->second).second||
                !s->second.birth||!s->second.role||!s->second.step||s->second.birth==installed.scope.identity.birth||
                s->second.role==installed.solved.role||!native_pm_presentation::valid(s->second.action)||
-               !party_gait::matches(s->second.gait,row.moving,row.direction))return {};
+               !party_gait::matches(s->second.gait,row.moving,row.direction)||!party_gait::valid(s->second.torso))return {};
         }
         if(p.gear){
             if(!nc::valid(*p.gear)||!nc::timed_snapshot(p.gear->op)||p.gear->sequence!=p.serial||

@@ -17,6 +17,7 @@ struct Source {
     std::optional<nc::ManagedSample> gear;Clock::time_point at;
     native_pm_presentation::Cue action{};
     party_gait::Gait gait=party_gait::Gait::unknown;
+    party_gait::Torso torso{};
 };
 inline bool valid(const Source& s){
     if(!s.lease.alive()||!s.role.alive()||!native_guest_actor::valid(s.actor)||!nr::valid(s.acknowledged)||
@@ -30,6 +31,11 @@ inline bool valid(const Source& s){
        s.direction>Direction::right||!party_gait::matches(s.gait,s.solved.sample.moving,s.direction,
         s.solved.sample.stance!=ns::Stance::standing,s.solved.sample.stance==ns::Stance::low,
         s.solved.sample.grounded,s.solved.sample.at_wall))return false;
+    if(!party_gait::valid(s.torso))return false;
+    if(s.torso.hold!=party_gait::Hold::unknown&&(!s.gear||
+       s.torso.crouch!=(s.solved.sample.stance!=ns::Stance::standing)||
+       s.gear->stock.kind!=nc::Kind::idle||s.gear->stock.clip||s.gear->stock.zoom||
+       (s.torso.hold==party_gait::Hold::empty)!=!s.gear->held))return false;
     if(!native_pm_presentation::valid(s.action)||(s.action.serial&&(!s.gear||s.gear->held!=native_pm_presentation::held_section(s.action)||
        s.gear->stock.held_model!=s.action.held_model||!native_pm_presentation::matches_visual_addons(s.action,s.gear->addons))))return false;
     if(s.gear){
@@ -67,7 +73,8 @@ inline bool valid(const Frame& f){
        (!f.complete&&(!f.poses->rows.empty()||!f.gear->rows.empty()||f.source_age_ms||f.own_action.serial)))return false;
     std::set<std::uint8_t> slots;std::set<std::uint64_t> births,roles;
     for(std::size_t n=0;n<f.stamps.size();++n){const auto& s=f.stamps[n];const auto& pose=f.poses->rows[n];
-        if(!party_gait::matches(s.gait,pose.moving,pose.direction)||s.slot<2||s.slot>bootstrap::max_managed_guests+1||!s.birth||!s.role||!s.step||
+        if(!party_gait::matches(s.gait,pose.moving,pose.direction)||!party_gait::valid(s.torso)||
+        (s.gait!=party_gait::Gait::unknown&&s.torso.hold!=party_gait::Hold::unknown&&party_gait::crouched(s.gait)!=s.torso.crouch)||s.slot<2||s.slot>bootstrap::max_managed_guests+1||!s.birth||!s.role||!s.step||
         s.birth==f.role.scope.identity.birth||s.role==f.role.solved.role||!native_pm_presentation::valid(s.action)||
         !slots.insert(s.slot).second||!births.insert(s.birth).second||!roles.insert(s.role).second)return false;}
     const auto index=[&](std::uint64_t id,std::uint64_t model)->std::optional<std::size_t>{
@@ -79,6 +86,12 @@ inline bool valid(const Frame& f){
         const auto& pose=f.poses->rows[*key];const auto& stamp=f.stamps[*key];
         if(row.birth!=stamp.birth||row.role!=stamp.role||row.step!=stamp.step||row.cm!=pose.cm||row.yaw!=pose.yaw||
            f.gear->source_age_ms[i]>f.source_age_ms)return false;
+    }
+    for(std::size_t n=0;n<f.stamps.size();++n)if(f.stamps[n].torso.hold!=party_gait::Hold::unknown){
+        const auto& torso=f.stamps[n].torso;
+        const auto gear=std::find_if(f.gear->rows.begin(),f.gear->rows.end(),[&](const auto& g){return g.id==f.poses->rows[n].visual;});
+        if(gear==f.gear->rows.end()||gear->stock.kind!=nc::Kind::idle||gear->stock.clip||gear->stock.zoom||
+           (torso.hold==party_gait::Hold::empty)!=!gear->held)return false;
     }
     for(std::size_t n=0;n<f.stamps.size();++n)if(f.stamps[n].action.serial){
         const auto& cue=f.stamps[n].action;
@@ -95,9 +108,9 @@ namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t cue_width=20,typed_cue_width=cue_width+2,stamp_width=25+cue_width,limit=1199;
 static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
-    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+3)+typed_cue_width<=limit,
+    os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+4)+typed_cue_width<=limit,
     "Whole companion view must fit an unsequenced MTU packet");
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4);}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4||d[2]==5);}
 inline void cue_put(Bytes& out,const native_pm_presentation::Cue& cue,bool typed){
     c::put(out,cue.serial,8);c::put(out,cue.held_model,8);out.push_back(std::uint8_t(cue.kind));
     c::put(out,cue.age_ms,2);out.push_back(cue.empty_reload?1:0);if(typed)c::put(out,std::uint16_t(cue.section),2);
@@ -111,9 +124,10 @@ inline std::optional<native_pm_presentation::Cue> cue_get(c::Reader& r,bool type
 }
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
-    const bool gait_wire=std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.gait!=party_gait::Gait::unknown;});
+    const bool torso_wire=std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.torso.hold!=party_gait::Hold::unknown;});
+    const bool gait_wire=torso_wire||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.gait!=party_gait::Gait::unknown;});
     const bool typed=gait_wire||f.own_action.section!=native_weapon::Section::none||std::any_of(f.stamps.begin(),f.stamps.end(),[](const auto& stamp){return stamp.action.section!=native_weapon::Section::none;});
-    Bytes b{'O','G',std::uint8_t(gait_wire?4:typed?3:2),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
+    Bytes b{'O','G',std::uint8_t(torso_wire?5:gait_wire?4:typed?3:2),std::uint8_t(f.op)};c::put_token(b,f.checkpoint);c::put(b,f.request,8);c::put(b,f.serial,8);
     const auto role=nr::wire::encode(f.role);if(role.size()!=nr::wire::size)return {};b.insert(b.end(),role.begin(),role.end());
     const auto append=[&](const Bytes& part){if(part.empty()||part.size()>UINT16_MAX)return false;
         c::put(b,part.size(),2);b.insert(b.end(),part.begin(),part.end());return true;};
@@ -121,7 +135,7 @@ inline Bytes payload(const Frame& f){
     if(f.op==Op::snapshot){
         c::put(b,f.source_age_ms,2);b.push_back(f.complete?1u:0u);
         if(!append(os::wire::encode(*f.poses))||!append(nc::wire::encode(*f.gear)))return {};
-        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action,typed);if(gait_wire)b.push_back(std::uint8_t(s.gait));}
+        for(const auto& s:f.stamps){b.push_back(s.slot);c::put(b,s.birth,8);c::put(b,s.role,8);c::put(b,s.step,8);cue_put(b,s.action,typed);if(gait_wire)b.push_back(std::uint8_t(s.gait));if(torso_wire)b.push_back(party_gait::pack(s.torso));}
         cue_put(b,f.own_action,typed);
     }
     return b.size()+32<=limit?std::move(b):Bytes{};
@@ -140,11 +154,12 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
         if(r.n<3)return {};f.source_age_ms=std::uint16_t(r.get(2));const auto complete=r.get(1);if(complete>1)return {};f.complete=complete!=0;
         const auto poses=take();if(!poses)return {};f.poses=os::wire::decode(poses->d,poses->n);
         const auto gear=take();if(!gear)return {};f.gear=nc::wire::decode(gear->d,gear->n);
-        const bool gait_wire=d[2]==4;const bool typed=d[2]>=3;
-        if(!f.poses||f.poses->rows.size()>max_others||r.n!=(stamp_width+(typed?2:0)+(gait_wire?1:0))*f.poses->rows.size()+(typed?typed_cue_width:cue_width))return {};
+        const bool torso_wire=d[2]==5;const bool gait_wire=d[2]>=4;const bool typed=d[2]>=3;
+        if(!f.poses||f.poses->rows.size()>max_others||r.n!=(stamp_width+(typed?2:0)+(gait_wire?1:0)+(torso_wire?1:0))*f.poses->rows.size()+(typed?typed_cue_width:cue_width))return {};
         for(std::size_t i=0;i<f.poses->rows.size();++i){
             Stamp stamp{std::uint8_t(r.get(1)),r.get(8),r.get(8),r.get(8)};
-            const auto cue=cue_get(r,typed);if(!cue)return {};stamp.action=*cue;if(gait_wire)stamp.gait=party_gait::Gait(r.get(1));f.stamps.push_back(stamp);
+            const auto cue=cue_get(r,typed);if(!cue)return {};stamp.action=*cue;if(gait_wire)stamp.gait=party_gait::Gait(r.get(1));
+            if(torso_wire){const auto torso=party_gait::unpack(std::uint8_t(r.get(1)));if(!torso)return {};stamp.torso=*torso;}f.stamps.push_back(stamp);
         }
         const auto own=cue_get(r,typed);if(!own)return {};f.own_action=*own;
     }
@@ -190,7 +205,10 @@ public:
             p.gear=nc::presentation(std::make_shared<const nc::Frame>(*frame_->gear),elapsed);
             for(std::size_t i=0;i<frame_->stamps.size();++i){
                 const auto id=frame_->poses->rows[i].visual;
-                p.slots.emplace(id,frame_->stamps[i].slot);p.stamps.emplace(id,frame_->stamps[i]);
+                auto stamp=frame_->stamps[i];
+                if(stamp.torso.hold!=party_gait::Hold::unknown&&!nc::match(p.gear,nc::Domain::companion,id,frame_->poses->rows[i].model))
+                    stamp.torso={}; // independent expired gear never sustains an old hold
+                p.slots.emplace(id,stamp.slot);p.stamps.emplace(id,stamp);
             }}
         return std::make_shared<const PartyProjection>(std::move(p));
     }

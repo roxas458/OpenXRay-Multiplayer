@@ -66,7 +66,7 @@ mesh=read("adapters/openxray16/remote_npc_display.hpp")
 assert "PlaybackSet creature_cycle_" in mesh and "observed_.gait_parts(authored)&~creature_cycle_.active_parts()" in mesh
 ordered(mesh,"const auto* exact_extra=!monster_model_&&!death?extra:nullptr","creature_cycle_.update(","observed_.active_parts(),exact_extra",
         "const bool retired_native=creature_cycle_.take_retirement()","if(retired_native||(previously_native&&!native_cycle))gait_attempted_=false",
-        "retired_native)&&(!local_action_.valid()")
+        "retired_native||torso_changed)&&(!local_action_.valid()")
 assert "observed_cycle?&observed_cycle->extra:nullptr" in mesh
 assert "if(!current_life(r.id,LifePhase::living))continue;" in mesh
 assert "anim.UpdateTracks();" not in multi and "->Callback" not in multi

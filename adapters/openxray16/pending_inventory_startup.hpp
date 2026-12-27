@@ -3,6 +3,7 @@
 #include "personal_checkpoint_native.hpp"
 #include "dropin_lineage.hpp"
 #include "checkpoint_file.hpp"
+#include "stock_save_request.hpp"
 #include <cstring>
 #include <string_view>
 namespace oxrmp::pending_inventory {
@@ -25,7 +26,7 @@ public:
         clear();
         try{
             if(!slot||!bytes||!checkpoint_size::valid_image(n)||!before.scene||before.load==UINT64_MAX)return false;
-            const std::string_view name(slot);if(name.empty()||name.size()>128)return false;
+            const std::string_view name(slot);if(name.empty()||name.size()>stock_save_request::max_basename)return false;
             checkpoint_file::Header h{};std::memcpy(h.data(),bytes,sizeof(h));
             if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return false;
             const auto receipt=checkpoint_file::fingerprint(bytes,n);if(!receipt)return false;

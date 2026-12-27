@@ -2,6 +2,7 @@
 #include "menu_host_loaded_group.hpp"
 #include "managed_rejoin_timing.hpp"
 #include "stock_save_request.hpp"
+#include "remote_common_archive.hpp"
 #include "oxrmp/remote_native_load_vote.hpp"
 #include <thread>
 
@@ -10,7 +11,10 @@ namespace oxrmp::remote_manual_load {
 // A guest receives only the exact existing baseline value, never a basename,
 // filesystem path, save bytes, console command, or actual load capability.
 inline bool local_slot_ok(std::string_view slot){
-    return slot.size()<=95&&(stock_save_request::valid_slot(slot)||checkpoint_file::valid_slot(std::string(slot)));
+    // Ordinary stock names accepted by the verified save path also fit
+    // its original load string256. The generated recovery slot validator
+    // keeps its separate narrower 95-byte canonical namespace.
+    return stock_save_request::valid_slot(slot)||(slot.size()<=95&&checkpoint_file::valid_slot(std::string(slot)));
 }
 class Target final {
     dropin_local::Manifest package_;
@@ -30,13 +34,14 @@ public:
             if(!dropin_local::valid(live)||!remote_native_load_vote::campaign_target(live.target,live.base)||!dropin_local::io::separate(transfer,stock_root)||selected.parent_path()!=stock_root||
                !local_slot_ok(slot)||
                !dropin_local::detail::single_cache_file(selected)||dropin_local::marker(transfer)!=live.campaign)return {};
-            const auto stock=dropin_local::io::read(selected,checkpoint_size::compressed_max+checkpoint_size::header_bytes);
+            auto stock=dropin_local::io::read(selected,checkpoint_size::compressed_max+checkpoint_size::header_bytes);
             if(!stock||!checkpoint_size::valid_image(stock->size()))return {};
             const auto receipt=checkpoint_file::fingerprint(stock->data(),stock->size());if(!receipt)return {};
             // Locate only exact immutable already published shared saves in
             // our bounded local transfer store. The target's own verified
             // profile identifies one of the original three campaign maps.
             std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
+            std::optional<remote_common_archive::Receipt> archive_receipt;
             {
                 dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
                 unsigned visited{};
@@ -56,13 +61,24 @@ public:
                     if(!exact||bootstrap::newer(m->base,exact->base)){exact=*m;image=candidate;}
                 }
             }
-            if(!exact||!image)return {};
+            if(!exact||!image){
+                // A verified original stock save can outlive its disposable
+                // transfer-cache pair. Only our private actual-writer receipt
+                // for this exact selected SHA-256 may replace that pair's
+                // lookup. The owner's original file supplies the bytes;
+                // archive metadata contains no usable path or stock image.
+                archive_receipt=remote_common_archive::lookup_selected(transfer,live,*stock);
+                if(!archive_receipt||!remote_native_load_vote::campaign_target(live.target,archive_receipt->package.base))return {};
+                exact=archive_receipt->package;
+                auto pinned=std::make_shared<party_disk::Image>();pinned->receipt=receipt;pinned->bytes=std::move(*stock);
+                image=std::move(pinned);
+            }
             const auto approved=remote_member_auth::members(remote_member_auth::Role::host,exact->target,exact->campaign,true);
             if(!approved)return {};
             const personal::CheckpointKey key{exact->base.level,exact->base.receipt,exact->base.byte_count};
             const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(exact->target,exact->campaign,key,*approved);
             pending_inventory::Roster roster;for(const auto& row:group.members)roster.push_back(row.key);
-            if(!pending_inventory::exact_group(group,roster,true))return {};
+            if(!pending_inventory::exact_group(group,roster,true)||(archive_receipt&&!remote_common_archive::matches_group(*archive_receipt,group.members)))return {};
             Target out(*exact,transfer,selected,std::move(slot),std::move(image),*approved,group.members);
             return out.current(true)?std::optional<Target>(std::move(out)):std::nullopt;
         }catch(...){return {};}

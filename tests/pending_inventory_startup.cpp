@@ -16,6 +16,10 @@ int main(){
     pi::LoadedWitness witness;
     const pi::ReaderWorld before{41,0},after{41,1};
     CHECK(!witness.current(lineage,world,level,2,after));
+    const std::string long_name(stock_save_request::max_basename,'q'),too_long(stock_save_request::max_basename+1,'q');
+    CHECK(witness.begin(long_name.c_str(),image.data(),sizeof(image),before));
+    CHECK(witness.finish(long_name.c_str(),lineage,world,level,2,after)&&witness.current(lineage,world,level,2,after));
+    CHECK(!witness.begin(too_long.c_str(),image.data(),sizeof(image),before));
     CHECK(!witness.begin("world.scop",image.data(),sizeof(image),{0,0}));
     CHECK(witness.begin("world.scop",image.data(),sizeof(image),before)&&!witness.current(lineage,world,level,2,after)); // pre-load is not proof
     CHECK(!witness.finish("different.scop",lineage,world,level,2,after));

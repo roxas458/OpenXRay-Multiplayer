@@ -17,6 +17,7 @@
 #if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #define OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT 1
 #include "remote_live_group_save.hpp"
+#include "remote_common_archive.hpp"
 #include "pending_resident_actor.hpp"
 #include "managed_pstor_source.hpp"
 #include "host_ruck_transfer_ui.hpp"

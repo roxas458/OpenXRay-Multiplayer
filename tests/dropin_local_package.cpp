@@ -1,4 +1,5 @@
 #include "dropin_local_package.hpp"
+#include "remote_common_archive.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -98,5 +99,41 @@ int main(){
     const auto no_legacy=save_name(80);CHECK(no_legacy&&fs::exists(endurance/(no_legacy->slot+".retired"))&&fs::remove(endurance/(no_legacy->slot+".retired")));
     for(std::uint32_t gen=82;gen<=112;++gen){const auto current=save_name(gen,1);CHECK(current&&publish(endurance,*current,image));}
     CHECK(fs::exists(endurance/(no_legacy->slot+".scop"))&&fs::exists(endurance/(no_legacy->slot+".baseline")));
+    // Pure compact-receipt codec/lookup fixture. No actual native writer or
+    // private member credentials are invented. The historical lookup alone
+    // is never authority; native Target independently proves closed group.
+    namespace archive=remote_common_archive;
+    const auto archive_parent=temp/"archive-fixture";
+    CHECK(remote_checkpoint::cache_detail::make_private_directory(archive_parent));
+    const auto archive_transfer=archive_parent/"transfer";
+    CHECK(remote_checkpoint::cache_detail::make_private_directory(archive_transfer));
+    const auto archive_campaign=initialize(archive_transfer);CHECK(archive_campaign&&claim(archive_transfer,*archive_campaign));
+    const auto archive_manifest=describe(profile,world,*archive_campaign,base);CHECK(archive_manifest);
+    auto archived_a=personal::bind_guest(profile,*archive_campaign,{331,332});
+    auto archived_b=personal::bind_guest(profile,*archive_campaign,{333,334});CHECK(archived_a&&archived_b);
+    pending_inventory::Members archived_group{{*archived_a,1,personal::managed_armed_starter()},{*archived_b,1,personal::managed_armed_starter()}};
+    const archive::Receipt receipt{*archive_manifest,checkpoint_digest::sha256(image->bytes.data(),image->bytes.size()),archive::group_digest(*archive_manifest,archived_group)};
+    CHECK(archive::matches_group(receipt,archived_group));
+    auto reordered_group=archived_group;std::reverse(reordered_group.begin(),reordered_group.end());CHECK(archive::matches_group(receipt,reordered_group));
+    auto rewritten_group=archived_group;rewritten_group[0].state.items.front().rounds=1;CHECK(!archive::matches_group(receipt,rewritten_group));
+    rewritten_group=archived_group;rewritten_group.pop_back();CHECK(!archive::matches_group(receipt,rewritten_group));
+    rewritten_group=archived_group;rewritten_group[1]=rewritten_group[0];CHECK(!archive::matches_group(receipt,rewritten_group));
+    const auto encoded=archive::encode(receipt);CHECK(!encoded.empty()&&archive::decode(encoded)&&same(archive::decode(encoded)->package,*archive_manifest));
+    for(std::size_t n=0;n<encoded.size();++n)CHECK(!archive::decode(Bytes(encoded.begin(),encoded.begin()+n)));
+    auto foreign_receipt=encoded;foreign_receipt[4]=2;CHECK(!archive::decode(foreign_receipt));
+    CHECK(!archive::remember(archive_transfer,*archive_manifest,image,save_world_witness::Proof{})); // no real native writer
+    CHECK(!archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes));
+    // Deliberately inject only fixture metadata to exercise private lookup
+    // with an already absent disposable transfer pair; never activate/load.
+    const auto archive_dir=archive::directory(archive_transfer,true);CHECK(archive_dir);
+    const auto archive_leaf=archive::name(receipt.image);CHECK(archive::receipt_name(archive_leaf)&&io::write(*archive_dir,archive_leaf,encoded));
+    CHECK(!fs::exists(archive_transfer/(archive_manifest->slot+".scop"))&&!fs::exists(archive_transfer/(archive_manifest->slot+".baseline")));
+    const auto found=archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes);
+    CHECK(found&&archive::same_image(*found,receipt));
+    auto edited=image->bytes;edited.back()^=1;CHECK(!archive::lookup_selected(archive_transfer,*archive_manifest,edited));
+    auto other_manifest=*archive_manifest;other_manifest.campaign=*id;CHECK(!archive::lookup_selected(archive_transfer,other_manifest,image->bytes));
+    auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);
+    CHECK(archive::same_image(receipt,{same_bytes_another_edition,receipt.image,receipt.group}));
+    CHECK(!io::write(*archive_dir,archive_leaf,encoded)); // immutable no-clobber
     std::cout<<"local host package: exact current offer, consistent metadata, one-way quarantined bytes, no stock guest slot or overwrites\n";
 }

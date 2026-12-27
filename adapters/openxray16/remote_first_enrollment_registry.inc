@@ -158,6 +158,13 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
             row->remote_prepared->plan.expected_revision=sealed->expected_revision;
             row->remote_prepared->plan.origin=remote_native_owner_startup::Origin::returning_checkpoint;
         }
+        // The first complete real group may attach to the original pristine
+        // host snapshot without a new writer. Its original verified stock
+        // image and same exact local writer proof may now get the same
+        // compact historical-load receipt as a later ordinary common save.
+        const auto origin_image=dropin_local::detail::load_image(directory,package);
+        if(!origin_image||!remote_common_archive::remember(directory,package,origin_image,sealed_host->proof))
+            Msg("! OXRMP: first common archive receipt unavailable; historical load requires retained verified export");
         return true;
     }catch(...){return false;}
 }

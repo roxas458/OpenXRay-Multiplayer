@@ -1496,6 +1496,13 @@ bool publish_local()noexcept{
                         {b.level,b.receipt,b.byte_count}))return false;
             }
             r.package=*m;
+            // Retain compact exact local writer provenance independently of
+            // the disposable transfer cache. Never retain another stock
+            // image or overwrite a user's manual/autosave. Archive failure
+            // cannot falsely turn a verified current checkpoint into failure,
+            // but its later old-save lookup remains conservative.
+            if(closed_group&&!remote_common_archive::remember(dir,*m,image,*r.proof))
+                Msg("! OXRMP: common save archive receipt unavailable; historical load requires retained verified export");
             if(r.remote_save)remote_save_retry.reset(); // new native export/group and old owner retirement verified
             private_loaded.clear(); // never fall back to an older native load after a new group/package
             // Keep a local eligibility witness only after the actual native

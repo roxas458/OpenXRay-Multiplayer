@@ -14,5 +14,7 @@ int main(){
     auto bad_flag=packet("real",2);CHECK(!sr::decode(bad_flag.data(),bad_flag.size()));
     auto embedded=packet(std::string("ab\0cd",5),1);CHECK(!sr::decode(embedded.data(),embedded.size()));
     auto missing=packet("real",1);missing.pop_back();CHECK(!sr::decode(missing.data(),missing.size()));
+    const auto long_name=packet(std::string(sr::max_basename,'x'),1),too_long=packet(std::string(sr::max_basename+1,'x'),1);
+    CHECK(sr::decode(long_name.data(),long_name.size())&&!sr::decode(too_long.data(),too_long.size()));
     std::cout<<"STOCK_SAVE_REQUEST_OK\n";
 }

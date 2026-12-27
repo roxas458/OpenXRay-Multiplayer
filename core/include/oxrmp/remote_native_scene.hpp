@@ -48,7 +48,8 @@ struct PartyVisualStamp {
     std::uint8_t slot{};std::uint64_t birth{},role{},step{};
     native_pm_presentation::Cue action{};
     party_gait::Gait gait=party_gait::Gait::unknown;
-    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait);}
+    party_gait::Torso torso{};
+    bool operator==(const PartyVisualStamp& b)const{return std::tie(slot,birth,role,step,action,gait,torso)==std::tie(b.slot,b.birth,b.role,b.step,b.action,b.gait,b.torso);}
 };
 struct PartyProjection {
     std::optional<observer_scene::TimedFrame> poses; // actual other-role render serials
