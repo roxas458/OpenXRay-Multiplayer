@@ -472,7 +472,9 @@ class Dialog final: public CUIDialogWnd {
         next.shared_campaign=role!=Role::solo && campaign_;
         release_edit();
         // Clear replicas/physics/HUD and restore background flags before replacing a live role.
-        runtime::shutdown(); menu_session::select(next);
+        runtime::shutdown();
+        if(role==Role::host&&!g_pGameLevel&&next.shared_campaign)menu_session::select_cold_host(next);
+        else menu_session::select(next);
         error_=false; refresh();
         if(role==Role::host&&!g_pGameLevel&&next.shared_campaign)finish_host_route(*this,entry_);
     }
@@ -756,7 +758,7 @@ void open(CUIMMShniaga& menu,Entry entry) {
 }
 inline void finish_host_route(Dialog& d,Entry entry) {
     auto* menu=underlying;
-    if(!menu)return;
+    if(!menu){menu_session::cancel_cold_host_selection();return;}
     d.HideDialog(); // returns stock focus and magnifier before navigation
     menu_session::native_create_entry(entry==Entry::create&&!g_pGameLevel);
     menu_session::native_continue_entry(entry==Entry::continue_campaign&&!g_pGameLevel);

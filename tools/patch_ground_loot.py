@@ -41,4 +41,12 @@ def box_ui(ENGINE, prior):
     data=data.replace(include,include+nl+b'#include "ground_loot_hooks.hpp"',1)
     data=data.replace(method,method+nl+b'    if (oxrmp::ground_native::managed_box_locked(pBox)) return;',1)
     data=data.replace(corpse,corpse+nl+b'    if (oxrmp::ground_native::managed_corpse_locked(pOtherOwner)) return;',1)
-    return {file:data}
+    # Non-virtual, read-only view: game UI and its actor menu have distinct
+    # lifetimes during stock Load/UnLoad. No object layout or vtable change.
+    header=ENGINE/'src/xrGame/UIGameCustom.h'
+    h=prior.get(header,header.read_bytes())
+    hnl=b"\r\n" if b"\r\n" in h else b"\n"
+    accessor=b'    IC CUIActorMenu& GetActorMenu() const { return *ActorMenu; }'
+    if h.count(accessor)!=1: raise SystemExit('Unexpected stock actor menu accessor')
+    h=h.replace(accessor,accessor+hnl+b'    IC CUIActorMenu* OXRMP_StockActorMenuIfLoaded() const { return ActorMenu; }',1)
+    return {file:data,header:h}

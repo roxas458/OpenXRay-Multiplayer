@@ -6,10 +6,15 @@ namespace {
 // Trade and repair set StartTrading on the NPC. The actor flag alone
 // cannot tell whether the stock UI has reserved the player's item rows.
 // Consult the actual mode even while the dialog is transitioning.
-bool host_ruck_write_available(){
+CUIActorMenu* current_stock_ruck_menu(){
+    if(!g_pGameLevel||!Level().pHUD)return nullptr;
     auto* ui=CurrentGameUI();
-    if(!ui||!g_actor||g_actor->IsTrading())return false;
-    const auto mode=ui->GetActorMenu().GetMenuMode();
+    return ui?ui->OXRMP_StockActorMenuIfLoaded():nullptr;
+}
+bool host_ruck_write_available(){
+    auto* menu=current_stock_ruck_menu();
+    if(!menu||!g_actor||g_actor->IsTrading())return false;
+    const auto mode=menu->GetMenuMode();
     return mode==mmUndefined||mode==mmInventory;
 }
 CSE_ALifeCreatureActor* host_ruck_anchor(){

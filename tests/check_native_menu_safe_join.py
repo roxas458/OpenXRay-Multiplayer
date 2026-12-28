@@ -17,7 +17,7 @@ submit = between(menu, "void submit(Role role)", "void refresh_stats()")
 ordered(submit, "if(role==Role::client&&remote_panel_==1)", "start_remote_guest();return;",
     "if(role==Role::client&&remote_panel_==2)return;",
     "if(role==Role::client&&campaign_&&!probe_controls_)", "Result::off", "return;",
-    "runtime::shutdown(); menu_session::select(next)")
+    "runtime::shutdown();", "menu_session::select_cold_host(next)", "else menu_session::select(next)")
 guest = between(menu, "void stop_remote_guest(){", "void remote_controls(){")
 assert "remote_shown_=remote_flow_.result()" in guest
 ordered(guest, 'if(remote_panel_==1){', 'world_assets_->SetText(remote_join_menu::invite_empty(ru_))', 'map_assets_->SetText("")')

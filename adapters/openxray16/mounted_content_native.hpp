@@ -154,8 +154,18 @@ inline std::optional<Snapshot> capture_world()noexcept{
 }
 inline bool same(const Snapshot& a,const Snapshot& b)noexcept{
     if(a.level!=b.level||a.loaded.has_value()!=b.loaded.has_value()||(a.loaded&& !(*a.loaded==*b.loaded))||a.rows.size()!=b.rows.size())return false;
-    for(std::size_t n=0;n<a.rows.size();++n)if(a.rows[n].name!=b.rows[n].name||!world_asset::same(a.rows[n].source,b.rows[n].source)||
-       !a.rows[n].source.f->stable()||!b.rows[n].source.f->stable())return false;
+    for(std::size_t n=0;n<a.rows.size();++n){
+        const auto& left=a.rows[n];const auto& right=b.rows[n];
+        if(left.name!=right.name||!world_asset::same(left.source,right.source))return false;
+        // A packed archive has one pinned File per capture, often shared
+        // by thousands of consecutive descriptors. Per-entry metadata
+        // (offset/size/CRC/decoder/identity) was still checked above. Stat
+        // the two *actual* handles at the end of each run, not per leaf.
+        // Loose files and either side changing its pin end the run.
+        const bool last_pair=n+1==a.rows.size()||
+            a.rows[n+1].source.f.get()!=left.source.f.get()||b.rows[n+1].source.f.get()!=right.source.f.get();
+        if(last_pair&&(!left.source.f->stable()||!right.source.f->stable()))return false;
+    }
     return true;
 }
 inline std::optional<Witness> observe(const Snapshot& snapshot)noexcept{

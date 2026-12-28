@@ -39,6 +39,23 @@ ordered(native,'filesystem_ready()','flReady','flNeedRescan','flCacheFiles','flB
 ordered(native,'bool tree(','FS.file_list_open(alias,FS_ListFiles)','FS.file_list_open(alias,folder.c_str(),FS_ListFiles)','canonical_name(local)','resource(alias,folder+local,*key)')
 ordered(native,'target_folder(std::string_view local_level)','remote_entry::component(local_level)','FS_ListFolders|FS_RootOnly','remote_entry::same_component(n,local_level)','if(folder)return {}')
 ordered(native,'collect_world()','if(g_pGameLevel||!filesystem_ready()||!resource("$game_spawn$","all.spawn","spawn/all.spawn")','collect(std::string_view target','g_pGameLevel!=expected','target_folder(target)','get_spawn_name().c_str()','std::strcmp(spawn,"all")','campaign_world::capture()','resource("$game_spawn$","all.spawn"','resource("$game_data$","gamemtl.xr"','tree("$game_ai$"','tree("$game_config$"','tree("$game_scripts$"','tree("$game_levels$",*folder','rows[n-1].name==rows[n].name','configs/system.ltx','scripts/bind_stalker.script','scripts/xr_effects.script','"level.ai"')
+# Every effective VFS row is compared, but thousands of adjacent rows backed
+# by the very same two open archive File objects need one final OS identity
+# read per handle per run, not two OS queries for every contained resource.
+comparison=native.split('inline bool same(const Snapshot& a,const Snapshot& b)',1)[1].split('inline std::optional<Witness>',1)[0]
+ordered(comparison,'a.rows.size()!=b.rows.size()','for(std::size_t n=0;n<a.rows.size();++n)',
+        'left.name!=right.name','!world_asset::same(left.source,right.source)',
+        'const bool last_pair=','n+1==a.rows.size()',
+        'a.rows[n+1].source.f.get()!=left.source.f.get()','b.rows[n+1].source.f.get()!=right.source.f.get()',
+        'if(last_pair&&(!left.source.f->stable()||!right.source.f->stable()))return false;')
+def checked_runs(left,right):
+    assert len(left)==len(right)
+    return [n for n in range(len(left)) if n+1==len(left) or
+            left[n+1] is not left[n] or right[n+1] is not right[n]]
+a,b,c,d=object(),object(),object(),object()
+assert checked_runs([a]*2000,[b]*2000)==[1999]
+assert checked_runs([a,a,c,c,c],[b,d,d,b,b])==[0,1,2,4]
+assert checked_runs([],[])==[]
 worker=native[native.index('inline std::optional<Witness> observe('):native.index('// Cold all.spawn only:')]
 assert 'FS.' not in worker and 'g_pGameLevel' not in worker
 ordered(worker,'src.f->stable()','src.real==src.packed','src.f->at(src.begin+off','hash.update(chunk.data(),n)','::crc32(chunk.data()','world_asset::parse(src.real','packed_ok(src.real,src.packed)','src.unpack(in.data()','hash.update(out.data(),out.size())','::crc32(out.data()','world_asset::parse(out.size()','hash.finish()','src.f->stable()','crc!=src.crc','snapshot.loaded','manifest(std::move(rows))','Witness{*world,*digest}')

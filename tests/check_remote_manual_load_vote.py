@@ -6,7 +6,7 @@ def order(s,*xs):
     n=0
     for x in xs:n=s.index(x,n)+len(x)
 header=(a/'remote_manual_load.hpp').read_text()
-order(header,'class Target final','static std::optional<Target> select','selected.parent_path()!=stock_root','single_cache_file(selected)','checkpoint_size::valid_image','CacheUseLock lock(transfer,false)','directory_iterator','max_exports*4','owned_stem','!remote_native_load_vote::campaign_target(live.target,m->base)','candidate->bytes!=*stock','load_closed_checkpoint','exact_group','out.current(true)')
+order(header,'class Target final','static std::optional<Target> select','selected.parent_path()!=stock_root','single_cache_file(selected)','checkpoint_size::valid_image','CacheUseLock lock(transfer,false)','directory_iterator','dropin_local::max_cache_entries','owned_stem','++labels>dropin_local::max_exports','!remote_native_load_vote::campaign_target(live.target,m->base)','candidate->bytes!=*stock','load_closed_checkpoint','exact_group','out.current(true)')
 order(header,'bool current(bool disk=false)','equal_bytes(stock_,image_->bytes)','remote_member_auth::members','load_closed_checkpoint','same_members(saved.members,group_)','class Run final','Phase::voting','deadline_(now+30000)','bool queue','target_.current(true)','Phase::queued','bool authorize','ticket!=ticket_','target_.current(true)','Phase::authorized','bool server_expected','bool server_accepted','bool dispatched','bool client_expected','bool depart','bool retire','bool birth','bool input','!pin','std::memcmp','Phase::reader','bool read_complete','image!=target_.image()','target_.matches(loaded)','follows_stock_restore(read_before_,loaded.reader,crosses())','loaded.reader.scene!=new_scene_','Phase::loaded','bool returned','bool writer_owner','prepare_writer','enter_writer')
 rollback=(a/'party_rollback_runtime.inc').read_text(encoding='utf-8-sig')
 order(rollback,'bool manual_remote_load_requested','manual_remote_load_server_blocked()','Target::select','remote_manual.emplace','begin_remote_load_vote','cancel_remote_manual','bool authorize_remote_manual_event','if(tagged(event))','remote_vote_event(event)','same_source','capture_remote_checkpoint(live)','authorize(local_slot,event,now())','consume_remote_load_vote','return true; // existing exact native inverse','bool manual_remote_cross_event','authorize_remote_manual_event(slot,event,true)','dispatch_options','packet.w_begin(M_LOAD_GAME)','Level().Send','remote_manual->dispatched','bool manual_remote_load_event','authorize_remote_manual_event(local_slot,event,false)','bool manual_remote_load_native_allowed','observer_recovery.requires_pinned()','impl::r.authorized&&impl::r.ticket')
@@ -79,3 +79,19 @@ assert 'if(remote_manual&&!remote_manual->sole_host())native::cancel_remote_load
 assert 'CHECK(primary.checkpoint_native_no_guests())' in (r/'tests/checkpoint_transfer_enet.cpp').read_text()
 assert 'no_guest_listener.checkpoint_native_no_guests()' in (r/'tests/checkpoint_transfer_enet.cpp').read_text()
 print('REMOTE_SOLE_HOST_LOAD_SOURCE_OK actual empty native owner and transport, selected historical group retained, no zero-member transport ballot')
+
+# The publisher retains bounded, interrupted write stages as files/directories
+# in its transfer root; they are not editions. Test the shared *directory*
+# budget separately from how many full labels we allow the selector to read.
+import re
+package=(a/'dropin_local_package.hpp').read_text()
+assert 'if(++scanned>max_cache_entries)' in package
+entry_limit=int(re.search(r'max_cache_entries\s*=\s*(\d+)',package)[1])
+edition_limit=int(re.search(r'max_exports\s*=\s*(\d+)',package)[1])
+# 24 retained exports, 23 retirement markers, 2 abandoned stages per
+# edition, candidate pointer and campaign/lineage. No quota violation.
+entries=2*edition_limit+(edition_limit-1)+2*edition_limit+3
+assert edition_limit==24 and entries==122 and entries<=entry_limit<=1024
+order(header,'++visited>dropin_local::max_cache_entries','extension()!=".baseline"',
+      'owned_stem','++labels>dropin_local::max_exports','io::read(item.path()',
+      'candidate->bytes!=*stock','remote_common_archive::inspect_selected')

@@ -28,4 +28,22 @@ dialog=(r/'adapters/openxray16/coop_menu.hpp').read_text()
 assert 'Entry::create' in dialog and 'Entry::join' in dialog and 'Entry::continue_campaign' in dialog
 assert 'Entry::settings' in dialog and 'finish_host_route' in dialog
 assert 'menu_session::native_menu_host_requested()' in dialog
-print('NATIVE_COOP_SUBMENU_SOURCE_OK original font, scroll, animation and stock New/Load click path')
+
+# Cold Create/Continue stage the title selection before entering an original
+# stock picker. Back via the stock button, keyboard or gamepad cancels only
+# that unconsumed selection; it must not arm a future unrelated New/Load.
+assert 'menu_session::select_cold_host(next)' in dialog
+assert 'if (m_page == epi_new_game && !g_pGameLevel)' in cpp
+assert 'if (f && m_page == epi_main && !g_pGameLevel)' in cpp
+assert cpp.count('oxrmp::menu_session::cancel_cold_host_selection();') >= 3
+assert 'ShowMain();' in cpp.split('case kUI_BACK:',1)[1].split('break;',1)[0]
+assert 'btn_new_back' in cpp
+session=(r/'adapters/openxray16/menu_session.inc').read_text()
+cancel=session.split('void cancel_cold_host_selection()',1)[1].split('\n}',1)[0]
+assert 'selected=cold_previous' in cancel and 'explicitly_selected=cold_previous_explicit' in cancel
+assert 'native_create_pending=false;native_continue_pending=false' in cancel and 'native::stop' not in cancel
+assert 'guest_load_quarantine=cold_previous_quarantine' in cancel
+for which in ("create", "continue"):
+    take=session.split("bool take_native_"+which+"_entry()",1)[1].split('\n}',1)[0]
+    assert 'if(requested)cold_staged=false;' in take
+print('NATIVE_COOP_SUBMENU_SOURCE_OK original menu, stock New/Load and cancelled title intent')

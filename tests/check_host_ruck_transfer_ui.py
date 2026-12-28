@@ -50,7 +50,7 @@ for mode, start, end in ((trade,'InitTradeMode()','bool is_item_in_list'),(upgra
 ordered(menu,'case mmTrade: InitTradeMode();','case mmUpgrade: InitUpgradeMode();','case mmDeadBodySearch: InitDeadBodySearchMode();')
 ordered(part(menu,'void CUIActorMenu::Show(bool status)','void CUIActorMenu::ShowDialog'), 'else','SetMenuMode(mmUndefined)')
 safe=part(source,'bool host_ruck_write_available()', 'CSE_ALifeCreatureActor* host_ruck_anchor()')
-ordered(safe,'CurrentGameUI()','!ui||!g_actor||g_actor->IsTrading()','GetActorMenu().GetMenuMode()','return mode==mmUndefined||mode==mmInventory;')
+ordered(safe,'current_stock_ruck_menu()','!menu||!g_actor||g_actor->IsTrading()','menu->GetMenuMode()','return mode==mmUndefined||mode==mmInventory;')
 assert 'IsShown()' not in safe # a mode can already own stock lists before the window is shown
 inspect=part(source,'std::optional<personal::Kind> host_ruck_transfer_source(', 'std::optional<pickup::Key> begin_host_ruck_transfer(')
 ordered(inspect,'!host_ruck_write_available()', 'host_ruck_anchor()', 'host_ruck_supply(')
@@ -77,3 +77,14 @@ assert '&ai().alife().objects()!=k.plan.registry' not in poll
 ai=(stock/'ai_space_inline.h').read_text(encoding='utf-8-sig')
 ordered(ai,'CAI_Space::alife() const','VERIFY(m_alife_simulator);','return (*m_alife_simulator);')
 print('HOST_STOCK_GIFT_RECOVERY_SOURCE_OK pending receipt verifies mounted simulation before registry access')
+
+# Stock CurrentGameUI() dereferences the level HUD, and its GetActorMenu()
+# returns a reference even between creation of the UI and Load of the menu.
+window=part(source,'CUIActorMenu* current_stock_ruck_menu()', 'bool host_ruck_write_available()')
+ordered(window,'!g_pGameLevel||!Level().pHUD','CurrentGameUI()','ui?ui->OXRMP_StockActorMenuIfLoaded():nullptr')
+stock_ui=(stock/'UIGameCustom.cpp').read_text(encoding='utf-8-sig')
+ordered(stock_ui,'ActorMenu = nullptr','void CUIGameCustom::UnLoad()', 'xr_delete(ActorMenu)', 'void CUIGameCustom::Load()', 'ActorMenu = xr_new<CUIActorMenu>()')
+stock_hud=(stock/'HUDManager.h').read_text(encoding='utf-8-sig')
+assert 'return *static_cast<CHUDManager*>(Level().pHUD)' in stock_hud
+stock_patch=read('tools/patch_ground_loot.py')
+assert 'IC CUIActorMenu* OXRMP_StockActorMenuIfLoaded() const { return ActorMenu; }' in stock_patch

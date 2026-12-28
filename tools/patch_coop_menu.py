@@ -58,7 +58,7 @@ def menu_edits(engine):
         ('    void ShowNewGame();','    void ShowNewGame();\n    void ShowCooperative();'),
         ('    xr_vector<CUIStatic*> m_buttons_new_network;','    xr_vector<CUIStatic*> m_buttons_new_network;\n    xr_vector<CUIStatic*> m_buttons_cooperative;')]
     list_changes=[
-        ('#include "MainMenu.h"','#include "MainMenu.h"\n#include "menu_entry.hpp"'),
+        ('#include "MainMenu.h"','#include "MainMenu.h"\n#include "menu_entry.hpp"\n#include "menu_session.hpp"'),
         ('    delete_data(m_buttons_new_network);','    delete_data(m_buttons_new_network);\n    delete_data(m_buttons_cooperative);'),
         ('    for (int i = 0; i < nodes_num; ++i)\n    {\n        auto* st',
          '''    // A native root entry after stock New Game (or Return when paused).
@@ -110,6 +110,11 @@ def menu_edits(engine):
     xml_doc.SetLocalRoot(xml_doc.GetRoot());'''),
         ('    delete_data(*lst);','    if (!lst) return; // cooperative page is generated from stock root styling\n    const bool reset_coop = m_page == epi_cooperative && page_id == epi_main;\n    if (reset_coop) m_view->Clear();\n    delete_data(*lst);'),
         ('    CreateList(*lst, tmp_xml, xml_path);','    CreateList(*lst, tmp_xml, xml_path);\n    if (reset_coop) ShowMain();'),
+        ('    b_shniaganeed_pp = f;', '''    // The original load dialog's Back explicitly restores its owning root
+    // and magnifier. Loading an actual selection does not re-show the root.
+    if (f && m_page == epi_main && !g_pGameLevel)
+        oxrmp::menu_session::cancel_cold_host_selection();
+    b_shniaganeed_pp = f;'''),
         ('void CUIMMShniaga::ShowMain()',
          '''void CUIMMShniaga::ShowCooperative()
 {
@@ -131,9 +136,16 @@ void CUIMMShniaga::OXRMPShowStockLoad()
             OnBtnClick(); // original Lua stock load dialog; no auto-selected save
             return;
         }
+    // A replacement menu without the original Load action created no picker.
+    if (!g_pGameLevel) oxrmp::menu_session::cancel_cold_host_selection();
 }
 
 void CUIMMShniaga::ShowMain()'''),
+        ('    m_page = epi_main;','''    // Both the stock difficulty Back button and keyboard/gamepad Back
+    // converge here. Init, actual difficulty selection and live worlds do not.
+    if (m_page == epi_new_game && !g_pGameLevel)
+        oxrmp::menu_session::cancel_cold_host_selection();
+    m_page = epi_main;'''),
         ('bool CUIMMShniaga::IsButton(CUIWindow* st)\n{','bool CUIMMShniaga::IsButton(CUIWindow* st)\n{\n    for (auto* row : m_buttons_cooperative) if (row == st) return true;'),
         ('        m_selected = m_buttons_new_network[btn];','        m_selected = m_buttons_new_network[btn];\n    else if (epi_cooperative == m_page)\n        m_selected = m_buttons_cooperative[btn];'),
         ('''void CUIMMShniaga::SelectBtn(CUIWindow* btn)

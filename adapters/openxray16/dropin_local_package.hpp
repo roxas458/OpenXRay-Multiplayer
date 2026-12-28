@@ -140,6 +140,7 @@ inline bool verify_export(const fs::path& dir,const Manifest& m)noexcept{
 }
 enum class ExportError { none,invalid,busy,quota,disk,conflict };
 inline constexpr std::size_t max_exports=24;
+inline constexpr unsigned max_cache_entries=1024; // includes non-editions such as preserved write stages
 inline constexpr std::uintmax_t export_capacity=512ull*1024*1024,free_reserve=32ull*1024*1024;
 // Match only our exact canonical three-number host slot namespace.
 inline bool owned_stem(const std::string& base){
@@ -206,7 +207,7 @@ struct CacheUsage {
 inline std::optional<CacheUsage> cache_usage(const fs::path& dir,const Manifest& incoming){
     CacheUsage u{};unsigned scanned=0;
     for(const auto& e:fs::directory_iterator(dir)){
-        if(++scanned>1024)return {};
+        if(++scanned>max_cache_entries)return {};
         if(const auto cap=export_stage_cap(e.path().filename().string())){
             const auto partial=io::interrupted_stage_bytes(e.path(),*cap);
             if(!partial||*partial>UINTMAX_MAX-u.bytes)return {};

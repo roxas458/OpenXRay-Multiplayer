@@ -47,11 +47,15 @@ public:
             std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
             {
                 dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
-                unsigned visited{};
+                unsigned visited{},labels{};
                 for(const auto& item:std::filesystem::directory_iterator(transfer)){
-                    if(++visited>dropin_local::max_exports*4+16)return {};
+                    // A valid transfer root can contain bounded abandoned
+                    // write stages as well as export pairs and retirement
+                    // markers. Use the same entry budget as the publisher.
+                    if(++visited>dropin_local::max_cache_entries)return {};
                     if(item.path().extension()!=".baseline"||!dropin_local::owned_stem(item.path().stem().string())||
                        !dropin_local::detail::single_cache_file(item.path()))continue;
+                    if(++labels>dropin_local::max_exports)return {};
                     const auto label=dropin_local::io::read(item.path(),dropin_local::format::max_bytes);
                     const auto m=label?dropin_local::format::decode(*label):std::nullopt;
                     if(!m||m->campaign!=live.campaign||!(m->world==live.world)||m->target.game!=live.target.game||

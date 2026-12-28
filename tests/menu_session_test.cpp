@@ -13,6 +13,12 @@ int main() {
     // supersede them when chosen; untouched launcher must keep its settings.
     if(std::strcmp(launch_value("OXRMP_MANIFEST"),"launch-profile") || effective().role!=Role::client) return 1;
     if(static_cast<unsigned char>(menu_text::title(true)[0])!=0xca || std::strcmp(menu_text::title(false),"Cooperative")) return 2;
+    // A cold picker that is backed out must restore inherited CLI settings,
+    // not turn a later unrelated stock game into a shared host.
+    Settings staged;staged.role=Role::host;staged.shared_campaign=true;
+    select_cold_host(staged);native_continue_entry(true);cancel_cold_host_selection();
+    if(effective().role!=Role::client||take_native_continue_entry()||
+       std::strcmp(launch_value("OXRMP_MANIFEST"),"launch-profile"))return 26;
     Settings cfg;
     for(const char* ip:{"1.1.1.1","0.0.0.0","localhost","127.00.0.1","127.1","127.0.0.1x","::1"})
         if(parse(Role::host,ip,"29860",cfg)!=Input::bad_address || cfg.role!=Role::solo) return 3;
@@ -66,6 +72,13 @@ int main() {
     native_create_entry(true);if(take_native_create_entry())return 22;
     Settings native_host;native_host.role=Role::host;native_host.shared_campaign=true;select(native_host);
     if(native_menu_host_requested()){
+        select(Settings{});
+        select_cold_host(native_host);native_create_entry(true);cancel_cold_host_selection();
+        if(effective().role!=Role::solo||take_native_create_entry())return 27;
+        select_cold_host(native_host);native_create_entry(true);
+        if(take_native_continue_entry()||!take_native_create_entry())return 28;
+        cancel_cold_host_selection();
+        if(!native_menu_host_requested())return 29;
         native_create_entry(true);if(!take_native_create_entry()||take_native_create_entry())return 23;
         native_create_entry(true);native_create_entry(false);if(take_native_create_entry())return 24;
         native_create_entry(true);select(native_host);if(take_native_create_entry())return 25;

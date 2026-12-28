@@ -24,6 +24,10 @@ bool take_native_create_entry() noexcept;
 void native_continue_entry(bool) noexcept;
 bool take_native_continue_entry() noexcept;
 Link status() noexcept;
+// Title only: restore the previous explicit/launch configuration if the
+// stock difficulty or save picker is cancelled before the engine consumes it.
+void select_cold_host(const Settings&) noexcept;
+void cancel_cold_host_selection() noexcept;
 void select(const Settings&) noexcept; // resets transport; game UI clears native world/UI first
 const char* launch_value(const char* key) noexcept;
 }
