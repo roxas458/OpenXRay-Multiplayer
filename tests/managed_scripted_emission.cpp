@@ -143,6 +143,17 @@ int main(){
     auto bad_restore=cop;bad_restore.restored_final=true;CHECK(!valid(bad_restore));
     // Marked-only final uses the real signed stock health setter argument;
     // not damage, absolute HP, a fake flag/counter or a death receipt.
+    // Genuine original zero-power repeat while protected, not unavailable
+    // and not the original final direct-health or Atmosfear first wave.
+    CHECK(cop_repeat_power(.04f,.3f,true)==std::optional<float>(0.f));
+    CHECK(cop_protected_zero(.04f,true)&&!cop_protected_zero(.04f,false));
+    CHECK(cop_repeat_power(.04f,.3f,false)==std::optional<float>(.3f));
+    CHECK(cop_repeat_power(.04f,.03f,true)==std::optional<float>(.03f));
+    CHECK(cop_repeat_power(.2f,.3f,true)==std::optional<float>(static_cast<float>(double(.2f)-.05)));
+    CHECK(cop_repeat_power(.05f,.3f,true)==std::optional<float>(static_cast<float>(double(.05f)-.05)));
+    CHECK(!cop_repeat_power(0.f,.3f,true)&&!cop_repeat_power(.04f,0.f,true)&&!cop_repeat_power(.04f,.41f,true));
+    Ledger zero;CHECK(zero.begin(cop));CHECK(zero.applied(cop,Readback{.04f,.04f,0.f}));
+    CHECK(zero.replay(cop)==Result::applied&&!zero.begin(cop));
     auto marked_expected=cop_marked_expected(.6f,12.f,0.f,false);
     CHECK(marked_expected&&marked_expected->cop_marked&&marked_expected->after==1.f);
     auto marked_low=cop_marked_expected(.2f,12.f,0.f,false);

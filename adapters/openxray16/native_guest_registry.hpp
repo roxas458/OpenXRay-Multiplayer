@@ -1503,10 +1503,10 @@ public:
                 marked_final=survival.marked.has_value();
                 if(marked_final?!r->participant->cop_marked_ready(step):!r->participant->cop_terminal_ready(step))
                     return se::Result::unavailable;
-            }else if((survival.marked||survival.anabiotic)&&hp<=raw){
-                raw=static_cast<float>((std::max)(0.,double(hp)-.05));
-                // No synthetic zero-hit: no separately proven outcome.
-                if(raw<=0.f)return se::Result::unavailable;
+            }else{
+                const auto actual=se::cop_repeat_power(hp,raw,bool(survival.marked||survival.anabiotic));
+                if(!actual)return se::Result::unavailable;
+                raw=*actual;
             }
         }
         if(!source_current()||!ledger.begin(pulse))return se::Result::unavailable;
@@ -1517,7 +1517,7 @@ public:
         try{
             se::Readback hp;
             const bool applied=final?(marked_final?r->participant->apply_cop_marked(step,hp):r->participant->apply_cop_terminal(step,hp)):
-                psy?r->participant->apply_scripted_telepatic(raw,hp,first_wave):r->participant->apply_scripted_emission(pulse.loss,hp);
+                psy?r->participant->apply_scripted_telepatic(raw,hp,first_wave,nullptr,nullptr,repeat&&raw==0.f):r->participant->apply_scripted_emission(pulse.loss,hp);
             if(!applied||hp.cop_marked!=marked_final||!r->managed||!r->participant||!r->actor)return fail();
             const auto prior=guest_motion::living_health(hp.before);
             if(!prior||*prior!=before->health||r->participant->actor_->GetfHealth()!=hp.after)return fail();
@@ -1526,6 +1526,7 @@ public:
                 r->actor->set_health(hp.after);
                 auto want=*before;want.health=*health;
                 const auto actual=managed_medkit_inventory(*r);
+                if(repeat&&raw==0.f&&(!actual||*actual!=*before))return fail();
                 if(psy){
                     // The shared genuine stock condition already verified
                     // the exact psyche/power deltas. Only those two fields

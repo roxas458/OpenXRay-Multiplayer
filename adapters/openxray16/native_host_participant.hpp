@@ -129,7 +129,7 @@ class HostParticipant final {
     bool cop_marked_ready(u64);
     bool apply_cop_marked(u64,managed_scripted_emission::Readback&);
 #endif
-    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
+    bool apply_scripted_telepatic(float,managed_scripted_emission::Readback&,bool first_wave,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr,bool protected_zero=false);
     bool apply_projectile_damage(const managed_projectile::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     // Actual clock-owned durable wound state, never an action permission.
     bool damage_wound_owner(const CCustomOutfit* armor=nullptr)const noexcept;

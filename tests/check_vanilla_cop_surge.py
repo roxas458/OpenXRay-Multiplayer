@@ -43,7 +43,7 @@ ordered(p,'sr::parse(std::string_view(manifest,bytes),true)','std::string_view(e
     'if(!final||observation!=unavailable','cop_repeat_party().precedes_final','visit_managed_attention','unresolved_final_survival(initial.load)')
 ordered(reg,'const bool final=pulse.kind==se::Kind::cop_final','final?se::cop_final_party():se::cop_repeat_party()','book.owns(pulse,cop_receipt,owner)','if(!cop)','visit_single_managed_party','if(sheltered)','ledger.sheltered(pulse)',
     'const auto before=managed_medkit_inventory','if(!before->survival)','before->survival','if(survival.anabiotic)return',
-    'marked_final=survival.marked.has_value()','cop_marked_ready(step)','cop_terminal_ready(step)','hp<=raw','double(hp)-.05','!source_current()||!ledger.begin(pulse)','apply_cop_marked(step,hp)','apply_cop_terminal(step,hp)','hp.cop_marked!=marked_final',
+    'marked_final=survival.marked.has_value()','cop_marked_ready(step)','cop_terminal_ready(step)','se::cop_repeat_power(hp,raw,bool(survival.marked||survival.anabiotic))','raw=*actual','!source_current()||!ledger.begin(pulse)','apply_cop_marked(step,hp)','apply_cop_terminal(step,hp)','hp.cop_marked!=marked_final',
     'r->participant->actor_->GetfHealth()!=hp.after','sample_managed_life(r,lease,member,step)||r->actor->get_health()!=0.f',
     'party_rollback::recovery_required()','ledger.applied(pulse,hp)')
 assert 'OXRMP_StockKillerAndTime(ID());' in patch and 'OXRMP_StockTerminalHealth();' in patch

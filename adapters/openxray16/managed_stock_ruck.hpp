@@ -747,8 +747,8 @@ private:
     };
     // Independent read-only preflight of the exact original repeat surge
     // armor branch, before the complete party consumes any condition hit.
-    bool preview_scripted_telepatic(const Exact& actual,const Own& owned,float power){
-        if(!std::isfinite(power)||power<=0.f||power>1.f)return false;
+    bool preview_scripted_telepatic(const Exact& actual,const Own& owned,float power,bool protected_zero=false){
+        if(!std::isfinite(power)||power<0.f||(power==0.f)!=protected_zero||power>1.f)return false;
         auto* jacket=exact_worn_jacket(actual,owned);const auto layout=stock_layout();
         if(!jacket||!layout||!layout->outfit||!jacket->wear_capture_ready()||!jacket->worn_rig_)return false;
         auto& u=units_[*layout->outfit];if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
@@ -767,8 +767,9 @@ private:
         return preview&&preview->add_wound&&preview->wear_power&&*preview->wear_power==power;
     }
     std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
-            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type,bool original_scripted=false,bool original_field=false,bool original_material=false){
+            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type,bool original_scripted=false,bool original_field=false,bool original_material=false,bool protected_zero=false){
         using K=armor_wear::Kind;K kind{};
+        if(protected_zero&&(!original_scripted||original_field||original_material||power!=0.f||type!=ALife::eHitTypeTelepatic))return {};
         switch(type){
         case ALife::eHitTypeFireWound:kind=K::fire_wound;break;
         case ALife::eHitTypeWound:kind=K::wound;break;
@@ -781,7 +782,7 @@ private:
             kind=original_material?K::radiation_material:K::radiation_field;break;
         case ALife::eHitTypeShock:kind=K::shock;break;
         case ALife::eHitTypeTelepatic:
-            if(original_scripted==original_field||ap!=0.f||!std::isfinite(power)||power<=0.f)return {};
+            if(original_scripted==original_field||ap!=0.f||!std::isfinite(power)||power<0.f||(power==0.f)!=protected_zero)return {};
             if(original_scripted){if(bone!=0||power>1.f)return {};kind=K::scripted_telepatic;}
             else{if(bone!=static_cast<s16>(BI_NONE)||power>1000.f)return {};kind=K::psychic_field;}
             break;

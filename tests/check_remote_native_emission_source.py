@@ -60,17 +60,17 @@ ordered(medusa,"bool belt_recipe","ALife::eHitTypeTelepatic","if(c.protection[hi
 r=read(a+"remote_emission_registry.inc")
 ordered(r,"remote_cop_worn_ready","before.native_worn","remote_condition_mutation_ready(r,before,step)",
         "remote_inventory_capture(r,step)","bag.exact_worn_jacket(exact,owned)","jacket==p.committed_jacket()","remote_jacket_condition_source",
-        "p.scripted_telepatic_ready(jacket)","bag.preview_scripted_telepatic(exact,owned,power)","apply_remote_cop_worn",
+        "p.scripted_telepatic_ready(jacket)","bag.preview_scripted_telepatic(exact,owned,power,power==0.f)","apply_remote_cop_worn",
         "remote_cop_worn_ready(r,step,before,power)","role_life.mark().same(role)","remote_inventory_receipt(r)","p.body_native_exact(actual)",
-        "prepare_stock_armor_wear(role,exact,owned,power,0,0.f,true,ALife::eHitTypeTelepatic,true)","armor_wear_current","p.committed_jacket()",
-        "apply_scripted_telepatic(power,hp,false,&armor,&attempted)","if(!attempted)bag.cancel_stock_armor_wear","finish_stock_armor_wear",
+        "prepare_stock_armor_wear(role,exact,owned,power,0,0.f,true,ALife::eHitTypeTelepatic,true,false,false,power==0.f)","armor_wear_current","p.committed_jacket()",
+        "apply_scripted_telepatic(power,hp,false,&armor,&attempted,power==0.f)","if(!attempted)bag.cancel_stock_armor_wear","finish_stock_armor_wear",
         "if(!p.actor_->g_Alive())","r.actor->set_health(hp.after)","bag.capture(exact)","remote_jacket_condition_settle(r,role,before,*after,*receipt)","settled=*after")
 ordered(r,"apply_remote_cop_party","remote_inventory_context()","checkpoint_native_condition_party()","frame_active_=true",
         "const auto party_current","!open()","checkpoint_native_condition_party()","remote_live_scene::same_grant",
         "remote_inventory_receipt(*r)","acknowledged_motion","solved_body_observation","verified_managed_motion_scope",
         "step!=r->managed->applied_step","cop_repeat_party().final_followup","auto checked=sample->sample.body","remote_inventory_capture")
 ordered(r,"remote_inventory_capture","remote_condition_mutation_ready","inspect(","prepare()","targets.size()!=witnessed.size()",
-        "cop_marked_ready","cop_terminal_ready","double(w.hp)-.05","w.worn=w.before.native_worn.has_value()","remote_cop_worn_ready(*r,t.step,w.before,w.loss)","scripted_telepatic_ready",
+        "cop_marked_ready","cop_terminal_ready","se::cop_repeat_power(w.hp,w.loss,bool(survival.marked||survival.anabiotic))","w.worn=w.before.native_worn.has_value()","remote_cop_worn_ready(*r,t.step,w.before,w.loss)","scripted_telepatic_ready",
         "const auto exact_before","sample->sample==w.initial.sample","remote_inventory_capture",
         "cop_plan_valid","std::all_of(witnessed.begin(),witnessed.end(),exact_before)","book.begin",
         "book.fault","managed_emission_fault","receipt->begin","receipt->sheltered",

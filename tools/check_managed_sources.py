@@ -106,6 +106,7 @@ CHECKS = (
     ("check_cop_final_fade_source.py", "positional"),
     ("check_cop_ambient_sfx.py", "positional"),
     ("check_remote_native_emission_source.py", "positional"),
+    ("check_cop_protected_zero_pulse.py", "positional"),
     ("check_checkpoint_native_scene_detail_source.py", ""),
     ("check_checkpoint_native_scene_death_source.py", ""),
     ("check_checkpoint_native_party_source.py", ""),

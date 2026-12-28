@@ -70,7 +70,7 @@ bool CActorCondition::OXRMP_ZoneDamageReady(const CActor* owner,ALife::EHitType 
     return m_fBoostBurnImmunity==0.f&&m_fBoostShockImmunity==0.f&&m_fBoostChemicalBurnImmunity==0.f&&m_fBoostChemicalBurnProtection==0.f;
 }
 bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u16 bone,float power,const Fvector& dir,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic,bool first_wave,
-        const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted) noexcept{
+        const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted,bool protected_zero) noexcept{
     if(attempted)*attempted=false;
     const bool field=bone==BI_NONE;
     const auto kind=oxrmp::managed_zone_damage::from_stock(type);
@@ -83,12 +83,13 @@ bool CActorCondition::OXRMP_ApplyZoneDamage(CActor* owner,ALife::EHitType type,u
     // The independently proven original script hit uses the same stock
     // bone 0 and direction, but is NOT a native zone pulse or secondary hit.
     if(first_wave&&!scripted_telepatic)return false;
+    if(protected_zero&&(!scripted_telepatic||first_wave||power!=0.f||type!=ALife::eHitTypeTelepatic))return false;
     if(scripted_telepatic&&(type!=ALife::eHitTypeTelepatic||field||secondary||count!=1||
        dir.x!=0.f||dir.y!=0.f||dir.z!=1.f||(first_wave?power!=2.5f:power>1.f)))return false;
     if(!OXRMP_ZoneDamageReady(owner,type,durable_wounds,durable_metabolism,durable_psy,outfit,scripted_telepatic,worn_field)||!std::isfinite(power)||power>1000.f||!_valid(dir)||
        (field?(!kind||!oxrmp::managed_zone_damage::field_kind(*kind)||!durable_wounds||!durable_metabolism||
         !OXRMP_MetabolismClockReady(owner,outfit)||secondary||count<1||count>3||power<=0.f||dir.x!=0.f||dir.y!=0.f||dir.z!=0.f):
-        (count!=1||bone!=0||power<=((secondary||scripted_telepatic)?0.f:.01f))))return false;
+        (count!=1||bone!=0||(!protected_zero&&power<=((secondary||scripted_telepatic)?0.f:.01f)))))return false;
     // Original field power and psychic/radiation effects can change even
     // when CanBeHarmed() suppresses HP. Only actual stock GodMode suppresses
     // the entire accepted hit.

@@ -77,11 +77,21 @@ bool HostParticipant::scripted_telepatic_ready(const CCustomOutfit* armor){
 #endif
 }
 bool HostParticipant::apply_scripted_telepatic(float power,managed_scripted_emission::Readback& out,bool first_wave,
-        const managed_projectile::ArmorImpact* armor,bool* attempted){
+        const managed_projectile::ArmorImpact* armor,bool* attempted,bool protected_zero){
     if(attempted)*attempted=false;
+    if(protected_zero){
+        // Only a genuinely protected current CoP native owner can receive
+        // the original clamped zero repeat. Legacy or ordinary hit paths
+        // never infer protection from the host or a zero damage packet.
+        u64 step{};
+        if(first_wave||power!=0.f||!actor_||!body_native_exact(step)||!step||GodMode())return false;
+        const auto info=capture_survival_info(step);
+        if(!info||!info->has_value()||!managed_scripted_emission::cop_protected_zero(actor_->GetfHealth(),
+            bool((**info).marked||(**info).anabiotic)))return false;
+    }
     if(armor&&(first_wave||!attempted||!armor->outfit||!armor->adds_wound))return false;
     return scripted_telepatic_ready(armor?armor->outfit:nullptr)&&actor_->conditions().OXRMP_CommitScriptedTelepatic(actor_,power,out.before,out.after,out.invulnerable,
-        wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,first_wave,armor,attempted);
+        wound_clock_bound_,metabolism_clock_bound_,psy_clock_bound_,first_wave,armor,attempted,protected_zero);
 }
 }
 bool CActorCondition::OXRMP_ScriptedEmissionReady(const CActor* owner,bool durable_wounds,const CCustomOutfit* armor) noexcept{
@@ -109,10 +119,10 @@ bool CActorCondition::OXRMP_CommitScriptedEmission(CActor* owner,float loss,floa
         GetPower()==old_power&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&owner->g_Alive()==(after>0.f);
 }
 bool CActorCondition::OXRMP_CommitScriptedTelepatic(CActor* owner,float power,float& before,float& after,float& invulnerable,
-        bool durable_wounds,bool durable_metabolism,bool durable_psy,bool first_wave,const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted)noexcept{
+        bool durable_wounds,bool durable_metabolism,bool durable_psy,bool first_wave,const oxrmp::managed_projectile::ArmorImpact* armor,bool* attempted,bool protected_zero)noexcept{
     if(attempted)*attempted=false;
     const auto* outfit=armor?armor->outfit:nullptr;
-    if((armor&&(first_wave||!attempted||!outfit||!armor->adds_wound||GodMode()))||!OXRMP_ScriptedEmissionReady(owner,durable_wounds,outfit)||!std::isfinite(power)||power<=0.f||(first_wave?power!=2.5f:power>1.f)||
+    if((armor&&(first_wave||!attempted||!outfit||!armor->adds_wound||GodMode()))||!OXRMP_ScriptedEmissionReady(owner,durable_wounds,outfit)||!std::isfinite(power)||power<0.f||(power==0.f)!=protected_zero||(protected_zero&&first_wave)||(first_wave?power!=2.5f:power>1.f)||
        !OXRMP_ZoneDamageReady(owner,ALife::eHitTypeTelepatic,durable_wounds,durable_metabolism,durable_psy,outfit,true))return false;
     before=GetHealth();
     // Pinned script_hit default empty bone is the original stock bone 0.
@@ -120,7 +130,7 @@ bool CActorCondition::OXRMP_CommitScriptedTelepatic(CActor* owner,float power,fl
     // the shared exact condition receiver, never GE_HIT, CActor::Hit or
     // host Lua/UI callback, and never label a synthetic zone event.
     if(!GodMode()&&!OXRMP_ApplyZoneDamage(owner,ALife::eHitTypeTelepatic,0,power,Fvector().set(0.f,0.f,1.f),
-        durable_wounds,durable_metabolism,durable_psy,false,1,true,first_wave,armor,attempted))return false;
+        durable_wounds,durable_metabolism,durable_psy,false,1,true,first_wave,armor,attempted,protected_zero))return false;
     after=GetHealth();invulnerable=m_fInvulnerableTime;
     return std::isfinite(after)&&std::isfinite(invulnerable)&&owner->g_Alive()==(after>0.f);
 }

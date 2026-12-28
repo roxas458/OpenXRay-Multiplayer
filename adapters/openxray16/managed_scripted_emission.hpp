@@ -56,6 +56,16 @@ struct Readback {float before{},after{},invulnerable{};bool cop_marked{};};
 // health, subtracts 0.05 in Lua number arithmetic, then narrows to float.
 // Only the nonnegative setter path is admitted here: no critical/negative
 // health callback or speculative death attributed to a marked survivor.
+// Exact original repeat-survival clamp. The script still calls hit()
+// when the clamped power is zero; it is NOT equivalent to missing cover,
+// a failed source, a new shield or a new protected participant.
+inline std::optional<float> cop_repeat_power(float hp,float raw,bool survived)noexcept{
+    if(!std::isfinite(hp)||hp<=0.f||hp>1.f||!std::isfinite(raw)||raw<=0.f||raw>.4f)return {};
+    return survived&&hp<=raw?static_cast<float>((std::max)(0.,double(hp)-.05)):raw;
+}
+inline bool cop_protected_zero(float hp,bool survived)noexcept{
+    return survived&&std::isfinite(hp)&&hp>0.f&&static_cast<float>((std::max)(0.,double(hp)-.05))==0.f;
+}
 inline std::optional<float> cop_marked_delta(float hp)noexcept{
     if(!std::isfinite(hp)||hp<.05f||hp>1.f)return {};
     const auto delta=static_cast<float>(double(hp)-.05);
