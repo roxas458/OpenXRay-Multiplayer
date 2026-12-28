@@ -7,8 +7,8 @@ namespace oxrmp::cop_campaign_maps {
 // These names select candidates only; they prove neither local mounted assets
 // nor identity/ownership of a save, scene, member or travel transaction.
 inline constexpr std::string_view prefix = "openxray16:";
-inline constexpr std::array<std::string_view,4> adapters{
-    "openxray16:zaton", "openxray16:jupiter", "openxray16:jupiter_underground", "openxray16:pripyat"
+inline constexpr std::array<std::string_view,5> adapters{
+    "openxray16:zaton", "openxray16:jupiter", "openxray16:jupiter_underground", "openxray16:pripyat", "openxray16:labx8"
 };
 // Only called on our static, null-terminated literals.
 constexpr std::string_view name_of(std::string_view adapter) noexcept {

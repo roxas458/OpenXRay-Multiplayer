@@ -1116,6 +1116,7 @@ public:
                     const auto destination=map&&std::string_view(map)=="zaton"?journal_view::tr(ru,"Zaton",u8"Затон"):
                         map&&std::string_view(map)=="jupiter"?journal_view::tr(ru,"Jupiter",u8"Юпитер"):
                         map&&std::string_view(map)=="jupiter_underground"?journal_view::tr(ru,"Pripyat-1 Underpass",u8"Путепровод «Припять-1»"):
+                        map&&std::string_view(map)=="labx8"?journal_view::tr(ru,"Laboratory X8",u8"Лаборатория X8"):
                         map&&std::string_view(map)=="pripyat"?journal_view::tr(ru,"Pripyat",u8"Припять"):journal_view::tr(ru,"Unknown",u8"Неизвестно");
                     const auto map_label=journal_view::font_bytes(destination,font->IsMultibyte(),ru);
                     font->SetColor(0xffffd78b);font->Out(20,155,"%s | %s | %u/%u",label.c_str(),map_label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));

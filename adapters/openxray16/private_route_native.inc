@@ -2,6 +2,7 @@
 // exclusive stock arrival writer; this does NOT admit a guest or install an
 // independent actor/backpack. The default observer/off paths never create Run.
 #include "private_route_hooks.hpp"
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "pending_inventory_hooks.hpp"
 #include "menu_host_route.hpp"
 namespace oxrmp::private_route_native {
@@ -86,6 +87,10 @@ bool prepare_menu_host(const std::string& target,std::uint64_t nonce,std::uint64
         if(run||follow||menu_run||menu_group||remote_group||expected_departure||!party_rollback::menu_host_marked())return false;
         const auto transfer=party_rollback::host_package_directory();
         if(menu_host_route::no_private_members(transfer))return party_rollback::impl::private_owner_retired()&&!party_rollback::native_write_blocked();
+        // A valid vertex in the host's graph does not mean that our
+        // managed guest can enter that level. Reject before capture retires
+        // the live cohort. A never-enrolled host retains the stock path above.
+        if(!cop_campaign_maps::has_name(target))return false;
         if(!party_rollback::native_custody_clear())return false;
         if(party_rollback::impl::r.package){
             remote_group=party_rollback::impl::capture_remote_travel(target,nonce,changer,transaction);

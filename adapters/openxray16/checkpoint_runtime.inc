@@ -9,6 +9,7 @@
 #include "checkpoint_options.hpp"
 #include "checkpoint_transport.hpp"
 #include "oxrmp/checkpoint_state.hpp"
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "alife_simulator.h"
 #include "xrAICore/Navigation/game_graph.h"
 #include "xrNetServer/NET_Messages.h"
@@ -217,6 +218,10 @@ bool gate_exit(NET_Packet& p) {
         const bool menu_carry=party_rollback::menu_host_marked();
         const SyncFrame route_frame{nonce(),sequence+1,x->level,x->target,x->key,SyncVerb::prepare};
         if(menu_carry&&!private_route_native::prepare_menu_host(x->target_name,route_frame.nonce,route_frame.changer,route_frame.tx)){
+            if(!cop_campaign_maps::has_name(x->target_name)){
+                notice(tr("This map is not supported by the co-op campaign. The party has not departed.",
+                          u8"Эта карта не поддерживается кооперативной кампанией. Отряд не перешёл на другую локацию."));return true;
+            }
             notice(tr("Marked host or private party cannot be carried. Load its verified common checkpoint before travel.",
                 u8"Общая точка или личные рюкзаки не подтверждены. Загрузите проверенное общее сохранение перед переходом."));return true;
         }

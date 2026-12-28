@@ -57,6 +57,10 @@ int main(){
     CHECK(!matches(*source,travel,offer(travel,123,2))); // stale session after level change
     auto mixed=offer(travel,124,1);mixed.target.adapter=profile.adapter;
     CHECK(!matches(*source,travel,mixed)); // never queue a guest on old map
+    auto lab=target;lab.adapter="openxray16:labx8";
+    const auto x8=*dropin_local::describe(lab,world,campaign,{72,campaign_level_id(lab.adapter),19,120,1});
+    CHECK(successor(*source,x8,*member,dir,29860)&&matches(*source,x8,offer(x8,124,1)));
+    CHECK(!matches(*source,x8,offer(transit,124,1)));
     // A genuinely restarted host has a new live session identity but its
     // process-local epoch and writer sequence may be lower than before.
     const auto restarted=*dropin_local::describe(profile,world,campaign,{1,old.base.level,31,91,1});
