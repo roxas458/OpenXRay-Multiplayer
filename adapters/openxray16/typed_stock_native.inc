@@ -1289,7 +1289,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(gb->custody)wallet=read_managed_wallet(ticket,witness,*s,*gb->custody);
     }
 #endif
-    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs;std::set<std::string> seen;
+    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs,story_inquiries;std::set<std::string> seen;
     for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
@@ -1493,8 +1493,15 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // the no-effect catalogue filter, not an unavailable derivation.
             const auto heli=frame.info_reads.find(stock_kovalsky::heli);
             const bool colonel_passive=frame.graph.id==stock_kovalsky::topic&&s->managed&&heli!=frame.info_reads.end()&&heli->second;
-            if((!reactive_passive&&!colonel_passive&&!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
-            passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});continue;
+            if(!other_topics&&!topic)continue;
+            if(reactive_passive||colonel_passive||sd::has_silent_nodes(frame.graph)||!frame.passive_closes.empty()){
+                if(passive_hubs.size()<8)passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});
+            }else if(story_inquiries.size()<8&&sd::passive_story_inquiry(frame,*roles)){
+                // Keep this fallback separate: never displace a previously
+                // offered quest or an original return-to-menu conversation.
+                story_inquiries.push_back({std::move(frame),g_actor,{},npc_label,community});
+            }
+            continue;
         }
         if(result){
             if(!other_topics||other_topics->size()>=7)return {};
@@ -1508,11 +1515,16 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     std::set<std::string> displayed;
     if(result)displayed.insert(result->frame.graph.get("0")->label);
     if(other_topics)for(const auto& f:*other_topics)displayed.insert(f.graph.get("0")->label);
-    for(auto& hub:passive_hubs){
-        if(!displayed.insert(hub.frame.graph.get("0")->label).second)continue;
-        if(!result)result=std::move(hub);
-        else if(other_topics&&other_topics->size()<7)other_topics->push_back(std::move(hub.frame));
-    }
+    const auto append_passive=[&](std::vector<GraphInspection>& rows){
+        for(auto& hub:rows){
+            if(!displayed.insert(hub.frame.graph.get("0")->label).second)continue;
+            if(!result)result=std::move(hub);
+            else if(other_topics&&other_topics->size()<7)other_topics->push_back(std::move(hub.frame));
+            else break;
+        }
+    };
+    append_passive(passive_hubs);
+    append_passive(story_inquiries);
     const auto check=read_actor(ticket,witness);
     if(!result||!check||!guest_story::same_owner_scope(*s,check->scope)||check->actor!=actor||
        community!=managed_member_community(*check))return {};

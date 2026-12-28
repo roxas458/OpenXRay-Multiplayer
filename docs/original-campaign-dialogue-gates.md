@@ -74,3 +74,21 @@ If supplies are already complete, **both** the original member line 101 and NPC 
 The original ready-to-evacuate actor topic is admitted only after the original ready flag and the exact still-active, now passive NPC starting dialogue are proved. Its actual selected member line closes the conversation and gives the original cover-Strelok-dialog flag. The original task manager and NPC logic control subsequent evacuation; no automatic end-game event, forced transition, artificial item grant or altered task logic has been introduced.
 
 The same opening receipt now presents the actual spoken NPC prompt 11, never the blank root or dummy members. After the automatic ready-flag branch, that exact same Begin retains its actual pre-commit prompt: the later passive greeting 12 is presented only on a new genuine conversation entry. Complex scripted evacuation combat, rescue, cutscenes, actual finale and four-player Windows gameplay remain unverified.
+
+### Optional original quest inquiries
+
+Managed guests can now enter a spoken question tree when its original topic is
+unlocked by the host's current story flags. This path is read-only: every line
+must be ordinary translated speech, with no action, info grant/removal, callback,
+or scripted close. The member chooses the original replies; a random NPC answer
+is not substituted. Active task conversations and previously supported menus
+keep their slots ahead of these inquiries. The ordinary eight-option limit
+still applies. Unsupported effectful branches are not downgraded to chatter.
+
+Source examples include the scientist's Oasis legend, Vano's debt follow-ups and
+Kovalsky's sentry inquiry. In a manual Windows run, ask about the Oasis as a
+guest after its original start and before finding its artefact. Confirm the NPC
+answer and subsequent player choices appear, the party can see the chosen
+line, and no quest, flag, reward or inventory changes as a result. Repeat after
+the original quest advances: the old offer must be refused. Windows gameplay
+and completion of these quests are not established by this source check.

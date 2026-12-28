@@ -102,6 +102,16 @@ int main(){
  TEST(label(rus.c_str(),true,96)==utf);
  TEST(label(utf.c_str(),true,96)==utf);
  TEST(label((utf+"\x1b\xff").c_str(),true,96)==utf);
+ // All authored byte slots preserve the old first-match reverse map (even
+ // the duplicated undefined CP1252 slots); common alphabet lookup is O(1).
+ for(bool ru:{false,true}){
+  for(unsigned b=0;b<=255;++b){
+   const auto cp=decode_byte(b,ru);
+   unsigned expected=0;while(expected<256&&decode_byte(expected,ru)!=cp)++expected;
+   TEST(static_cast<unsigned char>(legacy(cp,ru))==expected);
+  }
+  TEST(legacy(0x10ffff,ru)=='?');
+ }
  TEST(for_font(utf,false,true)==rus);TEST(for_font(utf,true,true)==utf);
  TEST(label("\x93" "Hi" "\x94",false,64)=="\xe2\x80\x9cHi\xe2\x80\x9d");
  TEST(label("  NPC\x1b\x14\n%c[red]Speaker  100%\r",true,64)=="NPC Speaker 100%");

@@ -108,7 +108,11 @@ inline std::string opening_wire(std::string_view utf8){
 }
 inline char legacy(Rune c,bool russian) {
  if(c<128)return char(c);
- for(unsigned i=128;i<=255;++i)if(decode_byte(i,russian)==c)return char(i);
+ // Both stock bitmap font pages have contiguous common alphabets. Width
+ // measurement calls this for every glyph of every candidate wrapped row.
+ if(russian&&c>=0x410&&c<=0x44f)return char(192+c-0x410);
+ if(!russian&&c>=160&&c<=255)return char(c);
+ for(unsigned i=128;i<(russian?192u:160u);++i)if(decode_byte(i,russian)==c)return char(i);
  return '?';
 }
 inline std::string for_font(std::string_view utf8,bool multi,bool russian){

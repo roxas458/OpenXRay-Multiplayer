@@ -46,6 +46,32 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    // A managed guest may ask a real side-quest question without inventing
+    // a task transaction. Lost eligibility cancels an already displayed row.
+    {
+        auto inquiry=f;inquiry.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        inquiry.graph={"inquiry","",0,{"begun"},{"finished"},{},{
+            {"0","inquiry_0","Question",{}, {}, {}, "",{"1"},false},
+            {"1","inquiry_1","Answer",{}, {}, {}, "",{"2","3"},false},
+            {"2","inquiry_2","More",{}, {}, {}, "",{"4"},false},
+            {"3","inquiry_3","Leave",{}, {}, {}, "",{},false},
+            {"4","inquiry_4","More information",{}, {}, {}, "",{},false}}};
+        inquiry.effects.clear();inquiry.info_reads={{"begun",true},{"finished",false}};
+        const auto sides=sd::roles(inquiry.graph);CHECK(sides);
+        CHECK(sd::valid(inquiry)&&sd::passive_story_inquiry(inquiry,*sides));auto op=s.begin(inquiry,now);CHECK(op);
+        auto mid=s.choose(inquiry,op->token,"0",now);
+        CHECK(mid&&mid->npc_reply=="Answer"&&mid->next&&mid->next->options.size()==2&&!mid->quest);
+        auto close=s.choose(inquiry,mid->next->token,"2",now);
+        CHECK(close&&close->npc_reply=="More information"&&!close->quest&&!close->next&&!s.active());
+        op=s.begin(inquiry,now);CHECK(op);
+        auto stale=inquiry;stale.info_reads["finished"]=true;
+        CHECK(!sd::passive_story_inquiry(stale,*sides)&&!s.choose(stale,op->token,"0",now)&&!s.active());
+        auto bad=inquiry;bad.graph.nodes.back().action="quest.unsupported";
+        CHECK(!sd::passive_story_inquiry(bad,*sides));
+        bad=inquiry;bad.graph.nodes.back().info="reward";CHECK(!sd::passive_story_inquiry(bad,*sides));
+        bad=inquiry;bad.graph.nodes.front().next.push_back("4");CHECK(!sd::passive_story_inquiry(bad,*sides));
+        bad=inquiry;bad.scope.managed.reset();CHECK(!sd::passive_story_inquiry(bad,*sides));
+    }
     // A stock passive member/NPC dummy pair loops to the same original
     // options without an extra click, fabricated speech or replayed effects.
     {

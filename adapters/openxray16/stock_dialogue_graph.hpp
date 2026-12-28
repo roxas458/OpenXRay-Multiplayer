@@ -462,6 +462,28 @@ struct Frame{
     // local active visit can keep a no-longer-initially-offered topic open.
     std::set<std::string> resumed_gives{};
 };
+// Only an actor-initiated, wholly spoken inquiry unlocked by the canonical
+// campaign. Check the original graph, not merely an empty derived effect
+// list: an unimplemented item transfer is not a harmless conversation.
+// Called after graph and loaded CPhrase validation. The member chooses;
+// each member line has at most one original NPC answer (no RNG substitute).
+inline bool passive_story_inquiry(const Frame& f,const std::map<std::string,bool>& speakers){
+    const auto& g=f.graph;
+    if(!f.scope.managed||stock_pripyat_start::topic(g.id)||g.have.empty()||!g.conditions.empty()||
+       !g.topic_action.empty()||!f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||
+       !f.reviewed.empty()||g.nodes.size()<2||speakers.size()!=g.nodes.size())return false;
+    InfoReads expected;
+    for(const auto& flag:g.have)if(!expected.emplace(flag,true).second)return false;
+    for(const auto& flag:g.lacks)if(!expected.emplace(flag,false).second)return false;
+    if(f.info_reads!=expected)return false;
+    for(const auto& n:g.nodes){
+        const auto speaker=speakers.find(n.id);
+        if(speaker==speakers.end()||(speaker->second&&n.next.size()>1)||!f.eligible.count(n.id)||
+           n.text!=g.id+"_"+n.id||n.finalizer||info_effect(n)||!n.action.empty()||
+           !n.conditions.empty()||!n.have.empty()||!n.lacks.empty())return false;
+    }
+    return true;
+}
 // The exact original two-speaker close comes AFTER all XML gives and
 // any independently checked pure removal. Reprove the whole authored list
 // in its original order, including a task-bearing last prefix grant.
