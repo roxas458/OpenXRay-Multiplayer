@@ -29,11 +29,8 @@ class ImportJob final {
     std::uint64_t id_{};
 public:
     bool available()noexcept{
-        try{
-            if(!work_.valid())return true;
-            if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-            (void)work_.get();live_.reset();return true;
-        }catch(...){live_.reset();return false;}
+        if(live_&&live_->load(std::memory_order_acquire))return false;
+        return remote_worker::drained(work_);
     }
     void cancel(std::uint64_t id)noexcept{
         if(id&&id==id_&&live_)live_->store(false,std::memory_order_release);
@@ -58,8 +55,10 @@ public:
         try{
             if(!id||id!=id_||!work_.valid())return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
             if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
-            return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,work_.get());
-        }catch(...){return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);}
+            if(!live_||!live_->load(std::memory_order_acquire))return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
+            auto checked=work_.get();live_.reset();
+            return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,std::move(checked));
+        }catch(...){live_.reset();return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);}
     }
 };
 inline ImportJob& import_job(){static ImportJob job;return job;}
@@ -106,20 +105,17 @@ public:
     bool begin(std::string_view host,std::uint16_t port,std::string_view code,std::uint64_t owner){
         stop();
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!invite_.append(code)||!invite_.complete())return false;
-        if(!import_job().available())return false;
-        host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
-        return world_id_!=0;
+        host_.assign(host);port_=port;owner_=owner;return true;
     }
     void require_resume(ResumeOrigin origin){resume_required_=std::move(origin);}
     bool begin_saved(std::string_view host,std::uint16_t port,std::uint64_t owner){
         auto resume=std::move(resume_required_);stop();resume_required_=std::move(resume);
         if(resume_required_&&(!resume_required_->durable()||resume_required_->host!=host||resume_required_->port!=port))return false;
-        if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!import_job().available())return false;
-        saved_member_=true;host_.assign(host);port_=port;owner_=owner;world_id_=mc::world_job().start();
-        return world_id_!=0;
+        if(!owner||!port||g_pGameLevel||!valid_endpoint(host))return false;
+        saved_member_=true;host_.assign(host);port_=port;owner_=owner;return true;
     }
     void stop()noexcept{
-        import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel();if(content_id_)mc::guest_job().cancel();
+        import_job().cancel(import_id_);if(world_id_)mc::world_job().cancel(world_id_);if(content_id_)mc::guest_job().cancel(content_id_);
         import_id_=world_id_=content_id_=owner_=0;
         if(route_owner_)route_owner_->retire();
         route_owner_.reset();route_deadline_={};
@@ -130,7 +126,13 @@ public:
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
         if(!socket_){
-            if(!world_id_)return false;
+            if(!world_id_){
+                // A just-cancelled read can still own the disk worker. The
+                // original Flow timeout bounds this wait; no socket or
+                // credential is opened until this attempt has its own proof.
+                if(!import_job().available()||!mc::world_job().available())return true;
+                world_id_=mc::world_job().start();if(!world_id_)return false;
+            }
             auto ready=mc::world_job().poll(world_id_);if(!ready)return true;
             world_id_=0;if(!ready->proof||!ready->proof->current())return false;
             world_.emplace(std::move(*ready->proof));
@@ -152,6 +154,7 @@ public:
         if(resume_required_&&!resume_required_->candidate(selected.offer,world_->world()))return false; // no old or foreign campaign credential
         if(!mounted_){
             if(!content_id_){
+                if(!mc::guest_job().available())return {};
                 const auto level=std::string_view(selected.offer.target.adapter).substr(11);
                 content_id_=mc::guest_job().start(level);if(!content_id_)return false;
             }
@@ -310,8 +313,10 @@ public:
         return done&&done->live()&&bootstrap::same(done->offer(),verified_->offer())&&
             observer_action::same(done->member(),verified_->member())&&socket_->persist_checkpoint_transfer_member(true);
     }
-    bool start_import(std::uint64_t owner,const Offer& selected){
-        if(import_id_||owner!=owner_||!exact(selected)||!mounted_current(true)||!credential_)return false;
+    std::optional<bool> start_import(std::uint64_t owner,const Offer& selected){
+        if(import_id_||owner!=owner_||!exact(selected)||!credential_)return false;
+        if(!import_job().available())return {};
+        if(!mounted_current(true))return false;
         auto complete=socket_->received_checkpoint_transfer();if(!complete||!complete->live())return false;
         const auto saves=stock_saves();const auto cache=cp::cache_root(saves);if(!cache)return false;
         import_id_=import_job().start(*cache,saves,selected,world_->world(),mounted_->witness().digest,credential_->binding(),std::move(*complete));

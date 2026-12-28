@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/mounted_content.hpp"
 #include "world_asset_native.hpp"
+#include "remote_worker_drain.hpp"
 #include "campaign_world.hpp"
 #include "remote_level_entry.hpp"
 #include "xrEngine/IGame_Level.h"
@@ -212,21 +213,20 @@ class WorldAsync final {
     detail::Snapshot pin_;std::future<std::optional<Witness>> work_;std::uint64_t id_{};std::thread::id thread_{};bool active_{};
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
 public:
-    void cancel()noexcept{
+    bool available()noexcept{
+        return (thread_==std::thread::id{}||owner())&&!active_&&remote_worker::drained(work_);
+    }
+    void cancel(std::uint64_t id)noexcept{
         // The existing worker owns its own copied handles and will finish
         // the bounded read. Do not block the title thread or publish its old
         // result; drop owner-side pins immediately and drain on next start.
-        if(!owner())return;active_=false;pin_={};
+        if(!owner()||!id||id!=id_)return;active_=false;pin_={};
         try{if(work_.valid()&&work_.wait_for(std::chrono::seconds(0))==std::future_status::ready)(void)work_.get();}catch(...){}
     }
     std::uint64_t start()noexcept{
         try{
             if(thread_==std::thread::id{})thread_=std::this_thread::get_id();
-            if(!owner()||id_==UINT64_MAX)return 0;
-            if(work_.valid()){
-                if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return 0;
-                (void)work_.get();pin_={};active_=false;
-            }
+            if(!owner()||id_==UINT64_MAX||!available())return 0;
             auto source=detail::capture_world();if(!source)return 0;pin_=std::move(*source);
             work_=std::async(std::launch::async,[snapshot=pin_]{return detail::observe(snapshot);});active_=true;return ++id_;
         }catch(...){active_=false;pin_={};return 0;}
@@ -274,18 +274,17 @@ class Async final {
     const IGame_Level* expected_{};std::thread::id thread_{};bool active_{};
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
 public:
-    void cancel()noexcept{
-        if(!owner())return;active_=false;pin_={};expected_=nullptr;
+    bool available()noexcept{
+        return (thread_==std::thread::id{}||owner())&&!active_&&remote_worker::drained(work_);
+    }
+    void cancel(std::uint64_t id)noexcept{
+        if(!owner()||!id||id!=id_)return;active_=false;pin_={};expected_=nullptr;
         try{if(work_.valid()&&work_.wait_for(std::chrono::seconds(0))==std::future_status::ready)(void)work_.get();}catch(...){}
     }
     std::uint64_t start(std::string_view level,const IGame_Level* expected=nullptr)noexcept{
         try{
             if(thread_==std::thread::id{})thread_=std::this_thread::get_id();
-            if(!owner()||id_==UINT64_MAX)return 0;
-            if(work_.valid()){
-                if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return 0;
-                (void)work_.get();pin_={};active_=false;
-            }
+            if(!owner()||id_==UINT64_MAX||!available())return 0;
             auto source=detail::capture(level,expected);if(!source)return 0;
             pin_=std::move(*source);expected_=expected;
             work_=std::async(std::launch::async,[snapshot=pin_]{return detail::observe(snapshot);});active_=true;return ++id_;

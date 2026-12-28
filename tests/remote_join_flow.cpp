@@ -1,4 +1,6 @@
 #include "remote_join_flow.hpp"
+#include "remote_worker_drain.hpp"
+#include <stdexcept>
 #include <iostream>
 #include <string>
 using namespace oxrmp::remote_join_menu;
@@ -24,10 +26,19 @@ struct Fake {
     auto content_matches(std::uint64_t,const Offer&){return content;}
     auto progress(std::uint64_t,const Offer&){return reading;}
     auto transfer_complete(std::uint64_t,const Offer&){return transfer;}
-    bool start_import(std::uint64_t,const Offer&){++imports;return true;}
+    bool import_busy{};
+    std::optional<bool> start_import(std::uint64_t,const Offer&){if(import_busy)return {}; ++imports;return true;}
     auto verified_import(std::uint64_t,const Offer&){return imported;}
 };
 int main(){
+    // A previous cancelled disk operation doesn't block the title, and its
+    // obsolete value/error is never returned as the new member's receipt.
+    std::promise<unsigned> old;auto work=old.get_future();
+    CHECK(!oxrmp::remote_worker::drained(work)&&work.valid());
+    old.set_value(42);CHECK(oxrmp::remote_worker::drained(work)&&!work.valid());
+    std::promise<unsigned> broken;work=broken.get_future();
+    broken.set_exception(std::make_exception_ptr(std::runtime_error("previous copy cancelled")));
+    CHECK(oxrmp::remote_worker::drained(work)&&!work.valid());
     using R=Result;
     InviteEntry invite;
     std::string code(invite_chars,'a');
@@ -55,5 +66,12 @@ int main(){
     ui.start(req,invite,22+idle_ms);CHECK(ui.result()==R::invalid_invite);
     ui.start(saved,invite,23+idle_ms);CHECK(ui.result()==R::connecting&&invite.size()==0);
     ui.cancel();CHECK(ui.result()==R::idle); // explicit saved member, never fallback
+    f.transfer=true;f.imported.reset();f.reading={16,16};f.import_busy=true;
+    ui.start(saved,invite,1);ui.tick(2);ui.tick(3);CHECK(ui.result()==R::transferring&&f.imports==1);
+    f.import_busy=false;ui.tick(4);CHECK(ui.result()==R::staging&&f.imports==2);
+    f.imported=true;ui.tick(5);CHECK(ui.verified_only());ui.cancel();
+    f.import_busy=true;ui.start(saved,invite,6);ui.tick(7);ui.tick(7+idle_ms);
+    CHECK(ui.result()==R::timeout&&f.imports==2); // a busy old worker may not renew the idle limit
+
 
 }

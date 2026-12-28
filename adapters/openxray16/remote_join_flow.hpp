@@ -128,7 +128,9 @@ public:
                 const auto completed=client_.transfer_complete(owner_,*offer_);
                 if(!completed)return;
                 if(!*completed||!total_||progress_!=total_){finish(Result::transfer_failed);return;}
-                if(!client_.start_import(owner_,*offer_)){finish(Result::import_failed);return;}
+                const auto imported=client_.start_import(owner_,*offer_);
+                if(!imported)return; // other/cancelled disk worker; no progress lease renewal
+                if(!*imported){finish(Result::import_failed);return;}
                 advance(Result::staging,now);
             }
             if(result_==Result::staging||result_==Result::verified_only){

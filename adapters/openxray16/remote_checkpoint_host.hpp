@@ -95,7 +95,7 @@ class HostTransfer final {
             invites_[n].reset();
         }
         copied_.fill(false);fresh_.fill(false);next_invite_=offered_count_=0;resuming_=false;
-        if(content_id_)mounted_content::host_job().cancel();
+        if(content_id_)mounted_content::host_job().cancel(content_id_);
         content_id_=connection_=0;mounted_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};
         // An existing read-only worker is left to drain. A later exact
