@@ -150,8 +150,13 @@ using world_drop::Clock;using world_drop::Status;
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 // Source-specific actor0 inventory menu transfer permits only reviewed
-// ordinary supplies, exact pristine passive Echo or ordinary Medusa.
-inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa;}
+// ordinary supplies, exact pristine passive Echo, ordinary Medusa or
+// the original single Sunrise section. A jacket kind is never enough to
+// identify or create an arbitrary host outfit: the selector is fixed here.
+inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket;}
+inline std::optional<personal::OutfitSection> host_transfer_outfit(personal::Kind kind)noexcept{
+    return kind==personal::Kind::jacket?std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}:std::nullopt;
+}
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
 // A box source is a real, ordinary registered stock parent; it is not a
@@ -436,7 +441,7 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||(k.host_ruck&&!k.host_ruck->parent)||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
            (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
@@ -457,7 +462,8 @@ public:
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
+            if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::jacket)||
+               k.outfit!=host_transfer_outfit(k.kind)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}

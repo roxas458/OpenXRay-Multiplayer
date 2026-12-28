@@ -6,9 +6,11 @@
 
 namespace oxrmp::native_guest {class Registry;}
 namespace oxrmp::native_guest_actor {
-// NPSB: explicit native preparation descriptor in addition to NPS9. NPSA
-// remains the independent movement-only visual overlay. No native admission.
-constexpr std::uint32_t capability=0x4e505342;
+// NPSC: revised managed local admission for OV17 NPC-first dialogues.
+// NPSB described the prior OV7 lane. NPSA remains the independent
+// movement-only visual overlay and cannot acquire a native managed role.
+constexpr std::uint32_t previous_capability=0x4e505342;
+constexpr std::uint32_t capability=0x4e505343;
 struct Observation{
     std::uint16_t id{};std::uint32_t native_client{};companion_input::BodyPose body;std::int16_t pitch{};
     std::uint64_t birth{};bootstrap::Token offer;personal::Guid member{};

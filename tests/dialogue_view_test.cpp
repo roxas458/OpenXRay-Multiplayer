@@ -46,6 +46,15 @@ int main(){
   TEST(oxrmp::dialogue_pages::layout(0,8).rows==0);
   TEST(oxrmp::dialogue_pages::layout(3,8).rows==1);
   TEST(oxrmp::dialogue_pages::layout(12,5).rows==5);
+  TEST(oxrmp::dialogue_pages::opening_window(1,8,20).rows==0);
+  for(std::size_t budget=2;budget<=24;++budget)for(std::size_t count=1;count<=8;++count)for(std::size_t total=1;total<=32;++total){
+    const auto intro=oxrmp::dialogue_pages::opening_window(budget,count,total);
+    TEST(intro.rows>=1&&intro.rows<=4&&intro.rows<=total);
+    const auto occupied=intro.rows+std::size_t(intro.title)+std::size_t(intro.pager);
+    TEST(occupied<budget);
+    const auto replies=oxrmp::dialogue_pages::after_opening(budget-occupied,count);
+    TEST(replies.rows>=1&&replies.rows<=count&&replies.rows+std::size_t(replies.pager)<=budget-occupied);
+  }
  }
  // The first host arrival check can fail while walking up to the NPC.
  // Free Play stays manual; changing NPC/peer/session never stores an action.
@@ -118,6 +127,23 @@ int main(){
  // isolated glyph widths must never submit a clipped ellipsis/last glyph.
  auto nonadditive=[&](std::string_view text){return width(text)+float(text.size()>1?2:0);};
  for(const auto& row:wrap("P3: one two three four",8,3,nonadditive))TEST(nonadditive(row)<=8);
+ // Synthetic multibyte private greeting longer than the old 384/256 byte
+ // truncation bounds. Normalize then retain every original printed word.
+ const std::string word="\xd1\x81\xd0\xbb\xd0\xbe\xd0\xb2\xd0\xbe";
+ std::string long_opening;
+ for(int i=0;i<50;++i){if(i)long_opening+=' ';long_opening+=word;}
+ TEST(long_opening.size()>382&&long_opening.size()<opening_text_limit);
+ TEST(opening_label(long_opening.c_str(),true)==long_opening&&opening_wire(long_opening)==long_opening);
+ TEST(wire(long_opening).size()<=256);
+ const auto full_rows=wrap_opening(long_opening,19,width);
+ std::string joined;for(const auto& row:full_rows){TEST(valid_utf8(row)&&width(row)<=19&&row.find("...")==std::string::npos);if(!joined.empty())joined+=' ';joined+=row;}
+ TEST(joined==long_opening&&full_rows.size()>4);
+ const std::string edge(opening_text_limit,'a');
+ TEST(opening_label(edge.c_str(),false)==edge&&opening_label((edge+" ").c_str(),false)==edge);
+ TEST(opening_label((edge+"b").c_str(),false).empty()&&opening_wire(edge+"b").empty());
+ const std::string legacy(384,char(0xe0));TEST(opening_label(legacy.c_str(),true).size()==opening_text_limit);
+ TEST(opening_label((legacy+char(0xe0)).c_str(),true).empty());
+ TEST(wrap_opening(edge,9,width).size()>4&&wrap_opening(edge,0,width).empty());
  TEST(wrap("a",0,3,width).empty());TEST(wrap(utf,12,0,width).empty());
  { using oxrmp::dialogue_hud_style::metrics;
    const auto wide=metrics(1920,1080,22,false),replies=metrics(1920,1080,22,true);

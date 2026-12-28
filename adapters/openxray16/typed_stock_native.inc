@@ -1051,7 +1051,9 @@ bool publish_normal(const sd::Offer& selected,const std::string& npc){
     runtime::talk_scene_seen();return true;
 }
 using ActorReader=decltype(&gs::verified_host_actor);
-struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};};
+static_assert(dialogue_view::opening_text_limit==native_guest_dialogue::opening_text_max,
+    "Full original opening normalization and signed dialog codec must agree");
+struct GraphInspection{sd::Frame frame;CActor* story{};std::map<std::string,CGameTask*> roots;std::string npc;std::optional<std::string> community{};std::string opening{};};
 // Closed original direct native transfer shapes only. The literal is from
 // the fully reviewed local callback, never a peer-provided section string.
 struct HandoffSupply{personal::Kind kind;const char* section;};
@@ -1251,6 +1253,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     };
     const auto start=start_dialog();
     bool evacuation_greeting_complete=false;
+    std::string passive_opening;
     if(start){
         if(!stock_story_queue_idle(*g_actor))return {};
         // Once the original ready flag is earned, its special NPC greeting
@@ -1263,6 +1266,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
             const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),*start);
             if(!graph)return {};CPhraseDialog actual;actual.Load(start->c_str());if(!metadata::loaded_graph(actual,*graph))return {};
+            const auto* line=graph->get("12");if(!line||line->text.empty()||sd::info_effect(*line)||!line->action.empty())return {};
+            const auto translation=StringTable().translate(line->text.c_str());
+            passive_opening=dialogue_view::opening_label(translation.c_str(),dialogue_hud::russian());
+            if(!valid_dialogue_label(passive_opening,native_guest_dialogue::opening_text_max))return {};
             evacuation_greeting_complete=true;
         }else{
             if(topic&&*topic!=*start)return {};
@@ -1526,6 +1533,16 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // graph inspection must not race an intervening stock info change.
     if(!g_actor||g_actor!=result->story||known!=canonical_info(*g_actor))return {};
     if(start&&(!stock_story_queue_idle(*g_actor)||start_dialog()!=start))return {};
+    // The only opening image originates in a verified current stock
+    // NPC-start graph, after both actual contact/owner and canonical info
+    // rechecks. Ordinary actor menu topics have no injected introduction.
+    if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
+    else if(start){
+        const auto key=sd::opening_text_key(result->frame);if(!key)return {};
+        const auto translation=StringTable().translate(key->c_str());
+        result->opening=dialogue_view::opening_label(translation.c_str(),dialogue_hud::russian());
+        if(!valid_dialogue_label(result->opening,native_guest_dialogue::opening_text_max))return {};
+    }
     return result;
 }
 void quarantine(const Gate::Receipt& receipt)noexcept{
@@ -2405,6 +2422,14 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         if(!inspected||!exclusive.clean())return {};
         const auto bound=inspected->frame.scope;
         if(managed_visit&&(!managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit)))return {};
+        // Copy the actual first spoken NPC line from this exact original
+        // entry. If the supplied dummy path commits a ready flag, its
+        // same Begin still speaks this original pre-write greeting, not
+        // the next independent visit's post-ready passive greeting.
+        const auto opening=inspected->opening;
+        const auto live_begin=[&]{return managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::begin&&
+            original_request->live(native_guest_motion::millis())&&original_request->lease().body_lifetime().same(bound.lease);};
+        if(!opening.empty()&&!live_begin())return {};
         if(const auto* automatic=sd::automatic_evacuation(inspected->frame)){
             // The original supplied start contains a stock automatic
             // effect, not a clickable quest choice. Only this authenticated
@@ -2435,7 +2460,15 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         candidates.push_back(std::move(inspected->frame));
         auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
         if(!offer)return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};
-        return {Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}};
+        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
+        if(!opening.empty()){
+            native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},opening};
+            for(const auto& choice:offer->options)preview.options.push_back(choice.label);
+            if(!exclusive.clean()||!live_begin()||!native_guest_dialogue::valid(preview)){
+                visit.clear();return {Status::stale,{},{},{},{}};
+            }
+        }
+        return {Status::offered,std::move(offer),inspected->npc,{},opening,exact};
     }catch(...){visit.clear();if(auto_receipt){quarantine(*auto_receipt);return {Status::requires_recovery,{},{},{},{}};}
         return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};}
 }

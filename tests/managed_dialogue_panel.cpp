@@ -43,6 +43,33 @@ int main(){
         ++many.token;tiny.update(owner,role,many,{},3);CHECK(tiny.first(2)==0);
         tiny.key(8,true,frame);CHECK(!tiny.take());tiny.key(8,false,frame);
     }
+    // Independent full opening scroll changes the local text window only;
+    // a prior painted option cannot be replayed between the new text and
+    // the new complete HUD receipt. Both windows retain their own anchor.
+    {
+        managed_dialogue_panel::Panel intro;
+        auto opening=offer;opening.token=90;opening.options={"One","Two","Three","Four"};opening.npc_reply=std::string(382,'x');
+        CHECK(nd::valid(opening));intro.update(owner,role,opening,{},2);CHECK(intro.opening());
+        intro.painted(90,2,frame,0,0,2,10);
+        constexpr auto text_next=managed_dialogue_panel::Panel::next_opening_key;
+        constexpr auto text_prev=managed_dialogue_panel::Panel::previous_opening_key;
+        constexpr auto reply_next=managed_dialogue_panel::Panel::next_page_key;
+        intro.key(text_next,true,frame);CHECK(intro.opening_first(10,2)==1&&intro.first(2)==0&&!intro.take()); // intro text scroll cannot send a reply
+        intro.key(1,true,frame);CHECK(!intro.take());intro.key(1,false,frame);intro.key(text_next,false,frame);
+        intro.painted(90,2,frame,0,1,2,10);
+        intro.key(reply_next,true,frame);CHECK(intro.first(2)==1&&intro.opening_first(10,2)==1&&!intro.take());intro.key(reply_next,false,frame);
+        intro.painted(90,2,frame,1,1,2,10);
+        intro.key(1,true,frame);CHECK(!intro.take());intro.key(1,false,frame);
+        intro.key(3,true,frame);auto choice=intro.take();CHECK(choice&&choice->row==2);intro.key(3,false,frame);
+        for(std::size_t i=2;i<=8;++i){
+            intro.key(text_next,true,frame);CHECK(intro.opening_first(10,2)==i&&!intro.take());intro.key(text_next,false,frame);
+            intro.painted(90,2,frame,1,intro.opening_first(10,2),2,10);
+        }
+        intro.key(text_prev,true,{101,1024,600,1010});CHECK(intro.opening_first(10,2)==8&&!intro.take());intro.key(text_prev,false,frame);
+        intro.key(text_prev,true,frame);CHECK(intro.opening_first(10,2)==7&&!intro.take());intro.key(text_prev,false,frame);
+        intro.painted(90,2,frame,1,9,2,10);intro.key(2,true,frame);CHECK(!intro.take());intro.key(2,false,frame);
+        ++opening.token;intro.update(owner,role,opening,{},3);CHECK(intro.opening_first(10,2)==0&&intro.first(2)==0);
+    }
     p.painted(77,2,frame);p.key(2,true,{101,1024,600,1010});CHECK(!p.take()); // resized frame
     p.key(2,false,frame);p.key(2,true,{102,800,600,1010});CHECK(!p.take()); // skipped frame
     p.key(2,false,frame);p.key(2,true,{101,800,600,1510});CHECK(!p.take()); // time expired

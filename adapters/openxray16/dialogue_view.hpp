@@ -52,19 +52,32 @@ inline bool append(std::string& o,Rune c,std::size_t max){
 }
 inline bool blank(Rune c){return c<=32||(c>=0x7f&&c<=0xa0)||c==0x1680||(c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;}
 inline bool invisible(Rune c){return c==0xad||c==0x61c||(c>=0x200b&&c<=0x200f)||(c>=0x202a&&c<=0x202e)||(c>=0x2060&&c<=0x206f)||c==0xfeff;}
-inline std::string clean(std::string_view in,std::size_t limit,bool utf8,bool russian) {
- limit=std::min<std::size_t>(limit,384);in=in.substr(0,1024);std::string o;o.reserve(limit);bool space=false;
- for(std::size_t p=0;p<in.size()&&o.size()<limit;){
+inline constexpr std::size_t opening_text_limit=768;
+// Ordinary stock captions retain their existing bounded elision policy.
+// An offered opening may be larger, but must be normalized in full or
+// rejected; never turn a truncated long original into a valid opening.
+inline std::string clean(std::string_view in,std::size_t limit,bool utf8,bool russian,bool complete_opening=false) {
+ const auto final_limit=std::min<std::size_t>(limit,complete_opening?opening_text_limit:384);
+ if(complete_opening&&in.size()>2048)return {};
+ // Normalize the whole bounded original first. Only afterwards enforce
+ // 768 UTF-8 bytes; trailing spaces/markup at the boundary are not a
+ // reason to accept a truncated line or reject a complete short one.
+ limit=complete_opening?2048u*4u:final_limit;
+ in=in.substr(0,complete_opening?2048:1024);std::string o;o.reserve(std::min(limit,in.size()*2));bool space=false;
+ std::size_t p=0;
+ for(;p<in.size()&&o.size()<limit;){
   // The engine replaces $$ACTION_...$$ by ESC + a binary action index.
   if(static_cast<unsigned char>(in[p])==27){p+=std::min<std::size_t>(2,in.size()-p);space=!o.empty();continue;}
   if(in.substr(p,3)=="%c["){auto end=in.find(']',p+3);if(end!=std::string_view::npos&&end-p<=64){p=end+1;continue;}}
   Rune c=0;std::size_t n=utf8?next(in,p,c):0;
   if(!n){c=utf8?'?':decode_byte(static_cast<unsigned char>(in[p]),russian);n=1;}p+=n;
   if(blank(c)){space=!o.empty();continue;}if(invisible(c))continue;
-  if(space){if(!append(o,' ',limit))break;space=false;}
-  if(!append(o,c==0xfffd?'?':c,limit))break;
+  if(space){if(!append(o,' ',limit)){if(complete_opening)return {};break;}space=false;}
+  if(!append(o,c==0xfffd?'?':c,limit)){if(complete_opening)return {};break;}
  }
+ if(complete_opening&&p<in.size())return {};
  while(!o.empty()&&o.back()==' ')o.pop_back();
+ if(complete_opening&&o.size()>final_limit)return {};
  return o;
 }
 // Encoding detection must ignore the binary binding byte after the engine's
@@ -83,6 +96,16 @@ inline std::string label(const char* raw,bool russian,std::size_t byteLimit) {
  return clean(s,byteLimit,engine_utf8(s),russian);
 }
 inline std::string wire(std::string_view utf8,std::size_t limit=256){return clean(utf8,limit,true,false);}
+inline std::string opening_label(const char* raw,bool russian){
+ if(!raw)return {};
+ std::size_t n=0;while(n<2048&&raw[n])++n;if(n==2048)return {};
+ const std::string_view text(raw,n);
+ return clean(text,opening_text_limit,engine_utf8(text),russian,true);
+}
+inline std::string opening_wire(std::string_view utf8){
+ if(utf8.size()>opening_text_limit||!valid_utf8(utf8))return {};
+ return clean(utf8,opening_text_limit,true,false,true);
+}
 inline char legacy(Rune c,bool russian) {
  if(c<128)return char(c);
  for(unsigned i=128;i<=255;++i)if(decode_byte(i,russian)==c)return char(i);
@@ -138,4 +161,34 @@ template<class Width> std::vector<std::string> wrap(std::string_view input,float
  }
  return out;
 }
+// Full private opening text, unlike ordinary recent speech/option cards.
+// Return every measured line with no ellipsis, preserving Unicode scalars.
+// The caller exposes a small local scroll window into this bounded list.
+template<class Width> std::vector<std::string> wrap_opening(std::string_view input,float pixels,Width width){
+ std::vector<std::string> out;const auto text=opening_wire(input);
+ if(text.empty()||!std::isfinite(pixels)||pixels<=0.f)return out;
+ auto fits=[&](std::string_view value){
+  const float measured=width(value);return std::isfinite(measured)&&measured>=0.f&&measured<=pixels;
+ };
+ std::size_t start=0;
+ while(start<text.size()){
+  const auto remaining=std::string_view(text).substr(start);
+  if(fits(remaining)){out.emplace_back(remaining);break;}
+  std::size_t pos=0,fit=0,word=0;
+  while(pos<remaining.size()){
+   Rune c=0;const auto n=next(remaining,pos,c);if(!n)return {};
+   auto prefix=remaining.substr(0,pos+n);
+   while(!prefix.empty()&&prefix.back()==' ')prefix.remove_suffix(1);
+   if(!fits(prefix))break;
+   if(c==' '&&pos)word=pos;
+   pos+=n;fit=pos;
+  }
+  const auto take=word?word:fit;if(!take)return {};
+  auto row=remaining.substr(0,take);while(!row.empty()&&row.back()==' ')row.remove_suffix(1);
+  if(row.empty())return {};
+  out.emplace_back(row);start+=take;while(start<text.size()&&text[start]==' ')++start;
+ }
+ return out;
+}
+
 }

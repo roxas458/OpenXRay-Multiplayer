@@ -6,7 +6,8 @@
 #include <tuple>
 #include <type_traits>
 namespace oxrmp::native_guest_dialogue {
-// OV7 is not stock talk, normal OX Ready, or the pending observer E action.
+// OV17 is the versioned native dialogue lane (supersedes OV7). It is not
+// stock talk, normal OX Ready, or the pending observer E action.
 // A peer only requests its OWN current acknowledged role's nearby use or a
 // numbered response from the host's current offer. No target/script/task,
 // money, native position, choice string or speaker claims travel inbound.
@@ -49,6 +50,15 @@ struct Outcome{
 };
 inline bool accepted(Status s){return s==Status::spoken||s==Status::closed||s==Status::committed;}
 inline bool has_offer(Status s){return s==Status::offered||s==Status::spoken;}
+inline constexpr std::size_t opening_text_max=768,reply_limit=1200,opening_reply_limit=2048;
+inline bool opening_fits(const Outcome& o){
+    // Native reply header, fixed receipt fields, contact, option count,
+    // option text prefixes and the two speech fields. Reject before an
+    // opening could create an oversized undeliverable signed offer.
+    std::size_t size=4+nr::wire::size+17+15+o.contact.npc.size()+1+1+2+o.npc_reply.size();
+    for(const auto& option:o.options)size+=1+option.size();
+    return size<=opening_reply_limit;
+}
 inline bool valid(const Outcome& o){
     if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
     // The existing private receipt can also acknowledge a fully committed
@@ -59,8 +69,13 @@ inline bool valid(const Outcome& o){
     else if(o.token||!o.options.empty())return false;
     if(accepted(o.status))return valid(o.contact)&&valid_dialogue_label(o.selected)&&
         (o.npc_reply.empty()?o.status!=Status::spoken:valid_dialogue_label(o.npc_reply));
-    if(!o.selected.empty()||!o.npc_reply.empty())return false;
-    return o.status==Status::offered?valid(o.contact):empty(o.contact);
+    // Only the authenticated Begin's private offered receipt can carry
+    // an NPC-first opening. It is not a guest selection, accepted event,
+    // reward, or a spoken continuation. The old OV7 parser rejects OV17.
+    if(!o.selected.empty())return false;
+    if(o.status==Status::offered)return valid(o.contact)&&
+        (o.npc_reply.empty()||(valid_dialogue_label(o.npc_reply,opening_text_max)&&opening_fits(o)));
+    return o.npc_reply.empty()&&empty(o.contact);
 }
 inline bool follows_request(const Request& r,const Outcome& current,const Outcome& result){
     if(!valid(r)||!valid(current)||!valid(result)||result.status==Status::idle)return false;
@@ -117,11 +132,14 @@ public:
 };
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=4+nr::wire::size,limit=1200;
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==7;}
+constexpr std::size_t header=4+nr::wire::size,ordinary_limit=reply_limit,limit=opening_reply_limit;
+inline std::size_t receipt_budget(const Outcome& o)noexcept{
+    return o.status==Status::offered&&!o.npc_reply.empty()?limit:ordinary_limit;
+}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==17;}
 inline Bytes start(std::uint8_t op,const nr::Frame& frame){
     const auto ack=nr::wire::encode(frame);if(ack.size()!=nr::wire::size)return {};
-    Bytes out{'O','V',7,op};out.insert(out.end(),ack.begin(),ack.end());return out;
+    Bytes out{'O','V',17,op};out.insert(out.end(),ack.begin(),ack.end());return out;
 }
 inline std::optional<nr::Frame> read(const std::uint8_t* d,std::size_t n,std::uint8_t op){
     if(!prefix(d,n)||n<header||n>limit||d[3]!=op)return {};
@@ -134,6 +152,16 @@ inline bool get_text(c::Reader& r,std::string& s,std::size_t max){
     const auto n=r.get(1);if(n>r.n||n>max)return false;
     s.assign(reinterpret_cast<const char*>(r.d),static_cast<std::size_t>(n));r.d+=n;r.n-=n;
     return s.empty()||valid_dialogue_label(s,max);
+}
+// Only OV17's offered opening needs an extended length. Ordinary
+// chosen/member/NPC replies and speech events retain their byte-length
+// fields, label limits and 1200-byte packet budget.
+inline void put_opening(Bytes& b,const std::string& s){c::put(b,s.size(),2);b.insert(b.end(),s.begin(),s.end());}
+inline bool get_opening(c::Reader& r,std::string& s){
+    if(r.n<2)return false;
+    const auto n=r.get(2);if(n>r.n||n>opening_text_max)return false;
+    s.assign(reinterpret_cast<const char*>(r.d),static_cast<std::size_t>(n));r.d+=n;r.n-=n;
+    return s.empty()||valid_dialogue_label(s,opening_text_max);
 }
 inline void put_contact(Bytes& b,const Contact& c0){c::put(b,c0.native_id,2);c::put(b,c0.story,4);c::put(b,c0.agent,8);put_text(b,c0.npc);}
 inline bool get_contact(c::Reader& r,Contact& out){
@@ -156,9 +184,10 @@ inline Bytes encode(const Reply& r){
     c::put(b,r.sequence,4);c::put(b,r.request,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.token,8);
     put_contact(b,r.value.contact);c::put(b,r.value.options.size(),1);
     for(const auto& l:r.value.options)put_text(b,l);
-    put_text(b,r.value.selected);put_text(b,r.value.npc_reply);
+    put_text(b,r.value.selected);
+    if(r.value.status==Status::offered)put_opening(b,r.value.npc_reply);else put_text(b,r.value.npc_reply);
     if(r.value.wallet){c::put(b,r.value.wallet->amount,4);b.push_back(r.value.wallet->paid?1:0);}
-    return b.size()<=limit?b:Bytes{};
+    return b.size()<=receipt_budget(r.value)?b:Bytes{};
 }
 inline std::optional<Reply> reply(const std::uint8_t* d,std::size_t n){
     if(!d||n<4||(d[3]!=2&&d[3]!=4))return {};
@@ -168,7 +197,10 @@ inline std::optional<Reply> reply(const std::uint8_t* d,std::size_t n){
     if(!get_contact(r,f.value.contact)||!r.n)return {};
     const auto count=r.get(1);if(count>max_options)return {};
     for(std::size_t i=0;i<count;++i){std::string l;if(!get_text(r,l,dialogue_label_max))return {};f.value.options.push_back(std::move(l));}
-    if(!get_text(r,f.value.selected,dialogue_label_max)||!get_text(r,f.value.npc_reply,dialogue_label_max))return {};
+    if(!get_text(r,f.value.selected,dialogue_label_max))return {};
+    if(f.value.status==Status::offered){if(!get_opening(r,f.value.npc_reply))return {};}
+    else if(!get_text(r,f.value.npc_reply,dialogue_label_max))return {};
+    if(n>receipt_budget(f.value))return {};
     if(wallet){if(r.n!=5)return {};const auto amount=std::uint32_t(r.get(4));const auto paid=r.get(1);
         if(paid>1)return {};f.value.wallet=WalletDelta{amount,paid==1};}
     if(r.n||!valid(f))return {};
@@ -178,9 +210,10 @@ inline Bytes encode(const Event& e){
     if(!valid(e))return {};
     auto b=start(3,e.ack);if(b.empty())return {};
     c::put(b,e.sequence,4);c::put(b,e.speaker,8);c::put(b,e.committed?1:0,1);put_contact(b,e.contact);put_text(b,e.selected);put_text(b,e.npc_reply);
-    return b.size()<=limit?b:Bytes{};
+    return b.size()<=ordinary_limit?b:Bytes{};
 }
 inline std::optional<Event> event(const std::uint8_t* d,std::size_t n){
+    if(n>ordinary_limit)return {};
     const auto ack=read(d,n,3);if(!ack||n-header<13)return {};
     c::Reader r{d+header,n-header};Event f{*ack,std::uint32_t(r.get(4)),r.get(8),{},{},{},false};
     const auto committed=r.get(1);if(committed>1)return {};f.committed=committed==1;

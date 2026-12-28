@@ -35,7 +35,7 @@ bool Endpoint::handle_checkpoint_native_dialogue(const checkpoint_transfer::Nati
             d.pending.reset();return false;
         }
         if(d.accepted_at!=Clock::time_point{}&&(now<d.accepted_at||now-d.accepted_at<std::chrono::milliseconds(100)))return false;
-        const auto* socket=p_->checkpoint_remote_socket(lease);if(!socket||!bulk_room(socket,rd::wire::limit))return false;
+        const auto* socket=p_->checkpoint_remote_socket(lease);if(!socket||!bulk_room(socket,request.verb==nd::Verb::begin?rd::wire::limit:rd::wire::ordinary_limit))return false;
         // Copy immutable request and arrival stamp before entering native
         // code, then reserve this one original ordinal irrevocably. Never
         // keep an ENet peer/row pointer over an actual owner callback.

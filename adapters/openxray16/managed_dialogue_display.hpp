@@ -48,7 +48,38 @@ inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
     dialogue_card_skin::Card menu(255,0xb3ad82u);
     if(panel.active()){
         const auto& current=*panel.view();
-        const auto layout=dialogue_pages::layout(lower.rows(lower.top),current.options.size());
+        auto layout=dialogue_pages::layout(lower.rows(lower.top),current.options.size());
+        // NPC-first opening is a signed private offered response, not a
+        // selected player phrase or an accepted public speech event.
+        const bool opening=current.status==native_guest_dialogue::Status::offered&&
+            current.selected.empty()&&!current.npc_reply.empty();
+        std::size_t intro_first=0,intro_visible=0,intro_total=0;
+        if(opening){
+            const auto available=lower.rows(lower.top);
+            const auto multi=font->IsMultibyte();
+            auto width=[&](std::string_view text){const auto bytes=journal_view::font_bytes(text,multi,ru);return font->SizeOf_(bytes.c_str());};
+            const auto lines=dialogue_view::wrap_opening(current.npc_reply,lower.text_width(),width);
+            intro_total=lines.size();
+            const auto speech=dialogue_pages::opening_window(available,current.options.size(),intro_total);
+            if(speech.rows){
+                if(speech.title)menu.add(*font,ru,current.contact.npc,lower,lower.top,0xffd69au,1);
+                intro_first=panel.opening_first(intro_total,speech.rows);
+                for(std::size_t i=intro_first;i<intro_total&&intro_visible<speech.rows;++i){
+                    if(!menu.add_opening_line(*font,ru,lines[i],lower,lower.top,0xe3c7a6u))break;
+                    ++intro_visible;
+                }
+                if(speech.pager&&intro_visible){
+                    const auto range=std::to_string(intro_first+1)+"-"+std::to_string(intro_first+intro_visible)+"/"+std::to_string(intro_total);
+                    const auto hint=std::string(journal_view::tr(ru,"Text ",u8"Текст "))+range+" | Up/Down";
+                    menu.add(*font,ru,hint,lower,lower.top,0xbbab92u,1);
+                }
+                menu.heading(); // separator below original NPC speech, above selectable rows
+                layout=dialogue_pages::after_opening(available-menu.size(),current.options.size());
+            }
+        }
+        // Only the actual displayed, measured text fragment has a scroll
+        // receipt; a failed/empty opening cannot authorize a phantom page.
+        if(!intro_visible)intro_first=intro_total=0;
         const auto first=panel.first(layout.rows);
         if(layout.title){menu.add(*font,ru,current.contact.npc,lower,lower.top,0xffd69au,1);menu.heading();}
         if(layout.pager){
@@ -63,7 +94,7 @@ inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
         }
         menu.add(*font,ru,journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),lower,lower.top,0xbbab92u,1);
         menu.draw(skin,*font,lower,lower.top);
-        panel.painted(current.token,visible,input_frame(),first);
+        panel.painted(current.token,visible,input_frame(),first,intro_first,intro_visible,intro_total);
     }else{
         const auto status=panel.view()->status;
         if(status==native_guest_dialogue::Status::recovery)

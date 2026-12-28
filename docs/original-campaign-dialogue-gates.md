@@ -63,7 +63,7 @@ The stock colonel's current native CAI_PhraseDialogManager start dialogue now su
 
 In these two exact authored graphs the first root is spoken by the NPC, so the first selectable option is an original member successor, not the NPC root or a fabricated menu action. The first mission applies its two original NPC-terminal task flags; the report preserves the three original alternatives about reconnaissance casualties, the real prerequisite Gauss-possession flag issued by the installed quest script and the original report/close lines. The later report returns to the real next choices after the staged canonical flag. The installed story logic, not the cooperative dialog adapter, controls subsequent scenes and objectives.
 
-The initial opening NPC line is not yet rendered in the guest menu's existing offered response format. No stock effect, introductory choice or scene is synthesized to make up for that presentation limitation. The original cutscene and original quest transitions after the report, as well as an actual four-player Windows campaign, still require gameplay validation.
+The original spoken opening NPC line is now carried by the exact verified matching Begin receipt. Its text comes from the actual mounted localized phrase, not a member speech event or a fake answer. The original cutscene and original quest transitions after the report, as well as an actual four-player Windows campaign, still require gameplay validation.
 
 ## Original final evacuation orders
 
@@ -73,4 +73,4 @@ If supplies are already complete, **both** the original member line 101 and NPC 
 
 The original ready-to-evacuate actor topic is admitted only after the original ready flag and the exact still-active, now passive NPC starting dialogue are proved. Its actual selected member line closes the conversation and gives the original cover-Strelok-dialog flag. The original task manager and NPC logic control subsequent evacuation; no automatic end-game event, forced transition, artificial item grant or altered task logic has been introduced.
 
-The opening NPC utterance still needs a presentation-only extension to the current signed offered response format. The existing transport schema was not changed in this increment. Complex scripted evacuation combat, rescue, cutscenes, actual finale and four-player Windows gameplay remain unverified.
+The same opening receipt now presents the actual spoken NPC prompt 11, never the blank root or dummy members. After the automatic ready-flag branch, that exact same Begin retains its actual pre-commit prompt: the later passive greeting 12 is presented only on a new genuine conversation entry. Complex scripted evacuation combat, rescue, cutscenes, actual finale and four-player Windows gameplay remain unverified.

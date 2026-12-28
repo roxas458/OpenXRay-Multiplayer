@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/native_guest_dialogue.hpp"
+#include "oxrmp/remote_member_auth.hpp"
 
 namespace oxrmp::remote_native_dialogue {
 namespace nd=native_guest_dialogue;
@@ -35,7 +36,9 @@ inline bool follows(const nd::Request& request,const nd::Outcome& before,const n
 }
 namespace wire{
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=4+32+32+8+8+8,limit=header+nd::wire::limit+32;
+constexpr std::size_t header=4+32+32+8+8+8,ordinary_limit=header+nd::wire::ordinary_limit+32,limit=header+nd::wire::limit+32;
+static_assert(limit<=checkpoint_transfer::packet_limit&&limit<=remote_member_auth::authenticated_body_limit,
+    "Authenticated full opening must fit actual checkpoint ENet and application authentication caps");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='L'&&d[2]==1;}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};

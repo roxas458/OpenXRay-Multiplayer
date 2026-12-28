@@ -636,6 +636,20 @@ inline const tq::Definition* automatic_evacuation(const Frame& f){
     const auto effect=f.effects.find("1011");
     return effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&stageable(effect->second)&&effect->second.give_info==p::ready?&effect->second:nullptr;
 }
+// Only the audited NPC-first graphs have an initial spoken line that
+// precedes the member's first actual choice. The evacuation path's root
+// is an authored dummy; never put its blank label on the wire.
+inline std::optional<std::string> opening_text_key(const Frame& f){
+    namespace p=stock_pripyat_start;
+    if(!p::topic(f.graph.id)||!valid(f)||!f.scope.managed)return {};
+    const auto* line=f.graph.get(f.graph.id==p::evacuation?"11":"0");
+    if(!line||line->text.empty()||!f.eligible.count(line->id)||info_effect(*line)||!line->action.empty()||
+       !valid_dialogue_label(line->label))return {};
+    // The label in the offer graph is deliberately bounded for ordinary
+    // menu lines; read the actual original localization key for the full
+    // initial NPC utterance instead of reusing its short display caption.
+    return line->text;
+}
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
        !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;

@@ -257,6 +257,10 @@ bool service_probe(const ENetEvent& e){
     if(e.type==ENET_EVENT_TYPE_CONNECT){
         if(server){
             if(sleep_admission_owner(now)&&probes.find(e.peer)==probes.end()){drop_probe(e.peer);return true;}
+            // Refuse the previous managed dialogue build before creating
+            // any probe/role. Unknown older hosts cannot admit NPSC as a
+            // native role either; never downgrade to an admitted OV7 actor.
+            if(e.data==native_guest_actor::previous_capability){drop_probe(e.peer);return true;}
             const bool managed=e.data==native_guest_actor::capability;
             if(!probe_host||probes.size()>=max_guests||!next||
                (managed&&managed_probe_count()>=max_managed_guests)){drop_probe(e.peer);return true;}

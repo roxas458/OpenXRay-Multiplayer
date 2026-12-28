@@ -945,6 +945,7 @@ int main(){
         task.effects={{"111111",actual}};task.info_reads={{ps::mission_done,false}};task.eligible.clear();
         for(const auto& row:task.graph.nodes)task.eligible.insert(row.id);
         CHECK(sd::valid(task)&&!sd::roles(task.graph)->at("0")&&sd::roles(task.graph)->at("1"));
+        CHECK(sd::opening_text_key(task)==std::optional<std::string>(std::string(ps::mission)+"_0"));
         auto op=s.begin(task,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
         CHECK(!s.choose(task,op->token,"0",now)); // NPC instruction is never a member choice
         auto answer=s.choose(task,op->token,"1",now);CHECK(answer&&answer->next&&answer->npc_reply=="11");
@@ -972,7 +973,7 @@ int main(){
             const auto* node=gauss.graph.get(id);d.have=node->have;d.lacks=node->lacks;return d;
         };
         gauss.effects={{"1",effect("1",ps::told)},{"411",effect("411",ps::got_gauss)}};recheck(gauss);
-        CHECK(sd::valid(gauss));op=s.begin(gauss,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
+        CHECK(sd::valid(gauss)&&sd::opening_text_key(gauss)==std::optional<std::string>(std::string(ps::gauss)+"_0"));op=s.begin(gauss,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
         answer=s.choose(gauss,op->token,"1",now);CHECK(answer&&answer->quest&&answer->resume&&answer->quest->give_info==ps::told&&answer->npc_reply=="11");
         auto fresh=gauss;fresh.info_reads[ps::told]=true;fresh.resumed_gives={ps::told};fresh.effects.erase("1");recheck(fresh);
         auto next=s.resume(gauss,fresh,*answer->resume,now);CHECK(next&&next->options.size()==1&&next->options.front().id=="4");
@@ -999,7 +1000,7 @@ int main(){
         evac.effects={{"1011",supplied},{"11111",unsupplied}};
         for(bool supplied_now:{false,true}){
             evac.info_reads={{ps::instructions,true},{ps::ready,false},{ps::supplies,supplied_now}};recheck(evac);
-            CHECK(sd::valid(evac));op=s.begin(evac,now);
+            CHECK(sd::valid(evac)&&sd::opening_text_key(evac)==std::optional<std::string>(std::string(ps::evacuation)+"_11"));op=s.begin(evac,now);
             if(supplied_now){const auto* automatic=sd::automatic_evacuation(evac);
                 CHECK(!op&&!s.active()&&automatic&&automatic->phrase=="1011"&&automatic->give_info==ps::ready&&!automatic->close_member_first);
             }else{
@@ -1019,7 +1020,7 @@ int main(){
         auto call=unsupplied;call.dialogue=ps::evacuation_ready;call.phrase="11";call.label="11";call.give_info=ps::cover;
         call.source_identity={std::string(ps::evacuation_ready)+"_11",std::string(ps::evacuation_ready)+"_11","pure_original_info",ps::cover,"0"};
         ready.effects={{"11",call}};ready.info_reads={{ps::instructions,true},{ps::ready,true},{ps::cover,false}};recheck(ready);
-        CHECK(sd::valid(ready));op=s.begin(ready,now);CHECK(op&&op->options.front().id=="0");
+        CHECK(sd::valid(ready)&&!sd::opening_text_key(ready));op=s.begin(ready,now);CHECK(op&&op->options.front().id=="0");
         answer=s.choose(ready,op->token,"0",now);CHECK(answer&&answer->next);
         answer=s.choose(ready,answer->next->token,"11",now);CHECK(answer&&answer->quest&&answer->quest->give_info==ps::cover&&!s.active());
     }

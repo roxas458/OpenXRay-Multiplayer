@@ -1,4 +1,5 @@
-// OV7 dedicated current ACKed managed role stream. No native callback is
+static_assert(native_guest_dialogue::wire::limit<=max_offer_packet,"Full original NPC opening must fit the actual local ENet packet cap");
+// OV17 dedicated current ACKed managed role stream. No native callback is
 // executed from ENet poll, and no pending observer action becomes a quest.
 // The role lifetime is measured from actual ACK arrival; permissions are
 // deliberately shorter, measured from the original grant issue. At WAN RTT
@@ -191,7 +192,7 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     dialogue_expire(p,now);
     const auto ack=dialogue_host_ack(peer,p,now);
     if(!ack)return;
-    if(d.response&&probe_control_room(peer,nd::wire::limit)){
+    if(d.response&&probe_control_room(peer,nd::wire::receipt_budget(d.response->second))){
         if(d.sent==UINT32_MAX){d={};return;}
         if(d.response->first&&(!d.receipt_request||d.receipt_request->ordinal!=d.response->first||
             !nd::receipt_ack_follows(d.receipt_request->ack,*ack)))return;
@@ -204,7 +205,7 @@ void flush_native_guest_dialogue(ENetPeer* peer,Probe& p,Clock::time_point now){
     // Speech is bounded and lower priority than either private receipt;
     // do not enqueue all eight lines ahead of upcoming authoritative work.
     while(!d.events.empty()&&now-d.events.front().first>=std::chrono::seconds(10))d.events.pop_front();
-    if(!d.response&&!d.events.empty()&&probe_pose_room(peer,nd::wire::limit)){
+    if(!d.response&&!d.events.empty()&&probe_pose_room(peer,nd::wire::ordinary_limit)){
         try{auto e=d.events.front().second;e.ack=*ack;
             const auto bytes=nd::wire::encode(e);if(!bytes.empty()&&send_bytes(peer,bytes))d.events.pop_front();
         }catch(...){} // optional speech cannot affect receipt delivery

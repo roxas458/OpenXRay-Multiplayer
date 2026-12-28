@@ -30,6 +30,31 @@ int main(){
     auto invalid=reply;invalid.value.status=nd::Status::committed;CHECK(nd::wire::encode(invalid).empty());
     invalid=reply;invalid.value.options[0]="\x01";CHECK(nd::wire::encode(invalid).empty());
     const nd::Outcome before{nd::Status::offered,npc,101,{"One","Two","Three"},{},{}};
+    const nd::Outcome opening{nd::Status::offered,npc,101,{"One","Two","Three"},{},"The original NPC speaks first"};
+    const nd::Outcome idle{nd::Status::idle,{},{},{},{},{}};
+    const nd::Request begin{ack,nd::Verb::begin,10,0,0};
+    CHECK(nd::valid(opening)&&nd::follows_request(begin,idle,opening)&&!nd::accepted(opening.status)&&
+          !nd::follows_request(req,before,opening));
+    const auto intro_bytes=nd::wire::encode(nd::Reply{ack,8,begin.ordinal,opening});
+    CHECK(!intro_bytes.empty()&&intro_bytes[2]==17);
+    const auto intro=nd::wire::reply(intro_bytes.data(),intro_bytes.size());CHECK(intro&&intro->value==opening);
+    auto legacy=intro_bytes;legacy[2]=7;CHECK(!nd::wire::prefix(legacy.data(),legacy.size())&&!nd::wire::reply(legacy.data(),legacy.size()));
+    const auto begin_bytes=nd::wire::encode(begin);legacy=begin_bytes;legacy[2]=7;
+    CHECK(!nd::wire::request(legacy.data(),legacy.size()));
+    auto broken=opening;broken.selected="invented player speech";CHECK(!nd::valid(broken));
+    broken=opening;broken.npc_reply="\x01";CHECK(!nd::valid(broken));
+    broken=opening;broken.status=nd::Status::stale;broken.token=0;broken.options.clear();broken.contact={};CHECK(!nd::valid(broken));
+    auto full_opening=opening;full_opening.contact.npc=std::string(dialogue_name_max,'n');
+    full_opening.npc_reply=std::string(nd::opening_text_max,'g');
+    full_opening.options.assign(nd::max_options,std::string(dialogue_label_max,'x'));
+    CHECK(nd::valid(full_opening)&&nd::opening_fits(full_opening));
+    const auto full_opening_bytes=nd::wire::encode(nd::Reply{ack,8,begin.ordinal,full_opening});
+    CHECK(!full_opening_bytes.empty()&&full_opening_bytes.size()>nd::wire::ordinary_limit&&full_opening_bytes.size()<=nd::wire::limit);
+    const auto full_read=nd::wire::reply(full_opening_bytes.data(),full_opening_bytes.size());CHECK(full_read&&full_read->value==full_opening);
+    auto long_normal=action;long_normal.npc_reply=std::string(382,'g');CHECK(!nd::valid(long_normal));
+    broken=full_opening;broken.options[0].push_back('x');CHECK(!nd::valid(broken));
+    broken=full_opening;broken.npc_reply.push_back('g');CHECK(!nd::valid(broken));
+    broken=opening;broken.wallet=nd::WalletDelta{100,false};CHECK(!nd::valid(broken));
     const nd::Outcome local_pending{nd::Status::pending,{},{},{},{},{}};
     // A definite no-effect stale receipt retains exactly the sent ordinal
     // and may close the old offer only after a fresh ACK, never replay it.
@@ -103,6 +128,12 @@ int main(){
     wrong_money=wallet_close;wrong_money.receipt->value.token=0;CHECK(rd::wire::encode(wrong_money).empty());
 
 
+    rd::Frame remote_intro{rd::Op::receipt,checkpoint,ack.scope.token,44,12,10};
+    remote_intro.receipt=nd::Reply{ack,11,begin.ordinal,full_opening};remote_intro.tag.fill(0x5a);
+    const auto remote_intro_bytes=rd::wire::encode(remote_intro);const auto remote_intro_read=rd::wire::decode(remote_intro_bytes.data(),remote_intro_bytes.size());
+    CHECK(remote_intro_read&&remote_intro_read->receipt&&remote_intro_read->receipt->value==full_opening&&rd::follows(begin,idle,*remote_intro_read->receipt));
+    auto legacy_remote=remote_intro_bytes;legacy_remote[rd::wire::header+2]=7;
+    CHECK(!rd::wire::decode(legacy_remote.data(),legacy_remote.size()));
     auto mismatched=*final_read->receipt;++mismatched.request;CHECK(!rd::follows(req,before,mismatched));
     mismatched=*final_read->receipt;mismatched.value.selected="Other";CHECK(!rd::follows(req,before,mismatched));
     rd::Frame speech{rd::Op::event,checkpoint,ack.scope.token,44,6,0};speech.event=event;speech.tag.fill(0x5a);

@@ -805,7 +805,7 @@ public:
         for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->participant){
             u64 step{};if(!row->participant->body_native_exact(step)||!remote_host_transfer_target(*row,step,false,*kind))continue;
             const auto state=remote_inventory_capture(*row,step,false);
-            if(!state||!row->managed->ruck->can_pickup(*state,[&](const auto& e){return exact_supply(*row,e);},*kind))continue;
+            if(!state||!row->managed->ruck->can_pickup(*state,[&](const auto& e){return exact_supply(*row,e);},*kind,{},managed_supply::world_pickup::host_transfer_outfit(*kind)))continue;
             targets.push_back({row->lease.peer(),row->managed->role_life.mark(),row->managed->ruck->pickup_bag(),*kind});
         }
         if(targets.size()>bootstrap::max_managed_guests)targets.clear();return targets;

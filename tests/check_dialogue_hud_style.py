@@ -27,13 +27,33 @@ assert 'managed_regions(' in managed and 'managed_regions(' in watch
 assert 'r.speech.limit=std::min(r.speech.limit,r.lower.top-r.speech.gap)' in style
 assert 'it->received>=9500' in managed and 'card.headings()' in managed and 'card.add(*font,ru,e.selected' in managed
 assert 'if(speech_only)return' in managed and 'if(!panel.ready())return' in managed
-assert managed.index('menu.draw(skin,*font,lower,lower.top)')<managed.index('panel.painted(current.token,visible,input_frame(),first)')
+assert managed.index('menu.draw(skin,*font,lower,lower.top)')<managed.index('panel.painted(current.token,visible,input_frame(),first,intro_first,intro_visible,intro_total)')
 assert 'reserved=v.options.empty()?0u:2u' in watch and 'budget(3)' in watch
 assert 'font.SetAligment(CGameFont::alLeft)' in skin and 'font.SetAligment(align)' in skin
 assert 'dialogue_card_skin.hpp' in (r/'tools/patch_openxray.py').read_text()
 assert 'fits(prefix+tail)' in (a/'dialogue_view.hpp').read_text()
+# Private NPC-first greeting retains the full original bounded UTF-8 text;
+# scroll its actual measured fragments before laying out numbered choices.
+view=(a/'dialogue_view.hpp').read_text()
+assert 'opening_text_limit=768' in view and 'o.size()>final_limit' in view and 'limit=complete_opening?2048u*4u:final_limit' in view
+full=view.split('std::vector<std::string> wrap_opening(')[1]
+assert 'opening_wire(input)' in full and 'out.emplace_back(row)' in full and 'ellipsis' not in full and '"..."' not in full
+opening=managed.split('const bool opening=')[1].split('std::size_t visible=0')[0]
+def ordered(s,*tokens):
+    at=0
+    for token in tokens:at=s.index(token,at)+len(token)
+ordered(opening,'current.status==native_guest_dialogue::Status::offered','current.selected.empty()',
+    '!current.npc_reply.empty()','dialogue_view::wrap_opening(current.npc_reply','dialogue_pages::opening_window',
+    'panel.opening_first(intro_total,speech.rows)','menu.add_opening_line(*font,ru,lines[i]',
+    '" | Up/Down"','menu.heading()','dialogue_pages::after_opening(available-menu.size(),current.options.size())','panel.first(layout.rows)')
+assert managed.index('if(speech_only)return')<managed.index('const bool opening=')
+assert 'panel.painted(' not in opening and 'dialogue_feed::make' not in opening
+assert 'opening_wire(text)!=text' in skin and 'measured>geometry.text_width()' in skin
+pages=(a/'dialogue_pages.hpp').read_text()
+assert 'space=available-reserve' in pages and 'free-std::size_t(pager)' in pages and 'available-std::size_t(pager)' in pages
+
 
 assert 'dialogue_hud_style.hpp' in (r/'tools/patch_openxray.py').read_text()
 fixture=(r/'tests/dialogue_view_test.cpp').read_text()
-assert 'wide.left>1410.f' in fixture and 'm.rows(m.limit)==0' in fixture and 'managed_regions' in fixture and 'nonadditive' in fixture
+assert 'wide.left>1410.f' in fixture and 'm.rows(m.limit)==0' in fixture and 'managed_regions' in fixture and 'nonadditive' in fixture and 'opening_window(1,8,20)' in fixture and 'long_opening' in fixture
 print('DIALOGUE_HUD_STYLE_SOURCE_OK stock message-box nine-slice, shared stock skin, separated guest feed/menu/watch, bounded full-string wrapping, exact painted reply gate')

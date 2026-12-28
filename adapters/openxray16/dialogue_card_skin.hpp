@@ -111,6 +111,18 @@ public:
         for(const auto& part:parts)lines_.push_back({journal_view::font_bytes(part,multi,ru),rgb});
         return size()>prior;
     }
+    // Full pre-wrapped opening fragment: no second elision or 256-byte
+    // normal caption sanitizer. Validate the actual local font width
+    // again immediately before giving this line a painted position.
+    bool add_opening_line(CGameFont& font,bool ru,std::string_view text,
+                          const dialogue_hud_style::Metrics& geometry,float top,unsigned rgb){
+        if(size()>=geometry.rows(top)||text.empty()||text.size()>dialogue_view::opening_text_limit||
+           dialogue_view::opening_wire(text)!=text)return false;
+        const auto bytes=journal_view::font_bytes(text,font.IsMultibyte(),ru);
+        const auto measured=font.SizeOf_(bytes.c_str());
+        if(bytes.empty()||!std::isfinite(measured)||measured<0.f||measured>geometry.text_width())return false;
+        lines_.push_back({bytes,rgb});return true;
+    }
     float draw(Skin& skin,CGameFont& font,const dialogue_hud_style::Metrics& geometry,float top)const{
         if(!size())return top;
         const auto bottom=geometry.bottom(top,size());

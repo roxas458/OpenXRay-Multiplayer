@@ -56,7 +56,12 @@ std::optional<WatchConversation> checkpoint_watch_select(std::uint64_t viewer,co
         std::string name="P"+std::to_string(leader);
         if(row.control.party_subscription&&native_player_names::follows(row.control.party_subscription->ack,*ack)&&valid_nickname(row.control.party_subscription->nickname))
             name=row.control.party_subscription->nickname;
-        WatchConversation v{leader,d.current.contact.agent,d.watch_visit,d.current.token,name,d.current.contact.npc,d.current.selected,d.current.npc_reply,d.current.options};
+        // An offered NPC-first opening is a private Begin receipt,
+        // not an accepted member speech event or public watched reply.
+        // Preserve the actual later selected speech and NPC response only.
+        const auto speech=nd::accepted(d.current.status)&&!d.current.selected.empty();
+        WatchConversation v{leader,d.current.contact.agent,d.watch_visit,d.current.token,name,d.current.contact.npc,
+            speech?d.current.selected:std::string{},speech?d.current.npc_reply:std::string{},d.current.options};
         add(std::move(v));
     }
     // Do not change to another leader or choose among ambiguous talks on

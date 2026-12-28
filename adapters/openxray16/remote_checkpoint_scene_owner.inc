@@ -838,6 +838,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // A release still retires a prior own-page press when a read-only
         // watcher starts intercepting the same physical key.
         if(reply_page&&!down)dialogue_.key(page_key,false,managed_dialogue_display::input_frame());
+        const bool intro_scroll=key==SDL_SCANCODE_UP||key==SDL_SCANCODE_DOWN;
+        const auto intro_key=key==SDL_SCANCODE_UP?managed_dialogue_panel::Panel::previous_opening_key:managed_dialogue_panel::Panel::next_opening_key;
+        if(intro_scroll&&!down)dialogue_.key(intro_key,false,managed_dialogue_display::input_frame());
 #if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
         if(watch_.input(key,down,motion_accepted_&&input_active_&&persistent_.motion_receipt()&&!dialogue_.active()))return;
         if(watch_.joined()&&(key==SDL_SCANCODE_E||(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8)))return;
@@ -845,6 +848,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())dialogue_.blur();
         else{
             const auto frame=managed_dialogue_display::input_frame();
+            if(intro_scroll&&dialogue_.opening()){dialogue_.key(intro_key,down,frame);return;}
             if(reply_page&&dialogue_.active()){dialogue_.key(page_key,down,frame);return;}
             if(key==SDL_SCANCODE_E){dialogue_.key(0,down,frame);return;}
             if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down,frame);return;}

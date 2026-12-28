@@ -89,7 +89,7 @@ bool Endpoint::handle_native_guest_dialogue(const observer_control::Lease& lease
         // Leave the original request timestamp untouched, so dialogue_expire
         // and Accepted::live still enforce the same 1800 ms arrival deadline.
         if(d.accepted_at!=Clock::time_point{}&&(now<d.accepted_at||now-d.accepted_at<std::chrono::milliseconds(100)))return false;
-        if(!probe_control_room(row.first,nd::wire::limit))return false;
+        if(!probe_control_room(row.first,pending.verb==nd::Verb::begin?nd::wire::limit:nd::wire::ordinary_limit))return false;
         request=*d.pending;before=d.current;received=native_guest_motion::millis(d.request_at);d.pending.reset();d.handling=true;d.accepted_at=now;break;
     }
     if(!request)return false;

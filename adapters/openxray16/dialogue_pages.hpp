@@ -15,6 +15,26 @@ inline Layout layout(std::size_t available,std::size_t count) noexcept {
     const bool title=available>=3,pager=available>=2;
     return {std::min(per_page,available-std::size_t(title)-std::size_t(pager)),title,pager};
 }
+// Signed private NPC-first speech has a separate local text window and
+// scroll hint, independent of the original numbered replies. Leave space
+// for at least one choice. At the smallest size the hint may be omitted,
+// but both independent scroll controls still work.
+struct OpeningWindow {std::size_t rows=0;bool title=false,pager=false;};
+inline OpeningWindow opening_window(std::size_t available,std::size_t count,std::size_t text_rows)noexcept{
+    if(available<2||!count||!text_rows)return {};
+    const std::size_t reserve=count>1&&available>=3?2:1;
+    const auto space=available-reserve;
+    const bool title=space>=2&&(text_rows<=space-1||space>=3);
+    const auto free=space-std::size_t(title);
+    const bool pager=text_rows>std::min<std::size_t>(4,free)&&free>=2;
+    return {std::min<std::size_t>({4,text_rows,free-std::size_t(pager)}),title,pager};
+}
+// The NPC heading, when possible, was already added by the opening block.
+inline Layout after_opening(std::size_t available,std::size_t count)noexcept{
+    if(!available||!count)return {};
+    const bool pager=count>available&&available>=2;
+    return {std::min({per_page,count,available-std::size_t(pager)}),false,pager};
+}
 struct Page {
     std::uint32_t generation=0;
     std::uint64_t level=0,npc=0,dialogue=0;

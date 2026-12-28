@@ -383,6 +383,10 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
             managed_actions_.key(verb,down);return;
         }
         if(persistent_mode_&&persistent_.managed()){
+            if((key==SDL_SCANCODE_UP||key==SDL_SCANCODE_DOWN)&&(!down||dialogue_.opening())){
+                dialogue_.key(key==SDL_SCANCODE_UP?managed_dialogue_panel::Panel::previous_opening_key:managed_dialogue_panel::Panel::next_opening_key,
+                    down,managed_dialogue_display::input_frame());if(dialogue_.opening())return;
+            }
             if((key==SDL_SCANCODE_PAGEUP||key==SDL_SCANCODE_PAGEDOWN)&&(!down||dialogue_.active())){
                 dialogue_.key(key==SDL_SCANCODE_PAGEUP?managed_dialogue_panel::Panel::previous_page_key:managed_dialogue_panel::Panel::next_page_key,
                     down,managed_dialogue_display::input_frame());if(dialogue_.active())return;
