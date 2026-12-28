@@ -24,21 +24,21 @@ ordered(r,"visit_remote_zone","remote_inventory_context()","frame_active_=true",
         "remote_condition_row(member.lease)","solved_body_observation","inspect(*this","after=solved_body_observation",
         "after->sample==sample->sample","role_life.mark().same(role)")
 ordered(r,"remote_zone_state","remote_inventory_capture","remote_zone_condition::durable","wound_known","metabolism_known","psy_known","living_health",
-        "remote_zone_owner","target.GetOutfit()&&field&&type==ALife::eHitTypeTelepatic","remote_inventory_context","(target.GetOutfit()&&!worn_psychic)","remote_condition_members()","remote_condition_row",
+        "remote_zone_owner","target.GetOutfit()&&field&&managed_zone_damage::stock_field_type(type)","remote_inventory_context","(target.GetOutfit()&&!worn_field)","remote_condition_members()","remote_condition_row",
         "damage_armed","zones.ready()","applied_step!=step","native_guest_actor::same_identity","inventory_medkit",
         "remote_zone_state(*r,step)","prepare_zone_damage(type)")
-ordered(r,"remote_worn_psy_state","remote_inventory_capture","managed_worn_checkpoint_state(*state)","!managed_survival::valid","state->survival->anabiotic",
-        "committed_jacket()","remote_worn_psy_ready","wound_medicine_.active()","psychic_field_hit_hook_absent()","active.host_credit",
-        "current=remote_worn_psy_state(r,step)","bag.exact_worn_jacket","jacket==p.committed_jacket()","remote_jacket_condition_source",
-        "p.prepare_zone_damage(ALife::eHitTypeTelepatic,jacket,true)","bag.preview_psychic_field(exact,owned,*power)")
-ordered(r,"remote_worn_psy_dose","!dose.field","dose.count!=1","dose.bone!=BI_NONE","remote_condition_health(r,step)",
-        "before=remote_worn_psy_state","remote_worn_psy_ready(r,step,*before,dose.power)","role_life.mark().same(role)","remote_inventory_receipt(r)",
-        "prepare_stock_armor_wear(role,exact,owned,dose.power,static_cast<s16>(BI_NONE),0.f,true,ALife::eHitTypeTelepatic,false,true)",
+ordered(r,"remote_worn_field_state","remote_inventory_capture","managed_worn_checkpoint_state(*state)","!managed_survival::valid","state->survival->anabiotic",
+        "committed_jacket()","remote_worn_field_ready","wound_medicine_.active()","field_hit_hook_absent()","active.host_credit",
+        "current=remote_worn_field_state(r,step)","bag.exact_worn_jacket","jacket==p.committed_jacket()","remote_jacket_condition_source",
+        "p.prepare_zone_damage(type,jacket,true)","bag.preview_stock_field(exact,owned,*power,type)")
+ordered(r,"remote_worn_field_dose","!dose.field","dose.count!=1","dose.bone!=BI_NONE","remote_condition_health(r,step)",
+        "before=remote_worn_field_state","remote_worn_field_ready(r,step,*before,*type,dose.power)","role_life.mark().same(role)","remote_inventory_receipt(r)",
+        "prepare_stock_armor_wear(role,exact,owned,dose.power,static_cast<s16>(BI_NONE),0.f,true,*type,false,true)",
         "armor_wear_current","p.apply_zone_damage(dose,&armor,&attempted)","if(!attempted)bag.cancel_stock_armor_wear",
         "finish_stock_armor_wear","if(!p.actor_->g_Alive())","remote_condition_health(r,step)","bag.capture(exact)","remote_jacket_condition_settle",
-        "audited=remote_worn_psy_state","*audited==*after")
-ordered(r,"remote_zone_settle","hit.step!=r.managed->applied_step","GetOutfit()","!hit.field||hit.type!=managed_zone_damage::Kind::telepatic",
-        "auto dose=hit;dose.count=1","for(u8 i=0;i<hit.count;++i)","remote_worn_psy_dose(r,dose,step)","if(!r.participant->actor_->g_Alive())",
+        "audited=remote_worn_field_state","*audited==*after")
+ordered(r,"remote_zone_settle","hit.step!=r.managed->applied_step","GetOutfit()","!hit.field||!managed_zone_damage::field_kind(hit.type)",
+        "auto dose=hit;dose.count=1","for(u8 i=0;i<hit.count;++i)","remote_worn_field_dose(r,dose,step)","if(!r.participant->actor_->g_Alive())",
         "apply_zone_motion(hit,step)","before=remote_zone_state")
 ordered(r,"remote_condition_health","remote_inventory_receipt","r.actor->ID!=r.participant->actor_->ID()",
         "body_native_exact","native_hp=r.participant->actor_->GetfHealth()","living_health(native_hp)","set_health(native_hp)","r.actor->get_health()==native_hp","living_health(r.actor->get_health())==hp")
@@ -58,7 +58,7 @@ ordered(h,"bool durable","managed_wound::valid","managed_metabolism::valid","val
 stock=read(a+"managed_zone_registry.inc")
 ordered(stock,"remote_zone_owner(target,pose,step,type,field)","managed_damage_owner","queue_managed_zone(","stock_revision_current",
         "managed_zone_stock::geometry","queue_zone_pull","remote_fault_load_","managed_condition_fault",
-        "managed_zone_stock::cop_field_section(zone->cNameSect().c_str(),type)","remote_worn_psy_ready(*r,step,*before,power)","zones.push(hit,step)","consume_managed_damage","unsupported_worn_field=hit.field&&p.actor_->GetOutfit()","r.managed->remote_active&&hit.type==managed_zone_damage::Kind::telepatic)unsupported_worn_field=false","remote_zone_settle(r,hit,step)",
+        "managed_zone_stock::worn_cop_field(*zone,type)","remote_worn_field_ready(*r,step,*before,type,power)","zones.push(hit,step)","consume_managed_damage","unsupported_worn_field=hit.field&&p.actor_->GetOutfit()","r.managed->remote_active&&managed_zone_damage::field_kind(hit.type))unsupported_worn_field=false","remote_zone_settle(r,hit,step)",
         "if(r.managed->remote_active){last=hit.order;continue;}","p.apply_zone_motion(hit,step)")
 frame=read(a+"native_guest_managed_frame.inc")
 ordered(frame,"auto fault=[&]","m.remote_active","remote_fault_load_","managed_condition_fault","consume_managed_damage",
@@ -74,7 +74,7 @@ assert "with_zone_member(lease" in read(a+"native_guest_host_runtime.hpp")
 fixture=read("tests/managed_zone_queue.cpp")
 assert "rz::settled(initial,dose,Kind::radiation)" in fixture and "!rz::settled(initial,bad_bag,Kind::radiation)" in fixture
 native_stock=read(a+"managed_zone_stock_native.hpp")
-ordered(native_stock,"psychic_field_hit_hook_absent",'lua_pushliteral(vm,"_G")',"lua_rawget(vm,globals)","lua_rawequal(vm,globals,-1)",
+ordered(native_stock,"field_hit_hook_absent",'lua_pushliteral(vm,"_G")',"lua_rawget(vm,globals)","lua_rawequal(vm,globals,-1)",
         "CActor__BeforeHitCallback","lua_rawget(vm,globals)","lua_isnil(vm,-1)")
-print("REMOTE_WORN_ORIGINAL_PSYCHIC_FIELD_SOURCE_OK actual complete attached BI_NONE field dose group, one exact native outfit receipt per stock dose, actual per-owner HP/power/psy and unchanged V13 bag")
+print("REMOTE_WORN_ORIGINAL_FIELD_SOURCE_OK actual complete attached BI_NONE field dose group, one exact native outfit receipt per stock dose, actual per-owner HP/power/psy and unchanged V13 bag")
 print("REMOTE_NATIVE_ZONE_SOURCE_OK exact active authenticated physical cohort and real stock zone sources, original per-owner ordered condition+movement and terrain radiation Handoff, no visual or peer damage authority")

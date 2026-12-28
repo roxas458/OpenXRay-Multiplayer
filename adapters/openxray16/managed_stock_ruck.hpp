@@ -754,14 +754,15 @@ private:
         const auto preview=jacket->preview_stock_armor(*u.entity,u.logical,*jacket->worn_rig_,power,0,0.f,true,ALife::eHitTypeTelepatic);
         return preview&&preview->add_wound&&preview->wear_power&&*preview->wear_power==power;
     }
-    // A real original CRadioactiveZone psychic field uses BI_NONE,
+    // A real original CRadioactiveZone field uses BI_NONE,
     // unlike the scripted surge's bone 0. Preview its exact one dose only.
-    bool preview_psychic_field(const Exact& actual,const Own& owned,float power){
+    bool preview_stock_field(const Exact& actual,const Own& owned,float power,ALife::EHitType type){
+        if(type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&type!=ALife::eHitTypeLightBurn&&type!=ALife::eHitTypeChemicalBurn)return false;
         if(!std::isfinite(power)||power<=0.f||power>1000.f)return false;
         auto* jacket=exact_worn_jacket(actual,owned);const auto layout=stock_layout();
         if(!jacket||!layout||!layout->outfit||!jacket->wear_capture_ready()||!jacket->worn_rig_)return false;
         auto& u=units_[*layout->outfit];if(!u.entity||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return false;
-        const auto preview=jacket->preview_stock_armor(*u.entity,u.logical,*jacket->worn_rig_,power,static_cast<s16>(BI_NONE),0.f,true,ALife::eHitTypeTelepatic);
+        const auto preview=jacket->preview_stock_armor(*u.entity,u.logical,*jacket->worn_rig_,power,static_cast<s16>(BI_NONE),0.f,true,type);
         return preview&&preview->add_wound&&preview->wear_power&&*preview->wear_power==power;
     }
     std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
@@ -772,8 +773,9 @@ private:
         case ALife::eHitTypeWound:kind=K::wound;break;
         case ALife::eHitTypeStrike:kind=K::strike;break;
         case ALife::eHitTypeBurn:kind=K::burn;break;
-        case ALife::eHitTypeLightBurn:kind=K::light_burn;break;
-        case ALife::eHitTypeChemicalBurn:kind=K::chemical_burn;break;
+        case ALife::eHitTypeLightBurn:kind=original_field?K::thermal_field:K::light_burn;break;
+        case ALife::eHitTypeChemicalBurn:kind=original_field?K::acidic_field:K::chemical_burn;break;
+        case ALife::eHitTypeRadiation:if(!original_field)return {};kind=K::radiation_field;break;
         case ALife::eHitTypeShock:kind=K::shock;break;
         case ALife::eHitTypeTelepatic:
             if(original_scripted==original_field||ap!=0.f||!std::isfinite(power)||power<=0.f)return {};
@@ -782,7 +784,8 @@ private:
             break;
         default:return {};
         }
-        if(original_scripted!=(kind==K::scripted_telepatic)||original_field!=(kind==K::psychic_field)||add_wound!=armor_wear::stock_wound_flag(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
+        if(original_field&&(original_scripted||bone!=static_cast<s16>(BI_NONE)||ap!=0.f||!std::isfinite(power)||power<=0.f||power>1000.f))return {};
+        if(original_scripted!=(kind==K::scripted_telepatic)||original_field!=armor_wear::is_stock_field(kind)||add_wound!=armor_wear::stock_wound_flag(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
         const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
         const auto at=*layout->outfit;auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
         if(!jacket||!u.ticket||!jacket->wear_capture_ready()||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};

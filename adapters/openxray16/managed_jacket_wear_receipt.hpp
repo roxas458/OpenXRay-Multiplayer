@@ -7,11 +7,12 @@ class StockRuck;class Handoff;
 namespace armor_wear {
 // Exact admitted native condition domain, local only. It also bounds the
 // changes which the durable custody handoff may accept after this hit.
-enum class Kind:std::uint8_t {fire_wound=1,wound,strike,burn,light_burn,chemical_burn,shock,scripted_telepatic,psychic_field};
+enum class Kind:std::uint8_t {fire_wound=1,wound,strike,burn,light_burn,chemical_burn,shock,scripted_telepatic,psychic_field,radiation_field,acidic_field,thermal_field};
+inline bool is_stock_field(Kind k)noexcept{return k>=Kind::psychic_field&&k<=Kind::thermal_field;}
 inline bool can_add_wound(Kind kind)noexcept{return kind==Kind::fire_wound||kind==Kind::wound;}
-// Native CActor::Hit starts the original scripted psychic hit with true;
-// CEntityCondition's exact Telepatic branch subsequently clears the wound.
-inline bool stock_wound_flag(Kind kind)noexcept{return can_add_wound(kind)||kind==Kind::scripted_telepatic||kind==Kind::psychic_field;}
+// Native CActor::Hit starts the original field or scripted psychic hit with true;
+// CEntityCondition's four stock field branches do not produce a wound.
+inline bool stock_wound_flag(Kind kind)noexcept{return can_add_wound(kind)||kind==Kind::scripted_telepatic||is_stock_field(kind);}
 // Local, single-owned native receipt. It cannot be constructed from a wire,
 // a guessed condition percentage or a profile. Its source transaction and
 // actual native child must still live when the custody handoff consumes it.
@@ -29,7 +30,7 @@ class Receipt final {
         const auto old=personal::condition_float(before_),next=personal::condition_float(after_);
         return !consumed_&&owner_.alive()&&bag_.alive()&&child_.alive()&&transaction_.alive()&&
             !owner_.same(bag_)&&!owner_.same(child_)&&!owner_.same(transaction_)&&!bag_.same(child_)&&!bag_.same(transaction_)&&!child_.same(transaction_)&&
-            native_&&native_!=UINT16_MAX&&kind_>=Kind::fire_wound&&kind_<=Kind::psychic_field&&jacket_recipe::owned_item(before_)&&jacket_recipe::owned_item(after_)&&
+            native_&&native_!=UINT16_MAX&&kind_>=Kind::fire_wound&&kind_<=Kind::thermal_field&&jacket_recipe::owned_item(before_)&&jacket_recipe::owned_item(after_)&&
             before_.id==after_.id&&old&&next&&*next<=*old&&(called_?after_.condition_bits.has_value():after_==before_);
     }
 public:

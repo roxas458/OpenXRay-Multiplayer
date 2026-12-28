@@ -20,13 +20,13 @@ assert 'eHitTypeRadiation' in condition and 'eHitTypeTelepatic' in condition
 stock_condition=(stock/'EntityCondition.cpp').read_text(encoding='utf-8-sig')
 rad_stock=stock_condition.split('case ALife::eHitTypeRadiation:')[1].split('case ALife::eHitTypeExplosion:')[0]
 ordered(rad_stock,'m_fBoostRadiationProtection','GetHitImmunity(pHDS->hit_type) - m_fBoostRadiationImmunity','m_fDeltaRadiation += hit_power','return NULL')
-for fact in ('durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(owner)',
+for fact in ('durable_wounds&&durable_metabolism&&OXRMP_MetabolismClockReady(owner,armor)',
              'm_fBoostRadiationProtection==0.f&&m_fBoostRadiationImmunity==0.f','type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed()',
              'actor_->conditions().GetHitImmunity(type)!=g_actor->conditions().GetHitImmunity(type)',
-             'metabolism_clock_bound_||!damage_wound_owner(armor)','const float one_delta=power*GetHitImmunity(type)',
+             'metabolism_clock_bound_||!damage_wound_owner(armor)','const float one_delta=(armor?armor->effective:power)*GetHitImmunity(type)',
              'm_fDeltaRadiation==one_delta&&m_fDeltaHealth==0.f&&m_fDeltaPower==0.f&&m_fDeltaPsyHealth==0.f',
              'm_fRadiation+=m_fDeltaRadiation;m_fDeltaRadiation=0.f;clamp(m_fRadiation,0.f,m_fRadiationMax)',
-             '!actual||*actual!=expected||GetHealth()!=hp||!actual_wounds||*actual_wounds!=*wounds'):
+             '!actual||*actual!=expected||GetHealth()!=hp||(worn_field&&OXRMP_CapturePsyHealth(owner,outfit)!=psy)||!actual_wounds||*actual_wounds!=*wounds'):
     assert fact in condition, fact
 assert 'm.metabolism_known&&m.wound_known' in provider and 'm.wound_capture_fault=true' in provider
 assert 'r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r)' in provider
@@ -130,7 +130,7 @@ assert 'power!=*raw*.1f' in provider and 'managed_zone_damage::Impact hit' in pr
 assert 'x.field)return field_kind(x.type)&&!x.secondary&&x.bone==UINT16_MAX&&x.count>=1&&x.count<=3' in queue
 assert 'while(p.affected+one<now)' in queue and 'p.count==3||next<=p.affected' in queue
 rad_native=condition[condition.index('if(type==ALife::eHitTypeRadiation){',condition.index('bool CActorCondition::OXRMP_ApplyZoneDamage')):].split('    if(field){',1)[0]
-ordered(rad_native,'for(u8 i=0;i<count;++i){','CEntityCondition::ConditionHit(&hit)==nullptr','m_fDeltaRadiation==one_delta','mw::value(expected.radiation_bits)+one_delta','m_fRadiation+=m_fDeltaRadiation','OXRMP_CaptureMetabolism(owner)')
+ordered(rad_native,'for(u8 i=0;i<count;++i){','CEntityCondition::ConditionHit(&hit)==nullptr','m_fDeltaRadiation==one_delta','mw::value(expected.radiation_bits)+one_delta','m_fRadiation+=m_fDeltaRadiation','OXRMP_CaptureMetabolism(owner,outfit)')
 assert 'delta+=one_delta' not in rad_native
 print('PINNED_MANAGED_RADIO_FIELD_SOURCE_OK (actual radio zone contact clock, original phase Power and grouped native radiation hits)')
 
@@ -163,8 +163,8 @@ ordered(psy_native,'OXRMP_CaptureMetabolism(owner,outfit)','OXRMP_CapturePsyHeal
     'meta::capture(m_fSatiety,GetRadiation(),GetPower(),GetMaxPower())','GetHealth()!=expected_hp||m_fInvulnerableTime!=expected_invulnerability','meta::capture_psy(GetPsyHealth())!=expected_psy_word',
     'if(!owner->g_Alive())return true;','actual_wounds&&*actual_wounds==*wounds&&actual_psy==expected_psy_word')
 assert "const bool worn_surge=armor&&scripted_telepatic&&type==ALife::eHitTypeTelepatic&&!first_wave" in condition
-assert "(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge&&!worn_psychic_field)" in condition
-assert "if(worn_surge||worn_psychic_field)hit.add_wound=armor->adds_wound" in condition
+assert "(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge&&!worn_field)" in condition
+assert "if(worn_surge||worn_field)hit.add_wound=armor->adds_wound" in condition
 assert 'CActor::Hit(' not in condition and '->Die(' not in condition and 'ChangeHealth(' not in psy_native
 assert 'x.field)return field_kind(x.type)' in queue
 assert 'psychic_field.type=Kind::telepatic' in (root/'tests/managed_zone_queue.cpp').read_text()
@@ -187,7 +187,7 @@ worn=native[native.index('// Actual no-wound zone HP/power.'):];ordered(worn,'OX
     'm_fDeltaPower==-expected_power','OXRMP_CommitHealthPowerDeltas()','OXRMP_CaptureWounds(owner,outfit)!=before')
 assert worn.count('CEntityCondition::ConditionHit(&hit)')==1
 assert 'SHit hit(power,actual_direction,nullptr,bone' in native and 'hit.add_wound=false' in native
-assert '(field&&!worn_psychic_field)||count!=1||first_wave' in native and '(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge&&!worn_psychic_field)' in native
+assert '(field&&!worn_field)||count!=1||first_wave' in native and '(!oxrmp::managed_zone_damage::worn_condition_type(type)&&!worn_surge&&!worn_field)' in native
 domain=(root/'adapters/openxray16/managed_zone_damage_native.hpp').read_text().split('bool worn_condition_type')[1].split('inline std::optional<Kind>')[0]
 for kind in ('eHitTypeBurn','eHitTypeLightBurn','eHitTypeChemicalBurn','eHitTypeShock'):assert kind in domain
 assert 'eHitTypeRadiation' not in domain and 'eHitTypeTelepatic' not in domain
@@ -287,7 +287,7 @@ assert 'const auto type=zone->GetHitType();' in field
 assert '*still,type,\n                BI_NONE,plan->dose' in field
 assert 'zone_owner(target,pose,step,type,field)' in provider
 assert 'if(field||!managed_zone_damage::worn_condition_type(type))return nullptr' in provider
-assert 'unsupported_worn_field=hit.field&&p.actor_->GetOutfit()' in provider and 'r.managed->remote_active&&hit.type==managed_zone_damage::Kind::telepatic)unsupported_worn_field=false' in provider and 'rad||psyche||strike||hit.field' in provider
+assert 'unsupported_worn_field=hit.field&&p.actor_->GetOutfit()' in provider and 'r.managed->remote_active&&managed_zone_damage::field_kind(hit.type))unsupported_worn_field=false' in provider and 'rad||psyche||strike||hit.field' in provider
 assert 'field&&(!r->managed->metabolism_known||!r->managed->wound_known||!complete_supply_scene(*r))' in provider
 assert 'field_kind(Kind k)' in queue and 'Kind::radiation||k==Kind::telepatic||k==Kind::chemical_burn||k==Kind::light_burn' in queue
 assert 'if(!field&&type!=ALife::eHitTypeRadiation&&type!=ALife::eHitTypeTelepatic&&!CanBeHarmed())' in condition
@@ -308,13 +308,13 @@ ordered(extra_native,'type==ALife::eHitTypeTelepatic,thermal=type==ALife::eHitTy
     'GetHitImmunity(thermal?ALife::eHitTypeBurn:type)','effective=(armor?armor->effective:power)*immunity','thermal?effective*m_fHealthHitPart*scale:effective*m_fHealthHitPart',
     'for(u8 i=0;i<count;++i){','hp_delta=CanBeHarmed()?-lost:0.f','Device.fTimeGlobal>m_fInvulnerableTime',
     'expected_hp>m_fKillHitTreshold&&raw<0.f','expected_hp=m_fLastChanceHealth','expected_invulnerability=Device.fTimeGlobal+m_fInvulnerableTimeDelta',
-    'clamp(expected_hp,-.01f,GetMaxHealth())','mw::value(expected.power_bits)+power_delta','mw::value(*expected_psy)+psy_delta','if(worn_psychic_field)*attempted=true',
+    'clamp(expected_hp,-.01f,GetMaxHealth())','mw::value(expected.power_bits)+power_delta','mw::value(*expected_psy)+psy_delta','if(worn_field)*attempted=true',
     'CEntityCondition::ConditionHit(&hit)==nullptr','m_fHealthLost!=lost','m_fDeltaRadiation!=0.f||m_fDeltaPsyHealth!=psy_delta',
     'OXRMP_CommitHealthPowerDeltas();','m_fPsyHealth+=m_fDeltaPsyHealth','GetHealth()!=expected_hp','m_fInvulnerableTime!=expected_invulnerability',
     'if(!owner->g_Alive())','OXRMP_CaptureWounds(owner,outfit)','OXRMP_CapturePsyHealth(owner,outfit)!=expected_psy')
-assert "const bool worn_psychic_field=armor&&field&&type==ALife::eHitTypeTelepatic&&!scripted_telepatic&&!first_wave" in condition
-assert "if(worn_psychic_field&&(!armor||scripted_telepatic))return false" in condition
-assert "armor->adds_wound!=(worn_surge||worn_psychic_field)" in condition
+assert "const bool worn_field=armor&&field&&kind&&oxrmp::managed_zone_damage::field_kind(*kind)&&!scripted_telepatic&&!first_wave" in condition
+assert "if(worn_field&&(!armor||scripted_telepatic||!oxrmp::managed_zone_damage::stock_field_type(type)))return false" in condition
+assert "armor->adds_wound!=(worn_surge||worn_field)" in condition
 assert 'ChangeHealth(' not in extra_native and 'HitOutfitEffect(' not in extra_native # actual native condition receiver owns hit, no second application
 print('PINNED_MANAGED_COP_PSYCHIC_ACID_THERMAL_FIELDS_OK exact original native field recipes, actual sequential condition doses with per-owner health/power/psy and last-chance readback')
 
@@ -326,6 +326,7 @@ if len(sys.argv)>2:
     with zipfile.ZipFile(sys.argv[3]) as archive:
         raw=archive.read('configs/zones/zone_mine_gravitational.ltx')
         expected_fields={
+            'radioactive':('16c5f8cb9dd6d731adfd251235d7bc1abcc2e5c5cc01022a6a8da2fce05df151','radiation'),
             'acidic':('1bb686c4328681ae528d8ed09c33cac167ef4618039d9afb198496418b3b4397','chemical_burn'),
             'psychic':('190c4098dde51903abfc0e8d500feb0fb34d6981e50d5587f383460a4b1e6de9','telepatic'),
             'thermal':('e88e06afbe84be7ab3601aa75de38b09a2bff369f4f57130712cf603348b39cf','light_burn')}
@@ -337,7 +338,14 @@ if len(sys.argv)>2:
             for level in ('weak','average','strong'):
                 variant='[zone_field_'+name+'_'+level+']:zone_field_'+name
                 assert variant in clean and re.search(r'^max_start_power\s*=\s*[0-9.]+$',clean.split(variant,1)[1].split('[',1)[0],re.M)
-        print('PRIVATE_COP_FIELD_ORACLE_OK exact original psychic/acidic/thermal ZS_RADIO configs and inherited recipes')
+            if name=='radioactive':
+                declaration='[zone_radioactive]:zone_field_radioactive'
+                alias=clean.split(declaration,1)[1].split('[',1)[0]
+                assert re.search(r'^class\s*=\s*Z_RADIO$',alias,re.M)
+                for level in ('weak','average','strong'):
+                    variant='[zone_radioactive_'+level+']:zone_radioactive'
+                    assert variant in clean and re.search(r'^max_start_power\s*=\s*[0-9.]+$',clean.split(variant,1)[1].split('[',1)[0],re.M)
+        print('PRIVATE_COP_FIELD_ORACLE_OK exact original psychic/acidic/thermal plus both radiation class families and inherited recipes')
     assert hashlib.sha256(raw).hexdigest()=='5610d8156d2fd765b99e774e47f1ed0021059ebbff82f8573bb10c7b6025bc85'
     rows=raw.decode('cp1251').splitlines()
     parsed={};section=None

@@ -116,7 +116,7 @@ class HostParticipant final {
     bool prepare_projectile_damage(const CCustomOutfit* armor=nullptr);
     bool prepare_melee_damage(const CCustomOutfit* armor=nullptr);
     bool melee_motion_ready(u64)const noexcept;
-    bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr,bool psychic_field=false);
+    bool prepare_zone_damage(ALife::EHitType,const CCustomOutfit* armor=nullptr,bool stock_field=false);
     bool apply_zone_damage(const managed_zone_damage::Impact&,const managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr);
     bool apply_zone_motion(const managed_zone_damage::Impact&,u64);
     bool scripted_emission_ready(const CCustomOutfit* armor=nullptr);

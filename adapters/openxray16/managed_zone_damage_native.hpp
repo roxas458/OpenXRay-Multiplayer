@@ -4,7 +4,7 @@
 namespace oxrmp::managed_zone_damage {
 // Only single-pulse, no-wound HP/power domains share the current worn
 // receipt. Radiation/telepathic have distinct durable effects and stay
-// outside this armor lane until separately implemented.
+// outside this ordinary bone-0 lane; the original field path is distinct.
 inline bool worn_condition_type(ALife::EHitType type)noexcept{
     return type==ALife::eHitTypeBurn||type==ALife::eHitTypeLightBurn||type==ALife::eHitTypeChemicalBurn||type==ALife::eHitTypeShock||type==ALife::eHitTypeStrike;
 }
@@ -19,6 +19,9 @@ inline std::optional<Kind> from_stock(ALife::EHitType type)noexcept{
     case ALife::eHitTypeStrike:return Kind::strike;
     default:return {};
     }
+}
+inline bool stock_field_type(ALife::EHitType type)noexcept{
+    const auto kind=from_stock(type);return kind&&field_kind(*kind);
 }
 inline std::optional<ALife::EHitType> stock_type(Kind kind)noexcept{
     switch(kind){

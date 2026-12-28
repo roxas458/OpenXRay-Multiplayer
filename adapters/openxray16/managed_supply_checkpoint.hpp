@@ -347,14 +347,21 @@ public:
         // Telepatic receipt or original psychic field dose may reduce the actual durable psychic health.
         // No other native item, wound, dose, clock, satiety or survival row
         // may change within this one local transaction.
-        expected.health=audited.health;
+        if(receipt.kind_==armor_wear::Kind::radiation_field){
+            // A radiation hit may raise the personal dose, not decrease it
+            // and not change HP, power, psyche or the artifact's paid clock.
+            if(audited.metabolism->radiation_bits<expected.metabolism->radiation_bits)return false;
+            expected.metabolism->radiation_bits=audited.metabolism->radiation_bits;
+        }else{
+            expected.health=audited.health;
+            expected.metabolism->power_bits=audited.metabolism->power_bits;
+        }
         if(armor_wear::can_add_wound(receipt.kind_))expected.wounds=audited.wounds;
         if(receipt.kind_==armor_wear::Kind::scripted_telepatic||receipt.kind_==armor_wear::Kind::psychic_field){
             if(!expected.psy_health_bits||!audited.psy_health_bits||
                managed_wound::value(*audited.psy_health_bits)>managed_wound::value(*expected.psy_health_bits))return false;
             expected.psy_health_bits=audited.psy_health_bits;
         }
-        expected.metabolism->power_bits=audited.metabolism->power_bits;
         if(!(expected==audited))return false;
         jacket_expected_=receipt.after_;worn_expected_=audited.native_worn;receipt.consumed_=true;return true;
     }

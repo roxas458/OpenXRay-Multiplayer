@@ -85,9 +85,9 @@ bool queue_managed_zone(const CActor& target,const Observation& pose,u64 step,u6
         if(!raw||!std::isfinite(*raw)||*raw<EPS||power!=*raw*.1f)return false;
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(remote_pending_mode_&&target.GetOutfit()){
-            if(type!=ALife::eHitTypeTelepatic||!managed_zone_stock::cop_field_section(zone->cNameSect().c_str(),type))return false;
-            const auto before=remote_worn_psy_state(*r,step);
-            if(!before||!remote_worn_psy_ready(*r,step,*before,power))return false;
+            if(!managed_zone_stock::worn_cop_field(*zone,type))return false;
+            const auto before=remote_worn_field_state(*r,step);
+            if(!before||!remote_worn_field_ready(*r,step,*before,type,power))return false;
         }
 #endif
         // One genuine callback group is one ordered receipt. The native
@@ -177,7 +177,7 @@ bool consume_managed_damage(Row& r,u64 step,bool eligible){
             bool applied=false;
             bool unsupported_worn_field=hit.field&&p.actor_->GetOutfit();
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-            if(r.managed->remote_active&&hit.type==managed_zone_damage::Kind::telepatic)unsupported_worn_field=false;
+            if(r.managed->remote_active&&managed_zone_damage::field_kind(hit.type))unsupported_worn_field=false;
 #endif
             if(hit.order<=last||!custody||unsupported_worn_field){
                 if(m.wound_known)m.wound_capture_fault=true;return false;

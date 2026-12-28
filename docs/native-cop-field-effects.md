@@ -1,4 +1,4 @@
-# Original CoP continuous psychic, acidic and thermal fields
+# Original CoP continuous radiation, psychic, acidic and thermal fields
 
 The supplied original CoP configs were checked in place (private ZIP,
 never distributed): `zone_field_psychic.ltx`, `zone_field_acidic.ltx` and
@@ -28,13 +28,28 @@ private condition and wounds are read back; no new wounds, physics impulse,
 scripted surge, stock actor identity substitution or raw gameplay packets
 are introduced.
 
-Scope is the exact admitted living native owner with durable personal
-metabolism/wounds and, for psychic fields, durable psyche. Equipped outfit,
-helmet, active belt artefact or unsupported booster effects remain fenced
-(their distinct stock wear or protection must be independently implemented).
-The ordinary host stock field and all original config/script files are
-unchanged. No compilation, gameplay, network runtime or Windows acceptance
-was performed. Suggested manual scenarios: independent entry/exit of one
-to three guests, each original field type, small doses over several
-blowouts, actual low-health last-chance, terminal shared rollback, and
-re-entry clock reset; compare with the stock host's original effects.
+For an equipped guest the host admits only the original section, hit type
+and class together. The radiation family is the base plus weak, average
+and strong variants of `zone_field_radioactive` (ZS_RADIO) and
+`zone_radioactive` (Z_RADIO). The psychic, acidic and thermal families
+each have four ZS_RADIO variants. All still require genuine CSE/shape,
+stock contact and paid native pulse.
+
+Each equipped dose has its own native outfit preview, condition hit, wear
+receipt and inventory handoff. The next dose sees the actual post-hit
+condition. Radiation affects the guest's radiation and outfit only; acidic
+and thermal fields affect HP, power and outfit, not psyche or radiation.
+A recognised belt Medusa must leave this hit's real power unchanged, and
+its existing periodic radiation clock is not advanced by a field hit.
+Only currently supported original outfits, no helmet, and no active
+medicine or unverified hit callback are admitted. Other radiation sources
+(including worn terrain/material exposure), moving zones, boosters and
+arbitrary equipment are not covered by this path. No new game resources
+or packet format are used.
+
+Verification is source-only. For Windows acceptance, two guests with
+different actual outfit conditions enter the same original field; check
+each owner's suit and dosimeter separately after multiple pulses. Leave,
+save, rejoin and verify that neither dose nor wear repeats. Repeat with
+acidic and thermal fields and confirm that the original host remains
+unaffected when outside the shape.

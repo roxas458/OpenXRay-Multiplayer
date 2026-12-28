@@ -192,10 +192,10 @@ no-wound domain. The full actual other item/wallet/psyche/radiation/satiety/
 survival and private condition state still must match, and terminal HP is
 handled by actual life/rollback rather than an alive profile.
 
-The live worn outfit admission, persistent active restore, normal gear UI,
-radiation/telepathic worn effects (including grouped field doses and original
-scripted emissions), periodic physiology/stamina/carry and other unproved
-wearable scope remain closed. Until those and the actual lasting skin/slot
-lifetime are integrated and verified, the public managed profile and normal
-bag capture explicitly refuse an active outfit. No Windows/game execution
+This ordinary bone-zero wear path is not a general equipment admission.
+The separately checked remote private path now covers original radiation,
+psychic, acidic and thermal field doses on its supported worn outfits;
+see [native field effects](native-cop-field-effects.md). Non-field sources
+must continue through their own exact entry points. This does not open
+arbitrary equipment, active medicines or normal inventory editing. No Windows/game execution
 or native compilation was run.

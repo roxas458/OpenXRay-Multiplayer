@@ -170,7 +170,7 @@ private:
     bool OXRMP_CommitMedkitHealth(CActor*,float,bool durable_wounds=false) noexcept;
     bool OXRMP_ProjectileDamageReady(const CActor*,bool durable_wounds=false,bool melee=false,const CCustomOutfit* armor=nullptr) const noexcept;
     bool OXRMP_ApplyProjectileDamage(CActor*,u16,float,float,const Fvector&,bool durable_wounds,bool melee=false,const oxrmp::managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr) noexcept;
-    bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism,bool durable_psy,const CCustomOutfit* armor=nullptr,bool scripted_telepatic=false,bool worn_psychic_field=false) const noexcept;
+    bool OXRMP_ZoneDamageReady(const CActor*,ALife::EHitType,bool durable_wounds,bool durable_metabolism,bool durable_psy,const CCustomOutfit* armor=nullptr,bool scripted_telepatic=false,bool worn_field=false) const noexcept;
     bool OXRMP_CommitMaterialRadiation(CActor*,float speed,float old_time,float now,float next,u8 count) noexcept;
     bool OXRMP_ApplyZoneDamage(CActor*,ALife::EHitType,u16,float,const Fvector&,bool durable_wounds,bool durable_metabolism,bool durable_psy,bool secondary,u8 count,bool scripted_telepatic=false,bool first_wave=false,const oxrmp::managed_projectile::ArmorImpact* armor=nullptr,bool* attempted=nullptr) noexcept;
     bool OXRMP_ScriptedEmissionReady(const CActor*,bool durable_wounds,const CCustomOutfit* armor=nullptr) noexcept;

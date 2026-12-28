@@ -43,9 +43,22 @@ inline bool cop_field_section(const char* name,ALife::EHitType type){
     default:return false;
     }
 }
+// This narrower rule applies only to actual equipped guest receipts. The
+// native unarmored radiation path still supports its existing class family.
+inline bool worn_cop_field(CCustomZone& zone,ALife::EHitType type){
+    const auto* name=zone.cNameSect().c_str();
+    if(!name||typeid(zone)!=typeid(CRadioactiveZone)||zone.GetHitType()!=type)return false;
+    if(type==ALife::eHitTypeRadiation){
+        if(zone.GetClassId()==CLSID_Z_RADIO)return !std::strcmp(name,"zone_radioactive")||!std::strcmp(name,"zone_radioactive_weak")||
+            !std::strcmp(name,"zone_radioactive_average")||!std::strcmp(name,"zone_radioactive_strong");
+        return zone.GetClassId()==xray::make_clsid("ZS_RADIO")&&(!std::strcmp(name,"zone_field_radioactive")||!std::strcmp(name,"zone_field_radioactive_weak")||
+            !std::strcmp(name,"zone_field_radioactive_average")||!std::strcmp(name,"zone_field_radioactive_strong"));
+    }
+    return zone.GetClassId()==xray::make_clsid("ZS_RADIO")&&cop_field_section(name,type);
+}
 // Original CoP has no global CActor before-hit override. A verified
 // private field receipt never silently skips a known modded replacement.
-inline bool psychic_field_hit_hook_absent()noexcept{
+inline bool field_hit_hook_absent()noexcept{
     if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
     auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||!lua_checkstack(vm,4))return false;
     struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
