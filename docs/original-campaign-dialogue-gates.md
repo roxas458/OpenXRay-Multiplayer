@@ -29,3 +29,16 @@ The original three Zulus counter predicates now observe the actual canonical act
 The original 3-node Zulus group-fighters conversation gives its real canonical told flag once, then verifies a fresh current original graph and unchanged actual counter before returning the original eligible NPC line for complete versus partial party assembly. Both stock counter outcomes are complementary and both terminal replies are passive. Old tokens cannot reopen the effect. If post-write proof fails, the already-committed flag is retained without claiming a speculative NPC response.
 
 The same exact count predicates can be recognized in the original Zulus travel topic, but the original scientific-outfit condition, scenario save and scripted actor UI/cutscene/level transition are not replaced or activated by this work. Those require real grouped native transition validation. The original script owns all increments and state changes; no full campaign passage has been claimed.
+
+
+## Sokolov: ask about the evacuation point without his note
+
+A managed player talking to Sokolov can use the authored evacuation-point
+question after the Jupiter conversation when the shared story actor does not
+have Sokolov's note. The answer sets only the original told flag. The
+contact must be the actual army Sokolov and the two-speaker graph must match
+the stock topic. Both linked predicates, the original actor lookup binding,
+the current inventory and the queue state are checked at selection time.
+An unknown, stale or substituted lookup is not evidence that the note is
+absent. The separate note surrender and army-medkit reward are not enabled.
+This is source-level coverage, not a Windows multiplayer playthrough.

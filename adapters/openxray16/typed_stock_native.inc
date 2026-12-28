@@ -36,6 +36,7 @@ extern float cammera_into_collision_shift;
 #include "stock_faction_dialogue_native.hpp"
 #include "stock_party_recruitment_native.hpp"
 #include "stock_zulus_counter_native.hpp"
+#include "stock_sokolov_note_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -1134,6 +1135,13 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             });
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
+        }
+        if(callback==stock_sokolov_note::callback){
+            if(stock_topic!=stock_sokolov_note::topic||!stock_phrase.empty()||!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
+            const auto checked=stock_sokolov_note::absent(GEnv.ScriptEngine->lua(),*g_actor,*canonical_contact);
+            if(!checked||!stock_story_queue_idle(*g_actor))return {};
+            identity="original_sokolov_evacuation_note:"+std::to_string(canonical_contact->ID())+":"+std::to_string(*checked);
+            return *checked;
         }
         if(stock_zulus_counter::find(callback)){
             if(!canonical_contact||!g_actor||g_actor->ID()!=0)return {};

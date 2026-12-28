@@ -558,6 +558,27 @@ int main(){
         tampered=monolith;tampered.graph.id="third_party_topic";CHECK(!sd::valid(tampered));
     }
     {
+        auto inquiry=narrative_frame;inquiry.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        inquiry.graph.id="pri_a15_sokolov_evacuation_point";
+        inquiry.graph.have={"pri_a15_sokolov_jupiter_told"};
+        inquiry.graph.lacks={"pri_a15_sokolov_evacuation_point_told","pri_a15_sokolov_evacuation_note_told"};
+        inquiry.graph.conditions={"dialogs_jupiter.pri_a15_sokolov_actor_has_not_note"};
+        inquiry.graph.nodes={{"0","Ask","Ask",{},{},{},"pri_a15_sokolov_evacuation_point_told",{"1"},false},
+                             {"1","Location","Location",{},{},{},"",{},false}};
+        inquiry.eligible={"0","1"};inquiry.passive_closes.clear();inquiry.info_reads.clear();
+        inquiry.reviewed={{"",{{"original_sokolov_evacuation_note:42:1",true}}}};
+        auto actual=flag;actual.dialogue=inquiry.graph.id;actual.phrase="0";actual.give_info=inquiry.graph.nodes.front().info;actual.label="Ask";
+        actual.source_identity={"fixture","fixture","pure_original_info",actual.give_info,"0"};actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        inquiry.effects={{"0",actual}};
+        CHECK(sd::valid(inquiry));auto offered=s.begin(inquiry,now);CHECK(offered);
+        auto present=inquiry;present.reviewed.at("").front().passed=false;
+        CHECK(!sd::valid(present)&&!s.choose(present,offered->token,"0",now)&&!s.active());
+        offered=s.begin(inquiry,now);CHECK(offered);auto reply=s.choose(inquiry,offered->token,"0",now);
+        CHECK(reply&&reply->quest&&reply->quest->give_info==actual.give_info&&reply->npc_reply=="Location");
+        auto tampered=inquiry;tampered.graph.nodes[1].action="dialogs_jupiter.pri_a15_sokolov_actor_give_note";
+        CHECK(!sd::roles(tampered.graph));tampered=inquiry;tampered.graph.nodes[0].info="other_reward";CHECK(!sd::roles(tampered.graph));
+    }
+    {
         namespace z=stock_zulus_counter;
         CHECK(z::evaluate(z::rules[0],0)==true&&z::evaluate(z::rules[0],3)==false&&z::evaluate(z::rules[1],3)==true);
         CHECK(!z::evaluate(z::rules[1],4)&&!z::allowed(z::rules[1],z::topic,"1"));

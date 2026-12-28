@@ -290,9 +290,22 @@ inline bool recruitment_topic_shape(const Graph& g){
         leaf("2","jup_b218_monolith_agreed",{"jup_b4_monolith_squad_in_freedom","jup_b4_monolith_squad_on_base"},{})&&
         leaf("3","jup_b218_monolith_agreed",{"jup_b4_monolith_squad_in_duty","jup_b4_monolith_squad_on_base"},{});
 }
+// Exact stock no-note question: the actor's single original story flag,
+// followed by Sokolov's passive answer; never admit the item-gift topic.
+inline bool sokolov_evacuation_shape(const Graph& g){
+    constexpr std::string_view callback="dialogs_jupiter.pri_a15_sokolov_actor_has_not_note";
+    if(g.id!="pri_a15_sokolov_evacuation_point")return std::find(g.conditions.begin(),g.conditions.end(),callback)==g.conditions.end();
+    if(g.nodes.size()!=2||!g.topic_action.empty()||g.conditions!=std::vector<std::string>{std::string(callback)}||
+       g.have!=std::vector<std::string>{"pri_a15_sokolov_jupiter_told"}||
+       g.lacks!=std::vector<std::string>{"pri_a15_sokolov_evacuation_point_told","pri_a15_sokolov_evacuation_note_told"})return false;
+    const auto* a=g.get("0");const auto* b=g.get("1");if(!a||!b)return false;
+    for(const auto* n:{a,b})if(n->text.empty()||n->finalizer||!n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||
+        !n->disable.empty()||!n->more_info.empty()||!n->action.empty())return false;
+    return a->next==std::vector<std::string>{"1"}&&a->info=="pri_a15_sokolov_evacuation_point_told"&&b->next.empty()&&b->info.empty();
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
-       !condition_names(g.conditions)||!recruitment_topic_shape(g))return {};
+       !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
         if(!tq::id(n.id)||!ids.insert(n.id).second||n.text.size()>journal_description_max||

@@ -84,6 +84,7 @@ CHECKS = (
     ("check_dynamic_stock_reward.py", ""),
     ("check_stock_staged_dialogue.py", ""),
     ("check_stock_story_zone_source.py", ""),
+    ("check_cop_sokolov_evacuation.py", "positional"),
     ("check_stock_story_life_source.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),

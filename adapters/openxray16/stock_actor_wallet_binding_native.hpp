@@ -41,7 +41,7 @@ inline int inspect_registration(lua_State* vm){
     const int index=lua_gettop(vm);
     lua_rawgeti(vm,meta,1);const int tag=lua_gettop(vm);
     if(!lua_iscfunction(vm,tag)||lua_tocfunction(vm,tag)!=lua_tocfunction(vm,index)||lua_getupvalue(vm,tag,1))return 0;
-    lua_pushlightuserdata(vm,&registration_key);lua_createtable(vm,16,0);
+    lua_pushlightuserdata(vm,&registration_key);lua_createtable(vm,26,0);
     const int root=lua_gettop(vm);
     const int slots[]{cls,members,meta,method,index,tag};
     for(int n=0;n<6;++n){lua_pushvalue(vm,slots[n]);lua_rawseti(vm,root,n+1);}
@@ -52,6 +52,15 @@ inline int inspect_registration(lua_State* vm){
         lua_rawseti(vm,root,int(6+n));
     }
     lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,15);
+    // Shared quest predicates may look up a named original object. Anchor
+    // the registered overloaded method and every closure upvalue separately.
+    if(raw(vm,members,"object")&&lua_iscfunction(vm,-1)&&is_luabind_function(vm,-1)){
+        const int lookup=lua_gettop(vm);lua_pushvalue(vm,lookup);lua_rawseti(vm,root,16);
+        n=1;for(;n<=8;++n){if(!lua_getupvalue(vm,lookup,int(n)))break;lua_rawseti(vm,root,int(16+n));}
+        // Never invalidate the independently established money binding.
+        if(n<=8||!lua_getupvalue(vm,lookup,9)){lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,25);}
+    }
+    lua_settop(vm,root);
     lua_rawset(vm,LUA_REGISTRYINDEX);*out=true;return 0;
 }
 inline void capture_registered_actor_money(lua_State* vm)noexcept{
@@ -67,7 +76,9 @@ inline void capture_registered_actor_money(lua_State* vm)noexcept{
 // a private uservalue table whose metatable is that class table. Inspect
 // both raw alternatives and require the original method, C++ instance and
 // existing story actor object. Rebound or foreign Lua game objects cannot authorize.
-inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* current){
+inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* current,bool object_lookup=false){
+    const char* method_name=object_lookup?"object":"money";const int slot=object_lookup?16:4;
+    const int first=object_lookup?16:6,count=object_lookup?25:15;
     if(!current||registered_vm!=vm||lua_type(vm,userdata)!=LUA_TUSERDATA||
        lua_objlen(vm,userdata)!=sizeof(object_rep)||!lua_getmetatable(vm,userdata))return false;
     const int meta=lua_gettop(vm);
@@ -82,25 +93,26 @@ inline bool exact_binding(lua_State* vm,int userdata,const CScriptGameObject* cu
     if(!cls||!instance||instance->crep()!=cls||
        instance->get_instance(registered_class<CScriptGameObject>::id).first!=current)return false;
     cls->get_table(vm);const int members=lua_gettop(vm);
-    if(!rooted(vm,members,2)||!raw(vm,members,"money")||!rooted(vm,lua_gettop(vm),4))return false;
+    if(!rooted(vm,members,2)||!raw(vm,members,method_name)||!rooted(vm,lua_gettop(vm),slot))return false;
     const int method=lua_gettop(vm);
     unsigned n=1;
     for(;n<=9;++n){
         if(!lua_getupvalue(vm,method,int(n)))break;
-        if(n>8||!rooted(vm,lua_gettop(vm),int(6+n)))return false;
+        if(n>8||!rooted(vm,lua_gettop(vm),int(first+n)))return false;
         lua_pop(vm,1);
     }
     lua_pushlightuserdata(vm,&registration_key);lua_rawget(vm,LUA_REGISTRYINDEX);
     if(!lua_istable(vm,-1))return false;
-    lua_rawgeti(vm,-1,15);if(lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=n-1)return false;
+    lua_rawgeti(vm,-1,count);if(lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=n-1)return false;
     lua_getfenv(vm,userdata);const int fields=lua_gettop(vm);
     if(!lua_istable(vm,fields))return false;
     if(!lua_rawequal(vm,fields,members)){
-        if(!lua_getmetatable(vm,fields)||!lua_rawequal(vm,-1,members)||!raw(vm,fields,"money"))return false;
+        if(!lua_getmetatable(vm,fields)||!lua_rawequal(vm,-1,members)||!raw(vm,fields,method_name))return false;
         if(!lua_isnil(vm,-1)&&!lua_rawequal(vm,-1,method))return false;
     }
     return true;
 }
+inline bool exact_object(lua_State* vm,int userdata,const CScriptGameObject* current){return exact_binding(vm,userdata,current,true);}
 }
 
 namespace oxrmp::stock_actor_wallet_condition {
