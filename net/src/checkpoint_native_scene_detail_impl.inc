@@ -5,7 +5,7 @@ bool checkpoint_scene_detail_send(ENetPeer* peer,const remote_member_auth::Grant
     if(!peer||rd::channel(frame.op,frame.serial)>=peer->channelCount)return false;
     const auto payload=rd::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rd::Op::snapshot;
-    if(display?enet_list_size(&peer->outgoingCommands)>=24:!bulk_room(peer,payload.size()+32))return false;
+    if(display?!checkpoint_disposable_budget::room(peer,payload.size()+32,24):!bulk_room(peer,payload.size()+32))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rd::wire::encode(frame);if(bytes.empty())return false;
@@ -70,6 +70,7 @@ void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const re
     const auto page_count=(std::max)(std::size_t{1},(nearest.size()+rd::page_size-1)/rd::page_size);
     if(page_count>rd::max_pages)return;
     const auto start=state.detail_next_page&&state.detail_next_page<page_count?state.detail_next_page:std::size_t{1};
+    std::size_t deferred=0;
     for(std::size_t order=0;order<page_count;++order){
         if(state.detail_sequence==UINT32_MAX)break;
         const auto page_index=rd::page_rank(order,start,page_count);
@@ -108,10 +109,15 @@ void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const re
         }
         if(!rd::valid(frame))return;
         if(!checkpoint_scene_detail_send(peer,grant,std::move(frame))){
-            if(page_index)state.detail_next_page=page_index; // next actual parent, never retransmit the old observation
-            break;
+            // Do not let a near/heavy page that cannot fit strand every
+            // smaller independently signed page behind it. The first
+            // missed FAR page keeps its next turn on a new actual parent;
+            // the nearest page is offered first on every parent anyway.
+            if(page_index&&!deferred)deferred=page_index;
+            continue;
         }
         ++state.detail_sequence;
-        if(page_index)state.detail_next_page=page_index+1<page_count?page_index+1:1;
+        if(page_index&&!deferred)state.detail_next_page=page_index+1<page_count?page_index+1:1;
     }
+    if(deferred)state.detail_next_page=deferred;
 }

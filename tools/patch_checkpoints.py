@@ -136,9 +136,9 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
     oxrmp::handoff_runtime::load_chunk(source);
     oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());''')
     change(c,'    unload();\n    reload(m_section);','''    const bool party_recovery_match=oxrmp::party_rollback::recovery_image(save_name,stream->begin(),stream->length(),bool(party_image));
-    if (!oxrmp::party_rollback::manual_remote_load_input_ok())
+    if (!oxrmp::party_rollback::host_pinned_load_input_ok())
     {
-        Msg("! OXRMP: voted common load did not consume its exact pinned image");
+        Msg("! OXRMP: common rollback did not consume its exact pinned image; refusing stock unload");
         xr_strcpy(m_save_name, saveBackup);
         return false;
     }

@@ -142,3 +142,15 @@ group capture or retirement. The check uses the server's real client/actor
 registries and current session, not a hard-coded numeric player ID. It
 does not replace Zulus' cutscene or issue a change-level packet itself.
 Ordinary single-player and the existing local legacy path are unchanged.
+
+An enrolled native party's voted restore now requires the exact next
+successful stock load. QuickLoad must retain its scene birth; a cross-map
+M_LOAD_GAME reconnect must have the immediate next CLevel birth. A matching
+old save image at a skipped or repeated stock reader cannot authorize a
+fresh common writer, even after consent was obtained.
+
+Automatic whole-party recovery after a confirmed death shares the native
+pre-unload input fence with voted common loads. Authorization and borrowing
+the original compressed image are not consumption. A rejected or repeated
+image read returns before ALife unload and keeps recovery fenced; it cannot
+be promoted into ordinary read setup or a new campaign.

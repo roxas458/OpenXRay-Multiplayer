@@ -135,6 +135,9 @@ public:
     std::string proposed_slot()const{return offered()?slot_name(death_->candidate_.package.base):std::string{};}
     bool awaiting_live()const noexcept{return phase_==Phase::returned;}
     bool requires_pinned()const noexcept{return engine_event_;}
+    // Until the stock reader actually consumes our one-use pin, the native
+    // loader may not tear down the living scene or ALife registry.
+    bool input_consumed()const noexcept{return engine_event_&&phase_==Phase::input;}
     bool fenced()const noexcept{return fenced_;}
     bool offer(ConfirmedDeath&& proof)noexcept{
         try{

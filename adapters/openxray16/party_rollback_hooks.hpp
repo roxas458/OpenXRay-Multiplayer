@@ -29,7 +29,7 @@ bool manual_remote_load_ignore_cancelled_reply(const char* slot) noexcept;
 bool manual_remote_load_client_expected(const char* slot) noexcept;
 bool manual_remote_load_cross_departing(const char* slot,const char* level,const char* options) noexcept;
 bool manual_remote_load_native_allowed() noexcept;
-bool manual_remote_load_input_ok() noexcept;
+bool host_pinned_load_input_ok() noexcept;
 // Untagged local stock QuickLoad only; no network request and no new player.
 void manual_load_requested(const char* local_slot) noexcept;
 void manual_load_event_ended() noexcept;

@@ -26,6 +26,13 @@ int main(){
     static_assert(!pi::follows_group_departure({41,0},{42,1}));
     static_assert(!pi::follows_group_departure({41,UINT64_MAX},{42,0}));
     static_assert(!pi::follows_group_departure({41,UINT64_MAX-1},{42,UINT64_MAX}));
+    static_assert(pi::follows_stock_restore({41,8},{41,9},false)); // QuickLoad
+    static_assert(pi::follows_stock_restore({41,8},{42,9},true)); // reconnect
+    static_assert(!pi::follows_stock_restore({41,8},{42,9},false));
+    static_assert(!pi::follows_stock_restore({41,8},{41,9},true));
+    static_assert(!pi::follows_stock_restore({41,8},{41,10},false));
+    static_assert(!pi::follows_stock_restore({41,8},{42,10},true));
+    static_assert(!pi::follows_stock_restore({41,UINT64_MAX-1},{41,UINT64_MAX},false));
     CHECK(!witness.current(lineage,world,level,2,after));
     const std::string long_name(stock_save_request::max_basename,'q'),too_long(stock_save_request::max_basename+1,'q');
     CHECK(witness.begin(long_name.c_str(),image.data(),sizeof(image),before));

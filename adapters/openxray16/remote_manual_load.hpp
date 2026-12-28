@@ -39,7 +39,7 @@ public:
             const auto receipt=checkpoint_file::fingerprint(stock->data(),stock->size());if(!receipt)return {};
             // Locate only exact immutable already published shared saves in
             // our bounded local transfer store. The target's own verified
-            // profile identifies one of the original three campaign maps.
+            // profile identifies an exact catalogued original campaign map.
             std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
             std::optional<remote_common_archive::Receipt> archive_receipt;
             {
@@ -202,7 +202,8 @@ public:
         phase_=Phase::retired;return true;
     }
     bool birth(std::uint64_t scene,std::uint64_t now)noexcept{
-        if(!carry_reset()||expired(now)||scene<=read_before_.scene)return false;
+        if(!carry_reset()||expired(now)||!read_before_.scene||read_before_.scene==UINT64_MAX||
+           scene!=read_before_.scene+1)return false;
         new_scene_=scene;phase_=Phase::destination;return true;
     }
     party_disk::Pinned loading(const char* slot,pending_inventory::ReaderWorld actual,std::uint64_t now)const noexcept{
@@ -216,7 +217,8 @@ public:
     }
     bool read_complete(const char* slot,const party_disk::Pinned& image,const pending_inventory::LoadedCheckpoint& loaded,std::uint64_t now){
         if(phase_!=Phase::reader||!slot||slot!=target_.slot()||image!=target_.image()||!target_.matches(loaded)||
-           loaded.reader.scene!=(crosses()?new_scene_:read_before_.scene)||loaded.reader.load<=read_before_.load||expired(now))return false;
+           !pending_inventory::follows_stock_restore(read_before_,loaded.reader,crosses())||
+           (crosses()&&loaded.reader.scene!=new_scene_)||expired(now))return false;
         read_complete_=loaded.reader;phase_=crosses()?Phase::returning:Phase::loaded;
         deadline_=now+managed_rejoin_timing::host_export_ms;return true;
     }
@@ -229,13 +231,13 @@ public:
             owner.members==owner_.members&&(crosses()?owner.epoch>owner_.epoch:owner.epoch>=owner_.epoch)&&loaded.reader==read_complete_;
     }
     std::optional<std::string> prepare_writer(const pending_inventory::LoadedCheckpoint& loaded,std::uint32_t generation,std::uint64_t now){
-        if(phase_!=Phase::loaded||expired(now)||!generation||!target_.matches(loaded))return {};
+        if(phase_!=Phase::loaded||expired(now)||!generation||!(loaded.reader==read_complete_)||!target_.matches(loaded))return {};
         writer_="oxrmp_cp_154_"+std::to_string(owner_.epoch)+"_"+std::to_string(generation)+"_"+std::to_string(target_.key().receipt);
         if(!checkpoint_file::valid_slot(writer_))return {};
         phase_=Phase::writer;return writer_;
     }
     bool enter_writer(const char* slot,const pending_inventory::LoadedCheckpoint& loaded,std::uint64_t now){
-        if(phase_!=Phase::writer||expired(now)||!slot||slot!=writer_||!target_.matches(loaded))return false;
+        if(phase_!=Phase::writer||expired(now)||!slot||slot!=writer_||!(loaded.reader==read_complete_)||!target_.matches(loaded))return false;
         phase_=Phase::entered;return true;
     }
     void fail()noexcept{phase_=Phase::failed;pin_life_.retire();}

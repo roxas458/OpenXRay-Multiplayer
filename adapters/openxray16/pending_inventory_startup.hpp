@@ -23,6 +23,14 @@ constexpr bool follows_group_departure(ReaderWorld before,ReaderWorld after) noe
     return before.scene&&before.scene!=UINT64_MAX&&after.scene==before.scene+1&&
         before.load&&before.load!=UINT64_MAX&&after.load==before.load+1&&after.load!=UINT64_MAX;
 }
+// A voted restore may stay in its actual CLevel (QuickLoad) or retire
+// that scene for one new CLevel (stock M_LOAD_GAME reconnect). Neither
+// route can be resumed on a later reader of coincidentally identical bytes.
+constexpr bool follows_stock_restore(ReaderWorld before,ReaderWorld after,bool crosses) noexcept{
+    return crosses?follows_group_departure(before,after):
+        before.scene&&after.scene==before.scene&&before.load&&
+        before.load!=UINT64_MAX&&after.load==before.load+1&&after.load!=UINT64_MAX;
+}
 struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;ReaderWorld reader{};};
 class LoadedWitness final{
     struct Pending{std::string slot;std::uint64_t receipt{},size{};ReaderWorld before;};

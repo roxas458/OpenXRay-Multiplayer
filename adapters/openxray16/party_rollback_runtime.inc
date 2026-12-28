@@ -1351,8 +1351,9 @@ bool manual_remote_load_native_allowed() noexcept{
     return impl::observer_recovery.requires_pinned()||(impl::r.authorized&&impl::r.ticket)||
         !manual_remote_load_server_blocked()||(impl::remote_manual&&impl::remote_manual->pinned());
 }
-bool manual_remote_load_input_ok() noexcept{
-    return !impl::remote_manual||impl::remote_manual->input_ok();
+bool host_pinned_load_input_ok() noexcept{
+    return (!impl::observer_recovery.requires_pinned()||impl::observer_recovery.input_consumed())&&
+        (!impl::remote_manual||impl::remote_manual->input_ok());
 }
 // Only the actual untagged Local QuickLoad handler initiates this request.
 // A configured managed host may intentionally rewind an older shared save;
@@ -2279,22 +2280,25 @@ party_disk::Pinned loading(const char* slot) noexcept {
 }
 bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged) noexcept{
     using namespace impl;
+    // A rejected automatic OR voted pinned image must not fall through
+    // into the ordinary load setup, mutate the recovery state, or reach
+    // stock ALife unload. The post-input hook independently checks that
+    // the exact selected read was consumed before destructive stock I/O.
+    if(observer_recovery.requires_pinned()&&!observer_recovery.input(slot,bytes,n,tagged))return false;
+    if(remote_manual&&remote_manual->pinned()&&!remote_manual->input(slot,bytes,n,tagged,native_reader_world(),now()))return false;
     remote_save_retry.reset();deferred_stock_saves.clear();stock_save_result.reset();cancelled_cross_reply.reset(); // actual stock reader supersedes previous uncommitted detached state
     menu_continue.reset(); // old reader/intent cannot survive a different actual stock input
     const bool explicit_continue=menu_session::take_native_continue_entry();
     menu_continue_reading=explicit_continue;
     menu_new_game.reset(); // actual unrelated stock reader cannot become first-new-game authority
     (void)menu_session::take_native_create_entry();
-    // Only the pinned host-only event can carry this one-use authorization
-    // through native load. All other actual native loads discard its offer.
-    if(observer_recovery.requires_pinned())observer_recovery.input(slot,bytes,n,tagged);
-    else{observer_recovery.clear();observer_actor_until=0;}
+    // All non-pinned native readers discard an old automatic offer.
+    if(!observer_recovery.requires_pinned()){observer_recovery.clear();observer_actor_until=0;}
     r.managed_schedule=r.managed_revoke=false;
     r.rejoin.reset();r.rejoin_writing=false;r.rejoin_until=0;cold_load.reset();
     // Expected live arrival must consume the exact sealed exclusive bytes
     // before native unload. An unrelated ordinary/rollback load drops the
     // route token but may establish its own exact stock loaded group.
-    if(remote_manual&&remote_manual->pinned()&&!remote_manual->input(slot,bytes,n,tagged,native_reader_world(),now()))return false;
     const bool private_input=private_route_native::load_input(slot,bytes,n,tagged);
     // This callback runs before unloading ALife even for ordinary same-map QuickLoad.
     personal_checkpoint_native::finish(false);

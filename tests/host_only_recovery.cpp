@@ -139,8 +139,11 @@ int main(int argc,char** argv){
     CHECK(!restore.authorize(live,hor::Life::dead,cmd->slot,107,102)); // mismatched event cannot later replay
     good=begin(8);cmd=restore.prepare(live,hor::Life::dead,saves,108,100);CHECK(cmd);
     CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,108,101)&&restore.requires_pinned()&&restore.fenced());
+    CHECK(!restore.input_consumed()); // authorized alone is insufficient
     auto pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==good.image);
+    CHECK(!restore.input_consumed()); // borrowing the image is not consuming it
     CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.input_consumed());
     const hor::StockFacts fact{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id};
     CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,fact));
     CHECK(restore.event_ended(108)&&!restore.requires_pinned()&&restore.fenced());
@@ -152,20 +155,26 @@ int main(int argc,char** argv){
     CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,109,101));
     pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==badload.image);
     auto altered=pinned->bytes;altered.back()^=1;
+    CHECK(!restore.input_consumed());
     CHECK(!restore.input(cmd->slot.c_str(),altered.data(),altered.size(),true));
+    CHECK(restore.requires_pinned()&&!restore.input_consumed()); // rejected image cannot unload ALife
     CHECK(!restore.stock_loaded(cmd->slot.c_str(),pinned,fact)&&!restore.event_ended(109)&&restore.fenced());
     CHECK(!restore.finish(after,hor::Life::alive));restore.clear();
     auto wrong_world=begin(10);cmd=restore.prepare(live,hor::Life::dead,saves,110,100);CHECK(cmd);
     CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,110,101));
     pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==wrong_world.image);
+    CHECK(!restore.input_consumed()); // borrowing the image is not consuming it
     CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.input_consumed());
     auto wrong_fact=hor::StockFacts{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id};wrong_fact.campaign[0]^=1;
     CHECK(!restore.stock_loaded(cmd->slot.c_str(),pinned,wrong_fact)&&restore.fenced()&&!restore.event_ended(110));
     restore.clear();
     auto wrong_owner=begin(11);cmd=restore.prepare(live,hor::Life::dead,saves,111,100);CHECK(cmd);
     CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,111,101));
     pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==wrong_owner.image);
+    CHECK(!restore.input_consumed()); // borrowing the image is not consuming it
     CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.input_consumed());
     CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
     CHECK(restore.event_ended(111));after.owner.server=&other_owner;
     CHECK(!restore.finish(after,hor::Life::alive)&&restore.fenced());
@@ -173,7 +182,9 @@ int main(int argc,char** argv){
     auto group=begin(12);cmd=restore.prepare(live,hor::Life::dead,saves,112,100);CHECK(cmd);
     CHECK(restore.authorize(live,hor::Life::dead,cmd->slot,112,101));
     pinned=restore.loading(cmd->slot.c_str());CHECK(pinned==group.image);
+    CHECK(!restore.input_consumed()); // borrowing the image is not consuming it
     CHECK(restore.input(cmd->slot.c_str(),pinned->bytes.data(),pinned->bytes.size(),true));
+    CHECK(restore.input_consumed());
     CHECK(restore.stock_loaded(cmd->slot.c_str(),pinned,{world,*campaign,{level,pinned->receipt,pinned->bytes.size()},owner.actor_id}));
     CHECK(restore.event_ended(112));
     const auto group_file=store.checkpoint_file(profile,*campaign,{level,pinned->receipt,pinned->bytes.size()});

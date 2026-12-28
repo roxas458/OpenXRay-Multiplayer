@@ -3,7 +3,7 @@ bool checkpoint_scene_death_send(ENetPeer* peer,const remote_member_auth::Grant&
     if(!peer||rd::channel(frame.op)>=peer->channelCount)return false;
     const auto payload=rd::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rd::Op::snapshot;
-    if(display?enet_list_size(&peer->outgoingCommands)>=24:!bulk_room(peer,payload.size()+32))return false;
+    if(display?!checkpoint_disposable_budget::room(peer,payload.size()+32,24):!bulk_room(peer,payload.size()+32))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rd::wire::encode(frame);if(bytes.empty())return false;
