@@ -41,6 +41,19 @@ inline bool mounted_shock()noexcept{
         return in.p&&in.p->length()==file->size_real&&bounded_ppe(in.p->pointer(),in.p->length());
     }catch(...){return false;}
 }
+inline bool mounted_final_fade()noexcept{
+    try{
+        if(!xr_FS||!FS.path_exist("$game_anims$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+        string_path local{},path{};
+        // Stock tries level first. This lane intentionally refuses an
+        // unverified level override rather than playing a different effect.
+        if(FS.path_exist("$level$")&&FS.exist(local,"$level$","surge_fade.ppe"))return false;
+        if(!FS.exist(path,"$game_anims$","surge_fade.ppe"))return false;
+        const auto* file=FS.GetFileDesc(path);if(!file||file->size_real<4||file->size_real>512*1024)return false;
+        struct Close{IReader* p;~Close(){if(p)FS.r_close(p);}} in{FS.r_open(path)};
+        return in.p&&in.p->length()==file->size_real&&bounded_ppe(in.p->pointer(),in.p->length());
+    }catch(...){return false;}
+}
 inline bool mounted_quake_camera()noexcept{
     try{
         if(!xr_FS||!FS.path_exist("$game_anims$")||!FS.path_exist("$level$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
@@ -53,7 +66,12 @@ inline bool mounted_quake_camera()noexcept{
     }catch(...){return false;}
 }
 class Display final {
-    CPostprocessAnimator* shock_{};CAnimatorCamEffector* camera_{};
+    CPostprocessAnimator* shock_{};CPostprocessAnimator* final_fade_{};CAnimatorCamEffector* camera_{};
+    // A confirmed personal final result is a one-shot edge, not the
+    // continuous host stage. Retain the consumed edge through visual lease
+    // withdrawal, pause and missing resources. Native scene retirement
+    // destroys this owner, and new roles cannot borrow an old result.
+    std::uint32_t final_serial_{};std::uint64_t final_step_{};
     ref_sound quake_,rumble_;
     ISoundScene* sound_scene_{};ISoundScene* rumble_scene_{};
     std::optional<float> rumble_volume_;
@@ -112,7 +130,7 @@ class Display final {
         device_camera_.reset();
     }
 
-    void stop_shock()noexcept{xr_delete(shock_);shock_phase_.reset();shock_attempted_=false;last_pp_frame_=u32(-1);}
+    void stop_shock()noexcept{xr_delete(shock_);shock_phase_.reset();shock_attempted_=false;}
     void stop_quake()noexcept{
         if(quake_._handle()&&sound_scene_&&DefaultSoundScene==sound_scene_)quake_.stop();
         quake_.destroy();sound_scene_=nullptr;quake_attempted_=false;
@@ -124,14 +142,35 @@ class Display final {
 public:
     Display()=default;Display(const Display&)=delete;Display& operator=(const Display&)=delete;
     ~Display(){clear();}
-    void clear()noexcept{current_=false;stop_quake();stop_rumble();stop_shock();stop_camera();manager_checked_=manager_ok_=false;}
+    void clear_stage()noexcept{current_=false;stop_quake();stop_rumble();stop_shock();stop_camera();}
+    void clear()noexcept{clear_stage();xr_delete(final_fade_);manager_checked_=manager_ok_=false;}
+    // Existing authenticated, fully settled personal result; not a new
+    // script action. A missing stage does not revoke a finished final edge
+    // while the actual same-body role and its host sky lease remain fresh.
+    void observe_final(const std::optional<remote_live_weather::Outcome>& outcome,bool live_body)noexcept{
+        try{
+            if(!live_body||!g_pGameLevel||!GEnv.Render||Device.Paused()||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)){clear();return;}
+            if(!outcome||!remote_live_weather::valid(*outcome)||outcome->kind!=remote_live_weather::OutcomeKind::exposed_final||
+               outcome->serial<=final_serial_||outcome->step<final_step_)return;
+            final_serial_=outcome->serial;final_step_=outcome->step;
+            if(!manager_checked_){manager_checked_=true;manager_ok_=stock_manager();}
+            if(!manager_ok_||!mounted_final_fade())return;
+            xr_delete(final_fade_);
+            // The original final survivor callback adds id 4, non-cyclic.
+            // No camera/input/story callback or health write is copied.
+            final_fade_=xr_new<CPostprocessAnimator>(4,false);final_fade_->Load("surge_fade.ppe");
+            const auto length=final_fade_->GetLength();
+            if(!std::isfinite(length)||length<=0.f||length>60.f||!final_fade_->bOverlap)xr_delete(final_fade_);
+        }catch(...){xr_delete(final_fade_);}
+    }
     // Called only for a currently installed exact private native owner/ACK
     // and its fresh signed host stage. No action, actor mutation, Lua or AI.
     void observe(const std::optional<remote_live_weather::Stage>& stage,const Fvector& position)noexcept{
         current_=false;
         try{
-            if(!stage||!remote_live_weather::valid(*stage)||!g_pGameLevel||!GEnv.Render||Device.Paused()||
+            if(!g_pGameLevel||!GEnv.Render||Device.Paused()||
                !_valid(position)||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)){clear();return;}
+            if(!stage||!remote_live_weather::valid(*stage)){clear_stage();return;}
             if(!manager_checked_){manager_checked_=true;manager_ok_=stock_manager();}
             if(!manager_ok_){clear();return;}
             current_=true;
@@ -191,17 +230,29 @@ public:
             }else if(sound_scene_&&DefaultSoundScene!=sound_scene_)stop_quake();
         }catch(...){clear();}
     }
-    // Per-render scope of actual one-effector stock postprocess composition;
+    // Per-render scope of the actual stock overlapping postprocess effects;
     // no independent actor CameraManager or game time. The separately
     // sampled original quake camera is restored with the renderer scope.
     void begin_render()noexcept{
         projection_=false;
         camera_begin_render();
-        if(!current_||!shock_||!GEnv.Render||last_pp_frame_==Device.dwFrame)return;
+        if(((!current_||!shock_)&&!final_fade_)||!GEnv.Render||last_pp_frame_==Device.dwFrame)return;
         last_pp_frame_=Device.dwFrame;
         try{
-            SPPInfo effect=pp_zero;if(!shock_->Valid()||!shock_->Process(effect))return;
-            SPPInfo affected=pp_identity;affected.add(effect);affected.sub(pp_identity);affected.normalize();
+            // Match stock CCameraManager::UpdatePPEffectors in reverse
+            // installation order: original short final fade is newer than
+            // the continuous shock. Both stock CPostprocessAnimators overlap.
+            SPPInfo affected=pp_identity;unsigned count=0;
+            const auto blend=[&](CPostprocessAnimator* pp){
+                SPPInfo effect=pp_zero;
+                if(!pp||!pp->bOverlap||!pp->Valid()||!pp->Process(effect))return false;
+                affected.add(effect);affected.sub(pp_identity);affected.validate("OXRMP original surge composition");
+                ++count;return true;
+            };
+            if(final_fade_&&!blend(final_fade_))xr_delete(final_fade_);
+            if(current_&&shock_)(void)blend(shock_);
+            if(!count)return;
+            affected.normalize();
             if(!positive(affected.noise.grain))affected.noise.grain=pp_identity.noise.grain;
             clamp(affected.noise.grain,EPS_L,1000.f);affected.validate("OXRMP original surge presentation");
             projection_=true;GEnv.Render->SetPostProcessParams(affected);

@@ -14,7 +14,7 @@ ep=read("net/src/checkpoint_native_scene_endpoint.inc")
 wire=read("net/src/checkpoint_transfer_impl.inc")
 render=read("adapters/openxray16/remote_npc_display.hpp")
 ordered(scene,"struct DeathPhase","p.cycle.stop","p.parts","struct NativeDeathSample","s.row.domain==native_combat::Domain::npc","s.row.stock.kind==visual_overlay::Kind::death","s.phase.cycle.clip==s.row.stock.clip","struct DeathPresentation","struct DeathProjection","std::shared_ptr<const corpse_pose::Received> corpses","std::shared_ptr<const DeathProjection> death")
-ordered(core,"max_dying=6,max_corpses=3","enum class Op","struct Frame","f.checkpoint==f.role.scope.token","f.role.op!=nr::Op::grant","f.dying->op!=nc::Op::timed_snapshot","f.dying->sequence!=f.serial","f.phases.size()!=f.dying->rows.size()","used.test(key)","cp::valid(row)","used.test(key)","static_assert(header+32","d[1]=='F'","nc::wire::encode(*f.dying)","np::wire::put_cycle","cp::wire::encode(page)","nc::wire::decode","np::wire::read_cycle","cp::wire::decode","canonical.size()!=n-32","class Mirror","image.roster->sequence!=f.scene","f.dying->rows","census::life(image.roster,row.id)!=AgentLife::dead","f.corpses","census::life(image.roster,row.id)!=AgentLife::dead","settled_[campaign_agent_slot(row.id)]","bool receive","f.serial<=serial_","pending_=std::move(r)","bool on_scene","receipt.received","fresh(","age>=corpse_ttl_ms","census::life(image.roster,row.id)==AgentLife::dead","known_age>=np::cycle_ttl_ms","row.id<=settled_[campaign_agent_slot(row.id)]")
+ordered(core,"max_dying=6,max_corpses=3","enum class Op","struct Frame","f.checkpoint==f.role.scope.token","f.role.op!=nr::Op::grant","f.dying->op!=nc::Op::timed_snapshot","f.dying->sequence!=f.serial","f.phases.size()!=f.dying->rows.size()","used.test(key)","cp::valid(row)","used.test(key)","static_assert(header+32","d[1]=='F'","nc::wire::encode(*f.dying)","np::wire::put_cycle","cp::wire::encode(page)","nc::wire::decode","np::wire::read_cycle","cp::wire::decode","canonical.size()!=n-32","class Mirror","image.roster->sequence!=f.scene","f.dying->rows","census::life(image.roster,row.id)!=AgentLife::dead","f.corpses","census::life(image.roster,row.id)!=AgentLife::dead","settled_[campaign_agent_slot(row.id)]","bool receive","f.serial<=serial_","stage(std::move(r))","bool on_scene","receipt.received","fresh(","age>=corpse_ttl_ms","census::life(image.roster,row.id)==AgentLife::dead","known_age>=np::cycle_ttl_ms","row.id<=settled_[campaign_agent_slot(row.id)]")
 ordered(capture,"state.life!=AgentLife::dead","living->g_Alive()","visual_overlay::observe","native_combat::from_world","Kind::death","resolve_local_clip","def->StopAtEnd()","native_creature_cycle::full_parts","parts!=all","native_creature_cycle::dominant","b->motionID!=motion","b->stop_at_end","b->timeTotal!=total","capture_cycle","phase&&!(*phase==*sampled)","NativeDeathSample sample","Clock::now()")
 assert "PlayCycle(" not in capture and "UpdateTracks(" not in capture
 ordered(host,"remote_death=remote_scene&&native::capture_checkpoint_native_death()","legacy_corpse_scan||remote_death","visible_model(*obj)","remote_live_scene::native_death::observe(*obj,a,id)","corpse_pose::sleeping_shell(*obj)","source->reverse_matches(admitted)","census.commit(","native::publish_agent_scan(complete,std::move(roster))","native::checkpoint_native_death_interests()","corpse_pose::source_ids","objects.net_Find(candidate.local)","corpse_pose::observe(*obj","s.corpse_settled.observe","native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses,remote_host_animation,remote_host_gadgets)")
@@ -28,4 +28,43 @@ for forbidden in ("GE_HIT", "Hit(", "Die(", "create_actor(", "session->join("):
     assert forbidden not in transport and forbidden not in capture, forbidden
 fixture=read("tests/native_guest_motion_input.cpp")
 ordered(fixture,"dd::Frame death_request","dd::Frame death_frame","dd::wire::encode(death_frame)","dd::wire::decode(death_bytes.data()","dd::Mirror death_mirror","death_mirror.receive","death_mirror.on_scene","death_projection->phases.at(1).age_ms==140","stale_death->dying->rows.empty()","cp::Snapshot corpse","corpse_frame.corpses={corpse}","death_projection->corpses->rows==corpse_frame.corpses","death_projection->dying->rows.empty()","death_mirror.on_scene({},4")
+# OF and OY use separate ENet lanes: a later future OF must not
+# overwrite an earlier received OF before that exact parent has arrived.
+ordered(core,'std::array<std::optional<Receipt>,2> pending_','bool stage(','native_npc_identity::same_owner',
+        'std::find_if','std::min_element','f.scene<(*slot)->frame.scene','*slot=std::move(r)')
+ordered(core,'bool on_scene','!image||!image->roster||!image->roster->complete','current_.reset();pending_={}',
+        'for(auto& slot:pending_)','native_npc_identity::same_owner','slot->frame.scene>scene',
+        'auto receipt=std::move(*slot);slot.reset()','receipt.frame.scene==scene','now-receipt.received',
+        'install(receipt,*image)')
+ordered(fixture,'dd::Mirror overlapping_death','overlapping_death.receive(death_frame',
+        'overlapping_death.receive(future_corpse','overlapping_death.on_scene(exact_dead3',
+        'exact_death->phases.at(1).age_ms==140','overlapping_death.on_scene(exact_dead4',
+        'exact_corpse->corpses->rows==future_corpse.corpses','old_revival',
+        'dd::Mirror incomplete_death','incomplete_death.on_scene({},3','dd::Mirror skipped_death')
+# Independent receipt/parent oracle: no future corpse, no delayed animation
+# resurrection across an incomplete image, and no new timestamp on install.
+future={}
+def stage(scene,serial,at):
+    if scene not in future and len(future)>=2:
+        if scene<min(future):return
+        del future[min(future)]
+    future[scene]=(serial,at)
+def parent(scene,now,complete=True,owner=True):
+    if not complete or not owner:future.clear();return None
+    match=None
+    for generation in list(future):
+        if generation<=scene:
+            serial,received=future.pop(generation)
+            if generation==scene and now-received<1200:match=(serial,now-received)
+    return match
+stage(3,1,100);stage(4,2,150)
+assert parent(3,200)==(1,100) and parent(4,400)==(2,250)
+stage(3,1,100);stage(4,2,150)
+assert parent(3,200,complete=False) is None and parent(4,400) is None
+stage(3,1,100);stage(4,2,150);stage(5,3,160)
+assert parent(3,200) is None and parent(4,400)==(2,250)
+assert parent(5,1400) is None # expired actual receipt, never new age
+stage(3,1,100);stage(4,2,150)
+assert parent(4,400)==(2,250) and not future # skip exact older parent
+stage(5,3,410);assert parent(4,420,owner=False) is None and not future
 print("CHECKPOINT_NATIVE_SCENE_DEATH_SOURCE_OK actual complete canonical death blend/phase + sleeping corpse rig, closed signed OF and terminal life fence, no gameplay death")

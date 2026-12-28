@@ -38,7 +38,7 @@ ordered(av,'xr_sound_pin','theme_pin','sound_config_pin','stock_manager()','cop:
     'shock_->Load("surge_shock.ppe")','SetDesiredFactor(static_cast<float>(double(stage->phase)/90.),.1f)',
     'stage->flags&8','Engine.Sound.IsSoundEnabled()','DefaultSoundScene==Level().Sound','stock_quake_theme()',
     'ambient\\\\earthquake','quake_.create','quake_.play_at_pos(nullptr,position,sm_Looped)',
-    'void begin_render','SPPInfo effect=pp_zero','shock_->Process(effect)','affected.add(effect)','affected.sub(pp_identity)',
+    'void begin_render','SPPInfo effect=pp_zero','pp->Process(effect)','affected.add(effect)','affected.sub(pp_identity)',
     'SetPostProcessParams(affected)','CCameraManager::ResetPP()','~FrameScope(){if(!observed)owner.clear();}')
 ordered(av,'void stop_rumble()','rumble_.stop()','rumble_.destroy()','const auto gain=remote_live_weather::rumble_gain(*stage)',
     'if(!gain)stop_rumble()','ambient\\\\blowout_rumble','rumble_.create','rumble_.play_at_pos(nullptr,position,sm_Looped)',

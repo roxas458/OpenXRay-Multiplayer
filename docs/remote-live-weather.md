@@ -40,3 +40,27 @@ or the Viewer retires. Verify Windows gameplay on two–four computers:
 compare original environmental ambience with the same host weather,
 cross a weather boundary without repeated sound restarts, then
 disconnect and ensure no audio from the old scene remains.
+
+## Original final survival fade
+
+The original stock CoP survivor branch (after an uncovered, actually
+survived final emission) adds the non-cyclic `surge_fade.ppe` with
+postprocess ID 4. A guest receives that same installed renderer effect
+once, only after the actual current authenticated role's settled
+`exposed_final` result and a living body are observed. Covered,
+unresolved, terminal, stale, and replayed results do not start it. The
+native one-shot is bounded and may finish after the weather stage ends,
+but never after the native role/host presentation is lost or paused.
+When the still-active original shock overlaps it, the renderer uses the
+same reverse insertion order and overlapping composition as the stock
+camera manager and restores postprocess state after that render. No
+original script camera, forced UI/input, weapon, health, or story
+callback is invoked.
+
+No original animation file is packaged. The mounted exact resource must
+pass the existing bounded PPE structure check, reject level-local
+substitutions, and have a finite supported native length. Windows
+acceptance remains: one uncovered marked survivor and one sheltered
+guest, a fully settled final effect, one short fade for that survivor
+only, no fade on terminal common rollback, and no new fade on rapid
+reconnect or repeated packet. The original host visual remains unchanged.

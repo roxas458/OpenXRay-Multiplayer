@@ -1,5 +1,6 @@
 #pragma once
 #include "managed_dialogue_panel.hpp"
+#include "dialogue_pages.hpp"
 #include "observer_action_display.hpp"
 #include "dialogue_card_skin.hpp"
 #include <chrono>
@@ -47,15 +48,22 @@ inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
     dialogue_card_skin::Card menu(255,0xb3ad82u);
     if(panel.active()){
         const auto& current=*panel.view();
-        menu.add(*font,ru,current.contact.npc,lower,lower.top,0xffd69au,1);menu.heading();
+        const auto layout=dialogue_pages::layout(lower.rows(lower.top),current.options.size());
+        const auto first=panel.first(layout.rows);
+        if(layout.title){menu.add(*font,ru,current.contact.npc,lower,lower.top,0xffd69au,1);menu.heading();}
+        if(layout.pager){
+            const auto range=std::to_string(first+1)+"-"+std::to_string(std::min(first+layout.rows,current.options.size()))+"/"+std::to_string(current.options.size());
+            menu.add(*font,ru,range+" | PgUp / PgDn",lower,lower.top,0xbbab92u,1);
+        }
         std::size_t visible=0;
-        for(std::size_t i=0;i<current.options.size();++i){
-            if(!menu.add(*font,ru,std::to_string(i+1)+". "+current.options[i],lower,lower.top,0xffe8d0u,1))break;
+        for(std::size_t i=first;i<current.options.size()&&visible<layout.rows;++i){
+            const auto prefix=std::to_string(i+1)+". ";
+            if(!menu.add(*font,ru,prefix+current.options[i],lower,lower.top,0xffe8d0u,1,prefix))break;
             ++visible;
         }
         menu.add(*font,ru,journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),lower,lower.top,0xbbab92u,1);
         menu.draw(skin,*font,lower,lower.top);
-        panel.painted(current.token,visible,input_frame());
+        panel.painted(current.token,visible,input_frame(),first);
     }else{
         const auto status=panel.view()->status;
         if(status==native_guest_dialogue::Status::recovery)

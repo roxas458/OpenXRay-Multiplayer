@@ -149,6 +149,9 @@ using world_drop::Clock;using world_drop::Status;
 // Passive novice outfit can be acquired only from a proved ordinary loose
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
+// Source-specific actor0 inventory menu transfer permits only reviewed
+// ordinary supplies or the exact original passive detector.
+inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo;}
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
 // A box source is a real, ordinary registered stock parent; it is not a
@@ -454,7 +457,7 @@ public:
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!world_drop::supported(k.kind)||k.cop_gear_alias||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
+            if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}

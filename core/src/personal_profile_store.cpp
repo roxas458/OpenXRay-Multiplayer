@@ -5,6 +5,8 @@
 #include <limits>
 #include <system_error>
 #if defined(_WIN32)
+#include <algorithm>
+#include <array>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -90,6 +92,34 @@ std::optional<Record> read(const fs::path& file,const Binding& key){
        in.peek()!=std::char_traits<char>::eof()||in.bad())return {};
     return decode(key,b);
 }
+#if defined(_WIN32)
+// The std::ofstream flush closes the CRT stream, but does not establish that
+// the bytes reached the Win32 file's backing storage. The existing Store
+// Guard is still held. Reopen the exact ordinary stage exclusively, compare
+// the serialized bytes on that handle, and explicitly flush it before the
+// existing same-directory atomic MoveFileExW publication. Close before
+// rename so there is no incompatible file-sharing mode.
+bool flush_exact_windows_stage(const fs::path& stage,const Bytes& expected) noexcept{
+    if(expected.empty())return false;
+    const auto file=CreateFileW(stage.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_WRITE_THROUGH,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    bool ok=GetFileType(file)==FILE_TYPE_DISK&&GetFileInformationByHandle(file,&info)&&info.nNumberOfLinks==1&&
+        !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&
+        ((static_cast<std::uint64_t>(info.nFileSizeHigh)<<32)|info.nFileSizeLow)==expected.size();
+    std::array<std::uint8_t,4096> block{};
+    for(std::size_t offset=0;ok&&offset<expected.size();){
+        const auto wanted=static_cast<DWORD>((std::min)(block.size(),expected.size()-offset));
+        DWORD got{};
+        ok=ReadFile(file,block.data(),wanted,&got,nullptr)&&got==wanted&&
+            std::equal(block.begin(),block.begin()+got,expected.data()+offset);
+        offset+=ok?got:0;
+    }
+    if(ok)ok=FlushFileBuffers(file)!=0;
+    return CloseHandle(file)!=0&&ok;
+}
+#endif
 // Only the process holding Guard may use this fixed temp file. After a crash
 // during writing, a subsequent holder may discard an ordinary incomplete temp.
 bool publish(const fs::path& final,const Binding& key,const Record& rec,bool replace=true){
@@ -103,6 +133,7 @@ bool publish(const fs::path& final,const Binding& key,const Record& rec,bool rep
     const auto reread=read(stage,key);
     if(!reread||reread->revision!=rec.revision||!(reread->state==rec.state))return false;
 #if defined(_WIN32)
+    if(!flush_exact_windows_stage(stage,bytes))return false;
     return MoveFileExW(stage.c_str(),final.c_str(),(replace?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH)!=0;
 #else
     const int fd=::open(stage.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);
@@ -279,6 +310,7 @@ bool publish_group(const fs::path& final,const Profile& profile,Guid campaign,Ch
     const auto reread=read_group(stage,profile,campaign,key);if(!reread||!same_set(*reread,members))return false;
 #if defined(_WIN32)
     // Do not replace an already sealed immutable receipt.
+    if(!flush_exact_windows_stage(stage,data))return false;
     return MoveFileExW(stage.c_str(),final.c_str(),MOVEFILE_WRITE_THROUGH)!=0;
 #else
     const int fd=::open(stage.c_str(),O_RDONLY|O_NOFOLLOW|O_CLOEXEC);

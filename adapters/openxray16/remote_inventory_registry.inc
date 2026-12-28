@@ -490,11 +490,12 @@ native_guest_action::Outcome remote_pm_discharge(Row& r,const personal::State& b
 // menu. Require both real native body and a clear actual two-metre path;
 // do not consult a rendered peer marker or accept a remote target ID.
 bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Kind kind){
-    if(!managed_supply::world_drop::supported(kind)||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
+    if(!managed_supply::world_pickup::host_transfer_supported(kind)||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
        !acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return false;
     auto& active=*r.managed->remote_active;if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt)return false;
     const auto state=remote_inventory_capture(r,step,require_frame);
-    if(!state||state->native_worn||!remote_inventory_mutation_ready(r,*state,step)||
+    if(!state||state->native_worn||
+       (kind==personal::Kind::echo?!remote_artifact_pickup_ready(r,*state,step,kind):!remote_inventory_mutation_ready(r,*state,step))||
        !managed_supply::world_pickup::project(*state,kind)||!managed_pickup_origin(r))return false;
     auto* target=r.participant->actor_;auto* camera=g_actor->cam_FirstEye();
     if(target==g_actor||!camera||g_actor->cam_Active()!=camera||!g_pGamePersistent||!Level().ObjectSpace.GetStaticModel())return false;
@@ -617,6 +618,15 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             const auto actual=bag.capture([&](const auto& e){return exact_supply(r,e);});
             const auto others=remote_inventory_peers(r,step);
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others))return fault();
+            if(key.host_ruck&&!key.host_ruck->parent){
+                if(key.kind!=personal::Kind::echo||!wp::journal().credited(key,wp::Clock::now())||
+                   !active.custody.note_echo_host_ruck_pickup(mark,key,*current,*actual))return fault();
+                const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
+                // This was an ORIGINAL host menu command, not the
+                // recipient's OI action. Report only to the actual host.
+                const bool ru=active.inventory_pickup->russian;
+                active.inventory_pickup.reset();remote_host_transfer_notice(ru,true);return true;
+            }
             if(key.host_ruck&&key.host_ruck->parent){
                 const bool echo=key.kind==personal::Kind::echo;
                 if(!wp::journal().credited(key,wp::Clock::now())||

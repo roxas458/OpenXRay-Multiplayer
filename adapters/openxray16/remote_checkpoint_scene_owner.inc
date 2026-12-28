@@ -757,6 +757,14 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             remote_surge_av_.observe(sky->stage,Fvector().set(cm[0]*.01f,cm[1]*.01f,cm[2]*.01f));
             surge_frame.observed=true;
         }
+        // An original final survival receipt remains independent of the
+        // live visual weather transition. Never infer it from the stage.
+        if(sky&&sky->state.level==campaign_level_id(live_offer_->target.adapter)&&exact->body.sample){
+            const auto& cm=exact->body.sample->body.position;
+            if(!surge_frame.observed)remote_surge_av_.observe({},Fvector().set(cm[0]*.01f,cm[1]*.01f,cm[2]*.01f));
+            remote_surge_av_.observe_final(sky->outcome,exact->body.sample->body.health>0);
+            surge_frame.observed=true;
+        }
         // Current installed authoritative private body sample, not the host
         // story actor's health or predicted radiation. Phase and receipt age
         // are independent of this visual sky projection.
@@ -825,6 +833,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+        const bool reply_page=key==SDL_SCANCODE_PAGEUP||key==SDL_SCANCODE_PAGEDOWN;
+        const auto page_key=key==SDL_SCANCODE_PAGEUP?managed_dialogue_panel::Panel::previous_page_key:managed_dialogue_panel::Panel::next_page_key;
+        // A release still retires a prior own-page press when a read-only
+        // watcher starts intercepting the same physical key.
+        if(reply_page&&!down)dialogue_.key(page_key,false,managed_dialogue_display::input_frame());
 #if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
         if(watch_.input(key,down,motion_accepted_&&input_active_&&persistent_.motion_receipt()&&!dialogue_.active()))return;
         if(watch_.joined()&&(key==SDL_SCANCODE_E||(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8)))return;
@@ -832,6 +845,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!motion_accepted_||!input_active_||!persistent_.motion_receipt())dialogue_.blur();
         else{
             const auto frame=managed_dialogue_display::input_frame();
+            if(reply_page&&dialogue_.active()){dialogue_.key(page_key,down,frame);return;}
             if(key==SDL_SCANCODE_E){dialogue_.key(0,down,frame);return;}
             if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_8){dialogue_.key(static_cast<unsigned>(key-SDL_SCANCODE_1+1),down,frame);return;}
             if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down,frame);return;}

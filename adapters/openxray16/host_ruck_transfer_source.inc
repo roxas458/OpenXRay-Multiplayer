@@ -90,6 +90,47 @@ CSE_ALifeItem* host_ruck_supply(CInventoryItem& item,CSE_ALifeCreatureActor& act
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
+// Host actor0's actual spare passive detector has a different native
+// recipe and CSE class from food. Active/equipped or modded detectors are
+// excluded: only exact stock pristine ruck custody can enter the ledger.
+CSE_ALifeItem* host_ruck_echo(CInventoryItem& item,CSE_ALifeCreatureActor& actor){
+    using namespace managed_supply;
+    if(host_ruck_anchor()!=&actor||!g_actor||g_actor->IsTrading()||!g_actor->OXRMP_EmptyItemDropCallback()||
+       g_actor->OXRMP_StockMayAttach(shared_str(echo_recipe::section)))return nullptr;
+    auto& obj=item.object();auto& inv=g_actor->inventory();const auto id=obj.ID();const auto config=echo_native::config();
+    const bool cop=config&&config->class_id==xray::make_clsid("DET_SIMP");
+    if(!config||typeid(obj)!=typeid(CSimpleDetector)||!obj.Local()||!obj.is_spawned()||!obj.getReady()||
+       obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=g_actor||!obj.Visual()||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),echo_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(echo_recipe::section,obj.cName().c_str(),id)||
+       obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||item.IsQuestItem()||
+       item.is_helper_item()||item.has_any_upgrades()||item.GetDropManual()||!item.CanTake()||!item.CanTrade()||
+       item.GetCondition()!=1.f||item.BaseSlot()!=DETECTOR_SLOT||item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||
+       std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||
+       g_actor->attached(&item)||obj.GetClassId()!=config->class_id||Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
+    auto* detector=dynamic_cast<const CSimpleDetector*>(&obj);
+    if(!detector||!echo_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||
+       normalize_model(obj.cNameVisual().c_str())!=config->model||item.Weight()!=config->weight||item.Cost()!=config->cost||
+       item.IsUsingCondition()!=config->use_condition||detector->ef_detector_type()!=1||
+       !detector->OXRMP_StockLooseDetectorOff(config->af,config->zone,config->visible,config->decay))return nullptr;
+    for(u32 n=0;n<ALife::eHitTypeMax;++n)if(detector->GetHitImmunity(static_cast<ALife::EHitType>(n))!=config->immunity[n])return nullptr;
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItemDetector*>(Level().Server->ID_to_entity(id));
+    if(!e||!actor.owner||!server_custody(*e,*actor.owner,sim.objects().object(id,true),&actor,id,echo_recipe::section,0)||
+       !e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||e->m_story_id!=INVALID_STORY_ID||
+       e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||
+       e->RespawnTime||!e->children.empty()||(e->m_ini_file&&(!cop||!e->m_ini_file->sections().empty()))||
+       e->m_ini_string.size()||!e->client_data.empty()||!e->name_replace()||
+       !handoff::generated_name(echo_recipe::section,e->name_replace(),id)||sim.graph().level().object(id,true)||
+       pSettings->line_exist(echo_recipe::section,"story_id"))return nullptr;
+    if(cop){
+        if(typeid(*e)==typeid(CSE_ALifeItemDetector)||e->m_tClassID!=config->class_id||e->m_fCondition!=1.f||
+           e->m_fMass!=config->weight||e->m_dwCost!=config->cost||e->m_ef_detector_type!=1||
+           !e->get_visual()||normalize_model(e->get_visual())!=config->model||!e->m_upgrades.empty()||
+           !cop_equipment::ordinary(personal::Kind::echo,*e))return nullptr;
+    }else if(!echo_native::native_entity(*e,*config))return nullptr;
+    const auto& points=sim.graph().objects();
+    return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
+}
 bool host_ruck_after_server(const pickup::Key& key){
     if(!key.host_ruck||key.host_ruck->parent||!pickup_server_absent(key))return false;
     auto* actor=host_ruck_anchor();const auto& source=*key.host_ruck;
@@ -105,6 +146,9 @@ std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noe
             if(!host_ruck_supply(item,*anchor,row.kind)||!host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))return {};
             return row.kind;
         }
+        if(!std::strcmp(section,managed_supply::echo_recipe::section)&&host_ruck_echo(item,*anchor)&&
+           host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
+            return personal::Kind::echo;
         return {};
     }catch(...){return {};}
 }
@@ -115,11 +159,12 @@ std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor&
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
-        auto* actor=host_ruck_anchor();auto* e=actor?host_ruck_supply(item,*actor,kind):nullptr;if(!e)return {};
+        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
         auto& obj=item.object();auto roster=host_ruck_roster(*actor,obj.ID(),static_cast<const CGameObject*>(&obj),false);if(!roster)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(e),
             obj.ID(),e->m_tGraphID,bag,0,kind};
         source.host_ruck=std::make_shared<const pickup::HostRuck>(std::move(*roster));
+        source.cop_gear_alias=kind==personal::Kind::echo&&obj.GetClassId()==xray::make_clsid("DET_SIMP");
         const auto key=pickup::journal().begin_host_ruck(source,pickup::Clock::now());if(!key)return {};
         // Stock server first removes the exact actual CSE and its parent
         // child row; stock local reject/DropItem and net_Destroy follow.

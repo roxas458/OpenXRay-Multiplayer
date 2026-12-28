@@ -27,7 +27,7 @@ assert 'managed_regions(' in managed and 'managed_regions(' in watch
 assert 'r.speech.limit=std::min(r.speech.limit,r.lower.top-r.speech.gap)' in style
 assert 'it->received>=9500' in managed and 'card.headings()' in managed and 'card.add(*font,ru,e.selected' in managed
 assert 'if(speech_only)return' in managed and 'if(!panel.ready())return' in managed
-assert managed.index('menu.draw(skin,*font,lower,lower.top)')<managed.index('panel.painted(current.token,visible,input_frame())')
+assert managed.index('menu.draw(skin,*font,lower,lower.top)')<managed.index('panel.painted(current.token,visible,input_frame(),first)')
 assert 'reserved=v.options.empty()?0u:2u' in watch and 'budget(3)' in watch
 assert 'font.SetAligment(CGameFont::alLeft)' in skin and 'font.SetAligment(align)' in skin
 assert 'dialogue_card_skin.hpp' in (r/'tools/patch_openxray.py').read_text()

@@ -14,6 +14,35 @@ int main(){
     nd::Outcome offer{nd::Status::offered,{10,11,12,"Guide"},77,{"Yes","No"},{},{}};
     p.update(owner,role,offer,{},2);p.painted(77,1,frame);p.key(2,true,frame);CHECK(!p.take());p.key(2,false,frame);p.painted(77,2,frame);p.key(2,true,frame);r=p.take();CHECK(r&&r->verb==nd::Verb::choose&&r->token==77&&r->row==1);
     p.key(2,false,frame);
+    // A compact viewport can expose only two of eight real offered rows.
+    // Local scrolling reaches a later original answer without renumbering
+    // it, and an old page is revoked until actually painted again.
+    {
+        managed_dialogue_panel::Panel tiny;
+        auto many=offer;many.token=88;many.options={"One","Two","Three","Four","Five","Six","Seven","Eight"};
+        tiny.update(owner,role,many,{},2);tiny.painted(88,2,frame);
+        tiny.key(3,true,frame);CHECK(!tiny.take());tiny.key(3,false,frame);
+        constexpr auto next=managed_dialogue_panel::Panel::next_page_key,prior=managed_dialogue_panel::Panel::previous_page_key;
+        tiny.key(next,true,frame);CHECK(tiny.first(2)==1&&!tiny.take());
+        tiny.key(2,true,frame);CHECK(!tiny.take());tiny.key(2,false,frame);
+        tiny.key(next,true,frame);CHECK(tiny.first(2)==1&&!tiny.take());tiny.key(next,false,frame);
+        tiny.painted(88,2,frame,tiny.first(2));
+        tiny.key(1,true,frame);CHECK(!tiny.take());tiny.key(1,false,frame);
+        tiny.key(3,true,frame);auto choice=tiny.take();CHECK(choice&&choice->row==2&&choice->token==88);tiny.key(3,false,frame);
+        for(std::size_t i=2;i<=6;++i){
+            tiny.key(next,true,frame);CHECK(tiny.first(2)==i&&!tiny.take());tiny.key(next,false,frame);
+            tiny.painted(88,2,frame,tiny.first(2));
+        }
+        tiny.key(8,true,frame);choice=tiny.take();CHECK(choice&&choice->row==7);tiny.key(8,false,frame);
+        tiny.key(prior,true,{101,1024,600,1010});CHECK(tiny.first(2)==6&&!tiny.take());tiny.key(prior,false,frame);
+        tiny.key(prior,true,frame);CHECK(tiny.first(2)==5&&!tiny.take());tiny.key(prior,false,frame);
+        tiny.painted(88,2,frame,7); // invalid witness past the end
+        tiny.key(8,true,frame);CHECK(!tiny.take());tiny.key(8,false,frame);
+        CHECK(tiny.first(8)==0);tiny.painted(88,8,frame,tiny.first(8));
+        tiny.key(8,true,frame);choice=tiny.take();CHECK(choice&&choice->row==7);tiny.key(8,false,frame);
+        ++many.token;tiny.update(owner,role,many,{},3);CHECK(tiny.first(2)==0);
+        tiny.key(8,true,frame);CHECK(!tiny.take());tiny.key(8,false,frame);
+    }
     p.painted(77,2,frame);p.key(2,true,{101,1024,600,1010});CHECK(!p.take()); // resized frame
     p.key(2,false,frame);p.key(2,true,{102,800,600,1010});CHECK(!p.take()); // skipped frame
     p.key(2,false,frame);p.key(2,true,{101,800,600,1510});CHECK(!p.take()); // time expired

@@ -214,6 +214,14 @@ int main(){
     CHECK(j.host_detach(*echo_corpse_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*echo_corpse_key,true,now)&&j.claim(*echo_corpse_key,bag.mark(),now)&&j.credited(*echo_corpse_key,now));
 
+    // A separate actor0 menu lane accepts the exact single passive Echo,
+    // never a pseudo ordinary box or the corpse parent's receipt.
+    auto echo_host=host_source;echo_host.kind=personal::Kind::echo;echo_host.cop_gear_alias=true;
+    CHECK(!j.begin_corpse_ruck(echo_host,now)&&!j.begin_box(echo_host,now));
+    const auto host_echo_key=j.begin_host_ruck(echo_host,now);CHECK(host_echo_key&&j.blocked());
+    j.removing(&registry,73);CHECK(j.server_returned(*host_echo_key,true,now));
+    CHECK(j.host_detach(*host_echo_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*host_echo_key,true,now)&&j.claim(*host_echo_key,bag.mark(),now)&&j.credited(*host_echo_key,now));
     auto sunrise_corpse=echo_corpse;sunrise_corpse.kind=personal::Kind::jacket;sunrise_corpse.outfit=personal::OutfitSection::sunrise;
     CHECK(!j.begin_host_ruck(sunrise_corpse,now)&&!j.begin_box(sunrise_corpse,now));
     const auto sunrise_corpse_key=j.begin_corpse_ruck(sunrise_corpse,now);CHECK(sunrise_corpse_key);

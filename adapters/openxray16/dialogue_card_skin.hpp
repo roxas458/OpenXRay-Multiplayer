@@ -97,14 +97,18 @@ public:
     void heading()noexcept{headings_=size();}
     std::size_t headings()const noexcept{return headings_;}
     bool add(CGameFont& font,bool ru,std::string_view text,
-             const dialogue_hud_style::Metrics& geometry,float top,unsigned rgb,std::size_t cap){
+             const dialogue_hud_style::Metrics& geometry,float top,unsigned rgb,std::size_t cap,std::string_view required_prefix={}){
         const auto available=geometry.rows(top);
         if(size()>=available)return false;
         const auto prior=size();const auto multi=font.IsMultibyte();
         auto width=[&](std::string_view v){const auto bytes=journal_view::font_bytes(v,multi,ru);return font.SizeOf_(bytes.c_str());};
-        for(const auto& part:dialogue_view::wrap(text,geometry.text_width(),std::min(cap,available-size()),width)){
-            lines_.push_back({journal_view::font_bytes(part,multi,ru),rgb});
-        }
+        const auto parts=dialogue_view::wrap(text,geometry.text_width(),std::min(cap,available-size()),width);
+        // Never treat a lone ellipsis or an unreadable number as a visibly
+        // offered menu row. Read-only speech can still use ordinary elision.
+        if(!required_prefix.empty()&&(parts.empty()||parts.front().size()<=required_prefix.size()||
+           std::string_view(parts.front()).substr(0,required_prefix.size())!=required_prefix||
+           std::string_view(parts.front()).substr(required_prefix.size())=="..."))return false;
+        for(const auto& part:parts)lines_.push_back({journal_view::font_bytes(part,multi,ru),rgb});
         return size()>prior;
     }
     float draw(Skin& skin,CGameFont& font,const dialogue_hud_style::Metrics& geometry,float top)const{

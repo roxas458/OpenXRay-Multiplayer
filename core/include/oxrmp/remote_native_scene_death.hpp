@@ -93,11 +93,28 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
 }
 class Mirror final{
     struct Receipt{Frame frame;Clock::time_point received;};
-    std::optional<Receipt> current_,pending_;
+    std::optional<Receipt> current_;
+    std::array<std::optional<Receipt>,2> pending_{};
     std::uint64_t serial_{};std::array<std::uint64_t,max_campaign_agents> settled_{};
+    bool stage(Receipt&& r){
+        const auto& f=r.frame;const auto owner=scope(f.role.scope);
+        for(auto& slot:pending_)if(slot&&!native_npc_identity::same_owner(owner,scope(slot->frame.role.scope)))slot.reset();
+        auto slot=std::find_if(pending_.begin(),pending_.end(),[&](const auto& p){return p&&p->frame.scene==f.scene;});
+        if(slot==pending_.end()){
+            slot=std::find_if(pending_.begin(),pending_.end(),[](const auto& p){return !p;});
+            if(slot==pending_.end()){
+                slot=std::min_element(pending_.begin(),pending_.end(),[](const auto& a,const auto& b){return a->frame.scene<b->frame.scene;});
+                if(f.scene<(*slot)->frame.scene)return true;
+            }
+        }else if(!same_grant((*slot)->frame.role,f.role))return false;
+        // The separate OF and OY lanes can deliver future observations of
+        // N and N+1 before OY N. Keep both receipts with their real clocks,
+        // never allow either to publish any body without its own parent.
+        *slot=std::move(r);return true;
+    }
     bool install(const Receipt& r,const Presentation& image){
         const auto& f=r.frame;
-        if(!image.roster||image.roster->sequence!=f.scene||
+        if(!image.roster||!image.roster->complete||image.roster->sequence!=f.scene||
            !native_npc_identity::same_owner(image.roster->scope,scope(f.role.scope))||
            image.roster->scope.actor_sequence!=f.role.scope.actor_sequence)return false;
         for(const auto& row:f.dying->rows)if(census::life(image.roster,row.id)!=AgentLife::dead)return false;
@@ -113,20 +130,27 @@ public:
         if(!valid(f)||f.op!=Op::snapshot||f.serial<=serial_)return false;
         Receipt r{f,now};
         if(f.scene==scene&&image){if(!install(r,*image))return false;}
-        else if(f.scene>scene&&(!pending_||f.scene>=pending_->frame.scene))pending_=std::move(r);
+        else if(f.scene>scene){
+            if(image&&image->roster&&!native_npc_identity::same_owner(image->roster->scope,scope(f.role.scope)))return false;
+            if(!stage(std::move(r)))return false;
+        }
         serial_=f.serial;return true;
     }
     bool on_scene(const std::optional<Presentation>& image,std::uint32_t scene,Clock::time_point now){
-        if(!image)current_.reset();
-        if(pending_&&pending_->frame.scene<=scene){
-            auto receipt=std::move(*pending_);pending_.reset();
-            if(image&&receipt.frame.scene==scene&&now>=receipt.received&&now-receipt.received<std::chrono::milliseconds(corpse_ttl_ms))
-                return install(receipt,*image);
+        if(!image||!image->roster||!image->roster->complete){current_.reset();pending_={};return true;}
+        if(current_&&!native_npc_identity::same_owner(image->roster->scope,scope(current_->frame.role.scope)))current_.reset();
+        for(auto& slot:pending_){
+            if(!slot)continue;
+            if(!native_npc_identity::same_owner(image->roster->scope,scope(slot->frame.role.scope))){slot.reset();continue;}
+            if(slot->frame.scene>scene)continue;
+            auto receipt=std::move(*slot);slot.reset();
+            if(receipt.frame.scene==scene&&now>=receipt.received&&now-receipt.received<std::chrono::milliseconds(corpse_ttl_ms)&&
+               !install(receipt,*image))return false;
         }
         return true;
     }
     std::shared_ptr<const DeathProjection> fresh(const Presentation& image,Clock::time_point now)const{
-        if(!current_||!image.roster||now<current_->received||
+        if(!current_||!image.roster||!image.roster->complete||now<current_->received||
            !native_npc_identity::same_owner(image.roster->scope,scope(current_->frame.role.scope)))return {};
         const auto age=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-current_->received).count());
         if(age>=corpse_ttl_ms)return {};

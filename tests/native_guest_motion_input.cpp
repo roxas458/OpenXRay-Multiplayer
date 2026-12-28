@@ -473,6 +473,41 @@ int main(){
     CHECK(parsed_corpse&&parsed_corpse->corpses==corpse_frame.corpses&&death_mirror.receive(corpse_frame,death_image,3,receive+milliseconds(300)));
     death_projection=death_mirror.fresh(*death_image,receive+milliseconds(300));
     CHECK(death_projection&&death_projection->corpses->rows==corpse_frame.corpses&&death_projection->dying->rows.empty());
+    // OF N and N+1 can both arrive before their separate OY lane.
+    // Preserve the actual finite death for its parent until the actual
+    // settled corpse's OWN complete parent arrives. No early death/corpse.
+    auto next_dead_scene=dead_scene;next_dead_scene.serial=4;next_dead_scene.roster->sequence=4;
+    auto future_corpse=corpse_frame;future_corpse.scene=4;
+    rs::Mirror death_parents;CHECK(death_parents.apply(scene_after,42,receive));
+    dd::Mirror overlapping_death;
+    CHECK(overlapping_death.receive(death_frame,death_parents.fresh(receive),2,receive+milliseconds(100)));
+    CHECK(overlapping_death.receive(future_corpse,death_parents.fresh(receive),2,receive+milliseconds(150)));
+    CHECK(!overlapping_death.fresh(*death_parents.fresh(receive),receive+milliseconds(151)));
+    CHECK(death_parents.apply(dead_scene,42,receive+milliseconds(200)));
+    auto exact_dead3=death_parents.fresh(receive+milliseconds(200));
+    CHECK(exact_dead3&&overlapping_death.on_scene(exact_dead3,3,receive+milliseconds(200)));
+    const auto exact_death=overlapping_death.fresh(*exact_dead3,receive+milliseconds(220));
+    CHECK(exact_death&&exact_death->dying->rows.size()==1&&exact_death->corpses->rows.empty()&&
+          exact_death->phases.at(1).age_ms==140);
+    CHECK(death_parents.apply(next_dead_scene,42,receive+milliseconds(400)));
+    auto exact_dead4=death_parents.fresh(receive+milliseconds(400));
+    CHECK(exact_dead4&&overlapping_death.on_scene(exact_dead4,4,receive+milliseconds(400)));
+    const auto exact_corpse=overlapping_death.fresh(*exact_dead4,receive+milliseconds(420));
+    CHECK(exact_corpse&&exact_corpse->corpses->rows==future_corpse.corpses&&exact_corpse->dying->rows.empty());
+    auto old_revival=death_frame;old_revival.scene=4;old_revival.serial=3;old_revival.dying->sequence=3;
+    CHECK(overlapping_death.receive(old_revival,exact_dead4,4,receive+milliseconds(430)));
+    CHECK(overlapping_death.fresh(*exact_dead4,receive+milliseconds(430))->dying->rows.empty());
+    dd::Mirror incomplete_death;
+    CHECK(incomplete_death.receive(death_frame,*parent,2,receive+milliseconds(100)));
+    CHECK(incomplete_death.receive(future_corpse,*parent,2,receive+milliseconds(150)));
+    CHECK(incomplete_death.on_scene({},3,receive+milliseconds(200)));
+    CHECK(incomplete_death.on_scene(exact_dead4,4,receive+milliseconds(400)));
+    CHECK(!incomplete_death.fresh(*exact_dead4,receive+milliseconds(420)));
+    dd::Mirror skipped_death;
+    CHECK(skipped_death.receive(death_frame,*parent,2,receive+milliseconds(100)));
+    CHECK(skipped_death.receive(future_corpse,*parent,2,receive+milliseconds(150)));
+    CHECK(skipped_death.on_scene(exact_dead4,4,receive+milliseconds(400)));
+    CHECK(skipped_death.fresh(*exact_dead4,receive+milliseconds(420))->corpses->rows==future_corpse.corpses);
     death_frame.serial=3;death_frame.dying->sequence=3;
     CHECK(death_mirror.receive(death_frame,death_image,3,receive+milliseconds(350)));
     death_projection=death_mirror.fresh(*death_image,receive+milliseconds(350));

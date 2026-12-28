@@ -169,3 +169,12 @@ profile size limit. Its data is neither read nor changed by the group census;
 all committed independent profile revisions and the entire immutable group
 must still match. A real extra/missing committed profile, directory, symlink,
 hard link, oversized stage or unexpected filename is not treated as recovery.
+
+Windows personal-profile and immutable group writers now explicitly flush the
+staging file through an exclusive Win32 handle before publishing it. The
+ordinary single-link file, exact serialized length and bytes are checked on
+that same handle, then `FlushFileBuffers` and handle close must succeed
+before the existing atomic `MoveFileExW` operation. Group publications remain
+no-clobber and interrupted stages are still not committed profiles. This
+changes the private sidecar durability path, not the stock game's save format
+or its own I/O guarantees; actual Windows crash acceptance remains manual.
