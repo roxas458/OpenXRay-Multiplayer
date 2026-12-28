@@ -357,13 +357,34 @@ inline bool campaign_custody_shape(const Graph& g){
 // dormant XML row (if any) has already been excluded by stock Load.
 inline bool pripyat_start_shape(const Graph& g){
     namespace p=stock_pripyat_start;
-    if(!p::topic(g.id))return true;
-    if(!g.caption.empty()||g.priority||!g.have.empty()||!g.conditions.empty()||!g.topic_action.empty())return false;
+    if(!p::topic(g.id)&&g.id!=p::evacuation_ready)return true;
+    if(!g.caption.empty()||g.priority||!g.conditions.empty()||!g.topic_action.empty())return false;
+    if(g.id==p::evacuation_ready){
+        if(g.have!=std::vector<std::string>{p::ready}||g.lacks!=std::vector<std::string>{p::cover}||g.nodes.size()!=3)return false;
+    }else if(!g.have.empty())return false;
     const auto node=[&](std::string id,std::vector<std::string> next,std::string give={},std::vector<std::string> have={},
         std::vector<std::string> lacks={},std::string action={},std::vector<std::string> more={}){
         const auto* n=g.get(id);return n&&n->text==g.id+"_"+id&&n->next==next&&n->info==give&&n->have==have&&
             n->lacks==lacks&&n->action==action&&n->more_info==more&&!n->finalizer&&n->conditions.empty()&&n->disable.empty();
     };
+    if(g.id==p::evacuation_ready){
+        const auto* close=g.get("11");return close&&close->text==g.id+"_11"&&close->info==p::cover&&close->next.empty()&&close->finalizer&&
+            close->action=="dialogs.break_dialog"&&close->have.empty()&&close->lacks.empty()&&close->conditions.empty()&&close->disable.empty()&&close->more_info.empty()&&
+            node("0",{"1"})&&node("1",{"11"});
+    }
+    if(g.id==p::evacuation){
+        const auto dummy=[&](std::string id,std::vector<std::string> next,std::vector<std::string> have={},std::vector<std::string> lacks={},std::string give={}){
+            const auto* n=g.get(id);return n&&n->text.empty()&&n->label.empty()&&n->next==next&&n->have==have&&n->lacks==lacks&&n->info==give&&
+                n->conditions.empty()&&n->action.empty()&&n->disable.empty()&&n->more_info.empty()&&!n->finalizer;
+        };
+        const auto* close=g.get("11111");
+        return g.nodes.size()==11&&g.lacks.empty()&&dummy("0",{"1","2"})&&dummy("1",{"11","12"},{p::instructions})&&
+            dummy("2",{"21"},{},{p::instructions})&&node("21",{})&&node("12",{},{},{p::ready})&&
+            node("11",{"111","101"},{},{},{p::ready})&&node("111",{"1111"},{},{},{p::supplies})&&node("1111",{"11111"})&&
+            dummy("101",{"1011"},{p::supplies})&&dummy("1011",{},{},{},p::ready)&&close&&close->text==g.id+"_11111"&&
+            close->next.empty()&&close->info==p::ready&&close->finalizer&&close->action=="dialogs.break_dialog"&&
+            close->conditions.empty()&&close->have.empty()&&close->lacks.empty()&&close->disable.empty()&&close->more_info.empty();
+    }
     if(g.id==p::mission)return g.nodes.size()==7&&g.lacks==std::vector<std::string>{p::mission_done}&&
         node("0",{"1"})&&node("1",{"11"})&&node("11",{"111"})&&node("111",{"1111"})&&node("1111",{"11111"})&&
         node("11111",{"111111"})&&node("111111",{},"pri_a17_give_task_get_gauss_rifle",{},{},{},{p::mission_done});
@@ -391,7 +412,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
     if(g.id==stock_zulus_counter::topic&&(!g.get("0")||!count_closing_replies(g,*g.get("0"))))return {};
-    if(has_silent_nodes(g))return pure_hub_roles(g);
+    if(has_silent_nodes(g)&&g.id!=stock_pripyat_start::evacuation)return pure_hub_roles(g);
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
@@ -500,11 +521,16 @@ inline bool campaign_custody_frame(const Frame& f){
 }
 inline bool pripyat_start_frame(const Frame& f){
     namespace p=stock_pripyat_start;
-    if(!p::topic(f.graph.id))return true;
+    if(!p::topic(f.graph.id)&&f.graph.id!=p::evacuation_ready)return true;
     const auto& reads=f.info_reads;
     const auto present=[&](const char* id,bool expected){const auto r=reads.find(id);return r!=reads.end()&&r->second==expected;};
     if(f.graph.id==p::mission){if(!present(p::mission_done,false))return false;}
-    else if(!present(p::mission_done,true)||!present(p::recon_done,true)||!present(p::got_gauss,false))return false;
+    else if(f.graph.id==p::evacuation||f.graph.id==p::evacuation_ready){
+        if(!present(p::instructions,true)||!present(p::ready,f.graph.id==p::evacuation_ready))return false;
+        if(f.graph.id==p::evacuation_ready&&!present(p::cover,false))return false;
+        if(f.graph.id==p::evacuation){const auto silent=f.effects.find("1011");
+            if(silent!=f.effects.end()&&(silent->second.label!=f.graph.get("11")->label||silent->second.kind!=tq::Kind::story||!stageable(silent->second)))return false;}
+    }else if(!present(p::mission_done,true)||!present(p::recon_done,true)||!present(p::got_gauss,false))return false;
     for(const auto& row:f.graph.nodes){
         bool pass=true;
         for(const auto& id:row.have){const auto r=reads.find(id);if(r==reads.end())return false;pass&=r->second;}
@@ -515,7 +541,7 @@ inline bool pripyat_start_frame(const Frame& f){
 }
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
-    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id))&&!f.scope.managed)return false;
+    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&!f.scope.managed)return false;
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
@@ -525,7 +551,7 @@ inline bool valid(const Frame& f){
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
-    if(has_silent_nodes(f.graph)&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
+    if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation&&(!f.effects.empty()||!f.passive_closes.empty()||f.eligible.size()!=f.graph.nodes.size()))return false;
     for(const auto& [id,member_first]:f.passive_closes){
         const auto* n=f.graph.get(id);
         if(!f.scope.managed||!n||!f.eligible.count(id)||f.effects.count(id)||member_first!=parity->at(id)||
@@ -598,6 +624,18 @@ inline bool valid(const Frame& f){
     }
     return true;
 }
+// Authenticated entry to the original supplied evacuation conversation
+// has no member choice at all. The stock GUI automatically says both
+// dummy lines. The caller must still own the exact live begin request
+// and native Gate receipt before committing this one actual effect.
+inline const tq::Definition* automatic_evacuation(const Frame& f){
+    namespace p=stock_pripyat_start;
+    if(f.graph.id!=p::evacuation||!valid(f)||!f.scope.managed)return nullptr;
+    for(const char* turn:{"0","1","11","101","1011"})if(!f.eligible.count(turn))return nullptr;
+    for(const char* rejected:{"2","12","111"})if(f.eligible.count(rejected))return nullptr;
+    const auto effect=f.effects.find("1011");
+    return effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&stageable(effect->second)&&effect->second.give_info==p::ready?&effect->second:nullptr;
+}
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
        !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
@@ -662,9 +700,10 @@ class Session final{
     }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable(f,n,memo);
+        if(f.graph.id==stock_pripyat_start::evacuation&&n.text.empty())return false; // original dummy is never a click
         // valid() has proved this entire passive menu has authored exits,
         // deterministic automatic edges and no per-phrase reads/effects.
-        if(has_silent_nodes(f.graph))return !n.text.empty()&&eligible(f,n);
+        if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation)return !n.text.empty()&&eligible(f,n);
         auto old=memo.find(n.id);if(old!=memo.end())return old->second;
         const auto effect=f.effects.find(n.id);
         const bool reviewed_action=effect!=f.effects.end()&&
@@ -726,7 +765,15 @@ public:
             // An actual NPC starter speaks original phrase zero before its
             // first authored member alternatives. Never offer an NPC line
             // as if the member had said it.
-            auto first=stock_pripyat_start::topic(f.graph.id)?choices(f,f.graph.get("0")->next):choices(f,{"0"});
+            std::optional<Offer> first;
+            if(f.graph.id==stock_pripyat_start::evacuation){
+                // EXACT original automatic start: NPC dummy root 0,
+                // conditional member dummy 1, spoken NPC 11. Never make
+                // the invisible lines into choices or omit their flags.
+                const auto* member=npc_after(f,*f.graph.get("0"));
+                const auto* npc=member&&member->id=="1"?npc_after(f,*member):nullptr;
+                if(npc&&npc->id=="11")first=choices(f,npc->next);
+            }else first=stock_pripyat_start::topic(f.graph.id)?choices(f,f.graph.get("0")->next):choices(f,{"0"});
             if(!first)clear();return first;
         }catch(...){clear();return {};}
     }

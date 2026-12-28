@@ -95,6 +95,7 @@ CHECKS = (
     ("check_cop_kovalsky_questions.py", "positional"),
     ("check_cop_campaign_custody.py", "positional"),
     ("check_cop_pripyat_starts.py", "positional"),
+    ("check_cop_final_evacuation.py", "positional"),
     ("check_stock_story_life_source.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),

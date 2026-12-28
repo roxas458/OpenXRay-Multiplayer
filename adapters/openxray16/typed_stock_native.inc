@@ -1250,10 +1250,24 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         return std::string(actual.c_str());
     };
     const auto start=start_dialog();
+    bool evacuation_greeting_complete=false;
     if(start){
-        if(topic&&*topic!=*start)return {};
         if(!stock_story_queue_idle(*g_actor))return {};
-        names->clear();names->emplace_back(start->c_str());
+        // Once the original ready flag is earned, its special NPC greeting
+        // is the conditional dummy 0 -> 1 -> spoken terminal 12, with no
+        // effect. Only after proving that installed native graph may we
+        // return to the original actor topic catalogue. Never replay it.
+        if(*start==stock_pripyat_start::evacuation&&known->count(stock_pripyat_start::ready)){
+            if(!known->count(stock_pripyat_start::instructions))return {};
+            const auto* source=unique<CPhraseDialog>(start->c_str());if(!source||!source->_xml)return {};
+            auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+            const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),*start);
+            if(!graph)return {};CPhraseDialog actual;actual.Load(start->c_str());if(!metadata::loaded_graph(actual,*graph))return {};
+            evacuation_greeting_complete=true;
+        }else{
+            if(topic&&*topic!=*start)return {};
+            names->clear();names->emplace_back(start->c_str());
+        }
     }
     if(names->empty())return {};
     const auto gb=bag(*actor,s),hb=bag(*g_actor);if(!gb||!hb)return {};
@@ -1275,7 +1289,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
-        if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id))continue;
+        if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id||evacuation_greeting_complete))continue;
+        if(graph->id==stock_pripyat_start::evacuation_ready&&!evacuation_greeting_complete)continue;
         if(graph->id==stock_kovalsky::topic){
             const auto& info=contact_match->owner->CharacterInfo();
             const auto profile=info.OXRMP_SpecificCharacterId();const auto faction=info.Community().id();
@@ -1288,11 +1303,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
         sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape,s->managed?contact_match->object:nullptr,frame.graph.id);
         if(!allowed)continue;
-        if(stock_pripyat_start::topic(frame.graph.id)){
+        if(stock_pripyat_start::topic(frame.graph.id)||frame.graph.id==stock_pripyat_start::evacuation_ready){
             namespace p=stock_pripyat_start;
             const auto requires_flag=[&](const char* key,bool present){const auto read=sd::info_predicate(*known,frame.info_reads,key,present);return read&&*read;};
-            if(frame.graph.id==p::mission?!requires_flag(p::mission_done,false):
-               (!requires_flag(p::mission_done,true)||!requires_flag(p::recon_done,true)||!requires_flag(p::got_gauss,false)))continue;
+            if(frame.graph.id==p::evacuation||frame.graph.id==p::evacuation_ready){
+                if(!requires_flag(p::instructions,true)||!requires_flag(p::ready,frame.graph.id==p::evacuation_ready))continue;
+            }else if(frame.graph.id==p::mission?!requires_flag(p::mission_done,false):
+                (!requires_flag(p::mission_done,true)||!requires_flag(p::recon_done,true)||!requires_flag(p::got_gauss,false)))continue;
         }
         if(resume_graph){
             if(!s->managed||!sd::stageable_topic(frame.graph)||std::any_of(topic_shape.begin(),topic_shape.end(),[](const auto& read){return !read.passed;}))continue;
@@ -1312,13 +1329,16 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         std::map<std::string,CGameTask*> roots;bool unsupported=false;
         for(auto& n:frame.graph.nodes){
             const auto& raw=(n.id=="0"&&!frame.graph.caption.empty())?frame.graph.caption:n.text;
-            if(n.text.empty()){
-                // Exact original automatic routing vertex. roles() excluded
-                // all phrase effects and predicates before native Load.
+            const bool silent_evacuation=frame.graph.id==stock_pripyat_start::evacuation&&n.text.empty();
+            if(n.text.empty()&&!silent_evacuation){
+                // Exact original passive automatic routing vertex.
                 n.label.clear();frame.eligible.insert(n.id);continue;
             }
-            n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
-            if(!valid_dialogue_label(n.label)){unsupported=true;break;}
+            if(silent_evacuation)n.label.clear();
+            else{
+                n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
+                if(!valid_dialogue_label(n.label)){unsupported=true;break;}
+            }
             auto* predicate_contact=s->managed&&!roles->at(n.id)?contact_match->object:nullptr;
             if(s->managed&&stock_campaign_custody::topic(frame.graph.id))predicate_contact=contact_match->object;
             sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,community,condition_shape,
@@ -1366,10 +1386,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             }
             if(close_pair&&n.info.empty())continue; // no supported original pure-removal-only close
             if(!info.empty()){
+                // Stock supplied branch 101 is itself a member dummy;
+                // its silent NPC terminal 1011 gives the original ready
+                // flag. Retain exact dummy text/ID; use the real previous
+                // spoken NPC 11 only as the internal receipt caption.
+                std::string effect_label=n.label;
+                std::string source_caption=raw;
+                if(silent_evacuation){
+                    if(n.id!="1011"||n.info!=stock_pripyat_start::ready||!n.action.empty()||!n.next.empty()){unsupported=true;break;}
+                    const auto* speaker=frame.graph.get("11");if(!speaker){unsupported=true;break;}
+                    source_caption=speaker->text;
+                    effect_label=dialogue_view::label(StringTable().translate(source_caption.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
+                    if(!valid_dialogue_label(effect_label)){unsupported=true;break;}
+                }
                 CGameTask* root=nullptr;
                 auto d=sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
                     pair?((n.action.empty()||close_pair)?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
-                    derive_info(frame.graph.id,n.id,info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,disable);
+                    derive_info(frame.graph.id,n.id,info,effect_label,n.text,source_caption,n.have,n.lacks,*g_actor,*view,root,disable);
                 if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)&&
                     !(relocation&&d->kind==Kind::story_sequence)))continue;
                 if(direct_info){
@@ -2358,10 +2391,13 @@ bool conversation_active()noexcept{
     }catch(...){conversation().clear();close_normal();return true;}
 }
 void conversation_cancel()noexcept{conversation().clear();close_normal();}
-static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,bool allow_catalogue=false,sd::Session* managed_visit=nullptr)noexcept{
+static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,bool allow_catalogue=false,
+    sd::Session* managed_visit=nullptr,const native_guest_dialogue::Accepted* original_request=nullptr)noexcept{
     if(poisoned())return {Status::requires_recovery,{},{},{},{}};
     auto& visit=managed_visit?*managed_visit:conversation();
     if(managed_visit?(visit.active()||conversation().active()):conversation_active())return {};
+    std::optional<Gate::Receipt> auto_receipt;
+    bool automatically_committed=false;
     try{
         stock_quest::Window exclusive(true);if(!exclusive.permitted())return {};
         std::vector<sd::Frame> candidates;
@@ -2369,10 +2405,39 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         if(!inspected||!exclusive.clean())return {};
         const auto bound=inspected->frame.scope;
         if(managed_visit&&(!managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit)))return {};
+        if(const auto* automatic=sd::automatic_evacuation(inspected->frame)){
+            // The original supplied start contains a stock automatic
+            // effect, not a clickable quest choice. Only this authenticated
+            // native BEGIN for the exact actual NPC can run that one proven
+            // terminal. No fake member speech or selection token is sent.
+            if(!managed_visit||!original_request||original_request->request().verb!=native_guest_dialogue::Verb::begin||
+               !original_request->live(native_guest_motion::millis())||!original_request->lease().body_lifetime().same(bound.lease)||
+               !candidates.empty()||!exclusive.clean())return {};
+            const auto native=inspected->roots.find("1011");
+            if(native==inspected->roots.end()||native->second)return {};
+            Inspection terminal{{bound,*automatic,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
+            const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
+            auto_receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!auto_receipt)return {};
+            const auto committed=execute(&terminal,ticket,witness,*auto_receipt,exclusive,read_actor);
+            if(committed!=Status::committed){auto_receipt.reset();return {committed,{},{},{},{}};}
+            // Actual flag is now irreversible, even if the next real menu
+            // image cannot be presented yet. Reopening may only inspect the
+            // post-flag stock greeting/actor topics, never rerun the dummy.
+            if(!g_actor||g_actor!=terminal.story||!g_actor->HasInfo(stock_pripyat_start::ready)){
+                quarantine(*auto_receipt);auto_receipt.reset();return {Status::requires_recovery,{},{},{},{}};
+            }
+            auto_receipt.reset();automatically_committed=true;
+            candidates.clear();
+            inspected=inspect_graph(ticket,witness,read_actor,nullptr,&candidates);
+            if(!inspected||!exclusive.clean()||!tq::same_scope(bound,inspected->frame.scope)||
+               !managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit))return {Status::stale,{},{},{},{}};
+        }
         candidates.push_back(std::move(inspected->frame));
         auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
-        return offer?ConversationResult{Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}}:ConversationResult{};
-    }catch(...){visit.clear();return {};}
+        if(!offer)return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};
+        return {Status::offered,std::move(offer),inspected->npc,{},{},{bound.npc,bound.story,bound.agent,inspected->npc}};
+    }catch(...){visit.clear();if(auto_receipt){quarantine(*auto_receipt);return {Status::requires_recovery,{},{},{},{}};}
+        return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};}
 }
 static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,std::uint64_t token,std::size_t row,ActorReader read_actor,
     const native_guest_dialogue::Accepted* original_request=nullptr,sd::Session* managed_visit=nullptr)noexcept{
@@ -2859,7 +2924,7 @@ bool conversation_update_managed(Endpoint& endpoint,const observer_control::Leas
             if(req.verb==nd::Verb::begin){
                 auto* visit=managed_conversations().acquire(lease,Clock::now());
                 if(!visit)return {};
-                return outcome(begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true,visit));
+                return outcome(begin_checked(ticket,exact,gs::verified_managed_dialogue_contact,true,visit,&intent));
             }
             auto* visit=managed_conversations().find(lease,Clock::now());
             if(!visit||!conversation_owned(admitted->scope,*visit))return {nd::Status::stale,{},{},{},{},{}};
@@ -2962,7 +3027,7 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
             const auto& req=intent.request();
             if(req.verb==nd::Verb::begin){
                 auto* visit=managed_conversations().acquire(lease,Clock::now());
-                return visit?outcome(begin_checked(ticket,live,gs::verified_managed_dialogue_contact,true,visit)):nd::Outcome{};
+                return visit?outcome(begin_checked(ticket,live,gs::verified_managed_dialogue_contact,true,visit,&intent)):nd::Outcome{};
             }
             auto* visit=managed_conversations().find(lease,Clock::now());
             if(!visit||!conversation_owned(admitted->scope,*visit))return {nd::Status::stale,{},{},{},{},{}};

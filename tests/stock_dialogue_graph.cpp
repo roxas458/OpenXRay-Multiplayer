@@ -980,6 +980,48 @@ int main(){
         answer=s.choose(fresh,answer->next->token,"411",now);CHECK(answer&&answer->quest&&answer->quest->give_info==ps::got_gauss&&!s.active());
         tampered=gauss;tampered.info_reads[ps::recon_done]=false;CHECK(!sd::valid(tampered));
         tampered=gauss;tampered.graph.nodes[2].action="mod.fake";CHECK(!sd::roles(tampered.graph));
+        auto evac=task;
+        const auto dummy=[](std::string id,std::vector<std::string> next,std::vector<std::string> have={},std::vector<std::string> lacks={},std::string give={}){
+            return sd::Node{id,"","",std::move(have),std::move(lacks),{},std::move(give),std::move(next),false};
+        };
+        evac.graph={ps::evacuation,"",0,{},{},{},{
+            dummy("0",{"1","2"}),dummy("1",{"11","12"},{ps::instructions}),dummy("2",{"21"},{},{ps::instructions}),
+            line(ps::evacuation,"21",{}),line(ps::evacuation,"12",{},{},{ps::ready}),
+            line(ps::evacuation,"11",{"111","101"},{},{},{ps::ready}),
+            line(ps::evacuation,"111",{"1111"},{},{},{ps::supplies}),line(ps::evacuation,"1111",{"11111"}),
+            dummy("101",{"1011"},{ps::supplies}),dummy("1011",{},{},{},ps::ready),
+            line(ps::evacuation,"11111",{},ps::ready,{},{}, "dialogs.break_dialog")}};
+        evac.graph.nodes.back().finalizer=true;
+        auto supplied=flag;supplied.dialogue=ps::evacuation;supplied.phrase="1011";supplied.give_info=ps::ready;supplied.label="11";
+        supplied.source_identity={"",std::string(ps::evacuation)+"_11","pure_original_info",ps::ready,"0"};
+        auto unsupplied=supplied;unsupplied.phrase="11111";unsupplied.label="11111";
+        unsupplied.source_identity[0]=unsupplied.source_identity[1]=std::string(ps::evacuation)+"_11111";unsupplied.close_member_first=true;
+        evac.effects={{"1011",supplied},{"11111",unsupplied}};
+        for(bool supplied_now:{false,true}){
+            evac.info_reads={{ps::instructions,true},{ps::ready,false},{ps::supplies,supplied_now}};recheck(evac);
+            CHECK(sd::valid(evac));op=s.begin(evac,now);
+            if(supplied_now){const auto* automatic=sd::automatic_evacuation(evac);
+                CHECK(!op&&!s.active()&&automatic&&automatic->phrase=="1011"&&automatic->give_info==ps::ready&&!automatic->close_member_first);
+            }else{
+                CHECK(!sd::automatic_evacuation(evac)&&op&&op->options.size()==1&&op->options.front().id=="111");
+                CHECK(!s.choose(evac,op->token,"1",now)); // no dummy selection
+                answer=s.choose(evac,op->token,"111",now);CHECK(answer&&answer->next&&answer->npc_reply=="1111");
+                answer=s.choose(evac,answer->next->token,"11111",now);
+                CHECK(answer&&answer->quest&&answer->quest->give_info==ps::ready&&!s.active()&&answer->quest->phrase=="11111"&&answer->quest->close_member_first==true);
+            }
+        }
+        tampered=evac;tampered.info_reads[ps::instructions]=false;CHECK(!sd::valid(tampered));
+        tampered=evac;tampered.graph.nodes[1].info="mod.fake";CHECK(!sd::roles(tampered.graph));
+        tampered=evac;tampered.effects["1011"].label="fake greeting";CHECK(!sd::valid(tampered));
+        auto ready=task;ready.graph={ps::evacuation_ready,"",0,{ps::ready},{ps::cover},{},{
+            line(ps::evacuation_ready,"0",{"1"}),line(ps::evacuation_ready,"1",{"11"}),line(ps::evacuation_ready,"11",{},ps::cover,{},{}, "dialogs.break_dialog")}};
+        ready.graph.nodes.back().finalizer=true;
+        auto call=unsupplied;call.dialogue=ps::evacuation_ready;call.phrase="11";call.label="11";call.give_info=ps::cover;
+        call.source_identity={std::string(ps::evacuation_ready)+"_11",std::string(ps::evacuation_ready)+"_11","pure_original_info",ps::cover,"0"};
+        ready.effects={{"11",call}};ready.info_reads={{ps::instructions,true},{ps::ready,true},{ps::cover,false}};recheck(ready);
+        CHECK(sd::valid(ready));op=s.begin(ready,now);CHECK(op&&op->options.front().id=="0");
+        answer=s.choose(ready,op->token,"0",now);CHECK(answer&&answer->next);
+        answer=s.choose(ready,answer->next->token,"11",now);CHECK(answer&&answer->quest&&answer->quest->give_info==ps::cover&&!s.active());
     }
     // The original exact graph may give several distinct flags, then
     // disable one already-held pure source. All entries remain obligatory.
