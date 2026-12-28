@@ -144,6 +144,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     // the local Viewer, with this real static scene's install lifetime.
     PersistentFrontend persistent_;
     remote_npc_display::Scene camera_scene_;
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+    managed_party_radar::Rows party_radar_;
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
     environment_render::Resources remote_weather_;
     cop_surge_av::Display remote_surge_av_;
@@ -723,6 +726,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!persistent_.begin_scene_rows()||!camera_scene_.update_remote(*source_.socket,*live_offer_,*own,*exact))return false;
         auto rows=camera_scene_.registered_remote_rows(*source_.socket,*live_offer_,*own,*exact);
         if(!rows||!guest_actor::scene_rows::normalize(*rows)||!persistent_.publish_scene_rows(*rows))return false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        party_radar_=managed_party_radar::capture_checkpoint(*source_.socket,*own,*exact,level_.ObjectSpace.GetBoundingVolume());
+#endif
 #endif
         if(now>=next_input_){
             next_input_=now+remote_native_motion::wish_period;
@@ -940,6 +946,9 @@ public:
     }
     void leave()noexcept{cancel_remote_rejoin();close();}
     void OnFrame()override{
+#if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+        party_radar_.clear(); // never display a cached roster after a failed native frame
+#endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.disarm(); // no cached mask may survive a lost native frame
         held_hud_.disarm(); // no cached first-eye mesh may survive a lost native frame
@@ -1150,6 +1159,19 @@ public:
 #else
                 managed_dialogue_display::draw(dialogue_);
 #endif
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
+                if(true
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+                   &&!dialogue_.active()
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+                   &&!watch_.joined()
+#endif
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+                   &&!inventory_actions_.box_visible()
+#endif
+                   )managed_party_radar::draw(font,party_radar_);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)

@@ -135,3 +135,10 @@ source reader. Matching the original arrival bytes and graph/node alone is
 not enough. This applies when all guests already had profiles, not only
 while an unused first-admission receipt is carried. A skipped or reused
 reader cannot open the next writer or publish a stale party for reconnect.
+
+On a marked native menu host the original `M_CHANGE_LEVEL` must also come
+from the actual connected local stock client owning actor zero, before any
+group capture or retirement. The check uses the server's real client/actor
+registries and current session, not a hard-coded numeric player ID. It
+does not replace Zulus' cutscene or issue a change-level packet itself.
+Ordinary single-player and the existing local legacy path are unchanged.

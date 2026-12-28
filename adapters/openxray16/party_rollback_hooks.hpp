@@ -118,6 +118,8 @@ bool enter_rejoin_writer(const char* local_slot) noexcept;
 // This is separate from the general gameplay action gate.
 bool native_write_blocked() noexcept;
 bool native_travel_preflight_blocked() noexcept;
+// The actual local native client that controls canonical actor zero initiated this stock route.
+bool stock_party_route_sender(std::uint32_t sender) noexcept;
 // Read-only preflight for the actual original sleep dialog while its own
 // transient sleep_active flag is necessarily present. All other native
 // write/condition fences still apply. Never a stock writer authorization.

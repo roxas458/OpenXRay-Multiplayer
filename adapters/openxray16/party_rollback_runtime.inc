@@ -682,7 +682,7 @@ bool pristine_unbound_stock_save()noexcept{
         loaded_lineage.kind==dropin_lineage::Kind::unmarked&&!r.package&&!remote_save_retry&&
         !native_guest_host_runtime::remote_manual_load_required();
 }
-bool stock_save_local_owner(std::uint32_t sender)noexcept{
+bool stock_local_actor_sender(std::uint32_t sender)noexcept{
     try{
         if(!owner_epoch||owner_epoch!=r.epoch||owner_epoch!=native::connection_epoch()||
            !engine()||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->GetfHealth()<=0.f||
@@ -714,12 +714,19 @@ void consume_stock_save(const DeferredStockSave& value)noexcept{
     }),deferred_stock_saves.end());
 }
 }
+bool stock_party_route_sender(std::uint32_t sender) noexcept{
+    // Do not change solo or local legacy routing. Only the canonical stock
+    // actor drives the original level changer on a marked native menu host.
+    // Test this before gate_exit can capture, retire or freeze the party.
+    if(!menu_host_marked()||dropin_local::opt_in())return true;
+    return native::is_host()&&native::shared_campaign()&&impl::stock_local_actor_sender(sender);
+}
 bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
     using namespace impl;
     if(!menu_host_package_requested()||dropin_local::opt_in()||pristine_unbound_stock_save())return true; // original untouched stock/legacy mode
     stock_save_result.reset(); // every actual local packet gets its own observed completion
     try{
-        if(!native::is_host()||!native::shared_campaign()||!stock_save_local_owner(sender)||packet.inistream)return false;
+        if(!native::is_host()||!native::shared_campaign()||!stock_local_actor_sender(sender)||packet.inistream)return false;
         const auto start=packet.r_tell(),n=packet.r_elapsed();
         if(start>packet.B.count||n>packet.B.count-start)return false;
         const auto value=stock_save_request::decode(packet.B.data+start,n);

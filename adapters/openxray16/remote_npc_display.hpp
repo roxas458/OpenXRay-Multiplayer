@@ -25,6 +25,8 @@
 #include "prepared_guest_view_contract.hpp"
 #include "persistent_guest_frontend.hpp"
 #include "xrEngine/GameFont.h"
+#include "xrUICore/ui_base.h"
+#include "xrUICore/FontManager/FontManager.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "dialogue_view.hpp"
 #endif
@@ -988,6 +990,10 @@ public:
     // No invented faction/name, no second actor, no through-wall marker.
     void draw_npc_name(CGameFont* font)const{
         if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_&&aimed_player_==PlayerRole::none)||Device.dwWidth<160||Device.dwHeight<120)return;
+        // The original CHUDTarget draws names with Graffiti19. The
+        // detached guest uses that same installed font instead of the
+        // Letterica debug overlay, without creating a local stock HUD.
+        if(auto* stock=UI().Font().pFontGraffiti19Russian)font=stock;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
         std::string name=aimed_name_,player_role_name,role_line;
@@ -1004,14 +1010,27 @@ public:
                     if(!value.empty()&&value!=key)name=value;}
             }
         }
-        const auto text=dialogue_view::for_font(name,font->IsMultibyte(),ru);if(text.empty()&&!aimed_perception_)return;
+        if(name.empty()&&!aimed_perception_)return;
         const auto color=font->GetColor();const auto alignment=OXRMP_Alignment(*font);
         font->SetColor(0xfff0e484);font->SetAligment(CGameFont::alCenter);
-        if(!text.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.54f,"%s",text.c_str());
-        if(!role_line.empty()){
-            const auto role=dialogue_view::for_font(role_line,font->IsMultibyte(),ru);
-            if(!role.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*.56f,"%s",role.c_str());
-        }
+        // A fixed .02*height separation overlaps the two name lines at
+        // 720p and lower with the real original font. Use actual glyph
+        // height and a viewport-constrained complete-width fit.
+        const auto line_height=std::max(12.f,std::max(font->GetHeight(),font->CurrentHeight_())+2.f);
+        const auto screen_width=float(Device.dwWidth),screen_height=float(Device.dwHeight);
+        float y=screen_height*.54f;
+        const auto multi=font->IsMultibyte();
+        auto width=[&](std::string_view text){const auto bytes=dialogue_view::for_font(text,multi,ru);return font->SizeOf_(bytes.c_str());};
+        const auto line=[&](std::string_view text){
+            if(y+line_height>screen_height)return;
+            const auto parts=dialogue_view::wrap(text,screen_width*.62f,1,width);
+            if(parts.empty())return;
+            const auto bytes=dialogue_view::for_font(parts.front(),multi,ru);
+            if(bytes.empty())return;
+            font->Out(screen_width*.5f,y,"%s",bytes.c_str());y+=line_height;
+        };
+        line(name);
+        if(!role_line.empty())line(role_line);
         if(aimed_perception_){
             namespace np=native_npc_perception;const auto& p=*aimed_perception_;
             std::string label;
@@ -1023,8 +1042,7 @@ public:
             case np::Engagement::other:label=ru?"\xd0\xa6\xd0\xb5\xd0\xbb\xd1\x8c\x3a\x20\xd0\xb4\xd1\x80\xd1\x83\xd0\xb3\xd0\xbe\xd0\xb9":"Target: another";break;
             }
             if(p.engagement!=np::Engagement::none&&p.engagement!=np::Engagement::unknown)label+=p.visible?(ru?"\x20\x7c\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | visible"):(ru?"\x20\x7c\x20\xd0\xbd\xd0\xb5\x20\xd0\xb2\xd0\xb8\xd0\xb4\xd0\xb8\xd1\x82":" | not visible");
-            const auto selected=dialogue_view::for_font(label,font->IsMultibyte(),ru);
-            if(!selected.empty())font->Out(float(Device.dwWidth)*.5f,float(Device.dwHeight)*(text.empty()?.54f:.56f),"%s",selected.c_str());
+            line(label);
         }
         font->SetAligment(alignment);font->SetColor(color);
     }

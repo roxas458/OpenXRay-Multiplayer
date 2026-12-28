@@ -186,6 +186,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         oxrmp::party_rollback::manual_cross_load_dispatched(oxrmp_cross_request);''')
     change('game_sv_single.cpp','    if (ai().get_alife())\n        return (alife().change_level(net_packet));\n    else\n        return (true);','''    if (!ai().get_alife())
         return !oxrmp::checkpoints::requires_shared_world();
+    if (!oxrmp::party_rollback::stock_party_route_sender(sender.value())) return false;
     if (oxrmp::checkpoints::gate_exit(net_packet)) return false;
     const bool ok=alife().change_level(net_packet);
     oxrmp::checkpoints::travel_outcome(ok);

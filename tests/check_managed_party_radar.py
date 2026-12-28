@@ -33,6 +33,26 @@ viewer=read("adapters/openxray16/static_surface_native.inc")
 ordered(viewer,"void OnFrame()override","party_radar_.clear();","const auto managed_receipt=",
         "if(managed_receipt)","!dialogue_.active()&&!journal_.visible()","source_.link->visit","managed_party_radar::capture",
         "if(!dialogue_.active())managed_party_radar::draw")
+# Real remote checkpoint join uses the independently signed party stream,
+# not the legacy local ON scene. Use stable host-assigned slots (not ranking
+# whichever two bodies happen to be present) and no own-body duplicate.
+checkpoint=native.split("Rows capture_checkpoint(")[1].split("#endif",1)[0]
+ordered(checkpoint,"owner.alive()","rm::valid(own)","!own.body.sample->body.health",
+        "peer.checkpoint_native_motion_view(owner)","rm::same(*fresh,own)",
+        "peer.checkpoint_native_scene_view(owner)","peer.checkpoint_native_party_view(owner)",
+        "native_player_names::match(names,visual,model)","scene->host","!party||!party->poses","image.token==scope.token",
+        "nr::follows(names->ack.scope,scope)","row.visual==scope.grant","party->stamps.find(row.visual)",
+        "party->slots.find(row.visual)","slot->second!=stamp->second.slot","project(body.position,body.yaw,row.cm)",
+        '"P"+std::to_string(slot->second)')
+assert "companion_rank" not in checkpoint and "peer.observer_scene_view" not in checkpoint
+remote=read("adapters/openxray16/remote_checkpoint_scene_owner.inc")
+ordered(remote,"persistent_.remote_acknowledged(exact->grant,exact->body)",
+        "persistent_.publish_scene_rows(*rows)","party_radar_=managed_party_radar::capture_checkpoint",
+        "void OnFrame()override","party_radar_.clear()")
+ordered(remote,"if(scope_mask_.draw(input_.precision_held()))return;","if(journal_.visible())",
+        "!dialogue_.active()","!watch_.joined()","!inventory_actions_.box_visible()",
+        "managed_party_radar::draw(font,party_radar_)")
+assert "legend_step=height+3.f" in native and "float(legend_limit)+.5f" in native
 assert "managed_party_radar_display.hpp" in read("tools/patch_openxray.py")
 assert "radar::project" in read("tests/journal_view_test.cpp")
 print("managed party radar: actual current same-offer host/private role positions, bounded view-only projection, withdrawn each frame")
