@@ -1360,6 +1360,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
     }catch(...){state().stock_edges.invalidate();gone(obj.ID());}
 }
 void stock_destroying(CGameObject& obj) noexcept {
+    stock_plant_custody::destroying(obj);
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
         pickup::journal().destroying(g_pGameLevel,obj.ID(),&obj);
@@ -1372,6 +1373,7 @@ void stock_destroying(CGameObject& obj) noexcept {
 }
 bool checkpoint_clear() noexcept {
     try{
+        if(stock_plant_custody::checkpoint_blocked())return false;
         if(!native::is_host()||!native::shared_campaign())return false;
         if(!g_pGameLevel||!Level().Server||!g_ai_space||!g_ai_space->get_alife()||!reconcile_stock())return false;
         auto& objects=Level().Objects;const u32 count=objects.o_count();if(count>8192)return false;
@@ -1474,3 +1476,5 @@ void update(const Fvector& observer) {
     s.visuals.show(native::ground_peers(),observer,native::sync_self(),now);
 }
 }
+
+#include "stock_plant_custody_native.inc"

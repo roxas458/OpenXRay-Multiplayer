@@ -36,9 +36,19 @@ class Run final {
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     bool fail()noexcept{phase_=Phase::failed;return false;}
     personal::CheckpointKey key()const noexcept{return {proof_.scope.level,proof_.image->receipt,proof_.image->bytes.size()};}
+    bool group_reader_current(pending_inventory::ReaderWorld actual)const noexcept{
+        if(group_)return pending_inventory::follows_group_departure(group_->source_reader().reader,actual);
+        if(remote_){
+            const auto& source=remote_->source().world;
+            return pending_inventory::follows_group_departure({source.scene_birth,source.stock_load},actual);
+        }
+        // Never-enrolled host: there is no prior saved party reader. The
+        // exact arrival pin, bytes, world, actor and graph/node still apply.
+        return true;
+    }
     bool same_loaded(const pending_inventory::LoadedCheckpoint& f)const noexcept{
         return f.world==proof_.scope.world&&f.campaign==proof_.campaign&&f.actor==proof_.scope.actor&&
-            resident_inventory::same_checkpoint(f.key,key())&&f.reader.scene&&f.reader.load;
+            resident_inventory::same_checkpoint(f.key,key())&&f.reader.scene&&f.reader.load&&group_reader_current(f.reader);
     }
     bool current(const save_world_witness::Scope& live,const pending_inventory::LoadedCheckpoint& f,
                  const std::filesystem::path& transfer)const noexcept{

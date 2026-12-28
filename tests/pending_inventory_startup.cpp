@@ -15,6 +15,17 @@ int main(){
     std::array<std::uint32_t,4> image{{UINT32_MAX,7,500,91}};
     pi::LoadedWitness witness;
     const pi::ReaderWorld before{41,0},after{41,1};
+    static_assert(pi::follows_group_departure({41,8},{42,9}));
+    static_assert(!pi::follows_group_departure({41,8},{41,9})); // old scene
+    static_assert(!pi::follows_group_departure({41,8},{40,9})); // unrelated older CLevel
+    static_assert(!pi::follows_group_departure({41,8},{43,9})); // intervening scene birth
+    static_assert(!pi::follows_group_departure({UINT64_MAX,8},{0,9})); // exhausted scene counter
+    static_assert(!pi::follows_group_departure({41,8},{42,8})); // old reader
+    static_assert(!pi::follows_group_departure({41,8},{42,10})); // a different intervening load
+    static_assert(!pi::follows_group_departure({0,8},{42,9})&&!pi::follows_group_departure({41,8},{0,9}));
+    static_assert(!pi::follows_group_departure({41,0},{42,1}));
+    static_assert(!pi::follows_group_departure({41,UINT64_MAX},{42,0}));
+    static_assert(!pi::follows_group_departure({41,UINT64_MAX-1},{42,UINT64_MAX}));
     CHECK(!witness.current(lineage,world,level,2,after));
     const std::string long_name(stock_save_request::max_basename,'q'),too_long(stock_save_request::max_basename+1,'q');
     CHECK(witness.begin(long_name.c_str(),image.data(),sizeof(image),before));

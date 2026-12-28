@@ -8,9 +8,10 @@
 namespace {
 // Stock UpdateArtefactsOnBeltAndOutfit is a separate scheduled contribution.
 // A supported neutral original worn outfit has no such condition delta.
-// Do not silently skip an active belt or any non-zero outfit restoration.
+// The exact native Medusa is the only supported belt effect; its per-owner
+// delayed radiation contribution is settled independently of the stock outfit.
 bool sleep_stock_equipment(const CActor* owner,const CCustomOutfit* armor)noexcept{
-    return owner&&owner->GetOutfit()==armor&&owner->inventory().m_belt.empty()&&
+    return owner&&owner->GetOutfit()==armor&&oxrmp::managed_supply::private_medusa_belt_rate(owner).has_value()&&
         (!armor||(armor->m_fHealthRestoreSpeed==0.f&&armor->m_fRadiationRestoreSpeed==0.f&&armor->m_fSatietyRestoreSpeed==0.f&&
                   armor->m_fPowerRestoreSpeed==0.f&&armor->m_fBleedingRestoreSpeed==0.f));
 }
@@ -35,11 +36,11 @@ std::optional<oxrmp::managed_sleep_condition::Source> CActorCondition::OXRMP_Rea
     }catch(...){return {};}
 }
 bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::managed_sleep_condition::Source& source,
-    u64 elapsed,const oxrmp::managed_sleep_condition::Result& expected,const CCustomOutfit* armor)noexcept{
+    u64 elapsed,const oxrmp::managed_sleep_condition::Result& expected,const CCustomOutfit* armor,float medusa_due)noexcept{
     namespace sleep=oxrmp::managed_sleep_condition;namespace mw=oxrmp::managed_wound;
     try{
         const auto current=OXRMP_ReadSleepCondition(owner,armor);const auto preview=sleep::project(source,elapsed);
-        if(!current||!(*current==source)||!preview||!(*preview==expected))return false;
+        if(!current||!(*current==source)||!preview||!(*preview==expected)||!oxrmp::managed_medusa_belt::valid_due(medusa_due))return false;
         // Exact stock SP UpdateConditionTime converts the entire observed
         // game-time interval to one float. ConditionStand and max-power leak
         // precede the stock satiety, health and queued power commit.
@@ -54,7 +55,12 @@ bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::mana
         // Source proves no active medicine/boosts, wounds/rad and no
         // death/critical effect. The pinned actor health-loss callbacks
         // return without action in SP; no global tutorial or engine event.
-        CEntityCondition::UpdateHealth();CEntityCondition::UpdatePower();CEntityCondition::UpdateRadiation();
+        CEntityCondition::UpdateHealth();CEntityCondition::UpdatePower();
+        // This is the one signed stock dose that was pending BEFORE sleep,
+        // not a new effect proportional to elapsed time. The original sleep
+        // script forbids nonzero current radiation, so it clamps to zero.
+        if(medusa_due!=0.f)ChangeRadiation(medusa_due);
+        CEntityCondition::UpdateRadiation();
         CEntityCondition::UpdatePsyHealth();CEntityCondition::UpdateEntityMorale();
         OXRMP_CommitHealthPowerDeltas();
         m_fPsyHealth+=m_fDeltaPsyHealth;m_fEntityMorale+=m_fDeltaEntityMorale;m_fRadiation+=m_fDeltaRadiation;
@@ -69,7 +75,7 @@ bool CActorCondition::OXRMP_CommitSleepCondition(CActor* owner,const oxrmp::mana
     }catch(...){return false;}
 }
 namespace oxrmp::native_guest {
-bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy)noexcept{
+bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy,u16 belt,const std::optional<managed_medusa_belt::Clock>& clock)noexcept{
     namespace sleep=managed_sleep_condition;
     try{
         if(sleep_condition_||!actor_||!ruck_||hours<1||hours>24||
@@ -79,11 +85,11 @@ bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optio
            before_game<wound_clock_game_||before_game-wound_clock_game_>sleep::drift_ms)return false;
         const auto now=level->GetGameTime();if(now<before_game||now-before_game>sleep::drift_ms)return false;
         const auto* armor=committed_jacket();
-        // Preserve the actual durable stock outfit, even across a shared
-        // time skip. A previously acquired Medusa clock cannot yet settle
-        // the stock long elapsed artifact tick; never discard that ledger.
+        // Reborrow the same captured per-owner V13/V14 clock and exact native
+        // belt child, including a paid dose after unclipping the artifact.
         const auto belt_clock=ruck_->capture_medusa_clock();
-        if(!belt_clock||belt_clock->has_value()||!sleep_stock_equipment(actor_,armor))return false;
+        if(!belt_clock||*belt_clock!=clock||!sleep_stock_equipment(actor_,armor)||
+           (belt&&(!clock||ruck_->exact_active_medusa_belt()!=std::optional<u16>{belt})))return false;
         const auto source=actor_->conditions().OXRMP_ReadSleepCondition(actor_,armor);
         // Preserve V5/older unknown psyche as unknown. Only an independently
         // known V6 private clock and exact bag/native word can recover a
@@ -94,16 +100,19 @@ bool HostParticipant::prepare_sleep(u64 step,u8 hours,u64 before_game,std::optio
         // Before the original stock mutation, prove the condition source
         // and both ends of a bounded ordinary clock-read drift. Commit
         // repeats the prediction at the genuinely observed exact interval.
-        if(!sleep::project(*source,elapsed)||!sleep::project(*source,elapsed+sleep::drift_ms))return false;
-        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value(),armor};
+        const auto lo=ruck_->plan_medusa_tick(float(elapsed)/1000.f,hours);
+        const auto hi=ruck_->plan_medusa_tick(float(elapsed+sleep::drift_ms)/1000.f,hours);
+        if(!lo||!hi||lo->belt!=belt||hi->belt!=belt||lo->before!=clock||hi->before!=clock||
+           !sleep::project(*source,elapsed)||!sleep::project(*source,elapsed+sleep::drift_ms))return false;
+        sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value(),belt,clock,armor};
         return true;
     }catch(...){return false;}
 }
-bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy)noexcept{
+bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy,std::optional<managed_medusa_belt::Clock>& resulting_clock)noexcept{
     namespace sleep=managed_sleep_condition;
     // Single-use even on refusal; coordinator fences the old checkpoint
     // after any irreversible stock time boundary. Never rerun sleep.
-    resulting_psy.reset();
+    resulting_psy.reset();resulting_clock.reset();
     if(!sleep_condition_)return false;
     const auto staged=*sleep_condition_;sleep_condition_.reset();
     try{
@@ -115,11 +124,18 @@ bool HostParticipant::commit_sleep(u64 step,u64 before_game,u64 after_game,std::
            !sleep::jump(staged.hours,before_game,after_game)||after_game<staged.consumed)return false;
         const auto now=level->GetGameTime();if(now<after_game||now-after_game>sleep::drift_ms)return false;
         const auto* armor=committed_jacket();const auto belt_clock=ruck_->capture_medusa_clock();
-        if(armor!=staged.armor||!belt_clock||belt_clock->has_value()||!sleep_stock_equipment(actor_,armor))return false;
+        if(armor!=staged.armor||!belt_clock||*belt_clock!=staged.belt_clock||!sleep_stock_equipment(actor_,armor))return false;
         const auto elapsed=after_game-staged.consumed;
+        const auto tick=ruck_->plan_medusa_tick(float(elapsed)/1000.f,staged.hours);
+        if(!tick||tick->before!=staged.belt_clock||tick->belt!=staged.belt||
+           (staged.belt&&ruck_->exact_active_medusa_belt()!=std::optional<u16>{staged.belt}))return false;
         const auto expected=sleep::project(staged.source,elapsed);
         if(!expected||(!staged.durable_psy&&expected->psy_health_bits!=managed_metabolism::one)||
-           !actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected,armor))return false;
+           !actor_->conditions().OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected,armor,tick->due))return false;
+        if(!ruck_->commit_medusa_tick(*tick))return false;
+        const auto readback=ruck_->capture_medusa_clock();
+        if(!readback||*readback!=tick->next)return false;
+        resulting_clock=tick->next;
         // The real private condition consumed this exact original time skip.
         // Leave any subsequent ordinary elapsed drift to its next solve.
         // Coordinator still owns complete bag and CSE mirror readback and

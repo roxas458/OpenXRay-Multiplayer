@@ -176,8 +176,7 @@ bool CActorCondition::OXRMP_TickWounds(CActor* owner,float seconds,float bleedin
     if(worn_medicine_paid&&(!armor||!owner||(!worn_belt_treatment_paid&&(!owner->inventory().m_belt.empty()||medusa_due!=0.f))||
        (radiation_restore!=0.f&&!worn_radiation_paid)))return false;
     if(armor&&(bleeding_restore!=0.f||health_restore!=0.f||radiation_restore!=0.f)&&!worn_medicine_paid)return false;
-    if(!std::isfinite(medusa_due)||medusa_due>0.f||
-       medusa_due<oxrmp::managed_medusa_belt::stock_rate*oxrmp::managed_medusa_belt::max_elapsed||
+    if(!oxrmp::managed_medusa_belt::valid_due(medusa_due)||
        (medusa_due!=0.f&&(!metabolism||!psyche||GodMode())))return false;
     if(!std::isfinite(seconds)||seconds<=0.f||seconds>5.f||!OXRMP_CaptureWounds(owner,armor)||(metabolism&&!OXRMP_MetabolismClockReady(owner,armor))||
        !std::isfinite(bleeding_restore)||bleeding_restore<0.f||bleeding_restore>100.f||base+bleeding_restore>100.f||

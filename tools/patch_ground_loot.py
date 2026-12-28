@@ -16,6 +16,9 @@ def hooks(actor, game_object):
     # a failed CanTakeItem reject, GE_TRADE_SELL, disposal, or somebody else's drop.
     tail = b'        }\n\n        if (!just_before_destroy)\n            SelectBestWeapon(Obj);'
     actor = edit(actor, tail, b'            if (type == GE_OWNERSHIP_REJECT && !just_before_destroy && Level().CurrentEntity() == this)\n                oxrmp::ground_native::owner_drop(id);\n' + tail)
+    # Report only an actually successful stock sell, never a generic reject.
+    actor = edit(actor, b'            Level().m_feel_deny.feel_touch_deny(Obj, 1000);',
+                 b'            Level().m_feel_deny.feel_touch_deny(Obj, 1000);\n            if (type == GE_TRADE_SELL && !just_before_destroy) oxrmp::stock_plant_custody::sold(*this, *GO);')
     retire = b'    oxrmp::native::retire_native_item(ID());'
     game_object = edit(game_object, retire, retire + b'\n    oxrmp::ground_native::stock_destroying(*this);\n    oxrmp::ground_native::gone(ID());')
     parent = b'    VERIFY2(!new_parent || !old_parent, "Before set parent - execute H_SetParent(0)");'

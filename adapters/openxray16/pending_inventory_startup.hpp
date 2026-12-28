@@ -16,6 +16,13 @@ struct ReaderWorld {
     std::uint64_t scene{},load{};
     bool operator==(const ReaderWorld& b)const noexcept{return scene==b.scene&&load==b.load;}
 };
+// Only enrolled, already-read party worlds cross an in-process level change.
+// The endpoint may be replaced; the stock load serial is process-wide. The
+// genuine next map needs a new CLevel birth and exactly one completed read.
+constexpr bool follows_group_departure(ReaderWorld before,ReaderWorld after) noexcept{
+    return before.scene&&before.scene!=UINT64_MAX&&after.scene==before.scene+1&&
+        before.load&&before.load!=UINT64_MAX&&after.load==before.load+1&&after.load!=UINT64_MAX;
+}
 struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;ReaderWorld reader{};};
 class LoadedWitness final{
     struct Pending{std::string slot;std::uint64_t receipt{},size{};ReaderWorld before;};

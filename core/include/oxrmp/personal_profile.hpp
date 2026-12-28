@@ -278,7 +278,10 @@ inline Bytes encode(const Binding& key,const Record& r){
     // V12 keeps both preceding tables and adds ordered exact ammo descriptors.
     const auto ammo=static_cast<unsigned>(std::count_if(r.state.items.begin(),r.state.items.end(),[](const auto& i){return i.native_ammo.has_value();}));
     const bool belt_clock=r.state.medusa_clock.has_value();
-    const auto version=static_cast<std::uint8_t>(belt_clock?13:ammo?12:outfits?11:weapons?10:r.state.native_worn?9:r.state.survival?8:jacket_wear?7:r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1);
+    // A long game-time skip can leave one long interval OR one product
+    // pending. Normal profiles (including all existing V13) stay identical.
+    const bool long_clock=belt_clock&&managed_medusa_belt::long_clock(*r.state.medusa_clock);
+    const auto version=static_cast<std::uint8_t>(long_clock?14:belt_clock?13:ammo?12:outfits?11:weapons?10:r.state.native_worn?9:r.state.survival?8:jacket_wear?7:r.state.psy_health_bits?6:r.state.metabolism?5:precise?4:r.state.wounds?3:r.state.money?2:1);
     const auto flags=static_cast<std::uint8_t>((belt_clock||ammo||outfits||weapons)?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)|
         (r.state.survival?8u:0u)|(r.state.native_worn?16u:0u)):r.state.native_worn?(7u|(r.state.survival?8u:0u)):r.state.survival?7:jacket_wear?((r.state.wounds?1u:0u)|(r.state.metabolism?2u:0u)|(r.state.psy_health_bits?4u:0u)):
         ((precise||r.state.metabolism)&&r.state.wounds?1u:0u));
@@ -338,11 +341,11 @@ inline Bytes encode(const Binding& key,const Record& r){
 }
 inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     if(b.size()<fixed_bytes||b.size()>max_bytes||b[0]!='O'||b[1]!='P'||b[2]!='R'||b[3]!='F'||
-       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6&&b[4]!=7&&b[4]!=8&&b[4]!=9&&b[4]!=10&&b[4]!=11&&b[4]!=12&&b[4]!=13)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||
+       (b[4]!=1&&b[4]!=2&&b[4]!=3&&b[4]!=4&&b[4]!=5&&b[4]!=6&&b[4]!=7&&b[4]!=8&&b[4]!=9&&b[4]!=10&&b[4]!=11&&b[4]!=12&&b[4]!=13&&b[4]!=14)||!b[5]||b[5]>128||b[5]!=key.manifest().size()||b[6]>capacity||(b[4]<4&&b[7])||
        (b[4]<7&&(b[7]>1||(b[4]>=5&&b[7]!=1)))||(b[4]==7&&(b[7]>7||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2))))||(b[4]==8&&b[7]!=7)||(b[4]==9&&b[7]!=7&&b[7]!=15)||
        ((b[4]>=10)&&(b[7]>31||((b[7]&2)&&!(b[7]&1))||((b[7]&4)&&!(b[7]&2))||
           ((b[7]&8)&&!(b[7]&4))||((b[7]&16)&&(b[7]&7)!=7))))return {};
-    const bool belt_version=b[4]==13;
+    const bool belt_version=b[4]==13||b[4]==14;
     const bool ammo_version=b[4]==12||belt_version,outfit_version=b[4]==11||ammo_version;
     const bool weapon_version=b[4]==10||outfit_version,jacket_version=b[4]==7,worn_version=b[4]==9||(weapon_version&&bool(b[7]&16));
     const bool survival_version=b[4]==8||((worn_version||weapon_version)&&bool(b[7]&8));
@@ -442,7 +445,7 @@ inline std::optional<Record> decode(const Binding& key,const Bytes& b){
     }
     if(belt_version){
         r.state.belt=u16();managed_medusa_belt::Clock clock{std::uint32_t(detail::get(b,pos,4)),std::uint32_t(detail::get(b,pos,4))};
-        if(!managed_medusa_belt::valid(clock))return {};r.state.medusa_clock=clock;
+        if(!managed_medusa_belt::valid(clock)||managed_medusa_belt::long_clock(clock)!=(b[4]==14))return {};r.state.medusa_clock=clock;
     }
     bool jacket_wear=false;
     if(precise){

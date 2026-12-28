@@ -139,6 +139,7 @@ def edits(engine, staged):
     # before stock H_SetParent/Inventory::Take (including callbacks).
     stalker="ai/stalker/ai_stalker_events.cpp"
     change(stalker,'#include "ai_stalker.h"','#include "ai_stalker.h"\n#include "ground_loot_hooks.hpp"')
+    change(stalker,"            on_after_take(_O);","            on_after_take(_O);\n            if (type == GE_TRADE_BUY) oxrmp::stock_plant_custody::bought(*this, *_O);")
     key="        if (inventory().CanTakeItem(smart_cast<CInventoryItem*>(_O)))"
     change(stalker,key,"""        const auto handoff = oxrmp::ground_native::npc_handoff_client_take(*this, id, _O, type);
         using HandoffDecision = oxrmp::managed_supply::npc_handoff::TakeDecision;

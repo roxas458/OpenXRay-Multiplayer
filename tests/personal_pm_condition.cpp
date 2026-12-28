@@ -70,6 +70,41 @@ int main(){
     const auto belted_hand=ph::project_worn(active_belt,true);CHECK(belted_hand&&belted_hand->belt==active_belt.belt&&belted_hand->medusa_clock==active_belt.medusa_clock);
     CHECK(ph::project_worn(*belted_hand,false)==std::optional<p::State>(active_belt));
     const auto v13=p::encode(*fox,{2,active_belt});CHECK(!v13.empty()&&v13[4]==13&&p::decode(*fox,v13)->state==active_belt&&p::encode(*fox,*p::decode(*fox,v13))==v13);
+    // Real stock fdelta_time accrues ONCE for a time skip. At the next
+    // update, the previous elapsed interval pays a delta for the update
+    // after that. Neither sleeping, saving nor unequipping earns a replay.
+    for(unsigned hours=1;hours<=24;++hours){
+        const auto secs=float(hours*3600u);
+        CHECK(!ab::advance(ab::Clock{},secs,ab::stock_rate));
+        const auto jump=ab::advance_sleep(ticking->next,secs,hours,ab::stock_rate);
+        CHECK(jump&&jump->due==0.f&&jump->next.elapsed_bits==managed_wound::bits(.05f+secs)&&ab::long_clock(jump->next));
+        const auto queued=ab::advance(jump->next,.03f,ab::stock_rate);
+        CHECK(queued&&queued->due==0.f&&!queued->next.elapsed_bits&&ab::long_clock(queued->next));
+        const float delta=ab::stock_rate*(.05f+secs);
+        CHECK(queued->next.pending_bits==managed_wound::bits(delta));
+        const auto wake=ab::advance(queued->next,.02f,0.f);CHECK(wake&&wake->due==delta&&!ab::long_clock(wake->next));
+        const auto next=ab::advance(wake->next,.03f,0.f);CHECK(next&&next->due==0.f);
+        for(const auto clock:{jump->next,queued->next}){
+            auto asleep=active_belt;asleep.medusa_clock=clock;
+            const auto v14=p::encode(*fox,{2,asleep});CHECK(!v14.empty()&&v14[4]==14);
+            const auto read=p::decode(*fox,v14);CHECK(read&&read->state==asleep&&p::encode(*fox,*read)==v14&&!p::decode(*raven,v14));
+            // An old version tag cannot admit otherwise valid long clock
+            // words, even with an intact ordinary profile checksum.
+            auto wrong=v14;wrong[4]=13;const auto hash=p::detail::check(wrong,wrong.size()-4);
+            for(unsigned k=0;k<4;++k)wrong[wrong.size()-4+k]=std::uint8_t(hash>>(8*k));
+            CHECK(!p::decode(*fox,wrong));
+        }
+        // If age was due BEFORE sleeping, stock flushes only that old
+        // short age, without adding the hours to the emitted amount.
+        const auto mature=ab::advance_sleep(second_tick->next,secs,hours,ab::stock_rate);
+        CHECK(mature&&!ab::long_clock(mature->next)&&mature->next.pending_bits==managed_wound::bits(ab::stock_rate*.1f));
+    }
+    CHECK(!ab::advance_sleep(ab::Clock{},3599.f,1,ab::stock_rate));
+    CHECK(!ab::advance_sleep(ab::Clock{},3611.f,1,ab::stock_rate));
+    CHECK(!ab::advance_sleep(ab::Clock{},90000.f,25,ab::stock_rate));
+    CHECK(!ab::valid({managed_wound::bits(1800.f),0}));
+    CHECK(!ab::valid({managed_wound::bits(3600.f),managed_wound::bits(-.001f)}));
+    CHECK(!ab::valid_due(-1.f)&&!ab::valid_due(.1f));
     CHECK(!p::decode(*raven,v13));for(std::size_t n=0;n<v13.size();++n)CHECK(!p::decode(*fox,{v13.begin(),v13.begin()+n}));
     auto inactive_belt=active_belt;inactive_belt.belt=0;CHECK(p::decode(*fox,p::encode(*fox,{2,inactive_belt}))->state==inactive_belt);
     auto unknown_belt=active_belt;unknown_belt.medusa_clock.reset();CHECK(p::encode(*fox,{2,unknown_belt}).empty());

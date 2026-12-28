@@ -28,7 +28,7 @@ ordered(native,'bool belt_recipe','c.class_id!=cop_class','c.extra!=0.f','c.rest
         'private_medusa_belt_rate(const CActor* owner)noexcept','inv.m_belt.empty()','LocalMedusa<CGraviArtefact>','Level().Server->ID_to_entity(owner->ID())',
         'entity->owner!=actor->owner','entity->ID_Parent!=actor->ID','std::count(actor->children.begin()', 'local->private_belt_radiation')
 clock=read('core/include/oxrmp/managed_medusa_belt.hpp')
-ordered(clock,'threshold=.100f','stock_rate=-.002f','elapsed_bits{},pending_bits{}','valid(const Clock&','pending<=0.f','Tick tick{{},managed_wound::value(before.pending_bits)}','if(age<threshold)','age+seconds','native_rate*age')
+ordered(clock,'threshold=.100f','stock_rate=-.002f','elapsed_bits{},pending_bits{}','valid_short(const Clock&','pending<=0.f','Tick tick{{},managed_wound::value(before.pending_bits)}','if(age<threshold)','age+seconds','native_rate*age')
 ruck=read(a+'managed_stock_ruck.hpp')
 ordered(ruck,'stock_layout()const','inv_.m_belt.size()>1','private_medusa_belt_rate(&actor_)','layout.belt=n','change_native_medusa_belt',
         'medusa->set_private_belt','shape(se_)&&actual(*u.entity)','medusa->set_private_belt(inv_,*u.entity,*row,!equip','bind_medusa_clock',
@@ -36,7 +36,7 @@ ordered(ruck,'stock_layout()const','inv_.m_belt.size()>1','private_medusa_belt_r
         'can_change_medusa_belt','owned(*it->entity,*it->ticket,it->born.mark())','local->belt_owner(actor_)','set_medusa_belt','change_native_medusa_belt(at,equip',
         'expected.belt=equip?row->id:0','expected.medusa_clock=medusa_clock_','*after==expected','change_native_medusa_belt(at,!equip')
 wound=read(a+'managed_wound_native.inc')
-ordered(wound,'OXRMP_TickWounds','medusa_due>0.f','if(medusa_due!=0.f)ChangeRadiation(medusa_due)','CEntityCondition::UpdateRadiation()',
+ordered(wound,'OXRMP_TickWounds','!oxrmp::managed_medusa_belt::valid_due(medusa_due)','if(medusa_due!=0.f)ChangeRadiation(medusa_due)','CEntityCondition::UpdateRadiation()',
         'm_fRadiation+=m_fDeltaRadiation','game_time=level->GetGameTime()', 'plan_medusa_tick(seconds)','OXRMP_TickWounds(actor_,seconds','commit_medusa_tick(*medusa)')
 codec=read('core/include/oxrmp/personal_profile.hpp')
 ordered(codec,'std::uint16_t belt{}','medusa_clock{}','a.belt==b.belt','(!before.medusa_clock||after.medusa_clock.has_value())','(!s.belt||sunrise)',

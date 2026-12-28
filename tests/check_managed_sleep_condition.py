@@ -37,7 +37,7 @@ native=read("adapters/openxray16/managed_sleep_condition_native.inc")
 ordered(stock("Actor.cpp"),"void CActor::UpdateArtefactsOnBeltAndOutfit()", "static float update_time = 0", "for (auto& it : inventory().m_belt)",
         "CCustomOutfit* outfit = GetOutfit()", "outfit->m_fBleedingRestoreSpeed","outfit->m_fHealthRestoreSpeed","outfit->m_fPowerRestoreSpeed",
         "outfit->m_fSatietyRestoreSpeed","outfit->m_fRadiationRestoreSpeed")
-ordered(native,"sleep_stock_equipment","owner->GetOutfit()==armor","owner->inventory().m_belt.empty()","armor->m_fHealthRestoreSpeed==0.f",
+ordered(native,"sleep_stock_equipment","owner->GetOutfit()==armor","private_medusa_belt_rate(owner).has_value()","armor->m_fHealthRestoreSpeed==0.f",
         "armor->m_fRadiationRestoreSpeed==0.f","armor->m_fSatietyRestoreSpeed==0.f","armor->m_fPowerRestoreSpeed==0.f","armor->m_fBleedingRestoreSpeed==0.f",
         "OXRMP_ReadSleepCondition(CActor* owner,const CCustomOutfit* armor)","sleep_stock_equipment(owner,armor)","OXRMP_CaptureWounds(owner,armor)","OXRMP_CaptureMetabolism(owner,armor)","OXRMP_CapturePsyHealth(owner,armor)","!wounds->rows.empty()",
         "BleedingSpeed()!=0.f","OXRMP_MetabolismClockReady(owner,armor)","OXRMP_PsyClockReady(owner,armor)","(owner->MovingState()&mcAnyAction)","GodMode()",
@@ -52,15 +52,15 @@ ordered(native,"OXRMP_CommitSleepCondition(CActor* owner","OXRMP_ReadSleepCondit
         "OXRMP_ReadSleepCondition(owner,armor)","actual->metabolism==expected.metabolism","mw::bits(actual->health)==expected.health","actual->psy_health_bits==expected.psy_health_bits")
 ordered(native,"HostParticipant::prepare_sleep(","sleep_condition_||","!metabolism_clock_bound_","!wound_clock_current(step)",
         "wound_medicine_.active()","active_body_witness()","active_sample_->step!=step","before_game-wound_clock_game_>sleep::drift_ms",
-        "committed_jacket()","ruck_->capture_medusa_clock()","!belt_clock||belt_clock->has_value()","sleep_stock_equipment(actor_,armor)",
-        "OXRMP_ReadSleepCondition(actor_,armor)","psy_clock_bound_!=saved_psy.has_value()","source->psy_health_bits!=saved_psy.value_or(managed_metabolism::one)","sleep::project(*source,elapsed)","sleep::project(*source,elapsed+sleep::drift_ms)",
-        "sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value(),armor}")
+        "committed_jacket()","ruck_->capture_medusa_clock()","!belt_clock||*belt_clock!=clock","sleep_stock_equipment(actor_,armor)",
+        "OXRMP_ReadSleepCondition(actor_,armor)","psy_clock_bound_!=saved_psy.has_value()","source->psy_health_bits!=saved_psy.value_or(managed_metabolism::one)","ruck_->plan_medusa_tick(float(elapsed)/1000.f,hours)","lo->before!=clock||hi->before!=clock","sleep::project(*source,elapsed)","sleep::project(*source,elapsed+sleep::drift_ms)",
+        "sleep_condition_=SleepCondition{*body,active_role_,step,before_game,wound_clock_game_,hours,*source,saved_psy.has_value(),belt,clock,armor}")
 ordered(native,"HostParticipant::commit_sleep(","resulting_psy.reset();","if(!sleep_condition_)return false;","sleep_condition_.reset()",
         "body->same(staged.body)","active_role_.same(staged.role)","body_native_exact(actual_step)","actual_step!=step",
         "staged.before!=before_game","wound_clock_game_!=staged.consumed","wound_medicine_.active()","psy_clock_bound_!=staged.durable_psy",
-        "sleep::jump(staged.hours,before_game,after_game)","committed_jacket()","ruck_->capture_medusa_clock()","armor!=staged.armor","belt_clock->has_value()",
+        "sleep::jump(staged.hours,before_game,after_game)","committed_jacket()","ruck_->capture_medusa_clock()","armor!=staged.armor","*belt_clock!=staged.belt_clock",
         "sleep_stock_equipment(actor_,armor)","sleep::project(staged.source,elapsed)","!staged.durable_psy&&expected->psy_health_bits!=managed_metabolism::one",
-        "OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected,armor)","wound_clock_game_=after_game;wound_clock_step_=step;","if(staged.durable_psy)resulting_psy=expected->psy_health_bits;")
+        "OXRMP_CommitSleepCondition(actor_,staged.source,elapsed,*expected,armor,tick->due)","ruck_->commit_medusa_tick(*tick)","*readback!=tick->next","wound_clock_game_=after_game;wound_clock_step_=step;","if(staged.durable_psy)resulting_psy=expected->psy_health_bits;")
 assert not re.search(r"(?<![A-Za-z_])(?:SetPower|SetHealth|UpdateCondition|ChangeGameTime)\s*\(",native), "no arbitrary absolute or global stock operation"
 proj=read("adapters/openxray16/managed_sleep_condition.hpp")
 ordered(proj,"hours>=1&&hours<=24","after>=before","after-before>=hour_ms*hours","after-before-hour_ms*hours<=drift_ms")
@@ -88,13 +88,13 @@ assert 'm_change_v.m_fV_PsyHealth,*psyche' in native and 'managed_metabolism::va
 assert 'psy_health_bits==x.psy_health_bits' in proj and 'psy_rate>=0.f' in proj
 assert 'return Result{*metabolism,mw::bits((std::min)(1.f,hp)),*psyche_word}' in proj
 reg=read('adapters/openxray16/managed_sleep_registry.inc')
-ordered(reg,'bag->wounds->rows.empty()','bag->metabolism->radiation_bits','bag->belt||bag->medusa_clock','bool(bag->native_worn)!=bool(row->participant->committed_jacket())','row->managed->psy_known!=bag->psy_health_bits.has_value()',
-        'prepare_sleep(step,hours,before_game,bag->psy_health_bits)','std::optional<u32> resulting_psy;',
-        'row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()','commit_sleep(step,before_game,after_game,resulting_psy)',
+ordered(reg,'bag->wounds->rows.empty()','bag->metabolism->radiation_bits','bag->belt&&!bag->medusa_clock','bool(bag->native_worn)!=bool(row->participant->committed_jacket())','row->managed->psy_known!=bag->psy_health_bits.has_value()',
+        'prepare_sleep(step,hours,before_game,bag->psy_health_bits,bag->belt,bag->medusa_clock)','std::optional<u32> resulting_psy;',
+        'row->managed->psy_known!=prepared.bag.psy_health_bits.has_value()','commit_sleep(step,before_game,after_game,resulting_psy,resulting_clock)',
         'native_hp=row->participant->actor_->GetfHealth()','living_health(native_hp)','get_killer_id()!=UINT16_MAX','set_health(native_hp)',
         'row->actor->get_health()!=native_hp',
         'sleep_inventory(*row,step)','resulting_psy.has_value()!=prepared.bag.psy_health_bits.has_value()',
-        'actual->psy_health_bits!=resulting_psy','expected.psy_health_bits=resulting_psy','*actual==expected')
+        'actual->psy_health_bits!=resulting_psy','expected.psy_health_bits=resulting_psy','expected.medusa_clock=resulting_clock','*actual==expected')
 assert 'psy_health_bits.reset()' not in reg
 assert 'pending_inventory::managed_checkpoint_state(*state)' in reg
 assert 'set_health(*hp*.001f)' not in reg
@@ -110,7 +110,7 @@ ordered(frame,"const auto hp=r->participant->actor_->GetfHealth()","guest_motion
 remote=read("adapters/openxray16/remote_active_role_registry.inc")
 ordered(remote,"frame_authenticated_managed","native_hp=r->participant->actor_->GetfHealth()","r->actor->apply({actual->body,actual->pitch},native_hp)",
         "r->managed->solved=*solved","remote_live_checkpoint_images","native_hp=r->participant->actor_->GetfHealth()","set_health(native_hp)","get_health()!=native_hp")
-print('MANAGED_SLEEP_WORN_SOURCE_OK neutral original worn outfit is reborrowed before/after the stock time skip, exact unchanged equipment, same real CActor/CSE health, unsupported belt clock refused')
+print('MANAGED_SLEEP_WORN_SOURCE_OK neutral original worn outfit is reborrowed before/after the stock time skip, exact unchanged equipment, same real CActor/CSE health, only verified per-owner belt clock')
 print('MANAGED_SLEEP_PSY_SOURCE_OK exact original elapsed stock psyche recovery for each known durable V6 guest, same private consumed clock, no legacy profile upgrade')
 
 # Optional original user-provided archives: inspect in place only. The

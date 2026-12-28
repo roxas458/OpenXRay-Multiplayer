@@ -11,6 +11,7 @@
 #include "oxrmp/managed_metabolism.hpp"
 #include "oxrmp/managed_survival.hpp"
 #include "managed_sleep_condition.hpp"
+#include "oxrmp/managed_medusa_belt.hpp"
 namespace oxrmp::guest_motion {struct SolvedBody;}
 namespace oxrmp::managed_projectile {struct Impact;struct ArmorImpact;}
 namespace oxrmp::managed_zone_damage {struct Impact;}
@@ -158,11 +159,12 @@ class HostParticipant final {
         u8 hours{};
         managed_sleep_condition::Source source;
         bool durable_psy{};
+        u16 belt{};std::optional<managed_medusa_belt::Clock> belt_clock;
         const CCustomOutfit* armor{}; // actual committed private outfit, reborrow before the stock skip
     };
     std::optional<SleepCondition> sleep_condition_;
-    bool prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy) noexcept;
-    bool commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy) noexcept;
+    bool prepare_sleep(u64 step,u8 hours,u64 before_game,std::optional<u32> saved_psy,u16 belt,const std::optional<managed_medusa_belt::Clock>& clock) noexcept;
+    bool commit_sleep(u64 step,u64 before_game,u64 after_game,std::optional<u32>& resulting_psy,std::optional<managed_medusa_belt::Clock>& resulting_clock) noexcept;
     void cancel_sleep() noexcept {sleep_condition_.reset();}
     bool metabolism_clock_bound_{}; // shared genuine wound/game clock, no independent time source
     bool psy_clock_bound_{}; // exact known V6 psyche uses the SAME consumed condition clock

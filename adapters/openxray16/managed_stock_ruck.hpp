@@ -439,13 +439,14 @@ public:
     };
     // This exact stock bag/custody owns the only per-role radiation pulse.
     // Preview changes neither the real local slot nor the saved clock.
-    std::optional<MedusaTick> plan_medusa_tick(float seconds)const{
+    std::optional<MedusaTick> plan_medusa_tick(float seconds,unsigned sleep_hours=0)const{
         if(!medusa_clock_bound_||!shape(se_))return {};
         const auto layout=stock_layout();if(!layout)return {};
         const auto belt=layout->belt?units_[*layout->belt].logical:0u;
         if(!medusa_clock_)return belt?std::nullopt:std::optional<MedusaTick>{MedusaTick{}};
         const auto rate=private_medusa_belt_rate(&actor_);if(!rate)return {};
-        const auto tick=managed_medusa_belt::advance(*medusa_clock_,seconds,*rate);if(!tick)return {};
+        const auto tick=sleep_hours?managed_medusa_belt::advance_sleep(*medusa_clock_,seconds,sleep_hours,*rate):
+            managed_medusa_belt::advance(*medusa_clock_,seconds,*rate);if(!tick)return {};
         return MedusaTick{medusa_clock_,tick->next,u16(belt),tick->due};
     }
     bool commit_medusa_tick(const MedusaTick& tick){

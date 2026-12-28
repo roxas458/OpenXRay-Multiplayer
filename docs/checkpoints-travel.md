@@ -128,3 +128,10 @@ to be overwritten. Normal original stock basename semantics remain
 unchanged; no extra duplicate local save is fabricated on failure. The
 source regressions and packet fixture have not been compiled or run
 against the user's Windows game.
+
+For a party with saved personal profiles, a map arrival must be the next
+actual CLevel birth **and** the next completed stock load after its retained
+source reader. Matching the original arrival bytes and graph/node alone is
+not enough. This applies when all guests already had profiles, not only
+while an unused first-admission receipt is carried. A skipped or reused
+reader cannot open the next writer or publish a stale party for reconnect.
