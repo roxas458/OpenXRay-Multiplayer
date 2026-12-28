@@ -63,7 +63,8 @@ inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell
             auto* entry=list->AddItem();auto* font=entry->GetFont();
             const auto prefix=single_cell?journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"):
                 journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P");
-            const auto label=std::string(prefix)+std::to_string(rows.stock_targets[n].peer);
+            auto label=std::string(prefix)+std::to_string(rows.stock_targets[n].slot);
+            if(!rows.stock_targets[n].nickname.empty())label+=" ("+rows.stock_targets[n].nickname+")";
             const auto text=dialogue_view::for_font(label,font&&font->IsMultibyte(),ru);
             entry->SetText(text.c_str());entry->SetTAG(stock_transfer_tag+static_cast<u32>(n));entry->SetTextColor(0xffb0e6cbu);
         }

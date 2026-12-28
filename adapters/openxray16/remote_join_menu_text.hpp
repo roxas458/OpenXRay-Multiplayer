@@ -42,7 +42,7 @@ inline const char* text(Result r,bool ru){
     switch(r){
     OXRMP_REMOTE_LINE(idle,"Ожидание приглашения.","Waiting for an invitation.")
     OXRMP_REMOTE_LINE(off,"Проверка только в главном меню.","Preflight requires the cold title menu.")
-    OXRMP_REMOTE_LINE(invalid_endpoint,"Неверный адрес частной сети или порт.","Invalid private LAN address or port.")
+    OXRMP_REMOTE_LINE(invalid_endpoint,"Нужен LAN IPv4 хоста, не 127.0.0.1, и корректный порт.","Enter the host LAN IPv4 (not 127.0.0.1) and a valid port.")
     OXRMP_REMOTE_LINE(invalid_invite,"Код приглашения неверный.","Invalid invitation.")
     OXRMP_REMOTE_LINE(connecting,"Проверяем локальный мир и связь...","Checking local world and connection...")
     OXRMP_REMOTE_LINE(authenticating,"Проверяем приглашение и подлинность хоста...","Authenticating the invitation and host...")

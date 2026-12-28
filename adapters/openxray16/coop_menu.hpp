@@ -118,7 +118,13 @@ class Dialog final: public CUIDialogWnd {
         remote_load_wait_=false;remote_flow_.cancel();remote_invite_.clear();remote_address_.clear();remote_port_=0;
         displayed_saved_members_.clear();
         for(auto* row:saved_choice_buttons_)if(row){row->Show(false);row->Enable(false);}
-        remote_shown_=remote_join_menu::Result::off;
+        // The cancellation status is written by its caller. Do not have the
+        // next idle tick overwrite it or leave old transfer progress visible.
+        remote_shown_=remote_flow_.result();
+        if(remote_panel_==1){
+            world_assets_->SetText(remote_join_menu::invite_empty(ru_));
+            map_assets_->SetText("");
+        }
     }
     void remote_status(const char* line){status_->SetTextColor(0xffe9cf95);status_->SetText(line);}
     bool remote_endpoint(menu_session::Settings& cfg) const {
@@ -128,7 +134,12 @@ class Dialog final: public CUIDialogWnd {
     void remote_controls(){
         unsigned panel=0;menu_session::Settings cfg;
         if(campaign_&&entry_!=Entry::settings){
-            if(!g_pGameLevel&&(entry_==Entry::join||entry_==Entry::continue_campaign)&&remote_endpoint(cfg))panel=1;
+            const bool cold_guest=!g_pGameLevel&&(entry_==Entry::join||entry_==Entry::continue_campaign);
+            // A normal native campaign Join remains on the authenticated
+            // preflight screen while the user is still editing their IP or
+            // port (including the default loopback). Only the explicit
+            // legacy playtest may switch into the old local probe.
+            if(cold_guest&&(!probe_controls_||remote_endpoint(cfg)))panel=1;
             else if(g_pGameLevel&&(entry_==Entry::create||entry_==Entry::continue_campaign)&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
@@ -142,7 +153,10 @@ class Dialog final: public CUIDialogWnd {
                 probe_controls_?dropin_menu::probe_label(ru_):menu_text::client(ru_));
             latency_->Show(!probe_controls_&&!panel);
             if(!panel&&!probe_controls_){world_assets_->SetText(menu_text::localhost(ru_));map_assets_->SetText(menu_text::lan(ru_));help_->SetText(menu_text::world(ru_));}
-            else if(panel==1){world_assets_->SetText(remote_join_menu::invite_empty(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));}
+            else if(panel==1){
+                world_assets_->SetText(remote_join_menu::invite_empty(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));
+                remote_status(remote_join_menu::text(remote_shown_,ru_));
+            }
             else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));}
         }
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
@@ -229,7 +243,7 @@ class Dialog final: public CUIDialogWnd {
             const bool exact=remote_flow_.verified_only()&&!g_pGameLevel&&campaign_&&remote_address_==cfg.address&&remote_port_==cfg.port;
             if(exact&&!save_name(false))return;
             remote_load_wait_=exact&&remote_probe_.reserve_verified_scene(true);
-            release_edit();
+            map_assets_->SetText("");release_edit();
             if(!remote_load_wait_){
                 stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));
                 remote_status(remote_join_menu::map_refused(ru_));
@@ -275,7 +289,7 @@ class Dialog final: public CUIDialogWnd {
         remote_controls();
         if(remote_panel_==1){
             menu_session::Settings cfg;
-            if((remote_flow_.busy()||remote_flow_.verified_only())&&
+            if((remote_load_wait_||remote_flow_.busy()||remote_flow_.verified_only())&&
                (!remote_endpoint(cfg)||remote_address_!=cfg.address||remote_port_!=cfg.port)){
                 stop_remote_guest();remote_status(remote_join_menu::text(remote_join_menu::Result::changed,ru_));return;
             }
@@ -291,7 +305,8 @@ class Dialog final: public CUIDialogWnd {
             if(state==remote_join_menu::Result::transferring){
                 const auto total=remote_flow_.total();
                 if(total){const auto percent=100*remote_flow_.received()/total;map_assets_->SetText((std::to_string(percent)+"%").c_str());}
-            }
+                else map_assets_->SetText("");
+            }else map_assets_->SetText("");
         }else if(remote_panel_==2){
             auto& host=remote_join_menu::host_transfer();host.tick();const auto state=host.state();
             if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
@@ -402,6 +417,12 @@ class Dialog final: public CUIDialogWnd {
         remote_controls();
         if(role==Role::client&&remote_panel_==1){start_remote_guest();return;}
         if(role==Role::client&&remote_panel_==2)return;
+        // A live level cannot enter a cold signed checkpoint route. Do
+        // not tear down the current campaign merely to fall through to the
+        // unpaired legacy client transport. Keep the stock world intact.
+        if(role==Role::client&&campaign_&&!probe_controls_){
+            error_=true;remote_status(remote_join_menu::text(remote_join_menu::Result::off,ru_));return;
+        }
         stop_remote_guest();
         // Explicit role selection cancels an earlier host's automatic
         // continuation. A real stock Level retirement is handled separately.

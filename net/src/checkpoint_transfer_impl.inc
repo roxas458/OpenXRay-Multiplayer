@@ -1205,6 +1205,21 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
 #include "checkpoint_native_scene_detail_impl.inc"
 #include "checkpoint_native_scene_death_impl.inc"
 #include "checkpoint_native_party_impl.inc"
+// Check the old host row before dispatching queued packets, not only
+// after they have had a chance to refresh activity/proof in the receive
+// handlers. This uses precisely the same expiry rules as outgoing flush;
+// it does not mint a new lease from a stalled host poll.
+bool checkpoint_host_row_current(const ENetPeer* peer,const CheckpointPeer& row,Clock::time_point now)const{
+    namespace ct=checkpoint_transfer;
+    if(!peer||peer->host!=checkpoint_socket()||!checkpoint_source_current()||!row.link.mark().alive())return false;
+    const auto allowed=row.phase==ct::Phase::selected&&!row.auth?ct::selected_timeout:ct::idle_timeout;
+    if(now<row.started||(now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now))||now<row.activity||
+       (!row.load.reserved()&&!row.context_hold.reserved()&&now-row.activity>=allowed)||!row.load.current(now,false)||
+       !row.context_hold.current(now,false)||!checkpoint_late_first_host_open(row,now)||
+       !row.native.current(now)||!checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||
+       !checkpoint_actor_row_open(row,now)||peer->state!=ENET_PEER_STATE_CONNECTED)return false;
+    return true;
+}
 bool service_checkpoint_transfer(const ENetEvent& e){
     namespace ct=checkpoint_transfer;
     try{
@@ -1234,6 +1249,12 @@ bool service_checkpoint_transfer(const ENetEvent& e){
         std::unique_ptr<ENetPacket,decltype(&enet_packet_destroy)> packet(e.packet,&enet_packet_destroy);
         if(!packet||packet->dataLength>ct::packet_limit){
             if(server){checkpoint_drop(e.peer);return true;}return false;
+        }
+        if(server){
+            const auto found=checkpoint_peers.find(e.peer);
+            if(found==checkpoint_peers.end()||!checkpoint_host_row_current(e.peer,found->second,Clock::now())){
+                checkpoint_drop(e.peer);return true;
+            }
         }
         if(remote_native_motion::wire::prefix(packet->data,packet->dataLength)){
             if(service_checkpoint_motion(e,packet->data,packet->dataLength))return true;
@@ -1337,12 +1358,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
     for(auto it=checkpoint_peers.begin();it!=checkpoint_peers.end();){
         auto current=it++;auto* peer=current->first;auto& row=current->second;
         try{
-            const auto allowed=row.phase==ct::Phase::selected&&!row.auth?ct::selected_timeout:ct::idle_timeout;
-            if(now<row.started||(now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now))||now<row.activity||
-               (!row.load.reserved()&&!row.context_hold.reserved()&&now-row.activity>=allowed)||!row.load.current(now,false)||
-               !row.context_hold.current(now,false)||!checkpoint_late_first_host_open(row,now)||
-               !row.native.current(now)||!checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||
-               !checkpoint_actor_row_open(row,now)||peer->state!=ENET_PEER_STATE_CONNECTED){checkpoint_drop(peer);continue;}
+            if(!checkpoint_host_row_current(peer,row,now)){checkpoint_drop(peer);continue;}
             if(row.phase==ct::Phase::waiting||row.phase==ct::Phase::selected)continue;
             const auto* grant=checkpoint_host_grant(row);if(!grant){checkpoint_drop(peer);continue;}
             bool sent=false;

@@ -25,7 +25,8 @@ ordered(wire,"checkpoint_guest_frame(","ct::world_matches","checkpoint_phase=ct:
         "frame->offset!=checkpoint_received_bytes","frame->bytes.size()!=expected","checkpoint_receive_hash.update","frame->op==ct::Op::end","ct::valid_header",
         "checkpoint_receive_receipt!=checkpoint_selected->offer.base.receipt","checkpoint_receive_hash.finish()!=checkpoint_selected->digest","checkpoint_image=std::move",
         "grant->sign(ra::Direction::guest_to_host","Phase::verified","frame->op==ct::Op::confirmed","Phase::complete","frame->op==ct::Op::pulse","checkpoint_live->live()")
-ordered(wire,"void flush_checkpoint_transfer(","checkpoint_source_current()","checkpoint_revoke()","ct::hard_timeout","checkpoint_host_grant","ct::Op::begin",
+ordered(wire,"bool checkpoint_host_row_current(","ct::hard_timeout","bool service_checkpoint_transfer(","checkpoint_host_row_current(e.peer,found->second,Clock::now())")
+ordered(wire,"void flush_checkpoint_transfer(","checkpoint_source_current()","checkpoint_revoke()","checkpoint_host_row_current(peer,row,now)","checkpoint_host_grant","ct::Op::begin",
         "budget<6","ct::chunk_bytes","ct::Op::chunk","ct::Op::end","ct::Op::confirmed")
 assert "bulk_room(peer,body.size()+32)" in wire and "grant.sign(ra::Direction::host_to_guest" in wire and "grant.verify(direction" in wire
 ordered(host,"if(p_->checkpoint_only){","checkpoint_client_current(poll_at)","service_checkpoint_transfer","flush_checkpoint_transfer","never ordinary/OB/OV dispatch", "if(p_->dropin&&!p_->server")

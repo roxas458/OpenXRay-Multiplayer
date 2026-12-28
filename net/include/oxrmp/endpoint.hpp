@@ -245,6 +245,8 @@ public:
     // Read-only actual current attached member's stable party display slot.
     // Includes durable absent slot reservations; never compact live peers.
     std::optional<std::uint8_t> checkpoint_native_member_slot(const observer_control::Lease&,const personal::Binding&)const noexcept;
+    // Optional authenticated nickname for the SAME current private display slot.
+    std::string checkpoint_native_member_nickname(const observer_control::Lease&,const personal::Binding&)const;
 
     void publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>&,
         std::uint64_t actual_host_model,const std::string& actual_host_name);

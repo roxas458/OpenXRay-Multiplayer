@@ -21,10 +21,12 @@ require(client,'now-started>=ct::hard_timeout&&!checkpoint_native_guest_continua
         '!checkpoint_native.current(now)','!checkpoint_load.current(now,true)','!checkpoint_context_hold.current(now,true)',
         '!checkpoint_motion_guest_open(now)','!checkpoint_guest_actor_open(now)','checkpoint_live&&checkpoint_live->live()')
 host=section('void flush_checkpoint_transfer(','bool service_checkpoint_transfer(') if wire.find('bool service_checkpoint_transfer(')>wire.find('void flush_checkpoint_transfer(') else wire[wire.index('void flush_checkpoint_transfer('):]
-require(host,'now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now)',
-        'checkpoint_source_current()','checkpoint_revoke()','!row.native.current(now)','!checkpoint_motion_host_open(row,now)',
+host_current=section('bool checkpoint_host_row_current(','bool service_checkpoint_transfer(')
+require(host_current,'now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now)',
+        'checkpoint_source_current()','!row.native.current(now)','!checkpoint_motion_host_open(row,now)',
         '!checkpoint_pending_link_open(row,now)','!checkpoint_actor_row_open(row,now)','!row.context_hold.current(now,false)',
-        'peer->state!=ENET_PEER_STATE_CONNECTED','checkpoint_drop(peer)')
+        'peer->state!=ENET_PEER_STATE_CONNECTED')
+require(host,'checkpoint_source_current()','checkpoint_revoke()','checkpoint_host_row_current(peer,row,now)','checkpoint_drop(peer)')
 # The only deadline exception is a live installed real role on the same socket
 # and immutable selection, with exact current signed ACK/native source proof.
 guest=section('bool checkpoint_native_guest_continuation(','bool checkpoint_pending_link_open(')
@@ -46,4 +48,28 @@ require(host_gate,'peer->host!=checkpoint_listener','peer->state!=ENET_PEER_STAT
 for src in (guest,host_gate):
     assert 'at.store' not in src and 'changed=' not in src and 'heartbeat=' not in src
 assert wire.count('ct::hard_timeout')==2
+# The receive loop must expire the host row using the same read-only
+# predicate as flush BEFORE any queued message can update row.activity.
+# This matters after a stalled host poll: a queued selection/auth response
+# could otherwise refresh an old 120 s/15 s lease before expiry ran.
+receive=section('bool service_checkpoint_transfer(','bool flush_checkpoint_pending_link(')
+gate=host_current
+ordered=(
+    'std::unique_ptr<ENetPacket',
+    'if(server)',
+    'checkpoint_peers.find(e.peer)',
+    'checkpoint_host_row_current(e.peer,found->second,Clock::now())',
+    'checkpoint_drop(e.peer)',
+    'remote_native_motion::wire::prefix',
+    'checkpoint_host_frame',
+)
+at=0
+for token in ordered:
+    at=receive.index(token,at)+len(token)
+assert 'checkpoint_host_row_current(peer,row,now)' in host
+for token in ('ct::selected_timeout','ct::idle_timeout','ct::hard_timeout','now<row.started','now<row.activity',
+              'row.load.reserved()','row.context_hold.reserved()','row.link.mark().alive()'):
+    assert token in gate,token
+for token in ('row.activity=','row.started=','at.store','heartbeat='):
+    assert token not in gate,token
 print('CHECKPOINT_NATIVE_ENDURANCE_SOURCE_OK long active native role only; exact socket/credential/receipt/role/ACK fences retained; pending deadlines unchanged')

@@ -61,6 +61,7 @@ CHECKS = (
     ("check_common_archive_hot_cache.py", ""),
     ("check_remote_native_sleep_source.py", ""),
     ("check_managed_menu_inputs.py", ""),
+    ("check_native_menu_safe_join.py", ""),
     ("check_native_coop_submenu.py", "positional"),
     ("check_live_host_menu.py", "positional"),
     ("check_dropin_menu_failure_containment.py", ""),
@@ -446,6 +447,7 @@ CHECKS = (
     ("check_remote_weapon_bag_display.py", ""),
     ("check_host_stacked_gift.py", "positional"),
     ("check_host_ruck_transfer_ui.py", "flag"),
+    ("check_host_gift_party_slot.py", ""),
     ("check_observer_journal_supersession.py", ""),
     ("journal_clear_fence.py", ""),
 )

@@ -524,6 +524,7 @@ void remote_host_transfer_begin(Row& r,u64 step){
     const auto intent=*active.host_menu_transfer;active.host_menu_transfer.reset();
     const auto deny=[&]{remote_host_transfer_notice(intent.russian,false);};
     if(managed_action_now()>intent.expires||!r.managed->role_life.mark().same(intent.role)||!r.managed->ruck->pickup_bag().same(intent.bag)||
+       endpoint_.checkpoint_native_member_slot(r.lease,r.member)!=std::optional<std::uint8_t>{intent.slot}||
        !remote_host_transfer_target(r,step,true,intent.kind)||!remote_inventory_peers(r,step)){deny();return;}
     auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(intent.item));auto* item=obj?smart_cast<CInventoryItem*>(obj):nullptr;
     const auto before=remote_inventory_capture(r,step);auto& bag=*r.managed->ruck;

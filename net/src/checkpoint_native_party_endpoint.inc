@@ -25,6 +25,19 @@ std::optional<std::uint8_t> Endpoint::checkpoint_native_member_slot(const observ
         return slot;
     }catch(...){return {};}
 }
+std::string Endpoint::checkpoint_native_member_nickname(const observer_control::Lease& lease,const personal::Binding& member)const{
+    namespace pn=native_player_names;
+    try{
+        if(!checkpoint_native_member_slot(lease,member))return {};
+        const auto* row=p_->checkpoint_remote_peer(lease);
+        if(!row||!p_->checkpoint_scene_host_open(*row,Clock::now())||!row->control.lane||
+           !observer_action::same(row->control.lane->member,member))return {};
+        const auto& own=row->control.party_subscription;
+        auto ack=row->control.lane->acknowledged->frame;ack.op=native_guest_role::Op::acknowledge;
+        if(!own||!pn::valid(*own)||!pn::follows(own->ack,ack)||!valid_nickname(own->nickname))return {};
+        return own->nickname;
+    }catch(...){return {};}
+}
 void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>& actual,
         std::uint64_t actual_host_model,const std::string& actual_host_name){
     namespace rp=remote_live_scene::party;namespace rs=remote_live_scene;
