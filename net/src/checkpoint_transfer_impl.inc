@@ -731,17 +731,36 @@ static bool checkpoint_peer_address(const ENetPeer* peer){
     char address[16]{};
     return peer&&enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&local_ipv4(address);
 }
+// Enqueue the very same canonical bytes that were signed. Nothing advances
+// if admission, signing, or ENet enqueue fails.
+bool checkpoint_send_ready(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
+        Bytes body,bool& sent){
+    namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;
+    if(body.empty())return false;
+    const auto tag=grant.sign(ra::Direction::host_to_guest,row.serial+1,body.data(),body.size());
+    if(!tag||!ct::wire::append_tag(body,*tag)||!send_bytes(peer,body))return false;
+    ++row.serial;row.activity=Clock::now();sent=true;return true;
+}
 bool checkpoint_signed_send(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
         checkpoint_transfer::Op op,const Bytes& bytes,bool& sent){
-    namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;sent=false;
+    namespace ct=checkpoint_transfer;sent=false;
     if(!row.selected||row.serial==UINT64_MAX)return false;
     ct::Data frame{op,row.selected->offer.token,row.serial+1,row.offset,bytes};
-    const auto body=ct::wire::payload(frame);if(body.empty())return false;
-    if(!bulk_room(peer,body.size()+32))return true; // do not build a queued unbounded file
-    const auto tag=grant.sign(ra::Direction::host_to_guest,frame.serial,body.data(),body.size());
-    if(!tag)return false;frame.tag=*tag;
-    if(!send_bytes(peer,ct::wire::encode(frame)))return false;
-    ++row.serial;row.activity=Clock::now();sent=true;return true;
+    auto body=ct::wire::payload(frame);if(body.empty())return false;
+    if(!bulk_room(peer,body.size()+32))return true;
+    return checkpoint_send_ready(peer,row,grant,std::move(body),sent);
+}
+bool checkpoint_signed_chunk(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
+        const Bytes& image,std::size_t size,bool& sent){
+    namespace ct=checkpoint_transfer;sent=false;
+    if(!row.selected||row.serial==UINT64_MAX||!ct::valid_chunk_size(row.offset,size)||
+       row.offset>=image.size()||size>image.size()-row.offset)return false;
+    // A throttled peer retries on future polls, without repeatedly copying a
+    // chunk that cannot yet fit in the reserved, MTU-aware reliable span.
+    if(!bulk_room(peer,ct::wire::signed_header+size+32))return true;
+    auto body=ct::wire::chunk_payload(row.selected->offer.token,row.serial+1,row.offset,
+        image.data()+static_cast<std::size_t>(row.offset),size);
+    return checkpoint_send_ready(peer,row,grant,std::move(body),sent);
 }
 bool checkpoint_signed_receive(const checkpoint_transfer::Data& frame,const remote_member_auth::Grant& grant,
         remote_member_auth::Direction direction)const{
@@ -1373,9 +1392,8 @@ void flush_checkpoint_transfer(Clock::time_point now){
                 // the per-poll work and actual ENet reliable span are bounded.
                 for(unsigned budget=0;budget<6&&row.offset<image.size();++budget){
                     if(!checkpoint_source_current()){failed=true;break;}
-                    const auto size=std::min<std::uint64_t>(ct::chunk_bytes,image.size()-row.offset);
-                    Bytes part(image.begin()+static_cast<std::size_t>(row.offset),image.begin()+static_cast<std::size_t>(row.offset+size));
-                    if(!checkpoint_signed_send(peer,row,*grant,ct::Op::chunk,part,sent)){failed=true;break;}
+                    const auto size=std::min(ct::chunk_bytes,image.size()-static_cast<std::size_t>(row.offset));
+                    if(!checkpoint_signed_chunk(peer,row,*grant,image,size,sent)){failed=true;break;}
                     if(!sent)break;row.offset+=size;
                 }
                 if(failed){checkpoint_drop(peer);continue;}

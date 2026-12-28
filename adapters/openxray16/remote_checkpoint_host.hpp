@@ -162,6 +162,10 @@ class HostTransfer final {
     }
 public:
     HostState state()const noexcept{return state_;}
+    // Weak view identity only. A stale UI click cannot close a replacement session.
+    lifetime::Mark menu_listener_mark()const noexcept{
+        return state_==HostState::offering&&listener_life_?listener_life_->mark():lifetime::Mark{};
+    }
     void stop()noexcept{resume_.reset();next_resume_={};close(HostState::off);}
     // The real native Level can retire on a stock save/load/travel. An
     // explicitly cancelled menu session instead calls stop() and forgets

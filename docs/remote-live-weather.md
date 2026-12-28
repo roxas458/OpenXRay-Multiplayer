@@ -64,3 +64,14 @@ acceptance remains: one uncovered marked survivor and one sheltered
 guest, a fully settled final effect, one short fade for that survivor
 only, no fade on terminal common rollback, and no new fade on rapid
 reconnect or repeated packet. The original host visual remains unchanged.
+
+### Clock changes with unchanged weather
+
+The host samples the actual stock sky and campaign day clocks separately.
+A scripted skip or an accepted sleep can move a clock without changing the
+weather cycle or descriptor pair. On a large discontinuity the host publishes
+the observed pair at the next eligible probe (200 ms publication floor)
+rather than waiting for its regular 400 ms update. Normal midnight, paused
+or independently scaled clocks do not on their own increase traffic. This
+changes presentation timing only: it neither executes a sleep nor edits
+any guest save or game clock. A Windows host/guest sleep test is still needed.

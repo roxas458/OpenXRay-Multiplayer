@@ -277,6 +277,10 @@ enum class Op:std::uint8_t {hello=1,selection,begin,chunk,end,complete,confirmed
     native_context_reserve,native_context_reserved,native_context_started,native_context_resume,native_context_rechecked,native_context_seen,
     native_late_first_notice,native_late_first_ack};
 struct Data {Op op;bootstrap::Token token;std::uint64_t serial{},offset{};Bytes bytes;Digest tag{};};
+inline bool valid_chunk_size(std::uint64_t offset,std::size_t size)noexcept{
+    constexpr auto maximum=checkpoint_size::compressed_max+checkpoint_size::header_bytes;
+    return size&&size<=chunk_bytes&&offset<=maximum&&size<=maximum-offset;
+}
 inline bool valid(const Data& f){
     if(f.op<Op::begin||f.op>Op::native_late_first_ack||!bootstrap::wire::codec::token_ok(f.token)||!f.serial||
        f.offset>checkpoint_size::compressed_max+checkpoint_size::header_bytes)return false;
@@ -309,7 +313,7 @@ inline bool valid(const Data& f){
         const auto* offer=std::get_if<bootstrap::Offer>(&*typed);
         return offer&&offer->basis==bootstrap::Basis::live_after_save;
     }
-    return f.op==Op::chunk?!f.bytes.empty()&&f.bytes.size()<=chunk_bytes&&f.bytes.size()<=checkpoint_size::compressed_max+checkpoint_size::header_bytes-f.offset:f.bytes.empty();
+    return f.op==Op::chunk?valid_chunk_size(f.offset,f.bytes.size()):f.bytes.empty();
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
@@ -342,13 +346,29 @@ inline std::optional<Selection> selection(const std::uint8_t* d,std::size_t n){
 }
 // Authentication covers the entire canonical fixed header, offset, length
 // and actual bytes. The tag is appended only after a local Grant signs.
+inline Bytes signed_prefix(Op op,const bootstrap::Token& token,std::uint64_t serial,std::uint64_t offset,std::size_t size){
+    Bytes out;out.reserve(signed_header+size+Digest{}.size());
+    out.insert(out.end(),{'O','T',1,std::uint8_t(op)});c::put_token(out,token);
+    c::put(out,serial,8);c::put(out,offset,8);c::put(out,size,2);return out;
+}
 inline Bytes payload(const Data& f){
     if(!valid(f))return {};
-    Bytes out{'O','T',1,std::uint8_t(f.op)};c::put_token(out,f.token);c::put(out,f.serial,8);
-    c::put(out,f.offset,8);c::put(out,f.bytes.size(),2);out.insert(out.end(),f.bytes.begin(),f.bytes.end());return out;
+    auto out=signed_prefix(f.op,f.token,f.serial,f.offset,f.bytes.size());
+    out.insert(out.end(),f.bytes.begin(),f.bytes.end());return out;
 }
-inline Bytes encode(const Data& f){auto out=payload(f);if(out.empty()||!checkpoint_digest::valid(f.tag))return {};
-    out.insert(out.end(),f.tag.begin(),f.tag.end());return out;}
+// The selected host image is immutable for the duration of this call. Copy
+// directly into the canonical buffer; there is no intermediate owning piece.
+inline Bytes chunk_payload(const bootstrap::Token& token,std::uint64_t serial,std::uint64_t offset,
+        const std::uint8_t* first,std::size_t size){
+    if(!first||!c::token_ok(token)||!serial||!valid_chunk_size(offset,size))return {};
+    auto out=signed_prefix(Op::chunk,token,serial,offset,size);
+    out.insert(out.end(),first,first+size);return out;
+}
+inline bool append_tag(Bytes& out,const Digest& tag){
+    if(out.size()<signed_header||out.size()>packet_limit-tag.size()||!checkpoint_digest::valid(tag))return false;
+    out.insert(out.end(),tag.begin(),tag.end());return true;
+}
+inline Bytes encode(const Data& f){auto out=payload(f);if(!append_tag(out,f.tag))return {};return out;}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
     if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_late_first_ack))return {};
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};

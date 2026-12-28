@@ -50,6 +50,22 @@ inline bool environment_phase_edge(const EnvironmentState& b,const EnvironmentSt
         a.soc_style!=b.soc_style||a.factor_milli!=b.factor_milli||a.clock_factor_milli!=b.clock_factor_milli||!(a.shelter==b.shelter)||
         (!a.effect.empty()&&(a.remaining_ms>b.remaining_ms||(!a.remaining_ms&&b.remaining_ms)));
 }
+// Within the regular host publish window, distinguish a script/sleep clock
+// jump from natural ticks. Either stock clock may update first. Progress from
+// zero (same engine frame) up to its own rate is normal, including midnight.
+// A small backward rounding error is not an excursion to the next day.
+inline bool environment_clock_jump(const EnvironmentState& b,const EnvironmentState& a,std::uint64_t elapsed_ms)noexcept{
+    if(elapsed_ms>=400)return false; // regular snapshot already due; bounds all arithmetic below
+    const auto changed=[elapsed_ms](std::uint32_t before,std::uint32_t after,std::uint32_t factor){
+        if(before>=environment_day||after>=environment_day)return false;
+        const auto forward=(after+environment_day-before)%environment_day;
+        // Allow one 100ms observation tick of skew at the stock rate, and
+        // at least one game second for renderer rounding and clock skew.
+        const auto slack=(std::max)(std::uint64_t{1000},std::uint64_t(factor)/10);
+        return forward>elapsed_ms*factor/1000+slack&&environment_day-forward>slack;
+    };
+    return changed(b.sky_ms,a.sky_ms,b.factor_milli)||changed(b.clock_ms,a.clock_ms,b.clock_factor_milli);
+}
 inline bool environment_label(const std::string& v){
     if(v.empty()||v.size()>48)return false;
     for(char c:v)if(!(c>='a'&&c<='z')&&!(c>='A'&&c<='Z')&&!(c>='0'&&c<='9')&&c!='_'&&c!='-')return false;

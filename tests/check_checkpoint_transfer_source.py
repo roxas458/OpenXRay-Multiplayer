@@ -27,7 +27,18 @@ ordered(wire,"checkpoint_guest_frame(","ct::world_matches","checkpoint_phase=ct:
         "grant->sign(ra::Direction::guest_to_host","Phase::verified","frame->op==ct::Op::confirmed","Phase::complete","frame->op==ct::Op::pulse","checkpoint_live->live()")
 ordered(wire,"bool checkpoint_host_row_current(","ct::hard_timeout","bool service_checkpoint_transfer(","checkpoint_host_row_current(e.peer,found->second,Clock::now())")
 ordered(wire,"void flush_checkpoint_transfer(","checkpoint_source_current()","checkpoint_revoke()","checkpoint_host_row_current(peer,row,now)","checkpoint_host_grant","ct::Op::begin",
-        "budget<6","ct::chunk_bytes","ct::Op::chunk","ct::Op::end","ct::Op::confirmed")
+        "budget<6","ct::chunk_bytes","checkpoint_signed_chunk(","if(!sent)break;row.offset+=size;","ct::Op::end","ct::Op::confirmed")
+# Backpressure on a slow connection must not allocate/copy even one chunk
+# until its full reliable span is admissible. Commit offset/serial after ENet.
+chunk=wire[wire.index("bool checkpoint_signed_chunk("):wire.index("bool checkpoint_signed_receive(")]
+ordered(chunk,"row.serial==UINT64_MAX","!bulk_room(peer,ct::wire::signed_header+size+32)","return true;",
+        "ct::wire::chunk_payload(","checkpoint_send_ready(")
+ready=wire[wire.index("bool checkpoint_send_ready("):wire.index("bool checkpoint_signed_send(")]
+ordered(ready,"grant.sign(ra::Direction::host_to_guest","ct::wire::append_tag(","send_bytes(peer,body)","++row.serial","sent=true")
+assert "ct::wire::encode" not in ready and "Bytes part(" not in wire
+ordered(core,"inline Bytes chunk_payload(","valid_chunk_size(","signed_prefix(","out.insert(")
+ordered(core,"inline bool append_tag(","checkpoint_digest::valid(tag)","out.insert(")
+assert "checkpoint_signed_chunk(" in wire[wire.index("void flush_checkpoint_transfer("):]
 assert "bulk_room(peer,body.size()+32)" in wire and "grant.sign(ra::Direction::host_to_guest" in wire and "grant.verify(direction" in wire
 ordered(host,"if(p_->checkpoint_only){","checkpoint_client_current(poll_at)","service_checkpoint_transfer","flush_checkpoint_transfer","never ordinary/OB/OV dispatch", "if(p_->dropin&&!p_->server")
 assert "request_native_guest_role" not in wire and "std::filesystem" not in wire and "std::filesystem" not in endpoint

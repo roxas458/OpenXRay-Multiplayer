@@ -85,7 +85,8 @@ inline void update(){
         s.effect=e.CurrentWeatherName.c_str();s.remaining_ms=static_cast<std::uint32_t>(std::llround(double((std::max)(0.f,e.wfx_time))*1000.));
     }
     if(party)s.shelter=read_shelter();
-    if(cache.accepted&&now-cache.last<400&&!environment_phase_edge(*cache.accepted,s))return;
+    if(cache.accepted&&now-cache.last<400&&!environment_phase_edge(*cache.accepted,s)&&
+       !environment_clock_jump(*cache.accepted,s,now-cache.last))return;
     const managed_scripted_emission::World source{epoch,level,native::ground_generation(),
         private_route_native::scene_serial(g_pGameLevel),managed_scripted_emission::native_load_serial()};
     const auto extras=party?cop_surge_presentation::current(source,s.effect=="fx_surge_day_3"):remote_live_weather::HostExtras{};

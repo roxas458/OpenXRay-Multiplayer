@@ -676,7 +676,7 @@ int main(){
         report.eligible={"0","1"};report.reviewed=changed.reviewed;offered=s.begin(report,now);CHECK(offered);
         reply=s.choose(report,offered->token,"0",now);CHECK(reply&&reply->resume&&s.finish_terminal(report,changed,*reply->resume)=="Partial");
     }
-    // Actual original Jupiter conditional terminal responses. Test both
+    // Actual original Jupiter and Zaton conditional terminal responses. Test both
     // canonical Boolean values for each topic; no response is announced
     // before native proof of the one committed original info portion.
     for(const auto& r:sd::flag_closing_rules)for(bool present:{false,true}){
@@ -702,6 +702,10 @@ int main(){
         actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
         report.effects={{"0",actual}};
         CHECK(sd::flag_closing_profile(r,r.profile)&&!sd::flag_closing_profile(r,"unknown"));
+        CHECK(sd::flag_closing_contact(r,r.level,r.profile,"stalker"));
+        CHECK(!sd::flag_closing_contact(r,r.level=="zaton"?"jupiter":"zaton",r.profile,"stalker"));
+        CHECK(!sd::flag_closing_contact(r,r.level,r.profile,"bandit"));
+        CHECK(!sd::flag_closing_contact(r,r.level,"unknown","stalker"));
         CHECK(sd::valid(report));auto offered=s.begin(report,now);CHECK(offered);
         const auto token=offered->token;auto reply=s.choose(report,token,"0",now);
         CHECK(reply&&reply->quest&&reply->quest->give_info==r.give&&reply->resume&&reply->resume->terminal&&

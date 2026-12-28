@@ -1301,10 +1301,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(const auto* rule=sd::flag_closing_rule(graph->id)){
             const auto& info=contact_match->owner->CharacterInfo();
             const auto profile=info.OXRMP_SpecificCharacterId();const auto faction=info.Community().id();
-            if(!s->managed||!g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"jupiter")||
-               typeid(*contact_match->object)!=typeid(CAI_Stalker)||!profile.c_str()||
-               !sd::flag_closing_profile(*rule,profile.c_str())||
-               !faction.c_str()||std::strcmp(faction.c_str(),"stalker"))continue;
+            if(!s->managed||!g_pGameLevel||!Level().name().c_str()||
+               typeid(*contact_match->object)!=typeid(CAI_Stalker)||!profile.c_str()||!faction.c_str()||
+               !sd::flag_closing_contact(*rule,Level().name().c_str(),profile.c_str(),faction.c_str()))continue;
         }
         if(graph->id==stock_kovalsky::topic){
             const auto& info=contact_match->owner->CharacterInfo();

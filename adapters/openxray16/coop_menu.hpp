@@ -52,6 +52,16 @@ class Dialog final: public CUIDialogWnd {
     remote_join_menu::InviteEntry remote_invite_;
     bool remote_load_wait_{};
     unsigned remote_panel_{}; // 1 cold guest, 2 currently verified native host
+    enum class GuestAction { join,cancel,open_map };
+    GuestAction displayed_guest_action_=GuestAction::join;
+    remote_join_menu::HostState displayed_host_state_=remote_join_menu::HostState::off;
+    lifetime::Mark displayed_listener_,close_listener_;
+    std::chrono::steady_clock::time_point close_until_{};
+    bool displayed_close_{};
+    bool close_armed(const lifetime::Mark& mark)const noexcept{
+        return close_listener_.same(mark)&&std::chrono::steady_clock::now()<close_until_;
+    }
+    void clear_close_request()noexcept{close_listener_={};close_until_={};displayed_close_=false;}
     std::string remote_address_;
     std::uint16_t remote_port_{};
     remote_join_menu::Result remote_shown_=remote_join_menu::Result::off;
@@ -143,7 +153,7 @@ class Dialog final: public CUIDialogWnd {
             else if(g_pGameLevel&&(entry_==Entry::create||entry_==Entry::continue_campaign)&&native::is_host()&&party_rollback::host_package_requested())panel=2;
         }
         if(panel!=remote_panel_){
-            stop_remote_guest();
+            stop_remote_guest();clear_close_request();
             if(panel)stop_probe();
             remote_panel_=panel;
             host_shown_=remote_join_menu::HostState::off;
@@ -157,7 +167,7 @@ class Dialog final: public CUIDialogWnd {
                 world_assets_->SetText(remote_join_menu::invite_empty(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));
                 remote_status(remote_join_menu::text(remote_shown_,ru_));
             }
-            else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::guest_hint(ru_));}
+            else if(panel==2){world_assets_->SetText(remote_join_menu::host_hint(ru_));map_assets_->SetText("");help_->SetText(remote_join_menu::host_controls_hint(ru_));}
         }
         remote_button_->Show(panel!=0);remote_button_->Enable(panel!=0);
         invite_button_->Show(panel!=0);invite_button_->Enable(panel!=0);
@@ -175,10 +185,11 @@ class Dialog final: public CUIDialogWnd {
             saved_member_button_->SetText(remote_join_menu::saved_label(ru_));
             if(saved_available)map_assets_->SetText("");
             const bool verified=remote_flow_.verified_only();
-            remote_button_->SetText(remote_load_wait_?remote_join_menu::cancel_label(ru_):
-                verified?remote_join_menu::open_map_label(ru_):
-                remote_flow_.busy()?remote_join_menu::cancel_label(ru_):remote_join_menu::check_label(ru_));
-            join_->SetText(remote_load_wait_?remote_join_menu::cancel_label(ru_):
+            const bool cancelling=remote_load_wait_||remote_flow_.busy();
+            displayed_guest_action_=cancelling?GuestAction::cancel:verified?GuestAction::open_map:GuestAction::join;
+            remote_button_->SetText(cancelling?remote_join_menu::cancel_join_label(ru_):
+                verified?remote_join_menu::open_map_label(ru_):remote_join_menu::check_label(ru_));
+            join_->SetText(cancelling?remote_join_menu::cancel_join_label(ru_):
                 verified?remote_join_menu::open_map_short(ru_):remote_join_menu::check_label(ru_));
             const bool can_open=remote_load_wait_||!verified||static_surface::remote_map_available();
             remote_button_->Enable(can_open);join_->Enable(can_open);
@@ -196,9 +207,16 @@ class Dialog final: public CUIDialogWnd {
             const bool active=state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume;
             const bool ready=bool(party_rollback::host_local_package());
             world_assets_->SetText(ready?remote_join_menu::host_hint(ru_):remote_join_menu::host_save_required(ru_));
-            remote_button_->Enable(active||ready);
-            remote_button_->SetText(active?remote_join_menu::cancel_label(ru_):remote_join_menu::host_label(ru_));
             const auto& transfer=remote_join_menu::host_transfer();
+            displayed_host_state_=state;displayed_listener_=transfer.menu_listener_mark();
+            displayed_close_=close_armed(displayed_listener_);
+            if(!displayed_close_)clear_close_request();
+            remote_button_->Enable(state==remote_join_menu::HostState::offering?displayed_listener_.alive():(active||ready));
+            remote_button_->SetText(state==remote_join_menu::HostState::offering?
+                (displayed_close_?remote_join_menu::confirm_close_label(ru_):remote_join_menu::close_session_label(ru_)):
+                state==remote_join_menu::HostState::checking?remote_join_menu::cancel_setup_label(ru_):
+                state==remote_join_menu::HostState::waiting_resume?remote_join_menu::cancel_resume_label(ru_):
+                remote_join_menu::host_label(ru_));
             // The same native host modal reuses the guest's hidden profile
             // button as an explicit free-slot invitation action.
             const bool add=transfer.can_add_invitation();
@@ -260,7 +278,16 @@ class Dialog final: public CUIDialogWnd {
     void remote_host_button(){
         auto& host=remote_join_menu::host_transfer();
         const auto state=host.state();
-        if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::offering||state==remote_join_menu::HostState::waiting_resume){host.stop();return;}
+        if(state==remote_join_menu::HostState::offering){
+            const auto mark=host.menu_listener_mark();
+            if(!mark.same(displayed_listener_))return;
+            if(!close_armed(mark)){
+                close_listener_=mark;close_until_=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+                help_->SetText(remote_join_menu::close_hint(ru_));remote_controls();return;
+            }
+            clear_close_request();host.stop();remote_controls();return;
+        }
+        if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::waiting_resume){host.stop();remote_controls();return;}
         menu_session::Settings cfg;
         const bool endpoint=remote_endpoint(cfg);
         if(endpoint&&!save_name(false))return;
@@ -311,10 +338,12 @@ class Dialog final: public CUIDialogWnd {
             auto& host=remote_join_menu::host_transfer();host.tick();const auto state=host.state();
             if(state!=host_shown_){host_shown_=state;remote_status(remote_join_menu::text(state,ru_));}
             const auto waiting=host.waiting_for_native_owner();
-            if(state==remote_join_menu::HostState::offering&&waiting)
-                map_assets_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3"+
+            // The profile/invitation buttons occupy map_assets_'s row.
+            if(close_armed(host.menu_listener_mark()))help_->SetText(remote_join_menu::close_hint(ru_));
+            else if(state==remote_join_menu::HostState::offering&&waiting)
+                help_->SetText((std::string(remote_join_menu::maps_waiting(ru_))+std::to_string(waiting)+"/3"+
                     remote_join_menu::profiles_prepared(ru_)+std::to_string(host.prepared_member_sources())+"/3").c_str());
-            else map_assets_->SetText("");
+            else help_->SetText(remote_join_menu::host_controls_hint(ru_));
         }
     }
 #endif
@@ -424,9 +453,6 @@ class Dialog final: public CUIDialogWnd {
             error_=true;remote_status(remote_join_menu::text(remote_join_menu::Result::off,ru_));return;
         }
         stop_remote_guest();
-        // Explicit role selection cancels an earlier host's automatic
-        // continuation. A real stock Level retirement is handled separately.
-        remote_join_menu::host_transfer().stop();
 #endif
         if(role==Role::client&&probe_controls_){start_probe();return;} // do not downgrade to ordinary Join in the opt-in lab
         stop_probe();
@@ -438,6 +464,11 @@ class Dialog final: public CUIDialogWnd {
             return;
         }
         if(role!=Role::solo&&!save_name(false))return;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        // A validated explicit replacement role ends hosting. Editing an
+        // address, nickname or the next-session settings never disconnects guests.
+        remote_join_menu::host_transfer().stop();
+#endif
         next.shared_campaign=role!=Role::solo && campaign_;
         release_edit();
         // Clear replicas/physics/HUD and restore background flags before replacing a live role.
@@ -535,7 +566,7 @@ public:
     void Show(bool value) override {
         if(!value) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-            stop_remote_guest();remote_panel_=~0u;
+            stop_remote_guest();clear_close_request();remote_panel_=~0u;
 #endif
             stop_probe();release_edit(); restore_root();
         }
@@ -593,7 +624,20 @@ public:
         if(msg==BUTTON_CLICKED) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
             const auto actually_displayed=displayed_saved_members_; // exact rendered row, never a new ordinal after refresh
+            const auto presented_panel=remote_panel_;
+            const auto presented_state=displayed_host_state_;
+            const auto presented_listener=displayed_listener_;
+            const bool presented_close=displayed_close_;
+            const auto presented_guest=displayed_guest_action_;
             remote_controls();
+            // The same native widget means different things after an asynchronous
+            // preflight or host restart. Never execute a newly painted action
+            // in response to a click on the previous caption.
+            if(presented_panel!=remote_panel_&&(from==remote_button_||from==join_||from==invite_button_||from==saved_member_button_))return;
+            if(remote_panel_==2&&from==remote_button_&&(presented_state!=displayed_host_state_||
+               (displayed_host_state_==remote_join_menu::HostState::offering&&
+                (!presented_listener.same(displayed_listener_)||presented_close!=displayed_close_))))return;
+            if(remote_panel_==1&&(from==remote_button_||from==join_||from==invite_button_)&&presented_guest!=displayed_guest_action_)return;
             for(unsigned n=0;n<saved_choice_buttons_.size();++n)if(from==saved_choice_buttons_[n]){
                 menu_session::Settings cfg;
                 if(remote_panel_==1&&n<actually_displayed.size()&&remote_endpoint(cfg)&&
@@ -654,7 +698,7 @@ public:
             }
             if(from==mode_&&entry_==Entry::settings) { stop_probe();campaign_=!campaign_; mode_->SetText(menu_text::mode(ru_,campaign_));
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-                if(!campaign_)remote_join_menu::host_transfer().stop();
+                // This is a draft preference, not the live campaign.
                 remote_controls();
 #endif
                 return; }

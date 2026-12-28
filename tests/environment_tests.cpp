@@ -40,8 +40,22 @@ void test_catalog_retry(){
  const auto near_wrap=EnvironmentCatalogMiss::record(s,UINT64_MAX-2);
  CHECK(near_wrap.matches(s,UINT64_MAX)&&!near_wrap.matches(s,0));
 }
+void test_host_clock_jump(){
+ EnvironmentState a{};a.sky_ms=environment_day-1000;a.clock_ms=5000;
+ a.factor_milli=10000;a.clock_factor_milli=1000;
+ auto b=a;b.sky_ms=1000;b.clock_ms=5200; // 200ms normal, midnight, independent rates
+ CHECK(!environment_clock_jump(a,b,200));CHECK(!environment_clock_jump(a,a,200));
+ b.clock_ms+=3*3600000;CHECK(environment_clock_jump(a,b,200)); // no weather key change needed
+ b=a;b.sky_ms=3600000;CHECK(environment_clock_jump(a,b,220)); // sky only
+ b=a;b.clock_ms=environment_day-60000;CHECK(environment_clock_jump(a,b,250)); // back into yesterday
+ a.sky_ms=600000;a.factor_milli=1000000;b=a;b.sky_ms+=250000;
+ CHECK(!environment_clock_jump(a,b,250)); // fast but natural
+ a.factor_milli=a.clock_factor_milli=0;b=a;b.sky_ms-=3;CHECK(!environment_clock_jump(a,b,250));
+ b.clock_ms+=60000;CHECK(environment_clock_jump(a,b,250)); // large skip despite paused factor
+ CHECK(!environment_clock_jump(a,b,400));CHECK(!environment_clock_jump(a,b,UINT64_MAX));
+}
 int main(){
- test_scope();test_catalog_retry();
+ test_scope();test_catalog_retry();test_host_clock_jump();
  EnvironmentState s{};s.level=99;s.revision=1;s.sky_ms=86399000;s.clock_ms=1200;s.factor_milli=10000;s.clock_factor_milli=2000;
  s.cycle="clear";s.frame_key={5,6};s.frame_ms={86000000,400000};s.effect="surge";s.remaining_ms=12000;
  std::vector<std::uint8_t> b;CHECK(encode_environment(b,s));CHECK(b.size()<150);EnvironmentState d;CHECK(decode_environment(b.data(),b.size(),d)&&d==s);

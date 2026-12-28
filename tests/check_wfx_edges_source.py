@@ -20,4 +20,10 @@ assert 'frame_key!=b.frame_key' in core and 'remaining_ms>b.remaining_ms' in cor
 assert 'environment_visual_current' in view and 'environment_visual_current' in render
 assert 'hint.name==effect' in render and 'effect!=series.first.c_str()' in render
 assert 'if(!r.shadow[i]->m_pDescriptor)' in render and 'valid_number' in assets
+# Original CoP script advances two actual host clocks; either may first be
+# visible without a weather cycle, descriptor, WFX or shelter transition.
+script=(pin/'src/xrGame/level_script.cpp').read_text()
+assert 'Environment().ChangeGameTime(fValue);' in script and 'time_manager().change_game_time(value);' in script
+assert '!environment_clock_jump(*cache.accepted,s,now-cache.last)' in host
+assert 'changed(b.sky_ms,a.sky_ms,b.factor_milli)' in core and 'changed(b.clock_ms,a.clock_ms,b.clock_factor_milli)' in core
 print('PINNED_WFX_PHASE_ASSET_SOURCE_OK (actual effect edges, local original descriptors, expired effect rejected)')

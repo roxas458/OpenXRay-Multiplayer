@@ -34,6 +34,29 @@ int main(){
     ct::Data row{ct::Op::chunk,offer.token,2,0,Bytes(image.begin(),image.begin()+ct::chunk_bytes)};
     CHECK(ct::wire::encode(row).empty());row.tag.fill(0x35);
     const auto frame=ct::wire::encode(row);CHECK(!frame.empty()&&ct::wire::decode(frame.data(),frame.size())->bytes==row.bytes);
+    // Existing OT1 header fixture: token {1,2,3,4}, serial 2, offset 258,
+    // a two-byte tail, then the received 32-byte tag. No new wire version.
+    const std::uint8_t tail[]{0x12,0x34};
+    Bytes expected_tail(54,0);
+    expected_tail[0]='O';expected_tail[1]='T';expected_tail[2]=1;expected_tail[3]=4;
+    expected_tail[4]=1;expected_tail[12]=2;expected_tail[20]=3;expected_tail[28]=4;
+    expected_tail[36]=2;expected_tail[44]=2;expected_tail[45]=1;expected_tail[52]=2;
+    expected_tail.insert(expected_tail.end(),{0x12,0x34});
+    auto exact=ct::wire::chunk_payload(offer.token,2,258,tail,sizeof tail);
+    CHECK(exact==expected_tail&&!ct::wire::append_tag(exact,{})&&exact==expected_tail);
+    expected_tail.insert(expected_tail.end(),32,0x35);
+    CHECK(ct::wire::append_tag(exact,row.tag)&&exact==expected_tail);
+    const auto decoded_tail=ct::wire::decode(exact.data(),exact.size());
+    CHECK(decoded_tail&&decoded_tail->offset==258&&decoded_tail->bytes.size()==2&&decoded_tail->tag==row.tag);
+    auto maximum=ct::wire::chunk_payload(offer.token,2,0,image.data(),ct::chunk_bytes);
+    CHECK(ct::wire::append_tag(maximum,row.tag)&&maximum==frame);
+    constexpr auto image_limit=checkpoint_size::compressed_max+checkpoint_size::header_bytes;
+    CHECK(ct::wire::chunk_payload(offer.token,2,image_limit-1,tail,1).size()==ct::wire::signed_header+1);
+    CHECK(ct::wire::chunk_payload(offer.token,2,image_limit-1,tail,2).empty());
+    CHECK(ct::wire::chunk_payload(offer.token,2,UINT64_MAX,tail,1).empty());
+    CHECK(ct::wire::chunk_payload({},2,0,tail,1).empty()&&ct::wire::chunk_payload(offer.token,0,0,tail,1).empty());
+    CHECK(ct::wire::chunk_payload(offer.token,2,0,nullptr,1).empty()&&ct::wire::chunk_payload(offer.token,2,0,tail,0).empty());
+    CHECK(ct::wire::chunk_payload(offer.token,2,0,image.data(),ct::chunk_bytes+1).empty());
     CHECK(!ct::wire::decode(frame.data(),frame.size()-1));row.bytes.push_back(1);CHECK(ct::wire::encode(row).empty());
     row={ct::Op::end,offer.token,4,offer.base.byte_count,{1}};row.tag.fill(1);CHECK(ct::wire::encode(row).empty());
     row={ct::Op::chunk,offer.token,1,UINT64_MAX,{1}};row.tag.fill(1);CHECK(ct::wire::encode(row).empty());

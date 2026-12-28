@@ -123,28 +123,36 @@ inline bool count_closing_replies(const Graph& g,const Node& n){
         const auto* rule=z::find(reply->conditions.front());if(!rule||!z::allowed(*rule,g.id,id))return false;
     }return true;
 }
-// Exactly six original Jupiter topic rows with a pure member flag followed
+// Closed original Jupiter and Zaton topic rows with one member flag followed
 // by two complementary, unrelated canonical-info NPC terminal answers.
 // Identifiers/topology are compatibility metadata; localized lines and
 // native info owners always come from the mounted game.
 struct FlagClosingRule{
-    std::string_view topic,profile,alternate_profile,give,required,additional_required,
+    std::string_view level,topic,profile,alternate_profile,give,required,additional_required,
         other_lack,branch;
     bool positive_first{},reverse_lacks{};
 };
-inline constexpr std::array<FlagClosingRule,6> flag_closing_rules{{
-    {"jup_a6_stalker_barmen_pripyat_group","jup_a6_stalker_barmen","","jup_a6_stalker_barmen_pripyat_group_told",
+inline constexpr std::array<FlagClosingRule,9> flag_closing_rules{{
+    {"jupiter","jup_a6_stalker_barmen_pripyat_group","jup_a6_stalker_barmen","","jup_a6_stalker_barmen_pripyat_group_told",
      "jup_b218_pripyat_group_gathering","","jup_b218_gather_squad_complete","jup_a6_freedom_leader_pripyat_group_known",true,false},
-    {"jup_a6_stalker_medik_pripyat_group","jup_a6_stalker_medik","","jup_a6_stalker_medik_pripyat_group_told",
+    {"jupiter","jup_a6_stalker_medik_pripyat_group","jup_a6_stalker_medik","","jup_a6_stalker_medik_pripyat_group_told",
      "jup_b218_pripyat_group_gathering","","jup_b218_gather_squad_complete","jup_b218_stalker_agreed",false,false},
-    {"jup_b217_stalker_tech_about_sci_guards","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_guards",
+    {"jupiter","jup_b217_stalker_tech_about_sci_guards","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_guards",
      "jup_b47_bunker_guards_started","","jup_b47_bunker_guards_done","jup_a6_duty_work_with_sci",false,false},
-    {"jup_b217_stalker_tech_about_sci_helpers","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_helpers",
+    {"jupiter","jup_b217_stalker_tech_about_sci_helpers","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_helpers",
      "jup_b6_employ_stalker","","jup_b6_employed_stalker","jup_a6_duty_work_with_sci",false,false},
-    {"jup_a10_stalker_vano_about_stolen_items","jup_a10_stalker_vano","","jup_a10_stalker_vano_about_stolen_items",
+    {"jupiter","jup_a10_stalker_vano_about_stolen_items","jup_a10_stalker_vano","","jup_a10_stalker_vano_about_stolen_items",
      "jup_b202_actor_items_stolen","","jup_b202_actor_find_snag","jup_a10_vano_give_task_end",false,false},
-    {"jup_a12_stalker_prisoner_come_with_me","jup_a12_stalker_prisoner","jup_b6_stalker_prisoner","jup_a12_stalker_prisoner_come_with_me",
-     "jup_a12_stalkers_on_base","jup_b218_pripyat_group_gathering","jup_b218_gather_squad_complete","jup_b6_prisoner_employed",false,true}
+    {"jupiter","jup_a12_stalker_prisoner_come_with_me","jup_a12_stalker_prisoner","jup_b6_stalker_prisoner","jup_a12_stalker_prisoner_come_with_me",
+     "jup_a12_stalkers_on_base","jup_b218_pripyat_group_gathering","jup_b218_gather_squad_complete","jup_b6_prisoner_employed",false,true},
+    // The raid warning changes the canonical story flag. The installed victim
+    // and raid logic remain the sole owners of their subsequent state changes.
+    {"zaton","zat_b7_stalkers_victims_actor_start_dialog","zat_b7_stalker_victim_1","","zat_b7_stalkers_victims_know_about_raid",
+     "zat_b7_raider_plan","","zat_b7_stalkers_raiders_attack_started","zat_b7_actor_with_bandits",false,false},
+    {"zaton","zat_b7_stalker_squad_leader_come_with_me","zat_b7_stalker_victim_1","","zat_b7_stalker_squad_leader_come_with_me",
+     "jup_b218_pripyat_group_gathering","","jup_b218_gather_squad_complete","jup_b218_soldier_agreed",false,true},
+    {"zaton","zat_a2_stalker_barmen_about_sci_guards","zat_a2_stalker_barmen","","zat_a2_stalker_barmen_about_sci_guards",
+     "jup_b47_bunker_guards_started","","jup_b47_bunker_guards_done","zat_b5_stalker_leader_dead",false,false}
 }};
 inline const FlagClosingRule* flag_closing_rule(std::string_view topic)noexcept{
     for(const auto& r:flag_closing_rules)if(r.topic==topic)return &r;
@@ -152,6 +160,9 @@ inline const FlagClosingRule* flag_closing_rule(std::string_view topic)noexcept{
 }
 inline bool flag_closing_profile(const FlagClosingRule& r,std::string_view profile)noexcept{
     return profile==r.profile||(!r.alternate_profile.empty()&&profile==r.alternate_profile);
+}
+inline bool flag_closing_contact(const FlagClosingRule& r,std::string_view level,std::string_view profile,std::string_view community)noexcept{
+    return r.level==level&&community=="stalker"&&flag_closing_profile(r,profile);
 }
 inline bool flag_closing_replies(const Graph& g,const Node& n){
     const auto* r=flag_closing_rule(g.id);if(!r)return false;
