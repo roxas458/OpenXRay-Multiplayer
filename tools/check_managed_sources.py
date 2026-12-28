@@ -102,6 +102,7 @@ CHECKS = (
     ("check_cop_final_evacuation.py", "positional"),
     ("check_cop_pripyat_greetings.py", "positional"),
     ("check_cop_passive_story_inquiries.py", ""),
+    ("check_cop_conditional_story_closes.py", ""),
     ("check_stock_story_life_source.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),

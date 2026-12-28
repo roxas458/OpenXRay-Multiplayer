@@ -92,3 +92,26 @@ answer and subsequent player choices appear, the party can see the chosen
 line, and no quest, flag, reward or inventory changes as a result. Repeat after
 the original quest advances: the old offer must be refused. Windows gameplay
 and completion of these quests are not established by this source check.
+
+### Jupiter: canonical quest reports with conditional closing answers
+
+Six exact original three-line topic graphs now use the same validated terminal
+continuation as Zulus' party report: the Yanov bartender and doctor about
+recruiting the Pripyat squad, the mechanic about scientist guards/helpers,
+Vano concerning the stolen belongings, and the released stalker regarding
+the expedition. Only the installed original Jupiter stalker profile may
+offer its own graph. Topic and branch info portions, exact ordered edges,
+single member-side flag and both effect-free NPC responses must match.
+The original pure flag is committed by the host Gate, not copied from the
+client. The NPC response is emitted only after rereading the actual fresh
+canonical branch and proving the original flag settled; a changed unrelated
+branch closes the visit without pretending the accepted effect did not happen.
+
+Manual acceptance: in a genuine campaign where these original topics are
+available, choose each inquiry as a guest. Check the original story flag
+changes exactly once and the NPC response corresponds to the host world
+conditions. Repeat from the opposite preceding story branch, and verify
+that two guests cannot repeat the same already-consumed topic. These are
+specific conversation actions; they do not enlist NPCs, complete unrelated
+quests or bypass the actual Pripyat transition. Windows gameplay not yet
+verified.

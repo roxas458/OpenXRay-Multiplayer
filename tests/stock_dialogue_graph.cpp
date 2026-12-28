@@ -676,6 +676,49 @@ int main(){
         report.eligible={"0","1"};report.reviewed=changed.reviewed;offered=s.begin(report,now);CHECK(offered);
         reply=s.choose(report,offered->token,"0",now);CHECK(reply&&reply->resume&&s.finish_terminal(report,changed,*reply->resume)=="Partial");
     }
+    // Actual original Jupiter conditional terminal responses. Test both
+    // canonical Boolean values for each topic; no response is announced
+    // before native proof of the one committed original info portion.
+    for(const auto& r:sd::flag_closing_rules)for(bool present:{false,true}){
+        auto report=narrative_frame;report.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        report.graph.id=std::string(r.topic);report.graph.caption.clear();
+        report.graph.have={std::string(r.required)};
+        if(!r.additional_required.empty())report.graph.have.emplace_back(r.additional_required);
+        report.graph.lacks={std::string(r.give),std::string(r.other_lack)};
+        if(r.reverse_lacks)std::reverse(report.graph.lacks.begin(),report.graph.lacks.end());
+        report.graph.nodes={{"0",report.graph.id+"_0","Ask",{},{},{},std::string(r.give),{"1","2"},false}};
+        for(const std::string id:{"1","2"}){
+            sd::Node n{id,report.graph.id+"_"+id,id};
+            ((id=="1")==r.positive_first?n.have:n.lacks).emplace_back(r.branch);
+            report.graph.nodes.push_back(std::move(n));
+        }
+        const std::string response=present==r.positive_first?"1":"2";
+        report.eligible={"0",response};report.info_reads.clear();
+        for(const auto& id:report.graph.have)report.info_reads[id]=true;
+        for(const auto& id:report.graph.lacks)report.info_reads[id]=false;
+        report.info_reads[std::string(r.branch)]=present;report.reviewed.clear();
+        auto actual=flag;actual.dialogue=report.graph.id;actual.phrase="0";actual.give_info=std::string(r.give);actual.label="Ask";
+        actual.source_identity={"fixture","fixture","pure_original_info",actual.give_info,"0"};
+        actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        report.effects={{"0",actual}};
+        CHECK(sd::flag_closing_profile(r,r.profile)&&!sd::flag_closing_profile(r,"unknown"));
+        CHECK(sd::valid(report));auto offered=s.begin(report,now);CHECK(offered);
+        const auto token=offered->token;auto reply=s.choose(report,token,"0",now);
+        CHECK(reply&&reply->quest&&reply->quest->give_info==r.give&&reply->resume&&reply->resume->terminal&&
+            reply->npc_reply.empty()&&!reply->next&&!s.active());
+        CHECK(!s.choose(report,token,"0",now));
+        auto after=report;after.effects.clear();after.resumed_gives={std::string(r.give)};
+        after.info_reads[std::string(r.give)]=true;CHECK(sd::valid(after)&&!s.begin(after,now));
+        auto changed=after;changed.info_reads[std::string(r.branch)]=!present;
+        changed.eligible={"0",response=="1"?"2":"1"};
+        CHECK(sd::valid(changed)&&!s.finish_terminal(report,changed,*reply->resume));
+        CHECK(s.finish_terminal(report,after,*reply->resume)==response);
+        auto forged=report;forged.graph.nodes[1].info="other_reward";CHECK(!sd::valid(forged));
+        forged=report;forged.graph.nodes[2].action="mod.fake";CHECK(!sd::valid(forged));
+        forged=report;forged.eligible.insert(response=="1"?"2":"1");CHECK(!sd::valid(forged));
+        forged=report;forged.scope.managed.reset();CHECK(!sd::valid(forged));
+        forged=report;forged.info_reads[std::string(r.give)]=true;CHECK(!sd::valid(forged));
+    }
     auto later=f;later.graph.id="later_topic";later.graph.have={"narrative_ready"};later.effects.at("4").dialogue=later.graph.id;
     later.info_reads=after_unlock;
     CHECK(sd::valid(later));offer=s.begin(later,now);CHECK(offer);s.clear();

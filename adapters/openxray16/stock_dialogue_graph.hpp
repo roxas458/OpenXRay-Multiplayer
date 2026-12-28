@@ -123,6 +123,57 @@ inline bool count_closing_replies(const Graph& g,const Node& n){
         const auto* rule=z::find(reply->conditions.front());if(!rule||!z::allowed(*rule,g.id,id))return false;
     }return true;
 }
+// Exactly six original Jupiter topic rows with a pure member flag followed
+// by two complementary, unrelated canonical-info NPC terminal answers.
+// Identifiers/topology are compatibility metadata; localized lines and
+// native info owners always come from the mounted game.
+struct FlagClosingRule{
+    std::string_view topic,profile,alternate_profile,give,required,additional_required,
+        other_lack,branch;
+    bool positive_first{},reverse_lacks{};
+};
+inline constexpr std::array<FlagClosingRule,6> flag_closing_rules{{
+    {"jup_a6_stalker_barmen_pripyat_group","jup_a6_stalker_barmen","","jup_a6_stalker_barmen_pripyat_group_told",
+     "jup_b218_pripyat_group_gathering","","jup_b218_gather_squad_complete","jup_a6_freedom_leader_pripyat_group_known",true,false},
+    {"jup_a6_stalker_medik_pripyat_group","jup_a6_stalker_medik","","jup_a6_stalker_medik_pripyat_group_told",
+     "jup_b218_pripyat_group_gathering","","jup_b218_gather_squad_complete","jup_b218_stalker_agreed",false,false},
+    {"jup_b217_stalker_tech_about_sci_guards","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_guards",
+     "jup_b47_bunker_guards_started","","jup_b47_bunker_guards_done","jup_a6_duty_work_with_sci",false,false},
+    {"jup_b217_stalker_tech_about_sci_helpers","jup_b217_stalker_tech","","jup_b217_stalker_tech_about_sci_helpers",
+     "jup_b6_employ_stalker","","jup_b6_employed_stalker","jup_a6_duty_work_with_sci",false,false},
+    {"jup_a10_stalker_vano_about_stolen_items","jup_a10_stalker_vano","","jup_a10_stalker_vano_about_stolen_items",
+     "jup_b202_actor_items_stolen","","jup_b202_actor_find_snag","jup_a10_vano_give_task_end",false,false},
+    {"jup_a12_stalker_prisoner_come_with_me","jup_a12_stalker_prisoner","jup_b6_stalker_prisoner","jup_a12_stalker_prisoner_come_with_me",
+     "jup_a12_stalkers_on_base","jup_b218_pripyat_group_gathering","jup_b218_gather_squad_complete","jup_b6_prisoner_employed",false,true}
+}};
+inline const FlagClosingRule* flag_closing_rule(std::string_view topic)noexcept{
+    for(const auto& r:flag_closing_rules)if(r.topic==topic)return &r;
+    return nullptr;
+}
+inline bool flag_closing_profile(const FlagClosingRule& r,std::string_view profile)noexcept{
+    return profile==r.profile||(!r.alternate_profile.empty()&&profile==r.alternate_profile);
+}
+inline bool flag_closing_replies(const Graph& g,const Node& n){
+    const auto* r=flag_closing_rule(g.id);if(!r)return false;
+    std::vector<std::string> have{std::string(r->required)},lacks{std::string(r->give),std::string(r->other_lack)};
+    if(!r->additional_required.empty())have.emplace_back(r->additional_required);
+    if(r->reverse_lacks)std::reverse(lacks.begin(),lacks.end());
+    if(g.nodes.size()!=3||!g.caption.empty()||g.priority||!g.conditions.empty()||!g.topic_action.empty()||
+       g.have!=have||g.lacks!=lacks||n.id!="0"||n.text!=g.id+"_0"||n.finalizer||n.info!=r->give||
+       !n.more_info.empty()||!n.disable.empty()||!n.action.empty()||!n.conditions.empty()||
+       !n.have.empty()||!n.lacks.empty()||n.next!=std::vector<std::string>{"1","2"})return false;
+    const auto flag=std::vector<std::string>{std::string(r->branch)},empty=std::vector<std::string>{};
+    for(const auto& id:n.next){
+        const auto* reply=g.get(id);const bool positive=(id=="1")==r->positive_first;
+        if(!reply||reply->text!=g.id+"_"+id||info_effect(*reply)||!reply->action.empty()||
+           !reply->next.empty()||!reply->conditions.empty()||reply->finalizer||
+           reply->have!=(positive?flag:empty)||reply->lacks!=(positive?empty:flag))return false;
+    }
+    return true;
+}
+inline bool verified_closing_replies(const Graph& g,const Node& n){
+    return count_closing_replies(g,n)||flag_closing_replies(g,n);
+}
 inline bool pure_closing_replies(const Graph& g,const Node& n){
     const Node* first=nullptr;
     for(const auto& id:n.next){
@@ -412,6 +463,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         std::set<std::string> edges;for(const auto& k:n.next)if(!tq::id(k)||!edges.insert(k).second)return {};
     }
     if(g.id==stock_zulus_counter::topic&&(!g.get("0")||!count_closing_replies(g,*g.get("0"))))return {};
+    if(flag_closing_rule(g.id)&&(!g.get("0")||!flag_closing_replies(g,*g.get("0"))))return {};
     if(has_silent_nodes(g)&&g.id!=stock_pripyat_start::evacuation)return pure_hub_roles(g);
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
@@ -433,7 +485,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
     for(const auto& n:g.nodes)if(n.action.empty()&&info_effect(n)&&!n.next.empty()){
-        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)&&!reactive_member_reply(g,n)&&!count_closing_replies(g,n)):!pure_staged_npc(g,n))return {};
+        if(parity.at(n.id)?(!pure_closing_replies(g,n)&&!pure_staged_replies(g,n)&&!reactive_member_reply(g,n)&&!verified_closing_replies(g,n)):!pure_staged_npc(g,n))return {};
     }
     return parity;
 }
@@ -561,15 +613,37 @@ inline bool pripyat_start_frame(const Frame& f){
     }
     return true;
 }
+inline bool flag_closing_frame(const Frame& f){
+    const auto* r=flag_closing_rule(f.graph.id);if(!r)return true;
+    const auto* root=f.graph.get("0");
+    if(!f.scope.managed||!root||!flag_closing_replies(f.graph,*root)||!f.reviewed.empty()||
+       !f.passive_closes.empty())return false;
+    const std::string give(r->give);
+    const bool resumed=!f.resumed_gives.empty();
+    if(resumed&&f.resumed_gives!=std::set<std::string>{give})return false;
+    if(f.info_reads.size()!=f.graph.have.size()+f.graph.lacks.size()+1)return false;
+    const auto has=[&](const std::string& flag,bool expected){
+        const auto it=f.info_reads.find(flag);return it!=f.info_reads.end()&&it->second==expected;
+    };
+    for(const auto& flag:f.graph.have)if(!has(flag,true))return false;
+    for(const auto& flag:f.graph.lacks)if(!has(flag,resumed&&flag==give))return false;
+    const auto branch=f.info_reads.find(std::string(r->branch));if(branch==f.info_reads.end())return false;
+    const auto response=branch->second==r->positive_first?"1":"2";
+    if(f.eligible!=std::set<std::string>{"0",response})return false;
+    if(resumed)return f.effects.empty();
+    const auto effect=f.effects.find("0");
+    return f.effects.size()==1&&effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&
+        effect->second.give_info==give&&stageable(effect->second);
+}
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
     if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&!f.scope.managed)return false;
-    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f))return false;
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f)||!flag_closing_frame(f))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
         for(const auto& id:f.resumed_gives){const auto proof=f.info_reads.find(id);if(proof==f.info_reads.end()||!proof->second)return false;bool original=false;
-            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)||count_closing_replies(f.graph,n)):(pure_staged_npc(f.graph,n)||money_staged_npc_close(f.graph,n)))&&
+            for(const auto& n:f.graph.nodes)if((parity->at(n.id)?(pure_staged_replies(f.graph,n)||reactive_member_reply(f.graph,n)||verified_closing_replies(f.graph,n)):(pure_staged_npc(f.graph,n)||money_staged_npc_close(f.graph,n)))&&
                 (n.info==id||std::find(n.more_info.begin(),n.more_info.end(),id)!=n.more_info.end()))original=true;
             if(!original)return false;}
     }
@@ -593,7 +667,7 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
-        if(count_closing_replies(f.graph,*n)&&(!f.scope.managed||d.kind!=tq::Kind::story||!stageable(d)))return false;
+        if(verified_closing_replies(f.graph,*n)&&(!f.scope.managed||d.kind!=tq::Kind::story||!stageable(d)))return false;
         if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):(pure_staged_npc(f.graph,*n)||money_staged_npc_close(f.graph,*n)))&&
            (!f.scope.managed||!stageable_effect(f.graph,*n,d)))return false;
         if(!parity->at(id)&&money_staged_npc_close(f.graph,*n)&&(!money_close_effect(f.graph,*n,d)||
@@ -759,7 +833,7 @@ class Session final{
                     }
                 }
             }
-            else if(count_closing_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&stageable(effect->second)&&npc_after(f,n);
+            else if(verified_closing_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&effect->second.kind==tq::Kind::story&&stageable(effect->second)&&npc_after(f,n);
             else if(pure_staged_replies(f.graph,n))ok=f.scope.managed&&effect!=f.effects.end()&&stageable(effect->second);
             else if(const auto* npc=npc_after(f,n)){
                 const auto closing=f.effects.find(npc->id);
@@ -889,11 +963,15 @@ public:
         try{
             const auto* member=before.graph.get(next.selected);const auto* live=fresh.graph.get(next.selected);
             const auto effect=before.effects.find(next.effect);
-            if(!member||!live||next.effect!=next.selected||!count_closing_replies(before.graph,*member)||!valid(before)||!valid(fresh)||
+            if(!member||!live||next.effect!=next.selected||!verified_closing_replies(before.graph,*member)||!valid(before)||!valid(fresh)||
                !tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||before.npc_label!=fresh.npc_label||
                !eligible(before,*member)||effect==before.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)||
                next.gives!=std::set<std::string>{member->info}||fresh.resumed_gives!=next.gives||fresh.effects.count(member->id)||
                before.reviewed!=fresh.reviewed)return {};
+            if(flag_closing_rule(before.graph.id)){
+                auto expected_info=before.info_reads;expected_info[member->info]=true;
+                if(fresh.info_reads!=expected_info||!tq::same_visit_bags(before.bags,fresh.bags,before.scope))return {};
+            }
             const auto* expected=npc_after(before,*member);const auto* reply=npc_after(fresh,*live);
             if(!expected||!reply||expected->id!=next.reply||reply->id!=next.reply)return {};
             return reply->label; // exact current original terminal response, never a speculative one
@@ -934,7 +1012,7 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
-            if(count_closing_replies(f.graph,*selected)){
+            if(verified_closing_replies(f.graph,*selected)){
                 const auto effect=f.effects.find(selected->id);const auto* reply=npc_after(f,*selected);
                 if(!f.scope.managed||!f.resumed_gives.empty()||!reply||effect==f.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)){clear();return {};}
                 result.quest=effect->second;result.resume=Continuation{token,selected->id,reply->id,selected->id,{}, {selected->info},false,true};clear();return result;
