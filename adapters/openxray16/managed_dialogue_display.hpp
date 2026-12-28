@@ -12,7 +12,7 @@ inline dialogue_input::Frame input_frame(){
 inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
     panel.painted(0,0,{});
     auto* font=UI().Font().pFontLetterica18Russian;
-    if(!font||!GEnv.UIRender||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
+    if(!Device.b_is_Active||!font||!GEnv.UIRender||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
     const bool ru=observer_action_display::russian();
     const auto regions=dialogue_hud_style::managed_regions(float(Device.dwWidth),float(Device.dwHeight),
         font->CurrentHeight_()+3.f,panel.active()&&!speech_only?panel.view()->options.size():0,speech_only);

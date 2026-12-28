@@ -19,8 +19,11 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
            (ready&&active.host_credit)||r.managed->wound_capture_fault||r.managed->medkit_fault)return {};
         u64 step{};if(!r.participant->body_native_exact(step)||step!=r.managed->applied_step)return {};
         const auto state=remote_inventory_capture(r,step,false);
-        if(!state||state->native_worn||!pending_inventory::managed_state(*state)||
-           (ready&&!remote_inventory_mutation_ready(r,*state,step)))return {};
+        // Every live party member is a custody witness, but only the
+        // actual sender/recipient must be eligible to mutate a passive bag.
+        // Capture the real supported worn/active state of observers unchanged.
+        if(!state||!pending_inventory::managed_checkpoint_state(*state)||
+           (ready&&!remote_condition_mutation_ready(r,*state,step)))return {};
         const auto proof=r.managed->ruck->private_bag_edition(*state,
             [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
         if(!proof||(!party.empty()&&step!=party.front().step))return {};
@@ -34,6 +37,10 @@ std::optional<std::vector<GiftBag>> remote_gift_party(bool ready){
             r.participant->actor_->Visual(),r.participant->actor_->GetCForm()});
     }
     return !party.empty()&&party.size()<=bootstrap::max_managed_guests?std::optional<std::vector<GiftBag>>{std::move(party)}:std::nullopt;
+}
+bool remote_gift_writer_ready(const GiftBag& member){
+    return member.row&&pending_inventory::managed_state(member.state)&&
+        remote_inventory_mutation_ready(*member.row,member.state,member.step);
 }
 bool remote_gift_reach(Row& from,Row& to)const{
     if(&from==&to||!managed_pickup_origin(from)||!managed_pickup_origin(to)||!g_pGamePersistent||
@@ -82,7 +89,7 @@ bool remote_host_gift_reach(Row& sender)const{
 remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_native_gift::Accepted& accepted,const std::vector<GiftBag>& before){
     namespace rg=remote_native_gift;namespace gear=managed_supply::reload;using S=rg::Status;
     const auto found=std::find_if(before.begin(),before.end(),[&](const auto& member){return member.row==&sender;});
-    if(found==before.end()||!found->source.same(accepted.before)||!remote_host_gift_reach(sender))return S::denied;
+    if(found==before.end()||!remote_gift_writer_ready(*found)||!found->source.same(accepted.before)||!remote_host_gift_reach(sender))return S::denied;
     const auto& a=*found;const auto logical=accepted.request.choice.logical;
     auto expected=a.state;
     auto item=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& row){return row.id==logical;});
@@ -203,7 +210,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     if(src>=before->size()||dst>=before->size()||src==dst)return S::denied;
     const auto& a=(*before)[src];const auto& b=(*before)[dst];auto& receiver=*b.row;
-    if(!a.source.same(accepted.before)||!remote_gift_reach(sender,receiver))return S::denied;
+    if(!remote_gift_writer_ready(a)||!remote_gift_writer_ready(b)||!a.source.same(accepted.before)||!remote_gift_reach(sender,receiver))return S::denied;
     // The target may have a separate exact action/dialogue receipt. Never
     // mutate a bag that has such a pending operation or an ongoing vote.
     for(const auto& member:*before)if(member.row!=&sender){

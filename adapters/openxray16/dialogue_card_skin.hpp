@@ -86,6 +86,15 @@ public:
   render.FlushPrimitive();
  }
 };
+// Only a row with an actual caption, rather than a number or ellipsis,
+ // provides a painted target for a numeric reply shortcut.
+inline bool readable_option(const std::vector<std::string>& parts,std::string_view required_prefix){
+    if(required_prefix.empty())return true;
+    if(parts.empty()||parts.front().size()<=required_prefix.size()||
+       std::string_view(parts.front()).substr(0,required_prefix.size())!=required_prefix||
+       std::string_view(parts.front()).substr(required_prefix.size())=="...")return false;
+    return true;
+}
 struct TextLine{std::string bytes;unsigned rgb;};
 class Card final{
     std::vector<TextLine> lines_;
@@ -105,9 +114,7 @@ public:
         const auto parts=dialogue_view::wrap(text,geometry.text_width(),std::min(cap,available-size()),width);
         // Never treat a lone ellipsis or an unreadable number as a visibly
         // offered menu row. Read-only speech can still use ordinary elision.
-        if(!required_prefix.empty()&&(parts.empty()||parts.front().size()<=required_prefix.size()||
-           std::string_view(parts.front()).substr(0,required_prefix.size())!=required_prefix||
-           std::string_view(parts.front()).substr(required_prefix.size())=="..."))return false;
+        if(!readable_option(parts,required_prefix))return false;
         for(const auto& part:parts)lines_.push_back({journal_view::font_bytes(part,multi,ru),rgb});
         return size()>prior;
     }

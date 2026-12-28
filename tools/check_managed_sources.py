@@ -86,6 +86,7 @@ CHECKS = (
     ("check_checkpoint_native_journal_source.py", ""),
     ("check_remote_native_markers_source.py", ""),
     ("check_remote_dialogue_watch_source.py", ""),
+    ("check_dialogue_watch_input_visibility.py", ""),
     ("check_native_stock_actor_info_callback.py", ""),
     ("check_stock_dialogue_money_source.py", ""),
     ("check_stock_task_party_zone.py", "positional"),

@@ -12,10 +12,15 @@
 
 namespace oxrmp::dialogue_watch_display {
 namespace cw=remote_dialogue_watch;
-struct Frame {bool joined{};std::size_t first{};std::optional<cw::Conversation> value;std::chrono::steady_clock::time_point at{};};
+struct Frame {bool joined{};std::size_t first{};std::optional<cw::Conversation> value;std::chrono::steady_clock::time_point at{};
+    bool fresh(std::chrono::steady_clock::time_point now)const noexcept{
+        return value&&now>=at&&now-at<cw::view_ttl;
+    }
+};
 class View {
     Frame state_;std::optional<cw::Key> key_;SnapshotSlot<Frame> display_;bool toggle_down_{},previous_down_{},next_down_{};
-    void publish(){state_.at=std::chrono::steady_clock::now();display_.store(std::make_shared<Frame>(state_));}
+    // Publishing a local scroll position is not a new conversation observation.
+    void publish(){display_.store(std::make_shared<Frame>(state_));}
 public:
     bool joined()const noexcept{return state_.joined;}
     std::optional<cw::Key> key()const{return key_;}
@@ -25,27 +30,29 @@ public:
     // actions, votes, or a request to cancel the leader's conversation.
     bool input(int key,bool down,bool eligible){
         if(key==SDL_SCANCODE_F10){const bool edge=down&&!toggle_down_;toggle_down_=down;
-            if(edge&&eligible){if(joined())leave();else{state_.joined=true;publish();}}return true;}
+            if(edge){if(joined())leave();else if(eligible){state_.joined=true;publish();}}return true;}
         if(key!=SDL_SCANCODE_PAGEUP&&key!=SDL_SCANCODE_PAGEDOWN)return false;
         auto& held=key==SDL_SCANCODE_PAGEUP?previous_down_:next_down_;const bool edge=down&&!held;held=down;
         if(!joined())return false;
-        if(edge&&state_.value){const auto size=state_.value->options.size();
+        if(edge&&state_.fresh(std::chrono::steady_clock::now())){const auto size=state_.value->options.size();const auto old_first=state_.first;
             // Single-row scrolling makes every original offered caption
             // accessible, even at small resolutions or with long labels.
             if(key==SDL_SCANCODE_PAGEUP&&state_.first)--state_.first;
             else if(key==SDL_SCANCODE_PAGEDOWN&&state_.first+1<size)++state_.first;
-            publish();}
+            if(old_first!=state_.first)publish();}
         return true;
     }
     void update(std::optional<cw::Conversation> value){
         if(!joined())return;
         if(value&&key_&&!key_->matches(*value))value.reset();
         if(value&&!key_)key_=cw::Key{value->leader,value->agent,value->visit};
+        const auto now=std::chrono::steady_clock::now();
         if((!value&&!state_.value)||(value&&state_.value&&*value==*state_.value)){
-            if(value&&std::chrono::steady_clock::now()-state_.at>=std::chrono::milliseconds(300))publish();return;
+            if(value&&(now<state_.at||now-state_.at>=std::chrono::milliseconds(300))){state_.at=now;publish();}
+            return;
         }
         if(value&&(!state_.value||value->edition!=state_.value->edition))state_.first=0;
-        state_.value=std::move(value);publish();
+        state_.value=std::move(value);state_.at=now;publish();
     }
     bool draw(CGameFont* font,bool ru,IUIShader* flat=nullptr)const{
         const auto frame=display_.load();if(!font||!GEnv.UIRender||!frame||!frame->joined||Device.dwWidth<320||Device.dwHeight<240)return false;
@@ -60,7 +67,7 @@ public:
         };
         line(journal_view::tr(ru,"WATCH ONLY | F10 leave",u8"НАБЛЮДЕНИЕ | F10 выйти"),0xffd69au);
         card.heading();
-        if(!frame->value||std::chrono::steady_clock::now()-frame->at>=cw::view_ttl){
+        if(!frame->fresh(std::chrono::steady_clock::now())){
             line(journal_view::tr(ru,"No current nearby conversation. Leave and rejoin to find another.",u8"Нет текущего разговора рядом. Выйдите и подключитесь снова."),0xe2d6c6u,3);
             card.draw(skin,*font,g,g.top);return true;
         }

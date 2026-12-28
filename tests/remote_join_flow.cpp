@@ -79,7 +79,24 @@ int main(){
     ui.tick(2+selected_ms);CHECK(ui.result()==R::timeout); // same selection deadline, not two extra minutes
     ui.start(saved,invite,1);f.content.reset();ui.tick(2);f.content=true;f.auth=true;
     ui.tick(2+selected_ms-1);CHECK(ui.result()==R::transferring);ui.cancel();
+    // A slow sustained checkpoint transfer is bounded by the same absolute
+    // budget as the transport, not a second shorter title-only timeout.
+    constexpr std::uint64_t start=1000,rate=96*1024,total=96*1024*1024;
+    f.content=true;f.auth=true;f.transfer.reset();f.imported.reset();
+    f.reading={0,total};ui.start(saved,invite,start);ui.tick(start);
+    for(std::uint64_t sec=8;sec<=1024;sec+=8){
+        f.reading={sec*rate,total};ui.tick(start+sec*1000);
+        CHECK(ui.result()==R::transferring&&ui.received()==sec*rate);
+    }
+    f.transfer=true;f.imported=true;ui.tick(start+1024001);
+    CHECK(ui.verified_only());ui.cancel();
 
-
-
+    // Progress is not a renewable lease: the same title attempt must stop
+    // precisely at the hard boundary even when bytes keep advancing.
+    f.transfer.reset();f.reading={0,total};ui.start(saved,invite,start);ui.tick(start);
+    for(std::uint64_t ms=10000;ms<absolute_ms;ms+=10000){
+        f.reading={ms,total};ui.tick(start+ms);CHECK(ui.result()==R::transferring);
+    }
+    f.reading={absolute_ms,total};ui.tick(start+absolute_ms);
+    CHECK(ui.result()==R::timeout);
 }

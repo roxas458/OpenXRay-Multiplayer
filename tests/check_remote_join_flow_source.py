@@ -41,4 +41,24 @@ assert timing.is_file() and 'selected_timeout=std::chrono::seconds(120)' in timi
 assert transport.count('ct::selected_timeout')==2
 order(s,'const bool selecting=','Result::checking_content','Result::authenticating','now-selected_at_>=selected_ms','now-advanced_>=idle_ms','selected_at_=now')
 assert 'slow local content scan' in f and 'same selection deadline' in f
+# 96 MiB at 96 KiB/s takes 1024 s: still advancing, inside the transport
+# deadline, but the old independent 900 s title cap killed this valid join.
+from re import search
+wire_header=(r/'core/include/oxrmp/checkpoint_transfer.hpp').read_text()
+timing_header=timing.read_text()
+hard_minutes=search(r'hard_timeout\s*=\s*std::chrono::minutes\((\d+)\)',timing_header+'\n'+wire_header)
+assert hard_minutes
+hard_ms=int(hard_minutes.group(1))*60000
+legacy_cap=search(r'absolute_ms\s*=\s*(\d+)',s)
+if legacy_cap:
+    menu_ms=int(legacy_cap.group(1))
+else:
+    assert 'absolute_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::hard_timeout).count()' in s
+    assert 'hard_timeout=std::chrono::minutes(20)' in timing_header
+    assert '#include "oxrmp/checkpoint_preflight_timing.hpp"' in wire_header
+    menu_ms=hard_ms
+transfer_ms=(96*1024*1024)//(96*1024)*1000
+assert transfer_ms<hard_ms and transfer_ms<menu_ms, (transfer_ms, hard_ms, menu_ms)
+assert menu_ms==hard_ms and 'now-started_>=absolute_ms' in s
+assert 'slow sustained checkpoint transfer' in f
 print('REMOTE_JOIN_FLOW_SOURCE_OK explicit masked invite, exact offer/auth/content/staging, no gameplay grant')

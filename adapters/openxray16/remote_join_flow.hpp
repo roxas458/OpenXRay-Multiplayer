@@ -42,7 +42,8 @@ public:
 enum class Result {idle,off,invalid_endpoint,invalid_invite,connecting,authenticating,checking_content,
     transferring,staging,verified_only,offline,changed,auth_failed,content_mismatch,transfer_failed,
     import_failed,timeout};
-constexpr std::uint64_t idle_ms=60000,absolute_ms=900000;
+constexpr std::uint64_t idle_ms=60000;
+constexpr std::uint64_t absolute_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::hard_timeout).count();
 constexpr std::uint64_t selected_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::selected_timeout).count();
 struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};bool saved_member{};};
 struct Progress {std::uint64_t bytes{},total{};};

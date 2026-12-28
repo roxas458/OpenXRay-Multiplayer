@@ -73,3 +73,19 @@ assert 'exact->body.sample.body.position' not in scene
 ordered(scene,"bag_page_.update_targets","checkpoint_native_gift_view","bag_page_.take()",
         "submit_checkpoint_native_gift(*own,*choice)","bag_page_.move(x,y);return;","bag_page_.mouse(key);return;")
 print("REMOTE_SUPPLY_GIFT_UI_SOURCE_OK exact selected ordinary item, nearby signed native peers, real right-click/recipient action; success only signed native receipt")
+
+# Cohort is a read-only witness; a third player's original worn armor or active
+# detector cannot act as a veto on the actual sender and receiver.
+cohort=reg.split("remote_gift_party(bool ready)",1)[1].split("\n}",1)[0]
+assert "pending_inventory::managed_checkpoint_state(*state)" in cohort and "remote_condition_mutation_ready(r,*state,step)" in cohort, "read-only bystander must accept the captured worn or detector state"
+assert "state->native_worn" not in cohort and "remote_inventory_mutation_ready(" not in cohort
+ordered(reg,"bool remote_gift_writer_ready(","pending_inventory::managed_state(member.state)",
+        "remote_inventory_mutation_ready(*member.row,member.state,member.step)")
+ordered(reg,"remote_host_gift_begin(","found==before.end()","!remote_gift_writer_ready(*found)",
+        "found->source.same(accepted.before)","prepare_host_supply_credit(","stock.begin_withdrawal")
+ordered(reg,"const auto& a=(*before)[src]", "!remote_gift_writer_ready(a)","!remote_gift_writer_ready(b)",
+        "a.source.same(accepted.before)","remote_gift_reach(sender,receiver)","from.transfer_one",
+        "next.state==prior.state&&next.source.same(prior.source)")
+ordered(reg,"remote_host_gift_settle(","const auto after=remote_gift_party(false)",
+        "old.source.same(now->source)","finish_host_supply_credit(escrow.key)")
+print("REMOTE_SUPPLY_GIFT_BYSTANDER_SOURCE_OK real writers remain gated; all bystanders retain original native custody/readback")

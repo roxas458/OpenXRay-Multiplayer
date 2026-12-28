@@ -13,7 +13,9 @@ def require(src,*items):
         assert item in src,item
 
 # The transfer and native pending/reservation budgets remain bounded.
-require(core,'hard_timeout=std::chrono::minutes(20)','native_request_timeout=std::chrono::seconds(120)','proof_ms=2500')
+timing=(root/'core/include/oxrmp/checkpoint_preflight_timing.hpp').read_text()
+require(timing,'hard_timeout=std::chrono::minutes(20)')
+require(core,'#include "oxrmp/checkpoint_preflight_timing.hpp"','native_request_timeout=std::chrono::seconds(120)','proof_ms=2500')
 client=section('bool checkpoint_client_current(','static remote_member_auth::Scope')
 require(client,'now-started>=ct::hard_timeout&&!checkpoint_native_guest_continuation(now)',
         '!checkpoint_native.current(now)','!checkpoint_load.current(now,true)','!checkpoint_context_hold.current(now,true)',

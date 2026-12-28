@@ -103,7 +103,7 @@ bool shortcut(const DialogueOffer& offer,unsigned key,bool eligible,Choose choos
 inline void draw(IUIShader& shader,bool watching=false){
  auto data=display().load();if(!data){painted().clear();return;}
  auto* font=UI().Font().pFontLetterica16Russian;
- if(!font||!GEnv.UIRender||!shader.inited()||Device.dwWidth<160||Device.dwHeight<100){painted().clear();return;}
+ if(!Device.b_is_Active||!font||!GEnv.UIRender||!shader.inited()||Device.dwWidth<160||Device.dwHeight<100){painted().clear();return;}
  // Last HUD layer, after native dialogue, PDA/journal, reticle, and fonts.
  // Use the installed CoP message-box atlas, not a bundled game asset. The
  // cached engine texture is borrowed only for this native owner draw. Mods
@@ -123,10 +123,12 @@ inline void draw(IUIShader& shader,bool watching=false){
  struct Card{std::vector<RenderLine> lines;unsigned alpha=255,accent=0xc9a16bu;std::size_t headings=0;float top=0,bottom=0;};
  std::vector<Card> cards;
  float nextTop=geometry.top;
- auto append=[&](Card& card,const std::string& row,unsigned color,unsigned cap){
+ auto append=[&](Card& card,const std::string& row,unsigned color,unsigned cap,std::string_view prefix={}){
   const auto available=geometry.rows(nextTop);
   if(card.lines.size()>=available)return;
-  for(const auto& part:dialogue_view::wrap(row,lineWidth,std::min<std::size_t>(cap,available-card.lines.size()),width)){
+  const auto parts=dialogue_view::wrap(row,lineWidth,std::min<std::size_t>(cap,available-card.lines.size()),width);
+  if(!dialogue_card_skin::readable_option(parts,prefix))return;
+  for(const auto& part:parts){
    card.lines.push_back({journal_view::font_bytes(part,multi,ru),color,card.alpha});
   }
  };
@@ -151,7 +153,8 @@ inline void draw(IUIShader& shader,bool watching=false){
    append(menu,width(hint)<=lineWidth?hint:"9<  "+at+"  >0",0xbbab92u,1);
   }
   for(std::size_t i=0;i<page.size()&&i<layout.rows;++i){
-   const auto before=menu.lines.size();append(menu,std::to_string(i+1)+". "+data->options[page.first()+i],0xffe8d0u,1);
+   const auto before=menu.lines.size();const auto prefix=std::to_string(i+1)+". ";
+   append(menu,prefix+data->options[page.first()+i],0xffe8d0u,1,prefix);
    if(menu.lines.size()==before)break;
    ++shownRows;
   }

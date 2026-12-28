@@ -25,7 +25,6 @@ constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_chan
 static_assert(detail_channel+detail_channels==death_channel,"OD uses exactly the bounded presentation-page range");
 constexpr std::size_t chunk_bytes=4096,packet_limit=chunk_bytes+128;
 constexpr auto idle_timeout=std::chrono::seconds(15);
-constexpr auto hard_timeout=std::chrono::minutes(20); // bounded image + pre-role setup; verified active native role is separate
 constexpr std::uint64_t proof_ms=2500;
 inline std::uint64_t now_ms()noexcept{return static_cast<std::uint64_t>(
     std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());}
