@@ -476,6 +476,18 @@ public:
         if(row==audited.items.end()||!medusa_recipe::item(*row))return false;
         medusa_expected_=*row;captured_=audited;return true;
     }
+    // Existing ordinary host actor0 artifact in ruck, no anomaly or live
+    // belt-dose ownership. The original binder is fully gone before this
+    // single passive recipient child advances continuity.
+    bool note_medusa_host_ruck_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!medusa_pickup_source(owner,before)||key.kind!=personal::Kind::medusa||!key.serial||!key.bag.alive()||
+           key.anomaly||key.cop_gear_alias||key.box||!key.host_ruck||key.host_ruck->parent||!world_pickup::valid_host_ruck(*key.host_ruck)||
+           !base_||!snapshot_live(*base_,owner,before))return false;
+        const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::medusa;});
+        if(row==audited.items.end()||!medusa_recipe::item(*row))return false;
+        medusa_expected_=*row;captured_=audited;return true;
+    }
     // The remote provider supplies this only AFTER exact removal journal
     // credit and actual complete native child/bag readback, not a read-only
     // snapshot. Move the continuity baseline across this single acquisition;

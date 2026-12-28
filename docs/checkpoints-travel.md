@@ -178,3 +178,14 @@ before the existing atomic `MoveFileExW` operation. Group publications remain
 no-clobber and interrupted stages are still not committed profiles. This
 changes the private sidecar durability path, not the stock game's save format
 or its own I/O guarantees; actual Windows crash acceptance remains manual.
+
+A process interruption while writing the mutable host transfer pointer
+`candidate.bin` no longer blocks every subsequent verified checkpoint
+publication. Under the original exclusive publication lock, the next writer
+may use another of the 16 precise candidate staging names when prior stages
+are ordinary private directories containing only an optional bounded,
+single-link payload. Old staged bytes are not read, promoted, removed or
+overwritten. The actual current candidate and complete new stock image and
+baseline are still independently verified; unknown staged files or a corrupt
+committed candidate refuse the operation. Immutable image, profile, receipt
+and host epoch naming rules are unchanged.

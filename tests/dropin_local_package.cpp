@@ -35,6 +35,41 @@ int main(){
     CHECK(!fits(UINT64_MAX,0,0,false,false,1024,UINT64_MAX));
     CHECK(!fits(0,0,0,false,false,1024,free_reserve));
     CHECK(fits(0,0,0,false,false,1024,free_reserve+8192));
+    // Process interrupted while staging the single mutable candidate pointer.
+    // The verified stock pair and independently verified next checkpoint can
+    // still publish, while no earlier staged bytes are consumed or erased.
+    const auto restart_dir=temp/"candidate-restart";
+    const auto restart_id=initialize(restart_dir);CHECK(restart_id&&claim(restart_dir,*restart_id));
+    auto restart_manifest=describe(profile,world,*restart_id,base);CHECK(restart_manifest);
+    const auto old_stage=restart_dir/"candidate.bin.writing";
+    CHECK(io::make_private_leaf(old_stage));
+    const Bytes partial_pointer{1,2,3};{std::ofstream f(old_stage/"payload",std::ios::binary);
+        f.write(reinterpret_cast<const char*>(partial_pointer.data()),partial_pointer.size());}
+    CHECK(!discover(restart_dir)&&publish(restart_dir,*restart_manifest,image));
+    CHECK(io::equal_bytes(old_stage/"payload",partial_pointer));
+    const auto second_stage=restart_dir/"candidate.bin.writing.1";
+    CHECK(io::make_private_leaf(second_stage)); // crash before even opening payload
+    auto next_base=base;++next_base.epoch;
+    const auto next_restart=describe(profile,world,*restart_id,next_base);CHECK(next_restart);
+    CHECK(publish(restart_dir,*next_restart,image));
+    const auto current_restart=discover(restart_dir);CHECK(current_restart&&same(*current_restart,*next_restart));
+    CHECK(io::equal_bytes(old_stage/"payload",partial_pointer)&&fs::is_empty(second_stage));
+    CHECK(!fs::exists(restart_dir/"candidate.bin.writing.2")); // only our own new stage was cleaned
+    const auto invalid_stage=restart_dir/"candidate.bin.writing.2";
+    CHECK(io::make_private_leaf(invalid_stage));
+    {std::ofstream f(invalid_stage/"payload",std::ios::binary);f.seekp(format::max_bytes);f.put('x');}
+    ++next_base.epoch;
+    const auto blocked_restart=describe(profile,world,*restart_id,next_base);CHECK(blocked_restart);
+    CHECK(!publish(restart_dir,*blocked_restart,image));
+    const auto still_current=discover(restart_dir);CHECK(still_current&&same(*still_current,*next_restart));
+    CHECK(fs::file_size(invalid_stage/"payload")==format::max_bytes+1);
+    // Model a corrupt committed pointer separately. An interrupted-stage
+    // retry must not bypass the failed actual candidate validation.
+    CHECK(fs::remove(invalid_stage/"payload")&&fs::remove(invalid_stage));
+    {std::ofstream f(restart_dir/"candidate.bin",std::ios::binary|std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(partial_pointer.data()),partial_pointer.size());}
+    CHECK(!publish(restart_dir,*blocked_restart,image)&&!discover(restart_dir));
+    CHECK(io::equal_bytes(restart_dir/"candidate.bin",partial_pointer));
     CHECK(!read(trusted,profile,base));CHECK(!discover(trusted));CHECK(publish(trusted,*m,image));CHECK(publish(trusted,*m,image));
     auto d=discover(trusted);CHECK(d&&same(*d,*m)&&verify_export(trusted,*d));auto r=read(trusted,profile,base);CHECK(r&&same(*r,*m));
     auto b2=base;++b2.generation;CHECK(!read(trusted,profile,b2));auto p2=profile;p2.adapter="openxray16:Jupiter";CHECK(!read(trusted,p2,base));

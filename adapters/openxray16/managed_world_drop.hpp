@@ -150,8 +150,8 @@ using world_drop::Clock;using world_drop::Status;
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 // Source-specific actor0 inventory menu transfer permits only reviewed
-// ordinary supplies or the exact original passive detector.
-inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo;}
+// ordinary supplies, exact pristine passive Echo or ordinary Medusa.
+inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa;}
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
 // A box source is a real, ordinary registered stock parent; it is not a

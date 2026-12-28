@@ -13,7 +13,7 @@ assert 'LOCKFILE_EXCLUSIVE_LOCK' in files and 'LOCK_SH' in files and 'LOCK_EX' i
 assert 'nNumberOfLinks!=1' in files and 'st.st_nlink!=1' in files
 for token in ('retirement_marker','verify_cache_image','single_cache_file','retired_legacy','reclaim_cache','current.slot','incoming.slot','same_cache_campaign','room_after','remove_verified_cache'):
     assert token in pkg,token
-ordered(pkg,'bool publish(','io::PublishLock locked','reclaim_cache(','io::write(dir,m.slot+".scop"','io::write(dir,m.slot+".baseline"','io::write(dir,"candidate.bin"','remember_retirement(')
+ordered(pkg,'bool publish(','io::PublishLock locked','reclaim_cache(','io::write(dir,m.slot+".scop"','io::write(dir,m.slot+".baseline"','io::write_candidate(dir,blob,exists,locked,format::max_bytes)','remember_retirement(')
 ordered(pkg,'bool reclaim_cache(','io::CacheUseLock','discover_unlocked(','room_after(','remove_verified_cache(')
 assert 'fs::remove_all' not in pkg and 'fs::remove(' not in pkg.split('inline std::string private_slot',1)[0]
 assert 'SetFileInformationByHandle(fd,FileDispositionInfo' in files and 'now.st_ino!=path.st_ino' in files

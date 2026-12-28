@@ -64,4 +64,27 @@ assert 'socket_->reserve_checkpoint_native_load(*completed,route_owner_->mark(),
 assert 'reservation->owner_lifetime().same(route_owner_->mark())' in probe
 reserve=probe.split('bool reserve_verified_scene(bool consent)',1)[1].split('bool remember_member',1)[0]
 assert 'mounted_current(' not in reserve and 'mounted_->witness().digest' in reserve
+# Host Create -> Cancel -> Create may overlap cancelled immutable reads.
+# Keep the new explicit exact source intent while waiting nonblockingly for
+# the retired workers; no credential/listener opens against old data.
+def ordered(text,*needles):
+    at=0
+    for needle in needles:
+        at=text.index(needle,at)+len(needle)
+begin=host.split('bool begin_package(',1)[1].split('void resume_tick()',1)[0]
+assert 'disk_available()' not in begin and 'host_job().start(' not in begin and 'std::async' not in begin
+ordered(begin,'source_=actual','scene_=g_pGameLevel','connection_=native::connection_epoch()',
+        'state_=HostState::checking','checking_deadline_=','resume_->deadline','new_admission_current()')
+ordered(host,'bool disk_available()','remote_worker::drained(disk_)','void tick()noexcept',
+        'if(!source_current())','if(state_==HostState::checking)','Clock::now()>=checking_deadline_',
+        'if(!content_id_)','!disk_available()||!mounted_content::host_job().available()',
+        'new_admission_current()','host_job().start(level,scene_)','std::async',
+        'host_job().poll(content_id_)','disk_.get()','mounted_->current(scene_)','new_admission_current()',
+        'remote_member_auth::enroll_host','native::attach_remote_checkpoint_listener')
+assert 'checking_deadline_={}' in host and 'host_job().cancel(content_id_)' in host
+# The remote in-game panel still uses an explicit validated non-loopback
+# private IPv4; no automatic public/Internet listener or localhost-only
+# shortcut for the signed remote checkpoint route.
+assert 'std::string_view(cfg.address).substr(0,4)!="127."' in menu
+assert 'local_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127."' in host
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')

@@ -364,7 +364,7 @@ inline bool publish(const fs::path& dir,const Manifest& m,const party_disk::Pinn
             const auto prior=detail::read_unlocked(dir,m.target,m.base);if(!prior||!same(*prior,m))return false;
         }
         if(old&&same(*old,m)){if(why)*why=ExportError::none;return true;}
-        const bool ok=io::write(dir,"candidate.bin",blob,exists);
+        const bool ok=io::write_candidate(dir,blob,exists,locked,format::max_bytes);
         if(ok&&old)detail::remember_retirement(dir,*old,m);
         if(why)*why=ok?ExportError::none:ExportError::disk;
         return ok;

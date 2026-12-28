@@ -43,7 +43,7 @@ class HostTransfer final {
 #endif
     std::string ip_;std::uint16_t port_{};
     HostState state_=HostState::off;
-    Clock::time_point checked_{},next_resume_{};
+    Clock::time_point checked_{},next_resume_{},checking_deadline_{};
     // Process-local continuation of an explicitly opened host session.
     // No password/invitation secret, no automatically minted new members.
     // A real newer stock checkpoint in the same canonical campaign/root is
@@ -97,14 +97,12 @@ class HostTransfer final {
         copied_.fill(false);fresh_.fill(false);next_invite_=offered_count_=0;resuming_=false;
         if(content_id_)mounted_content::host_job().cancel(content_id_);
         content_id_=connection_=0;mounted_.reset();source_.reset();root_.clear();scene_=nullptr;
-        ip_.clear();port_=0;state_=result;checked_={};
+        ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};
         // An existing read-only worker is left to drain. A later exact
         // continuation may only use a newly captured canonical package.
     }
     bool disk_available(){
-        if(!disk_.valid())return true;
-        if(disk_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
-        (void)disk_.get();return true;
+        return remote_worker::drained(disk_);
     }
     static std::uint64_t fresh_session()noexcept{
         std::uint64_t id{};
@@ -132,18 +130,17 @@ class HostTransfer final {
         resume_.reset();close(HostState::refused);
     }
     bool begin_package(const dropin_local::Manifest& actual,std::string_view ip,std::uint16_t port,bool returning){
-        if(!disk_available()||!g_pGameLevel)return false;
+        if(!g_pGameLevel||(returning&&!resume_))return false;
         source_=actual;scene_=g_pGameLevel;connection_=native::connection_epoch();
         root_=party_rollback::host_package_directory();ip_.assign(ip);port_=port;resuming_=returning;
         state_=HostState::checking;
+        checking_deadline_=Clock::now()+std::chrono::minutes(5);
+        if(returning)checking_deadline_=(std::min)(checking_deadline_,resume_->deadline);
         if(root_.empty()||!connection_||!new_admission_current()){suspend();return false;}
-        const auto level=std::string_view(source_->target.adapter).substr(11);
-        content_id_=mounted_content::host_job().start(level,scene_);
-        if(!content_id_){suspend();return false;}
-        disk_=std::async(std::launch::async,[root=root_,source=*source_]{
-            return dropin_local::detail::load_image(root,source);
-        });
-        state_=HostState::checking;return true;
+        // The explicit new source intent owns the checking state now. An
+        // earlier cancelled immutable read is allowed to drain in tick,
+        // never consumed as this source's proof or a reason to block UI.
+        return true;
     }
     void resume_tick(){
         if(!resume_||!party_rollback::menu_host_package_requested()||Clock::now()>=resume_->deadline){
@@ -151,7 +148,7 @@ class HostTransfer final {
         }
         const auto now=Clock::now();if(now<next_resume_)return;
         next_resume_=now+std::chrono::milliseconds(500);
-        if(!g_pGameLevel||!native::is_host()||!native::shared_campaign()||!disk_available())return;
+        if(!g_pGameLevel||!native::is_host()||!native::shared_campaign())return;
         const auto actual=party_rollback::host_local_package();
         if(!actual)return; // actual stock writer/load is not ready yet
         const auto& prior=resume_->previous;
@@ -177,7 +174,7 @@ public:
     bool start(std::string_view ip,std::uint16_t port){
         try{
             if(state_==HostState::checking||state_==HostState::offering||state_==HostState::waiting_resume||
-               !disk_available()||!g_pGameLevel||!port||ip.empty()||ip.size()>15||ip.find('\0')!=std::string_view::npos||
+               !g_pGameLevel||!port||ip.empty()||ip.size()>15||ip.find('\0')!=std::string_view::npos||
                !local_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127.")return false;
             const auto actual=party_rollback::host_local_package();
             if(!actual)return false;
@@ -191,7 +188,22 @@ public:
             if(state_!=HostState::checking&&state_!=HostState::offering)return;
             if(!source_current()){suspend();return;}
             if(state_==HostState::checking){
+                if(Clock::now()>=checking_deadline_){resume_.reset();close(HostState::refused);return;}
                 if(!mounted_){
+                    if(!content_id_){
+                        // Cancellation does not interrupt an OS disk read.
+                        // Both old workers must have drained before a fresh
+                        // owner pins new local immutable handles. No proof,
+                        // invitation or listener may be published meanwhile.
+                        if(!disk_available()||!mounted_content::host_job().available())return;
+                        if(!new_admission_current()){suspend();return;}
+                        const auto level=std::string_view(source_->target.adapter).substr(11);
+                        content_id_=mounted_content::host_job().start(level,scene_);
+                        if(!content_id_){suspend();return;}
+                        disk_=std::async(std::launch::async,[root=root_,source=*source_]{
+                            return dropin_local::detail::load_image(root,source);
+                        });
+                    }
                     auto result=mounted_content::host_job().poll(content_id_);if(!result)return;
                     content_id_=0;if(!result->proof){close(HostState::refused);return;}
                     mounted_.emplace(std::move(*result->proof));
@@ -239,7 +251,7 @@ public:
                             source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
                 }catch(...){published=false;}
                 if(!published){close(HostState::refused);return;}
-                state_=HostState::offering;checked_=Clock::now();remember_resume_plan();resuming_=false;
+                state_=HostState::offering;checked_=Clock::now();checking_deadline_={};remember_resume_plan();resuming_=false;
             }
             if(state_==HostState::offering){
                 const auto now=Clock::now();

@@ -238,9 +238,9 @@ inline bool equal_bytes(const fs::path& p,const Bytes& data){
     }
     return in.peek()==std::char_traits<char>::eof()&&!in.bad();
 }
-inline bool write(const fs::path& dir,const std::string& generated,const Bytes& data,bool replace=false){
-    if(!private_dir(dir)||data.empty())return false;
-    const auto dst=dir/generated,tmpdir=dir/(generated+".writing");
+inline bool write_staged(const fs::path& dir,const std::string& generated,const fs::path& tmpdir,const Bytes& data,bool replace){
+    if(!private_dir(dir)||data.empty()||tmpdir.parent_path()!=dir)return false;
+    const auto dst=dir/generated;
     if((!replace&&fs::exists(fs::symlink_status(dst)))||!make_private_leaf(tmpdir))return false;
     const auto temp=tmpdir/"payload";
     struct Cleanup{fs::path t,d;~Cleanup(){std::error_code e;fs::remove(t,e);fs::remove(d,e);}} cleanup{temp,tmpdir};
@@ -254,6 +254,39 @@ inline bool write(const fs::path& dir,const std::string& generated,const Bytes& 
     if(replace)fs::rename(temp,dst);else fs::create_hard_link(temp,dst);
     return true;
 #endif
+}
+// Immutable publications retain the original one-shot staging basename.
+inline bool write(const fs::path& dir,const std::string& generated,const Bytes& data,bool replace=false){
+    return write_staged(dir,generated,dir/(generated+".writing"),data,replace);
+}
+// A previous process may have crashed after creating a candidate stage but
+// before replacing the one mutable pointer. Its bytes do not establish an
+// export or a valid candidate and are never read, deleted or promoted here.
+inline bool interrupted_candidate_stage(const fs::path& stage,std::size_t cap){
+    if(!private_dir(stage))return false;
+    unsigned entries{};
+    for(const auto& item:fs::directory_iterator(stage)){
+        if(++entries>1||item.path().filename()!="payload"||!ordinary(item.path(),false)||
+           fs::hard_link_count(item.path())!=1||item.file_size()>cap)return false;
+    }
+    return true;
+}
+inline bool write_candidate(const fs::path& dir,const Bytes& data,bool replace,const PublishLock& locked,std::size_t cap){
+    if(!locked.owns(dir)||!private_dir(dir)||data.empty()||data.size()>cap)return false;
+    // At most 16 precise names, under the same actual owner lock. Preserve
+    // older interrupted ordinary stages without requiring user intervention
+    // after a single crash. Unknown/unsafe entries and exhausted space fail.
+    for(unsigned attempt=0;attempt<16;++attempt){
+        std::string leaf="candidate.bin.writing";
+        if(attempt)leaf+="."+std::to_string(attempt);
+        const auto stage=dir/leaf;
+        std::error_code ec;
+        const auto status=fs::symlink_status(stage,ec);
+        if(status.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory))
+            return write_staged(dir,"candidate.bin",stage,data,replace);
+        if(ec||!interrupted_candidate_stage(stage,cap))return false;
+    }
+    return false;
 }
 inline void put(Bytes& b,std::uint64_t x,unsigned n){while(n--){b.push_back(static_cast<std::uint8_t>(x));x>>=8;}}
 inline std::uint64_t get(const Bytes& b,std::size_t& pos,unsigned n){std::uint64_t v=0;for(unsigned i=0;i<n;++i)v|=std::uint64_t(b[pos++])<<(8*i);return v;}

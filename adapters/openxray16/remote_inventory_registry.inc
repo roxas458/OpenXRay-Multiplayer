@@ -495,7 +495,7 @@ bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Ki
     auto& active=*r.managed->remote_active;if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt)return false;
     const auto state=remote_inventory_capture(r,step,require_frame);
     if(!state||state->native_worn||
-       (kind==personal::Kind::echo?!remote_artifact_pickup_ready(r,*state,step,kind):!remote_inventory_mutation_ready(r,*state,step))||
+       ((kind==personal::Kind::echo||kind==personal::Kind::medusa)?!remote_artifact_pickup_ready(r,*state,step,kind):!remote_inventory_mutation_ready(r,*state,step))||
        !managed_supply::world_pickup::project(*state,kind)||!managed_pickup_origin(r))return false;
     auto* target=r.participant->actor_;auto* camera=g_actor->cam_FirstEye();
     if(target==g_actor||!camera||g_actor->cam_Active()!=camera||!g_pGamePersistent||!Level().ObjectSpace.GetStaticModel())return false;
@@ -619,8 +619,9 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             const auto others=remote_inventory_peers(r,step);
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others))return fault();
             if(key.host_ruck&&!key.host_ruck->parent){
-                if(key.kind!=personal::Kind::echo||!wp::journal().credited(key,wp::Clock::now())||
-                   !active.custody.note_echo_host_ruck_pickup(mark,key,*current,*actual))return fault();
+                const bool echo=key.kind==personal::Kind::echo;
+                if(!wp::journal().credited(key,wp::Clock::now())||
+                   !(echo?active.custody.note_echo_host_ruck_pickup(mark,key,*current,*actual):active.custody.note_medusa_host_ruck_pickup(mark,key,*current,*actual)))return fault();
                 const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
                 // This was an ORIGINAL host menu command, not the
                 // recipient's OI action. Report only to the actual host.

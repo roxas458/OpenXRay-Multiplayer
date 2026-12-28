@@ -131,6 +131,42 @@ CSE_ALifeItem* host_ruck_echo(CInventoryItem& item,CSE_ALifeCreatureActor& actor
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
+// A distinct ordinary artifact recipe. The actual host's unbelted
+// original Medusa must have a passive native physics/binder state without
+// a remaining anomaly, story or stash registration. Never synthesize
+// removal from an active path or reassign a belt's ongoing effects.
+CSE_ALifeItem* host_ruck_medusa(CInventoryItem& item,CSE_ALifeCreatureActor& actor){
+    using namespace managed_supply;
+    if(host_ruck_anchor()!=&actor||!g_actor||g_actor->IsTrading()||!g_actor->OXRMP_EmptyItemDropCallback()||
+       g_actor->OXRMP_StockMayAttach(shared_str(medusa_recipe::section)))return nullptr;
+    auto& obj=item.object();auto& inv=g_actor->inventory();const auto id=obj.ID();const auto config=medusa_native::config();
+    if(!config||(config->class_id==medusa_native::cop_class?typeid(obj)!=typeid(CGraviArtefact):typeid(obj)!=typeid(CElectricBall))||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||
+       obj.H_Parent()!=g_actor||!obj.Visual()||obj.GetClassId()!=config->class_id||
+       !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),medusa_recipe::section)||
+       !obj.cName().c_str()||!handoff::generated_name(medusa_recipe::section,obj.cName().c_str(),id)||
+       obj.story_id()!=INVALID_STORY_ID||bool(obj.GetScriptBinderObject())!=config->script_binding||obj.spawn_ini()||item.IsQuestItem()||
+       item.is_helper_item()||item.has_any_upgrades()||item.GetDropManual()||!item.CanTake()||!item.CanTrade()||
+       item.GetCondition()!=1.f||!item.Belt()||item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||
+       std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||
+       std::count(inv.m_belt.begin(),inv.m_belt.end(),&item)||g_actor->attached(&item)||
+       Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
+    auto* a=obj.cast_artefact();
+    if(!a||static_cast<CGameObject*>(a)!=&obj||!a->CanBeInvisible()||
+       !a->OXRMP_PassiveLootOwner(g_actor,config->lights,config->light_range,config->color[0],config->color[1],config->color[2])||
+       !medusa_native::mesh_exists(*config)||!obj.cNameVisual().c_str()||normalize_model(obj.cNameVisual().c_str())!=config->model||
+       (config->particles.empty()?a->OXRMP_DetectorIdleParticles().size()!=0:a->OXRMP_DetectorIdleParticles()!=config->particles.c_str())||!medusa_native::numeric_exact(*a,*config))return nullptr;
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItemArtefact*>(Level().Server->ID_to_entity(id));
+    if(!e||!actor.owner||!server_custody(*e,*actor.owner,sim.objects().object(id,true),&actor,id,medusa_recipe::section,0)||
+       !medusa_native::native_entity(*e,*config)||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||
+       e->ID_Phantom!=UINT16_MAX||e->RespawnTime||!e->children.empty()||e->m_ini_file||e->m_ini_string.size()||!e->client_data.empty()||
+       !e->name_replace()||!handoff::generated_name(medusa_recipe::section,e->name_replace(),id)||sim.graph().level().object(id,true)||
+       pSettings->line_exist(medusa_recipe::section,"story_id"))return nullptr;
+    if(config->script_binding&&!cop_medusa::ordinary(id,&obj))return nullptr;
+    const auto& points=sim.graph().objects();
+    return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
+}
 bool host_ruck_after_server(const pickup::Key& key){
     if(!key.host_ruck||key.host_ruck->parent||!pickup_server_absent(key))return false;
     auto* actor=host_ruck_anchor();const auto& source=*key.host_ruck;
@@ -149,6 +185,9 @@ std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noe
         if(!std::strcmp(section,managed_supply::echo_recipe::section)&&host_ruck_echo(item,*anchor)&&
            host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
             return personal::Kind::echo;
+        if(!std::strcmp(section,managed_supply::medusa_recipe::section)&&host_ruck_medusa(item,*anchor)&&
+           host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
+            return personal::Kind::medusa;
         return {};
     }catch(...){return {};}
 }
@@ -159,7 +198,7 @@ std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor&
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
-        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
+        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):kind==personal::Kind::medusa?host_ruck_medusa(item,*actor):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
         auto& obj=item.object();auto roster=host_ruck_roster(*actor,obj.ID(),static_cast<const CGameObject*>(&obj),false);if(!roster)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(e),
             obj.ID(),e->m_tGraphID,bag,0,kind};

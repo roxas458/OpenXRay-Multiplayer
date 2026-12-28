@@ -222,6 +222,13 @@ int main(){
     j.removing(&registry,73);CHECK(j.server_returned(*host_echo_key,true,now));
     CHECK(j.host_detach(*host_echo_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*host_echo_key,true,now)&&j.claim(*host_echo_key,bag.mark(),now)&&j.credited(*host_echo_key,now));
+    auto medusa_host=host_source;medusa_host.kind=personal::Kind::medusa;
+    auto wrong_host_medusa=medusa_host;wrong_host_medusa.cop_gear_alias=true;
+    CHECK(!j.begin_host_ruck(wrong_host_medusa,now)&&!j.begin_corpse_ruck(medusa_host,now)&&!j.begin_box(medusa_host,now));
+    const auto host_medusa_key=j.begin_host_ruck(medusa_host,now);CHECK(host_medusa_key&&j.blocked());
+    j.removing(&registry,73);CHECK(j.server_returned(*host_medusa_key,true,now));
+    CHECK(j.host_detach(*host_medusa_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*host_medusa_key,true,now)&&j.claim(*host_medusa_key,bag.mark(),now)&&j.credited(*host_medusa_key,now));
     auto sunrise_corpse=echo_corpse;sunrise_corpse.kind=personal::Kind::jacket;sunrise_corpse.outfit=personal::OutfitSection::sunrise;
     CHECK(!j.begin_host_ruck(sunrise_corpse,now)&&!j.begin_box(sunrise_corpse,now));
     const auto sunrise_corpse_key=j.begin_corpse_ruck(sunrise_corpse,now);CHECK(sunrise_corpse_key);
