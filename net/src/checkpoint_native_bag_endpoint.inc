@@ -11,6 +11,9 @@ bool Endpoint::stamp_checkpoint_native_bag_host(const checkpoint_transfer::Nativ
         const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_host_ack(*row,now);
         if(!ack||row->inventory.pending||row->inventory.inflight||row->inventory.response||row->inventory.recovery||
            !state.editions.observe(*actual))return false;
+        // The current real owner capture changed. Neither recent OH
+        // source may authorise an intent, even before the next reply.
+        if(state.published&&state.published->edition!=state.editions.id())state.published.reset();
         state.stamp=Impl::CheckpointBagPeer::Stamp{*ack,now};return true;
     }catch(...){return false;}
 }

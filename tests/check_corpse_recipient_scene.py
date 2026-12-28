@@ -59,7 +59,20 @@ ordered(host_mesh,'if(host_.model!=h.model&&host_.model)host_={}','if(host_.mode
 companions=scene.split('void update_companions(')[1].split('void update_corpses(')[0]
 ordered(companions,'if(e.model!=row.model&&e.model)e={}','if(e.model!=row.model)e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','npc_scene::host_model(models_.get(row.model))')
 corpse=scene.split('void update_corpses(')[1].split('void update_deaths(')[0]
-ordered(corpse,'if(!entry.pose||!(*entry.pose==row))','entry.pose=row','if(entry.mesh||created>=2||now<entry.retry_at)continue','entry.retry_at=now+std::chrono::seconds(2)','models_.get(row.model)')
+ordered(corpse,'if(!entry.pose||!corpse_pose::same_rig_layout(*entry.pose,row))','entry={};entry.pose=row',
+        'else if(!(*entry.pose==row))','entry.pose=row','entry.mesh&&!entry.mesh->refresh(row)',
+        'entry.mesh.reset();entry.retry_at=now+std::chrono::seconds(2)','continue;',
+        'if(entry.mesh||created>=2||now<entry.retry_at)continue','entry.retry_at=now+std::chrono::seconds(2)','models_.get(row.model)')
+mesh=scene.split('class CorpseMesh final:')[1].split('class Scene final')[0]
+ordered(mesh,'bool place(','ready_=false','root_matrix(row,root)','retained?pose_.refresh(*k,row):pose_.bind(*k,row)',
+        'spatial_unregister();return false','k->CalculateBones(TRUE)','!pose_.verify(row)',
+        'renderable.xform=root','ground_render::place_bounds','&&spatial.node_ptr','if(!ready_)spatial_unregister()',
+        '(void)place(row,false)','bool refresh(','ready_&&place(row,true)')
+assert 'if(!image){corpses_.clear();return;}' in corpse and 'if(!seen.count(it->first))it=corpses_.erase(it)' in corpse
+layout=read('core/include/oxrmp/corpse_pose.hpp').split('inline bool same_rig_layout(')[1].split('using Position=')[0]
+assert 'valid(a)&&valid(b)' in layout and 'a.id,a.model,a.rig,a.visible,a.bones,a.root' in layout
+fixture=read('tests/corpse_scene_enet.cpp')
+assert 'same_rig_layout(a,moved)' in fixture and '!cp::same_rig_layout(a,changed_rig)' in fixture and '!cp::same_rig_layout(a,changed_mask)' in fixture
 dying=scene.split('void update_deaths(')[1].split('void update_living(')[0]
 ordered(dying,'if(e.model!=row.model)','e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','mesh->supports(row)')
 ordered(living,'auto& e=pool_[r.id]','if(e.model!=r.model)','e.model=r.model','if(!e.mesh&&created<2&&now>=e.retry_at)','e.retry_at=now+std::chrono::seconds(2)','models_.get(r.model)')

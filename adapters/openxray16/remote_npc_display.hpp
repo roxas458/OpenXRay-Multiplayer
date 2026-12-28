@@ -458,21 +458,35 @@ class CorpseMesh final:public SpatialBase,public RenderableBase {
     corpse_pose::native_rig::Override pose_;
     std::atomic<std::uint64_t>& submitted_;
     bool ready_=false;
+    bool place(const corpse_pose::Snapshot& row,bool retained){
+        ready_=false;
+        auto* k=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
+        Fmatrix root;
+        if(!k||!corpse_pose::native_rig::root_matrix(row,root)||
+           !(retained?pose_.refresh(*k,row):pose_.bind(*k,row))){
+            spatial_unregister();return false;
+        }
+        // Only our detached model, with the original native palette. The
+        // live callback storage stays at exactly the same address during a
+        // same-rig update; no host physics shell or stock death callback.
+        k->CalculateBones(TRUE);
+        if(!pose_.verify(row)){spatial_unregister();return false;}
+        renderable.xform=root;
+        const auto& vis=renderable.visual->getVisData();
+        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere)&&spatial.node_ptr;
+        if(!ready_)spatial_unregister();
+        return ready_;
+    }
 public:
     CorpseMesh(const std::string& path,const corpse_pose::Snapshot& row,std::atomic<std::uint64_t>& count):
         SpatialBase(g_pGamePersistent->SpatialSpace),submitted_(count){
         spatial.type|=STYPE_RENDERABLE;
         renderable.visual=GEnv.Render->model_Create(path.c_str());
-        auto* k=renderable.visual?renderable.visual->dcast_PKinematics():nullptr;
-        if(!k||!corpse_pose::native_rig::root_matrix(row,renderable.xform)||!pose_.bind(*k,row))return;
-        // These are our independent model callbacks, never the stock host's.
-        k->CalculateBones(TRUE);
-        if(!pose_.verify(row))return;
-        const auto& vis=renderable.visual->getVisData();
-        ready_=ground_render::place_bounds(*this,renderable.xform,vis.box,vis.sphere);
+        (void)place(row,false);
     }
     ~CorpseMesh()override{spatial_unregister();pose_.clear();}
     bool ready()const{return ready_;}
+    bool refresh(const corpse_pose::Snapshot& row){return ready_&&place(row,true);}
     IRenderable* dcast_Renderable()override{return this;}
     void renderable_Render(u32 context,IRenderable* root)override{
         if(ready_&&renderable.visual){GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);
@@ -781,7 +795,21 @@ class Scene final {
             Fmatrix root;if(!corpse_pose::native_rig::root_matrix(row,root)||
                 !bounds.contains(root.c)||Device.vCameraPosition.distance_to_sqr(root.c)>22500.f)continue;
             seen.insert(row.id);auto& entry=corpses_[row.id];
-            if(!entry.pose||!(*entry.pose==row)){entry={};entry.pose=row;}
+            if(!entry.pose||!corpse_pose::same_rig_layout(*entry.pose,row)){
+                entry={};entry.pose=row;
+            }else if(!(*entry.pose==row)){
+                // A fresher settled sample of the same installed rig may
+                // have a different root/bone orientation. Keep the actual
+                // model instead of reallocating it and resetting the retry
+                // gate on every changed observation.
+                entry.pose=row;
+                if(entry.mesh&&!entry.mesh->refresh(row)){
+                    // A failed native palette readback/layout is no longer
+                    // a renderable corpse. Never leave the old pose visible.
+                    entry.mesh.reset();entry.retry_at=now+std::chrono::seconds(2);
+                    continue;
+                }
+            }
             if(entry.mesh||created>=2||now<entry.retry_at)continue;
             entry.retry_at=now+std::chrono::seconds(2);
             const auto path=models_.get(row.model);if(path.empty())continue;

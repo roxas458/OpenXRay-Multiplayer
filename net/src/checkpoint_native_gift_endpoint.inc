@@ -52,11 +52,11 @@ bool Endpoint::submit_checkpoint_native_gift(const native_guest_role::LocalSourc
     namespace rg=remote_native_gift;
     try{
         const auto view=checkpoint_native_bag_view(owner);
-        if(!view||view->serial!=choice.basis||view->edition!=choice.edition||!rg::valid(choice)||!rg::selectable_for(view->image,choice.logical,choice.target))return false;
+        if(!view||view->edition!=choice.edition||!rg::valid(choice)||!rg::selectable_for(view->image,choice.logical,choice.target))return false;
         const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
         if(!ack||!grant||!p_->remote||!p_->checkpoint_selected||!p_->checkpoint_motion_guest)return false;
         auto& local=*p_->checkpoint_motion_guest;auto& state=local.gift;
-        if(state.busy()||local.inventory.pending||state.sent==UINT64_MAX||p_->checkpoint_dialogue_blocks_inventory_guest(now)||p_->checkpoint_load_vote_blocks_guest()||p_->checkpoint_sleep_blocks_guest())return false;
+        if(!local.bag_edition.mirror.matches(choice.basis,choice.edition,*ack,now)||state.busy()||local.inventory.pending||state.sent==UINT64_MAX||p_->checkpoint_dialogue_blocks_inventory_guest(now)||p_->checkpoint_load_vote_blocks_guest()||p_->checkpoint_sleep_blocks_guest())return false;
         rg::Frame packet{rg::Op::intent,p_->checkpoint_selected->offer.token,p_->checkpoint_native.request_serial,state.sent+1,0,*ack,choice};
         bool sent=false;if(!p_->checkpoint_gift_send(p_->remote,*grant,packet,sent)||!sent)return false;
         ++state.sent;state.pending=packet;state.result=rg::Status::none;return true;

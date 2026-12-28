@@ -150,6 +150,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
     environment_render::Resources remote_weather_;
     cop_surge_av::Display remote_surge_av_;
+    cop_ambient::Display remote_ambient_;
     std::string weather_status_="OXRMP: HOST ATMOSPHERE UNAVAILABLE (LOCAL SKY)";
     std::string surge_status_;
 #endif
@@ -416,6 +417,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         authority_lost=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
         cop_surge_av::Display::FrameScope surge_frame(remote_surge_av_);
+        cop_ambient::Display::FrameScope ambient_frame(remote_ambient_);
 #endif
         persistent_.remote_suspend();render_frame_=u32(-1);
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
@@ -788,6 +790,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             environment_render::Frame frame(weather,sky->state,sky->timing,remote_weather_);
             if(frame.active()){
                 weather.OnFrame();projected=true;
+                remote_ambient_.observe(weather,Device.vCameraPosition);
+                ambient_frame.observed=true;
                 weather_status_="HOST SKY | "+std::to_string(sky->timing.clock_ms/3600000)+":"+
                     (sky->timing.clock_ms/60000%60<10?"0":"")+std::to_string(sky->timing.clock_ms/60000%60);
                 if(!sky->state.effect.empty())weather_status_+=" | WFX: "+sky->state.effect;
@@ -891,6 +895,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         }
         continuation_armed_=false;source_.prior_retry.reset();
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+        remote_ambient_.clear();
         remote_surge_av_.clear(); // no lingering sound while a native owner is closing
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
@@ -1338,6 +1343,7 @@ public:
         if(acquired_&&!renderer_.finish_render())std::abort();
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
+        remote_ambient_.clear();
         remote_surge_av_.clear(); // actual level sound scene and renderer still owned
         environment_render::release(remote_weather_); // renderer drained, before environment teardown
 #endif

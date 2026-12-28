@@ -277,6 +277,32 @@ int main() {
     CHECK(party_age.accept(2,c1,t+milliseconds(100),t+milliseconds(160),120,milliseconds(100)));
     CHECK(!party_age.accept(2,c1,t+milliseconds(100),t+milliseconds(161),0,milliseconds(100)));
     CHECK(party_age.sample(t+milliseconds(729))&&!party_age.sample(t+milliseconds(730)));
+    // Signed OG at 10Hz. Lose one update after the previous visible leg
+    // completes; the next ordinary samples should not remain 100ms behind
+    // just because we held that endpoint while waiting for the lost packet.
+    CompanionTrack party_loss_recovery;
+    const auto c3=companion_row(120,-17700,true,Direction::right);
+    const auto c4=companion_row(160,-17600,true,Direction::right);
+    CHECK(party_loss_recovery.accept(1,c0,t,t,0,milliseconds(100)));
+    CHECK(party_loss_recovery.accept(2,c1,t+milliseconds(100),t+milliseconds(100),0,milliseconds(100)));
+    CHECK(!party_loss_recovery.sample(t+milliseconds(250))->moving);
+    CHECK(party_loss_recovery.accept(4,c3,t+milliseconds(300),t+milliseconds(300),0,milliseconds(100)));
+    CHECK(std::abs(party_loss_recovery.sample(t+milliseconds(350))->pose.metres[0]-.8f)<.001f);
+    CHECK(!party_loss_recovery.accept(3,c2,t+milliseconds(360),t+milliseconds(360),0,milliseconds(100)));
+    CHECK(party_loss_recovery.accept(5,c4,t+milliseconds(400),t+milliseconds(400),0,milliseconds(100)));
+    CHECK(std::abs(party_loss_recovery.sample(t+milliseconds(450))->pose.metres[0]-1.4f)<.001f);
+    CHECK(!party_loss_recovery.sample(t+milliseconds(501))->moving);
+    // A burst arrives before the current leg finishes. Do not spend idle
+    // credit on an active leg: keep the exact live endpoint and phase.
+    CompanionTrack party_loss_queued;
+    CHECK(party_loss_queued.accept(1,c0,t,t,0,milliseconds(100)));
+    CHECK(party_loss_queued.accept(2,c1,t+milliseconds(100),t+milliseconds(100),0,milliseconds(100)));
+    const auto before_loss=party_loss_queued.sample(t+milliseconds(150));
+    CHECK(party_loss_queued.accept(4,c3,t+milliseconds(150),t+milliseconds(150),0,milliseconds(100)));
+    CHECK(party_loss_queued.sample(t+milliseconds(150))->pose.metres==before_loss->pose.metres);
+    CHECK(std::abs(party_loss_queued.sample(t+milliseconds(300))->pose.metres[0]-.8f)<.001f);
+    // A second independent guest and prior OG track have not been retimed.
+    CHECK(std::abs(party_age.sample(t+milliseconds(300))->pose.metres[0]-.4f)<.001f);
     // Already aged actual source can snap to its true still-fresh endpoint,
     // but must not build another interpolation horizon on top of that age.
     CompanionTrack aged_snap;

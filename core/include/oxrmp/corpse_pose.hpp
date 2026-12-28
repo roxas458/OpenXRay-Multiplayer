@@ -77,6 +77,13 @@ inline bool valid(const Snapshot& s){
     for(auto p:s.root_cm)if(p < -100000000||p>100000000)return false;
     return std::all_of(s.pose.begin(),s.pose.end(),[](const Bone& b){return valid(b);});
 }
+// Only pose/root coordinates may change on an already owned detached
+// model. A different incarnation, installed rig, index layout or visible
+// mask requires a new native bound model, never a partial callback update.
+inline bool same_rig_layout(const Snapshot& a,const Snapshot& b){
+    return valid(a)&&valid(b)&&std::tie(a.id,a.model,a.rig,a.visible,a.bones,a.root)==
+           std::tie(b.id,b.model,b.rig,b.visible,b.bones,b.root);
+}
 using Position=std::array<std::int32_t,3>;
 struct SourceCandidate{std::uint64_t id{};Position root_cm{};};
 inline bool valid_position(const Position& p){

@@ -7,6 +7,7 @@
 #include "stock_party_recruitment_rules.hpp"
 #include "stock_zulus_counter_rules.hpp"
 #include "stock_kovalsky_dialogue_rules.hpp"
+#include "stock_campaign_custody_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -326,8 +327,32 @@ inline bool kovalsky_shape(const Graph& g){
         if(!one(n->have,have)||!one(n->lacks,lacks)||!one(n->conditions,n->id=="11121"?k::source_callback:nullptr))return false;
     }return true;
 }
+// Only these original actor0 inventory-dependent, read-only stories.
+// All selected effects remain the stock XML give-info nodes.
+inline bool campaign_custody_shape(const Graph& g){
+    namespace c=stock_campaign_custody;
+    if(!c::topic(g.id))return true;
+    if(!g.caption.empty()||g.priority||!g.topic_action.empty())return false;
+    const auto line=[&](std::string id,std::vector<std::string> next,std::string give={},std::vector<std::string> more={},std::vector<std::string> pre={}){
+        const auto* n=g.get(id);return n&&n->text==g.id+"_"+id&&n->next==next&&n->info==give&&n->more_info==more&&
+            n->conditions==pre&&!n->finalizer&&n->action.empty()&&n->disable.empty()&&n->have.empty()&&n->lacks.empty();
+    };
+    if(g.id==c::lair)return g.nodes.size()==6&&g.have==std::vector<std::string>{"zat_b38_den_of_the_bloodsucker_inform_stalkers_give_task"}&&
+        g.lacks==std::vector<std::string>{c::lair_done,"zat_b57_den_of_the_bloodsucker_tell_stalkers_about_destroy_lair_give"}&&g.conditions.empty()&&
+        line("0",{"1"})&&line("1",{"13","11","12"})&&line("12",{})&&
+        line("11",{},c::lair_done,{c::gas_task},{"dialogs_zaton.actor_has_not_gas"})&&
+        line("13",{"131"},{},{},{"dialogs_zaton.actor_has_gas"})&&line("131",{},c::gas_task,{c::lair_done});
+    if(g.nodes.size()!=2||!line("0",{"1"}))return false;
+    if(g.id==c::friends)return g.conditions==std::vector<std::string>{"dialogs_zaton.zat_b44_actor_has_not_pda_global"}&&
+        g.have==std::vector<std::string>{"zat_b3_tech_have_couple_dose","zat_b3_tech_discount_1","zat_b44_tech_buddies_told"}&&
+        g.lacks==std::vector<std::string>{"zat_b44_tech_buddies_started","zat_b44_tech_buddies_barge_told","zat_b44_tech_buddies_joker_told"}&&line("1",{},"zat_b44_tech_buddies_started");
+    if(g.id==c::memory)return g.conditions==std::vector<std::string>{"dialogs_jupiter.jup_b10_actor_has_ufo_memory"}&&g.have.empty()&&
+        g.lacks==std::vector<std::string>{c::memory}&&line("1",{},c::memory);
+    return g.id==c::blackbox&&g.conditions==std::vector<std::string>{"dialogs_jupiter.if_actor_has_jup_b9_blackbox"}&&g.have.empty()&&
+        g.lacks==std::vector<std::string>{"jup_b207_about_dealers_pda_kardan"}&&line("1",{},"jup_b207_about_dealers_pda_kardan");
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
-    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!flags(g.have,g.lacks)||
+    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
@@ -432,10 +457,28 @@ inline bool kovalsky_frame(const Frame& f){
     const auto grant=f.effects.find("1411");
     return reads.at(stock_kovalsky::heli)?f.effects.empty():(f.effects.size()==1&&grant!=f.effects.end()&&grant->second.kind==tq::Kind::story&&stageable(grant->second));
 }
+inline bool campaign_custody_frame(const Frame& f){
+    namespace c=stock_campaign_custody;
+    if(!c::topic(f.graph.id))return true;
+    const auto exact_read=[&](const std::string& phrase)->const PredicateRead*{
+        const auto row=f.reviewed.find(phrase);
+        if(row==f.reviewed.end()||row->second.size()!=1||row->second.front().shape.rfind("stock_campaign_custody:",0)!=0)return nullptr;
+        return &row->second.front();
+    };
+    if(f.graph.id==c::lair){
+        const auto* present=exact_read("13");const auto* absent=exact_read("11");
+        if(!present||!absent||present->passed==absent->passed||present->shape!=absent->shape||
+           present->passed!=bool(f.eligible.count("13"))||absent->passed!=bool(f.eligible.count("11")))return false;
+        // The extra NPC terminal is spoken only from the actually held-gas
+        // branch. Its ordered grants cannot make the no-gas option eligible.
+        return true;
+    }
+    const auto* read=exact_read("");return read&&read->passed;
+}
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
-    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic)&&!f.scope.managed)return false;
-    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f))return false;
+    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id))&&!f.scope.managed)return false;
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;

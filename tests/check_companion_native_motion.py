@@ -34,4 +34,29 @@ assert 'CompanionEntry' in scene and 'observer_scene::presentation::Track pose' 
 fixture=read('tests/npc_scene_lifetime.cpp')
 for fact in ('companion_burst','companion_gap','actual_gait','companion_teleport','companion_withdraw'):
     assert fact in fixture,fact
+# A missing signed OG image may leave a fully completed leg idle.
+# Replaying that already elapsed idle as another stretched leg would
+# permanently enlarge the playout lag after a single dropped packet.
+ordered(track,'settled_at_','void drain(','settled_at_=legs_[0].end','if(!continuous)','settled_at_={}',
+        'drain(now)','const auto gap=seq-sequence_','gap>1','!count_','nominal_>minimum_leg',
+        'const auto idle_since=(std::max)(settled_at_,received_)','received>idle_since',
+        'duration=(std::max)(floor,duration-(received-idle_since))','if(count_==max_legs||begin+duration>horizon)')
+assert 'party_loss_recovery' in fixture and 'party_loss_queued' in fixture
+# Independent arithmetic oracle. The previous leg completed at 200ms;
+# arrivals at 300 and 400 must return to the ordinary one-leg horizon
+# instead of inheriting the gap into every later endpoint. Zero extrapolation.
+def new_end(previous_receipt,received,finished,nominal,gap,active_end=None):
+    begin=active_end if active_end is not None else received
+    duration=min(220,nominal*min(gap,3))
+    if nominal>80 and gap>1 and active_end is None and finished is not None:
+        idle=max(0,received-max(finished,previous_receipt))
+        duration=max(nominal,duration-idle)
+    return begin+duration
+assert new_end(100,300,200,100,2)==400
+assert new_end(300,400,400,100,1)==500
+assert new_end(100,400,200,100,3)==500
+assert new_end(100,150,None,100,2,200)==400
+assert new_end(0,200,None,100,3)==420 # first sample had no completed leg
+assert new_end(80,240,160,80,2)==400 # legacy ON pacing unchanged
+assert new_end(100,230,200,100,2)==400 # only 30ms earned idle, still bounded
 print('COMPANION_NATIVE_MOTION_SOURCE_OK actual per-visual receipt clock, bounded real-pose playout, source gait and lifecycle fences; unchanged wire')

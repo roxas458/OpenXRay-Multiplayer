@@ -18,7 +18,7 @@ net=read("net/src/checkpoint_native_gift_impl.inc")
 ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to_host","grant.verify",
         "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",
         "checkpoint_gift_verify(*grant,*f,true)","f->serial!=state.received+1","row.bag_edition.published",
-        "pub->serial!=f->choice.basis","pub->edition!=f->choice.edition","pub->source.valid()",
+        "pub->matches(f->choice.basis,f->choice.edition,now)","pub->source.valid()",
         "rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)","checkpoint_load_vote_blocks(row)",
         "state.pending=CheckpointGiftPeer::Pending{{*f,pub->source},now}",
         "checkpoint_inventory_guest_ack","checkpoint_gift_verify(*grant,*f,false)",
@@ -29,7 +29,7 @@ ordered(ep,"checkpoint_inventory_owner(receipt,lease,false)","state.pending.rese
         "checkpoint_load_vote_blocks(*row)","state.inflight=request","handle(pending.accepted)",
         "latest.response","row->bag_edition.published.reset()","checkpoint_native_gift_target_clear",
         "revoke_checkpoint_native_gift_target_bag","row->bag_edition.published.reset()","submit_checkpoint_native_gift",
-        "view->serial!=choice.basis","view->edition!=choice.edition","checkpoint_inventory_guest_ack","state.pending=packet")
+        "view->edition!=choice.edition","checkpoint_inventory_guest_ack","local.bag_edition.mirror.matches(choice.basis,choice.edition,*ack,now)","state.pending=packet")
 bag=read("net/src/checkpoint_native_bag_impl.inc")
 ordered(bag,"std::optional<CheckpointBagPeer::Published> published","*source,packet.serial,packet.edition,now","checkpoint_bag_send","state.published=std::move(published)")
 for name in ("checkpoint_native_inventory_impl.inc","checkpoint_native_inventory_endpoint.inc","checkpoint_native_dialogue_impl.inc","checkpoint_native_load_vote_impl.inc"):

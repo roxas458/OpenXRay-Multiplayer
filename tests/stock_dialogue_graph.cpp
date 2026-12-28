@@ -887,6 +887,47 @@ int main(){
     done=s.choose(multi_frame,first->next->token,"2",now);CHECK(done&&done->quest&&done->quest->story_additions==multi_flag.story_additions);
     auto wrong_sequence=multi_frame;std::reverse(wrong_sequence.graph.nodes[4].more_info.begin(),wrong_sequence.graph.nodes[4].more_info.end());CHECK(!sd::valid(wrong_sequence));
     wrong_sequence=multi_frame;wrong_sequence.effects={{"4",flag}};CHECK(!sd::valid(wrong_sequence));
+    {
+        namespace c=stock_campaign_custody;
+        const auto* friends=c::find("dialogs_zaton.zat_b44_actor_has_not_pda_global");CHECK(friends);
+        for(unsigned mask=0;mask<4;++mask){
+            int reads=0;
+            const auto passes=c::evaluate(*friends,[&](std::string_view sec)->std::optional<bool>{++reads;return bool(mask&(sec==friends->sections[0]?1u:2u));});
+            CHECK(passes&&*passes==(mask!=3u)&&reads==2);
+        }
+        CHECK(!c::evaluate(*friends,[&](std::string_view s)->std::optional<bool>{return s==friends->sections[0]?std::optional<bool>(false):std::nullopt;}));
+        auto lair=multi_frame;lair.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        lair.graph={c::lair,"",0,{"zat_b38_den_of_the_bloodsucker_inform_stalkers_give_task"},
+            {c::lair_done,"zat_b57_den_of_the_bloodsucker_tell_stalkers_about_destroy_lair_give"},{},{
+                {"0",std::string(c::lair)+"_0","Question",{},{},{},"",{"1"},false},
+                {"1",std::string(c::lair)+"_1","Answer",{},{},{},"",{"13","11","12"},false},
+                {"12",std::string(c::lair)+"_12","Leave",{},{},{},"",{},false},
+                {"11",std::string(c::lair)+"_11","No gas",{},{},{"dialogs_zaton.actor_has_not_gas"},c::lair_done,{},false,"","",{c::gas_task}},
+                {"13",std::string(c::lair)+"_13","Have gas",{},{},{"dialogs_zaton.actor_has_gas"},"",{"131"},false},
+                {"131",std::string(c::lair)+"_131","Proceed",{},{},{},c::gas_task,{},false,"","",{c::lair_done}}}};
+        auto actual=multi_flag;actual.dialogue=c::lair;actual.phrase="11";actual.give_info=c::lair_done;actual.label="No gas";
+        actual.source_identity={"fixture","fixture","pure_original_info_sequence",actual.give_info,"0"};
+        actual.story_additions={{c::gas_task,{&third_index,&third_data,{}}}};
+        auto present=actual;present.phrase="131";present.give_info=c::gas_task;present.label="Proceed";present.source_identity[3]=present.give_info;
+        present.story_info=tq::StoryInfo{&third_index,&third_data,{}};present.story_additions={{c::lair_done,{&narrative_index,&narrative_data,{}}}};
+        for(bool has:{false,true}){
+            lair.effects={{"131",present}};
+            if(!has)lair.effects.emplace("11",actual);
+            const auto read=std::string("stock_campaign_custody:42:")+(has?"24:":"none:");
+            lair.reviewed={{"11",{{read,!has}}},{"13",{{read,has}}}};
+            lair.eligible={"0","1","12","131"};lair.eligible.insert(has?"13":"11");
+            CHECK(sd::valid(lair));auto op=s.begin(lair,now);CHECK(op);
+            auto first=s.choose(lair,op->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
+            auto stale=lair;stale.reviewed["13"][0].shape="stock_campaign_custody:42:999:";
+            CHECK(!sd::valid(stale)&&!s.choose(stale,first->next->token,has?"13":"11",now));
+            s.clear();op=s.begin(lair,now);CHECK(op);first=s.choose(lair,op->token,"0",now);CHECK(first&&first->next);
+            auto end=s.choose(lair,first->next->token,has?"13":"11",now);
+            CHECK(end&&end->quest&&end->quest->give_info==(has?c::gas_task:c::lair_done)&&
+                  end->quest->story_additions.front().flag==(has?c::lair_done:c::gas_task)&&!s.active());
+        }
+        auto bad=lair;bad.graph.nodes.back().action="mod.fake";CHECK(!sd::roles(bad.graph));
+        bad=lair;bad.graph.nodes[3].info=c::gas_task;CHECK(!sd::roles(bad.graph));
+    }
     // The original exact graph may give several distinct flags, then
     // disable one already-held pure source. All entries remain obligatory.
     auto mixed_sequence_frame=multi_frame;mixed_sequence_frame.graph.nodes[4].disable="old_story";

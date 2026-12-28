@@ -195,7 +195,16 @@ public:
         intent_=remote_native_gift::Choice{view_->serial,view_->edition,logical_,offered_[n]};clear_context();
     }
     std::optional<remote_native_gift::Choice> take(){
-        auto one=intent_;intent_.reset();return one;
+        auto one=intent_;intent_.reset();if(!one)return {};
+        if(!view_||one->edition!=view_->edition||
+           !remote_native_gift::selectable_for(view_->image,one->logical,one->target)||
+           std::find(targets_.begin(),targets_.end(),one->target)==targets_.end()){
+            local_refused_=true;result_={};return {};
+        }
+        // Preserve the click's original signed serial even through an
+        // unchanged read-only refresh. The endpoint must independently
+        // prove the prior reply in this exact owner, not invent a basis.
+        return one;
     }
     void submitted(bool sent)noexcept{waiting_=sent;local_refused_=!sent;result_={};}
     void response(std::optional<remote_native_gift::Status> status)noexcept{

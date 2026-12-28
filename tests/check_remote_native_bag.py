@@ -20,7 +20,7 @@ ordered(core,"enum class Op","subscribe=1,snapshot","checkpoint==f.ack.scope.tok
         "row.condition_bits.value_or(0)","n<header+32","count>personal::capacity","r.n!=count*row_size+32",
         "exact>1||(!exact&&bits)","r.n!=32","canonical=payload(f)")
 ordered(core,"class Mirror","packet.serial<=serial_","!follows(role_,packet.ack)","packet.edition<last_->edition",
-        "packet.edition==last_->edition","last_->image==*packet.image","else visible_.reset()",
+        "packet.edition==last_->edition","last_->image==*packet.image","else{visible_.reset();clear_prior();}",
         "source_age_)>=view_ttl")
 print("REMOTE_PRIVATE_BAG_WIRE_SOURCE_OK bounded complete owner row image, immutable editions, exact wear, explicit missing/empty distinction")
 stock=read("adapters/openxray16/managed_stock_ruck.hpp")

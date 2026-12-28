@@ -27,6 +27,11 @@ int main(){
     CHECK(settled.observe({b,a},now).empty()&&settled.observe({a,b},now+milliseconds(99)).empty());
     CHECK(settled.observe({a,b},now+milliseconds(100))==cp::Rows({a,b}));
     auto moved=a;moved.pose.front().mm[0]++;
+    CHECK(cp::same_rig_layout(a,moved)&&!(a==moved)&&!cp::same_rig_layout(a,b));
+    auto root_moved=a;root_moved.root_cm[0]++;CHECK(cp::same_rig_layout(a,root_moved));
+    auto changed_rig=a;++changed_rig.rig;CHECK(!cp::same_rig_layout(a,changed_rig));
+    auto changed_mask=a;changed_mask.visible=1;changed_mask.pose.resize(1);CHECK(cp::valid(changed_mask)&&!cp::same_rig_layout(a,changed_mask));
+    auto invalid_layout=a;invalid_layout.pose.front().q={0,0,0,0};CHECK(!cp::same_rig_layout(a,invalid_layout));
     CHECK(settled.observe({moved,b},now+milliseconds(150))==cp::Rows({b}));
     CHECK(settled.observe({moved,b},now+milliseconds(250))==cp::Rows({moved,b}));
     CHECK(settled.observe({moved},now+milliseconds(500))==cp::Rows({moved}));

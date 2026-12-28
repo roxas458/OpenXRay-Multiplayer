@@ -15,3 +15,28 @@ With current exact native role and fresh signed original phase, the guest presen
 The original verified loop configuration also plays the existing installed `ambient/earthquake` 3D effect at the actual guest's confirmed solved position when the host manager's earthquake flag is active. The original loop definition and manager script are pinned; missing config/media, a stale signed stage, lost role, scene teardown or unavailable installed renderer withdraw these effects. No dialogue, new music, audio data, AI sound owner, local emission scheduler or camera movement is synthesized. The `OZ` v3 extension now sends whether the original rumble loop was already active before the genuine stock update. This distinguishes the actual first stock volume assignment (`0.25`) from the later stock `phase / 180` assignment; the locally installed `ambient/blowout_rumble` follows that exact observed scalar and is not played for legacy/unknown gain. Earlier v1/v2 subscribers still receive their existing weather/stage format. The installed original `camera_effects/earthquake.anm` is also sampled with the native cyclic `CAnimatorCamEffector` on the observed original earthquake flag. The local object-motion file is bounded before native loading (ordinary uncompressed stock motion versions 3–5 only), level overrides are refused, the transformed eye is independently checked against the actual map/static geometry, and the renderer camera matrices are restored after its drain. The effect never changes the actual actor, input, aim or gameplay camera basis. Missing/incompatible/obstructed animation remains unavailable rather than replacing it with a synthetic shake. A missing stage ends the private presentation immediately rather than guessing a local fade-out or continuing a stale sound.
 
 Manual Windows validation (not automated): connect two–four actual copies to the same host/map; observe ordinary day/night/weather changes, a real natural emission's weather effect start/end and the original shelter objective. Compare current clock and sky across instances, then delay/drop the presentation traffic and verify the host-availability label expires instead of holding a stale effect. Verify that local solo weather and remote movement/role remain independent. Actual retail Windows runtime has not been tested by the source-only audit.
+
+## Local original environmental sound channels
+
+The native campaign Viewer runs the engine's sky update without the
+normal single-player CGamePersistent weather-ambient callback. This left
+its local wind, wildlife, and underground sound channels silent. After
+a current authenticated host sky is successfully projected, the Viewer
+now uses the resulting actual mixed native CEnvAmbient to schedule the
+stock per-index sound-channel interval, original installed source,
+distance, random direction, and duration. It clones the source into a
+private sound handle with no gameplay/AI sound owner. The 139 closed
+sound-effect identifiers were derived from the supplied original CoP
+environment configuration and legacy weather sound-channel references.
+Missing local media, unlisted effects, level overrides, and invalid
+channels are refused. No original media is supplied, no music is added,
+and no independent scene or game clock is changed. Stock ambient
+selection and individual sound timings are intentionally local, not
+fabricated global random events sent in gameplay packets.
+
+The private playback is stopped whenever the current native role or
+host sky is unavailable, the sound scene changes, the game pauses,
+or the Viewer retires. Verify Windows gameplay on two–four computers:
+compare original environmental ambience with the same host weather,
+cross a weather boundary without repeated sound restarts, then
+disconnect and ensure no audio from the old scene remains.

@@ -212,6 +212,10 @@ class Mirror final{
     std::uint64_t serial_{};
     Clock::time_point received_{};
     std::uint16_t source_age_{};
+    std::uint64_t prior_serial_{};
+    Clock::time_point prior_received_{};
+    std::uint16_t prior_age_{};
+    void clear_prior()noexcept{prior_serial_=0;prior_received_={};prior_age_=0;}
 public:
     bool receive(const Frame& packet,const nr::Frame& ack,Clock::time_point now){
         if(!valid(packet)||packet.op!=Op::snapshot||!follows(packet.ack,ack)||packet.serial<=serial_||
@@ -219,14 +223,25 @@ public:
         if(packet.image){
             if(last_&&(packet.edition<last_->edition||
                (packet.edition==last_->edition&&!(last_->image==*packet.image))))return false;
+            if(visible_&&visible_->edition==packet.edition&&visible_->image==*packet.image){
+                prior_serial_=visible_->serial;prior_received_=received_;prior_age_=source_age_;
+            }else clear_prior();
             last_=View{packet.edition,*packet.image,packet.serial};visible_=last_;
-        }else visible_.reset(); // explicit unavailable is not a known empty bag
+        }else{visible_.reset();clear_prior();} // explicit unavailable is not a known empty bag
         received_=now;source_age_=packet.source_age_ms;role_=packet.ack;serial_=packet.serial;return true;
     }
-    void withdraw()noexcept{visible_.reset();}
+    void withdraw()noexcept{visible_.reset();clear_prior();}
     std::optional<View> view(const nr::Frame& ack,Clock::time_point now)const{
         if(!visible_||!follows(role_,ack)||now<received_||now-received_+std::chrono::milliseconds(source_age_)>=view_ttl)return {};
         return visible_;
+    }
+    // Same exact owner scope, same visible edition, and a real previously
+    // received signed snapshot. Never rebase an intent onto an unknown
+    // replacement just because row indices/edition happen to coincide.
+    bool matches(std::uint64_t basis,std::uint64_t edition,const nr::Frame& ack,Clock::time_point now)const{
+        const auto current=view(ack,now);if(!current||!basis||current->edition!=edition)return false;
+        return current->serial==basis||(prior_serial_==basis&&now>=prior_received_&&
+            now-prior_received_+std::chrono::milliseconds(prior_age_)<view_ttl);
     }
 };
 }

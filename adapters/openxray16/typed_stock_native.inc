@@ -37,6 +37,7 @@ extern float cammera_into_collision_shift;
 #include "stock_party_recruitment_native.hpp"
 #include "stock_zulus_counter_native.hpp"
 #include "stock_sokolov_note_native.hpp"
+#include "stock_campaign_custody_native.hpp"
 #include "stock_actor_wallet_condition_native.hpp"
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
@@ -1136,6 +1137,12 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!checked)return {}; // unknown helper/simulator is not an absent world flag
             identity="stock_alife_info:"+callback;return *checked;
         }
+        if(const auto* stock=stock_campaign_custody::find(callback)){
+            if(stock->topic!=stock_topic||stock->node!=stock_phrase||!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
+            const auto checked=stock_campaign_custody::review(GEnv.ScriptEngine->lua(),*stock,*g_actor,*canonical_contact);
+            if(!checked||!stock_story_queue_idle(*g_actor))return {};
+            identity=checked->identity;return checked->passed;
+        }
         if(callback==stock_sokolov_note::callback){
             if(stock_topic!=stock_sokolov_note::topic||!stock_phrase.empty()||!canonical_contact||!g_actor||!stock_story_queue_idle(*g_actor))return {};
             const auto checked=stock_sokolov_note::absent(GEnv.ScriptEngine->lua(),*g_actor,*canonical_contact);
@@ -1284,8 +1291,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             }
             n.label=dialogue_view::label(StringTable().translate(raw.c_str()).c_str(),dialogue_hud::russian(),dialogue_label_max);
             if(!valid_dialogue_label(n.label)){unsupported=true;break;}
+            auto* predicate_contact=s->managed&&!roles->at(n.id)?contact_match->object:nullptr;
+            if(s->managed&&stock_campaign_custody::topic(frame.graph.id))predicate_contact=contact_match->object;
             sd::PredicateReads condition_shape;const auto pass=graph_predicate(*known,frame.info_reads,n.have,n.lacks,n.conditions,member,*gb,wallet,community,condition_shape,
-                s->managed&&!roles->at(n.id)?contact_match->object:nullptr,frame.graph.id,n.id);
+                predicate_contact,frame.graph.id,n.id);
             if(!pass){unsupported=true;break;}
             if(!n.conditions.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);

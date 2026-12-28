@@ -28,7 +28,7 @@ class Track final {
     Point settled_{},latest_{};
     Row latest_row_{};
     std::uint32_t sequence_{};
-    Clock::time_point received_{},render_at_{};
+    Clock::time_point received_{},render_at_{},settled_at_{}; // actual completed interpolation leg, never a new receipt
     float cadence_=.080f;
     std::uint16_t source_age_ms_{};std::chrono::milliseconds nominal_{};
     static std::optional<Point> point(const Row& row)noexcept{
@@ -42,7 +42,7 @@ class Track final {
     }
     void drain(Clock::time_point now)noexcept{
         while(count_&&now>=legs_[0].end){
-            settled_=legs_[0].to;
+            settled_=legs_[0].to;settled_at_=legs_[0].end;
             for(std::size_t i=1;i<count_;++i)legs_[i-1]=legs_[i];
             --count_;
         }
@@ -93,7 +93,7 @@ public:
         if(!continuous){
             // Old but still valid signed sample snaps the exact endpoint;
             // do not append another full playout delay to its source age.
-            count_=0;settled_=*next;cadence_=std::chrono::duration<float>(nominal).count();
+            count_=0;settled_=*next;settled_at_={};cadence_=std::chrono::duration<float>(nominal).count();
             commit(row,*next,seq,received,now,source_age_ms,nominal);return true;
         }
         drain(now);
@@ -115,7 +115,19 @@ public:
             std::clamp(cadence_*float(std::min<std::uint32_t>(gap,3)),min_seconds,.220f)));
         const auto horizon=now+max_playout;
         auto begin=count_?legs_[count_-1].end:now;
-        auto duration=(std::max)(planned,std::chrono::duration_cast<Clock::duration>(nominal_));
+        const auto floor=std::chrono::duration_cast<Clock::duration>(nominal_);
+        auto duration=(std::max)(planned,floor);
+        // Signed OG normally starts another 100ms leg just as the earlier
+        // one ends. After loss the displayed track may already have held
+        // the settled endpoint for some of the missing time. Credit only
+        // that spent idle interval against the NEXT new leg, not a queued
+        // or already visible leg. Otherwise one lost packet persistently
+        // adds another nominal interval to every subsequent position.
+        // Never credit a mere first/snap pose or the renderer's own stall.
+        if(gap>1&&!count_&&nominal_>minimum_leg&&settled_at_!=Clock::time_point{}){
+            const auto idle_since=(std::max)(settled_at_,received_);
+            if(received>idle_since)duration=(std::max)(floor,duration-(received-idle_since));
+        }
         if(count_==max_legs||begin+duration>horizon){
             // Preserve the currently active leg and its real destination.
             // Coalesce only unplayed intermediate poses when queued jitter
@@ -135,7 +147,7 @@ public:
         if(!npc_scene::same_pose(from.pose,next->pose)){
             if(count_>=max_legs||duration<=Clock::duration::zero()||npc_scene::distance_sq(from.pose,next->pose)>36.f){
                 // No safe bounded interpolation through a discontinuity.
-                count_=0;settled_=*next;
+                count_=0;settled_=*next;settled_at_={};
             }else legs_[count_++]={from,*next,begin,begin+duration};
         }else if(!count_)settled_=*next;
         commit(row,*next,seq,received,now,source_age_ms,nominal);return true;
