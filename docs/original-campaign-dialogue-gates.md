@@ -2,7 +2,7 @@
 
 Six actual original CoP scientist-recruitment conversations in Zaton and Jupiter use `dialogs_jupiter.jup_b47_employ_squad`. This now reads the original two pending employment tasks from the actual canonical actor-zero information registry. The original task conditions, dialogue branches and recruited-member flags remain stock; the native guest can reach a supported original recruitment topic without substituting a flag or using the host's private inventory.
 
-The same exact loaded-function/source proof covers two further original predicates: the original Sokolov presence question in Pripyat and the original availability of not-yet-discovered helicopter information from Owl. Their full source graphs are large/cyclic or involve additional personal intermediate effects, so those entire conversations are **not** claimed as playable by this predicate increment. This preserves the exact Boolean prerequisites for later graph support.
+The same exact loaded-function/source proof covers two further original predicates: the original Sokolov presence question in Pripyat and the original availability of not-yet-discovered helicopter information from Owl. A predicate alone did not support their entire conversations. The original colonel's questions graph is now handled below; this does not add the whole conversation with Owl. This preserves the exact Boolean prerequisites for later graph support.
 
 For all three, the source range and full private script digest are verified, loaded closure bytecode and original A-Life helper are matched, and all actual canonical flags are observed even if a particular branch would short-circuit. No predicate is executed as arbitrary Lua. The portable fixtures cover all Boolean flag combinations and the source-only checks verify real original XML use; no retail script or config is shipped and no build/game has been run.
 
@@ -42,3 +42,9 @@ the current inventory and the queue state are checked at selection time.
 An unknown, stale or substituted lookup is not evidence that the note is
 absent. The separate note surrender and army-medkit reward are not enabled.
 This is source-level coverage, not a Windows multiplayer playthrough.
+
+## Kovalsky: questions in Pripyat
+
+The original military colonel's profile includes a 41-phrase conversation with spoken return options. Guest choices now follow the loaded original graph in Pripyat instead of rejecting it because of the old 24-phrase acyclic limit. The exception is restricted to that topic, profile, faction, structure, and stock conditions. Every choice is rechecked against the host; returning to an earlier question is a new choice, not replay of a previous token.
+
+The helicopter question uses the original member line and a single canonical information grant, followed by the original NPC reply. The stock option disappears after its flag is known, while the other questions and exit remain usable. The Sokolov and guide replies use actual original conditions. The report does not skip an evacuation objective, give an item, or start a cutscene. Verification covers mounted retail metadata and branch cases at source level, not a Windows playthrough.

@@ -53,7 +53,7 @@ inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
     if(!give||give->size()!=1||give->front()!=x.info||!dh||!dl||!ph||!pl)return false;
     dh->insert(dh->end(),ph->begin(),ph->end());dl->insert(dl->end(),pl->begin(),pl->end());return *dh==x.have&&*dl==x.lacks;
 }
-// Static original graph. Only the exact passive silent-pair hub may cycle;
+// Static original graph. Only the exact passive silent-pair hub and the original Kovalsky return-menu may cycle;
 // stock AddPhrase stops recursion on an already inserted original vertex.
 inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog){
     if(!node||xml.IsErrored()||!id(dialog)||!same_text(xml.ReadAttrib(node,"id",nullptr),dialog)||
@@ -61,7 +61,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
        xml.GetNodesNum(node,"caption")>1)return {};
     auto have=sequence(xml,node,"has_info"),lacks=sequence(xml,node,"dont_has_info"),pre=sequence(xml,node,"precondition"),topic_actions=sequence(xml,node,"action");
     const auto list=xml.NavigateToNode(node,"phrase_list",0);if(!list||!have||!lacks||!pre||!topic_actions||topic_actions->size()>1||pre->size()>stock_dialogue::condition_limit)return {};
-    const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>24)return {};
+    const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>stock_kovalsky::node_limit(dialog))return {};
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),std::move(*pre),{},topic_actions->empty()?"":topic_actions->front()};
     for(std::size_t i=0;i<count;++i){

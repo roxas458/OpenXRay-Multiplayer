@@ -6,6 +6,7 @@
 #include "stock_faction_dialogue_rules.hpp"
 #include "stock_party_recruitment_rules.hpp"
 #include "stock_zulus_counter_rules.hpp"
+#include "stock_kovalsky_dialogue_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -303,8 +304,30 @@ inline bool sokolov_evacuation_shape(const Graph& g){
         !n->disable.empty()||!n->more_info.empty()||!n->action.empty())return false;
     return a->next==std::vector<std::string>{"1"}&&a->info=="pri_a15_sokolov_evacuation_point_told"&&b->next.empty()&&b->info.empty();
 }
+// Only the real colonel's spoken return-menu is cyclic. Keep its exact stock
+// topology, one pure give and complete branch predicates; never whitelist a
+// generic cyclic conversation or weld a synthetic ending onto stock content.
+inline bool kovalsky_shape(const Graph& g){
+    namespace k=stock_kovalsky;
+    if(g.id!=k::topic)return true;
+    if(g.nodes.size()!=k::vertices.size()||!g.caption.empty()||g.priority||!g.have.empty()||
+       g.lacks!=std::vector<std::string>{"pri_a17_colonel_question_unavailable","pri_b305_fifth_cam_end"}||
+       !g.conditions.empty()||!g.topic_action.empty())return false;
+    for(const auto& v:k::vertices){
+        const auto* n=g.get(v.id);
+        if(!n||n->text!=g.id+"_"+v.id||n->next.size()!=v.next.size()||
+           !std::equal(n->next.begin(),n->next.end(),v.next.begin())||n->finalizer||
+           !n->disable.empty()||!n->more_info.empty()||!n->action.empty()||
+           n->info!=(n->id=="1411"?k::heli:""))return false;
+        const char* have=n->id=="12112"?"jup_b43_stalker_assistant_met":n->id=="11123"?"pri_a15_sokolov_out":nullptr;
+        const char* lacks=n->id=="12111"?"jup_b43_stalker_assistant_met":n->id=="11123"?"pas_b400_sokolov_dead":
+            n->id=="11122"?"pri_a15_sokolov_out":n->id=="14"?k::heli:nullptr;
+        const auto one=[](const auto& terms,const char* expected){return expected?terms.size()==1&&terms.front()==expected:terms.empty();};
+        if(!one(n->have,have)||!one(n->lacks,lacks)||!one(n->conditions,n->id=="11121"?k::source_callback:nullptr))return false;
+    }return true;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
-    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>24||!flags(g.have,g.lacks)||
+    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
@@ -324,7 +347,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
-        if(stack.count(n.id))return false;
+        if(stack.count(n.id))return g.id==stock_kovalsky::topic&&parity.at(n.id)==guest;
         auto found=parity.find(n.id);if(found!=parity.end())return found->second==guest;
         if(!guest&&!std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& callback){
             if(const auto* rule=stock_faction_dialogue::find(callback))return stock_faction_dialogue::allows(*rule,g.id,n.id,true);
@@ -386,10 +409,33 @@ inline bool terminal_close_effect(const Node& n,const tq::Definition& d){
     }
     return true;
 }
+// Compare every displayed member/NPC option against the exact canonical
+// reads; missing world evidence must not be interpreted as a negative fact.
+inline bool kovalsky_frame(const Frame& f){
+    if(f.graph.id!=stock_kovalsky::topic)return true;
+    const auto& reads=f.info_reads;
+    for(const char* key:{stock_kovalsky::heli,"pri_a17_colonel_question_unavailable","pri_b305_fifth_cam_end",
+                         "jup_b43_stalker_assistant_met","pri_a15_sokolov_out","pas_b400_sokolov_dead"})
+        if(!reads.count(key))return false;
+    if(reads.at("pri_a17_colonel_question_unavailable")||reads.at("pri_b305_fifth_cam_end"))return false;
+    const bool absent=reads.at("pri_a15_sokolov_out")&&reads.at("pas_b400_sokolov_dead");
+    const auto review=f.reviewed.find("11121");
+    if(review==f.reviewed.end()||review->second.size()!=1||review->second[0].passed!=absent||
+       review->second[0].shape!=std::string("stock_alife_info:")+stock_kovalsky::source_callback)return false;
+    for(const auto& row:f.graph.nodes){
+        bool pass=true;
+        for(const auto& id:row.have){const auto r=reads.find(id);if(r==reads.end())return false;pass&=r->second;}
+        for(const auto& id:row.lacks){const auto r=reads.find(id);if(r==reads.end())return false;pass&=!r->second;}
+        if(row.id=="11121")pass&=absent;
+        if(pass!=bool(f.eligible.count(row.id)))return false;
+    }
+    const auto grant=f.effects.find("1411");
+    return reads.at(stock_kovalsky::heli)?f.effects.empty():(f.effects.size()==1&&grant!=f.effects.end()&&grant->second.kind==tq::Kind::story&&stageable(grant->second));
+}
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
-    if(stock_party_recruitment::topic(f.graph.id)&&!f.scope.managed)return false;
-    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity)return false;
+    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic)&&!f.scope.managed)return false;
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
@@ -507,7 +553,34 @@ class Session final{
         // Downstream choices/effects remain the exact same original IDs.
         return reply;
     }
+    // Backward reachability for the one audited spoken hub. A return loop
+    // alone does not make an option viable: seed genuine exits and grow only
+    // through a currently eligible member and its actual verified NPC reply.
+    // Thus eligibility does not depend on DFS order, nor recurse on a cycle.
+    static bool kovalsky_viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
+        if(memo.empty()){
+            const auto sides=roles(f.graph);if(!sides)return false;
+            for(const auto& row:f.graph.nodes)if(sides->at(row.id))memo.emplace(row.id,false);
+            for(size_t pass=0;pass<memo.size();++pass){
+                bool changed=false;
+                for(const auto& row:f.graph.nodes){
+                    auto key=memo.find(row.id);if(key==memo.end()||key->second||!eligible(f,row))continue;
+                    if(info_effect(row)){
+                        const auto effect=f.effects.find(row.id);
+                        if(effect==f.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second))continue;
+                    }
+                    const Node* reply=row.next.empty()?nullptr:npc_after(f,row);
+                    const bool reachable=row.next.empty()||(reply&&(reply->next.empty()||
+                        std::any_of(reply->next.begin(),reply->next.end(),[&](const auto& id){return memo.at(id);})));
+                    if(reachable){key->second=true;changed=true;}
+                }
+                if(!changed)break;
+            }
+        }
+        const auto got=memo.find(n.id);return got!=memo.end()&&got->second;
+    }
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
+        if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable(f,n,memo);
         // valid() has proved this entire passive menu has authored exits,
         // deterministic automatic edges and no per-phrase reads/effects.
         if(has_silent_nodes(f.graph))return !n.text.empty()&&eligible(f,n);
@@ -620,6 +693,11 @@ public:
                 if(npc_after(before,*selected)!=reply)return {};
                 if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
                 else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||(!pure_staged_npc(before.graph,*reply)&&!money_close_effect(before.graph,*reply,effect->second)))return {};
+            }
+            if(before.graph.id==stock_kovalsky::topic){
+                auto expected=before.info_reads;expected[stock_kovalsky::heli]=true;
+                if(fresh.info_reads!=expected||fresh.reviewed!=before.reviewed||
+                   !tq::same_visit_bags(before.bags,fresh.bags,before.scope))return {};
             }
             if(staged_faction_npc(before.graph,*giving)){
                 const auto old=before.reviewed.find(giving->id),live=fresh.reviewed.find(giving->id);

@@ -543,11 +543,27 @@ bool checkpoint_motion_send(ENetPeer* peer,const remote_member_auth::Grant& gran
     if(!peer)return false;
     const auto payload=rm::wire::payload(frame);if(payload.empty())return false;
     const auto channel=rm::channel(frame.op);
-    if(channel==0?!bulk_room(peer,payload.size()+32):enet_list_size(&peer->outgoingCommands)>=24)return false;
+    const bool wish=frame.op==rm::Op::wish;
+    static_assert(sizeof(ENetProtocolHeader)+sizeof(ENetProtocolSendFragment)+sizeof(enet_uint32)<=64,
+        "OR MTU reserve must include the worst ENet header and checksum");
+    static_assert(rm::wire::limit+64<=ENET_PROTOCOL_MINIMUM_MTU,"validated OR wishes fit even the minimum MTU");
+    if(channel>=peer->channelCount)return false;
+    if(wish?(peer->mtu<=64||payload.size()+32>peer->mtu-64u||
+       enet_list_size(&peer->outgoingCommands)>=24):!bulk_room(peer,payload.size()+32))return false;
     const auto tag=grant.sign(rm::host_to_guest(frame.op)?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());
     if(!tag)return false;frame.tag=*tag;
-    return send_bytes(peer,rm::wire::encode(frame),channel);
+    const auto bytes=rm::wire::encode(frame);if(bytes.empty())return false;
+    if(!wish)return send_bytes(peer,bytes,channel);
+    // OR wishes are disposable even after ENet's unreliable sequence
+    // counter reaches 0xffff. Unsequenced avoids the automatic reliable
+    // promotion; a strict MTU cap also excludes reliable fragmentation.
+    // The host's signed outer serial and exact admitted input proof still
+    // determine freshness/order, never the outer ENet arrival order.
+    auto* packet=enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNSEQUENCED);
+    if(!packet)return false;
+    if(enet_peer_send(peer,static_cast<enet_uint8>(channel),packet)!=0){enet_packet_destroy(packet);return false;}
+    return true;
 }
 bool checkpoint_motion_publish_verified(ENetPeer* peer,CheckpointPeer& row,const observer_control::Lease& lease,
         const personal::Binding& member,const native_guest_role::HostSource& role,const native_solved_body::HostSource& body,

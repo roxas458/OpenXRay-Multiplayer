@@ -15,13 +15,13 @@ namespace oxrmp::transfer_preview {
 // Tags select transient rows by index, never a borrowed script or engine pointer.
 constexpr u32 tag_base=0x48540000u;
 constexpr u32 stock_transfer_tag=0x48550000u;
-struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};std::vector<host_transfer_ui::Target> stock_targets;u16 stock_local=UINT16_MAX;u32 stock_spawned{};};
+struct Rows {std::array<std::uint64_t,8> targets{};std::uint64_t epoch{},cookie{};std::optional<handoff_item::Candidate> expected;bool ru{};std::vector<host_transfer_ui::Target> stock_targets;u16 stock_local=UINT16_MAX;u32 stock_spawned{}; bool stock_single{};};
 inline Rows& menu_rows(){static Rows value;return value;}
 inline bool clicked(u32 tag,CInventoryItem& item,bool single_cell){
     if(reserve_menu::clicked(tag,item))return true;
     if(tag>=stock_transfer_tag&&tag<stock_transfer_tag+bootstrap::max_managed_guests){
         auto r=menu_rows();menu_rows()={};const auto index=tag-stock_transfer_tag;
-        if(!single_cell||!native::shared_campaign()||!native::is_host()||r.epoch!=native::connection_epoch()||
+        if(r.stock_single!=single_cell||item.IsQuestItem()||!native::shared_campaign()||!native::is_host()||r.epoch!=native::connection_epoch()||
            item.object().ID()!=r.stock_local||item.object().spawn_time()!=r.stock_spawned||!native::handoff_same_item(r.stock_local,r.cookie)||
            index>=r.stock_targets.size()||!host_transfer_ui::stage(item,r.stock_targets[index],r.cookie,r.ru))
             native::talk_local(journal_view::tr(r.ru,"Transfer unavailable. Item not moved.",u8"Передача недоступна. Предмет не перемещён."));
@@ -41,7 +41,7 @@ inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell
     auto& rows=menu_rows();rows={};
     if(native::shared_campaign()){
         const bool reserve_added=reserve_menu::rows(box,item);
-        if(!native::is_host()||!single_cell)return reserve_added;
+        if(!native::is_host()||item.IsQuestItem())return reserve_added;
         auto targets=host_transfer_ui::targets(item);if(targets.empty()||targets.size()>bootstrap::max_managed_guests)return reserve_added;
         CUIListBox* list=nullptr;
         for(auto* child:box.GetChildWndList())if(auto* cand=smart_cast<CUIListBox*>(child)){if(list)return reserve_added;list=cand;}
@@ -55,10 +55,15 @@ inline bool add_rows(CUIPropertiesBox& box,CInventoryItem& item,bool single_cell
         const auto cookie=reserve_added&&reserve.item&&reserve.item->local==local?reserve.cookie:native::handoff_watch_item(local);
         if(!cookie)return reserve_added;
         rows.epoch=native::connection_epoch();rows.stock_local=local;rows.stock_spawned=item.object().spawn_time();
-        rows.cookie=cookie;rows.ru=ru;rows.stock_targets=std::move(targets);
+        // Grouping is UI-only. Pin the displayed head and let the existing
+        // physical transfer debit ONE real stock object. PopChild can swap the
+        // head without changing the cell address, so never use that address.
+        rows.cookie=cookie;rows.ru=ru;rows.stock_single=single_cell;rows.stock_targets=std::move(targets);
         for(std::size_t n=0;n<rows.stock_targets.size();++n){
             auto* entry=list->AddItem();auto* font=entry->GetFont();
-            const auto label=std::string(journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"))+std::to_string(rows.stock_targets[n].peer);
+            const auto prefix=single_cell?journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"):
+                journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P");
+            const auto label=std::string(prefix)+std::to_string(rows.stock_targets[n].peer);
             const auto text=dialogue_view::for_font(label,font&&font->IsMultibyte(),ru);
             entry->SetText(text.c_str());entry->SetTAG(stock_transfer_tag+static_cast<u32>(n));entry->SetTextColor(0xffb0e6cbu);
         }

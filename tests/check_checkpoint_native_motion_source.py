@@ -42,4 +42,62 @@ ordered(read("tests/checkpoint_transfer_enet.cpp"),"const auto delayed_or=",
         "native_tick();std::this_thread::sleep_for","ack->sequence==delayed_or->grant.sequence",
         "native_guest_motion::exact_scope(ack->scope,delayed_or->grant.scope)",
         "next->grant.sequence>delayed_or->grant.sequence", "const auto continued_or=")
+# The pinned ENet transport promotes an ordinary unreliable packet to
+# reliable at its 16-bit sequence ceiling. The 20Hz OR wish stream must
+# instead stay a single bounded unsequenced packet for a long campaign.
+enet=read("third_party/enet/peer.c")
+ordered(enet,"if (packet -> dataLength > fragmentLength)","ENET_PROTOCOL_COMMAND_SEND_FRAGMENT | ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE",
+        "packet -> flags & (ENET_PACKET_FLAG_RELIABLE | ENET_PACKET_FLAG_UNSEQUENCED)",
+        "ENET_PROTOCOL_COMMAND_SEND_UNSEQUENCED","channel -> outgoingUnreliableSequenceNumber >= 0xFFFF",
+        "ENET_PROTOCOL_COMMAND_SEND_RELIABLE")
+sender=wire[wire.index("bool checkpoint_motion_send("):wire.index("bool checkpoint_motion_publish_verified(")]
+ordered(sender,"const bool wish=frame.op==rm::Op::wish","channel>=peer->channelCount","peer->mtu<=64",
+        "payload.size()+32>peer->mtu-64","bulk_room(peer,payload.size()+32)","grant.sign",
+        "rm::wire::encode(frame)","if(!wish)return send_bytes(peer,bytes,channel)",
+        "enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNSEQUENCED)","enet_peer_send","enet_packet_destroy")
+assert "ENET_PACKET_FLAG_RELIABLE" not in sender
+assert "rm::wire::limit+64<=ENET_PROTOCOL_MINIMUM_MTU" in sender
+assert "sizeof(ENetProtocolHeader)+sizeof(ENetProtocolSendFragment)+sizeof(enet_uint32)<=64" in sender
+assert "ENET_PROTOCOL_MINIMUM_MTU             = 576" in read("third_party/enet/include/enet/protocol.h")
+ordered(enet,"++ peer -> outgoingUnsequencedGroup","outgoingCommand -> unreliableSequenceNumber = 0",
+        "outgoingCommand -> command.sendUnsequenced.unsequencedGroup")
+rx=read("third_party/enet/protocol.c")
+rx=rx[rx.index("enet_protocol_handle_send_unsequenced ("):rx.index("enet_protocol_handle_send_unreliable (")]
+ordered(rx,"command -> header.channelID >= peer -> channelCount","unsequencedGroup < peer -> incomingUnsequencedGroup",
+        "unsequencedGroup += 0x10000","unsequencedGroup &= 0xFFFF","memset (peer -> unsequencedWindow, 0",
+        "peer -> unsequencedWindow [index / 32] &","ENET_PACKET_FLAG_UNSEQUENCED","peer -> unsequencedWindow [index / 32] |=")
+# Independent Python oracle for the pinned ENet unsequenced receive
+# window, then the OR signed-serial highwater. Exercise each of three peers
+# for two hours at 20Hz, with delayed arrivals, duplicates and deliberate
+# drops. Outer group wrap does not reset application order or another peer.
+# This source regression is not an ENet session or native runtime test.
+class PeerWindow:
+    def __init__(self):
+        self.base=self.highwater=0
+        self.window=set()
+    def deliver(self,serial):
+        group=serial%65536
+        index=group%1024
+        if group<self.base:group+=65536
+        if group>=self.base+32*1024:return False
+        group%=65536
+        if group-index!=self.base:
+            self.base=group-index
+            self.window.clear()
+        if index in self.window:return False
+        self.window.add(index)
+        if serial<=self.highwater:return False
+        self.highwater=serial
+        return True
+peers=[PeerWindow() for _ in range(3)]
+for serial in range(1,144001):
+    for peer_index,peer in enumerate(peers):
+        # Lose different packets in each peer's window. Leave them missing
+        # until the next movement wish passes the highwater.
+        if (serial+peer_index)%7==0 and serial<144000:continue
+        assert peer.deliver(serial)
+        assert not peer.deliver(serial)
+        if serial>1:assert not peer.deliver(serial-1)
+assert [peer.highwater for peer in peers]==[144000]*3
+assert [peer.base for peer in peers]==[144000%65536//1024*1024]*3
 print("CHECKPOINT_NATIVE_MOTION_SOURCE_OK typed signed feedback/ACK/disposable wish, private actual same-link native evidence, existing controller exact Lease consumption")

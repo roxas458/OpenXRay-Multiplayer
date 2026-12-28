@@ -579,6 +579,52 @@ int main(){
         CHECK(!sd::roles(tampered.graph));tampered=inquiry;tampered.graph.nodes[0].info="other_reward";CHECK(!sd::roles(tampered.graph));
     }
     {
+        namespace k=stock_kovalsky;
+        auto colonel=narrative_frame;colonel.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        colonel.graph={k::topic,"",0,{},{"pri_a17_colonel_question_unavailable","pri_b305_fifth_cam_end"},{},{}};
+        colonel.eligible.clear();colonel.effects.clear();
+        for(const auto& v:k::vertices){
+            sd::Node n{v.id,std::string(k::topic)+"_"+v.id,v.id};n.next.assign(v.next.begin(),v.next.end());
+            if(n.id=="14")n.lacks={k::heli};
+            if(n.id=="1411")n.info=k::heli;
+            if(n.id=="11121")n.conditions={k::source_callback};
+            if(n.id=="12111")n.lacks={"jup_b43_stalker_assistant_met"};
+            if(n.id=="12112")n.have={"jup_b43_stalker_assistant_met"};
+            if(n.id=="11122")n.lacks={"pri_a15_sokolov_out"};
+            if(n.id=="11123"){n.have={"pri_a15_sokolov_out"};n.lacks={"pas_b400_sokolov_dead"};}
+            if(n.id!="11121"&&n.id!="12112"&&n.id!="11123")colonel.eligible.insert(n.id);
+            colonel.graph.nodes.push_back(std::move(n));
+        }
+        colonel.reviewed={{"11121",{{std::string("stock_alife_info:")+k::source_callback,false}}}};
+        colonel.info_reads={{k::heli,false},{"pri_a17_colonel_question_unavailable",false},{"pri_b305_fifth_cam_end",false},
+            {"jup_b43_stalker_assistant_met",false},{"pri_a15_sokolov_out",false},{"pas_b400_sokolov_dead",false}};
+        auto actual=flag;actual.dialogue=k::topic;actual.phrase="1411";actual.give_info=k::heli;actual.label="1411";
+        actual.source_identity={"fixture","fixture","pure_original_info",actual.give_info,"0"};actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
+        colonel.effects={{"1411",actual}};CHECK(sd::valid(colonel));auto op=s.begin(colonel,now);CHECK(op);
+        auto answer=s.choose(colonel,op->token,"0",now);CHECK(answer&&answer->next&&answer->next->options.size()==5);
+        // Original spoken return edges, no automatic empty lines or synthetic close.
+        for(int round=0;round<3;++round){
+            answer=s.choose(colonel,answer->next->token,"11",now);CHECK(answer&&answer->next);
+            answer=s.choose(colonel,answer->next->token,"1113",now);CHECK(answer&&answer->next&&answer->next->options.size()==5);
+        }
+        answer=s.choose(colonel,answer->next->token,"14",now);CHECK(answer&&answer->next);
+        const auto once=answer->next->token;
+        answer=s.choose(colonel,once,"1411",now);
+        CHECK(answer&&answer->quest&&answer->quest->give_info==k::heli&&answer->resume&&answer->npc_reply=="14111"&&!s.active());
+        CHECK(!s.choose(colonel,once,"1411",now));
+        auto after=colonel;after.eligible.erase("14");after.effects.clear();after.resumed_gives={k::heli};after.info_reads[k::heli]=true;
+        auto wrong=after;wrong.info_reads["jup_b43_stalker_assistant_met"]=true;
+        wrong.eligible.erase("12111");wrong.eligible.insert("12112");
+        CHECK(sd::valid(wrong)&&!s.resume(colonel,wrong,*answer->resume,now));
+        auto onward=s.resume(colonel,after,*answer->resume,now);CHECK(onward&&onward->options.size()==2);
+        answer=s.choose(after,onward->token,"1113",now);CHECK(answer&&answer->next&&answer->next->options.size()==4);
+        for(const auto& id:answer->next->options)CHECK(id.id!="14");
+        answer=s.choose(after,answer->next->token,"15",now);CHECK(answer&&!answer->quest&&!answer->next&&!s.active());
+        auto tampered=colonel;tampered.graph.nodes.front().next={"1411"};CHECK(!sd::roles(tampered.graph));
+        tampered=colonel;tampered.graph.id="mod.cyclic";CHECK(!sd::roles(tampered.graph));
+        tampered=colonel;tampered.graph.nodes.back().action="mod.unreviewed";CHECK(!sd::roles(tampered.graph));
+    }
+    {
         namespace z=stock_zulus_counter;
         CHECK(z::evaluate(z::rules[0],0)==true&&z::evaluate(z::rules[0],3)==false&&z::evaluate(z::rules[1],3)==true);
         CHECK(!z::evaluate(z::rules[1],4)&&!z::allowed(z::rules[1],z::topic,"1"));

@@ -1247,6 +1247,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
+        if(graph->id==stock_kovalsky::topic){
+            const auto& info=contact_match->owner->CharacterInfo();
+            const auto profile=info.OXRMP_SpecificCharacterId();const auto faction=info.Community().id();
+            if(!s->managed||!g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"pripyat")||
+               typeid(*contact_match->object)!=typeid(CAI_Stalker)||!profile.c_str()||
+               std::strcmp(profile.c_str(),stock_kovalsky::profile)||!faction.c_str()||std::strcmp(faction.c_str(),"army"))continue;
+        }
         CPhraseDialog actual;actual.Load(name);if(!metadata::loaded_graph(actual,*graph))continue;
         const auto roles=sd::roles(*graph);if(!roles)continue;
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
@@ -1404,7 +1411,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto* entry=frame.graph.get("0");const auto* warm=entry?sd::reactive_member_reply(frame.graph,*entry):nullptr;
             const auto remembered=entry?frame.info_reads.find(entry->info):frame.info_reads.end();
             const bool reactive_passive=s->managed&&warm&&remembered!=frame.info_reads.end()&&remembered->second&&frame.eligible.count(warm->id);
-            if((!reactive_passive&&!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
+            // After the original helicopter report, the remaining questions and
+            // exit still exist. Only the exact canonical consumed flag relaxes
+            // the no-effect catalogue filter, not an unavailable derivation.
+            const auto heli=frame.info_reads.find(stock_kovalsky::heli);
+            const bool colonel_passive=frame.graph.id==stock_kovalsky::topic&&s->managed&&heli!=frame.info_reads.end()&&heli->second;
+            if((!reactive_passive&&!colonel_passive&&!sd::has_silent_nodes(frame.graph)&&frame.passive_closes.empty())||(!other_topics&&!topic)||passive_hubs.size()>=8)continue;
             passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});continue;
         }
         if(result){
