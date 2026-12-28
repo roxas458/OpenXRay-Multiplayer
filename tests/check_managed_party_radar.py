@@ -56,3 +56,23 @@ assert "legend_step=height+3.f" in native and "float(legend_limit)+.5f" in nativ
 assert "managed_party_radar_display.hpp" in read("tools/patch_openxray.py")
 assert "radar::project" in read("tests/journal_view_test.cpp")
 print("managed party radar: actual current same-offer host/private role positions, bounded view-only projection, withdrawn each frame")
+
+# Host's stock minimap/PDA used to take positions only from native::visible(),
+# which is the ordinary Ready roster, not the remote checkpoint owner bank.
+mapdraw=read("adapters/openxray16/coop_map_draw.hpp")
+capture=read("adapters/openxray16/native_combat_capture.hpp")
+runtime=read("adapters/openxray16/runtime_impl.hpp")
+markers=read("adapters/openxray16/host_checkpoint_map.hpp")
+ordered(capture,"const bool broadcast=endpoint.capture_checkpoint_native_party()","if(!broadcast&&!map_host)return;",
+        "visit_visuals(","actor.ID()!=pose.id","checkpoint_native_member_slot(lease,member)","pose.body.position",
+        "lease.control_lifetime()","lease.body_lifetime()","role,rp::Clock::now()","if(!broadcast)return",
+        "rp::valid(source)","if(!current)rows.clear()","if(current&&map_ok)","host_checkpoint_map::publish(",
+        "if(broadcast)endpoint.publish_checkpoint_native_party")
+ordered(runtime,"void frame(CActor* actor,const char* level)","host_checkpoint_map::clear()","if(!playtest_enabled())")
+ordered(mapdraw,"host_checkpoint_map::view(","Device.dwFrame","draw_peer","GEnv.UIRender->FlushPrimitive()",
+        "draw_peer(f.peers[i])","draw_peer(*mark)")
+ordered(markers,"first_slot=2","last_slot=4","slot<first_slot","!link.alive()","!body.alive()","!role.alive()",
+        "entries[slot-first_slot]","same(","frame!=frame","link.alive()","body.alive()","role.alive()")
+assert "host_checkpoint_map.hpp" in read("tools/patch_openxray.py")
+for path in ("coop_transfer_preview.hpp","handoff_item.hpp"):
+    assert "host_checkpoint_map" not in read("adapters/openxray16/"+path)

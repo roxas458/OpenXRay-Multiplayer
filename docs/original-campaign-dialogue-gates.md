@@ -115,3 +115,21 @@ that two guests cannot repeat the same already-consumed topic. These are
 specific conversation actions; they do not enlist NPCs, complete unrelated
 quests or bypass the actual Pripyat transition. Windows gameplay not yet
 verified.
+
+## Reachable rows in a managed topic catalogue
+
+Count an ordinary topic against the eight selectable rows only when the exact
+original actor root can actually be chosen in the current host state. An
+installed graph can have a verified effect on a later node even when the
+intermediate NPC reply is unavailable. Repeated localized labels within a
+passive fallback tier no longer use up the budget before a later distinct
+question is considered. Effect-bearing conversations still take precedence;
+ambiguous quest labels and a ninth reachable effect-bearing topic reject the
+offer rather than silently discarding a quest. The NPC-first entry and
+post-effect continuation paths are unchanged. This is not network pagination.
+
+Windows playtest (pending): at a contact whose catalogue contains an
+ineligible conversation plus several open jobs, compare the genuinely
+available questions with the original host conversation, select the last job
+as a guest, and verify exactly one canonical outcome. A stale selection must
+not start a different topic.

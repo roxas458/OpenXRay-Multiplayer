@@ -13,6 +13,8 @@
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
 inline constexpr std::size_t condition_limit=8;
+inline constexpr std::size_t topic_source_limit=256; // existing host-side unique installed topic bound
+inline constexpr std::size_t topic_offer_limit=8;    // authenticated native CHOOSE row budget
 inline bool condition_names(const std::vector<std::string>& callbacks){
     if(callbacks.size()>condition_limit)return false;
     std::set<std::string> seen;
@@ -899,29 +901,40 @@ public:
         }catch(...){clear();return {};}
     }
     bool selecting_topic()const noexcept{return active()&&!topics_.empty();}
+    // Input is a valid, freshly inspected ordinary actor-start frame, not
+    // an NPC starter or a post-choice continuation. A verified effect on a
+    // descendant does not imply the actor can reach it from the topic root.
+    static bool reachable_topic_root(const Frame& f){
+        const auto* entry=f.graph.get("0");std::map<std::string,bool> memo;
+        return entry&&viable(f,*entry,memo);
+    }
     // The host chooses no topic on the member's behalf. Options are actual
     // reachable original root labels, sorted by stock priority then stable ID.
     // The recipient only echoes the token and a row, not a local content ID.
     std::optional<Offer> begin_topics(std::vector<Frame> frames,Time now)noexcept{
-        if(!owner()||active()||frames.empty()||frames.size()>8)return {};
+        if(!owner()||active()||frames.empty()||frames.size()>topic_source_limit)return {};
         if(frames.size()==1)return begin(frames.front(),now);
         if(std::any_of(frames.begin(),frames.end(),[](const Frame& f){return stock_pripyat_start::topic(f.graph.id);}))return {}; // native starter precedes actor topics
         try{
             std::sort(frames.begin(),frames.end(),[](const Frame& a,const Frame& b){
                 return a.graph.priority!=b.graph.priority?a.graph.priority>b.graph.priority:a.graph.id<b.graph.id;});
             const auto& base=frames.front();std::set<std::string> ids,labels;Offer pending{};
-            for(const auto& f:frames){
+            std::vector<std::size_t> admitted;
+            for(std::size_t i=0;i<frames.size();++i){
+                const auto& f=frames[i];
                 if(!valid(f)||!f.resumed_gives.empty()||!tq::same_scope(base.scope,f.scope)||f.npc_label!=base.npc_label||!(f.bags==base.bags)||
                    base.journal.roots!=f.journal.roots||base.journal.book.rows!=f.journal.book.rows||!ids.insert(f.graph.id).second)return {};
-                const auto* root=f.graph.get("0");std::map<std::string,bool> memo;
-                if(!root||!viable(f,*root,memo))continue;
-                if(!labels.insert(root->label).second)return {};
-                pending.options.push_back({f.graph.id,root->label});
+                if(!reachable_topic_root(f))continue;
+                const auto& label=f.graph.get("0")->label;
+                if(pending.options.size()>=topic_offer_limit||!labels.insert(label).second)return {};
+                admitted.push_back(i);pending.options.push_back({f.graph.id,label});
             }
             if(pending.options.empty()||next_==UINT64_MAX)return {};
             // frame_ here is a scope anchor only. It never authorizes or
             // supplies the definition of a different catalogue row.
-            frame_=base;topics_=std::move(frames);until_=now+std::chrono::seconds(20);
+            frame_=frames[admitted.front()];topics_.reserve(admitted.size());
+            for(const auto i:admitted)topics_.push_back(std::move(frames[i]));
+            until_=now+std::chrono::seconds(20);
             pending.token=++next_;offer_=pending;return pending;
         }catch(...){clear();return {};}
     }

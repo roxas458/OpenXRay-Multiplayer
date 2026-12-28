@@ -101,6 +101,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    host_checkpoint_map::clear();
     native::clear_native_shelter_contacts();
     managed_zone_native::clear();
     managed_projectile_native::clear();
@@ -289,6 +290,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
+    host_checkpoint_map::clear(); // before every possible early return or changed world
     managed_zone_native::begin_owner_frame();
     managed_projectile_native::clear();
     managed_ai_attention_native::clear();

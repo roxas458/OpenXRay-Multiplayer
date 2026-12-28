@@ -21,6 +21,18 @@ bool checkpoint_scene_guest_open(Clock::time_point now)const noexcept{
         local.owner.scene.same(checkpoint_native.owner)&&local.owner.socket.same(checkpoint_link->mark())&&
         remote_native_motion::matched_offer(checkpoint_selected->offer,local.admitted);
 }
+// A read subscription can arrive with the same actual OR grant that the
+// preceding ordered ACK had to discard after a retransmission. An old read
+// is not a protocol fault. Reuse the motion lane's own bounded history only
+// to discard it; never install a subscription or renew the host's ACK here.
+static bool checkpoint_scene_read_retry(const CheckpointMotionHostLane& lane,
+        const native_guest_role::Frame& requested,Clock::time_point now){
+    namespace nr=native_guest_role;namespace rm=remote_native_motion;
+    if(!lane.acknowledged||requested.op!=nr::Op::grant)return false;
+    auto ack=requested;ack.op=nr::Op::acknowledge;
+    return rm::classify_ack(ack,lane.scope,lane.solved,lane.first_issued_sequence,lane.feedback_sequence,
+        lane.acknowledged->frame.sequence,lane.issued,now).kind==rm::AckDisposition::stale;
+}
 bool checkpoint_scene_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_live_scene::Frame frame){
     namespace rs=remote_live_scene;namespace ra=remote_member_auth;
     if(!peer||rs::channel(frame.op)>=peer->channelCount)return false;
@@ -51,7 +63,7 @@ bool service_checkpoint_native_scene(const ENetEvent& event,const std::uint8_t* 
            !grant->verify(ra::Direction::guest_to_host,frame->serial,payload.data(),payload.size(),frame->tag))return false;
         if(!checkpoint_scene_host_open(row,now))return true; // expired read intent, never create role
         auto& lane=*row.control.lane;
-        if(!rs::same_grant(lane.acknowledged->frame,frame->role))return false;
+        if(!rs::same_grant(lane.acknowledged->frame,frame->role))return checkpoint_scene_read_retry(lane,frame->role,now);
         auto& state=row.control;
         if(frame->serial<=state.scene_request_serial)return true;
         if(state.scene_subscription&&!rs::follows_grant(*state.scene_subscription,frame->role))return false;

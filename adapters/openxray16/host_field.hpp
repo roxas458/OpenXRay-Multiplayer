@@ -37,11 +37,8 @@ inline void publish(const std::vector<host_identity::Local>& locals,const std::v
  }
  if(markers){
   const auto eye=Device.vCameraPosition;const auto forward=Device.vCameraDirection;
-  for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z},shared?&catalogue:nullptr)){
+  for(const auto& m:host_identity::nearby_marks(level,samples,{eye.x,eye.y,eye.z},{forward.x,forward.y,forward.z},shared?&catalogue:nullptr,native_targets)){
    if(f->marks.size()>=2)break;
-   // A verified, uniquely matched stock target already supplies its own
-   // native hover label. Do not draw the same identity again at its host pose.
-   if(native_targets.count(m.id))continue;
    Fvector target;target.set(m.at[0],m.at[1],m.at[2]);
    if(!Level().ObjectSpace.GetBoundingVolume().contains(target))continue;
    Fvector ray;ray.sub(target,eye);const float length=ray.magnitude();if(!(length>.5f))continue;ray.mul(1.f/length);

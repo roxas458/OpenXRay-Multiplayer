@@ -37,3 +37,26 @@ order(scene,'std::optional<remote_join_menu::ResumeOrigin> prior_retry;','bool r
 order(scene,'checkpoint_native_late_first_view(*own)','source_.resume->inherit_retry','acknowledge_checkpoint_native_late_first','minimum_generation=late->minimum_generation()','persistent_.remote_acknowledged','source_.resume->reset_retry()','source_.prior_retry.reset()')
 order(scene,'void close(bool authority_lost=false)','authority_lost&&!Engine.Event.Peek','continuation_armed_&&source_.resume','arm_remote_rejoin(*source_.resume)','source_.retry_prior_authority()','source_.prior_retry.reset()','persistent_.retire()')
 order(scene,'void OnFrame()','source_.poll_link()','const bool setup_expired','if(setup_expired)','waiting_for_setup_challenge()','close(lost)','if(!requested_)','source_.retry_prior_load();close()','prepare_checkpoint_native_guest','close(!source_.current_receipt())','close(accepted_||continuation_armed_||bool(source_.prior_retry))')
+
+# The no-build pass verifies both real title wiring and an exhaustive schedule
+# for instantaneous transient failures. The C++ fixture exercises ResumeOrigin
+# itself when Windows builds are next authorized.
+timing=(a/'managed_rejoin_timing.hpp').read_text()
+order(timing,'remote_probe_offset_ms(', 'if(used>=total_attempts)return guest_wait_ms;', 'if(used<quick_attempts)return used*probe_retry_ms;',
+      'return quick_span+(used-(quick_attempts-1))*spread/(total_attempts-quick_attempts);')
+order(origin,'bool waiting_probe_slot(', 'retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms)',
+      'managed_rejoin_timing::remote_probe_offset_ms(retry_attempts)', 'bool next_attempt(', 'waiting_probe_slot(now)', '++retry_attempts')
+order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_->durable()', 'origin_->next_attempt(now)', 'probe_.require_resume(*origin_)')
+import re
+def constant(name):
+    return int(re.search(r'\b'+name+r'=(\d+)',timing).group(1))
+cap,window,short,quick=map(constant,('total_attempts','guest_wait_ms','probe_retry_ms','quick_attempts'))
+span=(quick-1)*short
+spread=window-window//cap-span
+slots=[i*short if i<quick else span+(i-quick+1)*spread//(cap-quick) for i in range(cap)]
+assert slots[:quick]==list(range(0,span+1,short)) and len(set(slots))==cap
+assert all(b-a>=short for a,b in zip(slots,slots[1:]))
+ready=constant('native_load_ms')+constant('host_export_ms')
+assert (cap-1)*short<ready<slots[-1]<window and any(ready<=s<=ready+10000 for s in slots)
+assert slots[-1]+window//cap==window
+print('REMOTE_REJOIN_PACING_SOURCE_OK',cap,'probe opportunities, last offset',slots[-1],'ms; original deadline unchanged')

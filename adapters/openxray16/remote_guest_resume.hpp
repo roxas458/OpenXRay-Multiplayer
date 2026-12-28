@@ -67,8 +67,13 @@ struct ResumeOrigin final {
         }
         return retry_live(now);
     }
-    bool next_attempt(Clock::time_point now)noexcept{
+    bool waiting_probe_slot(Clock::time_point now)const noexcept{
         if(!retry_live(now)||retry_attempts>=managed_rejoin_timing::total_attempts)return false;
+        const auto start=retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);
+        return now<start+std::chrono::milliseconds(managed_rejoin_timing::remote_probe_offset_ms(retry_attempts));
+    }
+    bool next_attempt(Clock::time_point now)noexcept{
+        if(!retry_live(now)||retry_attempts>=managed_rejoin_timing::total_attempts||waiting_probe_slot(now))return false;
         ++retry_attempts;return true;
     }
     bool same_retry(const ResumeOrigin& b)const noexcept{

@@ -22,7 +22,7 @@ struct CUICustomMap {
     Fvector2 ConvertRealToLocal(Fvector2 p,bool draw){++projected;if(!draw)return {-9999,-9999};return rotation?Fvector2{50+p.y,50-p.x}:Fvector2{50+p.x,50-p.y};}
 };
 constexpr float UI_BASE_WIDTH=1024,UI_BASE_HEIGHT=768;
-struct {unsigned dwWidth=1024,dwHeight=768;} Device;
+struct {unsigned dwWidth=1024,dwHeight=768,dwFrame=1;} Device;
 struct Data{int m_currentPointType{};float get_current_kx()const{return 1.f;}};
 inline Data& UI(){static Data d;return d;}
 struct IShader{bool active{};bool inited()const{return active;}void create(const char*){active=true;}};
@@ -74,5 +74,26 @@ int main(){
  coop_map::draw(m,shader,true,false);CHECK(r.batches==5); // minimap clipped
  sky.shelter={};++sky.revision;CHECK(environment_view::update(f.epoch,sky.level,sky,true));
  coop_map::draw(m,shader,false,true);CHECK(r.batches==5);environment_view::clear();
+
+ // Remote guests are not ordinary Ready players. Verify all three actual
+ // slots render, then disappear individually on role loss and as a group
+ // on frame/level loss, without creating an inventory transfer candidate.
+ mailbox().publish({});m.level="zaton";m.area=m.rect={0,0,100,100};m.rotation=false;r.batches=0;
+ lifetime::Owner link,body2,body3,body4,role2,role3,role4;
+ host_checkpoint_map::Frame marks;
+ CHECK(host_checkpoint_map::add(marks,4,{1200,0,1000},link.mark(),body4.mark(),role4.mark(),now));
+ CHECK(host_checkpoint_map::add(marks,2,{1000,0,700},link.mark(),body2.mark(),role2.mark(),now));
+ CHECK(!host_checkpoint_map::add(marks,2,{0,0,0},link.mark(),body3.mark(),role3.mark(),now));
+ CHECK(!host_checkpoint_map::add(marks,3,{0,0,0},link.mark(),body2.mark(),role2.mark(),now));
+ CHECK(host_checkpoint_map::add(marks,3,{-700,0,800},link.mark(),body3.mark(),role3.mark(),now));
+ host_checkpoint_map::publish(marks,"zaton",Device.dwFrame);
+ auto dots=host_checkpoint_map::view("zaton",Device.dwFrame);
+ CHECK(dots[0]&&dots[0]->id==2&&dots[0]->pos[0]==10.f&&dots[2]&&dots[2]->id==4);
+ coop_map::draw(m,shader,true,false);CHECK(r.batches==3&&mailbox().read().count==0);
+ role3.retire();coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ m.level="jupiter";coop_map::draw(m,shader,false,true);CHECK(r.batches==5);
+ m.level="zaton";++Device.dwFrame;coop_map::draw(m,shader,true,false);CHECK(r.batches==5);
+ host_checkpoint_map::publish(marks,"zaton",Device.dwFrame);link.retire();
+ coop_map::draw(m,shader,true,false);CHECK(r.batches==5);host_checkpoint_map::clear();
 
 }

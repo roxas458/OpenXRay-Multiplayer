@@ -25,3 +25,39 @@ assert "ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT" in enet
 fixture=read("tests/native_guest_motion_input.cpp")
 ordered(fixture,"rs::Frame scene_request","rs::wire::encode(scene_request)","rs::Frame scene","for(std::uint64_t id=1;id<=max_campaign_agents","rs::wire::encode(scene)","rs::wire::decode(scene_bytes.data()","rs::Mirror scene_mirror","scene_mirror.apply(scene","scene.roster->complete=false","scene_mirror.fresh","scene.roster->rows.erase","scene.roster->rows[0].second=AgentLife::dead","scene.roster->rows[0].second=AgentLife::alive")
 print("CHECKPOINT_NATIVE_SCENE_SOURCE_OK attached exact signed role, atomic complete roster + native living/host, no guest scene mutation; independent lossy channel")
+
+# A retransmitted native motion ACK may be classified stale (no role update).
+# Its immediately following signed visual read must be a no-op, not the
+# checkpoint_drop() path. No new proof or subscription can emerge here.
+helper=transport.split('static bool checkpoint_scene_read_retry(',1)[1].split('bool checkpoint_scene_send(',1)[0]
+ordered(helper,'const CheckpointMotionHostLane& lane','!lane.acknowledged','requested.op!=nr::Op::grant',
+        'auto ack=requested;ack.op=nr::Op::acknowledge','rm::classify_ack(ack,lane.scope,lane.solved,',
+        'lane.first_issued_sequence,lane.feedback_sequence','lane.acknowledged->frame.sequence,lane.issued,now)',
+        '.kind==rm::AckDisposition::stale')
+for denied in ('lane.ack_at=', 'lane.acknowledged=', 'grant.sign', 'send_bytes(', 'subscribe('):
+    assert denied not in helper,denied
+for kind,handler,installed in [
+    ('scene','service_checkpoint_native_scene','state.scene_request_serial'),
+    ('scene_detail','service_checkpoint_native_scene_detail','state.detail_request_serial'),
+    ('scene_death','service_checkpoint_native_scene_death','state.death_request_serial'),
+    ('party','service_checkpoint_native_party','state.party_request_serial'),
+    ('weather','service_checkpoint_native_weather','state.weather_request_serial'),
+    ('artifacts','service_checkpoint_artifacts','state.artifact_request_serial')
+]:
+    server=read('net/src/checkpoint_native_'+kind+'_impl.inc').split('bool '+handler+'(',1)[1].split('if(event.peer!=remote',1)[0]
+    ordered(server,'if(server)','::Op::subscribe','checkpoint_host_grant(row)','frame->request!=row.native.request_serial',
+            'grant->verify(','checkpoint_scene_host_open(row,now)','!','::same_grant(','return checkpoint_scene_read_retry(',
+            'frame->role,now);',installed)
+    if kind in ('scene_detail','scene_death'):
+        ordered(server,'frame->scene>state.scene_sequence','!rs::follows_grant(*state.scene_subscription,frame->role)',
+                'return false','return checkpoint_scene_read_retry(')
+print('CHECKPOINT_SCENE_LATE_READ_SOURCE_OK six display subscriptions, exact retained motion classification and no stale state install')
+# The same actual classify_ack fixture covers a reliable reply arriving at
+# the first expired instant, duplicate prior confirmation, overwritten
+# ordinal, newer live receipt and a changed owner. These C++ rows run only
+# in a separately authorized build; this source pass does not execute them.
+ordered(fixture,'brief reliable HOL stalls','ack_receive=ack_epoch+std::chrono::milliseconds(950)',
+        'rm::classify_ack(actual_ack','AckDisposition::stale','AckDisposition::fresh',
+        '105,retained,ack_receive).kind==rm::AckDisposition::stale',
+        'forged_ack.scope.identity.birth','classify_ack(overwritten','AckDisposition::stale',
+        'future.sequence=112','AckDisposition::invalid')

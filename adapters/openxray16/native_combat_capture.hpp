@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/native_combat.hpp"
 #include "visual_overlay_native.hpp"
+#include "host_checkpoint_map.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "pending_resident_actor.hpp"
 #include "bridge.hpp"
@@ -51,14 +52,18 @@ inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,c
 inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std::string& nickname)noexcept{
     namespace rp=remote_live_scene::party;namespace nc=native_combat;namespace vo=visual_overlay;
     try{
-        if(!endpoint.capture_checkpoint_native_party())return;
+        const bool broadcast=endpoint.capture_checkpoint_native_party();
+        const bool map_host=g_pGameLevel && &host==g_actor&&Level().CurrentEntity()==&host&&
+            host.getReady()&&!host.getDestroy()&&host.g_Alive();
+        if(!broadcast&&!map_host)return;
+        host_checkpoint_map::Frame marks;bool map_ok=map_host;
         const auto actual_model=[&](const shared_str& name){
             const auto path=npc_scene::host_model(name.c_str()?name.c_str():"");string_path file;
             return !path.empty()&&FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&
                 FS.exist(file,"$game_meshes$",(path+".ogf").c_str())?model_id(path):std::uint64_t{};
         };
         std::uint64_t host_model=0;
-        if(&host==g_actor&&host.getReady()&&!host.getDestroy()&&host.g_Alive()&&host.Visual())
+        if(broadcast && &host==g_actor&&host.getReady()&&!host.getDestroy()&&host.g_Alive()&&host.Visual())
             host_model=actual_model(host.inventory().ItemFromSlot(OUTFIT_SLOT)?host.cNameVisual():host.GetDefaultVisualOutfit());
         std::vector<rp::Source> rows;
         const bool current=native_guest_host_runtime::remote_pending::native_owner().visit_visuals(
@@ -69,6 +74,15 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                 // Real installed stock visual only. No fallback to the
                 // original host's outfit or a peer's model declaration.
                 if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
+                // The host can see admitted CActors on its map even if no guest
+                // has subscribed to gear/animation visuals, or a mesh is
+                // unavailable. This draft cannot escape a failed final visit.
+                if(map_ok){
+                    const auto slot=endpoint.checkpoint_native_member_slot(lease,member);
+                    if(!slot||!host_checkpoint_map::add(marks,*slot,pose.body.position,
+                        lease.control_lifetime(),lease.body_lifetime(),role,rp::Clock::now()))map_ok=false;
+                }
+                if(!broadcast)return;
                 const auto model=actual_model(actor.cNameVisual());if(!model)return;
                 auto gear=observe(actor,lease,pose,solved,gear_admitted);
                 if(!gear) {
@@ -110,7 +124,11 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();
-        endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname);
+        if(current&&map_ok){
+            const auto level_name=Level().name();
+            if(level_name.c_str())host_checkpoint_map::publish(std::move(marks),level_name.c_str(),Device.dwFrame);
+        }
+        if(broadcast)endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname);
     }catch(...){try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
 }
 #endif

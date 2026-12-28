@@ -2,15 +2,19 @@
 // Included from pinned UIMap.cpp. No MapManager registration, actor ID, retail
 // texture or global font queue. Draw above this map but below overlapping UI.
 #include "coop_peer_view.hpp"
+#include "host_checkpoint_map.hpp"
 #include "shelter_map.hpp"
 #include <charconv>
 namespace oxrmp::coop_map {
 using peer_view::Clip;
 inline void draw(CUICustomMap& map,ui_shader& shader,bool round,bool pda) {
     auto f=peer_view::mailbox().read();
-    if(!map.MapName().c_str() || !peer_view::current(f,map.MapName().c_str()) || !Device.dwWidth || !Device.dwHeight)return;
-    draw_shelter(map,shader,f,round,pda);
-    if(!f.count)return;
+    const auto* level=map.MapName().c_str();
+    if(!level||!Device.dwWidth||!Device.dwHeight||!GEnv.UIRender)return;
+    const bool ordinary=peer_view::current(f,level);
+    const auto marks=host_checkpoint_map::view(level,Device.dwFrame);
+    if(ordinary)draw_shelter(map,shader,f,round,pda);
+    if((!ordinary||!f.count)&&std::none_of(marks.begin(),marks.end(),[](const auto& m){return m.has_value();}))return;
     const Frect clip=map.WorkingArea();
     Clip c{clip.x1,clip.y1,clip.x2,clip.y2};
     Fvector2 origin;map.GetAbsolutePos(origin);
@@ -20,11 +24,11 @@ inline void draw(CUICustomMap& map,ui_shader& shader,bool round,bool pda) {
     if(!(k>0.f && sx>0.f && sy>0.f))return;
     if(pda){c.x1=std::max(c.x1,abs.x1);c.y1=std::max(c.y1,abs.y1);c.x2=std::min(c.x2,abs.x2);c.y2=std::min(c.y2,abs.y2);}
     auto now=peer_view::Clock::now();
-    for(std::size_t i=0;i<f.count;++i){
-        const auto& peer=f.peers[i];if(!peer_view::fresh(peer,now,2000))continue;
+    const auto draw_peer=[&](const peer_view::Peer& peer){
+        if(!peer_view::fresh(peer,now,2000))return;
         const auto uv=map.ConvertRealToLocal({peer.pos[0],peer.pos[2]},true);
         const float x=uv.x+origin.x,y=uv.y+origin.y;
-        if(!peer_view::inside(c,round,k,x,y,4.f*k,4.f))continue;
+        if(!peer_view::inside(c,round,k,x,y,4.f*k,4.f))return;
         if(!shader->inited())shader->create("hud" DELIMITER "crosshair");
         if(!shader->inited())return;
         GEnv.UIRender->SetShader(*shader);
@@ -59,6 +63,8 @@ inline void draw(CUICustomMap& map,ui_shader& shader,bool round,bool pda) {
             }
         }
         GEnv.UIRender->FlushPrimitive();
-    }
+    };
+    if(ordinary)for(std::size_t i=0;i<f.count;++i)draw_peer(f.peers[i]);
+    for(const auto& mark:marks)if(mark)draw_peer(*mark);
 }
 }

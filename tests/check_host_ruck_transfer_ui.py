@@ -35,3 +35,45 @@ inv=(stock/'Inventory.cpp').read_text(encoding='utf-8-sig');ordered(inv,'bool CI
 event=(stock/'Actor_Events.cpp').read_text(encoding='utf-8-sig');ordered(event,'case GE_OWNERSHIP_REJECT','bool just_before_destroy','SetTmpPreDestroy','inventory().DropItem(GO, just_before_destroy, dont_create_shell)')
 owner=(stock/'InventoryOwner.cpp').read_text(encoding='utf-8-sig');ordered(owner,'void CInventoryOwner::OnItemDrop','object->callback(GameObject::eOnItemDrop)','detach(inventory_item)')
 print('HOST_STOCK_INVENTORY_TRANSFER_SOURCE_OK real selected ordinary supply, exact near NativeReceipt role, original empty callback and complete host roster, stock reject/destroy before single actual receiving bag credit')
+
+# A click schedules a write on a later owner frame. At debit time,
+# actor0 may already be selling, repairing or searching another inventory.
+# In stock code StartTrading() is called on the PARTNER, not on actor0.
+def part(s, start, end):
+    return s.split(start,1)[1].split(end,1)[0]
+menu=(stock/'ui/UIActorMenu.cpp').read_text(encoding='utf-8-sig')
+trade=(stock/'ui/UIActorMenuTrade.cpp').read_text(encoding='utf-8-sig')
+upgrade=(stock/'ui/UIActorMenuUpgrade.cpp').read_text(encoding='utf-8-sig')
+for mode, start, end in ((trade,'InitTradeMode()','bool is_item_in_list'),(upgrade,'InitUpgradeMode()','::DeInitUpgradeMode()')):
+    init=part(mode,start,end)
+    assert 'm_pPartnerInvOwner->StartTrading()' in init and 'm_pActorInvOwner->StartTrading()' not in init
+ordered(menu,'case mmTrade: InitTradeMode();','case mmUpgrade: InitUpgradeMode();','case mmDeadBodySearch: InitDeadBodySearchMode();')
+ordered(part(menu,'void CUIActorMenu::Show(bool status)','void CUIActorMenu::ShowDialog'), 'else','SetMenuMode(mmUndefined)')
+safe=part(source,'bool host_ruck_write_available()', 'CSE_ALifeCreatureActor* host_ruck_anchor()')
+ordered(safe,'CurrentGameUI()','!ui||!g_actor||g_actor->IsTrading()','GetActorMenu().GetMenuMode()','return mode==mmUndefined||mode==mmInventory;')
+assert 'IsShown()' not in safe # a mode can already own stock lists before the window is shown
+inspect=part(source,'std::optional<personal::Kind> host_ruck_transfer_source(', 'std::optional<pickup::Key> begin_host_ruck_transfer(')
+ordered(inspect,'!host_ruck_write_available()', 'host_ruck_anchor()', 'host_ruck_supply(')
+debit=part(source,'std::optional<pickup::Key> begin_host_ruck_transfer(', 'struct HostTakeWitness')
+ordered(debit,'!host_ruck_write_available()', 'journal().begin_host_ruck', 'obj.DestroyObject()')
+prepare=part(source,'std::optional<HostCreditPlan> prepare_host_supply_credit(', 'HostCreditBegin begin_host_supply_credit(')
+ordered(prepare,'!host_ruck_write_available()', 'host_ruck_roster(', 'return HostCreditPlan')
+incoming=part(source,'HostCreditBegin begin_host_supply_credit(', 'HostCreditStatus poll_host_supply_credit(')
+ordered(incoming,'prepare_host_supply_credit(sender,plan.bag,plan.kind)','CALifeSimulator__spawn_item2(')
+# Do not turn a harmless UI change AFTER actual custody changed into a recovery fault.
+for begin,end in (('bool host_ruck_after_server(', 'std::optional<personal::Kind> host_ruck_transfer_source('),
+                  ('HostCreditStatus poll_host_supply_credit(', 'bool finish_host_supply_credit('),
+                  ('CSE_ALifeCreatureActor* host_ruck_anchor()', 'std::optional<pickup::HostRuck> host_ruck_roster(')):
+    assert 'host_ruck_write_available()' not in part(source,begin,end)
+print('HOST_STOCK_GIFT_TRANSACTION_EXCLUSION_SOURCE_OK stock trade, upgrade and search keep their host bag; committed operations may still settle')
+
+# A pending gift can survive until a different engine frame. The engine's
+# unchecked/asserting registry accessors are not a test for a mounted ALife.
+context=part(source,'bool host_take_context(', 'void stock_host_credit_take_before(')
+ordered(context,'g_ai_space','get_alife()','alife().initialized()','&ai().alife().objects()==w.plan.registry')
+poll=part(source,'HostCreditStatus poll_host_supply_credit(', 'bool finish_host_supply_credit(')
+ordered(poll,'!same_host_credit_plan(witness->plan,k.plan)','!host_take_context(*witness)','host_ruck_anchor()','ai().alife().objects()')
+assert '&ai().alife().objects()!=k.plan.registry' not in poll
+ai=(stock/'ai_space_inline.h').read_text(encoding='utf-8-sig')
+ordered(ai,'CAI_Space::alife() const','VERIFY(m_alife_simulator);','return (*m_alife_simulator);')
+print('HOST_STOCK_GIFT_RECOVERY_SOURCE_OK pending receipt verifies mounted simulation before registry access')

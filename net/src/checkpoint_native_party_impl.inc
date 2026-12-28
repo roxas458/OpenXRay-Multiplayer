@@ -28,7 +28,7 @@ bool service_checkpoint_native_party(const ENetEvent& event,const std::uint8_t* 
            !grant->verify(ra::Direction::guest_to_host,frame->serial,payload.data(),payload.size(),frame->tag))return false;
         if(!checkpoint_scene_host_open(row,now))return true;
         auto& state=row.control;const auto& proof=state.lane->acknowledged->frame;
-        if(!rs::same_grant(proof,frame->role))return false;
+        if(!rs::same_grant(proof,frame->role))return checkpoint_scene_read_retry(*state.lane,frame->role,now);
         if(frame->serial<=state.party_request_serial)return true;
         if(state.party_subscription){
             const auto& prior=*state.party_subscription;

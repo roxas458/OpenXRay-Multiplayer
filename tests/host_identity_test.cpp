@@ -40,5 +40,10 @@ int main(){
  auto two_locals=dead_local;two_locals.push_back({136,campaign_view::story_key(twin),AgentLife::dead});
  matching=corpse_b;host_identity::unique_stories(matching,7,two_locals,body);if(!matching.empty())return 16;
  matching=corpse_b;host_identity::unique_stories(matching,7,dead_local,body);if(matching.size()!=1)return 17;
+ // Six closer stock-labelled NPCs must not starve two host-only labels.
+ std::vector<Record> crowd;std::set<std::uint64_t> native;
+ for(unsigned i=1;i<=8;++i){auto row=stale;row.id=i;row.position={0,0,int(i*100)};crowd.push_back(row);if(i<=6)native.insert(i);}
+ const auto host_only=nearby_marks(7,crowd,{0,1.8f,0},{0,0,1},&crowd,native);
+ if(host_only.size()!=2||host_only[0].id!=7||host_only[1].id!=8)return 18;
  std::puts("host labels: bilingual font, exact-level unique keys, recycled/ambiguous/absent IDs and visible host coordinates passed");return 0;
 }

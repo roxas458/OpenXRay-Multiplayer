@@ -9,4 +9,18 @@ inline constexpr std::uint64_t host_export_ms=120000;
 inline constexpr std::uint64_t guest_wait_ms=300000;
 inline constexpr std::uint64_t probe_retry_ms=2000;
 inline constexpr unsigned per_candidate_attempts=15,total_attempts=60;
+// A refused or briefly unavailable remote host can fail a probe immediately.
+// Preserve four quick LAN reconnect opportunities, but don't spend all 60
+// attempts before the allowed stock map load plus new common writer finish.
+// Slots are offsets from the original loss, not delays reset by a map retry.
+inline constexpr unsigned quick_attempts=4;
+static_assert(quick_attempts>1&&quick_attempts<total_attempts);
+static_assert(guest_wait_ms/total_attempts>=probe_retry_ms);
+constexpr std::uint64_t remote_probe_offset_ms(unsigned used) noexcept{
+    if(used>=total_attempts)return guest_wait_ms;
+    if(used<quick_attempts)return used*probe_retry_ms;
+    constexpr auto quick_span=(quick_attempts-1)*probe_retry_ms;
+    constexpr auto spread=guest_wait_ms-guest_wait_ms/total_attempts-quick_span;
+    return quick_span+(used-(quick_attempts-1))*spread/(total_attempts-quick_attempts);
+}
 }

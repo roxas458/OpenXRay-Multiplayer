@@ -2,6 +2,7 @@
 #include "oxrmp/ranked_prefix.hpp"
 #include "campaign_view.hpp"
 #include <map>
+#include <set>
 // Only the authoritative host allocates incarnation tokens. Locally generated ID,
 // proximity, section, generated name and spawn template are NOT cross-save keys.
 namespace oxrmp::host_identity {
@@ -54,9 +55,13 @@ inline const std::string* name(const Bindings& bindings,std::uint16_t local,cons
 }
 struct Mark {std::uint64_t id;std::array<float,3> at;float distance;std::string text;AgentKind kind;AgentLife life;std::uint16_t health;};
 template<class R> std::vector<Mark> nearby_marks(std::uint64_t level,const std::vector<R>& samples,
- const std::array<float,3>& eye,const std::array<float,3>& forward,const std::vector<R>* catalogue=nullptr){
+ const std::array<float,3>& eye,const std::array<float,3>& forward,const std::vector<R>* catalogue=nullptr,
+ const std::set<std::uint64_t>& native_targets={}){
  std::vector<Mark> out;
  auto project=[&](const R& a){
+  // Already bound to a verified stock hover label: not a candidate for
+  // one of the six bounded occlusion checks, even in a crowded camp.
+  if(native_targets.count(a.id))return;
   std::array<float,3> at{};for(unsigned i=0;i<3;++i)at[i]=float(a.position[i])*.01f;
   at[1]+=a.life==AgentLife::dead?.35f:(a.kind==AgentKind::stalker?1.8f:.9f);
   float d2=0,df=0;for(unsigned i=0;i<3;++i){const float d=at[i]-eye[i];d2+=d*d;df+=d*forward[i];}

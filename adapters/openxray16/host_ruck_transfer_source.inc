@@ -3,6 +3,15 @@
 // the canonical owner until the genuine stock destroy/reject/net_Destroy.
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
+// Trade and repair set StartTrading on the NPC. The actor flag alone
+// cannot tell whether the stock UI has reserved the player's item rows.
+// Consult the actual mode even while the dialog is transitioning.
+bool host_ruck_write_available(){
+    auto* ui=CurrentGameUI();
+    if(!ui||!g_actor||g_actor->IsTrading())return false;
+    const auto mode=ui->GetActorMenu().GetMenuMode();
+    return mode==mmUndefined||mode==mmInventory;
+}
 CSE_ALifeCreatureActor* host_ruck_anchor(){
     if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!Level().Server||!g_actor||g_actor->ID()!=0||
        !g_actor->Local()||!g_actor->getReady()||g_actor->getDestroy()||!g_actor->g_Alive()||Level().CurrentEntity()!=g_actor||
@@ -217,6 +226,7 @@ bool host_ruck_after_server(const pickup::Key& key){
 }
 std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noexcept{
     try{
+        if(!host_ruck_write_available())return {};
         auto* anchor=host_ruck_anchor();const auto* section=item.object().cNameSect().c_str();if(!anchor||!section)return {};
         for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
             if(!host_ruck_supply(item,*anchor,row.kind)||!host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))return {};
@@ -236,7 +246,7 @@ std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noe
 }
 std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind)noexcept{
     try{
-        if(!sync_context()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
+        if(!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &recipient==g_actor||!recipient.g_Alive()||!g_actor||!psNET_direct_connect||!OnServer())return {};
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
@@ -273,7 +283,7 @@ bool same_host_credit_plan(const HostCreditPlan& a,const HostCreditPlan& b){
 }
 bool host_take_context(const HostTakeWitness& w){
     return w.plan.bag.alive()&&w.plan.before&&g_pGameLevel==w.plan.scene&&g_pGameLevel&&
-        Level().Server==w.plan.server&&g_ai_space&&g_ai_space->get_alife()&&
+        Level().Server==w.plan.server&&g_ai_space&&g_ai_space->get_alife()&&ai().alife().initialized()&&
         &ai().alife().objects()==w.plan.registry&&g_actor==w.plan.before->object;
 }
 }
@@ -318,7 +328,7 @@ std::optional<HostCreditPlan> prepare_host_supply_credit(CActor& sender,lifetime
         auto& witness=host_take_witness();
         if(witness&&!host_take_context(*witness))witness.reset();
         if(witness)return {}; // another exact public credit is unresolved
-        if(!sync_context()||!reconcile_stock()||!bag.alive()||!g_actor||&sender==g_actor||!sender.g_Alive()||
+        if(!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||!g_actor||&sender==g_actor||!sender.g_Alive()||
            !psNET_direct_connect||!OnServer()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            managed_supply::npc_handoff::journal().blocked()||g_actor->Position().distance_to_sqr(sender.Position())>4.f)return {};
         for(const auto x:{g_actor->Position().x,g_actor->Position().y,g_actor->Position().z,
@@ -372,9 +382,9 @@ HostCreditStatus poll_host_supply_credit(const HostCreditKey& k)noexcept{
     try{
         if(!k.plan.bag.alive()||!k.plan.before||!k.id||k.id==UINT16_MAX||!k.entity||
            std::chrono::steady_clock::now()>=k.deadline||!g_pGameLevel||g_pGameLevel!=k.plan.scene||
-           Level().Server!=k.plan.server||&ai().alife().objects()!=k.plan.registry)return HostCreditStatus::recovery;
+           Level().Server!=k.plan.server)return HostCreditStatus::recovery;
         const auto& witness=host_take_witness();
-        if(!witness||witness->fault||!same_host_credit_plan(witness->plan,k.plan)||witness->id!=k.id||witness->entity!=k.entity)
+        if(!witness||witness->fault||!same_host_credit_plan(witness->plan,k.plan)||!host_take_context(*witness)||witness->id!=k.id||witness->entity!=k.entity)
             return HostCreditStatus::recovery;
         auto* actor=host_ruck_anchor();if(!actor||actor!=k.plan.before->entity||g_actor!=k.plan.before->object||
            g_actor->spawn_time()!=k.plan.before->spawned)return HostCreditStatus::recovery;

@@ -1029,7 +1029,7 @@ public:
             if(flow_.result()==remote_join_menu::Result::auth_failed||flow_.result()==remote_join_menu::Result::content_mismatch){finish();return;}
             reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
         }
-        if(now<next_)return;
+        if(now<next_||origin_->waiting_probe_slot(now))return;
         if(!origin_->durable()||!origin_->next_attempt(now)){finish();return;}
         probe_.require_resume(*origin_);
         flow_.start({true,true,true,origin_->host,origin_->port,true},empty_,dropin_menu::time_ms());

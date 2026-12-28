@@ -1289,7 +1289,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(gb->custody)wallet=read_managed_wallet(ticket,witness,*s,*gb->custody);
     }
 #endif
-    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs,story_inquiries;std::set<std::string> seen;
+    static_assert(sd::topic_offer_limit==native_guest_dialogue::max_options);
+    std::optional<GraphInspection> result;std::vector<GraphInspection> passive_hubs,story_inquiries;
+    std::set<std::string> seen,hub_labels,inquiry_labels;
     for(const auto& name:*names){
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
@@ -1489,6 +1491,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // available effect, so a supported read-only final line can remain.
             result=GraphInspection{std::move(frame),g_actor,std::move(roots),npc_label,community};break;
         }
+        // Filter only while building a new managed actor-topic catalogue.
+        // Entries for NPC-first dummy paths and actual in-progress topic
+        // reinspection still obey their own exact entry/continuation rules.
+        if(other_topics&&!topic&&!stock_pripyat_start::topic(frame.graph.id)&&!sd::Session::reachable_topic_root(frame))continue;
         if(frame.effects.empty()){
             // Do not change legacy one-topic resolution or displace any
             // previously supported task when adding optional conversation.
@@ -1501,17 +1507,24 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto heli=frame.info_reads.find(stock_kovalsky::heli);
             const bool colonel_passive=frame.graph.id==stock_kovalsky::topic&&s->managed&&heli!=frame.info_reads.end()&&heli->second;
             if(!other_topics&&!topic)continue;
+            // Deduplicate WITHIN each passive tier before spending its
+            // budget. The first eight distinct labels per tier suffice:
+            // collisions with higher ranks already occupy a displayed row.
+            const auto remember_passive=[&](auto& rows,auto& labels){
+                if(rows.size()<sd::topic_offer_limit&&labels.insert(frame.graph.get("0")->label).second)
+                    rows.push_back({std::move(frame),g_actor,{},npc_label,community});
+            };
             if(reactive_passive||colonel_passive||sd::has_silent_nodes(frame.graph)||!frame.passive_closes.empty()){
-                if(passive_hubs.size()<8)passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});
-            }else if(story_inquiries.size()<8&&sd::passive_story_inquiry(frame,*roles)){
+                remember_passive(passive_hubs,hub_labels);
+            }else if(sd::passive_story_inquiry(frame,*roles)){
                 // Keep this fallback separate: never displace a previously
                 // offered quest or an original return-to-menu conversation.
-                story_inquiries.push_back({std::move(frame),g_actor,{},npc_label,community});
+                remember_passive(story_inquiries,inquiry_labels);
             }
             continue;
         }
         if(result){
-            if(!other_topics||other_topics->size()>=7)return {};
+            if(!other_topics||other_topics->size()>=sd::topic_offer_limit-1)return {};
             other_topics->push_back(std::move(frame));continue;
         }
         result=GraphInspection{std::move(frame),g_actor,std::move(roots),npc_label,community};
@@ -1526,7 +1539,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         for(auto& hub:rows){
             if(!displayed.insert(hub.frame.graph.get("0")->label).second)continue;
             if(!result)result=std::move(hub);
-            else if(other_topics&&other_topics->size()<7)other_topics->push_back(std::move(hub.frame));
+            else if(other_topics&&other_topics->size()<sd::topic_offer_limit-1)other_topics->push_back(std::move(hub.frame));
             else break;
         }
     };

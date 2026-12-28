@@ -1215,6 +1215,27 @@ int main(){
     CHECK(!menu.choose(direct,topics->token,"not_a_topic",now)&&menu.selecting_topic());
     auto picked=menu.choose(second,topics->token,"second_job",now);CHECK(picked&&picked->quest&&picked->quest->dialogue=="second_job"&&picked->selected=="Other job"&&!menu.active());
     CHECK(!menu.choose(second,topics->token,"second_job",now));
+    {
+        // Effects read on an eligible descendant are not menu entries when
+        // the original mandatory NPC reply cannot be reached from root 0.
+        auto blocked=f;blocked.eligible.erase("1");CHECK(sd::valid(blocked)&&!blocked.effects.empty());
+        CHECK(!sd::Session::reachable_topic_root(blocked));
+        std::vector<sd::Frame> catalogue;
+        for(int i=0;i<8;++i){
+            auto row=direct;row.graph.id="quest_"+std::to_string(i);row.graph.nodes.front().label="Job "+std::to_string(i);
+            row.effects.at("0").dialogue=row.graph.id;row.effects.at("0").label=row.graph.nodes.front().label;
+            catalogue.push_back(std::move(row));
+        }
+        catalogue.push_back(blocked);
+        auto available=menu.begin_topics(catalogue,now);CHECK(available&&available->options.size()==8);
+        CHECK(!menu.choose(blocked,available->token,blocked.graph.id,now)&&menu.selecting_topic());
+        auto last=menu.choose(catalogue[7],available->token,"quest_7",now);
+        CHECK(last&&last->quest&&last->quest->dialogue=="quest_7"&&!menu.active());
+        catalogue.push_back(second);
+        CHECK(!menu.begin_topics(catalogue,now)&&!menu.active()); // nine genuinely reachable jobs: never truncate
+        catalogue.pop_back();catalogue.back().scope.peer++;
+        CHECK(!menu.begin_topics(catalogue,now)&&!menu.active()); // even a nonviable foreign frame fails
+    }
     topics=menu.begin_topics({second,direct},now);CHECK(topics);
     auto edited=second;edited.graph.nodes.front().text="changed";CHECK(!menu.choose(edited,topics->token,"second_job",now)&&!menu.active());
     auto wrong_owner=second;wrong_owner.scope.peer++;CHECK(!menu.begin_topics({direct,wrong_owner},now)&&!menu.active());

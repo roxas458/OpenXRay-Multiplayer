@@ -28,7 +28,8 @@ bool service_checkpoint_native_scene_death(const ENetEvent& event,const std::uin
         if(!checkpoint_scene_host_open(row,now))return true;
         auto& state=row.control;const auto& proof=state.lane->acknowledged->frame;
         if(!state.scene_subscription||!state.scene_sequence||frame->scene>state.scene_sequence||
-           !rs::same_grant(proof,frame->role)||!rs::follows_grant(*state.scene_subscription,frame->role))return false;
+           !rs::follows_grant(*state.scene_subscription,frame->role))return false;
+        if(!rs::same_grant(proof,frame->role))return checkpoint_scene_read_retry(*state.lane,frame->role,now);
         if(frame->serial<=state.death_request_serial)return true;
         if(state.death_subscription&&!rs::follows_grant(*state.death_subscription,frame->role))return false;
         if(!state.death_subscription)state.death_subscription=frame->role;

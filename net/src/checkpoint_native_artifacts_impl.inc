@@ -53,7 +53,7 @@ bool service_checkpoint_artifacts(const ENetEvent& event,const std::uint8_t* d,s
         if(!checkpoint_scene_host_open(row,now))return true; // expired read intent, never create role
         auto& lane=*row.control.lane;
         if(!remote_live_scene::same_grant(lane.acknowledged->frame,frame->role))
-            return remote_live_scene::follows_grant(frame->role,lane.acknowledged->frame); // stale read intent, no admission
+            return checkpoint_scene_read_retry(lane,frame->role,now); // stale read intent, no admission
         auto& state=row.control;
         if(frame->serial<=state.artifact_request_serial)return true;
         if(state.artifact_subscription&&!remote_live_scene::follows_grant(*state.artifact_subscription,frame->role))return false;

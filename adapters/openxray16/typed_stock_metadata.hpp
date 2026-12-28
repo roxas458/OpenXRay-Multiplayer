@@ -201,7 +201,7 @@ template<class Rows,class NpcTopics,class Read> std::optional<std::vector<shared
     std::vector<shared_str> out;std::set<std::string> seen,flags;
     const auto append=[&](const char* key){
         if(!key||!id(key))return false;
-        if(seen.emplace(key).second){if(out.size()>=256)return false;out.emplace_back(key);}
+        if(seen.emplace(key).second){if(out.size()>=stock_dialogue::topic_source_limit)return false;out.emplace_back(key);}
         return true;
     };
     if(canonical)for(const auto& row:*canonical){

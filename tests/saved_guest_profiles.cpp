@@ -31,6 +31,27 @@ int main(){
     CHECK(remote_join_menu::profile_display_code({0x123456789abcdef0ull,22})=="123456789ABC");
     const auto member=personal::bind_guest(profile,campaign,first);CHECK(member);
     remote_join_menu::ResumeOrigin origin{"192.168.1.5",29860,offer,world,*member};
+    // Fast refusals used to exhaust all 60 probes before the allowed stock
+    // map load and writer could finish. No real clock, sleeps or networking.
+    {
+        namespace timing=managed_rejoin_timing;
+        using Ms=std::chrono::milliseconds;
+        const auto start=remote_join_menu::ResumeOrigin::Clock::time_point{}+Ms(1000);
+        auto rapid=origin;
+        CHECK(rapid.begin_retry(start));
+        auto first_after_ready=timing::guest_wait_ms;
+        for(unsigned used=0;used<timing::total_attempts;++used){
+            const auto open=timing::remote_probe_offset_ms(used);
+            if(used){
+                CHECK(rapid.waiting_probe_slot(start+Ms(open-1))&&!rapid.next_attempt(start+Ms(open-1)));
+                CHECK(rapid.retry_attempts==used&&rapid.retry_deadline==start+Ms(timing::guest_wait_ms));
+            }
+            CHECK(!rapid.waiting_probe_slot(start+Ms(open))&&rapid.next_attempt(start+Ms(open)));
+            if(open>=timing::native_load_ms+timing::host_export_ms&&open<first_after_ready)first_after_ready=open;
+        }
+        CHECK(first_after_ready<timing::native_load_ms+timing::host_export_ms+10000);
+        CHECK(!rapid.next_attempt(start+Ms(timing::guest_wait_ms-1))&&!rapid.retry_live(rapid.retry_deadline));
+    }
     auto next=offer;next.token.serial=5;
     CHECK(origin.candidate(next,world)&&!origin.candidate(offer,world));
     origin.minimum_generation=2;

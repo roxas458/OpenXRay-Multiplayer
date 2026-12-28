@@ -22,7 +22,7 @@ assert 'if(!current(f,now)){clear();return {};}' in model and 'if(has_silent_nod
 md = (root / 'adapters/openxray16/typed_stock_metadata.hpp').read_text()
 assert 'p->IsDummy()!=n.text.empty()' in md and 'p->OXRMP_HasDynamicText()' in md
 native = (root / 'adapters/openxray16/typed_stock_native.inc').read_text()
-assert native.index('metadata::loaded_graph(actual,*graph)') < native.index('passive_hubs.push_back')
-assert '(!other_topics&&!topic)' in native and 'other_topics->size()<7' in native
+assert native.index('metadata::loaded_graph(actual,*graph)') < native.index('remember_passive(passive_hubs,hub_labels)')
+assert '(!other_topics&&!topic)' in native and 'other_topics->size()<sd::topic_offer_limit-1' in native
 assert 'if(!step->quest)return {step->next?Status::spoken:Status::closed' in native
 print('STOCK_PASSIVE_CHOICE_HUB_SOURCE_OK: stock silent pair, retained original graph, real choices, no effect')

@@ -31,3 +31,11 @@ assert 'rs::nearest_living(actual,lane.sample.body.position)' in endpoint
 assert 'std::sort(nearest.begin()' not in endpoint
 assert 'distance ties across all 256 rows' in (root/"tests/native_guest_motion_input.cpp").read_text()
 print("Nearest presentation prefixes use bounded ranking with existing distance/ID tie order")
+# Exclude exact stock-labelled incarnations before ranking, not after truncating.
+markers=(root/'adapters/openxray16/host_identity.hpp').read_text().split('std::vector<Mark> nearby_marks(',1)[1]
+hud=(root/'adapters/openxray16/host_field.hpp').read_text()
+assert markers.index('if(native_targets.count(a.id))return;') < markers.index('out.push_back(') < markers.index('ranked_prefix(out,6,')
+assert hud.index('native_targets.insert(row.second.incarnation)') < hud.index('shared?&catalogue:nullptr,native_targets)') < hud.index('RayTest(')
+assert 'if(f->marks.size()>=2)break;' in hud
+fixture=(root/'tests/host_identity_test.cpp').read_text()
+assert 'for(unsigned i=1;i<=8;' in fixture and 'if(i<=6)native.insert(i)' in fixture and 'host_only[0].id!=7||host_only[1].id!=8' in fixture
