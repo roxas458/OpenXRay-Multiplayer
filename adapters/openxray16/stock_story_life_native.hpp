@@ -103,6 +103,45 @@ inline int inspect(lua_State* vm){
     out->stalker=stalker;out->alive=stalker->g_Alive();out->ok=true;return 0;
 }
 }
+// Host-local diagnostic only. This pair does not establish a unique story
+// owner and must never be substituted for an authorized contact or money proof.
+namespace contact_trace {
+enum class Pair { unknown, mismatch, matched };
+struct Probe {const detail::original::Expected* source;const char* alias;u16 object;Pair pair;};
+inline int read_pair(lua_State* vm){
+    namespace original=detail::original;
+    auto* p=static_cast<Probe*>(lua_touserdata(vm,1));
+    if(!p||!p->source||!p->alias||!lua_checkstack(vm,48))return 0;
+    const auto* cls=original::klass(vm,"story_objects","story_objects_registry");
+    if(!cls||!original::module(vm,"story_objects")||
+       !original::raw_member(vm,lua_gettop(vm),"get_story_objects_registry"))return 0;
+    const int getter=lua_gettop(vm);
+    if(!original::original(vm,getter,*p->source,3)||!original::environment(vm,getter,"story_objects"))return 0;
+    lua_settop(vm,getter);
+    const auto* up=lua_getupvalue(vm,getter,1);
+    if(!up||std::strcmp(up,"story_obj_registry")||
+       !original::exact_instance(vm,lua_gettop(vm),cls,"story_objects_registry")||lua_getupvalue(vm,getter,2))return 0;
+    lua_getfenv(vm,lua_gettop(vm));const int fields=lua_gettop(vm);
+    if(!original::raw_member(vm,fields,"id_by_story_id")||!original::plain(vm,lua_gettop(vm)))return 0;
+    if(!original::raw_member(vm,lua_gettop(vm),p->alias))return 0;
+    const auto forward=detail::id(vm,-1);
+    if(!original::raw_member(vm,fields,"story_id_by_id")||!original::plain(vm,lua_gettop(vm)))return 0;
+    lua_pushinteger(vm,p->object);lua_rawget(vm,-2);
+    p->pair=forward&&*forward==p->object&&detail::text(vm,-1,p->alias)?Pair::matched:Pair::mismatch;
+    return 0;
+}
+inline Pair observe_registered_pair(lua_State* vm,const char* alias,u16 object)noexcept{
+    try{
+        if(!vm||lua_gethook(vm)||!alias||!*alias||!object||object==UINT16_MAX)return Pair::unknown;
+        const auto source=detail::original::installed();if(!source)return Pair::unknown;
+        Probe probe{&*source,alias,object,Pair::unknown};const int top=lua_gettop(vm);
+        const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
+        const auto error=lua_cpcall(vm,read_pair,&probe);lua_settop(vm,top);
+        if(running)lua_gc(vm,LUA_GCRESTART,0);
+        return error?Pair::unknown:probe.pair;
+    }catch(...){return Pair::unknown;}
+}
+} // namespace contact_trace
 struct Result{bool passed{};std::string identity;};
 template<class Read>std::optional<Result> review(lua_State* vm,std::string_view callback,Read&& read)noexcept{
     try{

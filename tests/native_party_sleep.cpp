@@ -130,6 +130,20 @@ int main(){
     auto sleep_answer=sleep_packet;sleep_answer.op=rs::Op::answer;sleep_answer.state.vote=ns::Vote::consented;
     const auto signed_sleep_answer=rs::wire::encode(sleep_answer);CHECK(rs::wire::decode(signed_sleep_answer.data(),signed_sleep_answer.size()));
     CHECK(rs::advances(sleep_packet.state,sleep_answer.state)&&!rs::advances(sleep_answer.state,sleep_packet.state));
+    // A reply in flight over cancellation is harmless, but only inside the
+    // acknowledgement range of this advertised ballot and live native owner.
+    const rs::Prompt first_sleep{31,ack};
+    const ns::State closed{31,8,ns::Vote::cancelled};
+    auto late=sleep_answer;late.ack=received.ack;
+    CHECK(rs::cancelled_reply(first_sleep,late,closed,renewed));
+    CHECK(!rs::cancelled_reply(first_sleep,late,sleep_packet.state,renewed));
+    CHECK(!rs::cancelled_reply(first_sleep,late,{32,8,ns::Vote::cancelled},renewed));
+    CHECK(!rs::cancelled_reply(first_sleep,late,{31,6,ns::Vote::cancelled},renewed));
+    CHECK(!rs::cancelled_reply({30,ack},late,closed,renewed));
+    CHECK(!rs::cancelled_reply({31,renewed},late,closed,renewed));
+    CHECK(!rs::cancelled_reply(first_sleep,late,closed,ack));
+    auto other_role=renewed;++other_role.solved.role;
+    CHECK(!rs::cancelled_reply(first_sleep,late,closed,other_role));
     sleep_answer.state.vote=ns::Vote::executing;CHECK(rs::wire::encode(sleep_answer).empty());
     sleep_answer.state.vote=ns::Vote::consented;sleep_answer.state.hours=25;CHECK(rs::wire::encode(sleep_answer).empty());
     sleep_answer.state.hours=8;sleep_answer.native=saved;CHECK(rs::wire::encode(sleep_answer).empty());

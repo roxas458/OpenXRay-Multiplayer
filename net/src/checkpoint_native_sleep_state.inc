@@ -5,6 +5,8 @@ struct CheckpointHostSleep {
     lifetime::Mark attachment,source;bootstrap::BaselineId base;party_profile::Guid campaign;std::uint32_t world{};
 };
 struct CheckpointSleepPeer{
+    // Earliest pending state actually queued for this recipient and ticket.
+    std::optional<remote_native_sleep::Prompt> first_pending;
     std::uint64_t sent{},received{};std::optional<native_party_sleep::State> last;Clock::time_point sent_at{};
 };
 struct CheckpointSleepGuest{

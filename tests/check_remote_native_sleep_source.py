@@ -19,9 +19,26 @@ ordered(n,"checkpoint_sleep_active()","ballots[n].blocked()","checkpoint_sleep_m
         "member.owner.same(row.native.owner)","checkpoint_sleep_roster_current","checkpoint_load_vote_cohort(now)","actual->size()!=sleep.members.size()",
         "a.lease.same_lifetime(b.lease)","a.owner.same(b.owner)")
 ordered(n,"checkpoint_sleep_answer_current","same_ack(answer,current)","rs::follows_ack(answer,current)","row.control.lane->issued",
-        "rm::source_ttl","same_ack(answer,exact)","service_checkpoint_sleep","event.channelID!=0","checkpoint_sleep_answer_current",
-        "grant->verify","packet->serial!=peer.received+1","packet->state.ticket<sleep.ticket","sleep.ballots[*member].answer",
+        "rm::source_ttl","same_ack(answer,exact)","service_checkpoint_sleep","event.channelID!=0",
+        "grant->verify","packet->serial!=peer.received+1","checkpoint_sleep_answer_current","packet->state.ticket<sleep.ticket","sleep.ballots[*member].answer",
         "grant->verify","packet->serial!=vote.received+1","rs::advances","submitted!=ns::Vote::consented","vote.last=*packet")
+# A delayed reply to a cancelled offer cannot disconnect its original owner
+# merely because the sender's motion ACK has aged out. Do not waive freshness
+# for a pending ballot or a packet outside the original advertised interval.
+server=n.split("if(server){",1)[1].split("if(event.peer!=remote",1)[0]
+ordered(server,"checkpoint_host_grant(row)","packet->checkpoint==row.selected->offer.token",
+        "packet->request!=row.native.request_serial","grant->verify","packet->serial!=peer.received+1",
+        "checkpoint_sleep_refresh(now)","checkpoint_sleep_member(row,sleep)",
+        "ns::Vote::cancelled","peer.first_pending","checkpoint_dialogue_host_ack(row,now,false)",
+        "rs::cancelled_reply(*peer.first_pending,*packet,sleep.ballots[*member].state(),*retained)","peer.received=packet->serial;return true;",
+        "checkpoint_dialogue_host_ack(row,now)","checkpoint_sleep_answer_current","sleep.ballots[*member].answer")
+ordered(h,"bool cancelled_reply","valid(answer)","answer.op==Op::answer","closed.vote==Vote::cancelled",
+        "closed.ticket==answer.state.ticket","closed.hours==answer.state.hours","prompt.ticket==closed.ticket",
+        "follows_ack(prompt.ack,answer.ack)","follows_ack(answer.ack,current)")
+late=server.split("ns::Vote::cancelled",1)[1].split("const auto ack=checkpoint_dialogue_host_ack(row,now)",1)[0]
+assert ".answer(" not in late and ".finish(" not in late and ".begin(" not in late
+ordered(n[n.index("bool flush_checkpoint_sleep"):],"checkpoint_sleep_send(","if(sent)","state.vote==ns::Vote::pending",
+        "transport.first_pending->ticket!=state.ticket","state.ticket,*ack","transport.last=state")
 ep=read("net/src/checkpoint_native_sleep_endpoint.inc")
 ordered(ep,"request_checkpoint_native_sleep","checkpoint_sleep_active()","checkpoint_native_load_vote_active()","checkpoint_load_vote_controls_clear",
         "checkpoint_load_vote_cohort(now)","expected.size()!=cohort->size()","sleep.ballots[n].request","motion.suspend_through",

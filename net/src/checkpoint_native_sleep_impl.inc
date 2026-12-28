@@ -75,13 +75,24 @@ bool service_checkpoint_sleep(const ENetEvent& event,const std::uint8_t* d,std::
     const auto payload=rs::wire::payload(*packet);if(payload.empty())return false;const auto now=Clock::now();
     if(server){
         const auto found=checkpoint_peers.find(event.peer);if(found==checkpoint_peers.end()||packet->op!=rs::Op::answer||!checkpoint_sleep)return false;
-        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!grant||!ack||!row.selected||!(packet->checkpoint==row.selected->offer.token)||packet->request!=row.native.request_serial||
-           !checkpoint_sleep_answer_current(row,packet->ack,*ack,now)||!grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
+        auto& row=found->second;const auto* grant=checkpoint_host_grant(row);
+        if(!grant||!row.selected||!(packet->checkpoint==row.selected->offer.token)||packet->request!=row.native.request_serial||
+           !grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
         auto& peer=row.control.sleep;if(peer.received==UINT64_MAX||packet->serial!=peer.received+1)return false;
         checkpoint_sleep_refresh(now);auto& sleep=*checkpoint_sleep;
-        if(packet->state.ticket<sleep.ticket){peer.received=packet->serial;return true;}
         const auto member=checkpoint_sleep_member(row,sleep);
+        // A reliable answer can arrive after another guest refused, the bed
+        // closed or the timer expired. Discard only for this exact cancelled
+        // ballot and member; this path cannot consent, start or cancel sleep.
+        if(member&&sleep.ballots[*member].state().vote==ns::Vote::cancelled&&peer.first_pending){
+            const auto retained=checkpoint_dialogue_host_ack(row,now,false);
+            if(retained&&rs::cancelled_reply(*peer.first_pending,*packet,sleep.ballots[*member].state(),*retained)){
+                peer.received=packet->serial;return true;
+            }
+        }
+        const auto ack=checkpoint_dialogue_host_ack(row,now);
+        if(!ack||!checkpoint_sleep_answer_current(row,packet->ack,*ack,now))return false;
+        if(packet->state.ticket<sleep.ticket){peer.received=packet->serial;return true;}
         if(!member||packet->state.ticket!=sleep.ticket||packet->state.hours!=sleep.hours)return false;
         if(sleep.ballots[*member].state().vote==ns::Vote::pending&&!sleep.ballots[*member].answer(packet->state,now))return false;
         peer.received=packet->serial;checkpoint_sleep_refresh(now);return true;
@@ -109,5 +120,9 @@ bool flush_checkpoint_sleep(ENetPeer* peer,CheckpointPeer& row,const remote_memb
     if(transport.sent==UINT64_MAX)return false;
     rs::Frame packet{rs::Op::state,row.selected->offer.token,ack->scope.token,row.native.request_serial,transport.sent+1,*ack,state};
     bool sent=false;if(!checkpoint_sleep_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++transport.sent;transport.last=state;transport.sent_at=now;}return true;
+    if(sent){
+        if(state.vote==ns::Vote::pending&&(!transport.first_pending||transport.first_pending->ticket!=state.ticket))
+            transport.first_pending=rs::Prompt{state.ticket,*ack};
+        ++transport.sent;transport.last=state;transport.sent_at=now;
+    }return true;
 }

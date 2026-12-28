@@ -21,6 +21,13 @@ inline bool advances(const State& old,const State& next){
         next.hours==old.hours&&(next.vote==old.vote||ns::advances(old.vote,next.vote)));
 }
 inline bool follows_ack(const nr::Frame& a,const nr::Frame& b){return remote_native_load_vote::follows_ack(a,b);}
+// Negative terminal receipt only. This deliberately does not grant consent.
+struct Prompt {std::uint64_t ticket;nr::Frame ack;};
+inline bool cancelled_reply(const Prompt& prompt,const Frame& answer,const State& closed,const nr::Frame& current){
+    return valid(answer)&&answer.op==Op::answer&&closed.vote==Vote::cancelled&&
+        closed.ticket==answer.state.ticket&&closed.hours==answer.state.hours&&prompt.ticket==closed.ticket&&
+        follows_ack(prompt.ack,answer.ack)&&follows_ack(answer.ack,current);
+}
 // OS1 is only one authenticated guest's explicit decision or actual host
 // ballot state. There is no clock/time command, sleep pose or save payload.
 namespace wire {

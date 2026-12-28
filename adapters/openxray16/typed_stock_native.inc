@@ -47,6 +47,7 @@ extern float cammera_into_collision_shift;
 #include "NET_Queue.h"
 #include "xrScriptEngine/script_callback_ex.h"
 #include <atomic>
+#include <cstdlib>
 #include <memory>
 // The pinned ALife script exporter fills this native vector from the
 // original pGameIni story_ids section before exporting the Luabind enum.
@@ -2710,6 +2711,55 @@ bool conversation_owned(const Scope& s,const sd::Session& visit){
         f->scope.lease.same(s.lease_life)&&f->scope.actor_life.same(s.actor_life)&&f->scope.owner_life.same(s.owner_life)&&
         f->scope.scene_life.same(s.scene_life);
 }
+// No grants or borrowed objects escape this trace. It runs only for an
+// already denied authenticated remote Begin, and never changes its outcome.
+bool story_contact_trace_due()noexcept{
+    static const bool enabled=[](){const auto* v=std::getenv("OXRMP_TRACE_STORY_CONTACT");return v&&std::strcmp(v,"1")==0;}();
+    if(!enabled)return false;
+    static thread_local Clock::time_point next{};const auto now=Clock::now();
+    if(now<next)return false;next=now+std::chrono::seconds(5);return true;
+}
+void trace_story_contact(CActor& a)noexcept{
+    try{
+        if(!g_pGameLevel||&a==g_actor||!a.g_Alive()||!Level().Server||!g_ai_space||
+           !ai().get_alife()||!ai().alife().initialized()||!pSettings||!g_pGamePersistent||
+           !a.cam_FirstEye()||a.cam_FirstEye()!=a.cam_Active()||!pSettings->line_exist("actor","camera_height_factor"))return;
+        auto* physics=a.character_physics_support();auto* mv=physics?physics->movement():nullptr;
+        if(!mv||mv->BoxID()>=3)return;
+        Fvector extent;mv->Box().getsize(extent);const auto* raw=pSettings->r_string("actor","camera_height_factor");
+        const auto height=raw?guest_actor::view_contract::height_config(raw,extent.y,cammera_into_collision_shift):std::nullopt;
+        if(!height||pSettings->r_float("actor","camera_height_factor")!=height->factor)return;
+        auto origin=a.Position(),direction=a.cam_FirstEye()->Direction();origin.y+=height->height;
+        const float len=direction.magnitude();
+        if(!resident::dynamic_walk::bounded_point(origin)||!std::isfinite(len)||len<.01f)return;
+        direction.mul(1.f/len);collide::rq_result ray{};
+        if(!Level().ObjectSpace.RayPick(origin,direction,3.f,collide::rqtBoth,ray,&a)||!ray.O||
+           !std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f)return;
+        auto* npc=smart_cast<CAI_Stalker*>(ray.O);
+        if(!npc||typeid(*npc)!=typeid(CAI_Stalker)||!npc->g_Alive()||npc->getDestroy()||!npc->getReady()||
+           !npc->ID()||npc->ID()==UINT16_MAX||Level().Objects.net_Find(npc->ID())!=npc||
+           !(a.Position().distance_to_sqr(npc->Position())<=4.f))return;
+        auto* se=dynamic_cast<const CSE_ALifeHumanStalker*>(Level().Server->ID_to_entity(npc->ID()));
+        if(!se||se->ID!=npc->ID()||!se->m_bOnline||!se->m_bALifeControl||
+           ai().alife().objects().object(se->ID,true)!=se||se->m_story_id!=npc->story_id())return;
+        const auto profile=npc->CharacterInfo().OXRMP_SpecificCharacterId();const auto section=npc->cNameSect();
+        if(!profile.c_str()||!section.c_str()||!se->s_name.c_str()||section!=se->s_name)return;
+        // Only fixed vanilla acceptance contacts. Do not log player names,
+        // other NPCs, file paths, general Lua keys or network identifiers.
+        const char* alias=nullptr;
+        for(const char* key:{"zat_a2_stalker_barmen","jup_a10_stalker_vano","pri_a17_military_colonel_kovalski"})
+            if(profile==key&&section==key)alias=key;
+        if(!alias||!pSettings->line_exist(alias,"story_id"))return;
+        const char* configured=pSettings->r_string(alias,"story_id");if(!configured||std::strcmp(configured,alias))return;
+        namespace trace=stock_story_life_condition::contact_trace;
+        const auto object_id=npc->ID();const bool numeric=se->m_story_id!=INVALID_STORY_ID;
+        const auto lua_pair=GEnv.ScriptEngine&&!GEnv.ScriptEngine->current_thread()?
+            trace::observe_registered_pair(GEnv.ScriptEngine->lua(),alias,object_id):trace::Pair::unknown;
+        Msg("* OXRMP dialogue contact trace: profile=%s native-story=%s lua-pair=%s (read only)",alias,
+            numeric?"present":"absent",
+            lua_pair==trace::Pair::matched?"matched":lua_pair==trace::Pair::mismatch?"mismatch":"unavailable");
+    }catch(...){/* A diagnostic cannot change a denied request. */}
+}
 nd::Outcome outcome(ConversationResult&& result){
     nd::Outcome out;
     switch(result.status){
@@ -3092,7 +3142,13 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
             const auto& req=intent.request();
             if(req.verb==nd::Verb::begin){
                 auto* visit=managed_conversations().acquire(lease,Clock::now());
-                return visit?outcome(begin_checked(ticket,live,gs::verified_managed_dialogue_contact,true,visit,&intent)):nd::Outcome{};
+                if(!visit)return {};
+                auto result=outcome(begin_checked(ticket,live,gs::verified_managed_dialogue_contact,true,visit,&intent));
+                if(result.status==nd::Status::denied&&story_contact_trace_due()){
+                    const auto fresh=gs::verified_managed_dialogue_contact(ticket,live);
+                    if(fresh&&fresh->actor)trace_story_contact(*fresh->actor);
+                }
+                return result;
             }
             auto* visit=managed_conversations().find(lease,Clock::now());
             if(!visit||!conversation_owned(admitted->scope,*visit))return {nd::Status::stale,{},{},{},{},{}};
