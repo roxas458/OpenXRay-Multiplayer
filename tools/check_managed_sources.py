@@ -403,6 +403,7 @@ CHECKS = (
     ("check_dropin_cache_retention.py", ""),
     ("check_candidate_stage_restart.py", ""),
     ("check_remote_checkpoint_import.py", ""),
+    ("check_remote_import_interrupted_stage.py", ""),
     ("check_remote_checkpoint_scene.py", ""),
     ("check_remote_guest_resume.py", ""),
     ("check_saved_guest_profiles.py", ""),

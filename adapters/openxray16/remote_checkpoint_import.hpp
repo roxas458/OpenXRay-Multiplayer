@@ -107,6 +107,28 @@ inline bool import_child(const fs::path& file){
     if(ext==".scop")return checkpoint_size::valid_image(fs::file_size(file));
     return ext==".baseline"&&fs::file_size(file)>0&&fs::file_size(file)<=dropin_local::format::max_bytes;
 }
+// A crash inside io::write_staged can leave its private leaf and a
+// partially written payload. This is *usage*, never permission to trust,
+// finish or erase an old session. Only the five real Attempt destinations
+// can have a stage. Its ACL inherits the protected session directory.
+inline std::optional<std::uintmax_t> interrupted_import_bytes(const fs::path& stage){
+    if(stage.extension()!=".writing"||!cache_detail::private_directory(stage,false))return {};
+    const auto base=stage.stem();std::uintmax_t cap{};
+    if(base=="campaign.id"||base=="lineage.claim")cap=24;
+    else if(base=="candidate.bin")cap=dropin_local::format::max_bytes;
+    else if(dropin_local::owned_stem(base.stem().string())){
+        if(base.extension()==".scop")cap=packed_max+sizeof(checkpoint_file::Header);
+        else if(base.extension()==".baseline")cap=dropin_local::format::max_bytes;
+    }
+    if(!cap)return {};
+    bool has_payload=false;std::uintmax_t size=0;
+    for(const auto& item:fs::directory_iterator(stage)){
+        if(has_payload||item.path().filename()!="payload"||!dropin_local::detail::single_cache_file(item.path()))return {};
+        has_payload=true;size=item.file_size();
+        if(size>cap)return {};
+    }
+    return size; // crash before opening the stream or after renaming it: zero
+}
 inline bool room(const fs::path& root,std::uint64_t image_bytes){
     unsigned sessions=0,scanned=0;std::uintmax_t used=0;
     for(const auto& e:fs::directory_iterator(root)){
@@ -116,10 +138,22 @@ inline bool room(const fs::path& root,std::uint64_t image_bytes){
             continue;
         }
         if(++sessions>=max_sessions||!session_name(e.path().filename().string())||!io::private_dir(e.path()))return false;
-        unsigned entries=0;
+        unsigned entries=0,stages=0;
         for(const auto& entry:fs::directory_iterator(e.path())){
-            if(++entries>7||!import_child(entry.path()))return false;
-            const auto size=entry.file_size();if(size>root_capacity-used)return false;used+=size;
+            std::uintmax_t size{};
+            if(entry.path().extension()==".writing"){
+                // Attempt has one synchronous writer. A second stage, a
+                // foreign subtree, a link or an oversized partial is not ours.
+                if(++stages>1)return false;
+                const auto partial=interrupted_import_bytes(entry.path());
+                if(!partial)return false;
+                size=*partial;
+            }else{
+                if(++entries>7||!import_child(entry.path()))return false;
+                size=entry.file_size();
+            }
+            if(size>root_capacity-used)return false;
+            used+=size;
         }
     }
     constexpr std::uintmax_t overhead=2*dropin_local::format::max_bytes+48;

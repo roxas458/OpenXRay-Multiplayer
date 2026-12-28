@@ -68,6 +68,28 @@ int main(){
         CHECK(!dropin_local::detail::discover_unlocked(interrupted));
     }
     CHECK(!fs::exists(interrupted)&&r::io::equal_bytes(first/"candidate.bin",metadata)&&r::io::equal_bytes(saves/"solo.scop",solo));
+    // Model the previous process dying *inside* its write_staged leaf,
+    // before destructors run. A new fully independent import may proceed;
+    // the partial bytes are charged to quota but never consumed or removed.
+    const auto crashed=area/r::detail::new_session_name();
+    CHECK(r::cache_detail::make_private_directory(crashed));
+    const auto stage=crashed/(manifest->slot+".scop.writing");
+    CHECK(r::io::make_private_leaf(stage));
+    CHECK(r::detail::interrupted_import_bytes(stage)==0&&r::detail::room(area,image.size()));
+    const r::Bytes partial{1,2,3};
+    {std::ofstream f(stage/"payload",std::ios::binary);f.write(reinterpret_cast<const char*>(partial.data()),partial.size());}
+    CHECK(r::detail::interrupted_import_bytes(stage)==partial.size()&&r::detail::room(area,image.size()));
+    CHECK(!dropin_local::detail::discover_unlocked(crashed)&&r::io::equal_bytes(stage/"payload",partial));
+    const auto second=crashed/"candidate.bin.writing";CHECK(r::io::make_private_leaf(second));
+    CHECK(!r::detail::room(area,image.size())&&fs::remove(second)); // only one in-flight write
+    {std::ofstream f(stage/"foreign");f.put('x');}
+    CHECK(!r::detail::room(area,image.size())&&fs::remove(stage/"foreign"));
+    const auto unknown=crashed/"local.scop.writing";fs::rename(stage,unknown);
+    CHECK(!r::detail::room(area,image.size()));fs::rename(unknown,stage);
+    const auto meta_stage=crashed/"campaign.id.writing";fs::rename(stage,meta_stage);
+    {std::ofstream f(meta_stage/"payload",std::ios::binary);f.seekp(24);f.put('x');}
+    CHECK(!r::detail::room(area,image.size())&&fs::file_size(meta_stage/"payload")==25);
+    CHECK(r::io::equal_bytes(first/"candidate.bin",metadata)&&r::io::equal_bytes(saves/"solo.scop",solo));
     CHECK(!r::detail::session_name("../saves")&&!r::detail::session_name("session-bad"));
     std::cout<<"REMOTE_CHECKPOINT_IMPORT_OK synthetic bounded stock facts and isolated commit marker, no native loader\n";
 }
