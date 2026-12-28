@@ -369,8 +369,26 @@ inline bool append_tag(Bytes& out,const Digest& tag){
     out.insert(out.end(),tag.begin(),tag.end());return true;
 }
 inline Bytes encode(const Data& f){auto out=payload(f);if(!append_tag(out,f.tag))return {};return out;}
+// A synchronous view into the caller's packet. No member may outlive that
+// packet. OT1 uses fixed-width little-endian fields and no header padding.
+struct ChunkView{
+    bootstrap::Token token;std::uint64_t serial{},offset{};const std::uint8_t* bytes{};
+    std::size_t size{};Digest tag{};
+};
+inline std::optional<ChunkView> chunk_view(const std::uint8_t* d,std::size_t n){
+    if(!prefix(d,n)||n<signed_header+Digest{}.size()||n>packet_limit||d[3]!=std::uint8_t(Op::chunk))return {};
+    c::Reader r{d+4,n-4};ChunkView f{r.token(),r.get(8),r.get(8)};
+    const auto size=static_cast<std::size_t>(r.get(2));
+    if(r.n!=size+f.tag.size()||!c::token_ok(f.token)||!f.serial||!valid_chunk_size(f.offset,size))return {};
+    f.bytes=r.d;f.size=size;std::copy(r.d+size,d+n,f.tag.begin());
+    return checkpoint_digest::valid(f.tag)?std::optional<ChunkView>(f):std::nullopt;
+}
 inline std::optional<Data> decode(const std::uint8_t* d,std::size_t n){
     if(!prefix(d,n)||n<signed_header+32||n>packet_limit||d[3]<std::uint8_t(Op::begin)||d[3]>std::uint8_t(Op::native_late_first_ack))return {};
+    if(d[3]==std::uint8_t(Op::chunk)){
+        const auto v=chunk_view(d,n);if(!v)return {};
+        return Data{Op::chunk,v->token,v->serial,v->offset,Bytes(v->bytes,v->bytes+v->size),v->tag};
+    }
     c::Reader r{d+4,n-4};Data f{Op(d[3]),r.token(),r.get(8),r.get(8)};
     const auto size=r.get(2);if(size>chunk_bytes||r.n!=size+32)return {};
     f.bytes.assign(r.d,r.d+size);std::copy(r.d+size,r.d+size+32,f.tag.begin());

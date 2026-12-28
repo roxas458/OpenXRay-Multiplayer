@@ -972,6 +972,24 @@ bool checkpoint_guest_signed_send(checkpoint_transfer::Op op,const remote_member
     if(!bulk_room(remote,body.size()+32)||!send_bytes(remote,ct::wire::encode(frame)))return false;
     ++checkpoint_sent_serial;return true;
 }
+// ENet owns d for this synchronous dispatch. Authenticate its exact OT1
+// signed prefix and consume the borrowed chunk before the packet is freed.
+bool checkpoint_guest_chunk(const std::uint8_t* d,std::size_t n){
+    namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;
+    const auto frame=ct::wire::chunk_view(d,n);const auto* grant=checkpoint_guest_grant();
+    if(!frame||!grant||!checkpoint_selected||checkpoint_phase!=ct::Phase::receiving||!checkpoint_receiving||
+       !(frame->token==checkpoint_selected->offer.token)||checkpoint_received_serial==UINT64_MAX||
+       frame->serial!=checkpoint_received_serial+1||frame->offset!=checkpoint_received_bytes)return false;
+    const auto total=checkpoint_selected->offer.base.byte_count;
+    if(checkpoint_received_bytes>=total)return false;
+    const auto expected=std::min<std::uint64_t>(ct::chunk_bytes,total-checkpoint_received_bytes);
+    if(frame->size!=expected||!grant->verify(ra::Direction::host_to_guest,frame->serial,d,n-frame->tag.size(),frame->tag))return false;
+    if(!checkpoint_receive_hash.update(frame->bytes,frame->size))return false;
+    const auto* last=frame->bytes+frame->size;
+    for(auto byte=frame->bytes;byte!=last;++byte){checkpoint_receive_receipt^=*byte;checkpoint_receive_receipt*=1099511628211ull;}
+    checkpoint_receiving->insert(checkpoint_receiving->end(),frame->bytes,last);
+    checkpoint_received_bytes+=expected;checkpoint_received_serial=frame->serial;checkpoint_activity=Clock::now();return true;
+}
 bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
     namespace ct=checkpoint_transfer;namespace ra=remote_member_auth;const auto now=ct::now_ms();
     if(auto selection=ct::wire::selection(d,n)){
@@ -993,6 +1011,7 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
             checkpoint_phase=ct::Phase::authenticated;checkpoint_activity=Clock::now();return true;
         }return false;
     }
+    if(ct::wire::prefix(d,n)&&d[3]==std::uint8_t(ct::Op::chunk))return checkpoint_guest_chunk(d,n);
     const auto frame=ct::wire::decode(d,n);const auto* grant=checkpoint_guest_grant();
     if(!frame||!grant||!(frame->token==checkpoint_selected->offer.token)||
        checkpoint_received_serial==UINT64_MAX||frame->serial!=checkpoint_received_serial+1||
@@ -1002,15 +1021,6 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         if(checkpoint_phase!=ct::Phase::authenticated||frame->offset||!checkpoint_size::valid_image(total))return false;
         checkpoint_receiving=std::make_shared<Bytes>();checkpoint_receiving->reserve(static_cast<std::size_t>(total));
         checkpoint_phase=ct::Phase::receiving;
-    }else if(frame->op==ct::Op::chunk){
-        if(checkpoint_phase!=ct::Phase::receiving||!checkpoint_receiving||frame->offset!=checkpoint_received_bytes||
-           checkpoint_received_bytes>=total)return false;
-        const auto left=total-checkpoint_received_bytes,expected=std::min<std::uint64_t>(ct::chunk_bytes,left);
-        if(frame->bytes.size()!=expected)return false;
-        if(!checkpoint_receive_hash.update(frame->bytes.data(),frame->bytes.size()))return false;
-        for(auto byte:frame->bytes){checkpoint_receive_receipt^=byte;checkpoint_receive_receipt*=1099511628211ull;}
-        checkpoint_receiving->insert(checkpoint_receiving->end(),frame->bytes.begin(),frame->bytes.end());
-        checkpoint_received_bytes+=expected;
     }else if(frame->op==ct::Op::end){
         if(checkpoint_phase!=ct::Phase::receiving||!checkpoint_receiving||frame->offset!=total||checkpoint_received_bytes!=total||
            checkpoint_receiving->size()!=total||!ct::valid_header(*checkpoint_receiving)||

@@ -48,9 +48,26 @@ int main(){
     CHECK(ct::wire::append_tag(exact,row.tag)&&exact==expected_tail);
     const auto decoded_tail=ct::wire::decode(exact.data(),exact.size());
     CHECK(decoded_tail&&decoded_tail->offset==258&&decoded_tail->bytes.size()==2&&decoded_tail->tag==row.tag);
+    const auto view=ct::wire::chunk_view(exact.data(),exact.size());
+    CHECK(view&&view->bytes==exact.data()+ct::wire::signed_header&&view->size==sizeof tail&&
+          view->token==offer.token&&view->serial==2&&view->offset==258&&view->tag==row.tag);
+    // The production verifier reads the same fixed header and payload bytes
+    // as the original signed encoder, without retaining ENet's packet.
+    const auto owned_body=ct::wire::payload(*decoded_tail);
+    CHECK(owned_body.size()+view->tag.size()==exact.size()&&std::equal(owned_body.begin(),owned_body.end(),exact.begin()));
+    CHECK(!ct::wire::chunk_view(nullptr,0)&&!ct::wire::chunk_view(exact.data(),exact.size()-1));
+    auto trailing=exact;trailing.push_back(0);CHECK(!ct::wire::chunk_view(trailing.data(),trailing.size()));
+    auto other=exact;other[3]=std::uint8_t(ct::Op::begin);CHECK(!ct::wire::chunk_view(other.data(),other.size()));
+    auto no_tag=exact;std::fill(no_tag.end()-32,no_tag.end(),0);CHECK(!ct::wire::chunk_view(no_tag.data(),no_tag.size()));
+    auto no_serial=exact;std::fill(no_serial.begin()+36,no_serial.begin()+44,0);
+    CHECK(!ct::wire::chunk_view(no_serial.data(),no_serial.size()));
     auto maximum=ct::wire::chunk_payload(offer.token,2,0,image.data(),ct::chunk_bytes);
     CHECK(ct::wire::append_tag(maximum,row.tag)&&maximum==frame);
     constexpr auto image_limit=checkpoint_size::compressed_max+checkpoint_size::header_bytes;
+    const auto full_view=ct::wire::chunk_view(maximum.data(),maximum.size());
+    CHECK(full_view&&full_view->size==ct::chunk_bytes&&full_view->bytes==maximum.data()+ct::wire::signed_header);
+    auto past_end=exact;std::fill(past_end.begin()+44,past_end.begin()+52,0xff);
+    CHECK(!ct::wire::chunk_view(past_end.data(),past_end.size())&&!ct::wire::decode(past_end.data(),past_end.size()));
     CHECK(ct::wire::chunk_payload(offer.token,2,image_limit-1,tail,1).size()==ct::wire::signed_header+1);
     CHECK(ct::wire::chunk_payload(offer.token,2,image_limit-1,tail,2).empty());
     CHECK(ct::wire::chunk_payload(offer.token,2,UINT64_MAX,tail,1).empty());

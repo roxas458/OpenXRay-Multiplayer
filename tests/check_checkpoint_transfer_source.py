@@ -21,13 +21,25 @@ ordered(wire,"checkpoint_select(","checkpoint_source_current()","ct::world_match
         "checkpoint_host_frame(","frame->op==ra::Op::hello","checkpoint_approved","checkpoint_binding","make_unique<ra::Host>","row.auth->challenge",
         "row.auth->confirm","checkpoint_host_grant","reserve_checkpoint_member","Phase::authenticated")
 ordered(wire,"checkpoint_guest_frame(","ct::world_matches","checkpoint_phase=ct::Phase::selected","checkpoint_guest_auth->finish","checkpoint_guest_grant()","checkpoint_signed_receive",
-        "frame->op==ct::Op::begin","checkpoint_size::valid_image(total)","reserve(static_cast<std::size_t>(total))","frame->op==ct::Op::chunk",
-        "frame->offset!=checkpoint_received_bytes","frame->bytes.size()!=expected","checkpoint_receive_hash.update","frame->op==ct::Op::end","ct::valid_header",
+        "frame->op==ct::Op::begin","checkpoint_size::valid_image(total)","reserve(static_cast<std::size_t>(total))","frame->op==ct::Op::end","ct::valid_header",
         "checkpoint_receive_receipt!=checkpoint_selected->offer.base.receipt","checkpoint_receive_hash.finish()!=checkpoint_selected->digest","checkpoint_image=std::move",
         "grant->sign(ra::Direction::guest_to_host","Phase::verified","frame->op==ct::Op::confirmed","Phase::complete","frame->op==ct::Op::pulse","checkpoint_live->live()")
 ordered(wire,"bool checkpoint_host_row_current(","ct::hard_timeout","bool service_checkpoint_transfer(","checkpoint_host_row_current(e.peer,found->second,Clock::now())")
 ordered(wire,"void flush_checkpoint_transfer(","checkpoint_source_current()","checkpoint_revoke()","checkpoint_host_row_current(peer,row,now)","checkpoint_host_grant","ct::Op::begin",
         "budget<6","ct::chunk_bytes","checkpoint_signed_chunk(","if(!sent)break;row.offset+=size;","ct::Op::end","ct::Op::confirmed")
+# Borrowed ENet chunks share one exact, fixed-width OT1 decoder. Nothing
+# in the guest chunk path materializes Data, rewrites signed bytes or keeps
+# a pointer into ENet storage after dispatch. Only the image owns a copy.
+borrow=core[core.index("inline std::optional<ChunkView> chunk_view("):core.index("inline std::optional<Data> decode(")]
+ordered(borrow,"prefix(d,n)","n<signed_header+","n>packet_limit","Op::chunk","r.token()","r.get(8)","r.get(8)","r.get(2)","r.n!=size+","c::token_ok","valid_chunk_size","std::copy","checkpoint_digest::valid")
+assert "Bytes " not in borrow and ".assign(" not in borrow
+fast=wire[wire.index("bool checkpoint_guest_chunk("):wire.index("bool checkpoint_guest_frame(")]
+ordered(fast,"ct::wire::chunk_view(d,n)","checkpoint_guest_grant()","ct::Phase::receiving","frame->token==checkpoint_selected->offer.token",
+        "checkpoint_received_serial==UINT64_MAX","frame->serial!=checkpoint_received_serial+1","frame->offset!=checkpoint_received_bytes",
+        "checkpoint_received_bytes>=total","frame->size!=expected","grant->verify(ra::Direction::host_to_guest,frame->serial,d,n-frame->tag.size(),frame->tag)",
+        "checkpoint_receive_hash.update","checkpoint_receive_receipt","checkpoint_receiving->insert","checkpoint_received_bytes+=expected","checkpoint_received_serial=frame->serial")
+assert all(s not in fast for s in ("wire::payload(","wire::decode(","ct::Data ",".assign("))
+ordered(wire,"bool checkpoint_guest_frame(","!checkpoint_selected||!checkpoint_guest_auth","Op::chunk","return checkpoint_guest_chunk(d,n)","ct::wire::decode(d,n)")
 # Backpressure on a slow connection must not allocate/copy even one chunk
 # until its full reliable span is admissible. Commit offset/serial after ENet.
 chunk=wire[wire.index("bool checkpoint_signed_chunk("):wire.index("bool checkpoint_signed_receive(")]
