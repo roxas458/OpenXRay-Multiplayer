@@ -201,7 +201,22 @@ int main(){
     // Deliberately inject only fixture metadata to exercise private lookup
     // with an already absent disposable transfer pair; never activate/load.
     const auto archive_dir=archive::directory(archive_transfer,true);CHECK(archive_dir);
-    const auto archive_leaf=archive::name(receipt.image);CHECK(archive::receipt_name(archive_leaf)&&io::write(*archive_dir,archive_leaf,encoded));
+    const auto archive_leaf=archive::name(receipt.image);CHECK(archive::receipt_name(archive_leaf));
+    const auto abandoned=archive::receipt_stage(*archive_dir,archive_leaf,0);
+    const auto interrupted_next=archive::receipt_stage(*archive_dir,archive_leaf,1);
+    CHECK(io::make_private_leaf(abandoned)&&io::make_private_leaf(interrupted_next));
+    const Bytes partial_receipt{0x6f,0x78};{std::ofstream f(abandoned/"payload",std::ios::binary);
+        f.write(reinterpret_cast<const char*>(partial_receipt.data()),partial_receipt.size());}
+    const auto unresolved=archive::inspect_digest(archive_transfer,receipt.image);
+    CHECK(!unresolved.absent&&!unresolved.receipt&&unresolved.image==receipt.image);
+    CHECK(!archive::remember(archive_transfer,*archive_manifest,image,save_world_witness::Proof{}));
+    {
+        const io::PublishLock locked(*archive_dir);CHECK(locked);
+        CHECK(archive::write_receipt(*archive_dir,archive_leaf,encoded,locked));
+        CHECK(!archive::write_receipt(*archive_dir,archive_leaf,foreign_receipt,locked)); // no replacement
+    }
+    CHECK(io::equal_bytes(abandoned/"payload",partial_receipt)&&fs::is_empty(interrupted_next));
+    CHECK(!fs::exists(archive::receipt_stage(*archive_dir,archive_leaf,2)));
     CHECK(!fs::exists(archive_transfer/(archive_manifest->slot+".scop"))&&!fs::exists(archive_transfer/(archive_manifest->slot+".baseline")));
     const auto found=archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes);
     CHECK(found&&archive::same_image(*found,receipt));
@@ -213,6 +228,21 @@ int main(){
     CHECK(!foreign.absent&&!foreign.receipt); // present receipt from another campaign is not legacy
     const auto absent_edit=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
     CHECK(absent_edit.absent&&!absent_edit.receipt);
+    // A foreign regular file at the stage name is not adoptable. Exhaustion
+    // of all ordinary private stages is equally fail-closed, without mutation.
+    const auto edited_leaf=archive::name(absent_edit.image);
+    {
+        const io::PublishLock locked(*archive_dir);CHECK(locked);
+        const auto sentinel_stage=archive::receipt_stage(*archive_dir,edited_leaf,0);
+        {std::ofstream f(sentinel_stage);f<<"unrelated";}
+        CHECK(!archive::inspect_digest(archive_transfer,absent_edit.image).absent);
+        CHECK(!archive::write_receipt(*archive_dir,edited_leaf,encoded,locked));
+        CHECK(fs::is_regular_file(sentinel_stage)&&fs::remove(sentinel_stage)); // fixture-owned sentinel
+        for(unsigned n=0;n<archive::receipt_stages;++n)CHECK(io::make_private_leaf(archive::receipt_stage(*archive_dir,edited_leaf,n)));
+        CHECK(!archive::write_receipt(*archive_dir,edited_leaf,encoded,locked)&&!fs::exists(*archive_dir/edited_leaf));
+    }
+    CHECK(!archive::inspect_digest(archive_transfer,absent_edit.image).absent);
+    CHECK(archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes));
     auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);
     CHECK(archive::same_image(receipt,{same_bytes_another_edition,receipt.image,receipt.group}));
     CHECK(!io::write(*archive_dir,archive_leaf,encoded)); // immutable no-clobber

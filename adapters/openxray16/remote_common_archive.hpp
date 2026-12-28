@@ -100,6 +100,24 @@ inline bool exact_writer(const dropin_local::Manifest& package,const party_disk:
         return h[0]==UINT32_MAX&&h[1]==7&&h[2]&&h[2]<=512u*1024u*1024u;
     }catch(...){return false;}
 }
+// Only bounded generated stages for this exact digest are ever inspected.
+// An abandoned stage is not a receipt: never trust, delete, or promote its payload.
+inline constexpr unsigned receipt_stages=16;
+inline fs::path receipt_stage(const fs::path& root,const std::string& leaf,unsigned attempt){
+    return root/(leaf+".writing"+(attempt?"."+std::to_string(attempt):std::string{}));
+}
+inline bool write_receipt(const fs::path& root,const std::string& leaf,const Bytes& data,const dropin_local::io::PublishLock& lock){
+    namespace io=dropin_local::io;
+    if(!lock.owns(root)||!receipt_name(leaf)||data.empty()||data.size()>max_receipt_bytes)return false;
+    for(unsigned attempt=0;attempt<receipt_stages;++attempt){
+        const auto stage=receipt_stage(root,leaf,attempt);std::error_code ec;
+        const auto status=fs::symlink_status(stage,ec);
+        if(status.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory))
+            return io::write_staged(root,leaf,stage,data,false);
+        if(ec||!io::interrupted_stage_bytes(stage,max_receipt_bytes))return false;
+    }
+    return false;
+}
 // Caller is the actual completed local canonical stock common writer (or
 // the actual verified initial group's publication on that exact writer).
 // Recheck full independent saved roster and image, never an advertised
@@ -126,7 +144,7 @@ inline bool remember(const fs::path& transfer,const dropin_local::Manifest& pack
             if(++visited>receipt_limit+64)return false;
             if(receipt_name(file.path().filename().string())&&++count>=receipt_limit)return false;
         }
-        if(!dropin_local::io::write(*root,leaf,data))return false; // no replacement
+        if(!write_receipt(*root,leaf,data,lock))return false; // no replacement
         const auto committed=read(transfer,wanted.image);return committed&&same_image(*committed,wanted);
     }catch(...){return false;}
 }
@@ -152,7 +170,14 @@ inline Lookup inspect_digest(const fs::path& transfer,const Digest& digest)noexc
         if(missing_leaf(root))return {digest,true,{}};
         const auto actual=directory(transfer,false);const auto leaf=name(digest);
         if(!actual||leaf.empty())return {};
-        if(missing_leaf(*actual/leaf))return {digest,true,{}};
+        if(missing_leaf(*actual/leaf)){
+            // An interrupted writer is positive evidence this is not a legacy
+            // save. Do not recover from the disposable transfer pair instead.
+            for(unsigned attempt=0;attempt<receipt_stages;++attempt)
+                if(!missing_leaf(receipt_stage(*actual,leaf,attempt)))return {digest,false,{}};
+            // Publication may have finished while scanning the stage names.
+            if(missing_leaf(*actual/leaf))return {digest,true,{}};
+        }
         return {digest,false,read(transfer,digest)};
     }catch(...){return {};}
 }

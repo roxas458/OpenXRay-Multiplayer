@@ -1022,11 +1022,28 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
         const float len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
         const auto* mesh=Level().ObjectSpace.GetStaticModel();if(!mesh)return {};
         auto& list=Level().Objects;const u32 count=list.o_count();if(count>8192)return {};
+        // For a native inventory request, the actual guest aim can distinguish
+        // overlapping sources. Never use a peer-supplied ID or bypass the
+        // ordinary source/visibility/custody checks below. A directly aimed
+        // protected or empty source must not open another character's loot.
+        const IGameObject* aimed_source=nullptr;
+        if(include_corpses){
+            collide::rq_result direct{};
+            if(Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&actor)&&
+               direct.O&&std::isfinite(direct.range)&&direct.range>=0.f&&direct.range<=3.f){
+                if(smart_cast<CInventoryBox*>(direct.O))aimed_source=direct.O;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+                else if(auto* npc=smart_cast<CAI_Stalker*>(direct.O);npc&&!npc->g_Alive())aimed_source=direct.O;
+#endif
+            }
+        }
         CInventoryBox* selected=nullptr;CSE_ALifeInventoryBox* container=nullptr;std::optional<BoxOffer> corpse;
         for(u32 n=0;n<count;++n){
+            auto* world_object=list.o_get_by_iterator(n);if(!world_object)return {};
+            if(aimed_source&&world_object!=aimed_source)continue;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
             if(include_corpses){
-                auto* npc=smart_cast<CAI_Stalker*>(list.o_get_by_iterator(n));
+                auto* npc=smart_cast<CAI_Stalker*>(world_object);
                 if(npc&&geom::in_range(eye,npc->Position())){
                     auto* native=corpse_ruck_anchor(*npc);
                     if(!native)continue; // do not touch an unproved body rig/center
@@ -1039,7 +1056,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
                 }
             }
 #endif
-            auto* box=smart_cast<CInventoryBox*>(list.o_get_by_iterator(n));if(!box||!geom::in_range(eye,box->Position()))continue;
+            auto* box=smart_cast<CInventoryBox*>(world_object);if(!box||!geom::in_range(eye,box->Position()))continue;
             auto* e=ordinary_box(*box);if(!e)continue;
             Fvector center;box->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,box->Position(),center,
