@@ -171,7 +171,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
     ManagedActionPanel inventory_actions_;
-    remote_held_hud::IdlePM held_pm_; // detached original first-eye idle visual only
+    remote_held_hud::IdleHeld held_hud_; // detached original first-eye idle visual only
     remote_native_optic::ScopeMask scope_mask_; // local original stock scope UI only, never inventory authority
     bool box_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
@@ -712,8 +712,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         const auto& idle_body=exact->body.sample;
         if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.idle_presentation()&&!installed_optic&&idle_body&&
            idle_body->grounded&&!idle_body->moving&&!idle_body->jumping&&idle_body->stance==native_solved_body::Stance::standing&&idle_body->body.health){
-            const auto held=source_.socket->checkpoint_native_inventory_idle_pm_hud_view(*own);
-            if(held)(void)held_pm_.prepare(level_,*held,*actual);
+            const auto held=source_.socket->checkpoint_native_inventory_idle_hud_view(*own);
+            if(held)(void)held_hud_.prepare(level_,*held,*actual);
         }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
@@ -890,7 +890,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear(); // release original UI children while renderer/texture registry still exist
-        held_pm_.disarm(); // actual meshes remain owned until all renderer tasks drain in clear()
+        held_hud_.disarm(); // actual meshes remain owned until all renderer tasks drain in clear()
 #endif
         input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
 #endif
@@ -942,7 +942,7 @@ public:
     void OnFrame()override{
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.disarm(); // no cached mask may survive a lost native frame
-        held_pm_.disarm(); // no cached first-eye mesh may survive a lost native frame
+        held_hud_.disarm(); // no cached first-eye mesh may survive a lost native frame
 #endif
         if(closing_)return;
         try{
@@ -1064,7 +1064,7 @@ public:
                 cop_surge_av::Display::RenderScope surge_render(remote_surge_av_);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-                remote_held_hud::Scope held_graph(input_.idle_presentation()?held_pm_.image():std::optional<remote_held_hud::Image>{});
+                remote_held_hud::Scope held_graph(input_.idle_presentation()?held_hud_.image():std::optional<remote_held_hud::Image>{});
 #endif
                 GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
                 if(!renderer_.finish_render()){
@@ -1115,6 +1115,7 @@ public:
                     const auto* map=remote_native_load_vote::stock_map(load_vote_->target.level);
                     const auto destination=map&&std::string_view(map)=="zaton"?journal_view::tr(ru,"Zaton",u8"Затон"):
                         map&&std::string_view(map)=="jupiter"?journal_view::tr(ru,"Jupiter",u8"Юпитер"):
+                        map&&std::string_view(map)=="jupiter_underground"?journal_view::tr(ru,"Pripyat-1 Underpass",u8"Путепровод «Припять-1»"):
                         map&&std::string_view(map)=="pripyat"?journal_view::tr(ru,"Pripyat",u8"Припять"):journal_view::tr(ru,"Unknown",u8"Неизвестно");
                     const auto map_label=journal_view::font_bytes(destination,font->IsMultibyte(),ru);
                     font->SetColor(0xffffd78b);font->Out(20,155,"%s | %s | %u/%u",label.c_str(),map_label.c_str(),unsigned(load_vote_->accepted),unsigned(load_vote_->required));
@@ -1318,7 +1319,7 @@ public:
         environment_render::release(remote_weather_); // renderer drained, before environment teardown
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-        held_pm_.clear(); // renderer drained, native visual resources still live
+        held_hud_.clear(); // renderer drained, native visual resources still live
 #endif
         camera_scene_.clear();persistent_.clear(); // renderer drained; actor first, Game then private world
 #endif

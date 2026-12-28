@@ -50,6 +50,10 @@ int main(){
     auto target=profile;target.adapter="openxray16:jupiter";
     const auto travel=*dropin_local::describe(target,world,campaign,{72,campaign_level_id(target.adapter),11,101,1});
     CHECK(successor(*source,travel,*member,dir,29860)&&matches(*source,travel,offer(travel,124,1)));
+    auto under=target;under.adapter="openxray16:jupiter_underground";
+    const auto transit=*dropin_local::describe(under,world,campaign,{72,campaign_level_id(under.adapter),15,101,1});
+    CHECK(successor(*source,transit,*member,dir,29860)&&matches(*source,transit,offer(transit,124,1)));
+    CHECK(!matches(*source,transit,offer(travel,124,1))); // surface save cannot stand in for the underpass
     CHECK(!matches(*source,travel,offer(travel,123,2))); // stale session after level change
     auto mixed=offer(travel,124,1);mixed.target.adapter=profile.adapter;
     CHECK(!matches(*source,travel,mixed)); // never queue a guest on old map

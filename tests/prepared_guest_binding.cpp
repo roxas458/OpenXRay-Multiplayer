@@ -18,6 +18,16 @@ int main()try{
     const ng::View host{{17,91,{{-300,200,101},9000,1000},-500,3,offer.token,member,5},16,1};
     const pg::Scope good{offer,world,"zaton",*local,link.mark(),scene.mark(),&level,16,host};
     CHECK(pg::valid(good));
+    auto transit=good;transit.level="jupiter_underground";
+    transit.offer.target.adapter="openxray16:"+transit.level;
+    transit.offer.base.level=campaign_level_id(transit.offer.target.adapter);
+    CHECK(pg::valid(transit));
+    auto mismatch=transit;mismatch.level="jupiter";CHECK(!pg::valid(mismatch));
+    for(const char* alias:{"JUPITER_UNDERGROUND","jupiter_underground/", "agroprom_underground","../jupiter_underground"}){
+        auto unknown=transit;unknown.level=alias;unknown.offer.target.adapter="openxray16:"+unknown.level;
+        unknown.offer.base.level=campaign_level_id(unknown.offer.target.adapter);
+        CHECK(!pg::valid(unknown));
+    }
     // Initial acceptance cannot be manufactured from missing map/socket,
     // a personal state from another campaign, or a stale actor birth.
     auto invalid=[&](pg::Scope s){

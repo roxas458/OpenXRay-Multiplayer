@@ -7,17 +7,18 @@ namespace oxrmp::loadout {
 // A renderable mesh and optional presentation-only lamp; never an inventory/AI object.
 class GadgetVisual {
  Gadget type_;std::uint64_t id_=0;GadgetAsset asset_;IRenderVisual* model_=nullptr;
- ref_light spot_;ref_glow glow_;Fmatrix frame_{};
+ ref_light spot_,omni_;ref_glow glow_;Fmatrix frame_{};
  u16 anchor_=BI_NONE,guide_=BI_NONE,trace_=BI_NONE;
  u64 original_mask_=0;bool mask_saved_=false,show_=false,lit_=false,profile_tried_=false;
  std::chrono::steady_clock::time_point retry_{};
  party_gadget::Mount strict_mount_{};const IKinematics* strict_owner_{};const CInifile* strict_settings_{};
  void dark(){
   if(spot_)spot_->set_active(false);
+  if(omni_)omni_->set_active(false);
   if(glow_)glow_->set_active(false);
  }
  void release(){
-  dark();spot_.destroy();glow_.destroy();
+  dark();spot_.destroy();omni_.destroy();glow_.destroy();
   if(model_ && mask_saved_)if(auto* k=model_->dcast_PKinematics()){k->LL_SetBonesVisible(original_mask_);k->CalculateBones_Invalidate();}
   if(model_&&GEnv.Render)GEnv.Render->model_Delete(model_);
   model_=nullptr;anchor_=guide_=trace_=BI_NONE;show_=lit_=mask_saved_=profile_tried_=false;
@@ -34,8 +35,21 @@ class GadgetVisual {
   const auto clr=ini->r_fcolor(sec,color);const auto radius=ini->r_float(sec,range),cone=ini->r_float(sec,"spot_angle"),glow_size=ini->r_float(sec,"glow_radius");
   if(!std::isfinite(radius)||!std::isfinite(cone)||!std::isfinite(glow_size)||!std::isfinite(clr.r)||!std::isfinite(clr.g)||!std::isfinite(clr.b)||
       radius<=0.f||cone<=0.f||glow_size<=0.f)return;
+  const bool exact=strict_mount_.present();
+  // Only an authenticated native host emitter owns a second light. Keep the
+  // legacy display-budget proxy inexpensive and never infer fill from gaze.
+  if(exact){
+   const char* fill_color=r2?"omni_color_r2":"omni_color",*fill_range=r2?"omni_range_r2":"omni_range";
+   if(!ini->line_exist(sec,fill_color)||!ini->line_exist(sec,fill_range))return;
+   const auto fill=ini->r_fcolor(sec,fill_color);const float distance=ini->r_float(sec,fill_range);
+   if(!std::isfinite(fill.r)||!std::isfinite(fill.g)||!std::isfinite(fill.b)||!std::isfinite(distance)||
+      fill.r<0.f||fill.g<0.f||fill.b<0.f||distance<=0.f)return;
+   omni_=GEnv.Render->light_create();
+   if(omni_){omni_->set_active(false);omni_->set_type(IRender_Light::POINT);omni_->set_shadow(false);
+    omni_->set_range(std::clamp(distance,.1f,25.f));omni_->set_color(fill);}
+  }
   spot_=GEnv.Render->light_create();glow_=GEnv.Render->glow_create();
-  if(spot_){spot_->set_active(false);spot_->set_type(IRender_Light::SPOT);spot_->set_shadow(false);
+  if(spot_){spot_->set_active(false);spot_->set_type(IRender_Light::SPOT);spot_->set_shadow(exact);
    spot_->set_volumetric(false);spot_->set_range(std::clamp(radius,.1f,25.f));spot_->set_cone(deg2rad(std::clamp(cone,1.f,100.f)));
    spot_->set_color(clr);spot_->set_texture(ini->r_string(sec,"spot_texture"));}
   if(glow_){glow_->set_active(false);glow_->set_texture(ini->r_string(sec,"glow_texture"));
@@ -79,6 +93,13 @@ public:
    // position; direction remains the actual signed native light direction.
    const bool r1=GEnv.Render->GenerationIsR1();
    spot_position.mad(emitter.i,r1?0.f:-.2f);spot_position.mad(emitter.j,.1f);spot_position.mad(emitter.k,r1?0.f:-.3f);
+   // CTorch's point light has its own guide-relative offset on both
+   // render paths. Neither the spot nor fill should lag at its last pose.
+   if(omni_){
+    Fvector fill_position=pos;fill_position.mad(emitter.i,-.2f);fill_position.mad(emitter.j,.1f);fill_position.mad(emitter.k,-.1f);
+    if(!held::finite_vector(fill_position)||!held::finite_vector(spot_position)){dark();return;}
+    omni_->set_position(fill_position);omni_->set_rotation(dir,right);omni_->set_active(true);
+   }
   }
   if(spot_){spot_->set_position(spot_position);spot_->set_rotation(dir,right);spot_->set_active(true);}
   if(glow_){glow_->set_position(pos);glow_->set_direction(dir);glow_->set_active(true);}
@@ -91,6 +112,9 @@ public:
   if(!party_gadget::valid(mount)||!mount.present()||!owner||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||
      !FS.path_exist("$game_meshes$")||!pSettings){if(id_||strict_mount_.present())clear();return;}
   if(strict_mount_!=mount||strict_owner_!=owner||strict_settings_!=pSettings){
+   // A matching numeric mount alone does not identify this skeleton or
+   // installation. Drop old render resources before re-proving the new one.
+   if(id_)clear();
    held::catalog().configure(pSettings,"actor");
    GadgetAsset exact;
    if(!gadget_asset(held::catalog(),mount.section,type_,exact,[](const std::string& m){
@@ -99,7 +123,6 @@ public:
      corpse_pose::native_rig::signature(*owner)!=mount.rig||owner->LL_BoneID(exact.bone.c_str())!=mount.bone||
      mount.bone==owner->LL_GetBoneRoot()||mount.bone>=owner->LL_BoneCount()||
      held::native_mount_offset_id(exact.offset)!=mount.offset){clear();return;}
-   if(id_&&strict_mount_!=mount)clear();
    strict_mount_=mount;strict_owner_=owner;strict_settings_=pSettings;
   }
   if(mount.bone>=owner->LL_BoneCount()||!owner->LL_GetBoneVisible(mount.bone)){dark();show_=false;return;}

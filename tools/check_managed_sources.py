@@ -46,6 +46,7 @@ CHECKS = (
     ("check_remote_live_group_save.py", ""),
     ("check_remote_stock_save_retry.py", ""),
     ("check_remote_active_travel.py", ""),
+    ("check_cop_transit_map.py", ""),
     ("check_remote_death_rollback.py", ""),
     ("check_menu_first_host_writer.py", ""),
     ("check_host_epoch_owner.py", ""),

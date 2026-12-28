@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "manual_shared_rejoin.hpp"
 
 namespace oxrmp::manual_shared_rejoin {
@@ -26,7 +27,7 @@ class CrossLoad final {
          tag_(tag),old_epoch_(old.owner.epoch),old_level_(old.owner.level),old_birth_(birth),started_(now),actor_id_(old.owner.actor_id){}
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     bool fail()noexcept{phase_=Phase::failed;return false;}
-    static bool stock_map(std::string_view name)noexcept{return name=="openxray16:zaton"||name=="openxray16:jupiter"||name=="openxray16:pripyat";}
+    static bool stock_map(std::string_view name)noexcept{return cop_campaign_maps::has_adapter(name);}
     bool source_matches(const Context& live,std::uint64_t birth)const noexcept{
         return birth==old_birth_&&live.managed_supplies&&live.owner.valid()&&live.owner.world==world_&&live.owner.epoch==old_epoch_&&
             live.owner.level==old_level_&&live.owner.actor_id==actor_id_&&live.transfer==transfer_&&live.target.game==source_.game&&

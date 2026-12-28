@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "dropin_member_binding.hpp"
 #include "oxrmp/native_guest_role.hpp"
 #include "pending_inventory_activation.hpp"
@@ -19,7 +20,7 @@ struct Origin {
     bootstrap::Basis basis=bootstrap::Basis::checkpoint_bound;
 };
 inline bool stock_map(std::string_view adapter)noexcept{
-    return adapter=="openxray16:zaton"||adapter=="openxray16:jupiter"||adapter=="openxray16:pripyat";
+    return cop_campaign_maps::has_adapter(adapter);
 }
 inline bool same(const personal::Binding& a,const personal::Binding& b)noexcept{
     return a.manifest()==b.manifest()&&a.campaign()==b.campaign()&&a.player()==b.player();

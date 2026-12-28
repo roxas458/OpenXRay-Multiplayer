@@ -592,7 +592,11 @@ int main(int argc,char** argv){
     // Fixture consumes consent only, never issues the actual local stock load.
     CHECK(primary.cancel_checkpoint_native_load_vote(1));
     CHECK(attached_wait([&]{dialogue_tick();const auto state=reader.checkpoint_native_load_vote_view(source_local);return state&&state->phase==rv::Phase::cancelled;}));
-    auto historical=base;historical.level=campaign_level_id("openxray16:jupiter");
+    for(auto full:cop_campaign_maps::adapters){
+        auto map=rv::stock_map(campaign_level_id(full));
+        CHECK(map&&cop_campaign_maps::name_of(full)==map);
+    }
+    auto historical=base;historical.level=campaign_level_id("openxray16:jupiter_underground");
     auto unsupported=historical;unsupported.level=campaign_level_id("openxray16:unknown");
     CHECK(!primary.begin_checkpoint_native_load_vote(unsupported,2,load_pin.mark()));
     CHECK(primary.begin_checkpoint_native_load_vote(historical,2,load_pin.mark()));

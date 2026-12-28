@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "manual_shared_rejoin.hpp"
 
 namespace oxrmp::manual_shared_rejoin {
@@ -26,7 +27,7 @@ class ColdLoad final{
         :transfer_(std::move(transfer)),source_slot_(std::move(slot)),campaign_(campaign),scene_birth_(birth),started_(now){}
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
     bool fail()noexcept{phase_=Phase::failed;return false;}
-    static bool stock_map(std::string_view name)noexcept{return name=="openxray16:zaton"||name=="openxray16:jupiter"||name=="openxray16:pripyat";}
+    static bool stock_map(std::string_view name)noexcept{return cop_campaign_maps::has_adapter(name);}
     static bool same_profile(const Profile& a,const Profile& b)noexcept{
         return a.game==b.game&&a.adapter==b.adapter&&a.manifest==b.manifest&&a.protocol==b.protocol;
     }

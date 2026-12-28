@@ -136,9 +136,11 @@ std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inve
        !value.inventory_known||value.echo_active||!value.weapon.known||!value.weapon.present||!value.weapon.hand)return {};
     return value.weapon; // local perspective only; no action permission
 }
-std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inventory_idle_pm_hud_view(const native_guest_role::LocalSource& owner)const{
+std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inventory_idle_hud_view(const native_guest_role::LocalSource& owner)const{
     const auto held=checkpoint_native_inventory_optic_view(owner);
-    if(!held||(held->section!=native_weapon::Section::none&&held->section!=native_weapon::Section::pm))return {};
+    if(!held)return {};
+    const auto section=held->section==native_weapon::Section::none?native_weapon::Section::pm:held->section;
+    if(!native_weapon::private_spec(section))return {};
     // Same exact fresh signed readback as the local camera; no cached/count
     // fallback, no inferred outfit or just-completed paid action pose. The
     // original default arms model is only admitted for a known unworn slot.

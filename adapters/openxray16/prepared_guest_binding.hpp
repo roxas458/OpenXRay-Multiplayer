@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "oxrmp/native_guest_actor.hpp"
 
 // Portable fence only, never host/scene evidence. The actual native caller
@@ -19,7 +20,7 @@ inline bool valid(const Scope& s){
     if(!s.socket.alive()||!s.scene.alive()||s.socket.same(s.scene)||!s.level_instance||!s.world.valid()||
        !observer_action::matches(s.member,s.offer)||!native_guest_actor::valid(s.host)||
        !s.control_grant||s.host.grant!=s.control_grant||!s.host.sequence||!(s.host.offer==s.offer.token)||s.host.member!=s.member.player()||
-       (s.level!="zaton"&&s.level!="jupiter"&&s.level!="pripyat")||
+       !cop_campaign_maps::has_name(s.level)||
        s.offer.target.adapter!="openxray16:"+s.level)return false;
     const auto at=s.offer.target.manifest.rfind(':');
     return at!=std::string::npos&&s.offer.target.manifest==

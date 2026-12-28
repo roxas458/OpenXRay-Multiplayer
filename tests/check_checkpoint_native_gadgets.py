@@ -29,6 +29,21 @@ ordered(patch,'torch_direction=b"                light_render->set_rotation(dir,
         'torch_direction+torch_cpp_nl', 'm_oxrmp_emitter_direction = dir;', 'm_oxrmp_emitter_frame = Device.dwFrame;',
         'm_oxrmp_emitter_known = light_render->get_active()', 'bool CTorch::OXRMP_ObserveEmitterDirection(Fvector& out) const',
         '!m_oxrmp_emitter_known || Device.dwFrame - m_oxrmp_emitter_frame > 1u', 'out = m_oxrmp_emitter_direction;')
+# An exact stock lamp carries a shadowed spot and a separate unshadowed
+# fill. Both are conditional on the native beam readback, not player gaze.
+# Cross-check the vanilla renderer recipe, including R1's spot-only override.
+ordered(stock("Torch.cpp"),"static const Fvector OMNI_OFFSET = {-0.2f, +0.1f, -0.1f};",
+        "light_render->set_shadow(true)","light_omni->set_type(IRender_Light::POINT)","light_omni->set_shadow(false)",
+        "TORCH_OFFSET.x = 0","TORCH_OFFSET.z = 0",'"omni_color_r2"','"omni_range_r2"',
+        "offset.mad(M.i, OMNI_OFFSET.x)","offset.mad(M.j, OMNI_OFFSET.y)","offset.mad(M.k, OMNI_OFFSET.z)","light_omni->set_position(offset)")
+ordered(gadget,"strict_mount_!=mount||strict_owner_!=owner||strict_settings_!=pSettings","if(id_)clear()",
+        "held::catalog().configure","GadgetAsset exact","strict_mount_=mount","update(mount.section")
+ordered(gadget,"void dark()","omni_->set_active(false)","void release()","dark()","omni_.destroy()")
+ordered(gadget,"void lamp_profile(","omni_color_r2","omni_range_r2","IRender_Light::POINT","omni_->set_shadow(false)",
+        "omni_->set_range","omni_->set_color","spot_->set_shadow(exact)")
+ordered(gadget,"if(type_!=Gadget::torch||!on||!budget){dark();return;}",
+        "lamp_profile(*k)","lamp_frame(emitter,look","fill_position.mad(emitter.i,-.2f)","fill_position.mad(emitter.j,.1f)",
+        "fill_position.mad(emitter.k,-.1f)","omni_->set_position(fill_position)","omni_->set_rotation(dir,right)","omni_->set_active(true)")
 assert "capability=0x4f435037u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
 assert '"OXRMP-REMOTE-MEMBER-OCP7-v1"' in read("core/src/remote_member_auth.cpp")
 print("CHECKPOINT_NATIVE_GADGETS_SOURCE_OK exact native host torch/active Echo ownership, same-image mount/beam witness and local-only renderer")

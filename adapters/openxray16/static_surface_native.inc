@@ -1,5 +1,6 @@
 // Compiled into Level_start.cpp. No changes to the xrEngine ABI or layout.
 #include "static_surface_entry.hpp"
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "static_surface_layout.hpp"
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "persistent_guest_frontend.hpp"
@@ -67,7 +68,7 @@ struct Pending {
 };
 std::optional<Pending> pending;
 CLevel* loading=nullptr;Outcome outcome=Outcome::none;
-bool stock_name(std::string_view n){return n=="zaton"||n=="jupiter"||n=="pripyat";}
+bool stock_name(std::string_view n){return cop_campaign_maps::has_name(n);}
 bool cold(CLevel& l){
     return !GEnv.isDedicatedServer&&CallOfPripyatMode&&g_pGamePersistent&&g_pGameLevel==&l&&GEnv.Render&&g_pGamePersistent->m_pLoadingScreen&&
         !g_pGamePersistent->IsMainMenuActive()&&

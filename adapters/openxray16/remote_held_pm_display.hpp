@@ -9,24 +9,46 @@
 #include "xrCore/Animation/Motion.hpp"
 #include "xrCore/Animation/Bone.hpp"
 #include <chrono>
+#include <string>
 #include "xrUICore/ui_base.h"
 
 namespace oxrmp::remote_held_hud {
-// First verified original CoP first-eye stock idle presentation. No stock
-// player_hud/CHudItem ownership is synthesized. The original arms and PM
-// models are separate local render resources, not world/stock inventory items.
-class IdlePM final{
+// Local resource IDs only. The network supplies the signed game item identity,
+// never a model path, animation name, transform, or renderer command.
+class IdleHeld final{
+    using S=native_weapon::Section;
+    struct Asset{S section;const char* hud;const char* model;const char* idle;const char* opened;u8 scope,silencer,launcher;};
+    inline static constexpr Asset assets[]{
+        {S::pm,"wpn_pm_hud",R"(dynamics\weapons\wpn_pm\wpn_pm_hud.ogf)","pm_idle","pm_opened",0,0,0},
+        {S::fort,"wpn_fort_hud",R"(dynamics\weapons\wpn_fort\wpn_fort_hud)","fort_idle","fort_opened",0,0,0},
+        {S::colt1911,"wpn_colt1911_hud",R"(dynamics\weapons\wpn_colt1911\wpn_colt1911_hud.ogf)","colt1911_idle","colt1911_opened",0,0,0},
+        {S::desert_eagle,"wpn_desert_eagle_hud",R"(dynamics\weapons\wpn_desert_eagle\wpn_desert_eagle_hud.ogf)","desert_eagle_idle","desert_eagle_opened",0,0,0},
+        {S::hpsa,"wpn_hpsa_hud",R"(dynamics\weapons\wpn_hpsa\wpn_hpsa_hud.ogf)","hpsa_idle","hpsa_opened",0,0,0},
+        {S::beretta,"wpn_beretta_hud",R"(dynamics\weapons\wpn_beretta92fs\wpn_beretta92fs_hud)","beretta_idle",nullptr,0,0,0},
+        {S::walther,"wpn_walther_hud",R"(dynamics\weapons\wpn_walter99\wpn_walter99_hud.ogf)","walter99_idle",nullptr,0,0,0},
+        {S::sig220,"wpn_sig220_hud",R"(dynamics\weapons\wpn_sig220\wpn_sig220_hud.ogf)","sig220_idle",nullptr,0,2,0},
+        {S::usp,"wpn_usp_hud",R"(dynamics\weapons\wpn_usp45\wpn_usp45_hud.ogf)","usp45_idle",nullptr,0,2,0},
+        {S::mp5,"wpn_mp5_hud",R"(dynamics\weapons\wpn_mp5\wpn_mp5_hud.ogf)","mp5_idle",nullptr,0,2,0},
+        {S::ak74u,"wpn_ak74u_hud",R"(dynamics\weapons\wpn_ak74u\wpn_ak74u_hud.ogf)","ak74u_idle",nullptr,0,0,0},
+        {S::ak74,"wpn_ak74_hud",R"(dynamics\weapons\wpn_ak74\wpn_ak74_hud.ogf)","ak74_idle",nullptr,0,0,2},
+        {S::lr300,"wpn_lr300_hud",R"(dynamics\weapons\wpn_lr300\wpn_lr300_hud.ogf)","lr300_idle",nullptr,2,2,2},
+        {S::sig550,"wpn_sig550_hud",R"(dynamics\weapons\wpn_sig550\wpn_sig550_hud)","sig550_idle",nullptr,0,0,2},
+        {S::svd,"wpn_svd_hud",R"(dynamics\weapons\wpn_svd\wpn_svd_hud)","svd_idle",nullptr,1,0,0},
+        {S::svu,"wpn_svu_hud",R"(dynamics\weapons\wpn_svu\wpn_svu_hud)","svu_idle",nullptr,1,0,0},
+    };
+    static const Asset* find_asset(S section)noexcept{
+        for(const auto& a:assets)if(a.section==section)return &a;
+        return nullptr;
+    }
     struct Model {IRenderVisual* visual{};IKinematicsAnimated* anim{};};
-    struct Layout{Fmatrix hands{},item{};};
+    struct Layout{Fmatrix hands{},item{};const Asset* asset{};bool empty{};};
     IRender* renderer_{};Root root_;Model hands_,item_;
+    const Asset* loaded_{};bool opened_{};
     std::optional<Image> image_;std::optional<u16> anchor_;
     unsigned width_{},height_{};bool wide_{};
     std::chrono::steady_clock::time_point retry_after_{};
     static constexpr const char* arms_section="actor_hud_05";
     static constexpr const char* arms_model="dynamics\\weapons\\wpn_hand\\wpn_hand_05";
-    static constexpr const char* item_section="wpn_pm_hud";
-    static constexpr const char* item_model="dynamics\\weapons\\wpn_pm\\wpn_pm_hud.ogf";
-    static constexpr const char* idle="pm_idle";
     static bool equal(const char* section,const char* key,const char* expected){
         const auto current=remote_bag_display::installed_value(section,key);return current&&*current==expected;
     }
@@ -35,11 +57,12 @@ class IdlePM final{
         const auto v=guest_actor::body_config::detail::vector(*raw);if(!v)return {};
         const auto actual=pSettings->r_fvector3(section,key);
         if(actual.x!=(*v)[0]||actual.y!=(*v)[1]||actual.z!=(*v)[2])return {};
-        for(float c:*v)if(std::abs(c)>360.f)return {};
+        // Several mounted original primary models have authoring angles just above one turn.
+        for(float c:*v)if(std::abs(c)>720.f)return {};
         return actual;
     }
-    static std::optional<Fmatrix> offset(const char* position,const char* rotation){
-        const auto pos=vector(item_section,position),rot=vector(item_section,rotation);
+    static std::optional<Fmatrix> offset(const char* section,const char* position,const char* rotation){
+        const auto pos=vector(section,position),rot=vector(section,rotation);
         if(!pos||!rot||pos->square_magnitude()>4.f)return {};
         // Actual stock hud_item_measures::update / player_hud::update
         // only use the original locally installed authored UI transforms.
@@ -47,19 +70,33 @@ class IdlePM final{
         out.setHPB(rot->x*scale,rot->y*scale,rot->z*scale);out.translate_over(*pos);return out;
     }
     static std::optional<Layout> config(const native_guest_action::WeaponState& item,bool wide){
-        namespace na=native_guest_action;namespace nw=native_weapon;
-        if(!na::valid(item)||!item.known||!item.present||!item.hand||
-           (item.section!=nw::Section::none&&item.section!=nw::Section::pm))return {};
-        const auto slot=remote_bag_display::installed_number("wpn_pm","slot"),capacity=remote_bag_display::installed_number("wpn_pm","ammo_mag_size");
-        const auto attach=remote_bag_display::installed_number(item_section,"attach_place_idx");
-        const auto scope=remote_bag_display::installed_number("wpn_pm","scope_status"),silencer=remote_bag_display::installed_number("wpn_pm","silencer_status"),launcher=remote_bag_display::installed_number("wpn_pm","grenade_launcher_status");
-        if(!slot||*slot!=std::uint8_t(nw::Slot::sidearm)||!capacity||*capacity!=na::magazine_capacity(item)||!attach||*attach!=0||!scope||*scope||!silencer||*silencer||!launcher||*launcher||
-           !equal("wpn_pm","class","WP_PM")||!equal("wpn_pm","hud",item_section)||
-           !equal(arms_section,"visual",arms_model)||!equal(arms_section,"ancor_0","lead_gun")||
-           !equal(item_section,"item_visual",item_model)||!equal(item_section,"anm_idle",idle))return {};
-        const auto hands=offset(wide?"hands_position_16x9":"hands_position",wide?"hands_orientation_16x9":"hands_orientation");
-        const auto held=offset("item_position","item_orientation");
-        if(!hands||!held)return {};return Layout{*hands,*held};
+        namespace na=native_guest_action;namespace nw=native_weapon;namespace bag=remote_bag_display;
+        if(!na::valid(item)||!item.known||!item.present||!item.hand)return {};
+        const auto section=item.section==S::none?S::pm:item.section;
+        const auto* stock=nw::private_spec(section);const auto* catalog=nw::find(section);const auto* a=find_asset(section);
+        if(!stock||!catalog||!a||stock->family!=catalog->family)return {};
+        const auto* name=catalog->name;
+        const auto cls=bag::installed_value(name,"class");
+        const auto slot=bag::installed_number(name,"slot"),capacity=bag::installed_number(name,"ammo_mag_size");
+        const auto attach=bag::installed_number(a->hud,"attach_place_idx");
+        const auto scope=bag::installed_number(name,"scope_status"),silencer=bag::installed_number(name,"silencer_status"),launcher=bag::installed_number(name,"grenade_launcher_status");
+        if(!cls||*cls!=bag::stock_family(stock->family)||!slot||*slot!=std::uint8_t(stock->slot)||
+           !capacity||*capacity!=stock->capacity||*capacity!=na::magazine_capacity(item)||!attach||*attach!=0||
+           !scope||*scope!=a->scope||!silencer||*silencer!=a->silencer||!launcher||*launcher!=a->launcher||
+           !equal(name,"hud",a->hud)||!equal(arms_section,"visual",arms_model)||!equal(arms_section,"ancor_0","lead_gun")||
+           !equal(a->hud,"item_visual",a->model)||!equal(a->hud,"anm_idle",a->idle))return {};
+        // Only CWeaponPistol and its native HPSA child branch on an empty
+        // magazine in PlayAnimIdle; not every item with a sidearm slot does.
+        const bool empty=a->opened&&item.rounds==0;
+        if(empty){
+            const auto v=bag::installed_value(a->hud,"anm_idle_empty");if(!v)return {};
+            const auto comma=v->find(',');
+            if(comma==std::string_view::npos||bag::trim(v->substr(0,comma))!=a->idle||
+               bag::trim(v->substr(comma+1))!=a->opened)return {};
+        }
+        const auto hands=offset(a->hud,wide?"hands_position_16x9":"hands_position",wide?"hands_orientation_16x9":"hands_orientation");
+        const auto held=offset(a->hud,"item_position","item_orientation");
+        if(!hands||!held)return {};return Layout{*hands,*held,a,empty};
     }
     static bool finite(const Fmatrix& matrix)noexcept{
         for(unsigned n=0;n<4;++n)for(unsigned j=0;j<4;++j)if(!std::isfinite(matrix.m[n][j]))return false;return true;
@@ -77,9 +114,22 @@ class IdlePM final{
         model.anim=model.visual?model.visual->dcast_PKinematicsAnimated():nullptr;
         return model.anim&&model.anim->dcast_PKinematics();
     }
-    bool load(){
+    static bool apply_bone(IKinematics& bones,const char* name,u8 status){
+        const auto id=bones.LL_BoneID(name);
+        // Stock's optional disabled/permanent bone can be absent (e.g. geometry
+        // baked into the base mesh). An authored attachable bone is required.
+        if(id==BI_NONE)return status!=2;
+        if(id>=bones.LL_BoneCount())return false;
+        const BOOL visible=status==1?TRUE:FALSE; // closed carrier has no detachable addons
+        if(bool(bones.LL_GetBoneVisible(id))!=bool(visible))bones.LL_SetBoneVisible(id,visible,TRUE);
+        return bool(bones.LL_GetBoneVisible(id))==bool(visible);
+    }
+    bool load(const Asset& a,bool empty){
         if(!renderer_||renderer_!=GEnv.Render||g_bRendering)return false;
-        if(!create(hands_,arms_model,"dynamics\\weapons\\wpn_hand\\wpn_hand_05.ogf")||!create(item_,item_model,item_model))return false;
+        const std::string_view path(a.model);
+        std::string file(a.model);
+        if(path.size()<4||path.substr(path.size()-4)!=".ogf")file+=".ogf";
+        if(!create(hands_,arms_model,"dynamics\\weapons\\wpn_hand\\wpn_hand_05.ogf")||!create(item_,a.model,file.c_str()))return false;
         auto* bones=hands_.anim->dcast_PKinematics();const auto anchor=bones->LL_BoneID("lead_gun");
         if(anchor==BI_NONE||anchor>=bones->LL_BoneCount())return false;
         auto* item_bones=item_.anim->dcast_PKinematics();const auto root=item_bones->LL_GetBoneRoot();
@@ -88,17 +138,14 @@ class IdlePM final{
         // carrying its own duplicate authored root transform.
         auto& root_instance=item_bones->LL_GetBoneInstance(root);
         root_instance.set_callback_overwrite(TRUE);root_instance.mTransform.identity();
-        // Original base PM has every addon disabled. The local detached HUD
-        // mesh follows the original disabled-bone display, not a guessed addon.
-        for(const auto* bone:{"wpn_scope","wpn_silencer","wpn_launcher","wpn_grenade_launcher"}){
-            const auto idx=item_bones->LL_BoneID(bone);
-            if(idx!=BI_NONE){if(idx>=item_bones->LL_BoneCount())return false;item_bones->LL_SetBoneVisible(idx,FALSE,TRUE);}
-        }
-        const auto hands_idle=hands_.anim->ID_Cycle_Safe(idle);
-        auto item_idle=item_.anim->ID_Cycle_Safe(idle);
-        // Stock attachable_hud_item::anim_play uses authored additional
-        // motion and exact native "idle" fallback for its separate item.
-        if(!item_idle.valid())item_idle=item_.anim->ID_Cycle_Safe("idle");
+        if(!apply_bone(*item_bones,"wpn_scope",a.scope)||!apply_bone(*item_bones,"wpn_silencer",a.silencer))return false;
+        const auto launcher=item_bones->LL_BoneID("wpn_launcher")!=BI_NONE?"wpn_launcher":"wpn_grenade_launcher";
+        if(!apply_bone(*item_bones,launcher,a.launcher))return false;
+        const auto hands_idle=hands_.anim->ID_Cycle_Safe(a.idle);
+        auto item_idle=item_.anim->ID_Cycle_Safe(empty?a.opened:a.idle);
+        // Generic "idle" is the original fallback only for the regular item
+        // cycle. An explicit open-slide witness must not silently look loaded.
+        if(!empty&&!item_idle.valid())item_idle=item_.anim->ID_Cycle_Safe("idle");
         if(!loop(*hands_.anim,hands_idle)||!loop(*item_.anim,item_idle))return false;
         anchor_=anchor;return true;
     }
@@ -107,7 +154,7 @@ class IdlePM final{
         bones->CalculateBones_Invalidate();bones->CalculateBones(TRUE);
     }
 public:
-    ~IdlePM(){clear();}
+    ~IdleHeld(){clear();}
     void disarm()noexcept{image_.reset();}
     void clear()noexcept{
         disarm();
@@ -116,18 +163,19 @@ public:
             if(hands_.visual)renderer_->model_Delete(hands_.visual);
             if(item_.visual)renderer_->model_Delete(item_.visual);
         }
-        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;
+        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;opened_=false;
     }
     bool prepare(CLevel& level,const native_guest_action::WeaponState& held,const guest_actor::view_contract::CameraFrame& frame){
         disarm();
         if(&level!=g_pGameLevel||!level.OXRMP_PreparedGuestFrontend()||!level.pHUD||!GEnv.Render||g_bRendering||!Device.dwWidth||!Device.dwHeight||
            !find_consumer(GEnv.Render)||!psHUD_Flags.is(HUD_WEAPON|HUD_WEAPON_RT|HUD_WEAPON_RT2)||psHUD_Flags.test(HUD_LEFT_HANDED))return false;
         const bool wide=UICore::is_widescreen();const auto layout=config(held,wide);if(!layout)return false;
-        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide))clear();
+        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset||opened_!=layout->empty))clear();
         if(!renderer_){
             const auto now=std::chrono::steady_clock::now();if(now<retry_after_)return false;
             renderer_=GEnv.Render;width_=Device.dwWidth;height_=Device.dwHeight;wide_=wide;
-            if(!load()){clear();retry_after_=now+std::chrono::seconds(1);return false;}
+            if(!load(*layout->asset,layout->empty)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
+            loaded_=layout->asset;opened_=layout->empty;
         }
         if(!anchor_||!hands_.anim||!item_.anim)return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};

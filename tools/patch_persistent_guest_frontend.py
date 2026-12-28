@@ -69,7 +69,7 @@ void CObjectList::net_Register(IGameObject* O)
     data=replace(data,"    bool OXRMP_PreparedGuestFrontend() const noexcept;", """    bool OXRMP_PreparedGuestFrontend() const noexcept;
     bool OXRMP_SetPreparedLevelName(pcstr name);""","actual verified local static map name")
     out[path]=data
-    level=replace(level,'#include "prepared_guest_task_role.inc"','#include "prepared_guest_task_role.inc"\n#include "persistent_guest_frontend.hpp"',"restrictive queue role before stock level manager")
+    level=replace(level,'#include "prepared_guest_task_role.inc"','#include "prepared_guest_task_role.inc"\n#include "persistent_guest_frontend.hpp"\n#include "oxrmp/cop_campaign_maps.hpp"',"restrictive queue role before stock level manager")
     level=replace(level,"    const auto oxrmp_task_role=oxrmp::guest_task::detail::Scope::consume();", """    auto oxrmp_task_role=oxrmp::guest_task::detail::Scope::consume();
     const auto oxrmp_frontend=oxrmp::guest_frontend::claim_level(this);
     if (oxrmp_frontend==oxrmp::guest_frontend::Claim::refused ||
@@ -91,7 +91,7 @@ void CObjectList::net_Register(IGameObject* O)
     // Called after independent local Ticket/CFORM and mounted world proof,
     // never from a stock packet. Do not mark native network map sync loaded.
     if (!OXRMP_PreparedGuestFrontend() || !pLevel || !name || game || Server || bReady ||
-        (xr_strcmp(name,"zaton") && xr_strcmp(name,"jupiter") && xr_strcmp(name,"pripyat")) ||
+        !oxrmp::cop_campaign_maps::has_name(name) ||
         (map_data.m_name.c_str() && *map_data.m_name.c_str() && xr_strcmp(map_data.m_name.c_str(),name))) return false;
     map_data.m_name=name;
     return true;

@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/cop_campaign_maps.hpp"
 #include "oxrmp/checkpoint_transfer.hpp"
 #include "oxrmp/native_guest_role.hpp"
 #include <array>
@@ -15,12 +16,11 @@ struct State{
     bool operator==(const State& b)const noexcept{return ticket==b.ticket&&target==b.target&&phase==b.phase&&local==b.local&&accepted==b.accepted&&required==b.required;}
 };
 inline bool target_ok(const bootstrap::BaselineId& b){return b.epoch&&b.level&&b.receipt&&checkpoint_size::valid_image(b.byte_count)&&b.generation;}
-// Only the three original CoP campaign maps; the selected target is a
+// Only catalogued original CoP campaign maps; the selected target is a
 // host-local immutable checkpoint, not a network route command.
 inline const char* stock_map(std::uint64_t level)noexcept{
-    if(level==campaign_level_id("openxray16:zaton"))return "zaton";
-    if(level==campaign_level_id("openxray16:jupiter"))return "jupiter";
-    if(level==campaign_level_id("openxray16:pripyat"))return "pripyat";
+    for(auto adapter:cop_campaign_maps::adapters)
+        if(level==campaign_level_id(adapter))return cop_campaign_maps::name_of(adapter).data();
     return nullptr;
 }
 inline bool campaign_target(const Profile& current,const bootstrap::BaselineId& b)noexcept{

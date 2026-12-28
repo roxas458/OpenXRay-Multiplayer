@@ -47,6 +47,6 @@ require(read('tests/checkpoint_transfer_enet.cpp'),'normal member still present'
         'reader.answer_checkpoint_native_load_vote(source_local,2,false)','load_pin.retire()')
 print('CHECKPOINT_NATIVE_LOAD_VOTE_SOURCE_OK exact active host+guest cohort, independently pinned local target, signed unanimous consent and one-shot fence; no stock load')
 
-require(core,'stock_map(std::uint64_t level)','campaign_level_id("openxray16:zaton")','campaign_level_id("openxray16:jupiter")','campaign_level_id("openxray16:pripyat")','current.game==Game::call_of_pripyat','stock_map(campaign_level_id(current.adapter))','stock_map(b.level)&&target_ok(b)')
+require(core,'stock_map(std::uint64_t level)','cop_campaign_maps::adapters','level==campaign_level_id(adapter)','cop_campaign_maps::name_of(adapter).data()','current.game==Game::call_of_pripyat','stock_map(campaign_level_id(current.adapter))','stock_map(b.level)&&target_ok(b)')
 require(ep,'rv::campaign_target(p_->profile,target)')
 require(impl,'remote_native_load_vote::campaign_target(profile,vote.ballot.target())','rv::campaign_target(checkpoint_selected->offer.target,packet->state.target)')
