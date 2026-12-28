@@ -26,6 +26,22 @@ struct EnvironmentState {
                std::tie(b.level,b.revision,b.sky_ms,b.clock_ms,b.factor_milli,b.clock_factor_milli,b.remaining_ms,b.frame_key,b.frame_ms,b.soc_style,b.cycle,b.effect,b.shelter);
     }
 };
+// Negative renderer lookup only: a new clock sample of the same installed
+// materials cannot suddenly make a missing descriptor available. Keep only
+// value identities (never catalog/renderer pointers), scoped to this map.
+struct EnvironmentCatalogMiss {
+    static constexpr std::uint64_t retry_ms=1000;
+    std::uint64_t since{},level{};
+    std::array<std::uint64_t,2> frame_key{};
+    std::string cycle,effect;
+    static EnvironmentCatalogMiss record(const EnvironmentState& s,std::uint64_t now){
+        return {now,s.level,s.frame_key,s.cycle,s.effect};
+    }
+    bool matches(const EnvironmentState& s,std::uint64_t now)const noexcept{
+        return now>=since&&now-since<retry_ms&&level==s.level&&
+            frame_key==s.frame_key&&cycle==s.cycle&&effect==s.effect;
+    }
+};
 // Only discrete observations of actual stock selectors/phase. Ordinary
 // countdown decay/clock progression stays on the slow periodic lane. A
 // new countdown with the same effect name is a real restart/re-time edge.

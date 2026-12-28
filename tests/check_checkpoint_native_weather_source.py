@@ -43,7 +43,7 @@ ordered(viewer,'persistent_.remote_acknowledged(exact->grant,exact->body)',
     'request_checkpoint_native_weather(*own)','checkpoint_native_weather_view(*own)',
     'sky->state.level==campaign_level_id(live_offer_->target.adapter)','environment_visual_current(sky->state,sky->timing)',
     'environment_render::Frame frame','if(frame.active())','weather.OnFrame();projected=true',
-    'if(!projected){environment_render::release(remote_weather_);weather.OnFrame();}','render_frame_=Device.dwFrame',
+    'if(!projected){environment_render::release_shadows(remote_weather_);weather.OnFrame();}','render_frame_=Device.dwFrame',
     'renderer_.finish_render()','environment_render::release(remote_weather_)')
 for forbidden in ('checkpoint_guest_frame(', 'checkpoint_host_frame(', 'ChangeGameTime(', 'SetWeather(', 'SetGameTime(', 'script_engine', 'Lua', 'TransferInfo('):
     assert forbidden not in transport and forbidden not in ep, forbidden
@@ -79,3 +79,19 @@ assert 'frame.av_protocol=true' in ep and 'frame.stage->rumble=rw::RumbleGain::u
 assert 'prior_rumble?G::phase:G::initial' in source
 print('CHECKPOINT_NATIVE_SURGE_PHASE_SOURCE_OK exact original script stage flags and only fully settled personal receipt, legacy weather preserved, no condition or time mutation')
 print('CHECKPOINT_NATIVE_WEATHER_SOURCE_OK actual host sky/clock/surge WFX, distinct signed present-role disposable stream, source age/replay gates, native private renderer only')
+
+# Local descriptor absence must not churn the per-frame 8192-entry lookup on
+# every host clock pulse. Keep negative information, never engine resources,
+# across fallback; a new map/effect/material or timeout must retry.
+env=read('core/include/oxrmp/environment.hpp')
+render=read('adapters/openxray16/environment_render.hpp')
+retry=env.split('struct EnvironmentCatalogMiss {',1)[1].split('};\n//',1)[0]
+assert 's.revision' not in retry and 's.sky_ms' not in retry
+ordered(retry, 'now>=since', 'now-since<retry_ms', 'level==s.level',
+    'frame_key==s.frame_key','cycle==s.cycle','effect==s.effect')
+ordered(render,'void release_shadows(Resources& r)','r.shadow={};r.hints={};',
+    'void release(Resources& r)','release_shadows(r);r.miss.reset();',
+    'r.miss&&r.miss->matches(s,now)','r.miss=EnvironmentCatalogMiss::record(s,now)',
+    'find_frame(e,s.frame_key[i]','r.miss.reset();','scope_.enter')
+assert 'r.miss' not in render.split('void release_shadows(Resources& r)',1)[1].split('void release(Resources& r)',1)[0]
+print('WEATHER_CATALOG_MISS_SOURCE_OK fallback retains value-only retry across clock snapshots; native resource teardown resets it')

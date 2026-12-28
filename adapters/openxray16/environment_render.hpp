@@ -11,17 +11,20 @@ struct Hint { bool fx=false;std::string name;std::size_t index=0; };
 struct Resources {
     std::array<std::unique_ptr<CEnvDescriptor>,2> shadow;
     std::array<Hint,2> hints;
-    std::uint32_t blocked=0;std::uint64_t retry_at=0;
+    std::optional<EnvironmentCatalogMiss> miss;
 };
 inline Resources& resources(){static Resources r;return r;}
-inline void release(Resources& r){
+inline void release_shadows(Resources& r){
 #ifdef XR_COMPILER_GCC
     // At this pin FactoryPtr::DestroyObject on GCC only nulls the pointer.
     // These are OUR two renderer-owned descriptors, not retail catalog handles.
     for(auto& d:r.shadow)if(d&&d->m_pDescriptor)
         GEnv.RenderFactory->DestroyEnvDescriptorRender(&*d->m_pDescriptor);
 #endif
-    r=Resources{};
+    r.shadow={};r.hints={};
+}
+inline void release(Resources& r){
+    release_shadows(r);r.miss.reset();
 }
 inline void release(){release(resources());}
 inline CEnvDescriptor* find_frame(CEnvironment& e,std::uint64_t key,const std::string& effect,Hint& hint){
@@ -60,8 +63,9 @@ class Frame{
            bool(e.Current[0])!=bool(e.Current[1])||(e.bWFX&&(!e.Current[0]||!std::isfinite(e.wfx_time)||
                (e.wfx_time<=0.f&&(!e.CurrentCycleName.size()||e.WeatherCycles.find(e.CurrentCycleName)==e.WeatherCycles.end()||
                    !e.WFX_end_desc[0]||!e.WFX_end_desc[1])))))return;
-        auto now=environment_view::now_ms();if(r.blocked==s.revision&&now<r.retry_at)return;
-        const auto refuse=[&](){r.blocked=s.revision;r.retry_at=now+1000;};
+        const auto now=environment_view::now_ms();
+        if(r.miss&&r.miss->matches(s,now))return;
+        const auto refuse=[&](){r.miss=EnvironmentCatalogMiss::record(s,now);};
         if(e.WeatherCycles.find(shared_str(s.cycle.c_str()))==e.WeatherCycles.end()||
             (!s.effect.empty()&&e.WeatherFXs.find(shared_str(s.effect.c_str()))==e.WeatherFXs.end())){refuse();return;}
         std::array<CEnvDescriptor*,2> local{};
@@ -75,7 +79,7 @@ class Frame{
             // writing the retail catalog. It preserves our own private time.
             r.shadow[i]->copy(*local[i]);r.shadow[i]->exec_time=float(s.frame_ms[i])*.001f;
         }
-        r.blocked=0;
+        r.miss.reset();
         const auto sample=bracket_clock(s.frame_ms[0],s.frame_ms[1],timing.sky_ms);
         scope_.enter(e,r.shadow[0].get(),r.shadow[1].get(),float(sample)*.001f,float(s.factor_milli)*.001f,s.soc_style);
         active_=true;
@@ -85,7 +89,7 @@ public:
     Frame(CEnvironment* context,const char* level){
         const auto sc=environment_view::scene();
         if(!context||!level||!sc||sc->state.level!=campaign_level_id(std::string("openxray16:")+level)){
-            if(resources().shadow[0])release();
+            if(resources().shadow[0]||resources().shadow[1]||resources().miss)release();
             return;
         }
         begin(*context,sc->state,sc->timing,resources());

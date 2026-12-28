@@ -23,8 +23,25 @@ void test_scope(){
  CHECK(!e.bWFX&&e.ended==1&&e.Current[1]==&b&&e.fTimeFactor==10.f);
  {oxrmp::environment_render::PresentationScope<Fixture,int> inactive;}CHECK(e.steps==2);
 }
+void test_catalog_retry(){
+ EnvironmentState s{};s.level=99;s.cycle="clear";s.frame_key={5,6};
+ const auto miss=EnvironmentCatalogMiss::record(s,100);
+ // Simulate multiple 60Hz frames and host weather snapshots, including
+ // game-time changes such as sleep; only catalog inputs govern lookup.
+ for(unsigned t=100;t<1100;t+=16){
+    ++s.revision;s.sky_ms+=250;s.clock_ms+=250;s.frame_ms[1]+=20;
+    CHECK(miss.matches(s,t));
+ }
+ CHECK(!miss.matches(s,99)&&!miss.matches(s,1100));
+ auto other=s;other.level=100;CHECK(!miss.matches(other,101));
+ other=s;other.effect="fx_surge_day_3";CHECK(!miss.matches(other,101));
+ other=s;other.cycle="rain";CHECK(!miss.matches(other,101));
+ other=s;std::swap(other.frame_key[0],other.frame_key[1]);CHECK(!miss.matches(other,101));
+ const auto near_wrap=EnvironmentCatalogMiss::record(s,UINT64_MAX-2);
+ CHECK(near_wrap.matches(s,UINT64_MAX)&&!near_wrap.matches(s,0));
+}
 int main(){
- test_scope();
+ test_scope();test_catalog_retry();
  EnvironmentState s{};s.level=99;s.revision=1;s.sky_ms=86399000;s.clock_ms=1200;s.factor_milli=10000;s.clock_factor_milli=2000;
  s.cycle="clear";s.frame_key={5,6};s.frame_ms={86000000,400000};s.effect="surge";s.remaining_ms=12000;
  std::vector<std::uint8_t> b;CHECK(encode_environment(b,s));CHECK(b.size()<150);EnvironmentState d;CHECK(decode_environment(b.data(),b.size(),d)&&d==s);

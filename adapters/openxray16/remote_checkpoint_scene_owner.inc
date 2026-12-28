@@ -807,7 +807,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                     weather_status_+=" | HOST SHELTER OBJECTIVE";
             }
         }
-        if(!projected){environment_render::release(remote_weather_);weather.OnFrame();}
+        // Drop any GPU descriptors/hints but retain the value-only bounded
+        // retry for a missing installed weather pair. Always run stock sky.
+        if(!projected){environment_render::release_shadows(remote_weather_);weather.OnFrame();}
 #else
         weather.OnFrame();
 #endif
