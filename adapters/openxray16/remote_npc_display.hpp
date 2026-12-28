@@ -99,6 +99,10 @@ class Mesh final:public SpatialBase,public RenderableBase {
     native_stalker_sight::Playback sight_;
     MotionID local_action_;bool observed_started_=false;visual_overlay::GearKey previous_gear_{};std::uint64_t last_actual_shot_{};
     bool parts_checked_=false;std::optional<visual_overlay::PartMask> rig_parts_;
+    struct OrdinaryIdleLayout {u16 torso{},head{};MotionID head_cycle;};
+    bool ordinary_idle_checked_{};
+    std::optional<OrdinaryIdleLayout> ordinary_idle_;
+    std::array<MotionID,14> idle_torso_cycles_{};std::uint16_t idle_torso_checked_{};
     std::uint32_t corrected_reload_{}; // exact current OV9 phase receipt, no replay
     std::uint32_t corrected_death_{}; // one actual finite native phase per OF receipt
 
@@ -199,6 +203,54 @@ class Mesh final:public SpatialBase,public RenderableBase {
     void retire_party_torso(IKinematicsAnimated& anim){
         retire_parts(anim,visual_overlay::PartMask(party_torso_parts_&~party_leg_parts_&~observed_.active_parts()&~creature_cycle_.active_parts()));
         party_torso_parts_=0;
+    }
+
+    // Stock humanoid idle/walk only owns the authored legs partition.
+    // On the first sparse image (or withdrawal of an optional exact
+    // torso/head receipt), otherwise vacant upper-body partitions must not
+    // remain in their model bind pose. Use only locally proven original
+    // ordinary idle loops as presentation fallback, not an observed action.
+    bool fill_vacant_ordinary_idle(IKinematicsAnimated& anim,IKinematics& bones,unsigned held_slot){
+        using G=party_gait::Gait;using H=party_gait::Hold;using Mask=visual_overlay::PartMask;
+        if(!ordinary_idle_checked_){
+            ordinary_idle_checked_=true;
+            const auto leg=stock_party_gait::resolve(anim,bones,G::standing_idle,Direction::forward);
+            const auto torso=stock_party_gait::resolve_torso(anim,bones,{H::empty,0,false});
+            const auto head=anim.ID_Cycle_Safe("head_idle_0");
+            const auto* def=head.valid()?anim.LL_GetMotionDef(head):nullptr;
+            if(leg&&torso&&def&&!def->StopAtEnd()&&def->bone_or_part<MAX_PARTS&&
+               def->bone_or_part!=leg->part&&def->bone_or_part!=torso->part&&
+               motion_parts(anim,bones,head)==Mask(1u<<def->bone_or_part)){
+                ordinary_idle_=OrdinaryIdleLayout{torso->part,def->bone_or_part,head};
+                idle_torso_cycles_[0]=torso->id;idle_torso_checked_|=1u;
+            }
+        }
+        if(!ordinary_idle_)return false;
+        const auto& layout=*ordinary_idle_;
+        const auto protected_parts=Mask(observed_.active_parts()|creature_cycle_.active_parts()|party_leg_parts_|party_torso_parts_);
+        const auto free=[&](u16 part){return !(protected_parts&(1u<<part))&&anim.LL_PartBlendsCount(part)==0;};
+        const auto fill=[&](u16 part,MotionID clip){
+            if(!clip.valid()||!free(part)||motion_parts(anim,bones,clip)!=Mask(1u<<part))return false;
+            const auto* blend=anim.PlayCycle(part,clip,FALSE,nullptr,nullptr);
+            if(!blend||blend->motionID!=clip||blend->bone_or_part!=part||blend->channel||blend->Callback||blend->CallbackParam||blend->stop_at_end){
+                // This was an empty detached partition immediately before
+                // PlayCycle. Do not retain an unexpected partial setup.
+                anim.LL_CloseCycle(part,1);return false;
+            }
+            return true;
+        };
+        bool started=fill(layout.head,layout.head_cycle);
+        if(held_slot<idle_torso_cycles_.size()&&free(layout.torso)){
+            const auto bit=std::uint16_t(1u<<held_slot);
+            if(!(idle_torso_checked_&bit)){
+                idle_torso_checked_|=bit;
+                const party_gait::Torso neutral{held_slot?H::idle:H::empty,std::uint8_t(held_slot),false};
+                if(const auto clip=stock_party_gait::resolve_torso(anim,bones,neutral))
+                    if(clip->part==layout.torso)idle_torso_cycles_[held_slot]=clip->id;
+            }
+            started=fill(layout.torso,idle_torso_cycles_[held_slot])||started;
+        }
+        return started;
     }
 
     // Correct only an already started renderer-owned ordinary finite
@@ -426,6 +478,9 @@ public:
                 play_parts(*anim,local_action_,observed_.active_parts(),animated_?TRUE:FALSE);
                 animated_=true;observed_started_=true;
             }
+            // After all actual native/held/action owners have reserved
+            // their parts, fill only a truly unanimated humanoid part.
+            if(!monster_model_&&kind!=visual_overlay::Kind::death&&fill_vacant_ordinary_idle(*anim,*bones,held_slot))animated_=true;
             correct_reload_phase(*anim,key,overlay);
             if(remote_death&&!correct_remote_death_phase(*anim,*remote_death)){hide();return;}
             anim->UpdateTracks();

@@ -154,3 +154,10 @@ pre-unload input fence with voted common loads. Authorization and borrowing
 the original compressed image are not consumption. A rejected or repeated
 image read returns before ALife unload and keeps recovery fenced; it cannot
 be promoted into ordinary read setup or a new campaign.
+
+Historical restore validates any existing independent SHA-256 common-save
+receipt and exact personal-group digest even while the old transfer cache
+still contains that save. A genuinely pre-archive legacy snapshot can use
+its already-verified cached identity and complete native group; a malformed,
+foreign, contradictory or removed-during-vote receipt may not silently take
+that path. Original save and receipt files remain untouched.

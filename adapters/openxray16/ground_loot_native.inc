@@ -716,6 +716,20 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
         const float len=eye.direction.magnitude();if(!std::isfinite(len)||len<.01f)return {};eye.direction.mul(1.f/len);
         const auto* mesh=Level().ObjectSpace.GetStaticModel();if(!mesh)return {};
         const auto& sim=ai().alife();auto& list=Level().Objects;const auto count=list.o_count();if(count>8192)return {};
+        // The broad physical reach cone admits an ordinary ground supply
+        // even at the edge of the crosshair. In a pile it may contain two
+        // eligible native objects. Only the engine's exact foremost hit
+        // can resolve that ambiguity, and only for reviewed ordinary
+        // supplies: no guess from a network ID, name or container child.
+        const bool supply_pile=managed_supply::world_drop::supported(kind);
+        const IGameObject* direct_target=nullptr;
+        if(supply_pile){
+            collide::rq_result direct{};
+            if(Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&actor)&&
+               direct.O&&std::isfinite(direct.range)&&direct.range>=0.f&&direct.range<=3.f)
+                direct_target=direct.O;
+        }
+        unsigned visible_candidates=0;std::set<u16> visible_ids;
         CGameObject* selected=nullptr;CSE_ALifeItem* entity=nullptr;std::array<std::int32_t,3> position{};std::optional<personal::Item> chosen_weapon;
         for(u32 n=0;n<count;++n){
             auto* obj=smart_cast<CGameObject*>(list.o_get_by_iterator(n));if(!obj||!obj->Local()||obj->object_removed()||!obj->getEnabled()||!geom::in_range(eye,obj->Position()))continue;
@@ -767,10 +781,12 @@ std::optional<pickup::Key> begin_pickup(CActor& actor,lifetime::Mark bag,persona
             Fvector center;obj->Center(center);
             if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,obj->Position(),center,
                 [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=obj&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);}))continue;
-            if(selected)return {}; // ambiguous aim: never remove an arbitrary second item
-            selected=obj;entity=e;position=at;chosen_weapon=this_weapon;
+            if(selected&&!supply_pile)return {}; // specialised sources still require unique reach
+            if(!visible_ids.insert(obj->ID()).second)return {};
+            ++visible_candidates;
+            if(!selected||obj==direct_target){selected=obj;entity=e;position=at;chosen_weapon=this_weapon;}
         }
-        if(!selected||!entity)return {};
+        if(!selected||!entity||(visible_candidates>1&&selected!=direct_target))return {};
         std::optional<lifetime::Owner> private_placement;std::optional<lifetime::Mark> placement;
         std::shared_ptr<const pickup::AnomalySource> anomaly;
         if(weapon||ammo){

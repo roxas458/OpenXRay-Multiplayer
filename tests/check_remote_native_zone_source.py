@@ -31,12 +31,12 @@ ordered(r,"remote_worn_field_state","remote_inventory_capture","managed_worn_che
         "committed_jacket()","remote_worn_field_ready","wound_medicine_.active()","field_hit_hook_absent()","active.host_credit",
         "current=remote_worn_field_state(r,step)","bag.exact_worn_jacket","jacket==p.committed_jacket()","remote_jacket_condition_source",
         "p.prepare_zone_damage(type,jacket,true)","bag.preview_stock_field(exact,owned,*power,type)")
-ordered(r,"remote_worn_field_dose","!dose.field","dose.count!=1","dose.bone!=BI_NONE","remote_condition_health(r,step)",
-        "before=remote_worn_field_state","remote_worn_field_ready(r,step,*before,*type,dose.power)","role_life.mark().same(role)","remote_inventory_receipt(r)",
-        "prepare_stock_armor_wear(role,exact,owned,dose.power,static_cast<s16>(BI_NONE),0.f,true,*type,false,true)",
-        "armor_wear_current","p.apply_zone_damage(dose,&armor,&attempted)","if(!attempted)bag.cancel_stock_armor_wear",
+ordered(r,"remote_worn_stock_dose","material&&type!=ALife::eHitTypeRadiation","remote_condition_health(r,step)",
+        "before=remote_worn_field_state","remote_worn_field_ready(r,step,*before,type,power)","role_life.mark().same(role)","remote_inventory_receipt(r)",
+        "prepare_stock_armor_wear(role,exact,owned,power,static_cast<s16>(BI_NONE),0.f,true,type,false,!material,material)",
+        "armor_wear_current","mutate(armor,attempted)","if(!attempted)bag.cancel_stock_armor_wear",
         "finish_stock_armor_wear","if(!p.actor_->g_Alive())","remote_condition_health(r,step)","bag.capture(exact)","remote_jacket_condition_settle",
-        "audited=remote_worn_field_state","*audited==*after")
+        "audited=remote_worn_field_state","*audited!=*after","remote_worn_field_dose","!dose.field","dose.count!=1","dose.bone!=BI_NONE","remote_worn_stock_dose","apply_zone_damage(dose,&armor,&attempted)")
 ordered(r,"remote_zone_settle","hit.step!=r.managed->applied_step","GetOutfit()","!hit.field||!managed_zone_damage::field_kind(hit.type)",
         "auto dose=hit;dose.count=1","for(u8 i=0;i<hit.count;++i)","remote_worn_field_dose(r,dose,step)","if(!r.participant->actor_->g_Alive())",
         "apply_zone_motion(hit,step)","before=remote_zone_state")

@@ -23,7 +23,7 @@ level=(args.engine/'src'/'xrEngine'/'xr_object_list.cpp').read_text(encoding='ut
 ordered(level,'O->net_Destroy()','Destroy(O)')
 ground=source('ground_loot_native.inc')
 ordered(ground,'pickup_server_absent(','ID_to_entity(k.id)','objects().object(k.id,true)','graph().level().object(k.id,true)',
-        'begin_pickup(CActor&','psNET_direct_connect','local->ID.value()!=1','public_server(*obj)','geom::visible','if(selected)return {};',
+        'begin_pickup(CActor&','psNET_direct_connect','local->ID.value()!=1','public_server(*obj)','geom::visible','if(selected&&!supply_pile)return {};','visible_candidates>1&&selected!=direct_target',
         'stock_admit(selected->ID())','actual_visual','pickup::journal().begin','selected->DestroyObject()','server_returned(*key,pickup_server_absent(*key)',
         'Status poll_pickup(','pickup_server_absent(k)','list.net_Find(k.id)','list.o_get_by_iterator(n)','complete_removal(k,true')
 assert 'world_drop::supported(kind)' in ground and 'obj->GetClassId()!=recipe->cls' in ground and 'section!=section_id(recipe->section)' in ground

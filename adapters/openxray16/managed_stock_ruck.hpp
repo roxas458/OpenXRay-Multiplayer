@@ -767,7 +767,7 @@ private:
         return preview&&preview->add_wound&&preview->wear_power&&*preview->wear_power==power;
     }
     std::unique_ptr<ArmorWearProof> prepare_stock_armor_wear(const lifetime::Mark& owner,const Exact& actual,const Own& owned,
-            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type,bool original_scripted=false,bool original_field=false){
+            float power,s16 bone,float ap,bool add_wound,ALife::EHitType type,bool original_scripted=false,bool original_field=false,bool original_material=false){
         using K=armor_wear::Kind;K kind{};
         switch(type){
         case ALife::eHitTypeFireWound:kind=K::fire_wound;break;
@@ -776,7 +776,9 @@ private:
         case ALife::eHitTypeBurn:kind=K::burn;break;
         case ALife::eHitTypeLightBurn:kind=original_field?K::thermal_field:K::light_burn;break;
         case ALife::eHitTypeChemicalBurn:kind=original_field?K::acidic_field:K::chemical_burn;break;
-        case ALife::eHitTypeRadiation:if(!original_field)return {};kind=K::radiation_field;break;
+        case ALife::eHitTypeRadiation:
+            if(original_field==original_material)return {};
+            kind=original_material?K::radiation_material:K::radiation_field;break;
         case ALife::eHitTypeShock:kind=K::shock;break;
         case ALife::eHitTypeTelepatic:
             if(original_scripted==original_field||ap!=0.f||!std::isfinite(power)||power<=0.f)return {};
@@ -785,8 +787,8 @@ private:
             break;
         default:return {};
         }
-        if(original_field&&(original_scripted||bone!=static_cast<s16>(BI_NONE)||ap!=0.f||!std::isfinite(power)||power<=0.f||power>1000.f))return {};
-        if(original_scripted!=(kind==K::scripted_telepatic)||original_field!=armor_wear::is_stock_field(kind)||add_wound!=armor_wear::stock_wound_flag(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
+        if((original_field||original_material)&&((original_field&&original_material)||original_scripted||bone!=static_cast<s16>(BI_NONE)||ap!=0.f||!std::isfinite(power)||power<=0.f||power>1000.f))return {};
+        if(original_scripted!=(kind==K::scripted_telepatic)||original_field!=armor_wear::is_stock_field(kind)||original_material!=(kind==K::radiation_material)||add_wound!=armor_wear::stock_wound_flag(kind)||!owner.alive()||!actual||!owned||pending_||!shape(se_))return {};
         const auto layout=stock_layout();if(!layout||!layout->outfit)return {};
         const auto at=*layout->outfit;auto& u=units_[at];auto* jacket=dynamic_cast<LocalJacket*>(u.local.get());
         if(!jacket||!u.ticket||!jacket->wear_capture_ready()||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};

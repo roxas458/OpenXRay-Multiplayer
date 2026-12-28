@@ -36,13 +36,13 @@ assert 'steady_clock' not in plan and 'field_plan(' not in plan
 # its own binary32 commit and no synthetic wound/HP/psy change.
 native=read('adapters/openxray16/managed_material_native.inc')
 commit=native.split('bool CActorCondition::OXRMP_CommitMaterialRadiation',1)[1].split('namespace oxrmp::native_guest',1)[0]
-ordered(commit,'OXRMP_ZoneDamageReady(owner,ALife::eHitTypeRadiation,true,true,false)','m_f_time_affected!=old_time','Device.fTimeGlobal!=now','GetInjuriousMaterialDamage()!=speed',
-        'mm::plan(old_time,now,speed,EPS)','plan->count!=count','OXRMP_CaptureMetabolism(owner)','OXRMP_CaptureWounds(owner)','OXRMP_CapturePsyHealth(owner)',
+ordered(commit,'OXRMP_ZoneDamageReady(owner,ALife::eHitTypeRadiation,true,true,armor!=nullptr,outfit,false,armor!=nullptr)','m_f_time_affected!=old_time','Device.fTimeGlobal!=now','GetInjuriousMaterialDamage()!=speed',
+        'mm::plan(old_time,now,speed,EPS)','plan->count!=count','OXRMP_CaptureMetabolism(owner,outfit)','OXRMP_CaptureWounds(owner,outfit)','OXRMP_CapturePsyHealth(owner,outfit)',
         'GetHitImmunity(ALife::eHitTypeRadiation)','CDamageManager::HitScale(BI_NONE','direction.set(0.f,1.f,0.f)',
-        'SHit hit(plan->dose,direction,nullptr,BI_NONE','hit.add_wound=false','for(u8 i=0;i<count;++i)',
+        'SHit hit(plan->dose,direction,nullptr,BI_NONE','hit.add_wound=false','for(u8 i=0;i<(armor?1:count);++i)',
         'CEntityCondition::ConditionHit(&hit)==nullptr','m_fDeltaRadiation!=delta','m_fDeltaHealth!=0.f','m_fDeltaPower!=0.f','m_fDeltaPsyHealth!=0.f',
-        'mw::value(expected.radiation_bits)+delta','m_fRadiation+=m_fDeltaRadiation','OXRMP_CaptureMetabolism(owner)',
-        '*actual!=expected','GetHealth()!=hp','*actual_wounds!=*wounds','OXRMP_CapturePsyHealth(owner)!=psychic','m_f_time_affected=next')
+        'mw::value(expected.radiation_bits)+delta','m_fRadiation+=m_fDeltaRadiation','OXRMP_CaptureMetabolism(owner,outfit)',
+        '*actual!=expected','GetHealth()!=hp','*actual_wounds!=*wounds','OXRMP_CapturePsyHealth(owner,outfit)!=psychic','m_f_time_affected=next')
 assert 'CreateHit(' not in commit and 'u_EventSend(' not in commit and 'SetHealth(' not in commit
 owner=native.split('bool HostParticipant::apply_material_radiation',1)[1]
 ordered(owner,'step<=after','const auto birth=active_body_witness()','material_radiation_body_.same(*birth)','material_radiation_role_.same(active_role_)','material_radiation_step_=0','material_radiation_step_==step','body_birth->same(*birth)','actor_!=owner','active_body_intact()','body_native_exact(actual)','actual!=step','wound_clock_current(step)',
@@ -50,8 +50,8 @@ ordered(owner,'step<=after','const auto birth=active_body_witness()','material_r
         'movement->injurious_material_idx()','idx!=body->InjuriousMaterialIDX()','facts.body_step<step&&body->IsEnabled()',
         'idx!=GAMEMTL_NONE_IDX','idx>=GMLib.CountMaterial()','GMLib.GetMaterialByIdx(idx)','Flags.test(SGameMtl::flInjurious)','material->fInjuriousSpeed',
         'owner->conditions().GetInjuriousMaterialDamage()!=speed','const auto source=read()','Device.fTimeGlobal','!material_radiation_step_||material_radiation_step_!=after',
-        '!source->current||GodMode()||owner->GetOutfit()','m_belt.empty()','wound_medicine_.active()','mm::plan(previous,now,source->speed,EPS)',
-        'if(!plan->count)','prepare_zone_damage(ALife::eHitTypeRadiation)','prepared_source=read()','*prepared_source==*source','if(!prepared)return rebase()',
+        '!source->current||GodMode()||owner->GetPDA()','m_belt.empty()','wound_medicine_.active()','mm::plan(previous,now,source->speed,EPS)',
+        'if(!plan->count)','prepare_zone_damage(ALife::eHitTypeRadiation,outfit,outfit!=nullptr)','prepared_source=read()','*prepared_source==*source','if(!prepared)return rebase()',
         '!custody||!custody()','const auto checked=read()','*checked==*source','material_radiation_step_=step','condition.OXRMP_CommitMaterialRadiation')
 assert 'feel_touch' not in owner and 'get_psy_influence' not in owner and 'GE_HIT' not in owner
 frame=read('adapters/openxray16/native_guest_managed_frame.inc')

@@ -36,16 +36,15 @@ inline std::optional<Receipt> decode(const Bytes& bytes){
     const auto package=dropin_local::format::decode(Bytes(bytes.begin()+72,bytes.end()));if(!package)return {};
     Receipt result{*package,digest,group};return encode(result)==bytes?std::optional<Receipt>(std::move(result)):std::nullopt;
 }
+inline bool same_group_key(const dropin_local::Manifest& x,const dropin_local::Manifest& y)noexcept{
+    return x.campaign==y.campaign&&x.world==y.world&&x.target.game==y.target.game&&x.target.protocol==y.target.protocol&&
+        x.target.adapter==y.target.adapter&&x.target.manifest==y.target.manifest&&x.base.level==y.base.level&&
+        x.base.receipt==y.base.receipt&&x.base.byte_count==y.base.byte_count;
+}
 inline bool same_image(const Receipt& a,const Receipt& b)noexcept{
-    try{
-        // Two actual writer editions may contain identical stock bytes and
-        // the SAME immutable group key. Retain the first historical identity
-        // without ever replacing a receipt with another edition or campaign.
-        const auto& x=a.package;const auto& y=b.package;
-        return a.image==b.image&&a.group==b.group&&x.campaign==y.campaign&&x.world==y.world&&
-            x.target.game==y.target.game&&x.target.protocol==y.target.protocol&&x.target.adapter==y.target.adapter&&
-            x.target.manifest==y.target.manifest&&x.base.level==y.base.level&&x.base.receipt==y.base.receipt&&x.base.byte_count==y.base.byte_count;
-    }catch(...){return false;}
+    // Byte-identical publications may have distinct epochs/generations, but
+    // must keep the actual same immutable group and stock image identity.
+    return a.image==b.image&&a.group==b.group&&same_group_key(a.package,b.package);
 }
 // Canonical exact entire member edition, including the actual V13 clock,
 // every native weapon/slot/condition and every independent stable identity.
@@ -131,19 +130,49 @@ inline bool remember(const fs::path& transfer,const dropin_local::Manifest& pack
         const auto committed=read(transfer,wanted.image);return committed&&same_image(*committed,wanted);
     }catch(...){return false;}
 }
+// A legacy save may honestly predate archival receipts. A present but
+// malformed, inaccessible or foreign receipt is not equivalent to absence.
+// The still-present transfer pair cannot override known immutable evidence.
+struct Lookup {
+    Digest image{};
+    bool absent{};
+    std::optional<Receipt> receipt;
+};
+inline bool missing_leaf(const fs::path& file) noexcept{
+    std::error_code ec;
+    const auto st=fs::symlink_status(file,ec);
+    return st.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory);
+}
+inline Lookup inspect_digest(const fs::path& transfer,const Digest& digest)noexcept{
+    try{
+        namespace cache=remote_checkpoint::cache_detail;
+        if(!checkpoint_digest::valid(digest)||!dropin_local::seeded(transfer)||!cache::private_directory(transfer,true)||
+           !cache::private_directory(transfer.parent_path(),true))return {};
+        const auto root=transfer.parent_path()/"common-save-receipts-v1";
+        if(missing_leaf(root))return {digest,true,{}};
+        const auto actual=directory(transfer,false);const auto leaf=name(digest);
+        if(!actual||leaf.empty())return {};
+        if(missing_leaf(*actual/leaf))return {digest,true,{}};
+        return {digest,false,read(transfer,digest)};
+    }catch(...){return {};}
+}
 // Input is the host-selected existing stock file already read under its
 // ordinary local save-root checks. No filesystem path arrives in a packet.
-inline std::optional<Receipt> lookup_selected(const fs::path& transfer,const dropin_local::Manifest& live,const Bytes& stock)noexcept{
+inline Lookup inspect_selected(const fs::path& transfer,const dropin_local::Manifest& live,const Bytes& stock)noexcept{
     try{
         if(!dropin_local::valid(live)||!checkpoint_size::valid_image(stock.size()))return {};
         checkpoint_file::Header h{};std::memcpy(h.data(),stock.data(),sizeof(h));
         if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return {};
         const auto digest=checkpoint_digest::sha256(stock.data(),stock.size());
-        const auto r=read(transfer,digest);if(!r)return {};
-        const auto& m=r->package;
+        auto r=inspect_digest(transfer,digest);if(!r.receipt)return r;
+        const auto& m=r.receipt->package;
         if(m.campaign!=live.campaign||!(m.world==live.world)||!bootstrap::compatible_world(m.target,live.target)||
-           stock.size()!=m.base.byte_count||checkpoint_file::fingerprint(stock.data(),stock.size())!=m.base.receipt||r->image!=digest)return {};
+           stock.size()!=m.base.byte_count||checkpoint_file::fingerprint(stock.data(),stock.size())!=m.base.receipt||
+           r.receipt->image!=digest)r.receipt.reset();
         return r;
     }catch(...){return {};}
+}
+inline std::optional<Receipt> lookup_selected(const fs::path& transfer,const dropin_local::Manifest& live,const Bytes& stock)noexcept{
+    return inspect_selected(transfer,live,stock).receipt;
 }
 }

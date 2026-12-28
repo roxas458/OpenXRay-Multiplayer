@@ -41,7 +41,7 @@ ordered(source,'typeid(obj)!=typeid(CGraviArtefact)','typeid(obj)!=typeid(CElect
         'GetScriptBinderObject','supply.GetCondition()!=1.f','OXRMP_DetectorRevealOwner()','numeric_exact(*a,*config)','public_server(obj)',
         'medusa_native::native_entity','m_tSpawnID!=ALife::_SPAWN_ID(-1)','graph().level().object','ground_position','cop_medusa::ordinary(obj.ID(),&obj)','e->match_configuration()')
 ordered(ground[ground.index('std::optional<pickup::Key> begin_pickup('):],
-        'medusa=kind==personal::Kind::medusa','ordinary_medusa_source(*obj,*kit,at)','geom::visible','if(selected)return {};','ordinary_medusa_source(*selected,*item,checked,&anomaly)!=entity',
+        'medusa=kind==personal::Kind::medusa','ordinary_medusa_source(*obj,*kit,at)','geom::visible','if(selected&&!supply_pile)return {};','visible_candidates>1&&selected!=direct_target','ordinary_medusa_source(*selected,*item,checked,&anomaly)!=entity',
         'private_placement.emplace()','pickup::journal().begin','selected->DestroyObject()','server_returned(*key,pickup_server_absent(*key)','if(jacket||echo||medusa||weapon||ammo)native_world_props::forget(key->id)')
 ruck=read('adapters/openxray16/managed_stock_ruck.hpp')
 ordered(ruck,'medusa=u.kind==personal::Kind::medusa','medusa_exact(*u.local,e,u.logical)','bool prepare','medusa=row.kind==personal::Kind::medusa',

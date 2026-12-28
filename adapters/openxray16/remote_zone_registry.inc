@@ -109,16 +109,16 @@ std::optional<u16> remote_condition_health(Row& r,u64 step){
     r.actor->set_health(native_hp);
     return r.actor->get_health()==native_hp&&guest_motion::living_health(r.actor->get_health())==hp?hp:std::nullopt;
 }
-// Settle ONE genuine field dose with its own local wear proof. A native
+// Settle ONE genuine BI_NONE field or material dose with its own local wear proof. A native
 // group of 1..3 identical stock doses must never reuse the first armor
 // coefficient after the earlier hit changed its real condition.
-bool remote_worn_field_dose(Row& r,const managed_zone_damage::Impact& dose,u64 step){
-    if(!managed_zone_damage::valid(dose)||!dose.field||!managed_zone_damage::field_kind(dose.type)||
-       dose.count!=1||dose.bone!=BI_NONE||!r.managed||!r.managed->ruck||!r.participant||!r.actor)return false;
-    const auto type=managed_zone_damage::stock_type(dose.type);
-    if(!type||!remote_condition_health(r,step))return false;
+bool remote_worn_stock_dose(Row& r,float power,ALife::EHitType type,u64 step,bool material,
+        const HostParticipant::MaterialDose& mutate,std::optional<personal::State>* settled=nullptr){
+    if(settled)settled->reset();
+    if(!mutate||!managed_zone_damage::stock_field_type(type)||(material&&type!=ALife::eHitTypeRadiation)||
+       !r.managed||!r.managed->ruck||!r.participant||!r.actor||!remote_condition_health(r,step))return false;
     const auto before=remote_worn_field_state(r,step);
-    if(!before||!remote_worn_field_ready(r,step,*before,*type,dose.power))return false;
+    if(!before||!remote_worn_field_ready(r,step,*before,type,power))return false;
     auto& p=*r.participant;auto& bag=*r.managed->ruck;
     const auto h=handle(r);const auto role=r.managed->role_life.mark();const auto scope=r.managed->exact;
     const auto exact=[&](const auto& e){return exact_supply(r,e);};
@@ -126,25 +126,35 @@ bool remote_worn_field_dose(Row& r,const managed_zone_damage::Impact& dose,u64 s
     const auto current=[&](){u64 actual{};return find(h)==&r&&r.managed&&r.managed->remote_active&&r.managed->ruck.get()==&bag&&r.participant.get()==&p&&
         r.managed->role_life.mark().same(role)&&guest_story::same_owner_scope(r.managed->exact,scope)&&
         remote_inventory_world(r)&&remote_inventory_receipt(r)&&p.body_native_exact(actual)&&actual==step&&complete_supply_scene(r);};
-    auto proof=bag.prepare_stock_armor_wear(role,exact,owned,dose.power,static_cast<s16>(BI_NONE),0.f,true,*type,false,true);
+    auto proof=bag.prepare_stock_armor_wear(role,exact,owned,power,static_cast<s16>(BI_NONE),0.f,true,type,false,!material,material);
     if(!proof||!proof->preview)return false;
     const auto* jacket=bag.armor_wear_current(*proof,exact,owned);
     if(!jacket||jacket!=p.committed_jacket()||!current())return false;
     const managed_projectile::ArmorImpact armor{jacket,proof->preview->effective,proof->preview->add_wound};
     bool attempted=false;
-    if(!p.apply_zone_damage(dose,&armor,&attempted)||!attempted){
+    if(!mutate(armor,attempted)||!attempted){
         if(!attempted)bag.cancel_stock_armor_wear(*proof,exact,owned);
         return false;
     }
     auto receipt=bag.finish_stock_armor_wear(*proof,exact,owned);
     if(!receipt||!current())return false;
     // The existing exact private terminal edge alone rolls back the party.
-    if(!p.actor_->g_Alive())return std::isfinite(p.actor_->GetfHealth())&&p.actor_->GetfHealth()<=0.f;
+    if(!p.actor_->g_Alive())return !material&&std::isfinite(p.actor_->GetfHealth())&&p.actor_->GetfHealth()<=0.f;
     const auto hp=remote_condition_health(r,step);
     const auto after=hp?bag.capture(exact):std::nullopt;
     if(!after||after->health!=*hp||!current()||!remote_jacket_condition_settle(r,role,*before,*after,*receipt))return false;
     const auto audited=remote_worn_field_state(r,step);
-    return audited&&*audited==*after&&current();
+    if(!audited||*audited!=*after||!current())return false;
+    if(settled)*settled=*after;
+    return true;
+}
+bool remote_worn_field_dose(Row& r,const managed_zone_damage::Impact& dose,u64 step){
+    if(!managed_zone_damage::valid(dose)||!dose.field||!managed_zone_damage::field_kind(dose.type)||
+       dose.count!=1||dose.bone!=BI_NONE||!r.participant)return false;
+    const auto type=managed_zone_damage::stock_type(dose.type);if(!type)return false;
+    return remote_worn_stock_dose(r,dose.power,*type,step,false,[&](const auto& armor,bool& attempted){
+        return r.participant->apply_zone_damage(dose,&armor,&attempted);
+    });
 }
 // Previously paid source/step remains local only. Do not lose a real accepted
 // dose if a different guest departs while this exact owner advances. The
@@ -189,14 +199,25 @@ bool remote_material_radiation(Row& r,u64 after_step,u64 step){
     const auto fault=[&]{const auto load=managed_scripted_emission::native_load_serial();remote_fault_load_=load?load:UINT64_MAX;return false;};
     try{
         if(!r.managed||!r.managed->remote_active||!r.managed->ruck||!r.participant||!r.actor)return fault();
-        std::optional<personal::State> before;
+        std::optional<personal::State> before,worn_after;
+        const bool worn=r.participant->actor_&&r.participant->actor_->GetOutfit();
         const auto role=r.managed->role_life.mark(),bag=r.managed->ruck->pickup_bag();
         if(!r.participant->apply_material_radiation(after_step,step,[&]{
             if(!remote_condition_health(r,step))return false;
+            if(worn){
+                before=remote_worn_field_state(r,step);
+                return before&&remote_worn_field_ready(r,step,*before,ALife::eHitTypeRadiation);
+            }
             before=remote_zone_state(r,step);return before.has_value();
-        }))return fault();
+        },worn?HostParticipant::MaterialWear{[&](float power,const HostParticipant::MaterialDose& mutate){
+            return remote_worn_stock_dose(r,power,ALife::eHitTypeRadiation,step,true,mutate,&worn_after);
+        }}:HostParticipant::MaterialWear{}))return fault();
         if(!before)return true;
         if(!r.managed->role_life.mark().same(role)||!r.managed->ruck->pickup_bag().same(bag))return fault();
+        if(worn){
+            const auto actual=remote_worn_field_state(r,step);
+            return actual&&worn_after&&*actual==*worn_after?true:fault();
+        }
         const auto actual=remote_zone_state(r,step);
         return actual&&remote_zone_condition::settled(*before,*actual,managed_zone_damage::Kind::radiation)?true:fault();
     }catch(...){return fault();}

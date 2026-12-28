@@ -139,7 +139,11 @@ class HostParticipant final {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     lifetime::Mark material_radiation_body_,material_radiation_role_;
     u64 material_radiation_step_{}; // actual consumed own native solve, not game time
-    bool apply_material_radiation(u64 after,u64 step,const std::function<bool()>& custody)noexcept;
+    // Private continuation for ONE real contact dose. Only the exact
+    // currently consumed native sample can invoke its condition receiver.
+    using MaterialDose=std::function<bool(const managed_projectile::ArmorImpact&,bool&)>;
+    using MaterialWear=std::function<bool(float,const MaterialDose&)>;
+    bool apply_material_radiation(u64 after,u64 step,const std::function<bool()>& custody,const MaterialWear& worn_material={})noexcept;
 #endif
     std::optional<managed_metabolism::Snapshot> capture_metabolism(u64 step,const CCustomOutfit* armor=nullptr)const noexcept;
     bool restore_metabolism(u64 step,const managed_metabolism::Snapshot&)noexcept;

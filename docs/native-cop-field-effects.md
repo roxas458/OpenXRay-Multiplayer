@@ -42,9 +42,10 @@ and thermal fields affect HP, power and outfit, not psyche or radiation.
 A recognised belt Medusa must leave this hit's real power unchanged, and
 its existing periodic radiation clock is not advanced by a field hit.
 Only currently supported original outfits, no helmet, and no active
-medicine or unverified hit callback are admitted. Other radiation sources
-(including worn terrain/material exposure), moving zones, boosters and
-arbitrary equipment are not covered by this path. No new game resources
+medicine or unverified hit callback are admitted. Other radiation sources, moving zones, boosters and arbitrary equipment
+are not covered by this field-specific path. The separately proved
+[material exposure](native-cop-material-radiation.md) uses the native
+condition clock and its own distinct worn-custody receipt. No new game resources
 or packet format are used.
 
 Verification is source-only. For Windows acceptance, two guests with

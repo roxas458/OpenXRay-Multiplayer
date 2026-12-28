@@ -124,6 +124,8 @@ int main(){
     auto foreign_receipt=encoded;foreign_receipt[4]=2;CHECK(!archive::decode(foreign_receipt));
     CHECK(!archive::remember(archive_transfer,*archive_manifest,image,save_world_witness::Proof{})); // no real native writer
     CHECK(!archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes));
+    auto legacy_receipt=archive::inspect_selected(archive_transfer,*archive_manifest,image->bytes);
+    CHECK(legacy_receipt.absent&&!legacy_receipt.receipt&&legacy_receipt.image==receipt.image);
     // Deliberately inject only fixture metadata to exercise private lookup
     // with an already absent disposable transfer pair; never activate/load.
     const auto archive_dir=archive::directory(archive_transfer,true);CHECK(archive_dir);
@@ -131,8 +133,14 @@ int main(){
     CHECK(!fs::exists(archive_transfer/(archive_manifest->slot+".scop"))&&!fs::exists(archive_transfer/(archive_manifest->slot+".baseline")));
     const auto found=archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes);
     CHECK(found&&archive::same_image(*found,receipt));
+    const auto verified=archive::inspect_selected(archive_transfer,*archive_manifest,image->bytes);
+    CHECK(!verified.absent&&verified.receipt&&archive::same_image(*verified.receipt,receipt));
     auto edited=image->bytes;edited.back()^=1;CHECK(!archive::lookup_selected(archive_transfer,*archive_manifest,edited));
     auto other_manifest=*archive_manifest;other_manifest.campaign=*id;CHECK(!archive::lookup_selected(archive_transfer,other_manifest,image->bytes));
+    const auto foreign=archive::inspect_selected(archive_transfer,other_manifest,image->bytes);
+    CHECK(!foreign.absent&&!foreign.receipt); // present receipt from another campaign is not legacy
+    const auto absent_edit=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
+    CHECK(absent_edit.absent&&!absent_edit.receipt);
     auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);
     CHECK(archive::same_image(receipt,{same_bytes_another_edition,receipt.image,receipt.group}));
     CHECK(!io::write(*archive_dir,archive_leaf,encoded)); // immutable no-clobber
@@ -158,5 +166,8 @@ int main(){
     auto foreign_scope=old_scope;foreign_scope.campaign=*id;CHECK(!host_epoch::Owner::acquire(foreign_scope));
     CHECK(io::write(epoch_root,host_epoch::name(*after_interrupted+1),Bytes{1,2,3}));
     CHECK(!host_epoch::Owner::acquire(old_scope)); // no lower inferred floor after a malformed committed file
+    CHECK(io::write(*archive_dir,archive::name(absent_edit.image),Bytes{1,2,3}));
+    const auto broken=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
+    CHECK(!broken.absent&&!broken.receipt); // present malformed receipt cannot use hot cache legacy path
     std::cout<<"local host package: exact current offer, consistent metadata, one-way quarantined bytes, no stock guest slot or overwrites\n";
 }

@@ -24,7 +24,7 @@ ordered(stock,'ammo_recipe {','native_weapon::private_cartridge_index(personal::
 g=read(a+'ground_loot_native.inc')
 ordered(g,'ordinary_ammo_source(CGameObject&','handoff::generated_name','GetScriptBinderObject','public_server(obj)','LocalAmmo::loose_record(*box,*e)',
         'cop_equipment::ordinary(personal::Kind::ammo,*e)','e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID','graph().level().object','ground_position',
-        'begin_pickup(CActor&','ordinary_ammo_source(*obj,*kit,at)','geom::visible','if(selected)return {};','weapon_preflight(*chosen_weapon)',
+        'begin_pickup(CActor&','ordinary_ammo_source(*obj,*kit,at)','geom::visible','if(selected&&!supply_pile)return {};','visible_candidates>1&&selected!=direct_target','weapon_preflight(*chosen_weapon)',
         'ordinary_ammo_source(*selected,*item,checked)','source.ammo=ammo?chosen_weapon:std::nullopt','pickup::journal().begin','selected->DestroyObject()',
         'server_returned(*key,pickup_server_absent(*key)','Status poll_pickup','if(k.kind==personal::Kind::ammo)','cop_equipment::removed(k.kind,k.id)','complete_removal(k,true')
 assert '{personal::Kind::ammo,"se_ammo","cse_alife_item_ammo",11330,11418}' in read(a+'cop_equipment_world_script.hpp')

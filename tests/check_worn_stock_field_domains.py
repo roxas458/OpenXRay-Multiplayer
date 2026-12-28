@@ -19,7 +19,7 @@ assert "zone.GetClassId()==CLSID_Z_RADIO" in stock.split("bool worn_cop_field",1
 ruck=read("managed_stock_ruck.hpp")
 assert "original_field?K::acidic_field:K::chemical_burn" in ruck
 assert "original_field?K::thermal_field:K::light_burn" in ruck
-assert "if(!original_field)return {};kind=K::radiation_field" in ruck
+assert "kind=original_material?K::radiation_material:K::radiation_field" in ruck
 session=read("remote_zone_registry.inc")
 assert "HitArtefactsOnBelt(*power,type)==*power" in session
 reg=read("managed_zone_registry.inc")

@@ -23,10 +23,14 @@ class Target final {
     party_disk::Pinned image_;
     std::vector<personal::Guid> approved_;
     pending_inventory::Members group_;
+    checkpoint_digest::Digest selected_digest_;
+    std::optional<remote_common_archive::Receipt> archive_receipt_;
     Target(dropin_local::Manifest m,std::filesystem::path transfer,std::filesystem::path stock,std::string slot,
-        party_disk::Pinned image,std::vector<personal::Guid> approved,pending_inventory::Members group):
+        party_disk::Pinned image,std::vector<personal::Guid> approved,pending_inventory::Members group,
+        checkpoint_digest::Digest digest,std::optional<remote_common_archive::Receipt> archive):
         package_(std::move(m)),transfer_(std::move(transfer)),stock_(std::move(stock)),slot_(std::move(slot)),
-        image_(std::move(image)),approved_(std::move(approved)),group_(std::move(group)){}
+        image_(std::move(image)),approved_(std::move(approved)),group_(std::move(group)),
+        selected_digest_(digest),archive_receipt_(std::move(archive)){}
 public:
     static std::optional<Target> select(const dropin_local::Manifest& live,const std::filesystem::path& transfer,
         const std::filesystem::path& stock_root,const std::filesystem::path& selected,std::string slot)noexcept{
@@ -41,7 +45,6 @@ public:
             // our bounded local transfer store. The target's own verified
             // profile identifies an exact catalogued original campaign map.
             std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
-            std::optional<remote_common_archive::Receipt> archive_receipt;
             {
                 dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
                 unsigned visited{};
@@ -61,14 +64,20 @@ public:
                     if(!exact||bootstrap::newer(m->base,exact->base)){exact=*m;image=candidate;}
                 }
             }
+            // A present immutable SHA receipt is mandatory evidence even
+            // while the disposable transfer pair still exists.
+            auto lookup=remote_common_archive::inspect_selected(transfer,live,*stock);
+            if(!lookup.absent&&!lookup.receipt)return {};
+            auto archive_receipt=std::move(lookup.receipt);
+            if(archive_receipt&&(!remote_native_load_vote::campaign_target(live.target,archive_receipt->package.base)||
+               (exact&&!remote_common_archive::same_group_key(*exact,archive_receipt->package))))return {};
             if(!exact||!image){
                 // A verified original stock save can outlive its disposable
                 // transfer-cache pair. Only our private actual-writer receipt
                 // for this exact selected SHA-256 may replace that pair's
                 // lookup. The owner's original file supplies the bytes;
                 // archive metadata contains no usable path or stock image.
-                archive_receipt=remote_common_archive::lookup_selected(transfer,live,*stock);
-                if(!archive_receipt||!remote_native_load_vote::campaign_target(live.target,archive_receipt->package.base))return {};
+                if(!archive_receipt)return {};
                 exact=archive_receipt->package;
                 auto pinned=std::make_shared<party_disk::Image>();pinned->receipt=receipt;pinned->bytes=std::move(*stock);
                 image=std::move(pinned);
@@ -79,7 +88,8 @@ public:
             const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(exact->target,exact->campaign,key,*approved);
             pending_inventory::Roster roster;for(const auto& row:group.members)roster.push_back(row.key);
             if(!pending_inventory::exact_group(group,roster,true)||(archive_receipt&&!remote_common_archive::matches_group(*archive_receipt,group.members)))return {};
-            Target out(*exact,transfer,selected,std::move(slot),std::move(image),*approved,group.members);
+            Target out(*exact,transfer,selected,std::move(slot),std::move(image),*approved,group.members,
+                lookup.image,std::move(archive_receipt));
             return out.current(true)?std::optional<Target>(std::move(out)):std::nullopt;
         }catch(...){return {};}
     }
@@ -99,7 +109,12 @@ public:
             // profile or add a new credential to the selected historical group.
             if(!approved||!std::includes(approved_.begin(),approved_.end(),approved->begin(),approved->end()))return false;
             const auto saved=personal::Store(transfer_.parent_path()).load_closed_checkpoint(package_.target,package_.campaign,key(),*approved);
-            return saved.status==personal::Status::restored&&pending_inventory::same_members(saved.members,group_);
+            if(saved.status!=personal::Status::restored||!pending_inventory::same_members(saved.members,group_))return false;
+            const auto lookup=remote_common_archive::inspect_digest(transfer_,selected_digest_);
+            if(!lookup.receipt)return lookup.absent&&!archive_receipt_;
+            return remote_common_archive::same_group_key(lookup.receipt->package,package_)&&
+                remote_common_archive::matches_group(*lookup.receipt,saved.members)&&
+                (!archive_receipt_||remote_common_archive::same_image(*archive_receipt_,*lookup.receipt));
         }catch(...){return false;}
     }
     bool matches(const pending_inventory::LoadedCheckpoint& actual)const noexcept{

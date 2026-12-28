@@ -16,7 +16,7 @@ assert 'projection_room_possible(s,id)' in ready and 's.stock_births.size()<' no
 drop=ground[ground.index('std::optional<std::uint32_t> confirm_promoted('):ground.index('namespace pickup=')]
 ordered(drop,'actual_registry.object(id,true)','public_server(*obj)','actual(id,section,at)','make_projection_room(id)','stock_admit(id)','actual_visual(id,section,at)','remember_promoted(id)','row->token')
 pickup=ground[ground.index('std::optional<pickup::Key> begin_pickup('):ground.index('CSE_ALifeItem* box_item(')]
-ordered(pickup,'geom::visible','if(selected)return {};','make_projection_room(selected->ID())','stock_admit(selected->ID())','actual_visual','pickup::journal().begin','selected->DestroyObject()')
+ordered(pickup,'geom::visible','if(selected&&!supply_pile)return {};','visible_candidates>1&&selected!=direct_target','make_projection_room(selected->ID())','stock_admit(selected->ID())','actual_visual','pickup::journal().begin','selected->DestroyObject()')
 scan=ground[ground.index('void discover_stock('):ground.index('void clear()')]
 ordered(scan,'protected_count','limit=ground_loot::max_drops-protected_count','s.recent.begin()','recent_current(s,id,now)','candidates.begin()','pins.emplace_back','std::sort(pins.rbegin()','nearest_fair(candidates,centers,limit-selected.size(),radius,selected)','gone(id)','stock_admit(id)')
 assert 'state().stock_births.erase(id);state().recent.erase(id)' in ground and 's.stock_births.clear();s.recent.clear()' in ground

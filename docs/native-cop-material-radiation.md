@@ -29,17 +29,26 @@ inventory captures that actual radiation word. No stock event, global
 actor substitution, guessed map/material, independent wall timer or
 client HP write is used.
 
-This scope requires known durable metabolism/wounds and the existing exact
-private condition/item custody. Active outfit/helmet/belt, unsupported
-boost or active medicine protection and NPC/PDA influence are not newly
-implemented; no skipped unsupported dose is replayed later. There is no
-new raw resource distribution. The ordinary host stock operation remains
-unchanged.
+Both unarmored guests and currently supported equipped guests can receive
+the exact same original material source. With armor, the actual installed
+outfit and native body are revalidated before every individual stock
+dose. Each dose invokes real stock HitThroughArmor/ConditionHit and settles
+a distinct material-radiation wear receipt using the original before/after
+condition and complete personal bag. The native actor condition clock
+advances only after the final dose; the exact owner/step is consumed before
+the first one, and any uncertain partial effect fences recovery rather
+than retrying it. Only radiation and the outfit's actual wear may change.
+The supported belt Medusa is verified neutral to this particular native hit
+and preserves its own periodic radiation clock.
 
-Suggested manual Windows acceptance: 1–3 guests independently step onto
-and away from actual radioactive terrain (including a passable injurious
-material and a stationary/sleeping body), compare native radiation change
-with the host, confirm no dose on harmless materials, no double-dose on a
-checkpoint preflight, exact save/reload and reset on role replacement.
+This scope requires durable metabolism/wounds and the existing exact
+private condition owner; worn guests also need durable psyche and the
+committed supported stock outfit. No helmet, active medicine, alternate
+belt protection, PDA monster aura, or unverified script callback is
+admitted. For Windows acceptance use actual irradiated terrain with
+distinct guests in different supported outfits, including a worn Medusa.
+Compare the original host and guest dose and wear, leave and reenter
+contact, save/reload between repeated doses, and verify that no dose
+duplicates on checkpoint preflight or role replacement.
 Only source checks and pinned overlay context have been run, not native
 compilation, network runtime or gameplay.
