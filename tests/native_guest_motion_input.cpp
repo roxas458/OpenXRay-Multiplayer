@@ -331,6 +331,59 @@ int main(){
     auto not_yet=crossed.fresh(*initial,receive+milliseconds(100));CHECK(not_yet&&not_yet->names->rows.empty());
     CHECK(parents.apply(scene_after,42,receive+milliseconds(200)));
     auto parent=parents.fresh(receive+milliseconds(200));CHECK(parent&&crossed.on_scene(parent,2,receive+milliseconds(200)));
+    // Independent OD can arrive ahead of two overlapping OY generations.
+    // A newer page must not erase the other already-received exact future
+    // parent's detail; install each only on its own complete parent and age
+    // it from the real OD receipt, never the later OY arrival.
+    auto future2=detail;future2.serial=21;
+    future2.identity->sequence=future2.gear->sequence=future2.motion->sequence=21;
+    future2.identity->rows[0].name="Second image";
+    auto future3=future2;future3.scene=3;future3.serial=22;
+    future3.identity->sequence=future3.gear->sequence=future3.motion->sequence=22;
+    future3.identity->rows[0].name="Third image";
+    auto future_scene3=scene_after;future_scene3.serial=3;future_scene3.roster->sequence=3;
+    rs::Mirror future_parents;CHECK(future_parents.apply(scene,42,receive));
+    rd::Mirror overlapping;
+    CHECK(overlapping.receive(future2,future_parents.fresh(receive),1,receive+milliseconds(100)));
+    CHECK(overlapping.receive(future3,future_parents.fresh(receive),1,receive+milliseconds(150)));
+    CHECK(overlapping.fresh(*initial,receive+milliseconds(151))->names->rows.empty());
+    CHECK(future_parents.apply(scene_after,42,receive+milliseconds(200)));
+    auto future_parent2=future_parents.fresh(receive+milliseconds(200));
+    CHECK(future_parent2&&overlapping.on_scene(future_parent2,2,receive+milliseconds(200)));
+    const auto second_projection=overlapping.fresh(*future_parent2,receive+milliseconds(210));
+    CHECK(second_projection&&second_projection->names->rows[0].name=="Second image"&&
+          second_projection->cycles.at(1).age_ms==190);
+    CHECK(future_parents.apply(future_scene3,42,receive+milliseconds(400)));
+    auto future_parent3=future_parents.fresh(receive+milliseconds(400));
+    CHECK(future_parent3&&overlapping.on_scene(future_parent3,3,receive+milliseconds(400)));
+    const auto third_projection=overlapping.fresh(*future_parent3,receive+milliseconds(410));
+    CHECK(third_projection&&third_projection->names->rows[0].name=="Third image"&&
+          third_projection->cycles.at(1).age_ms==340);
+    // Explicit incomplete canonical census withdraws the staged evidence,
+    // including pages for a future generation; no old page can revive it.
+    rd::Mirror incomplete_future;
+    CHECK(incomplete_future.receive(future2,*initial,1,receive+milliseconds(100)));
+    CHECK(incomplete_future.receive(future3,*initial,1,receive+milliseconds(150)));
+    CHECK(incomplete_future.on_scene({},2,receive+milliseconds(200)));
+    CHECK(incomplete_future.on_scene(future_parent3,3,receive+milliseconds(400)));
+    CHECK(incomplete_future.fresh(*future_parent3,receive+milliseconds(410))->names->rows.empty());
+    // If the actual parent jumps over a generation, only the matching
+    // newer bank may install; the skipped older one never supplies a row.
+    rd::Mirror skipped_future;
+    CHECK(skipped_future.receive(future2,*initial,1,receive+milliseconds(100)));
+    CHECK(skipped_future.receive(future3,*initial,1,receive+milliseconds(150)));
+    CHECK(skipped_future.on_scene(future_parent3,3,receive+milliseconds(400)));
+    CHECK(skipped_future.fresh(*future_parent3,receive+milliseconds(410))->names->rows[0].name=="Third image");
+    auto future4=future3;future4.scene=4;future4.serial=23;
+    future4.identity->sequence=future4.gear->sequence=future4.motion->sequence=23;
+    rd::Mirror bounded_future;
+    CHECK(bounded_future.receive(future2,*initial,1,receive+milliseconds(100)));
+    CHECK(bounded_future.receive(future3,*initial,1,receive+milliseconds(150)));
+    CHECK(bounded_future.receive(future4,*initial,1,receive+milliseconds(160)));
+    CHECK(bounded_future.on_scene(future_parent2,2,receive+milliseconds(200)));
+    CHECK(bounded_future.fresh(*future_parent2,receive+milliseconds(210))->names->rows.empty());
+    CHECK(bounded_future.on_scene(future_parent3,3,receive+milliseconds(400)));
+    CHECK(bounded_future.fresh(*future_parent3,receive+milliseconds(410))->names->rows[0].name=="Third image");
     // Two disjoint pages of the same actual OY image arrive in reverse
     // order, even while the parent is not yet available. Their authenticated
     // ordinals occupy distinct ENet lanes and both retain original age.

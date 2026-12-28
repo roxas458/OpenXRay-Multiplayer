@@ -133,8 +133,30 @@ int main(int argc,char** argv){
  CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).members[0].state==closed.members[0].state);
  CHECK(store.join(*fox,pp::Arrival::returning).record->state==before_fox.record->state);
  const auto orphan=store.file_for(*fox).parent_path()/"profile.pending";
+ // Simulate process loss before the fixed stage became a committed .oprf.
  {std::ofstream pending_file(orphan);pending_file<<"incomplete local fixture";}
+ const auto interrupted_size=fs::file_size(orphan);
+ const auto reopened=store.load_closed_checkpoint(profile,campaign,b,approved);
+ CHECK(reopened.status==pp::Status::restored&&reopened.members.size()==closed.members.size());
+ CHECK(reopened.members[0].state==closed.members[0].state&&reopened.members[1].state==closed.members[1].state);
+ const pp::CheckpointKey after_restart{b.level,8888,b.byte_count};
+ CHECK(store.copy_closed_checkpoint(profile,campaign,b,after_restart,approved,closed.members).status==pp::Status::created);
+ CHECK(fs::file_size(orphan)==interrupted_size); // the read/copy never modifies an uncommitted stage
+ {std::ifstream f(orphan,std::ios::binary);std::string content(static_cast<std::size_t>(interrupted_size),'\0');
+  CHECK(f.read(content.data(),static_cast<std::streamsize>(content.size()))&&content=="incomplete local fixture");}
+ CHECK(fs::remove(orphan));
+ // Unknown staging basenames and malformed filesystem entries stay fenced.
+ const auto foreign_stage=orphan.parent_path()/"other.pending";
+ {std::ofstream f(foreign_stage);f<<"other";}
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(foreign_stage));
+ {std::ofstream f(orphan,std::ios::binary);f.seekp(pp::max_bytes);f.put('x');}
  CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));
+ CHECK(fs::create_directory(orphan));
+ CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));
+ std::error_code link_error;fs::create_hard_link(store.file_for(*fox),orphan,link_error);
+ if(!link_error){CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));}
+ link_error.clear();fs::create_symlink(store.file_for(*fox),orphan,link_error);
+ if(!link_error){CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);CHECK(fs::remove(orphan));}
  auto extra=pp::bind_guest(profile,campaign,new_invite);CHECK(extra&&store.join(*extra,pp::Arrival::first).status==pp::Status::created);
  CHECK(store.load_closed_checkpoint(profile,campaign,b,approved).status==pp::Status::conflict);
  CHECK(store.copy_closed_checkpoint(profile,campaign,b,d,approved,closed.members).status==pp::Status::conflict);

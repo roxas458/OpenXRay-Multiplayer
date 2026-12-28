@@ -241,10 +241,20 @@ bool closed_members(const fs::path& root,Guid campaign,const std::vector<Guid>& 
        std::binary_search(approved.begin(),approved.end(),Guid{})||std::binary_search(approved.begin(),approved.end(),campaign))return false;
     std::vector<bool> matched(group.size(),false);unsigned entries=0;
     for(const auto& item:fs::directory_iterator(root)){
-        if(++entries>approved.size()+2)return false;
+        // A crash before publishing a profile can leave at most the one
+        // fixed staging name in addition to the complete committed roster.
+        if(++entries>approved.size()+3)return false;
         const auto leaf=item.path().filename().string();
         if(leaf=="store.lock"){if(!plain(item.path(),false)||item.file_size()!=0)return false;continue;}
         if(leaf==checkpoint_folder){if(!plain(item.path(),true))return false;continue;}
+        if(leaf=="profile.pending"){
+            // All callers already hold Guard. This exact regular single-link
+            // stage was never atomically committed to a physical .oprf.
+            // Ignore its bytes, don't promote/remove them, and still require
+            // every real committed profile below to match the complete group.
+            if(!plain(item.path(),false)||item.file_size()>max_bytes)return false;
+            continue;
+        }
         std::size_t selected=group.size();
         for(std::size_t i=0;i<group.size();++i)
             if(leaf==digits(campaign)+"_"+digits(group[i].key.player())+".oprf"){

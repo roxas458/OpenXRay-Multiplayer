@@ -141,6 +141,7 @@ class Page final{
     bool waiting_{},local_refused_{};
     remote_native_gift::Status result_{};
     void clear_context()noexcept{offered_.clear();logical_=0;context_edition_=0;}
+    bool gift_blocked()const noexcept{return waiting_||result_==remote_native_gift::Status::recovery;}
 
 public:
     bool visible()const noexcept{return shown_;}
@@ -178,7 +179,7 @@ public:
         if(!shown_)return;
         if(key==MOUSE_2){
             clear_context();
-            if(waiting_||intent_||!view_||targets_.empty()||cursor_x_<150.f||cursor_x_>650.f||cursor_y_<155.f||cursor_y_>=675.f)return;
+            if(gift_blocked()||intent_||!view_||targets_.empty()||cursor_x_<150.f||cursor_x_>650.f||cursor_y_<155.f||cursor_y_>=675.f)return;
             const auto selected=page_*page_size+std::size_t((cursor_y_-155.f)/65.f);
             if(selected>=view_->image.rows.size())return;
             const auto& row=view_->image.rows[selected];
@@ -186,7 +187,7 @@ public:
             for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,row.id,target))offered_.push_back(target);
             if(offered_.empty())return;logical_=row.id;context_edition_=view_->edition;return;
         }
-        if(key!=MOUSE_1||!logical_||!view_||waiting_||intent_)return;
+        if(key!=MOUSE_1||!logical_||!view_||gift_blocked()||intent_)return;
         if(cursor_x_<675.f||cursor_x_>1000.f||cursor_y_<175.f){clear_context();return;}
         const auto n=std::size_t((cursor_y_-175.f)/38.f);
         if(n>=offered_.size()||context_edition_!=view_->edition||
@@ -195,7 +196,7 @@ public:
         intent_=remote_native_gift::Choice{view_->serial,view_->edition,logical_,offered_[n]};clear_context();
     }
     std::optional<remote_native_gift::Choice> take(){
-        auto one=intent_;intent_.reset();if(!one)return {};
+        auto one=intent_;intent_.reset();if(gift_blocked())return {};if(!one)return {};
         if(!view_||one->edition!=view_->edition||
            !remote_native_gift::selectable_for(view_->image,one->logical,one->target)||
            std::find(targets_.begin(),targets_.end(),one->target)==targets_.end()){
@@ -208,7 +209,16 @@ public:
     }
     void submitted(bool sent)noexcept{waiting_=sent;local_refused_=!sent;result_={};}
     void response(std::optional<remote_native_gift::Status> status)noexcept{
-        if(waiting_&&status&&*status!=remote_native_gift::Status::none){waiting_=false;result_=*status;local_refused_=false;}
+        using S=remote_native_gift::Status;
+        if(!status)return;
+        // The socket, not this window, owns the unresolved native custody.
+        if(*status==S::pending){waiting_=true;result_={};local_refused_=false;intent_.reset();clear_context();return;}
+        if(*status==S::recovery){waiting_=false;result_=*status;local_refused_=false;intent_.reset();clear_context();return;}
+        // Preserve a more recent local send failure rather than repainting
+        // an unrelated earlier terminal result on each read-only frame.
+        if((*status==S::applied||*status==S::denied)&&(waiting_||(!local_refused_&&result_==S::none))){
+            waiting_=false;result_=*status;local_refused_=false;
+        }
     }
     bool key(int key){
         if(IsBinded(kINVENTORY,key)){if(shown_)close();else{shown_=true;page_=0;}return true;}
@@ -229,7 +239,16 @@ public:
         // CGameFont takes the actual screen coordinates.
         const float sx=float(Device.dwWidth)/UI_BASE_WIDTH,sy=float(Device.dwHeight)/UI_BASE_HEIGHT;
         line(150.f*sx,75.f*sy,journal_view::tr(ru,"Personal inventory (host readback)",u8"Личный инвентарь (данные хоста)"));
-        if(!view_){line(150.f*sx,112.f*sy,journal_view::tr(ru,"Waiting for a complete inventory edition",u8"Ожидаем полный снимок инвентаря"));font->SetColor(old);return;}
+        auto receipt_line=[&](){
+            using S=remote_native_gift::Status;
+            if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
+            else if(result_==S::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item transferred",u8"Предмет передан"));
+            else if(result_==S::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer unresolved. Restore shared checkpoint",u8"Передача не подтверждена. Восстановите общее сохранение"));
+            else if(result_==S::denied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer refused; item not moved",u8"Передача отклонена; предмет не перемещён"));
+            else if(local_refused_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer not sent",u8"Запрос передачи не отправлен"));
+            else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click a supported item to transfer",u8"ПКМ по доступному предмету: передать"));
+        };
+        if(!view_){line(150.f*sx,112.f*sy,journal_view::tr(ru,"Waiting for a complete inventory edition",u8"Ожидаем полный снимок инвентаря"));receipt_line();font->SetColor(old);return;}
         const auto& image=view_->image;const float weight=managed_wound::value(image.weight_bits);
         const auto money=std::to_string(image.money)+journal_view::tr(ru," RU  |  ",u8" руб.  |  ")+
             std::to_string(std::uint32_t(weight*100.f+.5f)/100u)+"."+std::to_string(std::uint32_t(weight*100.f+.5f)%100u/10u)+
@@ -279,20 +298,17 @@ public:
         if(image.rows.empty())line(150.f*sx,165.f*sy,journal_view::tr(ru,"Backpack empty",u8"Рюкзак пуст"));
         line(150.f*sx,695.f*sy,std::to_string(page_+1)+"/"+std::to_string(total?total:1)+
             journal_view::tr(ru,"  |  Left / Right: page   Esc: close",u8"  |  Влево / вправо: страница   Esc: закрыть"));
-        using S=remote_native_gift::Status;
-        if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
-        else if(result_==S::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item transferred",u8"Предмет передан"));
-        else if(result_==S::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer unresolved. Restore shared checkpoint",u8"Передача не подтверждена. Восстановите общее сохранение"));
-        else if(result_==S::denied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer refused; item not moved",u8"Передача отклонена; предмет не перемещён"));
-        else if(local_refused_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer not sent",u8"Запрос передачи не отправлен"));
-        else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click a supported item to transfer",u8"ПКМ по доступному предмету: передать"));
+        receipt_line();
         if(logical_&&view_&&view_->edition==context_edition_){
             font->SetColor(0xffb0e6cb);
+            const auto group=std::find_if(view_->image.rows.begin(),view_->image.rows.end(),[&](const auto& row){return row.id==logical_;});
+            const bool stacked=group!=view_->image.rows.end()&&group->count>1;
             for(std::size_t n=0;n<offered_.size();++n){
                 if(std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end())continue;
-                const auto label=offered_[n].slot==1?
-                    std::string(journal_view::tr(ru,"Transfer to host",u8"Передать хосту")):
-                    std::string(journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P"))+std::to_string(offered_[n].slot);
+                const auto host_label=stacked?journal_view::tr(ru,"Transfer one to host",u8"Передать 1 шт. хосту"):journal_view::tr(ru,"Transfer to host",u8"Передать хосту");
+                const auto peer_label=stacked?journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P"):journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P");
+                const auto label=offered_[n].slot==1?std::string(host_label):
+                    std::string(peer_label)+std::to_string(offered_[n].slot);
                 line(675.f*sx,(175.f+38.f*n)*sy,label);
             }
         }

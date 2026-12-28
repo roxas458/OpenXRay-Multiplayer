@@ -17,8 +17,13 @@ ordered(core,'static_assert(max_pages==checkpoint_transfer::detail_channels','st
         'channel(Op op,std::uint64_t serial)','checkpoint_transfer::detail_channel+lane(serial)',
         'std::array<std::uint64_t,max_pages> lane_seen_', 'bool seen(std::uint64_t serial)',
         'serial<=lane_seen_[lane(serial)]','bool receive(','seen(f.serial)','if(f.scene==scene&&image)',
-        'install(f,*image,now)','else if(f.scene>scene)','pending_[lane(f.serial)]','lane_seen_[lane(f.serial)]=f.serial',
+        'install(f,*image,now)','else if(f.scene>scene)','stage(f,now)','lane_seen_[lane(f.serial)]=f.serial',
         'sequence_=(std::max)(sequence_,f.serial)')
+ordered(core,'struct Future','std::array<Future,2> pending_','bool stage(','names::same_owner(bank.owner',
+        'std::find_if','f.scene','std::min_element','f.scene<bank->scene','bank->rows[lane(f.serial)]')
+ordered(core,'bool on_scene','prune(image)','!image||!image->roster||!image->roster->complete','pending_={}',
+        'for(auto& bank:pending_)','names::same_owner(bank.owner,image->roster->scope)','bank.scene>scene',
+        'std::move(bank.rows)','bank={}','generation==scene','now-row->received','install(row->frame,*image,row->received)')
 assert 'f.serial<=sequence_' not in core
 assert 'frame->serial<=local.detail_mirror.sequence()' not in net
 ordered(net,'rd::channel(frame.op,frame.serial)','rd::channel(frame.op,frame.serial)','rd::channel(frame.op,frame.serial)',
@@ -78,4 +83,35 @@ assert offer(0,24,sizes,1400,1)[1]==[0,1,2,3]
 assert offer(17,24,sizes,576,1)==(23,[0],1)
 assert offer(19,24,sizes,1400,2)[1][0]==0 # a new actual parent offers nearest first
 assert offer(22,24,sizes,1400,2)==(24,[2],3) # previously missed page now has first farther turn
+ordered(fixture,'rd::Mirror overlapping','overlapping.receive(future2','overlapping.receive(future3',
+        'overlapping.on_scene(future_parent2','second_projection->cycles.at(1).age_ms==190',
+        'overlapping.on_scene(future_parent3','third_projection->cycles.at(1).age_ms==340',
+        'rd::Mirror incomplete_future','incomplete_future.on_scene({},2','rd::Mirror skipped_future',
+        'skipped_future.on_scene(future_parent3','rd::Mirror bounded_future','bounded_future.receive(future4')
+# Independent pending-generation oracle for 2 overlapping sources. This
+# deliberately models exact parent install, not accepting any older metadata
+# against a newer matching position/model (the mutable detail has no such proof).
+banks={}
+def staged(scene,serial,at):
+    if scene not in banks and len(banks)>=2:
+        earliest=min(banks)
+        if scene<earliest:return
+        del banks[earliest]
+    banks.setdefault(scene,{})[(serial-1)%5]=(serial,at)
+def actual(scene,complete=True,owner=True,now=400):
+    if not complete or not owner:banks.clear();return []
+    installed=[]
+    for generation in list(banks):
+        if generation<=scene:
+            rows=banks.pop(generation)
+            if generation==scene:installed.extend((s,now-at) for s,at in rows.values())
+    return installed
+staged(2,21,100);staged(3,22,150)
+assert actual(2,now=200)==[(21,100)] and actual(3)==[(22,250)]
+staged(2,21,100);staged(3,22,150);staged(4,23,160)
+assert actual(2,now=200)==[] and actual(3)==[(22,250)]
+assert actual(4,complete=False)==[] and banks=={}
+staged(2,21,100);staged(3,22,150)
+assert actual(3)==[(22,250)] and banks=={}
+staged(4,23,410);assert actual(3,owner=False)==[] and banks=={}
 print('CHECKPOINT_DETAIL_REORDERING_SOURCE_OK bounded independent signed page lanes and fair queue retry; exact parent and per-row monotone age')

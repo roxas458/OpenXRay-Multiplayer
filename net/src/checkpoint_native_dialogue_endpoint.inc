@@ -176,3 +176,34 @@ std::vector<native_guest_dialogue::Event> Endpoint::take_checkpoint_native_dialo
         std::vector<native_guest_dialogue::Event> out(queue.begin(),queue.end());queue.clear();return out;
     }catch(...){return {};}
 }
+
+
+// The host drains the accepted event before recipient ACK substitution.
+// Its speaker and ACK refer to the same actual checkpoint member, not the
+// legacy local observer Probe roster. Borrow only that still-current own
+// signed nickname and do not infer an identity from a visual serial.
+std::string Endpoint::checkpoint_dialogue_speaker_name(const native_guest_dialogue::Event& event)const{
+    namespace nd=native_guest_dialogue;namespace nr=native_guest_role;namespace pn=native_player_names;
+    try{
+        if(!active()||!p_->checkpoint_attached_current()||!p_->checkpoint_source_current()||!nd::valid(event)||
+           event.speaker!=event.ack.scope.token.peer)return {};
+        const auto now=Clock::now();
+        bool matched=false;std::string name;
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;
+            if(item.first->host!=p_->checkpoint_listener||item.first->state!=ENET_PEER_STATE_CONNECTED||!row.control.lane)continue;
+            const auto& lane=*row.control.lane;const auto& lease=lane.lease;
+            if(!lease.alive()||event.speaker!=lease.peer()||!(event.ack.scope.token==lease.offer().token))continue;
+            const auto ack=p_->checkpoint_dialogue_host_ack(row,now);
+            if(!ack||!nr::follows(event.ack.scope,ack->scope)||event.ack.solved.role!=ack->solved.role||
+               event.ack.sequence>ack->sequence||event.ack.solved.step>ack->solved.step)continue;
+            if(matched)return {}; // never choose between ambiguous owners
+            matched=true;
+            const auto& own=row.control.party_subscription;
+            if(own&&pn::valid(*own)&&pn::follows(own->ack,event.ack)&&!own->nickname.empty()&&valid_nickname(own->nickname))
+                name=own->nickname;
+            else if(const auto slot=checkpoint_native_member_slot(lease,lane.member))name="P"+std::to_string(*slot);
+        }
+        return name;
+    }catch(...){return {};}
+}

@@ -18,7 +18,7 @@ for token in ("row->bag_edition.published.reset()","revoke_checkpoint_native_gif
 assert "state.published->edition!=state.editions.id())state.published.reset();" in read("net/src/checkpoint_native_bag_endpoint.inc")
 ui=read("adapters/openxray16/remote_private_bag_display.hpp")
 take=ui[ui.index("std::optional<remote_native_gift::Choice> take()"):ui.index("void submitted(")]
-ordered(take,"auto one=intent_","intent_.reset()","one->edition!=view_->edition","remote_native_gift::selectable_for","std::find(targets_.begin()","return one;")
+ordered(take,"auto one=intent_","intent_.reset()","if(gift_blocked())return {}","one->edition!=view_->edition","remote_native_gift::selectable_for","std::find(targets_.begin()","return one;")
 assert "one->basis=" not in take
 endpoint=read("net/src/checkpoint_native_gift_endpoint.inc")
 assert "local.bag_edition.mirror.matches(choice.basis,choice.edition,*ack,now)" in endpoint

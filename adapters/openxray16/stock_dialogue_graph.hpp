@@ -8,6 +8,7 @@
 #include "stock_zulus_counter_rules.hpp"
 #include "stock_kovalsky_dialogue_rules.hpp"
 #include "stock_campaign_custody_rules.hpp"
+#include "stock_pripyat_start_rules.hpp"
 #include <functional>
 namespace oxrmp::stock_dialogue {
 namespace tq=typed_stock_quest;
@@ -351,8 +352,30 @@ inline bool campaign_custody_shape(const Graph& g){
     return g.id==c::blackbox&&g.conditions==std::vector<std::string>{"dialogs_jupiter.if_actor_has_jup_b9_blackbox"}&&g.have.empty()&&
         g.lacks==std::vector<std::string>{"jup_b207_about_dealers_pda_kardan"}&&line("1",{},"jup_b207_about_dealers_pda_kardan");
 }
+// Both original NPC-first main quest starts contain authored spoken
+// rows and one real stock dialogue effect per step. Their silent isolated
+// dormant XML row (if any) has already been excluded by stock Load.
+inline bool pripyat_start_shape(const Graph& g){
+    namespace p=stock_pripyat_start;
+    if(!p::topic(g.id))return true;
+    if(!g.caption.empty()||g.priority||!g.have.empty()||!g.conditions.empty()||!g.topic_action.empty())return false;
+    const auto node=[&](std::string id,std::vector<std::string> next,std::string give={},std::vector<std::string> have={},
+        std::vector<std::string> lacks={},std::string action={},std::vector<std::string> more={}){
+        const auto* n=g.get(id);return n&&n->text==g.id+"_"+id&&n->next==next&&n->info==give&&n->have==have&&
+            n->lacks==lacks&&n->action==action&&n->more_info==more&&!n->finalizer&&n->conditions.empty()&&n->disable.empty();
+    };
+    if(g.id==p::mission)return g.nodes.size()==7&&g.lacks==std::vector<std::string>{p::mission_done}&&
+        node("0",{"1"})&&node("1",{"11"})&&node("11",{"111"})&&node("111",{"1111"})&&node("1111",{"11111"})&&
+        node("11111",{"111111"})&&node("111111",{},"pri_a17_give_task_get_gauss_rifle",{},{},{},{p::mission_done});
+    const char* has="pri_a17_actor_has_gauss_rifle";const char* dead="pri_a17_recon_squad_dead";const char* injured="pri_a17_reacon_squad_casualties";
+    return g.nodes.size()==14&&g.lacks.empty()&&node("0",{"1","2","3","4","5"})&&
+        node("1",{"11"},p::told,{has},{p::told,dead,injured})&&node("2",{"21"},p::told,{has,injured},{dead,p::told})&&
+        node("3",{"31"},p::told,{has,dead},{p::told})&&node("11",{"4","5"})&&node("21",{"4","5"})&&node("31",{"4","5"})&&
+        node("4",{"41"},{},{has,p::told})&&node("41",{"411"})&&node("411",{"4111"},p::got_gauss)&&node("4111",{})&&
+        node("5",{"51"},{},{},{has})&&node("51",{"511"})&&node("511",{},{},{},{},"dialogs.break_dialog");
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
-    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!flags(g.have,g.lacks)||
+    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
@@ -384,7 +407,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
         for(const auto& id:n.next){const auto* child=g.get(id);if(!child||!visit(*child,!guest))return false;}
         stack.erase(n.id);return true;
     };
-    if(!visit(*root,true)||parity.size()!=g.nodes.size())return {};
+    if(!visit(*root,!stock_pripyat_start::topic(g.id))||parity.size()!=g.nodes.size())return {};
     // A final member answer may also contain the sole original info effect
     // followed by an unconditional pure NPC closing line, or equivalent
     // alternatives. No predicate may depend on the uncommitted info change.
@@ -475,10 +498,25 @@ inline bool campaign_custody_frame(const Frame& f){
     }
     const auto* read=exact_read("");return read&&read->passed;
 }
+inline bool pripyat_start_frame(const Frame& f){
+    namespace p=stock_pripyat_start;
+    if(!p::topic(f.graph.id))return true;
+    const auto& reads=f.info_reads;
+    const auto present=[&](const char* id,bool expected){const auto r=reads.find(id);return r!=reads.end()&&r->second==expected;};
+    if(f.graph.id==p::mission){if(!present(p::mission_done,false))return false;}
+    else if(!present(p::mission_done,true)||!present(p::recon_done,true)||!present(p::got_gauss,false))return false;
+    for(const auto& row:f.graph.nodes){
+        bool pass=true;
+        for(const auto& id:row.have){const auto r=reads.find(id);if(r==reads.end())return false;pass&=r->second;}
+        for(const auto& id:row.lacks){const auto r=reads.find(id);if(r==reads.end())return false;pass&=!r->second;}
+        if(pass!=bool(f.eligible.count(row.id)))return false;
+    }
+    return true;
+}
 inline bool valid(const Frame& f){
     const auto parity=roles(f.graph);
-    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id))&&!f.scope.managed)return false;
-    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f))return false;
+    if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id))&&!f.scope.managed)return false;
+    if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f))return false;
     for(const auto& k:f.eligible)if(!f.graph.get(k))return false;
     if(!f.resumed_gives.empty()){
         if(!f.scope.managed||!stageable_topic(f.graph)||has_silent_nodes(f.graph)||f.resumed_gives.size()>tq::story_give_limit*24)return false;
@@ -685,7 +723,11 @@ public:
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
         try{if(!valid(f)||!f.resumed_gives.empty())return {};frame_=f;until_=now+std::chrono::seconds(20);
-            auto first=choices(f,{"0"});if(!first)clear();return first;
+            // An actual NPC starter speaks original phrase zero before its
+            // first authored member alternatives. Never offer an NPC line
+            // as if the member had said it.
+            auto first=stock_pripyat_start::topic(f.graph.id)?choices(f,f.graph.get("0")->next):choices(f,{"0"});
+            if(!first)clear();return first;
         }catch(...){clear();return {};}
     }
     bool selecting_topic()const noexcept{return active()&&!topics_.empty();}
@@ -695,6 +737,7 @@ public:
     std::optional<Offer> begin_topics(std::vector<Frame> frames,Time now)noexcept{
         if(!owner()||active()||frames.empty()||frames.size()>8)return {};
         if(frames.size()==1)return begin(frames.front(),now);
+        if(std::any_of(frames.begin(),frames.end(),[](const Frame& f){return stock_pripyat_start::topic(f.graph.id);}))return {}; // native starter precedes actor topics
         try{
             std::sort(frames.begin(),frames.end(),[](const Frame& a,const Frame& b){
                 return a.graph.priority!=b.graph.priority?a.graph.priority>b.graph.priority:a.graph.id<b.graph.id;});
@@ -737,8 +780,10 @@ public:
                 if(giving==selected){if(!pure_staged_replies(before.graph,*selected))return {};}
                 else if(giving!=reply||info_effect(*selected)||!selected->action.empty()||before.effects.count(selected->id)||(!pure_staged_npc(before.graph,*reply)&&!money_close_effect(before.graph,*reply,effect->second)))return {};
             }
-            if(before.graph.id==stock_kovalsky::topic){
-                auto expected=before.info_reads;expected[stock_kovalsky::heli]=true;
+            if(before.graph.id==stock_kovalsky::topic||stock_pripyat_start::topic(before.graph.id)){
+                auto expected=before.info_reads;
+                if(before.graph.id==stock_kovalsky::topic)expected[stock_kovalsky::heli]=true;
+                else expected[giving->info]=true;
                 if(fresh.info_reads!=expected||fresh.reviewed!=before.reviewed||
                    !tq::same_visit_bags(before.bags,fresh.bags,before.scope))return {};
             }

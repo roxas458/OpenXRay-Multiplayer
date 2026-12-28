@@ -114,7 +114,28 @@ class Mirror final{
     std::map<std::uint64_t,Entry> entries_;std::uint64_t sequence_{};
     std::array<std::uint64_t,max_pages> lane_seen_{};
     struct Pending{Frame frame;Clock::time_point received;};
-    std::array<std::optional<Pending>,max_pages> pending_{};std::uint32_t pending_scene_{};
+    struct Future{
+        std::uint32_t scene{};names::Scope owner{};
+        std::array<std::optional<Pending>,max_pages> rows{};
+    };
+    // Two actual future OY generations may overlap on independent OD
+    // lanes, e.g. a delayed parent and a newer complete detail page.
+    // Preserve the newer two only; never infer or recreate a missing OY.
+    std::array<Future,2> pending_{};
+    bool stage(const Frame& f,Clock::time_point now){
+        for(auto& bank:pending_)if(bank.scene&&!names::same_owner(bank.owner,f.identity->scope))bank={};
+        auto bank=std::find_if(pending_.begin(),pending_.end(),[&](const auto& b){return b.scene==f.scene;});
+        if(bank==pending_.end()){
+            bank=std::find_if(pending_.begin(),pending_.end(),[](const auto& b){return !b.scene;});
+            if(bank==pending_.end()){
+                bank=std::min_element(pending_.begin(),pending_.end(),[](const auto& a,const auto& b){return a.scene<b.scene;});
+                if(f.scene<bank->scene)return true; // bounded, obsolete even before an actual parent
+            }
+            *bank={};bank->scene=f.scene;bank->owner=f.identity->scope;
+        }
+        if(!exact(bank->owner,f.role.scope))return false;
+        bank->rows[lane(f.serial)]=Pending{f,now};return true;
+    }
     void prune(const std::optional<Presentation>& image){
         for(auto i=entries_.begin();i!=entries_.end();)if(!image||!member(*image,i->first,i->second.model))i=entries_.erase(i);else ++i;
     }
@@ -147,15 +168,16 @@ public:
     bool seen(std::uint64_t serial)const noexcept{return !serial||serial<=lane_seen_[lane(serial)];}
     // Each OD page has its own sequence lane. Another page's completed
     // fragment cannot displace this one, either in ENet or this mirror.
-    // Keep at most one future OY generation and one exact packet per lane;
-    // no row appears before its matching complete parent, or gains new age.
+    // Keep two future OY generations and at most one exact packet per
+    // generation/lane; no row appears before its matching complete parent,
+    // survives a changed owner or gains new age.
     bool receive(const Frame& f,const std::optional<Presentation>& image,std::uint32_t scene,Clock::time_point now){
         if(!valid(f)||f.op!=Op::snapshot||seen(f.serial))return false;
         if(f.scene==scene&&image){
             prune(image);if(!install(f,*image,now))return false;
         }else if(f.scene>scene){
-            if(f.scene>pending_scene_){pending_={};pending_scene_=f.scene;}
-            if(f.scene==pending_scene_)pending_[lane(f.serial)]=Pending{f,now};
+            if(image&&image->roster&&!names::same_owner(image->roster->scope,f.identity->scope))return false;
+            if(!stage(f,now))return false;
         }
         // Old/unavailable parent does not refresh presentation. Consume the
         // exact lane's ordinal while remembering the highest overall receipt.
@@ -163,10 +185,13 @@ public:
     }
     bool on_scene(const std::optional<Presentation>& image,std::uint32_t scene,Clock::time_point now){
         prune(image);
-        if(pending_scene_&&pending_scene_<=scene){
-            auto pending=std::move(pending_);const auto generation=pending_scene_;
-            pending_={};pending_scene_=0;
-            if(image&&generation==scene)for(const auto& row:pending){
+        if(!image||!image->roster||!image->roster->complete){pending_={};return true;}
+        for(auto& bank:pending_){
+            if(!bank.scene)continue;
+            if(!names::same_owner(bank.owner,image->roster->scope)){bank={};continue;}
+            if(bank.scene>scene)continue;
+            auto pending=std::move(bank.rows);const auto generation=bank.scene;bank={};
+            if(generation==scene)for(const auto& row:pending){
                 if(!row||now<row->received||now-row->received>=std::chrono::milliseconds(name_ttl_ms))continue;
                 if(!install(row->frame,*image,row->received))return false;
             }

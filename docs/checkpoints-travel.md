@@ -161,3 +161,11 @@ still contains that save. A genuinely pre-archive legacy snapshot can use
 its already-verified cached identity and complete native group; a malformed,
 foreign, contradictory or removed-during-vote receipt may not silently take
 that path. Original save and receipt files remain untouched.
+
+After an interrupted personal-profile write, the existing closed group can
+still be restored if the only additional file is the exact unpublished
+`profile.pending` staging basename, ordinary single-link and within the
+profile size limit. Its data is neither read nor changed by the group census;
+all committed independent profile revisions and the entire immutable group
+must still match. A real extra/missing committed profile, directory, symlink,
+hard link, oversized stage or unexpected filename is not treated as recovery.

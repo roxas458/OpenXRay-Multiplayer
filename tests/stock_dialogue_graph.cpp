@@ -928,6 +928,59 @@ int main(){
         auto bad=lair;bad.graph.nodes.back().action="mod.fake";CHECK(!sd::roles(bad.graph));
         bad=lair;bad.graph.nodes[3].info=c::gas_task;CHECK(!sd::roles(bad.graph));
     }
+    {
+        namespace ps=stock_pripyat_start;
+        const auto line=[](std::string topic,std::string id,std::vector<std::string> next,std::string info={},
+            std::vector<std::string> have={},std::vector<std::string> lacks={},std::string action={},std::vector<std::string> more={}){
+            return sd::Node{id,topic+"_"+id,id,std::move(have),std::move(lacks),{},std::move(info),std::move(next),false,std::move(action),"",std::move(more)};
+        };
+        auto task=multi_frame;task.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        task.graph={ps::mission,"",0,{},{ps::mission_done},{},{
+            line(ps::mission,"0",{"1"}),line(ps::mission,"1",{"11"}),line(ps::mission,"11",{"111"}),
+            line(ps::mission,"111",{"1111"}),line(ps::mission,"1111",{"11111"}),line(ps::mission,"11111",{"111111"}),
+            line(ps::mission,"111111",{},"pri_a17_give_task_get_gauss_rifle",{},{},{},{ps::mission_done})}};
+        auto actual=multi_flag;actual.dialogue=ps::mission;actual.phrase="111111";actual.give_info="pri_a17_give_task_get_gauss_rifle";actual.label="111111";
+        actual.source_identity={"fixture","fixture","pure_original_info_sequence",actual.give_info,"0"};
+        actual.story_additions={{ps::mission_done,{&third_index,&third_data,{}}}};
+        task.effects={{"111111",actual}};task.info_reads={{ps::mission_done,false}};task.eligible.clear();
+        for(const auto& row:task.graph.nodes)task.eligible.insert(row.id);
+        CHECK(sd::valid(task)&&!sd::roles(task.graph)->at("0")&&sd::roles(task.graph)->at("1"));
+        auto op=s.begin(task,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
+        CHECK(!s.choose(task,op->token,"0",now)); // NPC instruction is never a member choice
+        auto answer=s.choose(task,op->token,"1",now);CHECK(answer&&answer->next&&answer->npc_reply=="11");
+        answer=s.choose(task,answer->next->token,"111",now);CHECK(answer&&answer->next&&answer->npc_reply=="1111");
+        answer=s.choose(task,answer->next->token,"11111",now);
+        CHECK(answer&&answer->quest&&answer->quest->give_info==actual.give_info&&answer->quest->story_additions.front().flag==ps::mission_done&&!s.active());
+        auto tampered=task;tampered.info_reads[ps::mission_done]=true;CHECK(!sd::valid(tampered));
+        auto gauss=task;const char* has="pri_a17_actor_has_gauss_rifle";const char* dead="pri_a17_recon_squad_dead";const char* injuries="pri_a17_reacon_squad_casualties";
+        gauss.graph={ps::gauss,"",0,{},{},{},{
+            line(ps::gauss,"0",{"1","2","3","4","5"}),
+            line(ps::gauss,"1",{"11"},ps::told,{has},{ps::told,dead,injuries}),line(ps::gauss,"2",{"21"},ps::told,{has,injuries},{dead,ps::told}),
+            line(ps::gauss,"3",{"31"},ps::told,{has,dead},{ps::told}),
+            line(ps::gauss,"11",{"4","5"}),line(ps::gauss,"21",{"4","5"}),line(ps::gauss,"31",{"4","5"}),
+            line(ps::gauss,"4",{"41"},{},{has,ps::told}),line(ps::gauss,"41",{"411"}),line(ps::gauss,"411",{"4111"},ps::got_gauss),line(ps::gauss,"4111",{}),
+            line(ps::gauss,"5",{"51"},{},{},{has}),line(ps::gauss,"51",{"511"}),line(ps::gauss,"511",{},{},{},{},"dialogs.break_dialog")}};
+        gauss.passive_closes={{"511",true}};gauss.info_reads={{ps::mission_done,true},{ps::recon_done,true},{ps::got_gauss,false},{has,true},{ps::told,false},{dead,false},{injuries,false}};
+        const auto recheck=[](sd::Frame& f){
+            f.eligible.clear();for(const auto& n:f.graph.nodes){
+                bool ok=true;for(const auto& k:n.have)ok&=f.info_reads.at(k);for(const auto& k:n.lacks)ok&=!f.info_reads.at(k);
+                if(ok)f.eligible.insert(n.id);
+            }
+        };
+        const auto effect=[&](const char* id,const char* grant){
+            auto d=flag;d.dialogue=ps::gauss;d.phrase=id;d.label=id;d.give_info=grant;d.source_identity={"fixture","fixture","pure_original_info",grant,"0"};
+            const auto* node=gauss.graph.get(id);d.have=node->have;d.lacks=node->lacks;return d;
+        };
+        gauss.effects={{"1",effect("1",ps::told)},{"411",effect("411",ps::got_gauss)}};recheck(gauss);
+        CHECK(sd::valid(gauss));op=s.begin(gauss,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
+        answer=s.choose(gauss,op->token,"1",now);CHECK(answer&&answer->quest&&answer->resume&&answer->quest->give_info==ps::told&&answer->npc_reply=="11");
+        auto fresh=gauss;fresh.info_reads[ps::told]=true;fresh.resumed_gives={ps::told};fresh.effects.erase("1");recheck(fresh);
+        auto next=s.resume(gauss,fresh,*answer->resume,now);CHECK(next&&next->options.size()==1&&next->options.front().id=="4");
+        answer=s.choose(fresh,next->token,"4",now);CHECK(answer&&answer->next&&answer->npc_reply=="41");
+        answer=s.choose(fresh,answer->next->token,"411",now);CHECK(answer&&answer->quest&&answer->quest->give_info==ps::got_gauss&&!s.active());
+        tampered=gauss;tampered.info_reads[ps::recon_done]=false;CHECK(!sd::valid(tampered));
+        tampered=gauss;tampered.graph.nodes[2].action="mod.fake";CHECK(!sd::roles(tampered.graph));
+    }
     // The original exact graph may give several distinct flags, then
     // disable one already-held pure source. All entries remain obligatory.
     auto mixed_sequence_frame=multi_frame;mixed_sequence_frame.graph.nodes[4].disable="old_story";

@@ -198,6 +198,7 @@ public:
         native_guest_dialogue::Verb,std::uint64_t token,std::uint8_t row);
     std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_events(const checkpoint_transfer::NativeReceipt&,const native_guest_role::LocalSource&);
     std::vector<native_guest_dialogue::Event> take_checkpoint_native_dialogue_host_events();
+    std::string checkpoint_dialogue_speaker_name(const native_guest_dialogue::Event&)const;
     void observe_checkpoint_host_dialogue(const DialogueOffer&)noexcept;
     void end_checkpoint_host_dialogue_watch()noexcept;
     std::optional<remote_dialogue_watch::Conversation> checkpoint_host_dialogue_watch(const std::optional<remote_dialogue_watch::Key>&)const;

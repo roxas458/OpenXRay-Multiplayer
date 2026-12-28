@@ -65,5 +65,9 @@ bool Endpoint::submit_checkpoint_native_gift(const native_guest_role::LocalSourc
 std::optional<remote_native_gift::Status> Endpoint::checkpoint_native_gift_view(const native_guest_role::LocalSource& owner)const{
     if(!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner)||!checkpoint_native_guest_receipt()||
        !p_->checkpoint_inventory_guest_ack(Clock::now()))return {};
-    return p_->checkpoint_motion_guest->gift.result;
+    // Window closure cannot turn an already-sent signed transfer into
+    // a fresh idle action. Pending is local presentation, never a receipt
+    // and never an encodable OP status.
+    const auto& gift=p_->checkpoint_motion_guest->gift;
+    return gift.pending?remote_native_gift::Status::pending:gift.result;
 }

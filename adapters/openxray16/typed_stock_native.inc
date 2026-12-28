@@ -1234,7 +1234,28 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
     const auto npc_label=dialogue_view::label(contact_match->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
     const auto known=canonical_info(*g_actor);if(!known)return {};
-    const auto names=available_topics(*g_actor,*contact_match->owner);if(!names||names->empty())return {};
+    auto names=available_topics(*g_actor,*contact_match->owner);if(!names)return {};
+    // Vanilla NPC-start dialogue is chosen by its live AI manager, not
+    // CharacterInfo.ActorDialogs. Admit only these two exact authored
+    // starters; a real current starter precedes the ordinary topic menu.
+    const auto start_dialog=[&]()->std::optional<std::string>{
+        if(!s->managed||!g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"pripyat")||
+           typeid(*contact_match->object)!=typeid(CAI_Stalker))return {};
+        const auto& info=contact_match->owner->CharacterInfo();
+        const auto profile=info.OXRMP_SpecificCharacterId();const auto group=info.Community().id();
+        if(!profile.c_str()||std::strcmp(profile.c_str(),stock_kovalsky::profile)||!group.c_str()||std::strcmp(group.c_str(),"army"))return {};
+        auto* matched=dynamic_cast<CAI_Stalker*>(contact_match->object);if(!matched)return {};
+        const auto actual=matched->GetStartDialog();
+        if(!actual.c_str()||!stock_pripyat_start::topic(actual.c_str()))return {};
+        return std::string(actual.c_str());
+    };
+    const auto start=start_dialog();
+    if(start){
+        if(topic&&*topic!=*start)return {};
+        if(!stock_story_queue_idle(*g_actor))return {};
+        names->clear();names->emplace_back(start->c_str());
+    }
+    if(names->empty())return {};
     const auto gb=bag(*actor,s),hb=bag(*g_actor);if(!gb||!hb)return {};
     const auto member=member_supplies(*actor,*s,*gb);
     const auto community=managed_member_community(*host);
@@ -1254,6 +1275,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
+        if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id))continue;
         if(graph->id==stock_kovalsky::topic){
             const auto& info=contact_match->owner->CharacterInfo();
             const auto profile=info.OXRMP_SpecificCharacterId();const auto faction=info.Community().id();
@@ -1266,6 +1288,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         sd::Frame frame{proof,std::move(*graph),*view,{*gb,*hb,npc_cash},{},{},{},npc_label};
         sd::PredicateReads topic_shape;const auto allowed=graph_predicate(*known,frame.info_reads,frame.graph.have,frame.graph.lacks,frame.graph.conditions,member,*gb,wallet,community,topic_shape,s->managed?contact_match->object:nullptr,frame.graph.id);
         if(!allowed)continue;
+        if(stock_pripyat_start::topic(frame.graph.id)){
+            namespace p=stock_pripyat_start;
+            const auto requires_flag=[&](const char* key,bool present){const auto read=sd::info_predicate(*known,frame.info_reads,key,present);return read&&*read;};
+            if(frame.graph.id==p::mission?!requires_flag(p::mission_done,false):
+               (!requires_flag(p::mission_done,true)||!requires_flag(p::recon_done,true)||!requires_flag(p::got_gauss,false)))continue;
+        }
         if(resume_graph){
             if(!s->managed||!sd::stageable_topic(frame.graph)||std::any_of(topic_shape.begin(),topic_shape.end(),[](const auto& read){return !read.passed;}))continue;
             // An original conversation may lose its initial topic option
@@ -1464,6 +1492,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // inspected frame. The available-topic scan, native source reads and
     // graph inspection must not race an intervening stock info change.
     if(!g_actor||g_actor!=result->story||known!=canonical_info(*g_actor))return {};
+    if(start&&(!stock_story_queue_idle(*g_actor)||start_dialog()!=start))return {};
     return result;
 }
 void quarantine(const Gate::Receipt& receipt)noexcept{
@@ -2945,7 +2974,7 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
             return {};
         });
         for(auto& line:endpoint.take_checkpoint_native_dialogue_host_events()){
-            auto speaker=endpoint.dialogue_speaker_name(line);
+            auto speaker=endpoint.checkpoint_dialogue_speaker_name(line);
             if(speaker.empty())speaker="P"+std::to_string(line.speaker);
             dialogue_hud::say(dialogue_feed::make(speaker,line.contact.npc,line.selected,false,line.npc_reply));
         }
