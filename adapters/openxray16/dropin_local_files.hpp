@@ -259,17 +259,22 @@ inline bool write_staged(const fs::path& dir,const std::string& generated,const 
 inline bool write(const fs::path& dir,const std::string& generated,const Bytes& data,bool replace=false){
     return write_staged(dir,generated,dir/(generated+".writing"),data,replace);
 }
-// A previous process may have crashed after creating a candidate stage but
-// before replacing the one mutable pointer. Its bytes do not establish an
-// export or a valid candidate and are never read, deleted or promoted here.
-inline bool interrupted_candidate_stage(const fs::path& stage,std::size_t cap){
-    if(!private_dir(stage))return false;
-    unsigned entries{};
+// A previous process may have crashed after creating a stage but before
+// publishing a transfer record. Its bytes do not establish an export or
+// valid candidate and are never read, deleted or promoted here.
+inline std::optional<std::uintmax_t> interrupted_stage_bytes(const fs::path& stage,std::uintmax_t cap){
+    if(!private_dir(stage))return {};
+    unsigned entries{};std::uintmax_t size=0;
     for(const auto& item:fs::directory_iterator(stage)){
         if(++entries>1||item.path().filename()!="payload"||!ordinary(item.path(),false)||
-           fs::hard_link_count(item.path())!=1||item.file_size()>cap)return false;
+           fs::hard_link_count(item.path())!=1)return {};
+        size=item.file_size();
+        if(size>cap)return {};
     }
-    return true;
+    return size;
+}
+inline bool interrupted_candidate_stage(const fs::path& stage,std::size_t cap){
+    return interrupted_stage_bytes(stage,cap).has_value();
 }
 inline bool write_candidate(const fs::path& dir,const Bytes& data,bool replace,const PublishLock& locked,std::size_t cap){
     if(!locked.owns(dir)||!private_dir(dir)||data.empty()||data.size()>cap)return false;

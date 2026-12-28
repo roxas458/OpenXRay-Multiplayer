@@ -406,6 +406,7 @@ CHECKS = (
     ("check_canonical_registry_checkpoint.py", "positional"),
     ("check_dropin_cache_retention.py", ""),
     ("check_candidate_stage_restart.py", ""),
+    ("check_immutable_export_restart.py", ""),
     ("check_remote_checkpoint_import.py", ""),
     ("check_remote_import_interrupted_stage.py", ""),
     ("check_remote_checkpoint_scene.py", ""),

@@ -70,6 +70,43 @@ int main(){
         f.write(reinterpret_cast<const char*>(partial_pointer.data()),partial_pointer.size());}
     CHECK(!publish(restart_dir,*blocked_restart,image)&&!discover(restart_dir));
     CHECK(io::equal_bytes(restart_dir/"candidate.bin",partial_pointer));
+    // Crash during immutable image/metadata writes; the same proven
+    // checkpoint retries using a fresh stage, never using old payloads.
+    const auto immutable_dir=temp/"immutable-restart";
+    const auto immutable_id=initialize(immutable_dir);CHECK(immutable_id&&claim(immutable_dir,*immutable_id));
+    const auto immutable=describe(profile,world,*immutable_id,base);CHECK(immutable);
+    const auto image_stage=immutable_dir/(immutable->slot+".scop.writing");
+    const auto label_stage=immutable_dir/(immutable->slot+".baseline.writing");
+    CHECK(io::make_private_leaf(image_stage)&&io::make_private_leaf(label_stage));
+    const Bytes partial_image{6,7,8,9},partial_label{4,5};
+    {std::ofstream f(image_stage/"payload",std::ios::binary);
+        f.write(reinterpret_cast<const char*>(partial_image.data()),partial_image.size());}
+    {std::ofstream f(label_stage/"payload",std::ios::binary);
+        f.write(reinterpret_cast<const char*>(partial_label.data()),partial_label.size());}
+    const auto prior_usage=cache_usage(immutable_dir,*immutable);
+    CHECK(prior_usage&&prior_usage->bytes==partial_image.size()+partial_label.size()&&!prior_usage->images&&!prior_usage->labels);
+    CHECK(!discover(immutable_dir)&&publish(immutable_dir,*immutable,image)&&verify_export(immutable_dir,*immutable));
+    CHECK(io::equal_bytes(image_stage/"payload",partial_image)&&io::equal_bytes(label_stage/"payload",partial_label));
+    CHECK(!fs::exists(immutable_dir/(immutable->slot+".scop.writing.1"))&&!fs::exists(immutable_dir/(immutable->slot+".baseline.writing.1")));
+    // An interrupted retirement receipt cannot be interpreted as retired.
+    // Once the next actual commit completes, seal under the publisher lock.
+    const auto retire_stage=immutable_dir/(immutable->slot+".retired.writing");
+    CHECK(io::make_private_leaf(retire_stage));
+    {std::ofstream f(retire_stage/"payload",std::ios::binary);f.put('x');}
+    auto next_immutable_base=base;++next_immutable_base.generation;
+    const auto next_immutable=describe(profile,world,*immutable_id,next_immutable_base);CHECK(next_immutable);
+    CHECK(publish(immutable_dir,*next_immutable,image));
+    const auto retired_record=dropin_local::detail::retirement_marker(immutable_dir/(immutable->slot+".retired"));
+    CHECK(retired_record&&same(*retired_record,*immutable)&&fs::file_size(retire_stage/"payload")==1);
+    // Exact staged names with unknown children remain fenced.
+    ++next_immutable_base.generation;
+    const auto blocked_immutable=describe(profile,world,*immutable_id,next_immutable_base);CHECK(blocked_immutable);
+    const auto bad_stage=immutable_dir/(blocked_immutable->slot+".scop.writing");
+    CHECK(io::make_private_leaf(bad_stage));
+    {std::ofstream f(bad_stage/"unknown");f.put('x');}
+    CHECK(!publish(immutable_dir,*blocked_immutable,image)&&fs::exists(bad_stage/"unknown"));
+    const auto unchanged_immutable=discover(immutable_dir);
+    CHECK(unchanged_immutable&&same(*unchanged_immutable,*next_immutable));
     CHECK(!read(trusted,profile,base));CHECK(!discover(trusted));CHECK(publish(trusted,*m,image));CHECK(publish(trusted,*m,image));
     auto d=discover(trusted);CHECK(d&&same(*d,*m)&&verify_export(trusted,*d));auto r=read(trusted,profile,base);CHECK(r&&same(*r,*m));
     auto b2=base;++b2.generation;CHECK(!read(trusted,profile,b2));auto p2=profile;p2.adapter="openxray16:Jupiter";CHECK(!read(trusted,p2,base));

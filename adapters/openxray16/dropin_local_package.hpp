@@ -157,6 +157,38 @@ inline bool owned_stem(const std::string& base){
     }
     return p==base.size()&&cols[1]<=UINT32_MAX;
 }
+// Only recognize our canonical generated transfer stages including the
+// bounded alternate suffixes. They are never published export evidence.
+inline std::optional<std::uintmax_t> export_stage_cap(std::string_view leaf){
+    const auto at=leaf.rfind(".writing");if(at==std::string_view::npos)return {};
+    const auto suffix=leaf.substr(at+8);
+    if(!suffix.empty()&&!(suffix.size()==2&&suffix[0]=='.'&&suffix[1]>='1'&&suffix[1]<='9')&&
+       !(suffix.size()==3&&suffix[0]=='.'&&suffix[1]=='1'&&suffix[2]>='0'&&suffix[2]<='5'))return {};
+    const fs::path final{std::string(leaf.substr(0,at))};
+    if(final=="candidate.bin")return format::max_bytes;
+    if(!owned_stem(final.stem().string()))return {};
+    if(final.extension()==".scop")return checkpoint_size::compressed_max+checkpoint_size::header_bytes;
+    if(final.extension()==".baseline")return format::max_bytes;
+    if(final.extension()==".retired")return format::max_bytes+8;
+    return {};
+}
+// An immutable retry must create a NEW private stage under the same real
+// publisher lock. Preserve abandoned bytes and never overwrite a final.
+inline bool write_export(const fs::path& dir,const std::string& generated,const Bytes& data,const io::PublishLock& locked){
+    if(!locked.owns(dir)||!io::private_dir(dir)||data.empty()||fs::path(generated).filename().string()!=generated||
+       generated=="candidate.bin")return false;
+    const auto cap=export_stage_cap(generated+".writing");
+    if(!cap||data.size()>*cap||fs::exists(fs::symlink_status(dir/generated)))return false;
+    for(unsigned attempt=0;attempt<16;++attempt){
+        auto name=generated+".writing";if(attempt)name+="."+std::to_string(attempt);
+        const auto stage=dir/name;std::error_code ec;
+        const auto status=fs::symlink_status(stage,ec);
+        if(status.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory))
+            return io::write_staged(dir,generated,stage,data,false);
+        if(ec||!io::interrupted_stage_bytes(stage,*cap))return false;
+    }
+    return false;
+}
 inline bool fits(std::uintmax_t used,unsigned images,unsigned labels,bool old_image,bool old_meta,
                  std::uint64_t image_bytes,std::uintmax_t free)noexcept{
     if(used>export_capacity||!checkpoint_size::valid_image(image_bytes)||images>max_exports||labels>max_exports)return false;
@@ -175,6 +207,12 @@ inline std::optional<CacheUsage> cache_usage(const fs::path& dir,const Manifest&
     CacheUsage u{};unsigned scanned=0;
     for(const auto& e:fs::directory_iterator(dir)){
         if(++scanned>1024)return {};
+        if(const auto cap=export_stage_cap(e.path().filename().string())){
+            const auto partial=io::interrupted_stage_bytes(e.path(),*cap);
+            if(!partial||*partial>UINTMAX_MAX-u.bytes)return {};
+            u.bytes+=*partial;
+            continue; // bytes only; not a usable image or retirement proof
+        }
         const auto ext=e.path().extension();
         if(ext!=".scop"&&ext!=".baseline"&&ext!=".retired")continue;
         const auto stem=e.path().stem().string();if(!owned_stem(stem))continue;
@@ -258,14 +296,16 @@ inline std::optional<Disposable> inspect_disposable(const fs::path& dir,const st
     return Disposable{*m,has_image?fs::file_size(image):0,has_label?fs::file_size(label):0,
         has_marker?fs::file_size(retired):0,!has_marker};
 }
-inline bool write_retirement(const fs::path& dir,const Manifest& m){
+inline bool write_retirement(const fs::path& dir,const Manifest& m,const io::PublishLock& publisher){
+    if(!publisher.owns(dir))return false;
     const auto file=dir/(m.slot+".retired");if(fs::exists(fs::symlink_status(file))){
         const auto prior=retirement_marker(file);return prior&&same(*prior,m);
     }
-    if(!io::write(dir,m.slot+".retired",retirement_marker(m)))return false;
+    if(!write_export(dir,m.slot+".retired",retirement_marker(m),publisher))return false;
     const auto written=retirement_marker(file);return written&&same(*written,m);
 }
-inline bool remove_verified_cache(const fs::path& dir,const Disposable& planned,const Manifest& current,const Manifest& incoming){
+inline bool remove_verified_cache(const fs::path& dir,const Disposable& planned,const Manifest& current,const Manifest& incoming,const io::PublishLock& publisher){
+    if(!publisher.owns(dir))return false;
     const auto live=discover_unlocked(dir);
     if(!live||!same(*live,current))return false;
     const auto exact=inspect_disposable(dir,planned.manifest.slot,current,incoming);
@@ -273,7 +313,7 @@ inline bool remove_verified_cache(const fs::path& dir,const Disposable& planned,
        exact->label_bytes!=planned.label_bytes||exact->marker_bytes!=planned.marker_bytes)return false;
     // Seal a known obsolete pair before unlinking it, so a process exit
     // cannot turn the remaining half into an unknown file we later guess at.
-    if(!write_retirement(dir,exact->manifest))return false;
+    if(!write_retirement(dir,exact->manifest,publisher))return false;
     const auto& m=exact->manifest;
     if(m.slot==current.slot||m.slot==incoming.slot)return false;
     const auto image=dir/(m.slot+".scop"),label=dir/(m.slot+".baseline"),receipt=dir/(m.slot+".retired");
@@ -323,10 +363,10 @@ inline bool reclaim_cache(const fs::path& dir,const Manifest& incoming,const io:
     // when an unknown file, in-use read or disk space shortage still blocks
     // admission even if all known obsolete exports were gone.
     if(!room_after(projected,incoming))return false;
-    for(std::size_t n=0;n<count;++n)if(!remove_verified_cache(dir,possible[n],*current,incoming))return false;
+    for(std::size_t n=0;n<count;++n)if(!remove_verified_cache(dir,possible[n],*current,incoming,publisher))return false;
     return room(dir,incoming);
 }
-inline void remember_retirement(const fs::path& dir,const Manifest& previous,const Manifest& current)noexcept{
+inline void remember_retirement(const fs::path& dir,const Manifest& previous,const Manifest& current,const io::PublishLock& publisher)noexcept{
     try{
         if(previous.slot==current.slot||!same_cache_campaign(previous,current))return;
         const auto live=discover_unlocked(dir);if(!live||!same(*live,current))return;
@@ -334,7 +374,7 @@ inline void remember_retirement(const fs::path& dir,const Manifest& previous,con
         if(!exact||!same(*exact,previous)||!verify_cache_image(dir/(previous.slot+".scop"),previous))return;
         // Only reached AFTER the verified new candidate is atomically written.
         // Failure to record retirement leaves that old pair intact.
-        (void)write_retirement(dir,previous);
+        (void)write_retirement(dir,previous,publisher);
     }catch(...){}
 }
 }
@@ -357,15 +397,15 @@ inline bool publish(const fs::path& dir,const Manifest& m,const party_disk::Pinn
         const auto* body=image->bytes.data()+sizeof(h);const auto n=image->bytes.size()-sizeof(h);
         const auto file=dir/(m.slot+".scop");
         if(fs::exists(fs::symlink_status(file))){if(!detail::single_cache_file(file)||!checkpoint_file::verify(file,h,body,n))return false;}
-        else if(!io::write(dir,m.slot+".scop",image->bytes)||!detail::single_cache_file(file)||
+        else if(!write_export(dir,m.slot+".scop",image->bytes,locked)||!detail::single_cache_file(file)||
             !checkpoint_file::verify(file,h,body,n)){if(why)*why=ExportError::disk;return false;}
         const auto blob=format::encode(m);
-        if(!io::write(dir,m.slot+".baseline",blob)){
+        if(!write_export(dir,m.slot+".baseline",blob,locked)){
             const auto prior=detail::read_unlocked(dir,m.target,m.base);if(!prior||!same(*prior,m))return false;
         }
         if(old&&same(*old,m)){if(why)*why=ExportError::none;return true;}
         const bool ok=io::write_candidate(dir,blob,exists,locked,format::max_bytes);
-        if(ok&&old)detail::remember_retirement(dir,*old,m);
+        if(ok&&old)detail::remember_retirement(dir,*old,m,locked);
         if(why)*why=ok?ExportError::none:ExportError::disk;
         return ok;
     }catch(...){if(why)*why=ExportError::disk;return false;}
