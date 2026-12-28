@@ -225,6 +225,27 @@ int main(){
     CHECK(!rm::wire::decode(native_bytes.data(),native_bytes.size()-1));
     native_bytes[3]=9;CHECK(!rm::wire::decode(native_bytes.data(),native_bytes.size()));
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
+    // Check the production capped prefix against the old complete sort,
+    // including distance ties across all 256 rows, widely separated party
+    // centers and coordinate extrema. The complete input must not change.
+    {
+        npc_scene::Rows dense;
+        for(std::uint64_t id=1;id<=max_campaign_agents;++id)
+            dense.push_back({id,19,{id%2?100:-100,int(id%17)*10,id%3?100:-100},0});
+        const auto unmodified=dense;
+        for(const auto center:std::array<corpse_pose::Position,3>{{{0,0,0},{100000000,-100000000,100000000},{-100000000,100000000,-100000000}}}){
+            auto reference=dense;
+            const auto distance=[&](const npc_scene::Row& r){return corpse_pose::distance_cm2(center,r.cm);};
+            std::sort(reference.begin(),reference.end(),[&](const auto& a,const auto& b){
+                const auto x=distance(a),y=distance(b);return x==y?a.id<b.id:x<y;});
+            reference.resize(rs::max_living);
+            std::sort(reference.begin(),reference.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+            CHECK(rs::nearest_living(dense,center)==reference&&dense==unmodified);
+        }
+        CHECK(rs::nearest_living({},{}).empty());
+        const npc_scene::Rows few{{17,19,{1,2,3},0},{19,19,{4,5,6},0}};
+        CHECK(rs::nearest_living(few,{1,2,3})==few);
+    }
     rs::Frame scene_request{rs::Op::subscribe,checkpoint,2,1,grant};scene_request.tag.fill(0x5a);
     const auto request_bytes=rs::wire::encode(scene_request);
     CHECK(rs::wire::decode(request_bytes.data(),request_bytes.size())&&rs::channel(scene_request.op)==0);

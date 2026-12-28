@@ -78,13 +78,7 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                 // Local relevance is computed from this real independently
                 // solved owner, not a peer-declared viewpoint. Keep all life
                 // rows; only the expensive living mesh subset is budgeted.
-                auto nearest=actual;const auto pos=lane.sample.body.position;
-                auto dist=[&](const npc_scene::Row& r){double square=0;for(unsigned i=0;i<3;++i){
-                    const auto delta=double(r.cm[i])-double(pos[i]);square+=delta*delta;}return square;};
-                std::sort(nearest.begin(),nearest.end(),[&](const auto& a,const auto& b){
-                    const auto x=dist(a),y=dist(b);return x==y?a.id<b.id:x<y;});
-                if(nearest.size()>rs::max_living)nearest.resize(rs::max_living);
-                std::sort(nearest.begin(),nearest.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+                auto nearest=rs::nearest_living(actual,lane.sample.body.position);
                 frame.living=std::move(nearest);frame.host=host;frame.host_animation=animation;
                 if(host&&party_gadget::valid(host_gadgets))frame.host_gadgets=host_gadgets;
             }

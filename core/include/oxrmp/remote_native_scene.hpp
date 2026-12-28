@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/checkpoint_transfer.hpp"
+#include "oxrmp/ranked_prefix.hpp"
 #include "oxrmp/native_guest_motion_input.hpp"
 #include "oxrmp/native_agent_roster.hpp"
 #include "oxrmp/npc_scene.hpp"
@@ -17,6 +18,22 @@ using Clock=std::chrono::steady_clock;
 using Digest=checkpoint_transfer::Digest;
 constexpr auto period=std::chrono::milliseconds(200);
 constexpr std::size_t max_living=40;
+// The production source has already validated each actual living row. Rank
+// only its bounded presentation subset, computing the same three-axis
+// squared distance exactly once per real recipient/row instead of on every
+// sort comparison. Keep the existing ID tie order and final wire ID order;
+// neither the full roster nor its incarnation/life history is affected.
+inline npc_scene::Rows nearest_living(const npc_scene::Rows& actual,const corpse_pose::Position& center){
+    using Near=std::pair<double,const npc_scene::Row*>;
+    std::vector<Near> nearby;nearby.reserve(actual.size());
+    for(const auto& row:actual)nearby.emplace_back(corpse_pose::distance_cm2(center,row.cm),&row);
+    ranked_prefix(nearby,max_living,[](const Near& a,const Near& b){
+        return std::tie(a.first,a.second->id)<std::tie(b.first,b.second->id);});
+    npc_scene::Rows out;out.reserve(nearby.size());
+    for(const auto& entry:nearby)out.push_back(*entry.second);
+    std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    return out;
+}
 enum class Op:std::uint8_t {subscribe=1,snapshot=2};
 struct CyclePresentation {native_npc_perception::View view;std::uint16_t age_ms{};};
 struct DetailProjection {

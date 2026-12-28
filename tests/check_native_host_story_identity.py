@@ -64,9 +64,17 @@ assert 'object = m_server_creator(section);' in (e/'src/xrServerEntities/object_
 assert 'obj.Local()' in source and 'obj.is_spawned()' in source and 'obj.spawn_time()' in source
 assert 'bool(living->g_Alive())!=npc->g_Alive()' in source and 'npc->get_killer_id()!=UINT16_MAX' in source
 assert 'Level().IsServer()||!psNET_direct_connect||!IsGameTypeSingle()' in source
-assert 'for(const auto& [id,entity]:host.entities)' in source and 'actual.emplace(id,*witness)' in source
+# The pinned server stores unique keys in one of two map implementations;
+# direct exact comparison with the admitted map plus cardinality is therefore
+# equivalent to rebuilding a second tree of identical NativeBirth rows.
+server=(stock/'xrServer.h').read_text()
+assert 'using xrS_entities = xr_unordered_map<u16, CSE_Abstract*>;' in server
+assert 'using xrS_entities = xr_map<u16, CSE_Abstract*>;' in server
+assert 'for(const auto& [id,entity]:host.entities)' in source and 'const auto expected=admitted.find(id);' in source
+assert 'expected==admitted.end()||!(expected->second==*witness)' in source and '++actual_count;' in source
+assert 'if(actual_count!=admitted.size())return false;' in source
 assert 'for(const auto& [id,row]:sim.objects().objects())' in source and 'dynamic_cast<const CSE_ALifeDynamicObject*>(it->second)!=row' in source
-assert 'return actual==admitted' in source
+assert '!admitted.count(id)' in source and 'std::map<std::uint16_t,campaign_view::NativeBirth> actual;' not in source
 group=(stock/'alife_online_offline_group.cpp').read_text()
 assert 'alife().graph().level().remove(object)' in group and 'alife().add_online((*I).second, false)' in group
 assert 'object->m_bOnline = true;' in (stock/'alife_switch_manager.cpp').read_text()

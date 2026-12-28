@@ -105,6 +105,7 @@ CHECKS = (
     ("check_stock_story_life_source.py", ""),
     ("check_checkpoint_native_load_vote_source.py", ""),
     ("check_checkpoint_native_scene_source.py", ""),
+    ("check_ranked_prefix_source.py", ""),
     ("check_checkpoint_host_stock_animation.py", "flag"),
     ("check_checkpoint_native_gadgets.py", "flag"),
     ("check_checkpoint_native_weather_source.py", ""),

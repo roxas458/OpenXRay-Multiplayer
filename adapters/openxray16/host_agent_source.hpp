@@ -142,7 +142,11 @@ struct HostAgentSource {
            Level().CurrentControlEntity()!=g_actor||host.GetServerClient()!=&local||
            !local.flags.bLocal||!local.flags.bConnected||host.entities.size()>8192||
            sim.objects().objects().size()>=UINT16_MAX)return false;
-        std::map<std::uint16_t,campaign_view::NativeBirth> actual;
+        // Both actual host map variants have unique keys. Compare every
+        // reborrowed birth directly with the admitted scene and verify the
+        // count: identical set membership without rebuilding/allocating a
+        // second tree on each 100ms owner census.
+        std::size_t actual_count=0;
         for(const auto& [id,entity]:host.entities){
             if(!entity||entity->ID!=id)return false;
             const auto kind=census_kind(entity->m_tClassID);
@@ -153,8 +157,11 @@ struct HostAgentSource {
             auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(id));
             if(!census_entity(*entity,*kind)||!obj||host.ID_to_entity(id)!=entity)return false;
             const auto witness=birth(*obj,*kind==AgentKind::stalker);
-            if(!witness||!actual.emplace(id,*witness).second)return false;
+            const auto expected=admitted.find(id);
+            if(!witness||expected==admitted.end()||!(expected->second==*witness))return false;
+            ++actual_count;
         }
+        if(actual_count!=admitted.size())return false;
         // Group members may be removed from CALifeGraphRegistry::level()
         // while still online. The global ALife object registry is the actual
         // canonical source, not a graph-node approximation or a group count.
@@ -163,9 +170,9 @@ struct HostAgentSource {
             if(!row->m_bOnline||!row->m_bALifeControl||!census_kind(row->m_tClassID))continue;
             if(row->s_flags.test(M_SPAWN_OBJECT_PHANTOM))return false;
             const auto it=host.entities.find(id);
-            if(it==host.entities.end()||dynamic_cast<const CSE_ALifeDynamicObject*>(it->second)!=row||!actual.count(id))return false;
+            if(it==host.entities.end()||dynamic_cast<const CSE_ALifeDynamicObject*>(it->second)!=row||!admitted.count(id))return false;
         }
-        return actual==admitted;
+        return true;
     }
 };
 }
