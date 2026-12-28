@@ -114,6 +114,10 @@ int main(){
  auto lines=wrap("P3: one two three four",8,2,width);
  TEST(lines.size()==2&&lines[0]=="P3: one"&&lines[1]=="two t...");
  for(auto& row:wrap(utf,8,2,width))TEST(valid_utf8(row)&&width(row)<=8);
+ // Regression: a font whose complete width is not the sum of its
+ // isolated glyph widths must never submit a clipped ellipsis/last glyph.
+ auto nonadditive=[&](std::string_view text){return width(text)+float(text.size()>1?2:0);};
+ for(const auto& row:wrap("P3: one two three four",8,3,nonadditive))TEST(nonadditive(row)<=8);
  TEST(wrap("a",0,3,width).empty());TEST(wrap(utf,12,0,width).empty());
  { using oxrmp::dialogue_hud_style::metrics;
    const auto wide=metrics(1920,1080,22,false),replies=metrics(1920,1080,22,true);
@@ -127,6 +131,14 @@ int main(){
      TEST(m.rows(after)<m.rows(m.top));
    }
    TEST(metrics(120,80,20,false).rows(0)==0);
+   for(const auto dims:{std::pair<float,float>{1920,1080},{1280,720},{640,480},{320,240},{3440,1440}}){
+     for(bool watching:{false,true}){
+       const auto r=oxrmp::dialogue_hud_style::managed_regions(dims.first,dims.second,20.f,8,watching);
+       TEST(r.speech.limit+r.speech.gap<=r.lower.top+.001f);
+       TEST(r.lower.limit<=dims.second&&r.lower.rows(r.lower.top)>0);
+       TEST(r.speech.bottom(r.speech.top,r.speech.rows(r.speech.top))<=r.lower.top);
+     }
+   }
  }
  std::cout<<"bounded dialogue labels, Russian legacy/UTF-8, wrapping and notice lifecycle: pass\n";
 }

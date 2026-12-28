@@ -4,6 +4,7 @@
 #include "dialogue_input.hpp"
 #include "dialogue_feed.hpp"
 #include "dialogue_hud_style.hpp"
+#include "dialogue_card_skin.hpp"
 #include "xrUICore/XML/UITextureMaster.h"
 #include "journal_view.hpp"
 #include "Include/xrRender/UIShader.h"
@@ -99,7 +100,7 @@ bool shortcut(const DialogueOffer& offer,unsigned key,bool eligible,Choose choos
  }
  return true;
 }
-inline void draw(IUIShader& shader){
+inline void draw(IUIShader& shader,bool watching=false){
  auto data=display().load();if(!data){painted().clear();return;}
  auto* font=UI().Font().pFontLetterica16Russian;
  if(!font||!GEnv.UIRender||!shader.inited()||Device.dwWidth<160||Device.dwHeight<100){painted().clear();return;}
@@ -108,8 +109,9 @@ inline void draw(IUIShader& shader){
  // cached engine texture is borrowed only for this native owner draw. Mods
  // without this stock ID retain the compact charcoal beveled fallback.
  const bool reveal=!data->options.empty()&&pInput&&pInput->iGetAsyncKeyState(SDL_SCANCODE_LALT);
- const auto geometry=dialogue_hud_style::metrics(float(Device.dwWidth),float(Device.dwHeight),
+ auto geometry=dialogue_hud_style::metrics(float(Device.dwWidth),float(Device.dwHeight),
     font->CurrentHeight_()+3.f,reveal);
+ if(watching)geometry.limit=std::min(geometry.limit,float(Device.dwHeight)*.46f-geometry.gap);
  const float left=geometry.left,right=geometry.right,pad=geometry.pad,h=geometry.line;
  const float lineWidth=geometry.text_width();
  if(lineWidth<=0.f||!geometry.rows(geometry.top)){painted().clear();return;}
@@ -176,66 +178,8 @@ inline void draw(IUIShader& shader){
   Card hint;hint.accent=0xb3ad82u;menu_title(hint);commit(std::move(hint));
  }
  if(cards.empty()){painted().clear();return;}
- auto& render=*GEnv.UIRender;
- ui_shader nativeFrame;
- Frect atlas{};Fvector2 textureSize{};
- const shared_str frameId("ui_inGame2_message_box");
- // Stock CUITextureMaster caches the shader under the game's own lifetime.
- // ItemExist prevents a missing modded texture from invoking FindItem's assert.
- const bool nativeSkin=CUITextureMaster::ItemExist(frameId)&&
-    CUITextureMaster::InitTexture(frameId,shared_str("hud\default"),nativeFrame,atlas)&&
-    nativeFrame->inited()&&nativeFrame->GetBaseTextureResolution(textureSize)&&
-    std::isfinite(textureSize.x)&&std::isfinite(textureSize.y)&&textureSize.x>0&&textureSize.y>0&&
-    atlas.x1>=0&&atlas.y1>=0&&atlas.x2<=textureSize.x&&atlas.y2<=textureSize.y&&atlas.width()>4&&atlas.height()>4;
- auto opacity=[](unsigned a,u32 c){return (((c>>24)*std::min(a,255u)/255u)<<24)|(c&0xffffffu);};
- auto quad=[&](float x1,float y1,float x2,float y2,u32 ink,float u1=0,float v1=0,float u2=0,float v2=0){
-  if(x2<=x1||y2<=y1)return;
-  auto p=[&](float x,float y,float u,float v){render.PushPoint(x,y,0,ink,u,v);};
-  p(x1,y1,u1,v1);p(x2,y1,u2,v1);p(x1,y2,u1,v2);p(x2,y1,u2,v1);p(x2,y2,u2,v2);p(x1,y2,u1,v2);
- };
- for(const auto& card:cards){
-  const float top=card.top,bottom=card.bottom;
-  const float bevel=std::clamp(geometry.scale*11.f,4.f,pad);
-  if(nativeSkin){
-   // Nine-slice the original metal notification background. Corners are
-   // preserved even for one-line notices and different aspect ratios.
-   const float sourceX=std::min(24.f,atlas.width()*.22f),sourceY=std::min(24.f,atlas.height()*.22f);
-   const float bx=std::min(bevel,(right-left)*.22f),by=std::min(bevel,(bottom-top)*.22f);
-   const float x[4]={left,left+bx,right-bx,right},y[4]={top,top+by,bottom-by,bottom};
-   const float u[4]={(atlas.x1+.5f)/textureSize.x,(atlas.x1+sourceX)/textureSize.x,
-        (atlas.x2-sourceX)/textureSize.x,(atlas.x2-.5f)/textureSize.x};
-   const float v[4]={(atlas.y1+.5f)/textureSize.y,(atlas.y1+sourceY)/textureSize.y,
-        (atlas.y2-sourceY)/textureSize.y,(atlas.y2-.5f)/textureSize.y};
-   render.SetShader(*nativeFrame);render.StartPrimitive(54,IUIRender::ptTriList,UI().m_currentPointType);
-   for(unsigned j=0;j<3;++j)for(unsigned i=0;i<3;++i)
-    quad(x[i],y[j],x[i+1],y[j+1],opacity(card.alpha,0xf8ffffffu),u[i],v[j],u[i+1],v[j+1]);
-   render.FlushPrimitive();
-  }
-  render.SetShader(shader);render.StartPrimitive(72,IUIRender::ptTriList,UI().m_currentPointType);
-  if(!nativeSkin){
-   // Missing/renamed stock texture: charcoal recessed steel, no flat green
-   // panel. All components fade with the card's original speech lifetime.
-   quad(left-1,top-1,right+1,bottom+1,opacity(card.alpha,0xe20c0d0cu));
-   quad(left,top,right,bottom,opacity(card.alpha,0xe9424140u));
-   quad(left+1,top+1,right-1,bottom-1,opacity(card.alpha,0xf2262523u));
-   quad(left+2,top+2,right-2,top+3,opacity(card.alpha,0xf2757067u));
-   quad(left+2,top+2,left+3,bottom-2,opacity(card.alpha,0xcc595750u));
-   quad(right-3,top+2,right-2,bottom-2,opacity(card.alpha,0xcc111211u));
-   quad(left+2,bottom-3,right-2,bottom-2,opacity(card.alpha,0xdd0c0d0cu));
-   quad(left+4,top+4,right-4,bottom-4,opacity(card.alpha,0xc9171716u));
-  }else{
-   // Keep the frame's stock scratches visible under a subtle matte inset.
-   quad(left+bevel*.8f,top+bevel*.8f,right-bevel*.8f,bottom-bevel*.8f,opacity(card.alpha,0x78151514u));
-  }
-  const float rule=top+pad+h*float(card.headings)-2.f;
-  if(card.headings&&card.headings<card.lines.size())
-   quad(left+pad,rule,right-pad,rule+std::max(1.f,geometry.scale),opacity(card.alpha,0x668d7960u));
-  // Small amber/steel indicator like the original PDA, not a wide color bar.
-  const float markerY=top+std::max(3.f,bevel*.55f);
-  quad(left+pad,markerY,left+pad+std::min(26.f*geometry.scale,(right-left)*.12f),
-       markerY+std::max(1.f,geometry.scale*1.6f),opacity(card.alpha,0xf0000000u|card.accent));
-  render.FlushPrimitive();
- }
+ dialogue_card_skin::Skin skin(&shader);
+ for(const auto& card:cards)skin.draw(geometry,card.top,card.bottom,card.alpha,card.accent,card.headings,card.lines.size());
  const auto oldColor=font->GetColor();const auto oldAlign=OXRMP_Alignment(*font);font->SetAligment(CGameFont::alLeft);
  for(const auto& card:cards){
   float y=card.top+pad;

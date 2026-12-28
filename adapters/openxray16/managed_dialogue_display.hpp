@@ -1,6 +1,7 @@
 #pragma once
 #include "managed_dialogue_panel.hpp"
 #include "observer_action_display.hpp"
+#include "dialogue_card_skin.hpp"
 #include <chrono>
 namespace oxrmp::managed_dialogue_display {
 inline dialogue_input::Frame input_frame(){
@@ -10,55 +11,61 @@ inline dialogue_input::Frame input_frame(){
 inline void draw(managed_dialogue_panel::Panel& panel,bool speech_only=false){
     panel.painted(0,0,{});
     auto* font=UI().Font().pFontLetterica18Russian;
-    if(!font||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
-    const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();const auto old=font->GetColor();
-    const float w=std::min(550.f,float(Device.dwWidth)*.55f),x=float(Device.dwWidth)-w-20.f,h=std::max(14.f,font->CurrentHeight_()+3.f);
-    auto width=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
-    auto line=[&](std::string_view text,float& y,float end,std::size_t rows=2){
-        for(const auto& part:dialogue_view::wrap(text,w,rows,width)){
-            if(y+h>end)return;
-            const auto bytes=journal_view::font_bytes(part,multi,ru);font->Out(x,y,"%s",bytes.c_str());y+=h;
-        }
-    };
-    float y=20.f;const auto top=float(Device.dwHeight)*.42f;
-    font->SetColor(0xffe6d9ba);
+    if(!font||!GEnv.UIRender||(!panel.ready()&&!panel.has_speech())||Device.dwWidth<320||Device.dwHeight<240)return;
+    const bool ru=observer_action_display::russian();
+    const auto regions=dialogue_hud_style::managed_regions(float(Device.dwWidth),float(Device.dwHeight),
+        font->CurrentHeight_()+3.f,panel.active()&&!speech_only?panel.view()->options.size():0,speech_only);
+    const auto& speech=regions.speech;const auto& lower=regions.lower;
+    dialogue_card_skin::Skin skin;
+    float y=speech.top;const auto now=input_frame().time;
     // Verified accepted speech only, never local optimistic button text.
     for(auto it=panel.lines().rbegin();it!=panel.lines().rend();++it){
+        if(now<it->received||now-it->received>=9500)continue;
+        if(speech.rows(y)<2)break;
+        const auto age=now-it->received;
+        const auto alpha=age<=8200?255u:unsigned(std::max<std::uint64_t>(1,255*(9500-age)/1300));
         const auto& e=it->event;
         const auto speaker=e.speaker==1?std::string(journal_view::tr(ru,"Host",u8"Хост")):e.speaker==e.ack.scope.token.peer?
             std::string(journal_view::tr(ru,"You",u8"Вы")):"P"+std::to_string(e.speaker);
-        line(speaker+" > "+e.contact.npc+": "+e.selected,y,top);
-        if(!e.npc_reply.empty())line(e.contact.npc+": "+e.npc_reply,y,top);
+        dialogue_card_skin::Card card(alpha);
+        card.add(*font,ru,speaker+" > "+e.contact.npc,speech,y,0xffc97du,speech.rows(y)>2?2:1);
+        card.heading();
+        // A sender alone is not a displayed conversation.
+        if(!card.headings()||!card.add(*font,ru,e.selected,speech,y,0xffe8d0u,4))continue;
+        if(!e.npc_reply.empty())card.add(*font,ru,e.contact.npc+": "+e.npc_reply,speech,y,0xe3c7a6u,3);
+        y=card.draw(skin,*font,speech,y);
     }
-    // Actual own committed wallet delta (including before stock close), signed only to the requesting
-    // role. Preserve public accepted speech exactly as in original dialogue.
+    // Actual own committed wallet delta, signed only to the requesting role.
     if(panel.ready()&&panel.view()->wallet){const auto& money=*panel.view()->wallet;
-        font->SetColor(0xfff0b765);
-        line(std::string(money.paid?journal_view::tr(ru,"Paid: ",u8"Отдано: "):journal_view::tr(ru,"Received: ",u8"Получено: "))+
-            std::to_string(money.amount)+journal_view::tr(ru," RUB",u8" руб."),y,top,1);
+        dialogue_card_skin::Card card;
+        card.add(*font,ru,std::string(money.paid?journal_view::tr(ru,"Paid: ",u8"Отдано: "):journal_view::tr(ru,"Received: ",u8"Получено: "))+
+            std::to_string(money.amount)+journal_view::tr(ru," RUB",u8" руб."),speech,y,0xf0b765u,1);
+        card.draw(skin,*font,speech,y);
     }
-    if(speech_only){font->SetColor(old);return;} // a voluntary watcher has no reply input
-    if(!panel.ready()){font->SetColor(old);return;} // speech-only frame never admits reply keys
-    y=std::max(top,float(Device.dwHeight)*.45f);const auto bottom=float(Device.dwHeight)-12.f;
+    if(speech_only)return; // a voluntary watcher has no reply input
+    if(!panel.ready())return; // speech-only frame never admits reply keys
+    dialogue_card_skin::Card menu(255,0xb3ad82u);
     if(panel.active()){
-        const auto& current=*panel.view();font->SetColor(0xfff0dfab);
-        y=std::max(8.f,std::min(y,bottom-h*float(current.options.size()+2)));
-        line(current.contact.npc,y,bottom,1);
-        std::size_t visible=0;for(std::size_t i=0;i<current.options.size()&&y+h<=bottom;++i){
-            const auto prior=y;line(std::to_string(i+1)+". "+current.options[i],y,bottom,1);if(y==prior)break;++visible;
+        const auto& current=*panel.view();
+        menu.add(*font,ru,current.contact.npc,lower,lower.top,0xffd69au,1);menu.heading();
+        std::size_t visible=0;
+        for(std::size_t i=0;i<current.options.size();++i){
+            if(!menu.add(*font,ru,std::to_string(i+1)+". "+current.options[i],lower,lower.top,0xffe8d0u,1))break;
+            ++visible;
         }
+        menu.add(*font,ru,journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),lower,lower.top,0xbbab92u,1);
+        menu.draw(skin,*font,lower,lower.top);
         panel.painted(current.token,visible,input_frame());
-        line(journal_view::tr(ru,"Esc: end conversation",u8"Esc: завершить разговор"),y,bottom,1);
     }else{
         const auto status=panel.view()->status;
         if(status==native_guest_dialogue::Status::recovery)
-            line(journal_view::tr(ru,"Shared recovery required. Do not retry the dialogue.",u8"Требуется общее восстановление. Не повторяйте диалог."),y,bottom);
+            menu.add(*font,ru,journal_view::tr(ru,"Shared recovery required. Do not retry the dialogue.",u8"Требуется общее восстановление. Не повторяйте диалог."),lower,lower.top,0xe2d6c6u,2);
         else{
             if(status==native_guest_dialogue::Status::denied||status==native_guest_dialogue::Status::stale)
-                line(journal_view::tr(ru,"Dialogue unavailable. Wait for inventory actions or move closer and try again.",u8"Диалог недоступен. Дождитесь ответа на действие с предметом или подойдите ближе."),y,bottom);
-            line(journal_view::tr(ru,"E: talk to nearby NPC",u8"E: поговорить с NPC рядом"),y,bottom);
+                menu.add(*font,ru,journal_view::tr(ru,"Dialogue unavailable. Wait for inventory actions or move closer and try again.",u8"Диалог недоступен. Дождитесь ответа на действие с предметом или подойдите ближе."),lower,lower.top,0xe2d6c6u,2);
+            menu.add(*font,ru,journal_view::tr(ru,"E: talk to nearby NPC",u8"E: поговорить с NPC рядом"),lower,lower.top,0xffd69au,1);
         }
+        menu.draw(skin,*font,lower,lower.top);
     }
-    font->SetColor(old);
 }
 }

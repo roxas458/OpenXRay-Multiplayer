@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -111,20 +112,29 @@ public:
 };
 // Fit and elide safely by whole Unicode scalars, without guessing bitmap glyph widths.
 template<class Width> std::vector<std::string> wrap(std::string_view input,float pixels,std::size_t maxRows,Width width){
- std::vector<std::string> out;auto text=wire(input);if(text.empty()||pixels<=0||!maxRows)return out;
+ std::vector<std::string> out;auto text=wire(input);if(text.empty()||!std::isfinite(pixels)||pixels<=0||!maxRows)return out;
+ auto fits=[&](std::string_view value){
+  const float measured=width(value);return std::isfinite(measured)&&measured>=0.f&&measured<=pixels;
+ };
  std::size_t start=0;
  while(start<text.size()&&out.size()<maxRows){
   const auto remaining=std::string_view(text).substr(start);
-  if(width(remaining)<=pixels){out.emplace_back(remaining);break;}
+  if(fits(remaining)){out.emplace_back(remaining);break;}
   const bool last=out.size()+1==maxRows;const std::string tail=last?"...":"";
-  const float room=pixels-width(tail);std::size_t pos=0,fit=0,word=0;float used=0;
+  // A measured substring (rather than a sum of isolated glyph widths)
+  // follows the real font's spacing and preserves the whole ellipsis.
+  std::size_t pos=0,fit=0,word=0;
   while(pos<remaining.size()){Rune c=0;auto n=next(remaining,pos,c);if(!n)break;
-   if(c==' ')word=pos;
-   used+=width(remaining.substr(pos,n));if(used>room)break;pos+=n;fit=pos;}
+   auto prefix=std::string(remaining.substr(0,pos+n));while(!prefix.empty()&&prefix.back()==' ')prefix.pop_back();
+   if(!fits(prefix+tail))break;
+   if(c==' '&&pos)word=pos;
+   pos+=n;fit=pos;
+  }
   std::size_t take=fit;if(!last&&word&&word<=fit)take=word;
-  if(!take){if(last&&width(tail)<=pixels)out.push_back(tail);break;}
+  if(!take){if(last&&fits(tail))out.push_back(tail);break;}
   auto row=std::string(remaining.substr(0,take));while(!row.empty()&&row.back()==' ')row.pop_back();
-  out.push_back(row+tail);start+=take;while(start<text.size()&&text[start]==' ')++start;
+  if(!row.empty())out.push_back(row+tail);
+  start+=take;while(start<text.size()&&text[start]==' ')++start;
  }
  return out;
 }

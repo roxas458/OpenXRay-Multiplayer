@@ -2,6 +2,7 @@
 #include "oxrmp/remote_dialogue_watch.hpp"
 #include "oxrmp/snapshot_slot.hpp"
 #include "dialogue_view.hpp"
+#include "dialogue_card_skin.hpp"
 #include "journal_view.hpp"
 #include "xrEngine/GameFont.h"
 #include "xrEngine/xr_input.h"
@@ -46,29 +47,38 @@ public:
         if(value&&(!state_.value||value->edition!=state_.value->edition))state_.first=0;
         state_.value=std::move(value);publish();
     }
-    bool draw(CGameFont* font,bool ru)const{
-        const auto frame=display_.load();if(!font||!frame||!frame->joined||Device.dwWidth<320||Device.dwHeight<240)return false;
-        const auto old=font->GetColor();const bool multi=font->IsMultibyte();
-        const float width=std::min(550.f,float(Device.dwWidth)*.55f),x=float(Device.dwWidth)-width-20.f;
-        const float h=std::max(14.f,font->CurrentHeight_()+3.f),bottom=float(Device.dwHeight)-12.f;
-        float y=float(Device.dwHeight)*.46f;
-        auto measure=[&](std::string_view t){const auto bytes=journal_view::font_bytes(t,multi,ru);return font->SizeOf_(bytes.c_str());};
-        auto line=[&](std::string_view text,std::size_t cap=2){
-            for(const auto& part:dialogue_view::wrap(text,width,cap,measure)){
-                if(y+h>bottom)return;
-                const auto bytes=journal_view::font_bytes(part,multi,ru);font->Out(x,y,"%s",bytes.c_str());y+=h;
-            }
+    bool draw(CGameFont* font,bool ru,IUIShader* flat=nullptr)const{
+        const auto frame=display_.load();if(!font||!GEnv.UIRender||!frame||!frame->joined||Device.dwWidth<320||Device.dwHeight<240)return false;
+        const auto regions=dialogue_hud_style::managed_regions(float(Device.dwWidth),float(Device.dwHeight),
+            font->CurrentHeight_()+3.f,0,true);
+        const auto& g=regions.lower;
+        const auto capacity=g.rows(g.top);if(!capacity)return false;
+        dialogue_card_skin::Skin skin(flat);
+        dialogue_card_skin::Card card(255,0xb3ad82u);
+        auto line=[&](std::string_view text,unsigned rgb,std::size_t rows=1){
+            return card.add(*font,ru,text,g,g.top,rgb,rows);
         };
-        font->SetColor(0xfff0dfab);line(journal_view::tr(ru,"WATCH ONLY | F10 leave",u8"НАБЛЮДЕНИЕ | F10 выйти"),1);
-        if(!frame->value||std::chrono::steady_clock::now()-frame->at>=cw::view_ttl){line(journal_view::tr(ru,"No current nearby conversation. Leave and rejoin to find another.",u8"Нет текущего разговора рядом. Выйдите и подключитесь снова."));font->SetColor(old);return true;}
+        line(journal_view::tr(ru,"WATCH ONLY | F10 leave",u8"НАБЛЮДЕНИЕ | F10 выйти"),0xffd69au);
+        card.heading();
+        if(!frame->value||std::chrono::steady_clock::now()-frame->at>=cw::view_ttl){
+            line(journal_view::tr(ru,"No current nearby conversation. Leave and rejoin to find another.",u8"Нет текущего разговора рядом. Выйдите и подключитесь снова."),0xe2d6c6u,3);
+            card.draw(skin,*font,g,g.top);return true;
+        }
         const auto& v=*frame->value;
-        line(v.name+" > "+v.npc,1);
-        if(!v.selected.empty()){font->SetColor(0xfff0b765);line(journal_view::tr(ru,"Last accepted: ",u8"Выбрано: ")+v.selected);}
-        if(!v.reply.empty())line(v.npc+": "+v.reply);
-        font->SetColor(0xffe6d9ba);
-        line(std::to_string(frame->first+1)+" / "+std::to_string(v.options.size())+" | PgUp / PgDn",1);
-        for(std::size_t i=frame->first;i<v.options.size()&&y+h<=bottom;++i)line(std::to_string(i+1)+". "+v.options[i],4);
-        font->SetColor(old);return true;
+        const auto first=v.options.empty()?std::size_t(0):std::min(frame->first,v.options.size()-1);
+        line(v.name+" > "+v.npc,0xffc97du);
+        // Keep a visible offered caption and its scroll hint even when a
+        // response is long. Page keys remain observation controls only.
+        const auto reserved=v.options.empty()?0u:2u;
+        auto budget=[&](unsigned cap){return capacity>card.size()+reserved?std::min<std::size_t>(cap,capacity-card.size()-reserved):0;};
+        if(!v.selected.empty())line(journal_view::tr(ru,"Last accepted: ",u8"Выбрано: ")+v.selected,0xffe8d0u,budget(3));
+        if(!v.reply.empty())line(v.npc+": "+v.reply,0xe3c7a6u,budget(3));
+        if(!v.options.empty()){
+            line(std::to_string(first+1)+" / "+std::to_string(v.options.size())+" | PgUp / PgDn",0xbbab92u);
+            for(std::size_t i=first;i<v.options.size();++i)
+                if(!line(std::to_string(i+1)+". "+v.options[i],0xffe8d0u,4))break;
+        }
+        card.draw(skin,*font,g,g.top);return true;
     }
 };
 }

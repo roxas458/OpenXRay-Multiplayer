@@ -1,4 +1,5 @@
 #pragma once
+#include "oxrmp/checkpoint_preflight_timing.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -42,13 +43,14 @@ enum class Result {idle,off,invalid_endpoint,invalid_invite,connecting,authentic
     transferring,staging,verified_only,offline,changed,auth_failed,content_mismatch,transfer_failed,
     import_failed,timeout};
 constexpr std::uint64_t idle_ms=60000,absolute_ms=900000;
+constexpr std::uint64_t selected_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::selected_timeout).count();
 struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};bool saved_member{};};
 struct Progress {std::uint64_t bytes{},total{};};
 template<class Client>class Flow final {
     using Offer=typename Client::Offer;
     Client& client_;
     std::optional<Offer> offer_;
-    std::uint64_t owner_{},started_{},advanced_{},progress_{},total_{};
+    std::uint64_t owner_{},started_{},advanced_{},selected_at_{},progress_{},total_{};
     Result result_=Result::idle;
     bool closed_{true};
     void finish(Result r) noexcept{
@@ -90,14 +92,20 @@ public:
     void tick(std::uint64_t now){
         if(closed_)return;
         try{
-            if(now<started_||now<advanced_||now-started_>=absolute_ms||now-advanced_>=idle_ms){
+            // The chosen level can require reading up to the mounted-content
+            // cap. The host already gives this phase two minutes. Keep one
+            // clock across the local scan and explicit member chooser:
+            // a false wait or a repeated UI poll must never extend it.
+            const bool selecting=result_==Result::checking_content||result_==Result::authenticating;
+            if(now<started_||now<advanced_||now-started_>=absolute_ms||
+               (selecting?(now<selected_at_||now-selected_at_>=selected_ms):now-advanced_>=idle_ms)){
                 finish(Result::timeout);return;
             }
             if(!client_.poll(owner_)){finish(Result::offline);return;}
             const auto actual=client_.offer();
             if(!actual){if(offer_)finish(Result::changed);return;}
             if(!offer_){
-                offer_=*actual;advance(Result::checking_content,now);
+                offer_=*actual;selected_at_=now;advance(Result::checking_content,now);
             }else if(!client_.same(*offer_,*actual)){finish(Result::changed);return;}
             // A presented map/manifest is not yet a trusted offer. Compare
             // mounted local content BEFORE admitting an ephemeral credential.

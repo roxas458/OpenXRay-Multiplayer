@@ -32,4 +32,13 @@ for name in ['class WorldAsync final','class Async final']:
           'id_==UINT64_MAX||!available()','std::async(')
 order(s,'const auto imported=client_.start_import(','if(!imported)return;','if(!*imported)','advance(Result::staging')
 assert 'mc::world_job().cancel(world_id_)' in probe and 'mc::guest_job().cancel(content_id_)' in probe
+# The menu and both transport sides must agree on one bounded selection
+# deadline. A slow local content scan followed by profile selection cannot
+# restart the host's pre-authentication clock.
+transport=(r/'net/src/checkpoint_transfer_impl.inc').read_text()
+timing=r/'core/include/oxrmp/checkpoint_preflight_timing.hpp'
+assert timing.is_file() and 'selected_timeout=std::chrono::seconds(120)' in timing.read_text()
+assert transport.count('ct::selected_timeout')==2
+order(s,'const bool selecting=','Result::checking_content','Result::authenticating','now-selected_at_>=selected_ms','now-advanced_>=idle_ms','selected_at_=now')
+assert 'slow local content scan' in f and 'same selection deadline' in f
 print('REMOTE_JOIN_FLOW_SOURCE_OK explicit masked invite, exact offer/auth/content/staging, no gameplay grant')

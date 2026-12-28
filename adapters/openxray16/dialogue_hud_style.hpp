@@ -29,4 +29,19 @@ inline Metrics metrics(float w,float h,float line,bool replies)noexcept{
     return {right-width,right,h*.052f,h*.83f,std::clamp(h*.010f,5.f,14.f),
         std::clamp(h*.007f,4.f,10.f),std::max(12.f,line),scale};
 }
+// The guest's current choices and the voluntary watcher are drawn below
+// the accepted speech feed. Adapt to the actual font and screen instead of
+// moving an overflowing menu back into already painted notifications.
+struct Regions{Metrics speech,lower;};
+inline Regions managed_regions(float w,float h,float line,std::size_t options,bool watching)noexcept{
+    Regions r{metrics(w,h,line,false),metrics(w,h,line,true)};
+    r.lower.limit=h*.94f;
+    if(r.lower.width()<=0.f)return {};
+    const float wanted=h*.46f;
+    const auto rows=std::min<std::size_t>(options,8)+2;
+    const float earlier=r.lower.limit-r.lower.pad*2.f-r.lower.line*float(rows);
+    r.lower.top=watching?wanted:options?std::max(r.speech.top,std::min(wanted,earlier)):wanted;
+    r.speech.limit=std::min(r.speech.limit,r.lower.top-r.speech.gap);
+    return r;
+}
 }

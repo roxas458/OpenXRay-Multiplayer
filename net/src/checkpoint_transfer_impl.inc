@@ -327,7 +327,7 @@ bool checkpoint_client_current(Clock::time_point now)const noexcept{
     const auto age=now-checkpoint_activity;
     // The title may need a bounded asynchronous target-level scan or local
     // invitation import before it explicitly authorizes authentication.
-    return checkpoint_phase==ct::Phase::selected?age<std::chrono::seconds(120):age<ct::idle_timeout;
+    return checkpoint_phase==ct::Phase::selected?age<ct::selected_timeout:age<ct::idle_timeout;
 }
 static remote_member_auth::Scope checkpoint_scope(const checkpoint_transfer::Selection& selected){
     return {selected.offer,checkpoint_transfer::auth_content(selected)};
@@ -1321,7 +1321,7 @@ void flush_checkpoint_transfer(Clock::time_point now){
     for(auto it=checkpoint_peers.begin();it!=checkpoint_peers.end();){
         auto current=it++;auto* peer=current->first;auto& row=current->second;
         try{
-            const auto allowed=row.phase==ct::Phase::selected&&!row.auth?std::chrono::seconds(120):ct::idle_timeout;
+            const auto allowed=row.phase==ct::Phase::selected&&!row.auth?ct::selected_timeout:ct::idle_timeout;
             if(now<row.started||(now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now))||now<row.activity||
                (!row.load.reserved()&&!row.context_hold.reserved()&&now-row.activity>=allowed)||!row.load.current(now,false)||
                !row.context_hold.current(now,false)||!checkpoint_late_first_host_open(row,now)||

@@ -72,6 +72,14 @@ int main(){
     f.imported=true;ui.tick(5);CHECK(ui.verified_only());ui.cancel();
     f.import_busy=true;ui.start(saved,invite,6);ui.tick(7);ui.tick(7+idle_ms);
     CHECK(ui.result()==R::timeout&&f.imports==2); // a busy old worker may not renew the idle limit
+    f.import_busy=false;f.content.reset();f.auth.reset();f.transfer.reset();
+    ui.start(saved,invite,1);ui.tick(2);ui.tick(2+idle_ms);
+    CHECK(ui.result()==R::checking_content); // slow local content scan, still within the transport window
+    f.content=true;ui.tick(2+selected_ms-1);CHECK(ui.result()==R::authenticating);
+    ui.tick(2+selected_ms);CHECK(ui.result()==R::timeout); // same selection deadline, not two extra minutes
+    ui.start(saved,invite,1);f.content.reset();ui.tick(2);f.content=true;f.auth=true;
+    ui.tick(2+selected_ms-1);CHECK(ui.result()==R::transferring);ui.cancel();
+
 
 
 }

@@ -245,7 +245,7 @@ bool host_name(CGameObject* object,CGameFont* font,std::string& display) { retur
 void pick_peer_target(float distance){peer_label::choose(distance);ground_target_native::choose(distance);}
 bool draw_peer_target(CGameFont* f,std::uint32_t color){return peer_label::draw(f,color)||ground_target_native::draw(f,color);}
 void draw_campaign() { host_field::draw(); campaign_native::draw(); }
-void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); dialogue_hud::draw(shader); draw_host_watch(); }
+void draw_journal(IUIShader& shader) { journal_view_native::draw(shader); dialogue_hud::draw(shader,host_watch().joined()); draw_host_watch(shader); }
 bool journal_key(int key,bool alt){return journal_runtime::key(key,alt);}
 bool open_party_task_list(){
     if(!native::shared_campaign()||native::is_host()||!CurrentGameUI()||

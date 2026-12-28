@@ -165,8 +165,8 @@ inline void update_host_watch(bool blocked){
     else if(auto key=view.key())view.update(native::talk_watch(key));
  }
 }
-inline void draw_host_watch(){if(!native::is_host())return;auto* font=UI().Font().pFontLetterica18Russian;
- if(host_watch().draw(font,dialogue_hud::russian()))font->OnRender();}
+inline void draw_host_watch(IUIShader& shader){if(!native::is_host())return;auto* font=UI().Font().pFontLetterica18Russian;
+ if(host_watch().draw(font,dialogue_hud::russian(),&shader))font->OnRender();}
 inline void clear_dialogue(){host_watch().clear();native::talk_watch_end();pending_observer_clear_talk();pending_talk()={};talk_seen_stamp()={};talk_epoch()=0;talk_world()=0;dialogue_hud::clear();}
 inline void update_dialogue(){
  if(!native::talk_enabled()){clear_dialogue();return;}

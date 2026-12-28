@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/checkpoint_digest.hpp"
+#include "oxrmp/checkpoint_preflight_timing.hpp"
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/personal_profile.hpp"
 #include "oxrmp/local_lifetime.hpp"
