@@ -2,6 +2,7 @@
 #include "remote_held_hud_pass.hpp"
 #include "Level.h"
 #include "oxrmp/native_solved_body.hpp"
+#include "oxrmp/remote_native_held_hud.hpp"
 #include "remote_native_optic.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "Include/xrRender/Kinematics.h"
@@ -44,15 +45,24 @@ class IdleHeld final{
         for(const auto& a:assets)if(a.section==section)return &a;
         return nullptr;
     }
+    using Arms=remote_native_held_hud::Arms;
+    struct ArmsAsset{Arms kind;const char* outfit;const char* section;const char* model;const char* file;};
+    inline static constexpr ArmsAsset arms_assets[]{
+        {Arms::unarmored,nullptr,"actor_hud_05",R"(dynamics\weapons\wpn_hand\wpn_hand_05)",R"(dynamics\weapons\wpn_hand\wpn_hand_05.ogf)"},
+        {Arms::novice,"novice_outfit","actor_hud_01",R"(dynamics\weapons\wpn_hand\wpn_hand_01)",R"(dynamics\weapons\wpn_hand\wpn_hand_01.ogf)"},
+        {Arms::sunrise,"stalker_outfit","actor_hud_05",R"(dynamics\weapons\wpn_hand\wpn_hand_05)",R"(dynamics\weapons\wpn_hand\wpn_hand_05.ogf)"}
+    };
+    static const ArmsAsset* find_arms(Arms kind)noexcept{
+        for(const auto& a:arms_assets)if(a.kind==kind)return &a;
+        return nullptr;
+    }
     struct Model {IRenderVisual* visual{};IKinematicsAnimated* anim{};};
-    struct Layout{Fmatrix hands{},item{};const Asset* asset{};bool empty{};std::string hands_cycle,item_cycle;};
+    struct Layout{Fmatrix hands{},item{};const Asset* asset{};const ArmsAsset* arms{};bool empty{};std::string hands_cycle,item_cycle;};
     IRender* renderer_{};Root root_;Model hands_,item_;
-    const Asset* loaded_{};bool opened_{};MotionID hands_clip_,item_clip_;
+    const Asset* loaded_{};const ArmsAsset* loaded_arms_{};bool opened_{};MotionID hands_clip_,item_clip_;
     std::optional<Image> image_;std::optional<u16> anchor_;
     unsigned width_{},height_{};bool wide_{};
     std::chrono::steady_clock::time_point retry_after_{};
-    static constexpr const char* arms_section="actor_hud_05";
-    static constexpr const char* arms_model="dynamics\\weapons\\wpn_hand\\wpn_hand_05";
     static bool equal(const char* section,const char* key,const char* expected){
         const auto current=remote_bag_display::installed_value(section,key);return current&&*current==expected;
     }
@@ -73,11 +83,13 @@ class IdleHeld final{
         Fmatrix out;const auto scale=PI/180.f;
         out.setHPB(rot->x*scale,rot->y*scale,rot->z*scale);out.translate_over(*pos);return out;
     }
-    static std::optional<Layout> config(const native_guest_action::WeaponState& item,bool wide,
+    static std::optional<Layout> config(const remote_native_held_hud::Held& held,bool wide,
             const native_solved_body::Sample& motion){
         if(!motion.grounded||motion.jumping||!motion.body.health)return {};
         namespace na=native_guest_action;namespace nw=native_weapon;namespace bag=remote_bag_display;
-        if(!na::valid(item)||!item.known||!item.present||!item.hand)return {};
+        const auto& item=held.weapon;const auto* arms=find_arms(held.arms);
+        if(!arms||!na::valid(item)||!item.known||!item.present||!item.hand)return {};
+        if(arms->outfit&&!equal(arms->outfit,"player_hud_section",arms->section))return {};
         const auto section=item.section==S::none?S::pm:item.section;
         const auto* stock=nw::private_spec(section);const auto* catalog=nw::find(section);const auto* a=find_asset(section);
         if(!stock||!catalog||!a||stock->family!=catalog->family)return {};
@@ -89,7 +101,7 @@ class IdleHeld final{
         if(!cls||*cls!=bag::stock_family(stock->family)||!slot||*slot!=std::uint8_t(stock->slot)||
            !capacity||*capacity!=stock->capacity||*capacity!=na::magazine_capacity(item)||!attach||*attach!=0||
            !scope||*scope!=a->scope||!silencer||*silencer!=a->silencer||!launcher||*launcher!=a->launcher||
-           !equal(name,"hud",a->hud)||!equal(arms_section,"visual",arms_model)||!equal(arms_section,"ancor_0","lead_gun")||
+           !equal(name,"hud",a->hud)||!equal(arms->section,"visual",arms->model)||!equal(arms->section,"ancor_0","lead_gun")||
            !equal(a->hud,"item_visual",a->model)||!equal(a->hud,"anm_idle",a->idle))return {};
         // Only CWeaponPistol and its native HPSA child branch on an empty
         // magazine in PlayAnimIdle; not every item with a sidearm slot does.
@@ -101,9 +113,9 @@ class IdleHeld final{
                bag::trim(v->substr(comma+1))!=a->opened)return {};
         }
         const auto hands=offset(a->hud,wide?"hands_position_16x9":"hands_position",wide?"hands_orientation_16x9":"hands_orientation");
-        const auto held=offset(a->hud,"item_position","item_orientation");
-        if(!hands||!held)return {};
-        Layout out{*hands,*held,a,empty,a->idle,empty?a->opened:a->idle};
+        const auto item_offset=offset(a->hud,"item_position","item_orientation");
+        if(!hands||!item_offset)return {};
+        Layout out{*hands,*item_offset,a,arms,empty,a->idle,empty?a->opened:a->idle};
         // Actual CHudItem::TryPlayAnimIdle chooses the original moving
         // alias for ordinary standing locomotion. Vanilla supported HUDs
         // have no crouched-moving alias; stock falls back to regular idle.
@@ -153,12 +165,12 @@ class IdleHeld final{
         if(bool(bones.LL_GetBoneVisible(id))!=bool(visible))bones.LL_SetBoneVisible(id,visible,TRUE);
         return bool(bones.LL_GetBoneVisible(id))==bool(visible);
     }
-    bool load(const Asset& a){
+    bool load(const Asset& a,const ArmsAsset& arms){
         if(!renderer_||renderer_!=GEnv.Render||g_bRendering)return false;
         const std::string_view path(a.model);
         std::string file(a.model);
         if(path.size()<4||path.substr(path.size()-4)!=".ogf")file+=".ogf";
-        if(!create(hands_,arms_model,"dynamics\\weapons\\wpn_hand\\wpn_hand_05.ogf")||!create(item_,a.model,file.c_str()))return false;
+        if(!create(hands_,arms.model,arms.file)||!create(item_,a.model,file.c_str()))return false;
         auto* bones=hands_.anim->dcast_PKinematics();const auto anchor=bones->LL_BoneID("lead_gun");
         if(anchor==BI_NONE||anchor>=bones->LL_BoneCount())return false;
         auto* item_bones=item_.anim->dcast_PKinematics();const auto root=item_bones->LL_GetBoneRoot();
@@ -202,20 +214,20 @@ public:
             if(hands_.visual)renderer_->model_Delete(hands_.visual);
             if(item_.visual)renderer_->model_Delete(item_.visual);
         }
-        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;opened_=false;hands_clip_={};item_clip_={};
+        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;loaded_arms_=nullptr;opened_=false;hands_clip_={};item_clip_={};
     }
-    bool prepare(CLevel& level,const native_guest_action::WeaponState& held,const guest_actor::view_contract::CameraFrame& frame,
+    bool prepare(CLevel& level,const remote_native_held_hud::Held& held,const guest_actor::view_contract::CameraFrame& frame,
             const native_solved_body::Sample& motion){
         disarm();
         if(&level!=g_pGameLevel||!level.OXRMP_PreparedGuestFrontend()||!level.pHUD||!GEnv.Render||g_bRendering||!Device.dwWidth||!Device.dwHeight||
            !find_consumer(GEnv.Render)||!psHUD_Flags.is(HUD_WEAPON|HUD_WEAPON_RT|HUD_WEAPON_RT2)||psHUD_Flags.test(HUD_LEFT_HANDED))return false;
         const bool wide=UICore::is_widescreen();const auto layout=config(held,wide,motion);if(!layout)return false;
-        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset))clear();
+        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset||loaded_arms_!=layout->arms))clear();
         if(!renderer_){
             const auto now=std::chrono::steady_clock::now();if(now<retry_after_)return false;
             renderer_=GEnv.Render;width_=Device.dwWidth;height_=Device.dwHeight;wide_=wide;
-            if(!load(*layout->asset)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
-            loaded_=layout->asset;
+            if(!load(*layout->asset,*layout->arms)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
+            loaded_=layout->asset;loaded_arms_=layout->arms;
         }
         if(!anchor_||!hands_.anim||!item_.anim||!play_layout(*layout))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};

@@ -2,13 +2,13 @@
 reorder datagrams and explicitly withhold a reliable COMMIT for retransmission."""
 import heapq
 import pathlib
-import select
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 from ordinary_wire_markers import ordinary_marker
+from relay_datagrams import ready_datagrams
 
 IP = "127.0.0.1"
 COMMIT_MARKER = ordinary_marker("rescue_command", 1)
@@ -49,8 +49,7 @@ def main():
                     s.sendto(data,dst)
                     reordered+=n<last.get(key,0)
                     last[key]=max(last.get(key,0),n)
-                for sock in select.select(sockets,[],[],.003)[0]:
-                    data,src=sock.recvfrom(65535)
+                for sock,data,src in ready_datagrams(sockets,.003):
                     down=sock in backs
                     i=backs.index(sock) if down else fronts.index(sock)
                     if src[0]!=IP or (down and (src!=(IP,port) or not clients[i])):

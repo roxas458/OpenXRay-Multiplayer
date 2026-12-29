@@ -16,9 +16,9 @@ ordered(script,"ammo_ctor","ammo_registration","10992,11022","11058,11294","cons
 ordered(script,"out->ammo?","se_ammo","cse_alife_item_ammo","ammo_ctor","ammo_registration","on_spawn","on_before_register")
 stock=read(A+"host_ruck_transfer_source.inc")
 ordered(stock,"host_credit_recipe","public_ammo_row","ammo_recipe::read","AMMO_S","host_credit_entity","ammo->a_elapsed==plan.ammo->count")
-ordered(stock,"stock_host_credit_take_before","host_credit_recipe(w.plan.kind,w.plan.ammo)","OXRMP_OriginalMedkitTakeCallback","host_credit_entity","w.before=true")
-ordered(stock,"prepare_host_supply_credit","host_credit_recipe(kind,ammo)","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster","box_weight","box_size",
-        "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind,plan.ammo)","witness.emplace","invoked=true",
+ordered(stock,"stock_host_credit_take_before","host_credit_recipe(w.plan.kind,w.plan.ammo,w.plan.gear)","OXRMP_OriginalMedkitTakeCallback","host_credit_entity","w.before=true")
+ordered(stock,"prepare_host_supply_credit","host_credit_recipe(kind,ammo,gear)","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster","box_weight","box_size",
+        "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind,plan.ammo,plan.gear)","witness.emplace","invoked=true",
         "CALifeSimulator__spawn_ammo","plan.ammo->count","CALifeSimulator__spawn_item2","host_credit_entity","poll_host_supply_credit",
         "host_credit_entity","host_ruck_typed","matches_public_ammo","host_ruck_roster","host_ruck_same(*after,*k.plan.before)")
 assert "Process_spawn(" not in stock

@@ -10,6 +10,30 @@ def dialogue_edits(engine):
         if data.count(find)!=1:raise SystemExit('Unexpected dialogue source context: '+path+' '+repr(find[:70]))
         files[p]=data.replace(find,repl,1)
     patch_phrase_context(change)
+    # The real stock guide member phrase requests a scenario autosave before
+    # its actual NPC continuation gives the travel trigger, charges or opens
+    # the cutscene. Keep the original callback and original utterance order;
+    # refuse to advance THIS choice if its required common writer failed.
+    change('PhraseDialog.cpp','#include "PhraseDialog.h"','#include "PhraseDialog.h"\n#include "stock_route_autosave.hpp"')
+    change('PhraseDialog.cpp','    phrase_dialog->m_SaidPhraseID = phrase_id;',
+        '    const auto oxrmp_previous_phrase = phrase_dialog->m_SaidPhraseID;\n    phrase_dialog->m_SaidPhraseID = phrase_id;')
+    change('PhraseDialog.cpp','    last_phrase->GetScriptHelper()->Action(pSpeakerGO1, pSpeakerGO2, phrase_dialog->m_DialogId.c_str(), phrase_id.c_str());',
+        """    oxrmp::stock_route_autosave::Guard stock_route(phrase_dialog->m_DialogId.c_str(), phrase_id.c_str(),
+        pSpeakerGO1,pSpeakerGO2,*phrase_dialog,*last_phrase->GetScriptHelper(),
+        std::find(phrase_dialog->m_PhraseVector.begin(),phrase_dialog->m_PhraseVector.end(),last_phrase)!=phrase_dialog->m_PhraseVector.end());
+    const auto oxrmp_dialog_owner = phrase_dialog.get();
+    if (!stock_route.denied())
+        last_phrase->GetScriptHelper()->Action(pSpeakerGO1, pSpeakerGO2, phrase_dialog->m_DialogId.c_str(), phrase_id.c_str());
+    if (!stock_route.finish())
+    {
+        if (phrase_dialog.get()==oxrmp_dialog_owner)
+        {
+            phrase_dialog->m_bFirstIsSpeaking = first_is_speaking;
+            phrase_dialog->m_SaidPhraseID = oxrmp_previous_phrase;
+        }
+        return true; // no NPC continuation, no fee, no travel flag
+    }
+    if (stock_route.tracked() && phrase_dialog.get()!=oxrmp_dialog_owner) return true;""")
     change('ui/UITalkWnd.h','    void AskQuestion();','''    void AskQuestion();
     bool OXRMP_OriginalAskQuestion();
     void OXRMP_ObserveOriginal();

@@ -22,7 +22,7 @@ scene=(a/'remote_checkpoint_scene_owner.inc').read_text()
 order(scene,'persistent_.remote_acknowledged','checkpoint_native_load_vote_view(*own)','Choice::pending','answer_checkpoint_native_load_vote','vote_sent_=', 'void keyboard(','SDL_SCANCODE_F6||key==SDL_SCANCODE_F7','motion_accepted_','persistent_.motion_receipt()','load_vote_->ticket!=vote_sent_','load_vote_intent_=','COMMON LOAD: F6 agree / F7 refuse')
 # Vote prompt must not be hidden by the later journal integration.
 assert 'if(((load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)||(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote)))&&journal_.visible())' in scene
-assert 'if(key==SDL_SCANCODE_J&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;' in scene
+assert 'if(observer_journal_display::open_key(key)&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;' in scene
 assert 'const float hud_top=minimap_drawn?float(Device.dwHeight)*.32f+8.f:25.f;' in scene
 assert 'if(load_vote_||sleep_vote_)journal_top=hud_top+(load_vote_&&sleep_vote_?175.f:155.f);' in scene
 assert 'hud_top+(load_vote_?150.f:130.f)' in scene

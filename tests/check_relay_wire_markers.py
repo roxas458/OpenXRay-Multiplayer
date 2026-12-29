@@ -4,6 +4,7 @@ No sockets, subprocess fixture, native build or networking are started.
 The byte strings below are only in-memory inputs to existing classifiers.
 """
 from pathlib import Path
+import ast
 import re
 import ordinary_wire_markers as wire
 import agent_baseline_process as baseline
@@ -101,8 +102,19 @@ checks = {
 literal = re.compile(r"""(?:b['"]OX\\x[0-9a-fA-F]{2}|bytes\(\(79,\s*88,\s*\d+)""")
 for path in (ROOT / "tests").glob("*.py"):
     text = path.read_text(encoding="utf-8-sig")
-    if "subprocess.Popen" in text and ("recvfrom(" in text or "ready_datagrams(" in text):
+    tree = ast.parse(text, filename=str(path))
+    calls = [node.func for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    starts_child = any(isinstance(f, ast.Attribute) and f.attr == "Popen" and
+                       isinstance(f.value, ast.Name) and f.value.id == "subprocess" for f in calls)
+    direct_receive = any(isinstance(f, ast.Attribute) and f.attr == "recvfrom" for f in calls)
+    ready_receive = any(isinstance(f, ast.Name) and f.id == "ready_datagrams" for f in calls)
+    if starts_child and (direct_receive or ready_receive):
         assert not literal.search(text), f"{path.name}: ordinary relay must derive the live wire marker"
+        # All subprocess-owned loopback links share the narrow WinSock
+        # asynchronous-ICMP receive handling. A direct recvfrom bypass can
+        # abort before a fixture has actually exercised its packet targets.
+        assert "from relay_datagrams import ready_datagrams" in text, path.name
+        assert not direct_receive, f"{path.name}: bypasses shared relay receive helper"
 for script, protected in checks.items():
     text = (ROOT / "tests" / script).read_text(encoding="utf-8")
     assert not literal.search(text), script

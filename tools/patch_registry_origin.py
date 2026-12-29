@@ -40,7 +40,7 @@ def registry_origin_edits(engine,checkpoints):
     change('alife_dynamic_object.cpp','if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance())',
         'if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance() &&\n        !oxrmp::managed_alife_proximity::nearby(*this, alife().online_distance()))')
     change('alife_dynamic_object.cpp','if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance())',
-        'if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance() ||\n        oxrmp::managed_alife_proximity::nearby(*this, alife().offline_distance()))')
+        'if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance() ||\n        oxrmp::managed_alife_proximity::nearby(*this, alife().offline_distance(),true))')
     change('alife_online_offline_group.cpp','#include "alife_simulator.h"',
         '#include "alife_simulator.h"\n#include "managed_alife_switch_native.hpp"')
     change('alife_online_offline_group.cpp','if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) > alife().online_distance())',

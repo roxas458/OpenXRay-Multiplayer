@@ -42,6 +42,28 @@ for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_t
 for forbidden in ['OnReceiveInfo(', 'SetTaskState(', 'GiveGameTaskToActor(', 'lua_pcall(', 'luaL_loadbuffer(', 'SetMoney(', 'SetPosition(']:
  assert forbidden not in n,forbidden
 assert 'def("oxrmp_story_party_inside"' in patch and 'stock_story_zone::party_inside(zone,actor)' in runtime
+finale=r('adapters/openxray16/stock_finale_zone_native.hpp')
+for want in ['std::array<FinaleAnchor,12>', 'finale_begin=23040,finale_expression=23043','oxrmp_finale==1 or (oxrmp_finale==0 and (',
+             'pcall(level.oxrmp_story_party_finale,npc,actor)','result==-1 then return nil end','finale_timer']:
+ assert want in s,want
+assert 'stock_story_zone::finale_files' in l and 'def("oxrmp_story_party_finale"' in patch and 'stock_finale_zone::party_inside(zone,actor)' in runtime
+assert 'const auto epoch=native::connection_epoch();const auto world=native::ground_generation();' in finale
+assert 'const auto id=dest->ID(),oid=owner->ID();const auto born=dest->spawn_time(),owner_born=owner->spawn_time();' in finale
+assert 'stock_finale_zone_native.hpp' in patch and 'stock_story_party_finale(const CScriptGameObject*,const CScriptGameObject*) noexcept' in r('adapters/openxray16/runtime_api.hpp')
+for want in ['original_surge_task::fingerprint(compact)!=anchor.compact_stamp','physical==1','scenario_autosave',
+             'stock_task_shared_effect::exact_shape(vm,row,expected.effects)','zone::field(vm,check,"func","actor_in_zone")',
+             'f.currentline!=597','f.currentline==44','f.currentline==14','f.currentline==26','f.currentline!=767',
+             'zone::same_field(vm,v,"state",pc)','lua_tonumber(vm,time)!=0','zone::same_field(vm,st,"logic",list)',
+             'lua_rawequal(vm,src,st)','CInifile* ini=static_cast<const CScriptIniFile*>', 'ini->r_string(selected->start,selected->key)',
+             'shape(vm,pc,*rows)','lua_rawequal(vm,-1,infop)','target_binding(vm,*anchor,*dest)',
+             'stock_task_party::detail::zone_current(*owner','!remote&&native_guest_host_runtime::runtime().idle()&&native::sync_members().empty()',
+             'native_guest_host_runtime::remote_pending::native_owner().visit_zone_party','visit_managed_sensory_party(inspect)',
+             'solved.step!=step','all=all&&inside;any=any||inside','!complete||malformed||!visited||!still()',
+             'original_row(vm,file,script_owner,script_actor,oid)!=anchor','meta::finale_files[file].all?all:any)?1:2']:
+ assert want in finale,want
+for forbidden in ['SetTaskState(', 'OnReceiveInfo(', 'GiveGameTaskToActor(', 'lua_pcall(', 'SetMoney(', 'SetPosition(', 'luaL_loadbuffer(', 'create_cutscene_actor_with_weapon(']:
+ assert forbidden not in finale,forbidden
+
 # Original native monster binder transitions. No general actor substitution;
 # all source metadata must bind real mob_walker/home condition rows.
 assert 'std::array<MonsterAnchor,133> monster_anchors' in s
@@ -122,14 +144,54 @@ if args.private_input:
   adapted=adapted[:30281]+fallback+adapted[30281:]
   adapted=adapted[:28056]+fallback+adapted[28056:]
   zone_fallback=re.search(r'monster_zone_fallback="([^"]*)"',s)[1].replace(r'\"','"').encode()
-  adapted=adapted[:23094]+zone_fallback+adapted[23094:]
+  adapted=adapted[:23094]+zone_fallback+b") )"+adapted[23094:]
+  prefix=s.split('finale_prefix="',1)[1].split('";',1)[0].encode()
+  exp=s.split('finale_expression_prefix="',1)[1].split('";',1)[0].encode()
+  adapted=adapted[:23043]+exp+adapted[23043:]
+  adapted=adapted[:23040]+prefix+adapted[23040:]
   old=source.splitlines();new=adapted.splitlines();assert len(old)==len(new)
   assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[597,743,782,798]
+  assert b'pcall(level.oxrmp_story_party_finale,npc,actor)' in new[596] and b'result==-1 then return nil end' in new[596] and b'oxrmp_finale==1 or (oxrmp_finale==0 and (' in new[596]
   assert b'utils.npc_in_zone(actor, db.zone_by_name[c.v1])' in new[781] and b'oxrmp_story_party_inside(npc,actor)' in new[781]
   assert b'utils.npc_in_zone(actor, npc)' in new[797] and b'oxrmp_story_party_inside(npc,actor)' in new[797]
   assert hashlib.sha1(archive.read('scripts/sr_idle.script')).hexdigest()=='85399254d3dae2e75139af3ec87f0073f853d2e5'
   assert hashlib.sha1(archive.read('scripts/utils.script')).hexdigest()=='08a13b4160ced7150c29397e33be42dd3a5c03e2'
+  timer=archive.read('scripts/sr_timer.script')
+  assert hashlib.sha1(timer).hexdigest()=='3ad7652c8fe2f4aad0c512278c4d79ed794a562b'
+  assert b'pick_section_from_condlist(db.actor, self.object, v.state)' in timer.splitlines()[43]
+  assert b'try_switch_to_another_section(self.object, self.st, actor)' in timer.splitlines()[13]
+  assert b'utils.npc_in_zone(db.actor, zone)' in archive.read('scripts/xr_conditions.script').splitlines()[191]
+
  with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  # Exact original two late Pripyat owner configurations. All twelve
+  # actor_in_zone checks (including stock timer deadline) are as authored;
+  # no retail text is copied, only identifiers and source hashes.
+  pins=[('pri_a28_sr_evac',True),('pri_a28_sr_control',False)]
+  anchors=re.findall(r'\{([01]),"([^"]+)","(on_[^"]+)","(pri_a28_[^"]+)",(\d+),(\d+),UINT64_C\((0x[0-9a-f]+)\)\}',s)
+  assert len(anchors)==12
+  def stamp(blob):
+   h=0xcbf29ce484222325
+   for c in blob:h=((h^c)*1099511628211)&0xffffffffffffffff
+   return h
+  actual=set()
+  for file,(name,all_party) in enumerate(pins):
+   source=archive.read('configs/scripts/evac/'+name+'.ltx')
+   assert '{{'+','.join(f'0x{x:02x}' for x in hashlib.sha1(source).digest())+'}}' in s and f'0x{stamp(source):x}' in s
+   entries={};section=None
+   for line in source.decode('cp1251').splitlines():
+    line=line.split(';',1)[0].strip()
+    if not line:continue
+    if line.startswith('['):section=line[1:-1];entries[section]={};continue
+    key,val=line.split('=',1);entries[section][key.strip()]=''.join(val.split())
+   for section,fields in entries.items():
+    for key,val in fields.items():
+     match=re.search(r'[!=]actor_in_zone\(([^)]+)\)',val)
+     if not match:continue
+     logic_count=sum(k.startswith(('on_info','on_game_timer','on_signal')) for k in fields)
+     actual.add((str(file),section,key,match[1],str(len(fields)),str(logic_count),f'0x{stamp(val.encode()):x}'))
+   assert f'"{name}"' in s and ('},true}' if all_party else '},false}') in s
+  assert actual==set(anchors),(actual,set(anchors))
+  assert ('0','sr_timer@got_one_minute','on_value','pri_a28_scene_end_zone','5','2','0x9388238e458a131e') in actual
   total={'inside':0,'in_zone':0}
   pattern=re.compile(r'^on_actor_(inside|in_zone)\d*\s*=')
   for path in archive.namelist():

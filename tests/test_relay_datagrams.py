@@ -25,6 +25,24 @@ class RelayReads(unittest.TestCase):
         stale.recvfrom.assert_called_once_with(65535)
         live.recvfrom.assert_called_once_with(65535)
 
+    def test_startup_notice_does_not_poison_next_read_of_same_socket(self):
+        # The guest connect can reach the relay before the host's listen
+        # binds. WinSock then queues an ICMP Port Unreachable for our send
+        # to that host; the later genuine ENet retry must still be delivered.
+        back = Mock()
+        front = Mock()
+        startup = ConnectionResetError("host not listening yet")
+        startup.winerror = 10054
+        guest = ("127.0.0.1", 54321)
+        host = ("127.0.0.1", 54322)
+        front.recvfrom.return_value = (b"guest retry", guest)
+        back.recvfrom.side_effect = [startup, (b"host reply", host)]
+        # No packet is fabricated from the reset itself. The same polling
+        # round still handles the other socket; the next round can read back.
+        self.assertEqual(self.read(back, front), [(front, b"guest retry", guest)])
+        self.assertEqual(self.read(back), [(back, b"host reply", host)])
+        self.assertEqual(back.recvfrom.call_count, 2)
+
     def test_other_socket_errors_are_not_suppressed(self):
         for error in [ConnectionResetError(), OSError("closed descriptor"), TimeoutError()]:
             with self.subTest(error=type(error)):

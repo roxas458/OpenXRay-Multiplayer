@@ -189,3 +189,30 @@ overwritten. The actual current candidate and complete new stock image and
 baseline are still independently verified; unknown staged files or a corrupt
 committed candidate refuse the operation. Immutable image, profile, receipt
 and host epoch naming rules are unchanged.
+
+### Original guide and Zulus departure-save order
+
+The marked native menu-host path now guards eleven actual original guide/Zulus
+member utterances across the installed Zaton, Jupiter and Pripyat dialogue
+sources. The actual original `CPhraseDialog::SayPhrase` still invokes the
+original mounted `dialogs.save_*travel*` callback once. The loaded graph,
+original callback and `xr_effects.scenario_autosave` closure, canonical local
+actor zero, actual contacted guide, map/profile, and the original registered
+`IsImportantSave` binding must agree. For an enabled important-save setting,
+the exact localized original save basename must have a new accepted stock
+local save packet serial and that same writer's successful verified common
+publication feedback during the call. A prior file or unrelated save cannot
+satisfy this condition. The disabled original important-save setting remains
+unchanged and does not manufacture a new save.
+
+If the original required save fails or would defer, the stock dialogue remains
+at the previous phrase and speaker, before the stock NPC action/fee, travel
+info portions or Zulus cutscene. The refused choice's writer is not retained
+as an ordinary deferred save; select the same route again after custody is
+ready. The ordinary original manual/autosave queues are unchanged. The guard
+never sends a level-change packet, adds travel flags, invokes invented Lua or
+substitutes personal money. This specifically closes an unsafe original host
+travel precondition; it does not yet admit a remote guest-initiated guide
+choice whose lease is necessarily retired by the common writer, or prove
+that the four-player group can finish the original scripted journey. Those
+must still be verified through actual Windows campaigns.

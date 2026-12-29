@@ -151,7 +151,7 @@ inline bool world_ready(const CSE_ALifeDynamicObject& row,const CALifeSimulator&
     std::sort(child_ids.begin(),end);
     return std::adjacent_find(child_ids.begin(),end)==end;
 }
-inline bool nearby(const CSE_ALifeDynamicObject& row,float limit)noexcept{
+inline bool nearby(const CSE_ALifeDynamicObject& row,float limit,bool switching_offline=false)noexcept{
     try{
         if(!active)return false;
         const bool npc=creature(row);
@@ -161,7 +161,22 @@ inline bool nearby(const CSE_ALifeDynamicObject& row,float limit)noexcept{
         const auto& sim=row.alife();const auto s=scope(sim);
         if(!current(s)||!canonical(row,sim,s))return false;
         if(npc)return distance(s,row.o_Position,limit);
-        if(world!=WorldKind::none)return distance(s,row.o_Position,limit)&&world_ready(row,sim,world)&&current(s);
+        if(world!=WorldKind::none){
+            // Original CoP se_artefact:can_switch_offline protects its
+            // actual artifact within 150 m of actor0. The virtual stock
+            // gate already ran. Retain the same protection for verified
+            // guests, ONLY in the additional offline-distance comparison.
+#if defined(OXRMP_ARTIFACT_WRAPPER_WITNESS_PRESENT)
+            if(switching_offline&&row.m_bOnline&&world==WorldKind::artifact&&active->retail_artifact_keep&&
+               row.m_tClassID==xray::make_clsid("SCRPTART")){
+                const auto* artifact=dynamic_cast<const CSE_ALifeItemArtefact*>(&row);
+                if(artifact&&managed_artifact_stock::OXRMP_ManagedArtefactScriptWrapper(*artifact))limit=std::max(limit,150.f);
+            }
+#else
+            (void)switching_offline;
+#endif
+            return distance(s,row.o_Position,limit)&&world_ready(row,sim,world)&&current(s);
+        }
         if(!squad||squad->squad_members().empty()||squad->squad_members().size()>256)return false;
         bool member_in_range=false;
         // Generic group try_switch_online rechecks its representative

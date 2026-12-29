@@ -84,6 +84,20 @@ int main() {
     // recorded completed/failed row, and exact stage cursor are accessible.
     namespace oj=oxrmp::observer_journal_display;
     namespace radar=oxrmp::managed_party_radar;
+    // The local selected PDA row cannot redirect the genuine tracked mark.
+    auto host_book=std::make_shared<JournalBook>();host_book->epoch=7;host_book->revision=3;
+    host_book->rows.push_back({{4,5,0},0,QuestPhase::active,true,"Task",""});
+    host_book->rows.push_back({{4,5,0},1,QuestPhase::active,true,"Objective",""});
+    native_quest_markers::Frame mark_frame{};mark_frame.available=true;mark_frame.level=42;
+    mark_frame.revision=3;mark_frame.ack.scope.world=7;
+    mark_frame.source.rows={{{4,5,0},0,1800,1200},{{4,5,0},1,2200,2700}};
+    auto marks=std::make_shared<const native_quest_markers::Frame>(mark_frame);
+    auto target=oj::tracked_marker(host_book,marks,42);CHECK(target&&target->objective==1&&target->x_cm==2200);
+    CHECK(!oj::tracked_marker(host_book,marks,43));
+    auto ambiguous=std::make_shared<JournalBook>(*host_book);ambiguous->rows.push_back({{7,8,0},0,QuestPhase::active,true,"Other",""});
+    CHECK(!oj::tracked_marker(ambiguous,marks,42));
+    auto current=std::make_shared<JournalBook>(*host_book);++current->revision;CHECK(!oj::tracked_marker(current,marks,42));
+
     struct RadarPeer {std::uint64_t visual;};
     const std::array<RadarPeer,2> for_first{{{32},{55}}}, for_second{{{21},{55}}}, for_third{{{21},{32}}};
     CHECK(radar::companion_rank(21,for_first,32)==2&&radar::companion_rank(21,for_first,55)==3);

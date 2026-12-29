@@ -78,3 +78,44 @@ effect is added. Only actual stock host reveals are visible to the party;
 independent guest detector gameplay and real artifact transfer remain
 separate work. Unsupported or mismatched native meshes are withheld. This
 is source-checked, not a retail Windows playtest.
+
+## Original artefact lifecycle around roaming guests
+
+Ordinary native world artefacts (including the original CoP `SCRPTART`
+factory) now contribute their real, canonical host object's distance to
+the stock scheduler for each confirmed guest on the same level. The
+existing camera result wins when shorter. A guest within the actual
+artifact bound gets the original minimum scheduler interval, rather than a
+new timer. CArtefact's stock fast/slow decision is intentionally unchanged:
+its fast-mode switch does not activate processing, and forcing that mode
+only for a distant guest could lose the ordinary workload on the host's
+culled scene. Shortening the existing slow-mode interval preserves
+`UpdateWorkload(dt)`, `SArtefactDetectorsSupport::UpdateOnFrame`, native
+hidden patrol force, the real 5-second reveal timeout and existing lighting
+and particles. The original rare hidden artefact blink is also withheld
+when any verified teammate is within its existing 40 m cutoff, as the
+original nearby camera would withhold it.
+
+The original mounted `se_artefact.script` has an explicit 150 m
+actor-distance keep-online check. For the actual original retail native
+server wrapper, the optional guest-distance part of the stock **offline**
+criterion now retains that same lower bound even with a reduced A-Life
+distance setting. In the supplied stock settings (150 m switch distance,
+factor 0.1), the ordinary 165 m offline radius already exceeds it; this
+change preserves the original 150 m protection if settings differ rather
+than claiming a new default global radius. Neither the online distance nor
+any original virtual script/native switch gate is overridden.
+
+The actual stock Echo scan now requires the original registered
+`CElectricBall` / `se_artefact.se_artefact` construction pair and the exact
+native-derived Lua CSE wrapper, with current mounted original source pin,
+for a retail artefact. The ordinary direct native CSE keeps its exact
+direct type. Each target is independently reborrowed by its existing
+native identity before and after the original `CAfList::scan`; a stale,
+reparented, replaced, scripted/quest-ineligible or noncanonical object
+cannot be treated as a supported actual reveal. This grants no hidden
+coordinates, arbitrary visibility override, detector rank, sound, loot or
+inventory permission. Solo/unsupported scenes retain their original
+behavior. Source oracles exercise the actual pinned overlay and the
+owner-provided original Lua factory/source; live Windows and multi-player
+artifact behavior remain unverified.

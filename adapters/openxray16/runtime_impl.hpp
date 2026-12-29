@@ -45,12 +45,14 @@
 #include "managed_stalker_contact_native.hpp"
 #include "managed_projectile_native.hpp"
 #include "managed_zone_native.hpp"
+#include "managed_artifact_native.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "remote_checkpoint_host.hpp"
 #endif
 #include "managed_shelter_native.hpp"
 #include "stock_task_party_native.hpp"
 #include "stock_story_zone_native.hpp"
+#include "stock_finale_zone_native.hpp"
 #include "stock_task_grant_native.inc"
 #include "native_combat_capture.hpp"
 #include "peer_identity_native.hpp"
@@ -60,6 +62,7 @@
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "typed_stock_native.inc"
 #endif
+#include "stock_route_autosave_native.inc"
 #include "managed_sleep_native.hpp"
 #include "host_ruck_transfer_ui.hpp"
 namespace oxrmp::host_transfer_ui {
@@ -181,6 +184,7 @@ bool campaign_actions_blocked() noexcept {
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 bool stock_task_party_zone(CGameTask* root,const char* id,const CScriptGameObject* zone) noexcept {return stock_task_party::party_zone(root,id,zone);}
 bool stock_story_party_inside(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_story_zone::party_inside(zone,actor);}
+int stock_story_party_finale(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_finale_zone::party_inside(zone,actor);}
 int stock_task_money_due(CGameTask* root,const char* id,double amount,bool no_items) noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     return typed_stock_quest::native::dynamic_reward_due(root,id,amount,no_items);

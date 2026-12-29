@@ -40,7 +40,7 @@ ordered(dynamic,'void CSE_ALifeDynamicObject::try_switch_online','if (!can_switc
         '!oxrmp::managed_alife_proximity::nearby(*this, alife().online_distance())','on_failed_switch_online();','alife().switch_online(this);',
         'void CSE_ALifeDynamicObject::try_switch_offline','if (!can_switch_offline())','if (!can_switch_online())',
         'alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance() ||',
-        'oxrmp::managed_alife_proximity::nearby(*this, alife().offline_distance())','return;','alife().switch_offline(this);')
+        'oxrmp::managed_alife_proximity::nearby(*this, alife().offline_distance(),true)','return;','alife().switch_offline(this);')
 ordered(group,'void CSE_ALifeOnlineOfflineGroup::try_switch_online','m_members.empty()','if (!can_switch_online())',
         'if (!can_switch_offline())','(*I).second->can_switch_online()','(*I).second->can_switch_offline()',
         'distance_to((*I).second->o_Position) > alife().online_distance() &&',

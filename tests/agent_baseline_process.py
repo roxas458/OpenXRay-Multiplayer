@@ -1,8 +1,9 @@
 """Fixed localhost ENet fixture: delay genuine reliable metadata behind disposable motion.
 No packet is synthesized, modified, sent externally, or directed to another peer.
 """
-import pathlib,select,socket,subprocess,sys,tempfile,time
+import pathlib,socket,subprocess,sys,tempfile,time
 from ordinary_wire_markers import ordinary_marker
+from relay_datagrams import ready_datagrams
 IP="127.0.0.1"
 BASE=ordinary_marker("agent_batch", 1)
 MOVE=ordinary_marker("agent_motion", 1)
@@ -28,8 +29,7 @@ def run(binary,mode):
                     # same reliable payload normally (no synthetic bytes).
                     for data in held:front.sendto(data,guest)
                     baselines+=len(held);held.clear();released=True
-                for s in select.select([front,back],[],[],.002)[0]:
-                    data,source=s.recvfrom(65535)
+                for s,data,source in ready_datagrams([front,back],.002):
                     if source[0]!=IP:continue
                     if s==front:
                         guest=source;back.sendto(data,(IP,port));continue

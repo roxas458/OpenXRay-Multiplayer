@@ -16,6 +16,9 @@ struct CheckpointInventoryPeer{
 };
 struct CheckpointInventoryGuest{
     std::uint64_t sent{},received{},last_discharge{};
+    // An OH reply to a read sent before the latest OI mutation cannot
+    // identify the newly equipped skin, even with identical weapon summary.
+    std::uint64_t idle_hud_bag_fence{};
     std::uint32_t ordinal{};
     std::optional<remote_native_inventory::Frame> pending;
     std::optional<native_guest_action::Receipt> reply;

@@ -496,6 +496,37 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
     }
     return out.rows.empty()?std::nullopt:std::optional<MonsterDescriptor>(std::move(out));
 }
+// End-of-campaign zone gates use the actual stock control/evacuation
+// restrictors. Intermediate approach may be witnessed by any admitted
+// member; final boarding requires the whole currently admitted party.
+struct FinaleFile{const char* owner;const char* file;Pin pin;bool all;};
+inline constexpr std::array<FinaleFile,2> finale_files{{
+    {"pri_a28_sr_evac",R"(scripts\evac\pri_a28_sr_evac.ltx)",{6148,{{0x97,0x9f,0x0a,0x92,0xa1,0xb8,0x98,0xbe,0xae,0x94,0xd5,0xa9,0x85,0x1c,0x94,0x63,0x0c,0x9c,0x5c,0xa0}},UINT64_C(0xbe32c836d4a5bbdb)},true},
+    {"pri_a28_sr_control",R"(scripts\evac\pri_a28_sr_control.ltx)",{10231,{{0x36,0x65,0xa3,0x7b,0x58,0xf5,0x85,0x92,0xae,0x2d,0x4c,0xd6,0x18,0x6f,0x9c,0x74,0x80,0x3a,0x58,0x91}},UINT64_C(0x60b49e667c56d932)},false}
+}};
+inline constexpr Pin finale_timer{4074,{{0x3a,0xd7,0x65,0x2c,0x8f,0xe2,0xf4,0xaa,0xd0,0xc5,0x12,0x27,0x8c,0x4d,0x79,0xed,0x79,0x4a,0x56,0x2b}},UINT64_C(0xa97fa958c376f370)};
+struct FinaleAnchor{unsigned file;const char* start;const char* key;const char* zone;unsigned ini_lines,logic_lines;std::uint64_t compact_stamp;};
+inline constexpr std::array<FinaleAnchor,12> finale_anchors{{
+    {0,"sr_idle@start","on_info","pri_a28_scene_end_zone",5,5,UINT64_C(0xf39937d73b07769d)},
+    {0,"sr_idle@start","on_info2","pri_a28_scene_end_zone",5,5,UINT64_C(0xae49d167abd79081)},
+    {0,"sr_idle@start","on_info4","pri_a28_scene_end_zone",5,5,UINT64_C(0x367f50ce9cfa178f)},
+    {0,"sr_timer@got_one_minute","on_value","pri_a28_scene_end_zone",5,2,UINT64_C(0x9388238e458a131e)},
+    {0,"sr_timer@got_one_minute","on_info","pri_a28_scene_end_zone",5,2,UINT64_C(0x83d51910897c2ab6)},
+    {0,"sr_timer@got_one_minute","on_info2","pri_a28_scene_end_zone",5,2,UINT64_C(0x367f50ce9cfa178f)},
+    {0,"sr_idle@helis_reached_save","on_info2","pri_a28_scene_end_zone",3,3,UINT64_C(0xe746cbec267ee83b)},
+    {0,"sr_idle@helis_reached_save","on_info3","pri_a28_scene_end_zone",3,3,UINT64_C(0x367f50ce9cfa178f)},
+    {1,"sr_idle@check_evac_out","on_info2","pri_a28_sr_big",6,6,UINT64_C(0xc6090ff3cf7f4e21)},
+    {1,"sr_idle@check_evac_out","on_info4","pri_a28_sr_big",6,6,UINT64_C(0xe7508686a88be907)},
+    {1,"sr_idle@check_evac_out_go","on_info2","pri_a28_sr_small",4,4,UINT64_C(0x8267cad0bef6f398)},
+    {1,"sr_idle@evac_point","on_info2","pri_a28_sr_small",3,3,UINT64_C(0x8267cad0bef6f398)}
+}};
+inline constexpr std::size_t finale_begin=23040,finale_expression=23043;
+// One in-memory line (no offset changes in the original debug stack):
+// 0 original unrelated/solo; 1 party inside; 2 party outside; -1 an
+// unavailable verified finale observation. Defer the whole original
+// condlist on uncertainty, including its stock timer's fallback branch.
+inline constexpr std::string_view finale_prefix="local oxrmp_finale=0; if infop.func=='actor_in_zone' and type(npc)=='userdata' and type(actor)=='userdata' and level and type(level.oxrmp_story_party_finale)=='function' then local ok,result=pcall(level.oxrmp_story_party_finale,npc,actor); if not ok or result==-1 then return nil end; oxrmp_finale=result end; ";
+inline constexpr std::string_view finale_expression_prefix="oxrmp_finale==1 or (oxrmp_finale==0 and (";
 inline constexpr std::size_t monster_distance_insertion=28056,monster_zone_insertion=23094;
 inline constexpr int monster_distance_line=743,monster_zone_line=597,monster_named_line=782;
 inline constexpr std::size_t insertion=31200; // original line 798, before its then; no line shifts
@@ -511,6 +542,9 @@ inline constexpr std::string_view fallback=" or (level and type(level.oxrmp_stor
 inline constexpr std::string_view monster_zone_fallback=" or ((infop.func=='actor_in_zone' or infop.func=='dist_to_actor_le') and type(npc)=='userdata' and type(actor)=='userdata' and level and type(level.oxrmp_story_party_inside)=='function' and (function(ok,v) return ok and v==true end)(pcall(level.oxrmp_story_party_inside,npc,actor)))";
 inline std::optional<std::string> adapt(std::string_view source,const original_surge_task::Digest& digest,bool inputs){
     if(!inputs||!matches(logic,source,digest)||insertion>=source.size()||source.substr(insertion,5)!=" then"||source.substr(named_insertion,5)!=" then"||source.substr(monster_distance_insertion,5)!=" then"||source.substr(monster_zone_insertion,5)!=" then")return {};
-    std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);out.insert(monster_zone_insertion,monster_zone_fallback);return out;
+    if(source.substr(finale_begin,3)!="if "||source.substr(finale_expression,14)!="xr_conditions[")return {};
+    std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);
+    out.insert(monster_zone_insertion,") )");out.insert(monster_zone_insertion,monster_zone_fallback);
+    out.insert(finale_expression,finale_expression_prefix);out.insert(finale_begin,finale_prefix);return out;
 }
 }

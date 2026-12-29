@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "journal_view.hpp"
+#include "oxrmp/native_quest_markers.hpp"
 #include <cmath>
 namespace oxrmp::observer_journal_display {
 using Lines=std::vector<std::string>;
@@ -21,6 +22,20 @@ inline MapGuidance map_guidance(std::int32_t x,std::int32_t z,std::int16_t yaw,
 
 inline bool live(const JournalPtr& b){
     return b&&b->revision&&b->epoch&&(b->epoch&1u)&&!b->omitted;
+}
+// Only the authoritative tracked active task/objective has a minimap target.
+// A local journal cursor is not a host selection; ambiguous or withdrawn
+// selections and old editions must not draw a guessed route.
+inline std::optional<native_quest_markers::Row> tracked_marker(const JournalPtr& book,const native_quest_markers::View& markers,std::uint64_t level){
+    if(!live(book)||!markers||!level||markers->level!=level||!native_quest_markers::edition_header(*markers,book))return {};
+    const JournalRow* chosen=nullptr;
+    for(const auto& row:book->rows)if(row.selected&&row.phase==QuestPhase::active){
+        if(chosen&&(!(chosen->key==row.key)||(chosen->objective&&row.objective)))return {};
+        if(!chosen||row.objective)chosen=&row;
+    }
+    if(!chosen)return {};
+    const auto* marker=native_quest_markers::selected(markers,book,*chosen);
+    return marker?std::optional<native_quest_markers::Row>(*marker):std::nullopt;
 }
 // The Viewer already owns an exact verified host edition. Its local cursor
 // may inspect EVERY stock task and objective in that edition, including past

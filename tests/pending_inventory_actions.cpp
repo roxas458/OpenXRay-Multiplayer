@@ -1,6 +1,7 @@
 #include "managed_echo_active.hpp"
 #include "pending_inventory_actions.hpp"
 #include "managed_supply_checkpoint.hpp"
+#include "remote_live_group_save.hpp"
 #include "managed_world_drop.hpp"
 #include "managed_supply_debit.hpp"
 #include "oxrmp/campaign.hpp"
@@ -89,6 +90,30 @@ int main(){
             CHECK(a.retire(ao.mark(),*av)&&b.retire(bo.mark(),*bv));
             parts[0].capture=*a.snapshot(source);parts[1].capture=*b.snapshot(b_source);
             CHECK(pi::same_members(managed_supply::merge_member_images(parts)->members,merged->members));
+            // Actual listener outage keeps the same original stock reader
+            // and immutable checkpoint. Independently retired bags retain
+            // their current money/state while the absent third remains the
+            // original durable row. A new scene/load cannot use this lane.
+            const auto same_package=dropin_local::describe(profile,native_world.world,campaign,
+                {native_world.epoch,checkpoint.level,checkpoint.receipt,checkpoint.byte_count,3});CHECK(same_package);
+            const pi::ReaderWorld reader{native_world.scene_birth,native_world.stock_load};
+            CHECK(remote_live_group_save::same_listener_reader(*same_package,reader,*same_package,reader));
+            CHECK(!remote_live_group_save::same_listener_reader(*same_package,reader,*same_package,{reader.scene,reader.load+1})&&
+                  !remote_live_group_save::same_listener_reader(*same_package,reader,*same_package,{reader.scene+1,reader.load})&&
+                  !remote_live_group_save::same_listener_reader(*same_package,{reader.scene,0},*same_package,{reader.scene,0}));
+            auto other_writer=*same_package;++other_writer.base.generation;
+            CHECK(!remote_live_group_save::same_listener_reader(*same_package,reader,other_writer,reader));
+            const remote_live_group_save::Source outage{native_world,checkpoint,*initial};
+            const auto retained=remote_live_group_save::merge(outage,parts);
+            CHECK(retained&&pi::same_members(*retained,merged->members)&&pi::select_member(*retained,*key)->state.money==123&&
+                  pi::select_member(*retained,*low)->state.money==456&&
+                  pi::select_member(*retained,*high)->state==pi::select_member(*initial,*high)->state);
+            auto wrong_reader=parts;++wrong_reader[1].world.stock_load;
+            CHECK(!remote_live_group_save::merge(outage,wrong_reader));
+            auto wrong_key=parts;++wrong_key[1].durable.checkpoint.receipt;
+            CHECK(!remote_live_group_save::merge(outage,wrong_key));
+            auto duplicate=parts;duplicate[1]=duplicate[0];CHECK(!remote_live_group_save::merge(outage,duplicate));
+
         }
         CHECK(bank.stash(custody,native_world)&&!custody.engaged()&&bank.contains(*key));
         const auto* low_row=pi::select_member(*initial,*low);CHECK(low_row);

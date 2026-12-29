@@ -4,8 +4,9 @@ The remaining packets are delivered normally. No bytes are synthesized,
 modified or forwarded to an external address. A bounded sender must stop
 accumulating the ordered sequence gap and recover after release.
 """
-import pathlib, select, subprocess, sys, tempfile, time
+import pathlib, subprocess, sys, tempfile, time
 from agent_baseline_process import IP, udp
+from relay_datagrams import ready_datagrams
 from ordinary_wire_markers import ordinary_marker
 
 PREFIX = ordinary_marker("journal_row", 1)
@@ -46,8 +47,7 @@ def run(binary):
                     (work/"gap-released").touch()
                     front.sendto(first, guest)
                     released = True
-                for s in select.select([front, back], [], [], .002)[0]:
-                    data, src = s.recvfrom(65535)
+                for s, data, src in ready_datagrams([front, back], .002):
                     if src[0] != IP:
                         continue
                     if s is front:

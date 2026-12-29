@@ -5,11 +5,11 @@ of one legitimate disposable own-role movement datagram each.
 """
 import heapq
 import pathlib
-import select
 import socket
 import subprocess
 import sys
 import time
+from relay_datagrams import ready_datagrams
 
 IP = "127.0.0.1"
 
@@ -49,8 +49,7 @@ def main():
             while queue and queue[0][0] <= now:
                 _, _, out, data, target = heapq.heappop(queue)
                 out.sendto(data, target)
-            for s in select.select([front, back], [], [], .002)[0]:
-                data, source = s.recvfrom(65535)
+            for s, data, source in ready_datagrams([front, back], .002):
                 if source[0] != IP:
                     continue
                 if s is back:

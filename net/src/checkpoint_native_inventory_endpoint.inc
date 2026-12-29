@@ -155,17 +155,18 @@ std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inve
        !value.inventory_known||value.echo_active||!value.weapon.known||!value.weapon.present||!value.weapon.hand)return {};
     return value.weapon; // local perspective only; no action permission
 }
-std::optional<native_guest_action::WeaponState> Endpoint::checkpoint_native_inventory_idle_hud_view(const native_guest_role::LocalSource& owner)const{
+std::optional<remote_native_held_hud::Held> Endpoint::checkpoint_native_inventory_idle_hud_view(const native_guest_role::LocalSource& owner)const{
     const auto held=checkpoint_native_inventory_optic_view(owner);
     if(!held)return {};
-    const auto section=held->section==native_weapon::Section::none?native_weapon::Section::pm:held->section;
-    if(!native_weapon::private_spec(section))return {};
-    // Same exact fresh signed readback as the local camera; no cached/count
-    // fallback, no inferred outfit or just-completed paid action pose. The
-    // original default arms model is only admitted for a known unworn slot.
-    const auto& value=p_->checkpoint_motion_guest->inventory.reply->value;
-    if(value.status!=native_guest_action::Status::idle||!value.jacket_known||value.jacket_active||value.native_discharge)return {};
-    return held;
+    const auto& source=*p_->checkpoint_motion_guest;
+    const auto& value=source.inventory.reply->value;
+    // Unworn original default is directly certified by OI. For worn arms
+    // require the independent fresh OH image from a read after any actual
+    // player mutation dispatch, never a profile guess or a previous edition.
+    if(!value.jacket_active)return remote_native_held_hud::project(value,nullptr);
+    if(source.bag_edition.reply_basis<=source.inventory.idle_hud_bag_fence)return {};
+    const auto bag=checkpoint_native_bag_view(owner);
+    return bag?remote_native_held_hud::project(value,&bag->image):std::nullopt;
 }
 bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::LocalSource& owner,native_guest_action::Verb verb){
     namespace ri=remote_native_inventory;namespace na=native_guest_action;
@@ -181,6 +182,8 @@ bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::Local
         ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,inv.received};
         packet.intent=na::Request{*ack,verb,inv.ordinal+1};bool sent=false;
         if(!p_->checkpoint_inventory_send(p_->remote,*grant,packet,sent)||!sent)return false;
+        // Only a genuinely sent action advances the worn-presentation fence.
+        inv.idle_hud_bag_fence=p_->checkpoint_motion_guest->bag_edition.sent;
         ++inv.sent;++inv.ordinal;inv.pending=packet;inv.sent_at=inv.action_sent_at=now;return true;
     }catch(...){return false;}
 }

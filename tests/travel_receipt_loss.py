@@ -1,11 +1,11 @@
 """Two real ENet processes on loopback. Lose the last receipt on either leg of a level transition."""
 import pathlib
-import select
 import socket
 import subprocess
 import sys
 import time
 from ordinary_wire_markers import ordinary_marker
+from relay_datagrams import ready_datagrams
 
 IP = "127.0.0.1"
 
@@ -41,8 +41,7 @@ def run(binary, mode):
                                                  stderr=subprocess.STDOUT, text=True))
             limit = time.monotonic() + 22
             while any(p.poll() is None for p in children) and time.monotonic() < limit:
-                for s in select.select([front, back], [], [], .01)[0]:
-                    data, addr = s.recvfrom(65535)
+                for s, data, addr in ready_datagrams([front, back], .01):
                     name = None
                     if s is front:
                         client = addr

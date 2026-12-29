@@ -56,8 +56,9 @@ order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_-
       'origin_->next_attempt(now,member_available,route_available)', 'probe_.require_resume(*origin_)')
 host=(a/'remote_checkpoint_host.hpp').read_text()
 order(host,'void resume_tick()','Clock::now()>=resume_->deadline','next_resume_=now+std::chrono::milliseconds(500)',
-      'host_local_package()','bootstrap::newer(actual->base,prior.base)',
-      'if(!checkpoint_host_ipv4(resume_->ip.c_str()))return;','begin_package(*actual,ip,port,true)')
+      'host_local_package()','bootstrap::compatible_world(actual->target,prior.target)',
+      'if(!checkpoint_host_ipv4(resume_->ip.c_str()))return;', 'returning_source_ready(*actual)',
+      'bootstrap::newer(actual->base,prior.base)','resume_->same_reader.reset()', 'begin_package(*actual,ip,port,true)')
 # Real admission still requires both actual route lookup and exact transport
 # binding; draft-only retry cannot dial, authenticate or revive a stale writer.
 assert 'checkpoint_guest_ipv4(std::string(host).c_str())' in probe
@@ -137,3 +138,46 @@ order(auth,'bool write_local(', 'constant_equal(old,key)', 'return role==Role::g
       'CredWriteW(&item,0)', 'read_local(role,binding,read)&&constant_equal(read,key)')
 order(transport,'bool Endpoint::persist_checkpoint_transfer_member', 'received_checkpoint_transfer()',
       'completed->live()', 'checkpoint_guest_grant()', 'remote_member_auth::persist_guest')
+
+# An actual secondary listener loss on the same live verified reader no
+# longer strands all saved guests waiting for an unrelated host save. This
+# is distinct from a normal stock write/read/travel. No stale socket, role,
+# personal state or fresh approval can survive the exact old owner inverse.
+order(host,'struct ResumePlan','std::optional<pending_inventory::ReaderWorld> same_reader','void close(HostState result)',
+      'native::stop_remote_checkpoint_listener', 'listener_life_->retire()', 'source_life_->retire()',
+      'fresh_[n]&&!copied_[n]', 'remote_member_auth::revoke')
+order(host,'void suspend_listener_outage()', 'resume_->same_reader.reset()', 'listener_life_->mark().alive()', 'source_life_->mark().alive()',
+      'source_current()','dropin_local::same(resume_->previous,*source_)','root_==resume_->root',
+      'host_listener_outage_reader(*source_)','suspend();','bool returning_source_ready(', 'bootstrap::newer(actual.base,resume_->previous.base)',
+      'resume_->same_reader&&dropin_local::same(actual,resume_->previous)',
+      'host_listener_reopen_current(actual,*resume_->same_reader,resume_->approved)')
+order(host,'void scene_lost()', 'resume_->same_reader.reset()', 'if(state_==HostState::waiting_resume)return;')
+order(host,'if(!source_current()){suspend();return;}','if(!new_admission_current())return;',
+      'if(resuming_&&!returning_source_ready(*source_))return;', 'fresh_session()', 'admitted=resume_->approved',
+      'native::attach_remote_checkpoint_listener', 'native::publish_remote_checkpoint_listener')
+order(host,'if(!mounted_||!mounted_->current(scene_)){suspend();return;}',
+      'native::pump_remote_checkpoint_listener(connection_,listener_life_->mark())', 'suspend_listener_outage();return;')
+assert host.count('suspend_listener_outage();')==1
+rollback=(a/'party_rollback_runtime.inc').read_text(encoding='utf-8-sig')
+order(rollback,'host_listener_outage_reader(const dropin_local::Manifest& exact)', 'r.remote_packet_owner||r.remote_save',
+      'remote_manual||remote_save_retry','r.rejoin||r.manual_rejoin||r.rejoin_writing','!deferred_stock_saves.empty()',
+      'native_checkpoint_inputs_blocked(false,true)','!native_custody_clear()', 'host_live_package_proof()', 'native_reader_world()',
+      'same_listener_reader(exact,history,both->package,history)', 'return history;',
+      'bool host_listener_reopen_current(', 'host_listener_outage_reader(exact)', 'before==*current','!safe_save()', 'native_write_blocked()',
+      'private_owner_retired()', 'remote_manual_load_required()', 'remote_load_no_guests()', 'read_writer_scope(true)',
+      'owner.epoch!=exact.base.epoch','owner.level!=exact.base.level','remote_member_auth::members', '*roster!=approved',
+      'load_closed_checkpoint(exact.target,exact.campaign,key,approved)', 'group.status!=personal::Status::restored||group.members.empty()',
+      'Source source', 'detached_remote_checkpoint(source)','merge(source,*detached)', 'first.contains(row.key)', 'first.ready(durable,before.load)',
+      'preserved!=first.size()', 'host_listener_outage_reader(exact)', 'before==*fresh','read_writer_scope(true)==owner',
+      'private_owner_retired()','native::remote_load_no_guests()', 'native_write_blocked()', 'native_custody_clear()')
+cap=(a/'remote_live_group_save.hpp').read_text()
+order(cap,'same_listener_reader(', 'before.scene&&before.scene!=UINT64_MAX','before.load&&before.load!=UINT64_MAX',
+      'before==current','dropin_local::same(previous,actual)')
+reg=(a/'remote_active_role_registry.inc').read_text()
+order(reg,'remote_detached_checkpoint_images(', 'remote_fault_load_','same_stock_world(slot->world,world)',
+      'same(source,*durable)', 'slot->custody.snapshot', 'merge(source,images)')
+fixture=(r/'tests/pending_inventory_actions.cpp').read_text()
+for token in ('same_listener_reader(*same_package,reader,*same_package,reader)', 'same_listener_reader(*same_package,reader,*same_package,{reader.scene,reader.load+1})',
+              'remote_live_group_save::merge(outage,parts)', 'retained,merged->members'):
+    assert token in fixture,token
+print('REMOTE_SAME_READER_LISTENER_OUTAGE_SOURCE_OK same exact immutable source, actual closed private stocks/roles and audited independent detached bags, durable approved keys, no same-base route/load or new authority')

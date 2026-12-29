@@ -5,6 +5,14 @@
 
 namespace oxrmp::remote_live_group_save {
 using Images=std::vector<managed_supply::MemberImage>;
+// A new listener may use an identical immutable checkpoint only after an
+// actual listener outage on the SAME real stock scene and load reader.
+// A scene/load transition can never borrow this lane, even when save bytes
+// and the campaign identity happen to match.
+inline bool same_listener_reader(const dropin_local::Manifest& previous,pending_inventory::ReaderWorld before,
+        const dropin_local::Manifest& actual,pending_inventory::ReaderWorld current)noexcept{
+    try{return before.scene&&before.scene!=UINT64_MAX&&before.load&&before.load!=UINT64_MAX&&before==current&&dropin_local::same(previous,actual);}catch(...){return false;}
+}
 // Actual Registry-only proof of a real independent pre-role stock kit trial
 // and the signed pending member's ACK of the fresh-writer reconnect notice.
 class LateTrial final{

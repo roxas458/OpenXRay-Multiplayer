@@ -377,12 +377,12 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     }
     bool journal_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
-        if(key==SDL_SCANCODE_J&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;
-        if(key==SDL_SCANCODE_J&&sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))return true;
+        if(observer_journal_display::open_key(key)&&load_vote_&&load_vote_->phase==remote_native_load_vote::Phase::voting)return true;
+        if(observer_journal_display::open_key(key)&&sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))return true;
 #endif
         if(closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
         const bool was=journal_.visible();
-        if(!was&&key!=SDL_SCANCODE_J)return false;
+        if(!was&&!observer_journal_display::open_key(key))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
         if(!was&&dialogue_.active())return true; // do not hide an exact offered choice
 #endif
@@ -730,6 +730,13 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         const auto& motion_body=exact->body.sample;
         if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&movement_allowed()&&input_.ordinary_hud_presentation()&&
            !installed_optic&&motion_body&&motion_body->grounded&&!motion_body->jumping&&motion_body->body.health){
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+            // While wearing a managed outfit, continue the bounded private
+            // read-only native bag subscription even with its page closed.
+            // Never delay an input action or choose arms from this summary.
+            if(inventory&&inventory->jacket_known&&inventory->jacket_active)
+                (void)source_.socket->subscribe_checkpoint_native_bag(*own);
+#endif
             const auto held=source_.socket->checkpoint_native_inventory_idle_hud_view(*own);
             if(held)(void)held_hud_.prepare(level_,*held,*actual,*motion_body);
         }
@@ -751,7 +758,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(movement_allowed()&&exact->body.sample){
             const auto game=source_.socket->checkpoint_native_game_view(exact->grant.scope);
             if(game&&game->sequence==exact->grant.scope.game_sequence)
-                (void)minimap_.prepare(level_,exact->body.sample->body,game->clock,party_radar_);
+                (void)minimap_.prepare(level_,exact->body.sample->body,game->clock,party_radar_
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MARKERS_PRESENT)
+                    ,journal_.tracked_target(campaign_level_id(live_offer_->target.adapter))
+#endif
+                    );
         }
 #endif
 #endif

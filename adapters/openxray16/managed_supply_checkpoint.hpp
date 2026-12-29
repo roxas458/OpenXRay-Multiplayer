@@ -220,6 +220,31 @@ class Handoff {
            !gift_condition_continuity(audited)||!snapshot_live(*base_,owner,audited))return false;
         captured_=audited;return true;
     }
+    // Stock actor0 public credit is already verified and the exact former
+    // guest native child retired. The sender's passive expectation must
+    // advance BEFORE the ordinary all-party Handoff capture, which correctly
+    // rejects an unreceipted missing suit/detector.
+    bool note_host_gear_credit(lifetime::Mark owner,const personal::Item& row,
+            const remote_native_bag::Image& before,const personal::State& audited){
+        if(!owns(owner)||!base_||!remote_native_gift::public_gear_row(row)||
+           !remote_native_bag::valid(before)||before.hand==row.id||before.outfit==row.id||before.detector==row.id||before.belt==row.id||
+           audited.money!=std::optional<std::uint32_t>{before.money}||audited.hand!=before.hand||
+           audited.outfit!=before.outfit||audited.detector!=before.detector||audited.belt!=before.belt)return false;
+        auto& old=row.kind==personal::Kind::jacket?jacket_expected_:echo_expected_;
+        if(!old||!(*old==row))return false;
+        auto expected=before.rows;const auto at=std::find_if(expected.begin(),expected.end(),[&](const auto& value){return value.id==row.id;});
+        // Exact OH can publish a legacy pristine materialized wear word
+        // without changing the prior private saved row.
+        if(at==expected.end()||!remote_native_bag::matches_captured_rows({*at},{row}))return false;
+        expected.erase(at);
+        if(!remote_native_bag::matches_captured_rows(expected,audited.items)||!gift_condition_continuity(audited))return false;
+        static_assert(std::is_nothrow_move_assignable_v<std::optional<personal::State>>);
+        const auto previous=old;std::optional<personal::State> next{audited};
+        old.reset();
+        try{if(!snapshot_live(*base_,owner,audited)){old=previous;return false;}}
+        catch(...){old=previous;throw;}
+        captured_=std::move(next);return true;
+    }
     std::optional<pending_inventory::Members> carried(const Source& durable,const personal::State& audited)const{
         auto rows=durable.group.empty()?pending_inventory::Members{durable.member}:durable.group;
         for(auto& row:rows)if(resident_inventory::same(row.key,durable.member.key)){

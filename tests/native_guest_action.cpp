@@ -1,6 +1,7 @@
 #include "managed_action_panel.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_native_held_hud.hpp"
 #include "oxrmp/remote_native_gift.hpp"
 #include <iostream>
 using namespace oxrmp;namespace na=native_guest_action;namespace nr=native_guest_role;
@@ -609,6 +610,33 @@ int main(){
     CHECK(na::weapon_follows(na::Verb::holster_pm,worn_pm_held,worn_pm_again));
     auto worn_pm_receipt=armor17_jacket_reply;worn_pm_receipt.value=worn_pm_held;
     const auto worn_pm_wire=na::wire::encode(worn_pm_receipt);CHECK(!worn_pm_wire.empty()&&na::wire::receipt(worn_pm_wire.data(),worn_pm_wire.size())->value.weapon.hand);
+    {
+        namespace hud=remote_native_held_hud;
+        // Exact OH physical wear and same OI selected owner state, not just
+        // a worn flag. The historical novice has no typed outfit extension.
+        na::Outcome idle=worn_pm_held;idle.status=na::Status::idle;
+        idle.weapon.reserves=na::reserve_counts(idle.weapon);idle.weapon.reserves_known=true;
+        const personal::Item legacy_pm{1,personal::Kind::pm,1,1000,3};
+        const personal::Item legacy_novice{3,personal::Kind::jacket,1,1000,0};
+        const auto pm=remote_native_bag::observed_gear_row(legacy_pm,1.f,1.f);
+        const auto novice=remote_native_bag::observed_gear_row(legacy_novice,1.f,1.f);
+        CHECK(pm&&novice);
+        remote_native_bag::Image bag;bag.hand=1;bag.outfit=3;
+        bag.rows={*pm,{2,personal::Kind::ammo9x18,7,1000,0},*novice};
+        CHECK(remote_native_bag::valid(bag));
+        const auto a=hud::project(idle,&bag);CHECK(a&&a->arms==hud::Arms::novice);
+        bag.rows.back().native_outfit=personal::OutfitSection::sunrise;
+        const auto b=hud::project(idle,&bag);CHECK(b&&b->arms==hud::Arms::sunrise);
+        CHECK(!hud::project(idle,nullptr));
+        auto wrong=bag;wrong.rows[0].rounds=2;CHECK(!hud::project(idle,&wrong));
+        wrong=bag;wrong.outfit=0;CHECK(!hud::project(idle,&wrong));
+        wrong=bag;wrong.hand=0;CHECK(!hud::project(idle,&wrong));
+        wrong=bag;wrong.rows.back().condition_bits.reset();CHECK(!hud::project(idle,&wrong));
+        wrong=bag;wrong.rows.push_back(*novice);wrong.rows.back().id=4;CHECK(!hud::project(idle,&wrong));
+        auto applied=idle;applied.status=na::Status::applied;CHECK(!hud::project(applied,&bag));
+        auto unworn=idle;unworn.jacket_active=false;
+        const auto c=hud::project(unworn,nullptr);CHECK(c&&c->arms==hud::Arms::unarmored);
+    }
     auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.native_jacket_deactivate=true;CHECK(!na::valid(armor17_bad_jacket));
@@ -707,12 +735,22 @@ int main(){
         namespace rg=remote_native_gift;
         const rg::Target guest_target{2,11,12},host_target{1,0,0};
         auto gift_view=rb::project(projected_owner,1.f);CHECK(gift_view);
-        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
-        gift_view->outfit=novice.id;CHECK(!rg::selectable_for(*gift_view,novice.id,guest_target));
+        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&rg::selectable_for(*gift_view,novice.id,host_target));
+        gift_view->outfit=novice.id;CHECK(!rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
         gift_view->outfit=0;gift_view->rows.back().native_outfit=personal::OutfitSection::sunrise;
         CHECK(personal::exact_jacket_condition(gift_view->rows.back(),.713f));
-        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
-        gift_view->rows.back().condition_bits.reset();CHECK(!rg::selectable(*gift_view,novice.id));
+        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&rg::selectable_for(*gift_view,novice.id,host_target));
+        CHECK(rg::public_gear_row(novice)&&rg::public_gear_row(gift_view->rows.back()));
+        gift_view->rows.back().condition_bits.reset();CHECK(!rg::public_gear_row(gift_view->rows.back())&&!rg::selectable(*gift_view,novice.id));
+        {
+            auto state=personal::managed_starter();
+            personal::Item echo{63,personal::Kind::echo,1,1000,0};state.items.push_back(echo);
+            auto view=rb::project(state,2.f);CHECK(view&&rg::public_gear_row(echo)&&rg::selectable_for(*view,echo.id,host_target));
+            view->detector=echo.id;CHECK(!rg::selectable_for(*view,echo.id,host_target));
+            view->detector=0;view->rows.back().kind=personal::Kind::medusa;
+            CHECK(!rg::public_gear_row(view->rows.back())&&rg::selectable_for(*view,echo.id,guest_target)&&!rg::selectable_for(*view,echo.id,host_target));
+            echo.condition=999;CHECK(!rg::public_gear_row(echo));
+        }
         // Exact OP/OH selection of inactive native equipment. Whole
         // original reserve boxes also have the host's public credit lane.
         for(const auto& spec:nw::private_specs){

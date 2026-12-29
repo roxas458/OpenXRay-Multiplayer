@@ -5,11 +5,11 @@ No external server/test is involved. Keep the older guest directly attached.
 """
 import heapq
 import pathlib
-import select
 import subprocess
 import sys
 import time
 from agent_baseline_process import IP, udp
+from relay_datagrams import ready_datagrams
 
 
 def main():
@@ -39,8 +39,7 @@ def main():
             while queue and queue[0][0] <= now:
                 _, _, sock, data, dst = heapq.heappop(queue)
                 sock.sendto(data, dst)
-            for sock in select.select([front, back], [], [], .002)[0]:
-                data, src = sock.recvfrom(65535)
+            for sock, data, src in ready_datagrams([front, back], .002):
                 if src[0] != IP:
                     continue
                 if sock is front:

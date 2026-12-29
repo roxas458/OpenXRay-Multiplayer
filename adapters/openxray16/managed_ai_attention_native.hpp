@@ -5,6 +5,7 @@
 #include "native_guest_host_runtime.hpp"
 #include "host_agent_source.hpp"
 #include "managed_alife_switch_native.hpp"
+#include "managed_artifact_stock_native.hpp"
 #include "managed_relation_native.hpp"
 #include "managed_melee_species_native.hpp"
 #include "managed_gigant_stomp_native.hpp"
@@ -423,6 +424,7 @@ void refresh_owner_frame() noexcept{
         if(complete&&!malformed&&proximity.count==collected.size()&&proximity.count&&
            allowed_world()&&proximity.scope==managed_alife_proximity::scope(ai().alife())){
             proximity.world_classes=managed_alife_proximity::capture_world_types();
+            proximity.retail_artifact_keep=managed_artifact_stock::retail_source_current();
             managed_alife_proximity::publish(proximity); // actual same-native cohort; no stock state mutation
         }
         if(complete&&!malformed&&!collected.empty())sensory_hints=std::move(collected);

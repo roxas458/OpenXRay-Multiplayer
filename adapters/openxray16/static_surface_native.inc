@@ -307,7 +307,7 @@ class Viewer final:public pureFrame,public pureRender,public IInputReceiver {
     }
     bool journal_press(int key){
         const bool was=journal_.visible();
-        if(!was&&key!=SDL_SCANCODE_J)return false;
+        if(!was&&!observer_journal_display::open_key(key))return false;
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
         if(!was&&persistent_mode_&&(dialogue_.active()||sleep_active()))return true; // do not hide an exact offered choice
 #endif

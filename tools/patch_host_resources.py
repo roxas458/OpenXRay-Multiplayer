@@ -45,6 +45,42 @@ def private_model_owner_edits(data):
     return replace(data,'    friend class oxrmp::guest_actor::PreparedView;', '    friend class oxrmp::guest_actor::PreparedView;\n    friend class oxrmp::native_guest::HostParticipant;\n    friend class oxrmp::managed_supply::LocalPM;\n    template<class> friend class oxrmp::managed_supply::LocalStock;\n    friend class oxrmp::managed_supply::LocalJacket;\n    friend class oxrmp::managed_supply::LocalEcho;\n    template<class> friend class oxrmp::managed_supply::LocalMedusa;','private exact model and AI location')
 
 
+def artifact_party_edits(root,prior):
+    out={};game=root/'src/xrGame';server=root/'src/xrServerEntities'
+    def read(path):return prior[path] if path in prior else path.read_bytes()
+    path=game/'Artefact.h'
+    out[path]=replace(read(path),'    virtual void shedule_Update(u32 dt);',
+        '    virtual void shedule_Update(u32 dt);\n    float shedule_Scale() const override;','preserve original stock artifact scheduler interface')
+    path=game/'Artefact.cpp'
+    data=replace(read(path),'#include "Artefact.h"','#include "Artefact.h"\n#include "managed_artifact_hooks.hpp"','actual owner-only artifact proximity')
+    data=replace(data,'void CArtefact::shedule_Update(u32 dt)',"""float CArtefact::shedule_Scale() const
+{
+    return oxrmp::managed_artifact_world::schedule_scale(*this,inherited::shedule_Scale());
+}
+
+void CArtefact::shedule_Update(u32 dt)""",'stock scheduling scale, no new artifact workload or fast-mode switch')
+    out[path]=replace(data,'if (m_parent->Position().distance_to(Device.vCameraPosition) > 40.0f)',
+        'if (m_parent->Position().distance_to(Device.vCameraPosition) > 40.0f &&\n            !oxrmp::managed_artifact_world::guest_inside_blink_distance(*m_parent,40.0f))',
+        'exact original distance to rare stock hidden artifact blink')
+    path=server/'xrServer_Objects_ALife_Items.h'
+    out[path]=replace(read(path),'class CSE_ALifeItemPDA : public CSE_ALifeItem',"""// Exact existing stock Luabind server artifact wrapper, no ABI/layout change.
+#define OXRMP_ARTIFACT_WRAPPER_WITNESS_PRESENT 1
+namespace oxrmp::managed_artifact_stock {
+bool OXRMP_ManagedArtefactScriptWrapper(const CSE_ALifeItemArtefact&) noexcept;
+}
+class CSE_ALifeItemPDA : public CSE_ALifeItem""",'actual compiled original artifact wrapper query')
+    path=server/'xrServer_Objects_ALife_Items_script.cpp'
+    data=replace(read(path),'#include "xrServer_script_macroses.h"','#include "xrServer_script_macroses.h"\n#include <typeinfo>','exact artifact RTTI query')
+    out[path]=replace(data,'void CSE_ALifeItemArtefact::script_register(lua_State* luaState)',"""namespace oxrmp::managed_artifact_stock {
+bool OXRMP_ManagedArtefactScriptWrapper(const CSE_ALifeItemArtefact& entity) noexcept
+{
+    return typeid(entity)==typeid(CWrapperAbstractItem<CSE_ALifeItemArtefact>);
+}
+}
+void CSE_ALifeItemArtefact::script_register(lua_State* luaState)""",'query exact type at actual Lua wrapper registration translation unit')
+    return out
+
+
 def edits(root,prior):
     out={};game=root/'src/xrGame';physics=root/'src/xrPhysics';engine=root/'src/xrEngine'
     def source(path):return prior[path] if path in prior else path.read_bytes()
@@ -266,4 +302,5 @@ bool CArtefact::OXRMP_PassiveLootOwner(const IGameObject* owner,bool lights,floa
 }
 
 bool CCF_Skeleton::_RayQuery(const collide::ray_defs& Q, collide::rq_results& R)''','actual native CForm initialized without stock callbacks or spatial publication')
+    out.update(artifact_party_edits(root,{**prior,**out}))
     return out

@@ -17,15 +17,31 @@ def ordered(text,*needles):
 
 endpoint=read('net/src/checkpoint_native_inventory_endpoint.inc')
 getter=endpoint.split('Endpoint::checkpoint_native_inventory_idle_hud_view(')[1].split('Endpoint::submit_checkpoint_native_inventory(')[0]
-ordered(getter,'checkpoint_native_inventory_optic_view(owner)','if(!held)return {}','native_weapon::private_spec(section)',
-        'inventory.reply->value','value.status!=native_guest_action::Status::idle','!value.jacket_known','value.jacket_active','value.native_discharge','return held')
+ordered(getter,'checkpoint_native_inventory_optic_view(owner)','if(!held)return {}',
+        'inventory.reply->value','!value.jacket_active','remote_native_held_hud::project(value,nullptr)',
+        'source.bag_edition.reply_basis<=source.inventory.idle_hud_bag_fence','checkpoint_native_bag_view(owner)',
+        'remote_native_held_hud::project(value,&bag->image)')
+ordered(endpoint,'packet.intent=na::Request{*ack,verb,inv.ordinal+1}','checkpoint_inventory_send',
+        '||!sent)return false','inv.idle_hud_bag_fence=p_->checkpoint_motion_guest->bag_edition.sent','++inv.ordinal')
+bag=read('net/src/checkpoint_native_bag_impl.inc')
+ordered(bag,'checkpoint_bag_verify(*grant,*f,false)','f->basis!=state.pending->serial',
+        'state.mirror.receive(*f,*ack,now)','state.reply_basis=f->basis','state.pending.reset()')
+presentation=read('core/include/oxrmp/remote_native_held_hud.hpp')
+ordered(presentation,'same_weapon(const na::WeaponState&','a.rounds==b.rounds','a.reserve==b.reserve',
+        'a.selected==b.selected','na::same_reserves(a,b)','a.fire_mode==b.fire_mode','project(const na::Outcome&',
+        'actual.status!=na::Status::idle','!actual.jacket_known','actual.native_discharge','actual.echo_active',
+        'native_weapon::private_spec(section)','!actual.jacket_active','Arms::unarmored','!actual.jacket_carried',
+        '!w.reserves_known','!bag||!rb::valid(*bag)','!bag->outfit||!bag->hand||bag->detector','na::weapon_state(s)',
+        '!same_weapon(w,*observed)','r.id==bag->outfit','personal::condition_value(*row)','std::count_if',
+        '!row->native_outfit','Arms::novice','personal::OutfitSection::sunrise','Arms::sunrise')
+assert 'hud::project(idle,&bag)' in read('tests/native_guest_action.cpp')
 assert 'checkpoint_native_inventory_view(' not in getter
 visual=read('adapters/openxray16/remote_held_pm_display.hpp')
-ordered(visual,'class IdleHeld final','Root root_;Model hands_,item_','loaded_','actor_hud_05','wpn_hand_05',
+ordered(visual,'class IdleHeld final','ArmsAsset arms_assets[]','Arms::unarmored','actor_hud_05','wpn_hand_05','Arms::novice','actor_hud_01','wpn_hand_01','Arms::sunrise','actor_hud_05','wpn_hand_05','Root root_;Model hands_,item_','loaded_',
         'remote_bag_display::installed_value(section,key)','body_config::detail::vector(*raw)','pSettings->r_fvector3(section,key)',
-        'out.setHPB','out.translate_over(*pos)','!na::valid(item)','nw::private_spec(section)','find_asset(section)',
+        'out.setHPB','out.translate_over(*pos)','find_arms(held.arms)','!na::valid(item)','equal(arms->outfit,"player_hud_section",arms->section)','nw::private_spec(section)','find_asset(section)',
         'bag::stock_family(stock->family)','*slot!=std::uint8_t(stock->slot)','na::magazine_capacity(item)',
-        'equal(name,"hud",a->hud)','equal(arms_section,"visual",arms_model)','equal(arms_section,"ancor_0","lead_gun")',
+        'equal(name,"hud",a->hud)','equal(arms->section,"visual",arms->model)','equal(arms->section,"ancor_0","lead_gun")',
         'equal(a->hud,"item_visual",a->model)','equal(a->hud,"anm_idle",a->idle)','item.rounds==0','"anm_idle_empty"',
         'hands_position_16x9','item_position','motion.moving&&motion.stance==native_solved_body::Stance::standing',
         'out.hands_cycle+= "_moving"','"anm_idle_moving"','*alias!=out.hands_cycle',
@@ -34,7 +50,7 @@ ordered(visual,'class IdleHeld final','Root root_;Model hands_,item_','loaded_',
         'anim.LL_GetMotionDef(motion)','def->flags&esmStopAtEnd','anim.partitions().count()',
         'anim.PlayCycle(part,motion,mixing,nullptr,nullptr)','blend->Callback||blend->CallbackParam||blend->stop_at_end','FS.exist(file,"$game_meshes$",exact_file)','renderer_->model_Create(path)',
         'model.visual->dcast_PKinematicsAnimated()','LL_GetBoneVisible','LL_SetBoneVisible','LL_GetBoneVisible',
-        'create(item_,a.model','LL_BoneID("lead_gun")','LL_GetBoneRoot()',
+        'create(hands_,arms.model,arms.file)','create(item_,a.model','LL_BoneID("lead_gun")','LL_GetBoneRoot()',
         'root_instance.set_callback_overwrite(TRUE)','root_instance.mTransform.identity()',
         'apply_bone(*item_bones,"wpn_scope"','apply_bone(*item_bones,"wpn_silencer"','"wpn_launcher"',
         'play_layout(const Layout& layout)','hands_.anim->ID_Cycle_Safe(layout.hands_cycle.c_str())',
@@ -46,8 +62,8 @@ ordered(visual,'class IdleHeld final','Root root_;Model hands_,item_','loaded_',
         'UpdateTracks()','CalculateBones_Invalidate()','CalculateBones(TRUE)','clear()noexcept',
         'active.load(std::memory_order_acquire)','renderer_->model_Delete(hands_.visual)','renderer_->model_Delete(item_.visual)',
         'prepare(CLevel& level','&level!=g_pGameLevel','!level.OXRMP_PreparedGuestFrontend()','!find_consumer(GEnv.Render)',
-        'psHUD_Flags.test(HUD_LEFT_HANDED)','config(held,wide,motion)','loaded_!=layout->asset','clear()',
-        'if(!load(*layout->asset))','!play_layout(*layout)','camera.set(right,top,direction,v(frame.position))','hands.mul(camera,layout->hands)',
+        'psHUD_Flags.test(HUD_LEFT_HANDED)','config(held,wide,motion)','loaded_!=layout->asset||loaded_arms_!=layout->arms','clear()',
+        'if(!load(*layout->asset,*layout->arms))','!play_layout(*layout)','camera.set(right,top,direction,v(frame.position))','hands.mul(camera,layout->hands)',
         'LL_GetTransform(*anchor_)','weapon.mul(hands,anchor)','weapon.mulB_43(layout->item)',
         '!finite(camera)||!finite(hands)||!finite(weapon)','image_=Image{&level,level.pHUD,renderer_,&root_')
 for forbidden in ['->OnZoomIn(', '->Action(', '->attach_item(', 'F_entity_Create(', 'submit_checkpoint_','g_player_hud->','on_a_hud_attach(']:
@@ -65,7 +81,7 @@ ordered(render,'class Root final:public IRenderable','data_.hud=true','data_.pRO
 scene=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
 ordered(scene,'remote_held_hud::IdleHeld held_hud_','const auto& motion_body=exact->body.sample',
         'movement_allowed()&&input_.ordinary_hud_presentation()','!installed_optic&&motion_body&&motion_body->grounded',
-        '!motion_body->jumping','motion_body->body.health',
+        '!motion_body->jumping','motion_body->body.health','inventory->jacket_known&&inventory->jacket_active','subscribe_checkpoint_native_bag(*own)',
         'checkpoint_native_inventory_idle_hud_view(*own)','held_hud_.prepare(level_,*held,*actual,*motion_body)',
         'void OnFrame()override','held_hud_.disarm()','void OnRender()override','render_frame_==Device.dwFrame',
         'remote_held_hud::Scope held_graph(movement_allowed()&&input_.ordinary_hud_presentation()?held_hud_.image()',
@@ -127,13 +143,15 @@ ordered(recipe,'control_inertion_text(std::string_view raw)',"raw.back()=='f'",'
 provider=read('adapters/openxray16/managed_stock_pm.hpp')
 ordered(provider,'control_inertion(const Reader& r,const char* s)','r.present(s,"control_inertion_factor")','r.text(s,"control_inertion_factor")','pm_recipe::control_inertion_text(raw)','r.ini->r_float(s,"control_inertion_factor")==*value','const auto control=control_inertion(r,s)')
 ordered(stock('xrCore/xr_ini.cpp'),'bool _parse(pstr dest, pcstr src)','if (isspace((u8)*src))','*dest++ = *src++','float CInifile::r_float','return float(atof(C));')
-print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn grounded solved receipt, original separate stock hands/item/idle/movement/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
+ordered(stock('xrGame/CustomOutfit.cpp'),'player_hud_section','g_player_hud->load(pSettings->r_string(cNameSect(), "player_hud_section"))','g_player_hud->load_default()')
+assert 'load_default() { load("actor_hud_05"); }' in stock('xrGame/player_hud.h')
+print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn or independently proven worn grounded solved receipt, original separate stock hands/item/idle/movement/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
 
 # Optional original user archive check; no game data is copied into the repo.
 if len(sys.argv)>2:
     sections={}
     with zipfile.ZipFile(sys.argv[2]) as z:
-        for path in ['configs/creatures/actor.ltx']+[p for p in z.namelist() if p.startswith('configs/weapons/') and p.endswith('.ltx')]:
+        for path in ['configs/creatures/actor.ltx','configs/misc/outfit.ltx']+[p for p in z.namelist() if p.startswith('configs/weapons/') and p.endswith('.ltx')]:
             current=None
             for raw in z.read(path).decode('cp1251').splitlines():
                 line=raw.split(';',1)[0].strip()
@@ -148,8 +166,10 @@ if len(sys.argv)>2:
         ps,own=sections[name];v={}
         for parent in ps:v.update(resolve(parent,seen|{name}))
         v.update(own);return v
-    arms=resolve('actor_hud_05')
-    assert arms['visual']==r'dynamics\weapons\wpn_hand\wpn_hand_05' and arms['ancor_0']=='lead_gun'
+    for outfit,section,n in [('novice_outfit','actor_hud_01','01'),('stalker_outfit','actor_hud_05','05')]:
+        assert resolve(outfit)['player_hud_section']==section
+        arms=resolve(section)
+        assert arms['visual']==r'dynamics\weapons\wpn_hand\wpn_hand_'+n and arms['ancor_0']=='lead_gun'
     suffixed=0
     for section,hud,model,idle,opened,scope,silencer,launcher in assets:
         base=resolve('wpn_'+section);h=resolve(hud)

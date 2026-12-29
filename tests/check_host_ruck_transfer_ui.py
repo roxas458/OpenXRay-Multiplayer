@@ -59,7 +59,7 @@ ordered(debit,'!host_ruck_write_available()', 'journal().begin_host_ruck', 'obj.
 prepare=part(source,'std::optional<HostCreditPlan> prepare_host_supply_credit(', 'HostCreditBegin begin_host_supply_credit(')
 ordered(prepare,'!host_ruck_write_available()', 'host_ruck_roster(', 'return HostCreditPlan')
 incoming=part(source,'HostCreditBegin begin_host_supply_credit(', 'HostCreditStatus poll_host_supply_credit(')
-ordered(incoming,'prepare_host_supply_credit(sender,plan.bag,plan.kind,plan.ammo)','CALifeSimulator__spawn_item2(')
+ordered(incoming,'prepare_host_supply_credit(sender,plan.bag,plan.kind,plan.ammo,plan.gear)','CALifeSimulator__spawn_item2(')
 # Do not turn a harmless UI change AFTER actual custody changed into a recovery fault.
 for begin,end in (('bool host_ruck_after_server(', 'std::optional<pickup::HostTransferItem> host_ruck_transfer_source('),
                   ('HostCreditStatus poll_host_supply_credit(', 'bool finish_host_supply_credit('),

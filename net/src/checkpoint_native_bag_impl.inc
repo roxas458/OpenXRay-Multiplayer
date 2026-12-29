@@ -41,7 +41,7 @@ bool service_checkpoint_bag(const ENetEvent& e,const std::uint8_t* d,std::size_t
     // Do not renew a visible OH edition on receipt during an expired
     // local role ACK, even though its authenticated sequence was consumed.
     if(!checkpoint_inventory_guest_ack(now,false))state.mirror.withdraw();
-    state.received=f->serial;state.pending.reset();return true;
+    state.received=f->serial;state.reply_basis=f->basis;state.pending.reset();return true;
 }
 bool flush_checkpoint_bag(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,Clock::time_point now){
     namespace rb=remote_native_bag;

@@ -45,6 +45,15 @@ inline bool public_ammo_row(const personal::Item& row)noexcept{
 inline bool matches_public_ammo(const personal::Item& wanted,const personal::Item& actual)noexcept{
     return public_ammo_row(wanted)&&public_ammo_row(actual)&&personal::ammo_type(wanted)==personal::ammo_type(actual)&&wanted.count==actual.count;
 }
+// Exact passive Echo or original novice/Sunrise suit. A legacy pristine
+// novice may be materialized read-only; a known worn suit must retain every
+// observed float condition bit. No arbitrary upgrade, artefact or firearm.
+inline bool public_gear_row(const personal::Item& row)noexcept{
+    if(!row.id||row.count!=1||row.rounds||row.native_weapon||row.native_ammo)return false;
+    if(row.kind==personal::Kind::echo)return row.condition==1000&&!row.condition_bits&&!row.native_outfit;
+    return row.kind==personal::Kind::jacket&&(!row.native_outfit||*row.native_outfit==personal::OutfitSection::sunrise)&&
+        (row.condition_bits?personal::condition_float(row).has_value():!row.native_outfit&&row.condition==1000);
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(!rb::valid(image)||row==image.rows.end())return false;
@@ -56,13 +65,13 @@ inline bool selectable(const rb::Image& image,std::uint16_t logical){
         row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
 }
 // Exact same prior OH image. Public conversion supports one stock supply
-// or a whole original reserve box; passive gear and firearms still require
-// distinct native public lifecycle proofs. Private gift moves the same child.
+// a whole reserve box or exact passive Echo/novice/Sunrise. Other gear
+// still requires distinct native public lifecycle proofs.
 inline bool selectable_for(const rb::Image& image,std::uint16_t logical,const Target& target){
     if(!valid(target)||!selectable(image,logical))return false;
     if(target.slot!=1)return true;
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return row!=image.rows.end()&&(ordinary_supply(row->kind)||public_ammo_row(*row));
+    return row!=image.rows.end()&&(ordinary_supply(row->kind)||public_ammo_row(*row)||public_gear_row(*row));
 }
 struct Frame{
     Op op;bootstrap::Token checkpoint;std::uint64_t request{},serial{},reply_to{};

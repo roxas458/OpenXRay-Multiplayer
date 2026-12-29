@@ -93,18 +93,24 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
     const auto& a=*found;const auto logical=accepted.request.choice.logical;
     auto expected=a.state;
     auto item=std::find_if(expected.items.begin(),expected.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==expected.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::public_ammo_row(*item))||!item->count||item->condition!=1000)return S::denied;
+    if(item==expected.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::public_ammo_row(*item)&&!rg::public_gear_row(*item))||
+       !item->count||(rg::ordinary_supply(item->kind)&&item->condition!=1000))return S::denied;
     const auto kind=item->kind;
     const auto ammo=rg::public_ammo_row(*item)?std::optional<personal::Item>{*item}:std::nullopt;
+    const auto gear_row=rg::public_gear_row(*item)?std::optional<personal::Item>{*item}:std::nullopt;
     if(ammo){
         const auto debit=managed_supply::world_pickup::debit_private_stock_gift(a.state,logical);
         if(!debit||!sender.managed->remote_active->custody.gift_condition_continuity(*debit))return S::denied;
         expected=*debit;
+    }else if(gear_row){
+        if(expected.hand==logical||expected.outfit==logical||expected.detector==logical||expected.belt==logical)return S::denied;
+        expected.items.erase(item);
+        if(!sender.managed->remote_active->custody.gift_condition_continuity(expected))return S::denied;
     }else if(!--item->count)expected.items.erase(item);
     const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
     if(unit==a.source.units.end()||!unit->born.alive()||!pending_inventory::managed_state(expected))return S::denied;
     const auto born=unit->born;auto& m=*sender.managed;auto& active=*m.remote_active;auto& stock=*m.ruck;
-    const auto plan=ground_native::prepare_host_supply_credit(*sender.participant->actor_,a.bag,kind,ammo);
+    const auto plan=ground_native::prepare_host_supply_credit(*sender.participant->actor_,a.bag,kind,ammo,gear_row);
     if(!plan)return S::denied; // no factory or private mutation on unknown original callback
     std::vector<RemoteActive::HostCreditPeer> others;others.reserve(before.size()-1);
     for(const auto& member:before)if(member.row!=&sender){
@@ -117,7 +123,8 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
     if(!gear::journal().begin(a.role))return S::denied;
     const auto fault=[&](){(void)remote_inventory_fault(sender);return S::recovery;};
     try{
-        const auto withdrawal=ammo?stock.begin_host_ammo_withdrawal(*ammo,exact):stock.begin_withdrawal(logical,kind,exact);
+        const auto withdrawal=gear_row?stock.begin_host_gear_withdrawal(*gear_row,exact):
+            ammo?stock.begin_host_ammo_withdrawal(*ammo,exact):stock.begin_withdrawal(logical,kind,exact);
         if(!withdrawal){
             const auto actual=remote_gift_party(false);
             if(!actual||!remote_gift_same_party(before,*actual)||!gear::journal().finish(a.role))return fault();
@@ -126,7 +133,8 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
         // Physical source item no longer belongs to the usable guest
         // rucksack. Keep the same private CSE/child ticket in escrow while
         // the stock original public registration and actual actor0 Take run.
-        if((ammo?!stock.host_ammo_escrow_matches(*withdrawal,*ammo,born,exact,owned):
+        if((gear_row?!stock.host_gear_escrow_matches(*withdrawal,*gear_row,born,exact,owned):
+            ammo?!stock.host_ammo_escrow_matches(*withdrawal,*ammo,born,exact,owned):
             !stock.host_supply_escrow_matches(*withdrawal,logical,kind,born,exact,owned))||!complete_supply_scene(sender))return fault();
         const auto result=ground_native::begin_host_supply_credit(*sender.participant->actor_,*plan);
         if(result.status==ground_native::HostCreditStatus::denied){
@@ -170,7 +178,8 @@ void remote_host_gift_settle(Row& sender){
            !escrow.born.alive())return fault();
         const auto exact=[&](const auto& e){return exact_supply(sender,e);};
         const auto owned=[&](const auto& e,const auto& t,const auto& b){return owned_supply(sender,e,t,b);};
-        const auto& ammo=escrow.key.plan.ammo;
+        const auto& ammo=escrow.key.plan.ammo;const auto& gear_row=escrow.key.plan.gear;
+        if(gear_row&&!stock.host_gear_escrow_matches(escrow.withdrawal,*gear_row,escrow.born,exact,owned))return fault();
         if(ammo&&!stock.host_ammo_escrow_matches(escrow.withdrawal,*ammo,escrow.born,exact,owned))return fault();
         const auto result=ground_native::poll_host_supply_credit(escrow.key);
         if(result==ground_native::HostCreditStatus::waiting)return;
@@ -179,7 +188,16 @@ void remote_host_gift_settle(Row& sender){
         // retained roster proved one new ordinary supply or exact whole
         // original box. Only now retire its matching private child ticket.
         const auto remove=[&](auto& e,const auto& t){return remove_supply(sender,e,t);};
-        if(ammo){
+        if(gear_row){
+            if(!stock.commit_host_gear_escrow(escrow.withdrawal,*gear_row,escrow.born,exact,owned,remove)||!complete_supply_scene(sender))return fault();
+            // The old passive expected row is intentionally absent now:
+            // first independent native private-bag readback, then its
+            // exact Handoff debit, then the ordinary full party census.
+            const auto state=stock.capture(exact);
+            const auto source=state?stock.private_bag_edition(*state,exact,owned):std::nullopt;
+            if(!source||!remote_host_gift_removed(escrow,*source)||
+               !active.custody.note_host_gear_credit(escrow.role,*gear_row,escrow.before.image,*state))return fault();
+        }else if(ammo){
             if(!stock.commit_host_ammo_escrow(escrow.withdrawal,*ammo,escrow.born,exact,owned,remove))return fault();
         }else if(!stock.commit_host_supply_escrow(escrow.withdrawal,escrow.logical,escrow.key.plan.kind,escrow.born,exact,owned,remove))return fault();
         const auto after=remote_gift_party(false);

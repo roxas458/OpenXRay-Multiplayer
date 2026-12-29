@@ -23,6 +23,6 @@ struct CheckpointBagPeer {
 struct CheckpointBagGuest {
     remote_native_bag::Mirror mirror;
     std::optional<remote_native_bag::Frame> pending;
-    std::uint64_t sent{},received{};
+    std::uint64_t sent{},received{},reply_basis{};
     Clock::time_point sent_at{};
 };

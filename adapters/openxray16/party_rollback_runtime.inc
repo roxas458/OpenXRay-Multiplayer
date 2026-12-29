@@ -1,6 +1,7 @@
 ﻿// Included exactly once from Level.cpp's native adapter; no game object escapes its frame.
 #include "party_rollback_hooks.hpp"
 #include "stock_save_request.hpp"
+#include "stock_route_autosave.hpp"
 #include "remote_host_campaign.hpp"
 #include "host_epoch_owner.hpp"
 #include "menu_host_route.hpp"
@@ -213,7 +214,7 @@ struct LocalStockSave {
 };
 std::vector<DeferredStockSave> deferred_stock_saves; // small bounded local queue
 std::optional<LocalStockSave> local_stock_save;
-struct StockSaveFeedback{std::string slot;pending_inventory::ReaderWorld history;bool verified{};};
+struct StockSaveFeedback{std::string slot;pending_inventory::ReaderWorld history;bool verified{};std::uint64_t serial{};};
 std::optional<StockSaveFeedback> stock_save_result;
 std::uint64_t stock_save_serial{},stock_save_replay{};
 
@@ -695,6 +696,10 @@ bool stock_local_actor_sender(std::uint32_t sender)noexcept{
     }catch(...){return false;}
 }
 void queue_stock_save(DeferredStockSave value){
+    // The original guide did not advance if its required save was not
+    // synchronously verified. Do not retain that exact declined choice's
+    // writer as an ordinary deferred save after its native visitor returns.
+    if(stock_route_autosave::owns_slot(value.value.slot))return;
     if(!current_stock_request(value)||value.until<=now()||r.managed_frozen||recovery_required()||checkpoints::travel_active()||
        native::ordinary_host_pending())return;
     if(stock_save_replay==value.serial)return; // same bounded retry, never refresh its lifetime
@@ -750,6 +755,7 @@ bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
         }
         if(r.managed_frozen||recovery_required()||checkpoints::travel_active()||native::ordinary_host_pending())return false;
         local_stock_save.emplace(LocalStockSave{&packet,std::move(request)});
+        stock_route_autosave::observe_packet(local_stock_save->request.value.slot,local_stock_save->request.serial);
         return true;
     }catch(...){return false;}
 }
@@ -767,8 +773,9 @@ bool stock_save_feedback(const char* exact_slot)noexcept{
     if(!ok&&!recorded&&!stock_save_replay&&exact_slot&&std::none_of(deferred_stock_saves.begin(),deferred_stock_saves.end(),[&](const auto& pending){
         return pending.value.slot==exact_slot&&current_stock_request(pending);
     }))notify("Common save was not verified; try again when the team is ready.",u8"Общее сохранение не подтверждено. Повторите, когда группа будет готова.");
+    stock_route_autosave::observe_feedback(exact_slot,recorded?stock_save_result->serial:0,ok);
     stock_save_result.reset();return ok;
-    }catch(...){stock_save_result.reset();return false;}
+    }catch(...){stock_route_autosave::observe_feedback(exact_slot,0,false);stock_save_result.reset();return false;}
 }
 bool prepare_remote_host_save_now() noexcept{
     using namespace impl;
@@ -982,7 +989,7 @@ void host_save_failed() noexcept {
     personal_checkpoint_native::finish(false);
     r.incoming.reset();r.baseline.clear();fence_local();
     if(remote_death_mode()&&local_stock_save){
-        const auto& request=local_stock_save->request;stock_save_result=StockSaveFeedback{request.value.slot,request.history,false};
+        const auto& request=local_stock_save->request;stock_save_result=StockSaveFeedback{request.value.slot,request.history,false,request.serial};
         notify("Common save failed; previous verified checkpoint retained.",u8"Не удалось сохранить общую точку. Предыдущее подтверждённое сохранение сохранено.");
     }
 }
@@ -1169,6 +1176,62 @@ std::optional<HostPackageProof> host_live_package_proof() noexcept{
            !(p->base==r.proof->base)||p->campaign!=r.proof->campaign||!(r.proof->data->party==owner))return {};
         return HostPackageProof{*p,*r.proof};
     }catch(...){return {};}
+}
+// Only an actual host listener failure on the same live marked stock
+// reader may reopen that immutable writer. Any ordinary native checkpoint
+// or route boundary requires a NEW writer. No candidate supplied by a peer
+// and no unverified save path can create this process-local reader witness.
+std::optional<pending_inventory::ReaderWorld> host_listener_outage_reader(const dropin_local::Manifest& exact) noexcept{
+    using namespace impl;
+    try{
+        if(!menu_host_package_requested()||dropin_local::opt_in()||r.remote_packet_owner||r.remote_save||r.late_writer||r.first_writer||
+           r.continue_writer||r.menu_loaded_group||remote_manual||remote_save_retry||r.rejoin||r.manual_rejoin||r.rejoin_writing||
+           local_stock_save||!deferred_stock_saves.empty()||native_checkpoint_inputs_blocked(false,true)||!native_custody_clear())return {};
+        const auto both=host_live_package_proof();const auto history=native_reader_world();
+        if(!both||!both->proof.data||!remote_live_group_save::same_listener_reader(exact,history,both->package,history))return {};
+        return history;
+    }catch(...){return {};}
+}
+bool host_listener_reopen_current(const dropin_local::Manifest& exact,pending_inventory::ReaderWorld before,
+        const std::vector<personal::Guid>& approved) noexcept{
+    using namespace impl;
+    try{
+        const auto current=host_listener_outage_reader(exact);
+        if(!current||!(before==*current)||!safe_save()||native_write_blocked()||!private_owner_retired()||
+           native_guest_host_runtime::remote_manual_load_required()||!native::remote_load_no_guests())return false;
+        const auto transfer=host_package_directory();const auto owner=read_writer_scope(true);
+        if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0||owner.epoch!=exact.base.epoch||
+           owner.level!=exact.base.level||!(owner.world==exact.world)||!dropin_local::io::separate(transfer,directory()))return false;
+        // Retry only already exported durable identities. A protected
+        // roster readback must match the complete local vault (unused fresh
+        // invitations were revoked by the old listener's exact inverse).
+        const auto roster=remote_member_auth::members(remote_member_auth::Role::host,exact.target,exact.campaign,true);
+        if(!roster||approved.empty()||*roster!=approved||approved.size()>bootstrap::max_managed_guests)return false;
+        const personal::CheckpointKey key{exact.base.level,exact.base.receipt,exact.base.byte_count};
+        const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(exact.target,exact.campaign,key,approved);
+        if(group.status!=personal::Status::restored||group.members.empty())return false; // no inferred starter/unenrolled namespace
+        const remote_live_group_save::Source source{{exact.target,exact.world,exact.campaign,transfer.parent_path(),before.scene,
+            owner.epoch,owner.actor,before.load},key,group.members};
+        // The actual native Registry inverse retained each live member's
+        // final complete independent physical state, and faulted on any
+        // uncertain partial capture. A missing socket alone cannot recreate
+        // an old bag. Existing absent rows remain original; no profile is
+        // written or consumed here. The real next actor admission repeats
+        // exact durable/profile and detached Handoff verification.
+        const auto detached=native_guest_host_runtime::detached_remote_checkpoint(source);
+        if(!detached||!remote_live_group_save::merge(source,*detached))return false;
+        auto& first=remote_live_group_save::first_bank();std::size_t preserved=0;
+        for(const auto& row:group.members)if(first.contains(row.key)){
+            const managed_supply::Source durable{exact.target,exact.campaign,key,row,
+                group.members.size()>1?group.members:pending_inventory::Members{}};
+            if(!first.ready(durable,before.load))return false;
+            ++preserved;
+        }
+        if(preserved!=first.size())return false; // never regenerate or drop an existing one-shot first receipt
+        const auto fresh=host_listener_outage_reader(exact);
+        return fresh&&before==*fresh&&read_writer_scope(true)==owner&&private_owner_retired()&&native::remote_load_no_guests()&&
+            !native_write_blocked()&&native_custody_clear();
+    }catch(...){return false;}
 }
 std::optional<save_world_witness::Proof> host_world_proof() noexcept{
     try{
@@ -1711,7 +1774,7 @@ void host_save_completed(){
     personal_checkpoint_native::finish(published);
     if(remote_death_mode()&&local_stock_save){
         const auto& request=local_stock_save->request;
-        stock_save_result=StockSaveFeedback{request.value.slot,request.history,published};
+        stock_save_result=StockSaveFeedback{request.value.slot,request.history,published,request.serial};
         if(!published)notify("Stock save written, but common checkpoint not verified.",u8"Сохранение записано, но общая точка не подтверждена.");
     }
     // The launcherless authenticated party has one real host stock writer

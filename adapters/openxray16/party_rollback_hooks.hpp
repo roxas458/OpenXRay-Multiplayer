@@ -93,6 +93,13 @@ std::optional<HostPackageProof> host_package_proof() noexcept;
 // Immutable active stock source continuity during ordinary NPC dialogue; never write/admit.
 std::optional<HostPackageProof> host_live_package_proof() noexcept;
 bool host_source_admission_idle() noexcept;
+// A lost transport listener, NOT a stock write/load/travel. Capture actual
+// native reader history before retiring the exact old owner, then verify the
+// complete independent detached member values before reopening the same
+// immutable baseline on a fresh listener. Neither call grants a role.
+std::optional<pending_inventory::ReaderWorld> host_listener_outage_reader(const dropin_local::Manifest&) noexcept;
+bool host_listener_reopen_current(const dropin_local::Manifest&,pending_inventory::ReaderWorld,
+    const std::vector<personal::Guid>& approved) noexcept;
 std::optional<save_world_witness::Proof> host_world_proof() noexcept;
 // Actual native loaded-save receipt, not a local candidate file assertion.
 std::optional<pending_inventory::LoadedCheckpoint> host_loaded_checkpoint() noexcept;

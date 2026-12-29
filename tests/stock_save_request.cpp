@@ -1,4 +1,5 @@
 #include "stock_save_request.hpp"
+#include "stock_route_autosave.hpp"
 #include <iostream>
 #include <vector>
 namespace sr=oxrmp::stock_save_request;
@@ -16,5 +17,23 @@ int main(){
     auto missing=packet("real",1);missing.pop_back();CHECK(!sr::decode(missing.data(),missing.size()));
     const auto long_name=packet(std::string(sr::max_basename,'x'),1),too_long=packet(std::string(sr::max_basename+1,'x'),1);
     CHECK(sr::decode(long_name.data(),long_name.size())&&!sr::decode(too_long.data(),too_long.size()));
+    namespace ra=oxrmp::stock_route_autosave;
+    CHECK(ra::rules.size()==11&&ra::find("jup_b15_zulus_go_to_pripyat","1")&&
+          ra::find("jup_b15_zulus_go_to_pripyat","2")&&!ra::find("jup_b15_zulus_go_to_pripyat","3"));
+    const std::string slot="User - Guide to Jupiter";
+    ra::Attempt missing_save(slot,true);CHECK(!missing_save.settled());
+    ra::Attempt failed_save(slot,true);failed_save.packet(slot,1);failed_save.feedback(slot.c_str(),1,false);CHECK(!failed_save.settled());
+    ra::Attempt wrong_slot(slot,true);wrong_slot.packet(slot,1);wrong_slot.feedback("User - unrelated",1,true);wrong_slot.feedback(slot.c_str(),1,true);CHECK(!wrong_slot.settled());
+    ra::Attempt stale(slot,true);stale.packet(slot,2);stale.feedback(slot.c_str(),1,true);CHECK(!stale.settled());
+    ra::Attempt orphan_feedback(slot,true);orphan_feedback.feedback(slot.c_str(),1,true);CHECK(!orphan_feedback.settled());
+    ra::Attempt exact(slot,true);CHECK(exact.matches(slot));
+    ra::active=&exact;CHECK(ra::owns_slot(slot)&&!ra::owns_slot("other"));
+    ra::observe_packet(slot,2);ra::observe_feedback(slot.c_str(),2,true);CHECK(exact.settled());
+    ra::active=nullptr;CHECK(!ra::owns_slot(slot));
+    // Duplicate/unrelated feedback never upgrades a rejected departure or
+    // permits bypassing the actual native mandatory save.
+    exact.feedback(slot.c_str(),2,true);CHECK(!exact.settled());
+    ra::Attempt disabled(slot,false);CHECK(disabled.settled());
+    disabled.feedback(slot.c_str(),1,true);CHECK(!disabled.settled());
     std::cout<<"STOCK_SAVE_REQUEST_OK\n";
 }

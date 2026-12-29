@@ -66,12 +66,12 @@ class Minimap final:public pureUIReset{
     std::unique_ptr<CUIWindow,Delete> root_;
     CUIStatic* clip_{};CUIStatic* background_{};CUIStatic* compass_{};CUIStatic* center_{};CUIStatic* clock_{};CUIMiniMap* map_{};
     std::optional<Configuration> config_;CLevel* level_{};
-    std::array<Frect,3> crops_{};managed_party_radar::Rows rows_;
+    std::array<Frect,3> crops_{};managed_party_radar::Rows rows_;std::optional<native_quest_markers::Row> goal_;
     std::optional<u32> frame_;Clock::time_point retry_after_{};
     unsigned width_{},height_{};bool registered_{};
     static bool default_ui()noexcept{return UI_PATH&&UI_PATH_WITH_DELIMITER&&std::string_view(UI_PATH)==UI_PATH_DEFAULT&&
         std::string_view(UI_PATH_WITH_DELIMITER)==UI_PATH_DEFAULT_WITH_DELIMITER;}
-    void forget()noexcept{frame_.reset();rows_.clear();root_.reset();clip_=background_=compass_=center_=clock_=nullptr;map_=nullptr;config_.reset();level_=nullptr;width_=height_=0;retry_after_={};}
+    void forget()noexcept{frame_.reset();rows_.clear();goal_.reset();root_.reset();clip_=background_=compass_=center_=clock_=nullptr;map_=nullptr;config_.reset();level_=nullptr;width_=height_=0;retry_after_={};}
     bool current(){
         if(!root_||!clip_||!background_||!compass_||!center_||!clock_||!map_||!config_||!level_||g_pGameLevel!=level_||
            config_->ini!=level_->pLevel||!level_->name().c_str()||config_->level!=level_->name().c_str()||!default_ui()||!GEnv.UI||!g_statHint||
@@ -131,8 +131,8 @@ public:
     ~Minimap(){clear();}
     void OnUIReset()override{forget();}
     void clear()noexcept{forget();if(registered_){Device.seqUIReset.Remove(this);registered_=false;}}
-    void disarm()noexcept{frame_.reset();rows_.clear();}
-    bool prepare(CLevel& level,const companion_input::BodyPose& body,const native_guest_actor::GameClock& clock,const managed_party_radar::Rows& rows){
+    void disarm()noexcept{frame_.reset();rows_.clear();goal_.reset();}
+    bool prepare(CLevel& level,const companion_input::BodyPose& body,const native_guest_actor::GameClock& clock,const managed_party_radar::Rows& rows,std::optional<native_quest_markers::Row> goal={}){
         disarm();if(!companion_input::valid(body)||!body.health||!native_guest_actor::valid(clock)||clock.paused||rows.size()>3)return false;
         if(root_&&!current())forget();const auto now=Clock::now();
         if(!root_){if(now<retry_after_)return false;if(!build(level)){retry_after_=now+std::chrono::seconds(1);return false;}}
@@ -142,7 +142,7 @@ public:
         map_->SetActivePoint(pos);map_->SetHeading(-heading);compass_->SetHeading(-heading);
         const auto hour=clock.game_ms/3600000u%24u,minute=clock.game_ms/60000u%60u;
         const auto label=(hour<10?"0":"")+std::to_string(hour)+":"+(minute<10?"0":"")+std::to_string(minute);
-        clock_->SetText(label.c_str());rows_=rows;frame_=Device.dwFrame;return true;
+        clock_->SetText(label.c_str());rows_=rows;goal_=std::move(goal);frame_=Device.dwFrame;return true;
     }
     bool draw(bool focus,CGameFont* font){
         if(!frame_||*frame_!=Device.dwFrame||!focus||!g_bRendering||!current())return false;
@@ -165,6 +165,21 @@ public:
             const auto label=row.marker+managed_party_radar::elevation_hint(row.point)+(edge?">":"");
             font->SetColor(row.host?0xfff0d47a:0xff9ad7d0);
             font->Out((center.x+dx*k)*sx-font->SizeOf_(label.c_str())*.5f,(center.y+dy)*sy-height*.5f,"%s",label.c_str());
+        }
+        // Original host tracked task marker, obtained from the current
+        // authenticated journal edition. No local map-object registration.
+        if(goal_){
+            const Fvector2 real{goal_->x_cm*.01f,goal_->z_cm*.01f};
+            if(map_->BoundRect().in(real.x,real.y)){
+                const auto local=map_->ConvertRealToLocal(real,true);
+                float dx=(local.x+origin.x-center.x)/k,dy=local.y+origin.y-center.y;
+                const float distance=std::hypot(dx,dy);
+                if(std::isfinite(distance)){
+                    const bool edge=distance>radius;if(edge){dx*=radius/distance;dy*=radius/distance;}
+                    const char* symbol=edge?"*>":"*";font->SetColor(0xffffd78b);
+                    font->Out((center.x+dx*k)*sx-font->SizeOf_(symbol)*.5f,(center.y+dy)*sy-height*.5f,"%s",symbol);
+                }
+            }
         }
         // A compact read-only name/range legend beside the genuine map;
         // the right-hand dialogue feed and the original map remain clear.

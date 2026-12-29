@@ -10,6 +10,7 @@
 #include "corpse_rig_native.hpp"
 #include "native_world_props_capture.hpp"
 #include "xrServerEntities/xrServer_Objects_ALife_Items.h"
+#include "xrServerEntities/xrServer_Space.h"
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
 #include "resident_medkit.hpp"
@@ -40,6 +41,8 @@
 // Same native factory/Process_spawn implementation; not a new packet path.
 CSE_Abstract* CALifeSimulator__spawn_item2(CALifeSimulator*,LPCSTR,const Fvector&,u32,GameGraph::_GRAPH_ID,ALife::_OBJECT_ID);
 CSE_Abstract* CALifeSimulator__spawn_ammo(CALifeSimulator*,LPCSTR,const Fvector&,u32,GameGraph::_GRAPH_ID,ALife::_OBJECT_ID,int);
+CSE_Abstract* CALifeSimulator__spawn_item3(CALifeSimulator*,pcstr,const Fvector&,u32,GameGraph::_GRAPH_ID,ALife::_OBJECT_ID,bool);
+CSE_Abstract* reprocess_spawn(CALifeSimulator*,CSE_Abstract*);
 #endif
 #include "alife_graph_registry.h"
 #include "alife_level_registry.h"

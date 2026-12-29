@@ -47,8 +47,10 @@ class HostTransfer final {
     Clock::time_point checked_{},next_resume_{},checking_deadline_{},next_admission_check_{};
     // Process-local continuation of an explicitly opened host session.
     // No password/invitation secret, no automatically minted new members.
-    // A real newer stock checkpoint in the same canonical campaign/root is
-    // mandatory after the old native writer and listener are retired.
+    // The usual stock write/load/travel requires a genuinely newer writer.
+    // Only an actual listener outage on the SAME verified stock reader can
+    // reopen the identical immutable package, with independently audited
+    // detached private member values and entirely new link/role lifetimes.
     struct ResumePlan{
         dropin_local::Manifest previous;
         std::filesystem::path root;
@@ -56,6 +58,7 @@ class HostTransfer final {
         std::uint16_t port{};
         std::vector<personal::Guid> approved;
         Clock::time_point deadline{};
+        std::optional<pending_inventory::ReaderWorld> same_reader;
     };
     std::optional<ResumePlan> resume_;
     bool resuming_{};
@@ -130,6 +133,28 @@ class HostTransfer final {
         }catch(...){}
         resume_.reset();close(HostState::refused);
     }
+    void suspend_listener_outage()noexcept{
+        try{
+            if(resume_)resume_->same_reader.reset();
+            // Capture only the actual immutable live source and native
+            // reader behind the failing attached listener. No ordinary
+            // save/load/scene retirement, changed map or UI stop can call
+            // this path. The following exact close retires all old roles.
+            if(resume_&&source_&&listener_life_&&source_life_&&listener_life_->mark().alive()&&source_life_->mark().alive()&&
+               source_current()&&dropin_local::same(resume_->previous,*source_)&&root_==resume_->root){
+                resume_->same_reader=party_rollback::host_listener_outage_reader(*source_);
+            }
+        }catch(...){if(resume_)resume_->same_reader.reset();}
+        suspend();
+    }
+    bool returning_source_ready(const dropin_local::Manifest& actual)const noexcept{
+        try{
+            if(!resume_)return false;
+            if(bootstrap::newer(actual.base,resume_->previous.base))return true;
+            return resume_->same_reader&&dropin_local::same(actual,resume_->previous)&&
+                party_rollback::host_listener_reopen_current(actual,*resume_->same_reader,resume_->approved);
+        }catch(...){return false;}
+    }
     bool begin_package(const dropin_local::Manifest& actual,std::string_view ip,std::uint16_t port,bool returning){
         if(!g_pGameLevel||(returning&&!resume_))return false;
         source_=actual;scene_=g_pGameLevel;connection_=native::connection_epoch();
@@ -161,11 +186,12 @@ class HostTransfer final {
            !bootstrap::compatible_world(actual->target,prior.target)||party_rollback::host_package_directory()!=resume_->root){
             resume_.reset();close(HostState::refused);return; // changed campaign: no automatic listener
         }
-        if(!bootstrap::newer(actual->base,prior.base))return; // never reopen stale source on mere socket reset
         // A temporarily removed VPN must not cause repeated expensive
-        // content/save scans and failed binds. Preserve the same five-minute
-        // resume deadline, newer writer and approved members while waiting.
+        // group/content/save scans and failed binds. Preserve the same
+        // original five-minute deadline and exact approved identities.
         if(!checkpoint_host_ipv4(resume_->ip.c_str()))return;
+        if(!returning_source_ready(*actual))return;
+        if(bootstrap::newer(actual->base,prior.base))resume_->same_reader.reset(); // actual successor writer supersedes same-reader outage
         const auto ip=resume_->ip;const auto port=resume_->port;
         (void)begin_package(*actual,ip,port,true);
     }
@@ -180,6 +206,7 @@ public:
     // explicitly cancelled menu session instead calls stop() and forgets
     // this continuation. No preference survives process exit or new world.
     void scene_lost()noexcept{
+        if(resume_)resume_->same_reader.reset(); // an actual stock scene loss always requires a newer writer
         if(state_==HostState::waiting_resume)return;
         if(resume_&&party_rollback::menu_host_package_requested())suspend();
         else stop();
@@ -250,6 +277,10 @@ public:
                 }
                 if(!source_current()){suspend();return;}
                 if(!new_admission_current())return;
+                // The verified image/retained group may have been read
+                // before a stock boundary. Re-prove the exact same-reader
+                // Handoffs immediately before publishing any credentials.
+                if(resuming_&&!returning_source_ready(*source_))return;
                 const auto session=fresh_session();if(!session){close(HostState::refused);return;}
                 const auto image=verified_image_;
                 // Explicit owner action preserves previous durable members
@@ -307,7 +338,7 @@ public:
                 }
                 if(!listener_life_||!source_life_||!source_life_->mark().alive()||
                    !native::pump_remote_checkpoint_listener(connection_,listener_life_->mark())){
-                    suspend();return;
+                    suspend_listener_outage();return;
                 }
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
                 // Independently prepare a bounded member-specific custody

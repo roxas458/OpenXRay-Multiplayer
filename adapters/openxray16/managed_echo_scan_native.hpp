@@ -1,5 +1,6 @@
 #pragma once
 #include "managed_stock_echo.hpp"
+#include "managed_artifact_stock_native.hpp"
 #include "native_world_props_capture.hpp"
 #include "oxrmp/native_atmosphere.hpp"
 #include "xrPhysics/IPHWorld.h"
@@ -60,7 +61,7 @@ inline bool reveal_ready(CArtefact& a){
     return !idle.size()||particle(idle.c_str());
 }
 struct Target {
-    CArtefact* object{};native_world_props::Birth birth;
+    u16 local{UINT16_MAX};CArtefact* object{};native_world_props::Birth birth;
     bool reveal{};
 };
 inline bool scan(LocalEcho& echo,const CSE_ALifeItem& child,u16 logical,CActor& guest,bool& attempted){
@@ -82,7 +83,7 @@ inline bool scan(LocalEcho& echo,const CSE_ALifeItem& child,u16 logical,CActor& 
         if(!_valid(a->Position()))continue;
         const auto birth=props::prove(*host,*a,props::SourceKind::artefact);if(!birth)continue;
         const auto* cse=dynamic_cast<const CSE_ALifeItemArtefact*>(host->host.ID_to_entity(a->ID()));
-        if(!cse||!cse->m_bALifeControl||!cse->m_bOnline||cse->m_story_id!=INVALID_STORY_ID||
+        if(!cse||!managed_artifact_stock::entity_matches(*a,*cse)||!cse->m_bALifeControl||!cse->m_bOnline||cse->m_story_id!=INVALID_STORY_ID||
            cse->m_spawn_story_id!=INVALID_STORY_ID||cse->ID_Phantom!=UINT16_MAX||!a->getEnabled()||
            host->sim.objects().object(a->ID(),true)!=cse)continue;
         const bool reveal=a->CanBeInvisible()&&position.distance_to(a->Position())<visible;
@@ -90,15 +91,28 @@ inline bool scan(LocalEcho& echo,const CSE_ALifeItem& child,u16 logical,CActor& 
         // Unsupported hidden effects are omitted, never force visible.
         if(reveal&&!reveal_ready(*a))continue;
         if(std::find(cohort.begin(),cohort.end(),a)!=cohort.end()||cohort.size()>=64)return false;
-        targets.push_back({a,*birth,reveal});cohort.push_back(a);
+        targets.push_back({a->ID(),a,*birth,reveal});cohort.push_back(a);
     }
-    for(const auto& row:targets){const auto current=props::prove(*host,*row.object,props::SourceKind::artefact);
-        if(!current||!(*current==row.birth)||!echo.stock_contact(*row.object)||(row.reveal&&!reveal_ready(*row.object)))return false;}
+    const auto reborrow=[&](const Target& row)->CArtefact*{
+        // Reborrow the actually registered body before dereferencing any
+        // earlier pointer, including after the ordinary stock reveal.
+        auto* current=smart_cast<CArtefact*>(Level().Objects.net_Find(row.local));
+        if(!current||current!=row.object)return nullptr;
+        const auto birth=props::prove(*host,*current,props::SourceKind::artefact);
+        if(!birth||!(*birth==row.birth))return nullptr;
+        const auto* cse=dynamic_cast<const CSE_ALifeItemArtefact*>(host->host.ID_to_entity(row.local));
+        if(!cse||!cse->m_bALifeControl||!cse->m_bOnline||cse->m_story_id!=INVALID_STORY_ID||
+           cse->m_spawn_story_id!=INVALID_STORY_ID||cse->ID_Phantom!=UINT16_MAX||!current->getEnabled()||
+           host->sim.objects().object(row.local,true)!=cse||!managed_artifact_stock::entity_matches(*current,*cse))return nullptr;
+        return current;
+    };
+    for(const auto& row:targets){auto* current=reborrow(row);
+        if(!current||!echo.stock_contact(*current)||(row.reveal&&!reveal_ready(*current)))return false;}
     if(!echo.active_exact(child,logical)||guest.Position().distance_to_sqr(position)>EPS_L*EPS_L)return false;
     attempted=true;
     if(!echo.scan_stock(child,logical,position,cohort))return false; // original native CAfList::scan and SwitchVisibility
-    for(const auto& row:targets){const auto current=props::prove(*host,*row.object,props::SourceKind::artefact);
-        if(!current||!(*current==row.birth)||(row.reveal&&!row.object->getVisible()))return false;}
+    for(const auto& row:targets){const auto* current=reborrow(row);
+        if(!current||(row.reveal&&!current->getVisible()))return false;}
     return echo.active_exact(child,logical);
 }
 }

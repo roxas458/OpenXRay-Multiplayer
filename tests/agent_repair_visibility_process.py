@@ -1,6 +1,7 @@
 """Fixed two-process localhost ENet fixture. Only withhold whole fixture datagrams."""
-import pathlib, select, subprocess, sys, tempfile, time
+import pathlib, subprocess, sys, tempfile, time
 from agent_baseline_process import BASE, MOVE, IP, udp
+from relay_datagrams import ready_datagrams
 
 
 def run(binary, late):
@@ -35,8 +36,7 @@ def run(binary, late):
                         released += 1
                     held.clear()
                     reliable_gate_open = True
-                for s in select.select([front, back], [], [], .002)[0]:
-                    data, src = s.recvfrom(65535)
+                for s, data, src in ready_datagrams([front, back], .002):
                     if src[0] != IP:
                         continue
                     if s is front:

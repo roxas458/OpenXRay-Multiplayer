@@ -39,7 +39,7 @@ ordered(scanner,"oxrmp_detector_particle_v1","OXRMP_DetectorRevealOwner()","det_
         "stock_sound_value(sound)","particle(effect)","OXRMP_DetectorIdleParticles","Level().ObjectSpace.GetNearest(nearest,position,radius,nullptr)",
         "echo.stock_contact(*a)","props::prove(*host,*a,props::SourceKind::artefact)","CSE_ALifeItemArtefact","cse->m_bALifeControl","cse->m_bOnline",
         "host->sim.objects().object(a->ID(),true)!=cse","a->CanBeInvisible()","reveal_ready(*a)","cohort.size()>=64",
-        "echo.active_exact(child,logical)","echo.scan_stock(child,logical,position,cohort)","row.object->getVisible()")
+        "echo.active_exact(child,logical)","echo.scan_stock(child,logical,position,cohort)","current->getVisible()")
 ruck=read("adapters/openxray16/managed_stock_ruck.hpp")
 ordered(ruck,"auto* pm=active!=NO_ACTIVE_SLOT","ItemFromSlot(DETECTOR_SLOT)","(pm&&echo)","change_native_echo(","echo->set_active",
         "source_.detector","change_native_echo(unit-units_.begin(),true","s.detector=held.logical",
