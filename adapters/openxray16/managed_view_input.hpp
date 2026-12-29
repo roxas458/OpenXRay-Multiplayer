@@ -59,6 +59,11 @@ public:
         }
     }
     bool precision_held()const noexcept{return focused_&&armed_&&last_&&keys_[precision];}
+    // First-eye movement is a read-only original clip selected from the
+    // actual acknowledged body. These local action edges can only suppress
+    // that display, not produce a movement/animation receipt.
+    bool ordinary_hud_presentation()const noexcept{return focused_&&armed_&&last_&&!pending_jump_&&
+        !keys_[precision]&&!keys_[jump]&&!keys_[sprint]&&!sprint_latched_;}
     bool idle_presentation()const noexcept{return focused_&&armed_&&last_&&!pending_jump_&&
         !keys_[precision]&&!keys_[forward]&&!keys_[back]&&!keys_[left]&&!keys_[right]&&!keys_[jump]&&
         !keys_[crouch_left]&&!keys_[crouch_right]&&!keys_[sprint]&&!crouch_latched_&&!sprint_latched_;}

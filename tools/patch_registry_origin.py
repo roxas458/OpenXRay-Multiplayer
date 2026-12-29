@@ -29,6 +29,28 @@ def registry_origin_edits(engine,checkpoints):
     change('alife_object_registry_inline.h','    m_objects.erase(I);','    oxrmp::origin::removed(this,id);\n    m_objects.erase(I);')
     change('alife_switch_manager.cpp','#include "alife_switch_manager.h"','#include "alife_switch_manager.h"\n#include "registry_origin_lifecycle.hpp"')
     change('alife_switch_manager.cpp','    object->m_bOnline = false;', '    oxrmp::origin::scene_gone(object->ID);\n    object->m_bOnline = false;')
+    # Native coop NPC proximity; the existing stock simulation and all
+    # script/properties gates remain the sole online/offline owner.
+    change('alife_update_manager.cpp','#include "alife_update_manager.h"',
+        '#include "alife_update_manager.h"\n#include "managed_alife_switch_native.hpp"',True)
+    change('alife_update_manager.cpp','    graph().level().update(CSwitchPredicate(this), Device.dwPrecacheFrame > 0);',
+        '    oxrmp::managed_alife_proximity::Pass oxrmp_party_switch(oxrmp::managed_alife_proximity::scope(ai().alife()));\n    graph().level().update(CSwitchPredicate(this), Device.dwPrecacheFrame > 0);',True)
+    change('alife_dynamic_object.cpp','#include "alife_simulator.h"',
+        '#include "alife_simulator.h"\n#include "managed_alife_switch_native.hpp"')
+    change('alife_dynamic_object.cpp','if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance())',
+        'if (alife().graph().actor()->o_Position.distance_to(o_Position) > alife().online_distance() &&\n        !oxrmp::managed_alife_proximity::nearby(*this, alife().online_distance()))')
+    change('alife_dynamic_object.cpp','if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance())',
+        'if (alife().graph().actor()->o_Position.distance_to(o_Position) <= alife().offline_distance() ||\n        oxrmp::managed_alife_proximity::nearby(*this, alife().offline_distance()))')
+    change('alife_online_offline_group.cpp','#include "alife_simulator.h"',
+        '#include "alife_simulator.h"\n#include "managed_alife_switch_native.hpp"')
+    change('alife_online_offline_group.cpp','if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) > alife().online_distance())',
+        'if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) > alife().online_distance() &&\n            !oxrmp::managed_alife_proximity::nearby(*(*I).second, alife().online_distance()))')
+    change('alife_online_offline_group.cpp','if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) <= alife().offline_distance())',
+        'if (alife().graph().actor()->o_Position.distance_to((*I).second->o_Position) <= alife().offline_distance() ||\n            oxrmp::managed_alife_proximity::nearby(*(*I).second, alife().offline_distance()))')
+    change('alife_group_abstract.cpp','#include "alife_simulator.h"',
+        '#include "alife_simulator.h"\n#include "managed_alife_switch_native.hpp"')
+    change('alife_group_abstract.cpp','I->alife().offline_distance())',
+        'I->alife().offline_distance() || oxrmp::managed_alife_proximity::nearby(*tpGroupMember, I->alife().offline_distance()))')
     s='alife_storage_manager.cpp'
     change(s,'#include "party_rollback_hooks.hpp"','#include "party_rollback_hooks.hpp"\n#include "registry_origin_hooks.hpp"',True)
     change(s,'    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;', '    oxrmp::origin::WriterPass originPass(verify && (!exclusive || rejoin) && oxrmp::party_rollback::watch_host_baseline(), oxrmp::party_rollback::menu_host_package_requested());\n    std::optional<oxrmp::host_save_baseline::SourceFacts> baselineFacts;',True)

@@ -46,6 +46,44 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    {
+        // Exact original Vano NPC-terminal debt report. Prove the actual
+        // catalogue->signed choice resolves the NPC's flag, not a member
+        // side invention. Native actor/registry and custody remain provider
+        // responsibilities, not claimed by this local graph fixture.
+        for(const auto& rule:script_dialogue::commits)if(rule.person==script_dialogue::Person::vano){
+            auto report=f;report.scope.managed=tq::ManagedVisit{1,2,3,&body};
+            report.scope.script=rule.person;report.scope.story=UINT32_MAX;
+            const std::string topic=rule.topic;
+            report.graph={topic,"",0,{rule.required,rule.other_have},{rule.flag},{},{
+                {"0",topic+"_0","Report",{},{},{},"",{"1"},false},
+                {"1",topic+"_1","Thanks",{},{},{},rule.flag,{},false}
+            }};
+            int native_task=0,native_objective=0,source_index=0,source_data=0;
+            const JournalKey key{journal_capture::content(rule.task),102,0};
+            report.journal.roots.emplace(key,&native_task);
+            report.journal.book.rows.push_back({key,0,QuestPhase::active,true,"Task","Objective"});
+            tq::PassiveObjective native{&native_objective,0,1,1,{102,0,103,103}};
+            native.source[4]={"task_manager.task_complete"};native.counts[0]=1;native.storage[0]=&native_task;
+            tq::Definition effect{tq::Kind::story,topic,"1",rule.flag,{},{},"Thanks",{},{},{},
+                {"fixture","fixture","pure_original_info",rule.flag,"0"}};
+            effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
+            effect.passive_roots=std::vector<tq::PassiveRoot>{{key,&native_task,rule.task,1,0,false,{native}}};
+            report.effects={{"1",effect}};report.eligible={"0","1"};
+            report.info_reads={{rule.required,true},{rule.other_have,true},{rule.flag,false}};
+            CHECK(sd::registry_effect_topic(rule.person,report.graph)&&tq::registry_flag_effect(rule.person,effect));
+            CHECK(sd::valid(report));
+            sd::Session debt;const auto offer=debt.begin_topics({report},now);CHECK(offer&&debt.selecting_topic());
+            const auto result=debt.choose(report,offer->token,topic,now);
+            CHECK(result&&result->quest&&result->quest->phrase=="1"&&result->quest->give_info==rule.flag&&
+                  result->selected=="Report"&&result->npc_reply=="Thanks"&&!result->next&&!result->resume&&!debt.active());
+            CHECK(!debt.choose(report,offer->token,topic,now));
+            auto wrong=report;wrong.graph.nodes[1].info="foreign_flag";CHECK(!sd::valid(wrong));
+            wrong=report;wrong.effects.at("1").passive_roots->front().id="unrelated";CHECK(!sd::valid(wrong));
+            wrong=report;wrong.effects.at("1").reward=tq::MintReward{"unreviewed_fee",100};CHECK(!sd::valid(wrong));
+            wrong=report;wrong.graph.have.pop_back();CHECK(!sd::valid(wrong));
+        }
+    }
     // A managed guest may ask a real side-quest question without inventing
     // a task transaction. Lost eligibility cancels an already displayed row.
     {

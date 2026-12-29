@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Python audit subprocesses read repository UTF-8 regardless of the runner's ACP.
+env:
+  PYTHONUTF8: '1'
 jobs:
   matched-contact-compile:
     runs-on: windows-2022
@@ -20,6 +23,9 @@ jobs:
       - name: Verify local contact launcher (synthetic files, no game)
         shell: pwsh
         run: ./tests/native_host_contact_launcher.ps1
+      - name: Verify four-player diagnostic collection (synthetic files, no game)
+        shell: pwsh
+        run: ./tests/playtest_diagnostics.ps1
       - name: Fetch pinned ENet and stock source
         run: git submodule update --init third_party/enet engines/openxray16
       - name: Configure C++17 Debug with assertions

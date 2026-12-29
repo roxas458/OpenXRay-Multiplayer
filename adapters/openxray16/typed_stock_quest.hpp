@@ -210,18 +210,19 @@ struct Definition{
     std::optional<std::vector<PassiveRoot>> passive_roots{};
 };
 // Do not open the general transaction Gate on registry-only identities.
-// This sole authored member flag may let the real opaque stock task manager
-// complete the exact already-active original inquiry on a later update. No
+// These closed original flags may let the real opaque stock task manager
+// complete an exact already-active original inquiry on a later update. No
 // guessed task definition, early SetTaskState, reward or guest Lua action.
 inline bool registry_flag_effect(script_dialogue::Person p,const Definition& d){
     namespace r=script_dialogue;
-    return r::permits_commit(p)&&d.kind==Kind::story&&d.dialogue==r::evacuation_topic&&d.phrase=="0"&&
-        d.give_info==r::evacuation_asked&&d.have.empty()&&d.lacks.empty()&&!d.root&&d.task.empty()&&
+    const auto* rule=r::commit_rule(p,d.dialogue);
+    return rule&&d.kind==Kind::story&&d.phrase==rule->phrase&&
+        d.give_info==rule->flag&&d.have.empty()&&d.lacks.empty()&&!d.root&&d.task.empty()&&
         d.complete_info.empty()&&d.fail_info.empty()&&d.story_info&&d.story_info->unlocks.empty()&&
         !d.reward&&!d.item_payment&&!d.info_action&&!d.icon&&!d.map&&!d.map_grant&&!d.replacement&&!d.symbolic_effect&&
         !d.outcome_source&&!d.conjunction_source&&d.story_additions.empty()&&d.outcome_additions.empty()&&d.grant_prefix.empty()&&
         !d.close_member_first&&d.passive_roots&&
-        std::count_if(d.passive_roots->begin(),d.passive_roots->end(),[](const auto& root){return root.id==r::evacuation_task;})==1;
+        std::count_if(d.passive_roots->begin(),d.passive_roots->end(),[&](const auto& root){return root.id==rule->task;})==1;
 }
 inline const std::string& selected_signal(const Definition& d){
     static const std::string empty;

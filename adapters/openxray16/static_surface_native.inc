@@ -994,7 +994,11 @@ public:
     void arm(remote_join_menu::ResumeOrigin origin){
         cancel();
         const auto now=Clock::now();
-        if(!origin.durable()||!probe_.valid_endpoint(origin.host)||!origin.begin_retry(now))return;
+        // A retired VPN adapter is precisely why this previously admitted
+        // origin may need a retry. Syntax and the exact durable member are
+        // enough to arm the existing finite timer, NEVER to open a socket.
+        // Re-check the actual route/interface before each genuine probe.
+        if(!origin.durable()||!checkpoint_ipv4_candidate(origin.host.c_str())||!origin.begin_retry(now))return;
         origin_.emplace(std::move(origin));next_=now;
         Msg("OXRMP: reconnecting the same saved cooperative member after authoritative link loss; any title action cancels");
     }
@@ -1032,7 +1036,15 @@ public:
             reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
         }
         if(now<next_||origin_->waiting_probe_slot(now))return;
-        if(!origin_->durable()||!origin_->next_attempt(now)){finish();return;}
+        if(!origin_->durable()||origin_->retry_attempts>=managed_rejoin_timing::total_attempts){finish();return;}
+        // Wait within the original timer while the approved VPN route is
+        // down. These read-only route checks spend no actual probe slots,
+        // never mint a fresh deadline, and cannot bypass Probe::begin_saved
+        // or the exact socket binding if the adapter changes again.
+        if(!probe_.valid_endpoint(origin_->host)){
+            next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;
+        }
+        if(!origin_->next_attempt(now)){finish();return;}
         probe_.require_resume(*origin_);
         flow_.start({true,true,true,origin_->host,origin_->port,true},empty_,dropin_menu::time_ms());
         if(!flow_.busy()){reset_attempt();next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);}

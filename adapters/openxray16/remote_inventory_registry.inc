@@ -850,7 +850,7 @@ bool remote_inventory_drop_step(Row& r,u64 step){
         const auto after=remote_inventory_capture(r,step);const auto source=after?bag.private_bag_edition(*after,exact,owned):std::nullopt;
         const auto peers=remote_inventory_peers(r,step);
         if(!after||!source||!peers||peers->size()!=pending.others.size()||pending.born.alive()||!source->bag.same(pending.bag)||
-           source->units.size()+1!=pending.before.units.size()||source->image.rows!=pending.expected||source->image.money!=pending.before.image.money||
+           source->units.size()+1!=pending.before.units.size()||!remote_native_bag::matches_captured_rows(source->image.rows,pending.expected)||source->image.money!=pending.before.image.money||
            source->image.hand!=pending.before.image.hand||source->image.outfit!=pending.before.image.outfit||source->image.detector!=pending.before.image.detector||source->image.belt!=pending.before.image.belt)return fault();
         std::size_t n=0;bool removed=false;
         for(const auto& unit:pending.before.units){

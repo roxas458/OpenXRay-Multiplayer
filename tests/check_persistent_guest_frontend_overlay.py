@@ -32,7 +32,7 @@ def main():
     assert "if (!OXRMP_PreparedGuestFrontend()) IPureClient::OnMessage" in messages
     for name in ("void CLevel::cl_Process_Spawn","void CLevel::ProcessGameSpawns"):
         pos=spawn.index(name);assert "if (OXRMP_PreparedGuestFrontend()) return;" in spawn[pos:pos+160],name
-    viewer=(Path(__file__).resolve().parents[1]/"adapters/openxray16/static_surface_native.inc").read_text()
+    viewer=(Path(__file__).resolve().parents[1]/"adapters/openxray16/static_surface_native.inc").read_text(encoding='utf-8-sig')
     render=viewer[viewer.index("    void OnRender()override{"):viewer.index("    void clear()noexcept{",viewer.index("    void OnRender()override{"))]
     assert "if(persistent_mode_&&persistent_.active()){\n                scene_.draw_npc_name(font);" in render
     assert render.index("scene_.draw_npc_name(font)")<render.rindex("UI().RenderFont()")

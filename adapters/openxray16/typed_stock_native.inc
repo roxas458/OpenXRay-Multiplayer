@@ -1260,10 +1260,10 @@ bool stock_close_idle(CActor& actor,const Contact& c){
         !g_actor->IsTalking()&&!g_actor->GetTalkPartner()&&!actor.IsTalking()&&!actor.GetTalkPartner()&&
         !c.owner->IsTalking()&&!c.owner->GetTalkPartner();
 }
-// The exact original task-manager source and mounted tm_zaton row are
-// part of this single quest report. Existing retail pins verify the
-// complete dependencies (including the no-payment evacuation task row).
-bool registry_evacuation_installed()noexcept{
+// Both original task-manager rows are part of these closed quest reports.
+// Existing retail pins verify the complete dependencies, including the
+// no-payment evacuation inquiry and original Vano debt return.
+bool registry_task_sources_installed()noexcept{
     try{
         if(!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||
            !original_surge_task::cop_resource("$game_scripts$","task_objects.script",stock_task_party::objects_pin))return false;
@@ -1390,7 +1390,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
         if(proof.script!=script_dialogue::Person::none&&
-           (!sd::registry_topic(proof.script,*graph)||(sd::registry_evacuation_topic(proof.script,*graph)&&!registry_evacuation_installed())))continue;
+           (!sd::registry_topic(proof.script,*graph)||(sd::registry_effect_topic(proof.script,*graph)&&!registry_task_sources_installed())))continue;
         if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id||evacuation_greeting_complete))continue;
         if(graph->id==stock_pripyat_start::evacuation_ready&&!evacuation_greeting_complete)continue;
         if(const auto* rule=sd::flag_closing_rule(graph->id)){
@@ -1753,9 +1753,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 
     const auto& d=v->proof.definition;auto* story=v->story;
     const bool registry_effect=v->proof.scope.script!=script_dialogue::Person::none;
+    const auto* registry_rule=script_dialogue::commit_rule(v->proof.scope.script,d.dialogue);
     const auto registry_effect_current=[&]{
         if(!registry_effect)return true;
-        if(!tq::valid(v->proof)||!tq::registry_flag_effect(v->proof.scope.script,d)||!registry_evacuation_installed()||!exclusive.clean())return false;
+        if(!registry_rule||!tq::valid(v->proof)||!tq::registry_flag_effect(v->proof.scope.script,d)||!registry_task_sources_installed()||!exclusive.clean())return false;
         const auto own=read_actor(ticket,witness);if(!own||!script_read_window(own->scope))return false;
         auto* member=current_actor(*own,v->proof.scope.context);
         if(!member||member!=v->proof.scope.actor_object)return false;
@@ -1768,8 +1769,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto current=canonical();const auto flags=canonical_info(*story);
         return current&&flags&&current->context==v->proof.journal.context&&current->roots==v->proof.journal.roots&&
             current->book.rows==v->proof.journal.book.rows&&story_roots_unchanged(d,*current,*story)&&
-            flags->count("zat_b28_heli_3_searched")&&!flags->count(script_dialogue::evacuation_asked)&&
-            !flags->count("jup_b9_blackbox_decrypted")&&exclusive.clean();
+            flags->count(registry_rule->required)&&!flags->count(registry_rule->flag)&&
+            (!registry_rule->other_have||flags->count(registry_rule->other_have))&&
+            (!registry_rule->other_lack||!flags->count(registry_rule->other_lack))&&exclusive.clean();
     };
     if(!registry_effect_current()){gate().deny_unstarted(receipt);return Status::stale;}
 
@@ -2397,7 +2399,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     if(d.outcome_source&&(!expected_outcome_info||!(canonical_info_rows(*story)==expected_outcome_info)||
        !current_outcome_sources(d,*story,true))){quarantine(receipt);return Status::requires_recovery;}
     if(registry_effect&&(!registry_expected_info||canonical_info_rows(*story)!=registry_expected_info||
-       !registry_evacuation_installed()||!safe_callbacks()||!stock_story_queue_idle(*story)||!exclusive.clean())){
+       !registry_task_sources_installed()||!safe_callbacks()||!stock_story_queue_idle(*story)||!exclusive.clean())){
         quarantine(receipt);return Status::requires_recovery;
     }
     if((d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
@@ -2652,7 +2654,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             if(step->passive_close||step->resume||
                (step->quest&&(!tq::registry_flag_effect(bound.script,*step->quest)||step->next||step->npc_reply.empty()||
                 !managed_visit||!original_request||!original_request->live(native_guest_motion::millis())||
-                !original_request->lease().body_lifetime().same(bound.lease)||!registry_evacuation_installed()))){
+                !original_request->lease().body_lifetime().same(bound.lease)||!registry_task_sources_installed()))){
                 visit.clear();return {Status::stale,{},{},{},{}};
             }
         }

@@ -39,6 +39,39 @@ inline bool valid(const Image& i){
     }
     return true;
 }
+// A legacy materialized gear row has no exact bits in its saved/captured
+// profile. Publish exact wear ONLY from the two actual native condition
+// values, without modifying that profile or granting a new item. Refuse
+// any deviation from the already audited materialization.
+inline std::optional<personal::Item> observed_gear_row(const personal::Item& row,float local,float server)noexcept{
+    if(!personal::weapon_kind(row.kind)&&row.kind!=personal::Kind::jacket)return {};
+    const auto materialized=personal::condition_float(row);
+    const auto word=personal::condition_word(local);
+    if(!materialized||!word||word!=personal::condition_word(server)||word!=personal::condition_word(*materialized))return {};
+    auto projected=row;
+    if(!(row.kind==personal::Kind::jacket?personal::exact_jacket_condition(projected,local):personal::exact_pm_condition(projected,local))||
+       projected.condition!=row.condition)return {};
+    return projected;
+}
+// Compare an independently re-read exact OH image with the actual expected
+// profile rows in a stock transfer/withdrawal receipt. Only the absent
+// legacy wear word may gain the known original materialized value. All
+// metadata, existing exact bits, identities, counts, order and condition
+// permille remain necessary; this does not certify a wire-provided row.
+inline bool matches_captured_rows(const std::vector<personal::Item>& observed,const std::vector<personal::Item>& expected)noexcept{
+    if(observed.size()!=expected.size())return false;
+    for(std::size_t n=0;n<expected.size();++n){
+        const auto& prior=expected[n];const auto& live=observed[n];
+        if((personal::weapon_kind(prior.kind)||prior.kind==personal::Kind::jacket)&&!personal::condition_value(live))return false;
+        if(live==prior)continue;
+        if(prior.condition_bits)return false;
+        const auto wear=personal::condition_value(live);
+        if(!wear)return false;
+        const auto projected=observed_gear_row(prior,*wear,*wear);
+        if(!projected||!(*projected==live))return false;
+    }
+    return true;
+}
 inline std::optional<Image> project(const personal::State& s,float weight){
     if(!personal::valid(s)||!s.money||(s.outfit&&!s.native_worn)||(s.belt&&!s.medusa_clock))return {};
     Image i{*s.money,managed_wound::bits(weight),s.hand,s.outfit,s.detector,s.items,s.belt};

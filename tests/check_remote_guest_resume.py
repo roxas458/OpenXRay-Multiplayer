@@ -46,7 +46,23 @@ order(timing,'remote_probe_offset_ms(', 'if(used>=total_attempts)return guest_wa
       'return quick_span+(used-(quick_attempts-1))*spread/(total_attempts-quick_attempts);')
 order(origin,'bool waiting_probe_slot(', 'retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms)',
       'managed_rejoin_timing::remote_probe_offset_ms(retry_attempts)', 'bool next_attempt(', 'waiting_probe_slot(now)', '++retry_attempts')
-order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_->durable()', 'origin_->next_attempt(now)', 'probe_.require_resume(*origin_)')
+order(static,'void arm(remote_join_menu::ResumeOrigin origin)','origin.durable()',
+      'checkpoint_ipv4_candidate(origin.host.c_str())','origin.begin_retry(now)','origin_.emplace')
+arm=static.split('void arm(remote_join_menu::ResumeOrigin origin)',1)[1].split('void cancel()',1)[0]
+assert 'probe_.valid_endpoint' not in arm  # a missing adapter does not cancel the retry timer
+order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_->durable()',
+      'origin_->retry_attempts>=managed_rejoin_timing::total_attempts','if(!probe_.valid_endpoint(origin_->host))',
+      'next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;',
+      'origin_->next_attempt(now)', 'probe_.require_resume(*origin_)')
+host=(a/'remote_checkpoint_host.hpp').read_text()
+order(host,'void resume_tick()','Clock::now()>=resume_->deadline','next_resume_=now+std::chrono::milliseconds(500)',
+      'host_local_package()','bootstrap::newer(actual->base,prior.base)',
+      'if(!checkpoint_host_ipv4(resume_->ip.c_str()))return;','begin_package(*actual,ip,port,true)')
+# Real admission still requires both actual route lookup and exact transport
+# binding; draft-only retry cannot dial, authenticate or revive a stale writer.
+assert 'checkpoint_guest_ipv4(std::string(host).c_str())' in probe
+order(probe,'bool begin_saved','!valid_endpoint(host)','connect_checkpoint_transfer')
+
 import re
 def constant(name):
     return int(re.search(r'\b'+name+r'=(\d+)',timing).group(1))
@@ -60,3 +76,16 @@ ready=constant('native_load_ms')+constant('host_export_ms')
 assert (cap-1)*short<ready<slots[-1]<window and any(ready<=s<=ready+10000 for s in slots)
 assert slots[-1]+window//cap==window
 print('REMOTE_REJOIN_PACING_SOURCE_OK',cap,'probe opportunities, last offset',slots[-1],'ms; original deadline unchanged')
+
+# Simulate a VPN adapter removed for two minutes: checking every normal retry
+# period cannot consume a signed connection attempt until the route returns.
+# Wall time remains bounded by the original five-minute deadline.
+used=0; route_returns=120000; next_probe=0; dials=[]
+for now in range(0,window,short):
+    if used>=cap or now<next_probe or now<slots[used]:continue
+    if now<route_returns:
+        next_probe=now+short
+        continue
+    used+=1;dials.append(now);next_probe=now+short
+assert dials and dials[0]==route_returns and dials[-1]<window and used<=cap
+assert not any(t<route_returns for t in dials)

@@ -2,6 +2,7 @@
 #include "remote_common_archive.hpp"
 #include "host_epoch_owner.hpp"
 #include "menu_host_route.hpp"
+#include "remote_manual_load.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -226,6 +227,16 @@ int main(){
     CHECK(!fs::exists(archive_transfer/(archive_manifest->slot+".scop"))&&!fs::exists(archive_transfer/(archive_manifest->slot+".baseline")));
     const auto found=archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes);
     CHECK(found&&archive::same_image(*found,receipt));
+    {
+        // The archive is independent of the disposable cache reader lock.
+        // This fixture proves the local byte-selection stage only; the
+        // real Target still requires verified credentials and closed group.
+        const io::CacheUseLock reclaimer(archive_transfer,true);CHECK(reclaimer);
+        CHECK(!io::CacheUseLock(archive_transfer,false));
+        const auto archived_bytes=remote_manual_load::select_saved_image(*archive_manifest,archive_transfer,image->bytes);
+        CHECK(archived_bytes&&archived_bytes->archive&&archived_bytes->image->bytes==image->bytes&&
+              archive::same_image(*archived_bytes->archive,receipt));
+    }
     const auto verified=archive::inspect_selected(archive_transfer,*archive_manifest,image->bytes);
     CHECK(!verified.absent&&verified.receipt&&archive::same_image(*verified.receipt,receipt));
     const personal::CheckpointKey loaded_key{base.level,base.receipt,base.byte_count};
@@ -259,6 +270,7 @@ int main(){
         CHECK(!archive::write_receipt(*archive_dir,edited_leaf,encoded,locked)&&!fs::exists(*archive_dir/edited_leaf));
     }
     CHECK(!archive::inspect_digest(archive_transfer,absent_edit.image).absent);
+    CHECK(!remote_manual_load::select_saved_image(*archive_manifest,archive_transfer,edited));
     CHECK(!cold_receipt(absent_edit.image,&archived_group)); // interrupted positive evidence is not legacy
     CHECK(archive::lookup_selected(archive_transfer,*archive_manifest,image->bytes));
     auto same_bytes_another_edition=*archive_manifest;++same_bytes_another_edition.base.generation;same_bytes_another_edition.slot=name(same_bytes_another_edition.base);

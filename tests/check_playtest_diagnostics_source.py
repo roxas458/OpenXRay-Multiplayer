@@ -20,3 +20,11 @@ assert "if (Test-Path -LiteralPath $Output) { throw 'Output already exists.' }" 
 for forbidden in ('Invoke-WebRequest','Invoke-RestMethod','Start-Process','Get-ChildItem'):
     assert forbidden not in source
 print('PLAYTEST_DIAGNOSTICS_SOURCE_OK new actual stock and extraction marker coverage; no upload or overwrite')
+# Separate computers must be able to collect only their own log; a four-player
+# session must not require the host to move raw guest logs between machines.
+for fragment in ("$Client2Log", "$Client3Log", "$Role", "$Log",
+                 "'guest-1','guest-2','guest-3'", "FileMode]::CreateNew",
+                 "HostLog", "ClientLog", "invitation omitted"):
+    assert fragment in source, fragment
+stage=(root/'tools/stage-native-host-contact-local.ps1').read_text(encoding='utf-8')
+assert "'tools/collect-playtest.ps1'" in stage

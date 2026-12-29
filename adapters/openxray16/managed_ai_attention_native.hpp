@@ -4,6 +4,7 @@
 #include "oxrmp/managed_ai_attention.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "host_agent_source.hpp"
+#include "managed_alife_switch_native.hpp"
 #include "managed_relation_native.hpp"
 #include "managed_melee_species_native.hpp"
 #include "managed_gigant_stomp_native.hpp"
@@ -357,6 +358,16 @@ void refresh_owner_frame() noexcept{
         // sights and independently reborrowed stock firearm/melee receipts.
         // No singular first-owner attack hint remains.
         std::vector<Frame> collected;bool malformed=false;
+        managed_alife_proximity::Frame proximity{};
+        static_assert(managed_alife_proximity::capacity==bootstrap::max_managed_guests,"actual CoP cohort size");
+        if(const auto source=campaign_native::HostAgentSource::bind(*g_actor)){
+            const auto* story=source->sim.graph().actor();
+            if(story&&story->ID==g_actor->ID()&&story->owner==&source->local&&story->m_bOnline&&story->m_bALifeControl&&
+               source->sim.objects().object(story->ID,true)==story){
+                proximity.scope=managed_alife_proximity::scope(source->sim);proximity.at=Clock::now();
+            }
+        }
+
         const bool complete=native_guest_host_runtime::visit_managed_sensory_party_ai([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease&,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             const auto seed=managed_relation::source(entity);
@@ -364,11 +375,21 @@ void refresh_owner_frame() noexcept{
             const Frame frame{pose,seed->profile.c_str(),seed->specific.c_str(),seed->community,seed->rank,seed->reputation,
                 native::connection_epoch(),solved.step,g_pGameLevel,pSettings,Clock::now()};
             if(!exact_frame_body(guest,entity,pose,solved,frame)){malformed=true;return;}
+            const auto& foot=guest.Position();
+            if(proximity.scope.valid()&&_valid(foot)&&std::abs(foot.x)<=100000.f&&std::abs(foot.y)<=100000.f&&std::abs(foot.z)<=100000.f&&
+               Level().ObjectSpace.GetBoundingVolume().contains(foot)&&
+               pose.body.position==std::array<std::int32_t,3>{std::int32_t(std::lround(foot.x*100.f)),
+                   std::int32_t(std::lround(foot.y*100.f)),std::int32_t(std::lround(foot.z*100.f))}&&
+               proximity.count<proximity.positions.size())proximity.positions[proximity.count++]=foot;
+
             auto* form=dynamic_cast<CCF_Skeleton*>(guest.GetCForm());
             if(!form||form->Owner()!=static_cast<const IGameObject*>(&guest)||!guest.Visual()->dcast_PKinematics()){malformed=true;return;}
             form->OXRMP_RefreshManagedProjectile(pose.birth,solved.step,Device.dwFrame);
             collected.push_back(frame);
         });
+        if(complete&&!malformed&&proximity.count==collected.size()&&proximity.count&&
+           allowed_world()&&proximity.scope==managed_alife_proximity::scope(ai().alife()))
+            managed_alife_proximity::publish(proximity); // actual same-native cohort; no stock state mutation
         if(complete&&!malformed&&!collected.empty())sensory_hints=std::move(collected);
     }catch(...){clear();}
 #endif

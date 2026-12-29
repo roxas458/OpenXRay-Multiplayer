@@ -22,7 +22,7 @@ def main():
     if subprocess.check_output(["git", "-C", str(a.engine), "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong stock revision")
     macro = "target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)"
-    cmake = (root / "CMakeLists.txt").read_text()
+    cmake = (root / "CMakeLists.txt").read_text(encoding='utf-8-sig')
     sources = {f: (root / f).read_text(encoding="utf-8-sig") for f in FILES}
     if a.mode == "default":
         assert macro not in cmake and "target_compile_definitions(oxrmp_net PRIVATE OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1)" not in cmake

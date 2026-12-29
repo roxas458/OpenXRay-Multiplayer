@@ -137,7 +137,7 @@ remote_native_gift::Status remote_host_gift_begin(Row& sender,const remote_nativ
 }
 static bool remote_host_gift_removed(const RemoteActive::HostCredit& escrow,const remote_native_bag::Source& after){
     if(escrow.born.alive()||!escrow.bag.same(after.bag)||escrow.before.units.size()!=after.units.size()+1||
-       after.image.rows!=escrow.expected||after.image.money!=escrow.before.image.money||
+       !remote_native_bag::matches_captured_rows(after.image.rows,escrow.expected)||after.image.money!=escrow.before.image.money||
        after.image.hand!=escrow.before.image.hand||after.image.outfit!=escrow.before.image.outfit||
        after.image.detector!=escrow.before.image.detector||after.image.belt!=escrow.before.image.belt)return false;
     std::size_t n=0;bool removed=false;
@@ -219,11 +219,14 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     auto after_a=a.state;const auto logical=accepted.request.choice.logical;
     auto item=std::find_if(after_a.items.begin(),after_a.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==after_a.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::private_passive_gear(item->kind))||!item->count||item->condition!=1000)return S::denied;
-    const auto kind=item->kind;
+    if(item==after_a.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::private_passive_gear(item->kind))||!item->count||
+       (item->kind==personal::Kind::jacket?!managed_supply::jacket_recipe::owned_item(*item):item->condition!=1000))return S::denied;
+    const auto selected_item=*item;const auto kind=item->kind;
     if(!--item->count)after_a.items.erase(item);
-    const auto after_b=wp::project(b.state,kind);
+    const auto after_b=wp::project_gift(b.state,selected_item);
     if(!after_b||!pending_inventory::managed_state(after_a)||!pending_inventory::managed_state(*after_b))return S::denied;
+    if(rg::private_passive_gear(kind)&&(a.state.detector||b.state.detector||!sender.managed->remote_active->custody.gift_condition_continuity(after_a)||
+       !receiver.managed->remote_active->custody.gift_condition_continuity(*after_b)))return S::denied;
     const auto received_row=std::find_if(after_b->items.begin(),after_b->items.end(),[kind](const auto& row){return row.kind==kind;});
     const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
     if(received_row==after_b->items.end()||unit==a.source.units.end()||!unit->born.alive())return S::denied;

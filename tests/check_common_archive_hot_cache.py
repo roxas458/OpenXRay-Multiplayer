@@ -14,13 +14,25 @@ order(archive,"struct Lookup","Digest image","bool absent","std::optional<Receip
 order(archive,"Lookup inspect_selected(","sha256(stock.data(),stock.size())","inspect_digest(transfer,digest)",
       "m.campaign!=live.campaign","r.receipt.reset()")
 target=read(a+"remote_manual_load.hpp")
-order(target,"checkpoint_digest::Digest selected_digest_","std::optional<remote_common_archive::Receipt> archive_receipt_",
-      "candidate->bytes!=*stock", "remote_common_archive::inspect_selected(transfer,live,*stock)",
-      "!lookup.absent&&!lookup.receipt", "remote_common_archive::same_group_key(*exact,archive_receipt->package)",
-      "if(!exact||!image)", "!archive_receipt", "remote_common_archive::matches_group(*archive_receipt,group.members)",
+order(target,"select_saved_image", "remote_common_archive::inspect_selected(transfer,live,stock)",
+      "!lookup.absent&&!lookup.receipt", "if(lookup.receipt)", "return SelectedImage",
+      "candidate->bytes!=stock", "if(!exact||!image)return {};",
+      "checkpoint_digest::Digest selected_digest_","std::optional<remote_common_archive::Receipt> archive_receipt_",
+      "select_saved_image(live,transfer,std::move(*stock))",
+      "remote_common_archive::matches_group(*chosen->archive,group.members)",
       "out.current(true)")
 order(target,"bool current(bool disk=false)", "load_closed_checkpoint(", "pending_inventory::same_members(saved.members,group_)",
       "inspect_digest(transfer_,selected_digest_)","!lookup.receipt", "lookup.absent&&!archive_receipt_",
       "same_group_key(lookup.receipt->package,package_)","matches_group(*lookup.receipt,saved.members)",
       "same_image(*archive_receipt_,*lookup.receipt)")
 print("COMMON_ARCHIVE_HOT_CACHE_OK present malformed/mismatched archive or modified group cannot be accepted by legacy transfer-cache fallback")
+# Archived saves must remain selectable using their own verified original
+# stock bytes, even while the disposable transfer cache is busy or over quota.
+# Only a genuinely absent historical receipt may enter the legacy cache path.
+selection=target[target.index('inline std::optional<SelectedImage> select_saved_image('):target.index('class Target final')]
+order(selection,'remote_common_archive::inspect_selected(transfer,live,stock)',
+      '!lookup.absent&&!lookup.receipt','if(lookup.receipt)','campaign_target(live.target,lookup.receipt->package.base)',
+      'pinned->bytes=std::move(stock)','return SelectedImage','CacheUseLock lock(transfer,false)',
+      'dropin_local::max_cache_entries','candidate->bytes!=stock')
+
+order(target,"bool matches(const pending_inventory::LoadedCheckpoint& actual)", "actual.stock_image==selected_digest_", "same_checkpoint(actual.key,key())", "current()")

@@ -135,6 +135,13 @@ class Handoff {
     // A future real producer must settle a separate exact native receipt.
     std::optional<managed_survival::Snapshot> survival_expected_;
     bool borrowed_=false;
+    // A transfer can reuse a free logical ID from an older durable
+    // profile. If its previously exact gear identity conflicts, refuse
+    // before native ownership changes rather than failing on final capture.
+    bool gift_condition_continuity(const personal::State& after)const noexcept{
+        return base_&&personal::retains_condition_knowledge(base_->member.state,after)&&
+            (!captured_||personal::retains_condition_knowledge(*captured_,after));
+    }
     // Registry calls this only after the actual protected child transfer and
     // both complete native bag/mark readbacks. Verify both old Handoffs and
     // exact one-unit projection before changing EITHER expectation. A private
@@ -143,26 +150,27 @@ class Handoff {
             personal::Kind kind,std::uint16_t logical,const personal::State& before_source,const personal::State& before_target,
             const personal::State& after_source,const personal::State& after_target){
         if(&source==&target||from.same(to)||!source.base_||!target.base_||
-           (kind!=personal::Kind::echo&&kind!=personal::Kind::medusa)||
+           (kind!=personal::Kind::echo&&kind!=personal::Kind::medusa&&kind!=personal::Kind::jacket)||
            resident_inventory::same(source.base_->member.key,target.base_->member.key)||
            !resident_inventory::same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)||
            !pending_inventory::same_members(source.base_->group,target.base_->group)||
            source.detector_expected_||target.detector_expected_||source.worn_expected_||target.worn_expected_||
            !pending_inventory::managed_state(before_source)||!pending_inventory::managed_state(before_target)||
            !source.snapshot_live(*source.base_,from,before_source)||!target.snapshot_live(*target.base_,to,before_target))return false;
-        auto& old=kind==personal::Kind::echo?source.echo_expected_:source.medusa_expected_;
-        auto& next=kind==personal::Kind::echo?target.echo_expected_:target.medusa_expected_;
+        auto& old=kind==personal::Kind::jacket?source.jacket_expected_:(kind==personal::Kind::echo?source.echo_expected_:source.medusa_expected_);
+        auto& next=kind==personal::Kind::jacket?target.jacket_expected_:(kind==personal::Kind::echo?target.echo_expected_:target.medusa_expected_);
         if(!old||next||old->id!=logical||old->kind!=kind||
-           (kind==personal::Kind::echo?!echo_recipe::item(*old):!medusa_recipe::item(*old)))return false;
+           (kind==personal::Kind::jacket?!jacket_recipe::owned_item(*old):(kind==personal::Kind::echo?!echo_recipe::item(*old):!medusa_recipe::item(*old))))return false;
         auto expected_source=before_source;
         const auto at=std::find_if(expected_source.items.begin(),expected_source.items.end(),[&](const auto& row){return row.id==logical;});
         if(at==expected_source.items.end()||!(*at==*old))return false;
         expected_source.items.erase(at);
-        const auto expected_target=world_pickup::project(before_target,kind);
+        const auto expected_target=world_pickup::project_gift(before_target,*old);
         if(!expected_target||!pending_inventory::managed_state(expected_source)||
-           !(after_source==expected_source)||!(after_target==*expected_target))return false;
+           !(after_source==expected_source)||!(after_target==*expected_target)||
+           !source.gift_condition_continuity(after_source)||!target.gift_condition_continuity(after_target))return false;
         const auto received=std::find_if(after_target.items.begin(),after_target.items.end(),[kind](const auto& row){return row.kind==kind;});
-        if(received==after_target.items.end()||(kind==personal::Kind::echo?!echo_recipe::item(*received):!medusa_recipe::item(*received)))return false;
+        if(received==after_target.items.end()||(kind==personal::Kind::jacket?!jacket_recipe::owned_item(*received):(kind==personal::Kind::echo?!echo_recipe::item(*received):!medusa_recipe::item(*received))))return false;
         // Both expectation edits are non-allocating and non-throwing. Any
         // later missing proof blocks the entire shared journal/recovery.
         static_assert(std::is_nothrow_copy_assignable_v<std::optional<personal::Item>>);

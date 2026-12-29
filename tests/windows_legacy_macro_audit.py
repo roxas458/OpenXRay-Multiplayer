@@ -46,3 +46,9 @@ if errors:
 if not checked:
     raise SystemExit('No OXRMP native sources checked')
 print(f'WINDOWS_LEGACY_MACRO_IDENTIFIERS_OK {checked} OXRMP C/C++ source files')
+# The template-rich C++17 debug transport exceeded standard COFF sections in
+# actual Windows run 52426681123. Require the extended object format before
+# all main project C++ targets are declared, not only the Release artifact.
+cmake=(ROOT/'CMakeLists.txt').read_text(encoding='utf-8-sig')
+bigobj=re.search(r'if\(MSVC\)\s+add_compile_options\(\$<\$<COMPILE_LANGUAGE:CXX>:/bigobj>\)\s+endif\(\)',cmake)
+assert bigobj and bigobj.start()<cmake.index('add_library(oxrmp_core'), 'MSVC C++ targets must use /bigobj'

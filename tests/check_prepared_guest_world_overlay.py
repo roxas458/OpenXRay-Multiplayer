@@ -43,7 +43,7 @@ def main():
     # xrGame is configured before the upstream xrPhysics target exists.
     assert 'target_include_directories(xrPhysics' not in cmake
     assert 'target_include_directories(xrPhysics PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../adapters/openxray16")' in read("xrPhysics/CMakeLists.txt")
-    native=(Path(__file__).resolve().parents[1]/"adapters/openxray16/prepared_guest_world_native.inc").read_text()
+    native=(Path(__file__).resolve().parents[1]/"adapters/openxray16/prepared_guest_world_native.inc").read_text(encoding='utf-8-sig')
     # Quiescent world ownership includes actual scene's two spatial indices
     # and underlying custom ODE globals, not just xrPhysics scalar mirrors.
     for expected in ("SpatialSpace.Stats.ObjectCount", "SpatialSpacePhysic.Stats.ObjectCount",

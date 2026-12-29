@@ -339,6 +339,22 @@ int main(){
     const auto drop_receipt=managed_supply::world_drop::movement_receipt(*bread,personal::Kind::bread,3,true);
     CHECK(drop_receipt.status==p::Status::applied&&drop_receipt.moved_kind==personal::Kind::bread&&drop_receipt.moved_drop&&drop_receipt.moved_before==3);
     CHECK(managed_supply::world_drop::movement_receipt(*bread,personal::Kind::bread,2,true).status==p::Status::recovery);
+    {
+        const personal::Item borrowed_novice{63,personal::Kind::jacket,1,1000,0};
+        const auto gifted=p::project_gift(starter,borrowed_novice);CHECK(gifted);
+        const auto received=std::find_if(gifted->items.begin(),gifted->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        CHECK(received!=gifted->items.end()&&received->id!=borrowed_novice.id);
+        auto expected_novice=borrowed_novice;expected_novice.id=received->id;CHECK(*received==expected_novice);
+        CHECK(!p::project_gift(*gifted,borrowed_novice));
+        auto used_sunrise=borrowed_novice;used_sunrise.native_outfit=personal::OutfitSection::sunrise;
+        CHECK(personal::exact_jacket_condition(used_sunrise,.713f));
+        const auto gifted_sunrise=p::project_gift(starter,used_sunrise);CHECK(gifted_sunrise);
+        const auto arrived=std::find_if(gifted_sunrise->items.begin(),gifted_sunrise->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+        CHECK(arrived!=gifted_sunrise->items.end());auto expected_sunrise=used_sunrise;expected_sunrise.id=arrived->id;
+        CHECK(*arrived==expected_sunrise&&gifted_sunrise->health==starter.health&&gifted_sunrise->money==starter.money&&!gifted_sunrise->outfit);
+        CHECK(!p::project_gift(*gifted_sunrise,borrowed_novice));
+        used_sunrise.condition_bits.reset();CHECK(!p::project_gift(starter,used_sunrise));
+    }
     CHECK(!p::project(starter,personal::Kind::pm));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.

@@ -157,6 +157,10 @@ class HostTransfer final {
             resume_.reset();close(HostState::refused);return; // changed campaign: no automatic listener
         }
         if(!bootstrap::newer(actual->base,prior.base))return; // never reopen stale source on mere socket reset
+        // A temporarily removed VPN must not cause repeated expensive
+        // content/save scans and failed binds. Preserve the same five-minute
+        // resume deadline, newer writer and approved members while waiting.
+        if(!checkpoint_host_ipv4(resume_->ip.c_str()))return;
         const auto ip=resume_->ip;const auto port=resume_->port;
         (void)begin_package(*actual,ip,port,true);
     }

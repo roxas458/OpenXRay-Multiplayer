@@ -29,3 +29,42 @@ spawns. The stricter direct gameplay providers, visibility and
 retirement/death rules remain unchanged; this does not add a phantom
 attack, independent AI or synthetic model. Windows runtime validation
 still requires a user-initiated matched build and real game encounter.
+
+## Keep canonical creatures online around actual native guests
+
+The original A-Life online/offline decisions test distance only to the
+host's canonical actor, even in a shared world. A guest who crosses to
+another part of the same map could therefore encounter an empty area, or
+see a living NPC disappear while still close to them.
+
+The stock dynamic-object switch and current online/offline squad member
+loops now keep their original native actor test first. If it does not
+qualify, an additional native-cohort proximity test can satisfy the
+original online radius or prevent a distance-only offline transition.
+The original can-switch, scheduling, spawn, destroy, save and script
+callbacks remain the only simulation authority. Individual actual stock
+creatures and registered squad members use the original game distance
+metric; the generic squad wrapper also recognizes a qualifying actual
+member when it repeats the stock online test. Transient psydog phantoms,
+generic items, actor objects and zones are not independently activated
+by this NPC/squad hook.
+
+A complete exact acknowledged native guest cohort (at most three)
+provides the real solved foot positions. No input wish or peer position
+is used. The existing MT A-Life scheduler takes one immutable snapshot
+for its original switch pass. It never consults the multiplayer runtime
+or dereferences guest/native scene objects from that worker. The snapshot
+is limited to the exact simulator, canonical actor, current graph level
+and stock load serial, expires after 250ms, and is invalidated on a
+failed/missing owner frame or explicit world/role teardown. Unknown or
+stale evidence makes the added predicate false; solo behavior and all
+stock switch authorization remain unchanged. This is not a second AI
+simulation or generic script actor substitution.
+
+Source checks exercise all five pinned distance-gate replacements after
+composition of the existing travel/checkpoint/arrival hooks. Actual
+two-, three- and four-player Windows gameplay with members separated on
+one map, online/offline transitions and reconnect are still required.
+A sufficiently dense simultaneous area can still exceed the existing
+canonical roster capacity; this change does not increase the wire
+roster size or prove full original story handling away from actor zero.

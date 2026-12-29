@@ -16,13 +16,16 @@ inline constexpr bool ordinary_supply(personal::Kind kind)noexcept{
         kind==K::bread||kind==K::sausage||kind==K::tin;
 }
 inline constexpr bool private_passive_gear(personal::Kind kind)noexcept{
-    return kind==personal::Kind::echo||kind==personal::Kind::medusa;
+    return kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket;
 }
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
-    return rb::valid(image)&&row!=image.rows.end()&&(ordinary_supply(row->kind)||private_passive_gear(row->kind))&&row->count&&!row->native_weapon&&
+    if(!rb::valid(image)||row==image.rows.end())return false;
+    const bool jacket=row->kind==personal::Kind::jacket;
+    return (ordinary_supply(row->kind)||private_passive_gear(row->kind))&&row->count&&!row->native_weapon&&
         (!private_passive_gear(row->kind)||row->count==1)&&
-        row->condition==1000&&!row->rounds&&!row->condition_bits&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
+        (jacket?personal::condition_value(*row).has_value():(row->condition==1000&&!row->condition_bits))&&
+        !row->rounds&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
 }
 // Exact same prior OH image. Host public conversion supports supplies
 // only; neither a detector nor a script-backed artefact may fall through

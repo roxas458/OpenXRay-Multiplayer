@@ -21,7 +21,7 @@ def main():
     assert "if (!managed_pair &&" in physics and "RecordHostPrimaryJoint" in physics and "EndHostPrimaryContact" in physics
     assert simple.count("if(!suppress_pair_damage)")==3 and "IsHostPrimaryContact(this,c)" in simple
     path=Path(__file__).resolve().parents[1]/"adapters"/"openxray16"
-    native=(path/"native_host_primary_contact_world.inc").read_text()
+    native=(path/"native_host_primary_contact_world.inc").read_text(encoding='utf-8-sig')
     stance=native[native.index("bool CPHWorld::TryHostPrimaryStance"):native.index("bool oxrmp_try_host_primary_stance")]
     assert "ReadHostPrimaryPair(body,owner,story_body,story_owner,contact)" in stance and "body_clearance(geometry,foot,envelope)" in stance
     assert stance.index("q_box(nearby")<stance.index("apply(resized)")<stance.index("apply(old)")
@@ -31,9 +31,9 @@ def main():
     header=read("xrPhysics/PHWorld.h")
     assert "HostStalkerPair stalkers[8]" in header
     assert simple.index("RetireHostStalkerContact(this)")<simple.index("b_exist = false;",simple.index("void CPHSimpleCharacter::Destroy"))
-    owner=(path/"managed_stalker_contact_native.hpp").read_text()
-    runtime=(path/"runtime_impl.hpp").read_text()
-    classes=(path/"native_host_contact_classes.hpp").read_text()
+    owner=(path/"managed_stalker_contact_native.hpp").read_text(encoding='utf-8-sig')
+    runtime=(path/"runtime_impl.hpp").read_text(encoding='utf-8-sig')
+    classes=(path/"native_host_contact_classes.hpp").read_text(encoding='utf-8-sig')
     assert "visit_managed_attention" in owner and "visit_managed_sensory_party" in owner and "step!=solved.step" in owner
     assert "HostStalkerCensusCurrent()" in native and "HostStalkerCensusPhase::committed" in native
     assert "source->birth(*npc,stalker)" in owner and "scan.agents.same_birth(npc->ID(),birth)" in owner and "scan.local_scan_complete" in owner

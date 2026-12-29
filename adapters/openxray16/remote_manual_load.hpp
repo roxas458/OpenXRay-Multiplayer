@@ -16,6 +16,63 @@ inline bool local_slot_ok(std::string_view slot){
     // keeps its separate narrower 95-byte canonical namespace.
     return stock_save_request::valid_slot(slot)||(slot.size()<=95&&checkpoint_file::valid_slot(std::string(slot)));
 }
+// Local byte evidence only. This is not a Target and cannot authorize
+// a vote, install an image or admit a player: the actual complete approved
+// personal group and native writer/reader must still be verified.
+struct SelectedImage{
+    dropin_local::Manifest package;
+    party_disk::Pinned image;
+    checkpoint_digest::Digest digest;
+    std::optional<remote_common_archive::Receipt> archive;
+};
+inline std::optional<SelectedImage> select_saved_image(const dropin_local::Manifest& live,
+    const std::filesystem::path& transfer,dropin_local::Bytes stock)noexcept{
+    try{
+        if(!dropin_local::valid(live)||!remote_native_load_vote::campaign_target(live.target,live.base)||
+           dropin_local::marker(transfer)!=live.campaign||!checkpoint_size::valid_image(stock.size()))return {};
+        const auto receipt=checkpoint_file::fingerprint(stock.data(),stock.size());if(!receipt)return {};
+        auto lookup=remote_common_archive::inspect_selected(transfer,live,stock);
+        // A present but malformed/interrupted/foreign receipt is never legacy.
+        if(!lookup.absent&&!lookup.receipt)return {};
+        if(lookup.receipt){
+            if(!remote_native_load_vote::campaign_target(live.target,lookup.receipt->package.base))return {};
+            // This verified actual writer receipt is independent of disposable
+            // export pairs. Do not first lock or enumerate that cache: stale
+            // metadata, a concurrent reclaimer or preserved abandoned stages
+            // cannot defeat an otherwise exact archived common save.
+            auto pinned=std::make_shared<party_disk::Image>();pinned->receipt=receipt;pinned->bytes=std::move(stock);
+            return SelectedImage{lookup.receipt->package,std::move(pinned),lookup.image,std::move(lookup.receipt)};
+        }
+        // True legacy absence only. Require an exact immutable export pair
+        // from the bounded transfer cache for an older unarchived stock save.
+        std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
+        {
+            dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
+            unsigned visited{},labels{};
+            for(const auto& item:std::filesystem::directory_iterator(transfer)){
+                // A valid transfer root can contain bounded abandoned
+                // write stages as well as export pairs and retirement
+                // markers. Use the same entry budget as the publisher.
+                if(++visited>dropin_local::max_cache_entries)return {};
+                if(item.path().extension()!=".baseline"||!dropin_local::owned_stem(item.path().stem().string())||
+                   !dropin_local::detail::single_cache_file(item.path()))continue;
+                if(++labels>dropin_local::max_exports)return {};
+                const auto label=dropin_local::io::read(item.path(),dropin_local::format::max_bytes);
+                const auto m=label?dropin_local::format::decode(*label):std::nullopt;
+                if(!m||m->campaign!=live.campaign||!(m->world==live.world)||m->target.game!=live.target.game||
+                   m->target.protocol!=live.target.protocol||m->target.manifest!=live.target.manifest||
+                   !remote_native_load_vote::campaign_target(live.target,m->base)||m->base.receipt!=receipt||m->base.byte_count!=stock.size())continue;
+                const auto candidate=dropin_local::detail::load_image_unlocked(transfer,*m);
+                if(!candidate||candidate->bytes!=stock)continue;
+                // Multiple byte-identical verified editions are still one
+                // exact stock image; expose the newest recorded identity.
+                if(!exact||bootstrap::newer(m->base,exact->base)){exact=*m;image=candidate;}
+            }
+        }
+        if(!exact||!image)return {};
+        return SelectedImage{std::move(*exact),std::move(image),lookup.image,{}};
+    }catch(...){return {};}
+}
 class Target final {
     dropin_local::Manifest package_;
     std::filesystem::path transfer_,stock_;
@@ -40,60 +97,16 @@ public:
                !dropin_local::detail::single_cache_file(selected)||dropin_local::marker(transfer)!=live.campaign)return {};
             auto stock=dropin_local::io::read(selected,checkpoint_size::compressed_max+checkpoint_size::header_bytes);
             if(!stock||!checkpoint_size::valid_image(stock->size()))return {};
-            const auto receipt=checkpoint_file::fingerprint(stock->data(),stock->size());if(!receipt)return {};
-            // Locate only exact immutable already published shared saves in
-            // our bounded local transfer store. The target's own verified
-            // profile identifies an exact catalogued original campaign map.
-            std::optional<dropin_local::Manifest> exact;party_disk::Pinned image;
-            {
-                dropin_local::io::CacheUseLock lock(transfer,false);if(!lock)return {};
-                unsigned visited{},labels{};
-                for(const auto& item:std::filesystem::directory_iterator(transfer)){
-                    // A valid transfer root can contain bounded abandoned
-                    // write stages as well as export pairs and retirement
-                    // markers. Use the same entry budget as the publisher.
-                    if(++visited>dropin_local::max_cache_entries)return {};
-                    if(item.path().extension()!=".baseline"||!dropin_local::owned_stem(item.path().stem().string())||
-                       !dropin_local::detail::single_cache_file(item.path()))continue;
-                    if(++labels>dropin_local::max_exports)return {};
-                    const auto label=dropin_local::io::read(item.path(),dropin_local::format::max_bytes);
-                    const auto m=label?dropin_local::format::decode(*label):std::nullopt;
-                    if(!m||m->campaign!=live.campaign||!(m->world==live.world)||m->target.game!=live.target.game||
-                       m->target.protocol!=live.target.protocol||m->target.manifest!=live.target.manifest||
-                       !remote_native_load_vote::campaign_target(live.target,m->base)||m->base.receipt!=receipt||m->base.byte_count!=stock->size())continue;
-                    const auto candidate=dropin_local::detail::load_image_unlocked(transfer,*m);
-                    if(!candidate||candidate->bytes!=*stock)continue;
-                    // Multiple byte-identical verified editions are still one
-                    // exact stock image; expose the newest recorded identity.
-                    if(!exact||bootstrap::newer(m->base,exact->base)){exact=*m;image=candidate;}
-                }
-            }
-            // A present immutable SHA receipt is mandatory evidence even
-            // while the disposable transfer pair still exists.
-            auto lookup=remote_common_archive::inspect_selected(transfer,live,*stock);
-            if(!lookup.absent&&!lookup.receipt)return {};
-            auto archive_receipt=std::move(lookup.receipt);
-            if(archive_receipt&&(!remote_native_load_vote::campaign_target(live.target,archive_receipt->package.base)||
-               (exact&&!remote_common_archive::same_group_key(*exact,archive_receipt->package))))return {};
-            if(!exact||!image){
-                // A verified original stock save can outlive its disposable
-                // transfer-cache pair. Only our private actual-writer receipt
-                // for this exact selected SHA-256 may replace that pair's
-                // lookup. The owner's original file supplies the bytes;
-                // archive metadata contains no usable path or stock image.
-                if(!archive_receipt)return {};
-                exact=archive_receipt->package;
-                auto pinned=std::make_shared<party_disk::Image>();pinned->receipt=receipt;pinned->bytes=std::move(*stock);
-                image=std::move(pinned);
-            }
-            const auto approved=remote_member_auth::members(remote_member_auth::Role::host,exact->target,exact->campaign,true);
+            auto chosen=select_saved_image(live,transfer,std::move(*stock));if(!chosen)return {};
+            const auto& exact=chosen->package;
+            const auto approved=remote_member_auth::members(remote_member_auth::Role::host,exact.target,exact.campaign,true);
             if(!approved)return {};
-            const personal::CheckpointKey key{exact->base.level,exact->base.receipt,exact->base.byte_count};
-            const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(exact->target,exact->campaign,key,*approved);
+            const personal::CheckpointKey key{exact.base.level,exact.base.receipt,exact.base.byte_count};
+            const auto group=personal::Store(transfer.parent_path()).load_closed_checkpoint(exact.target,exact.campaign,key,*approved);
             pending_inventory::Roster roster;for(const auto& row:group.members)roster.push_back(row.key);
-            if(!pending_inventory::exact_group(group,roster,true)||(archive_receipt&&!remote_common_archive::matches_group(*archive_receipt,group.members)))return {};
-            Target out(*exact,transfer,selected,std::move(slot),std::move(image),*approved,group.members,
-                lookup.image,std::move(archive_receipt));
+            if(!pending_inventory::exact_group(group,roster,true)||(chosen->archive&&!remote_common_archive::matches_group(*chosen->archive,group.members)))return {};
+            Target out(exact,transfer,selected,std::move(slot),std::move(chosen->image),*approved,group.members,
+                chosen->digest,std::move(chosen->archive));
             return out.current(true)?std::optional<Target>(std::move(out)):std::nullopt;
         }catch(...){return {};}
     }
@@ -122,7 +135,8 @@ public:
         }catch(...){return false;}
     }
     bool matches(const pending_inventory::LoadedCheckpoint& actual)const noexcept{
-        return actual.actor==0&&actual.campaign==package_.campaign&&actual.world==package_.world&&resident_inventory::same_checkpoint(actual.key,key())&&current();
+        return actual.actor==0&&actual.campaign==package_.campaign&&actual.world==package_.world&&
+            actual.stock_image==selected_digest_&&resident_inventory::same_checkpoint(actual.key,key())&&current();
     }
 };
 // One native owner transaction: selecting and voting do not take down a

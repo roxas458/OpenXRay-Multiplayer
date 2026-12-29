@@ -34,7 +34,7 @@ def fixture(lh,level,hh,hud):
     constructor=body(level,"CLevel::CLevel()")
     assert constructor.index("m_game_task_manager =")<constructor.index("if (OXRMP_PreparedGuestFrontend())")<constructor.index("pHUD = xr_new<CHUDManager>(oxrmp::guest_task::PreparedFrontendTag{})")
     assert "else\n        pHUD = xr_new<CHUDManager>();" in constructor
-    native=(PROJECT/"adapters/openxray16/prepared_guest_task_role.inc").read_text()
+    native=(PROJECT/"adapters/openxray16/prepared_guest_task_role.inc").read_text(encoding='utf-8-sig')
     assert compact(body(native,"bool CLevel::OXRMP_PreparedGuestFrontend()const noexcept"))=="returnm_game_task_manager&&m_game_task_manager->OXRMP_IsGuestFrontend();"
     name="CHUDManager::CHUDManager(oxrmp::guest_task::PreparedFrontendTag)"
     initializer=hud[hud.index(name):hud.index("{",hud.index(name))]

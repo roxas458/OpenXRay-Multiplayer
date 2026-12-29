@@ -72,7 +72,7 @@ def fixture(h,cpp,level):
     assert "xr_new<CGameTaskManager>(oxrmp::guest_task::PreparedFrontendTag{})" in constructor
     assert "else\n            m_game_task_manager = xr_new<CGameTaskManager>();" in constructor
     assert "prepared_guest_task_role.inc" in level
-    native=(PROJECT/"adapters/openxray16/prepared_guest_task_role.inc").read_text()
+    native=(PROJECT/"adapters/openxray16/prepared_guest_task_role.inc").read_text(encoding='utf-8-sig')
     assert "!GEnv.isDedicatedServer&&!g_pGameLevel&&!g_actor&&prepared.matches(seed)" in compact(native)
 
 def main():

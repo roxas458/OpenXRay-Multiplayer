@@ -22,7 +22,7 @@ def main():
         tmp=pathlib.Path(d)
         names=subprocess.check_output(['git','-C',str(a.engine),'ls-tree','-r','--name-only',PIN,'src'],text=True).splitlines()
         # Only exact files used by existing dialogue_edits and new hooks.
-        needed=set(re.findall(r"change\('([^']+)'",(ROOT/'tools/patch_dialogue.py').read_text()))|{'PhraseScript.h','Phrase.h','actor_communication.cpp','ActorInput.cpp','inventory_owner_info.cpp','script_game_object_inventory_owner.cpp','script_game_object_script3.cpp','PhraseScript.cpp'}
+        needed=set(re.findall(r"change\('([^']+)'",(ROOT/'tools/patch_dialogue.py').read_text(encoding='utf-8-sig')))|{'PhraseScript.h','Phrase.h','actor_communication.cpp','ActorInput.cpp','inventory_owner_info.cpp','script_game_object_inventory_owner.cpp','script_game_object_script3.cpp','PhraseScript.cpp'}
         for n in needed:
             path=posixpath.normpath('src/xrGame/'+n);assert path in names,path
             file=tmp/path;file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(subprocess.check_output(['git','-C',str(a.engine),'show',PIN+':'+path]))
@@ -39,7 +39,7 @@ def main():
         assert bind.count('OXRMP_StoryAdopt())')==2 and '.def("give_task", &CScriptGameObject::GiveTaskToActor, adopt<2>())' not in bind
         assert phrase.count('guest_story::native::blocked_object(')==8 and phrase.count('guest_story::native::blocked_owner(')==2
         for f,b in prior.items():assert b'guest_story_native' not in b # default images are untouched
-        native=(ROOT/'adapters/openxray16/guest_story_native.inc').read_text();assert 'Level().Objects.net_Find(s.native_actor)' in native
+        native=(ROOT/'adapters/openxray16/guest_story_native.inc').read_text(encoding='utf-8-sig');assert 'Level().Objects.net_Find(s.native_actor)' in native
         assert 'owner->inventory().GetOwner()!=owner' in native and 'game.local_player!=s.native_owner' in native
         assert 'game.local_svdpnid.value()!=s.native_client' in native and 'companion->owner->owner!=companion' in native
         assert 'sim->objects().object(s.native_actor,true)' in native and 'registered(exact)&&admission_current&&admission_current(exact)&&registered(exact)' in native
@@ -49,7 +49,7 @@ def main():
         assert 'oxrmp_active_guest_motion_body' in managed and 'proof.admitted(s)' in managed and 'proof.controller(s)' in managed
         assert 'if(s.role==Role::managed_host_participant)return {}; // cannot use the ordinary verifier as a managed claim' in native
         assert 'OXRMP_IsHostParticipantID(s.native_actor)||Level().Objects.net_Find(s.native_actor)' in native
-        adopt=(ROOT/'adapters/openxray16/guest_story_adopt.hpp').read_text();assert adopt.index('Guard::denied(actual)')<adopt.index('return Base::to_cpp')
+        adopt=(ROOT/'adapters/openxray16/guest_story_adopt.hpp').read_text(encoding='utf-8-sig');assert adopt.index('Guard::denied(actual)')<adopt.index('return Base::to_cpp')
         # No production call from optional patch or adapters outside the implementation.
         for f in (ROOT/'adapters/openxray16').glob('*'):
             if f.is_file() and f.name!='guest_story_native.inc':assert b'guest_story::native::claim(' not in f.read_bytes(),f

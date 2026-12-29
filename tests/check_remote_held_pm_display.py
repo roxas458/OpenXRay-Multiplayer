@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only verified original CoP detached first-eye idle visual source audit."""
+"""Read-only verified original CoP detached first-eye idle/movement visual source audit."""
 from pathlib import Path
 import sys
 import zipfile
@@ -27,19 +27,27 @@ ordered(visual,'class IdleHeld final','Root root_;Model hands_,item_','loaded_',
         'bag::stock_family(stock->family)','*slot!=std::uint8_t(stock->slot)','na::magazine_capacity(item)',
         'equal(name,"hud",a->hud)','equal(arms_section,"visual",arms_model)','equal(arms_section,"ancor_0","lead_gun")',
         'equal(a->hud,"item_visual",a->model)','equal(a->hud,"anm_idle",a->idle)','item.rounds==0','"anm_idle_empty"',
-        'hands_position_16x9','item_position','anim.LL_GetMotionDef(motion)','def->flags&esmStopAtEnd','anim.partitions().count()',
-        'anim.PlayCycle(part,motion,FALSE,nullptr,nullptr)','FS.exist(file,"$game_meshes$",exact_file)','renderer_->model_Create(path)',
+        'hands_position_16x9','item_position','motion.moving&&motion.stance==native_solved_body::Stance::standing',
+        'out.hands_cycle+= "_moving"','"anm_idle_moving"','*alias!=out.hands_cycle',
+        '"anm_idle_moving_empty"','bag::trim(opened->substr(comma+1))!=a->opened','out.item_cycle=out.hands_cycle',
+        'motion.moving&&bag::installed_value(a->hud,"anm_idle_moving_crouch")',
+        'anim.LL_GetMotionDef(motion)','def->flags&esmStopAtEnd','anim.partitions().count()',
+        'anim.PlayCycle(part,motion,mixing,nullptr,nullptr)','blend->Callback||blend->CallbackParam||blend->stop_at_end','FS.exist(file,"$game_meshes$",exact_file)','renderer_->model_Create(path)',
         'model.visual->dcast_PKinematicsAnimated()','LL_GetBoneVisible','LL_SetBoneVisible','LL_GetBoneVisible',
         'create(item_,a.model','LL_BoneID("lead_gun")','LL_GetBoneRoot()',
         'root_instance.set_callback_overwrite(TRUE)','root_instance.mTransform.identity()',
         'apply_bone(*item_bones,"wpn_scope"','apply_bone(*item_bones,"wpn_silencer"','"wpn_launcher"',
-        'hands_.anim->ID_Cycle_Safe(a.idle)','item_.anim->ID_Cycle_Safe(empty?a.opened:a.idle)',
-        '!empty&&!item_idle.valid()','item_.anim->ID_Cycle_Safe("idle")','loop(*hands_.anim,hands_idle)','loop(*item_.anim,item_idle)',
+        'play_layout(const Layout& layout)','hands_.anim->ID_Cycle_Safe(layout.hands_cycle.c_str())',
+        'item_.anim->ID_Cycle_Safe(layout.item_cycle.c_str())','!layout.empty&&!item_motion.valid()','item_.anim->ID_Cycle_Safe("idle")',
+        '!loop_available(*hands_.anim,hands_motion)||!loop_available(*item_.anim,item_motion)',
+        'hands_clip_==hands_motion&&item_clip_==item_motion','const BOOL mixing=hands_clip_.valid()?TRUE:FALSE',
+        'loop(*hands_.anim,hands_motion,mixing)','loop(*item_.anim,item_motion,mixing)','clear();retry_after_',
+        'hands_clip_=hands_motion;item_clip_=item_motion;',
         'UpdateTracks()','CalculateBones_Invalidate()','CalculateBones(TRUE)','clear()noexcept',
         'active.load(std::memory_order_acquire)','renderer_->model_Delete(hands_.visual)','renderer_->model_Delete(item_.visual)',
         'prepare(CLevel& level','&level!=g_pGameLevel','!level.OXRMP_PreparedGuestFrontend()','!find_consumer(GEnv.Render)',
-        'psHUD_Flags.test(HUD_LEFT_HANDED)','config(held,wide)','loaded_!=layout->asset','opened_!=layout->empty','clear()',
-        'if(!load(*layout->asset,layout->empty))','camera.set(right,top,direction,v(frame.position))','hands.mul(camera,layout->hands)',
+        'psHUD_Flags.test(HUD_LEFT_HANDED)','config(held,wide,motion)','loaded_!=layout->asset','clear()',
+        'if(!load(*layout->asset))','!play_layout(*layout)','camera.set(right,top,direction,v(frame.position))','hands.mul(camera,layout->hands)',
         'LL_GetTransform(*anchor_)','weapon.mul(hands,anchor)','weapon.mulB_43(layout->item)',
         '!finite(camera)||!finite(hands)||!finite(weapon)','image_=Image{&level,level.pHUD,renderer_,&root_')
 for forbidden in ['->OnZoomIn(', '->Action(', '->attach_item(', 'F_entity_Create(', 'submit_checkpoint_','g_player_hud->','on_a_hud_attach(']:
@@ -55,14 +63,21 @@ ordered(render,'class Root final:public IRenderable','data_.hud=true','data_.pRO
         'image.renderer!=GEnv.Render','image.frame!=Device.dwFrame','token->submitted.exchange(true,std::memory_order_acq_rel)',
         'image.renderer->add_Visual(context_id,image.root,image.models[i],matrix)')
 scene=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
-ordered(scene,'remote_held_hud::IdleHeld held_hud_','input_.idle_presentation()&&!installed_optic&&idle_body&&','idle_body->grounded',
-        '!idle_body->moving','!idle_body->jumping','idle_body->stance==native_solved_body::Stance::standing','idle_body->body.health',
-        'checkpoint_native_inventory_idle_hud_view(*own)','held_hud_.prepare(level_,*held,*actual)',
+ordered(scene,'remote_held_hud::IdleHeld held_hud_','const auto& motion_body=exact->body.sample',
+        'movement_allowed()&&input_.ordinary_hud_presentation()','!installed_optic&&motion_body&&motion_body->grounded',
+        '!motion_body->jumping','motion_body->body.health',
+        'checkpoint_native_inventory_idle_hud_view(*own)','held_hud_.prepare(level_,*held,*actual,*motion_body)',
         'void OnFrame()override','held_hud_.disarm()','void OnRender()override','render_frame_==Device.dwFrame',
-        'remote_held_hud::Scope held_graph(input_.idle_presentation()?held_hud_.image()',
+        'remote_held_hud::Scope held_graph(movement_allowed()&&input_.ordinary_hud_presentation()?held_hud_.image()',
         'GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();',
         'if(!renderer_.finish_render())','if(held_graph.armed())std::abort()','held_graph.drained()',
         'void clear()noexcept','renderer_.finish_render()','held_hud_.clear()','camera_scene_.clear()','renderer_.clear()')
+view=read('adapters/openxray16/managed_view_input.hpp')
+ordinary=view.split('bool ordinary_hud_presentation()')[1].split('bool idle_presentation()')[0]
+assert '!pending_jump_' in ordinary and '!keys_[precision]' in ordinary and '!keys_[jump]' in ordinary and '!sprint_latched_' in ordinary
+assert 'keys_[forward]' not in ordinary and 'keys_[crouch_left]' not in ordinary
+assert 'ordinary_hud_presentation()' in read('tests/managed_view_input.cpp')
+assert 'opened_!=layout->empty' not in visual # no OGF reload on empty-slide/locomotion transition
 hudpatch=read('tools/patch_prepared_guest_hud.py')
 assert 'draw_detached' not in hudpatch # prepared CHUDManager remains completely offline
 renderer=read('tools/patch_spectator_render.py')
@@ -92,6 +107,11 @@ ordered(graph,'root && root->renderable_HUD()','mapHUD.insert_anyway','if (o.is_
 assert 'r_main.sync();' in read('tools/patch_spectator_render.py')
 pistol=stock('xrGame/WeaponPistol.cpp')
 ordered(pistol,'void CWeaponPistol::PlayAnimIdle()','if (iAmmoElapsed == 0)','"anm_idle_empty"','inherited::PlayAnimIdle()')
+ordered(pistol,'void CWeaponPistol::PlayAnimIdleMoving()','if (iAmmoElapsed == 0)','"anm_idle_moving_empty"','inherited::PlayAnimIdleMoving()')
+hud=stock('xrGame/HudItem.cpp')
+ordered(hud,'bool CHudItem::TryPlayAnimIdle()','if (st.bSprint)','if (pActor->AnyMove())',
+        'if (!st.bCrouch && isHUDAnimationExist("anm_idle_moving"))','PlayAnimIdleMoving()',
+        'if (st.bCrouch && isHUDAnimationExist("anm_idle_moving_crouch"))','PlayAnimIdleMovingCrouch()','return false;')
 assert 'CWeaponHPSA : public CWeaponPistol' in stock('xrGame/WeaponHPSA.h')
 import re
 assets_pattern=r'\{S::(\w+),"(\w+)",R"\(([^"]+)\)","(\w+)",(nullptr|"\w+"),(\d),(\d),(\d)\}'
@@ -99,7 +119,7 @@ assets=re.findall(assets_pattern,visual)
 catalog=read('core/include/oxrmp/native_weapon_catalog.hpp')
 private=re.findall(r'\{Section::(\w+),Family::\w+,Ammo::',catalog.split('private_specs[]{')[1].split('};')[0])
 assert len(assets)==16 and sorted(x[0] for x in assets)==sorted(private)
-print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn/stationary receipt, local original separate stock hands/item/idle/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
+print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn grounded solved receipt, original separate stock hands/item/idle/movement/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
 
 # Optional original user archive check; no game data is copied into the repo.
 if len(sys.argv)>2:
@@ -126,10 +146,12 @@ if len(sys.argv)>2:
         base=resolve('wpn_'+section);h=resolve(hud)
         assert base['hud']==hud and h['item_visual']==model and h['anm_idle']==idle and h['attach_place_idx']=='0',section
         assert (scope,silencer,launcher)==tuple(base[k] for k in ('scope_status','silencer_status','grenade_launcher_status')),section
+        assert h['anm_idle_moving']==idle+'_moving' and 'anm_idle_moving_crouch' not in h,section
         if base['class'] in ('WP_PM','WP_HPSA'):
             assert [v.strip() for v in h['anm_idle_empty'].split(',')]==[idle,opened.strip('"')],section
+            assert [v.strip() for v in h['anm_idle_moving_empty'].split(',')]==[idle+'_moving',opened.strip('"')],section
         else: assert opened=='nullptr',section
         for key in ['hands_position','hands_orientation','hands_position_16x9','hands_orientation_16x9','item_position','item_orientation']:
             vec=[float(x) for x in h[key].split(',')]
             assert len(vec)==3 and (sum(v*v for v in vec)<=4 if 'position' in key else max(map(abs,vec))<=720),section
-    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 16 closed display sets, local transforms, addon status and class-specific idle; no retail assets included')
+    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 16 closed display sets, local transforms, addon status and class-specific idle/movement; no retail assets included')

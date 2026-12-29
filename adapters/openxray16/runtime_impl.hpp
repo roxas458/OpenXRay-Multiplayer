@@ -40,6 +40,7 @@
 #include "pending_resident_actor.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "managed_ai_attention_native.hpp"
+#include "managed_alife_proximity.hpp"
 #include "managed_stalker_contact_native.hpp"
 #include "managed_projectile_native.hpp"
 #include "managed_zone_native.hpp"
@@ -101,6 +102,7 @@ void diagnostic(const char* line) {
     } catch(...) {}
 }
 void clear_components() {
+    managed_alife_proximity::clear();
     host_checkpoint_map::clear();
     native::clear_native_shelter_contacts();
     managed_zone_native::clear();
@@ -290,6 +292,7 @@ void shutdown(const void* scene,bool retiring) noexcept {
     local_id=u16(-1); last_valid={}; last_frame_report={}; last_visual_error={}; frames=0;
 }
 void frame(CActor* actor,const char* level) {
+    managed_alife_proximity::OwnerFrame proximity_frame; // retain last valid cohort until this actual frame resolves
     host_checkpoint_map::clear(); // before every possible early return or changed world
     managed_zone_native::begin_owner_frame();
     managed_projectile_native::clear();

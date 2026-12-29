@@ -284,6 +284,7 @@ CHECKS = (
     ("check_managed_melee_party.py", ""),
     ("check_managed_melee_alias_source.py", "positional"),
     ("check_native_host_story_identity.py", "positional"),
+    ("check_managed_alife_proximity_source.py", "positional"),
     ("check_managed_zone_damage.py", "positional"),
     ("check_remote_native_zone_source.py", ""),
     ("check_worn_stock_field_domains.py", ""),
@@ -342,6 +343,7 @@ CHECKS = (
     ("check_cop_registry_sentry.py", ""),
     ("check_cop_registry_vano_beard.py", ""),
     ("check_cop_registry_evacuation.py", ""),
+    ("check_cop_registry_vano_debt.py", ""),
     ("check_typed_stock_test_bindings.py", ""),
     ("check_stock_terminal_talk_close.py", "positional"),
     ("check_stock_close_info_group.py", "positional"),
@@ -486,7 +488,7 @@ def main():
         parser.error("Run source checks against the unmodified pinned checkout.")
     failed = []
     for name, mode in CHECKS:
-        command = [sys.executable, "-B", str(ROOT / "tests" / name)]
+        command = [sys.executable, "-X", "utf8", "-B", str(ROOT / "tests" / name)]
         if mode == "flag":
             command += ["--engine", str(engine)]
         elif mode == "positional":

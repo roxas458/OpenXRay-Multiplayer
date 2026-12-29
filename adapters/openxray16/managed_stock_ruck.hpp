@@ -320,6 +320,13 @@ private:
         if(!scope.owner.alive()||!shape(se_)||!target.shape(target.se_)||!exact(*candidate.entity))return {};
         const auto source_layout=stock_layout(),target_layout=target.stock_layout();
         if(!source_layout||!target_layout||source_layout->held==n||source_layout->outfit==n||source_layout->belt==n||source_layout->escrow==n)return {};
+        // LocalJacket carries its own logical ID (unlike ordinary supplies
+        // and passive artefacts). Precheck the same physical row before
+        // moving the ticket; rekey only this metadata with the no-fail
+        // owning-vector edits, including a reverse move.
+        auto* jacket=kind==personal::Kind::jacket?dynamic_cast<LocalJacket*>(candidate.local.get()):nullptr;
+        try{if(kind==personal::Kind::jacket&&(!jacket||jacket->row_.id!=old||!jacket->wear_capture_ready()||
+           !jacket->exact(*candidate.entity,old)))return {};}catch(...){return {};}
         const auto source_ruck=source_layout->ruck_before(n),target_ruck=target_layout->ruck_before(at);
         const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
         auto ticket=scope.gate.move_child(scope.owner,
@@ -331,6 +338,7 @@ private:
         auto moved=std::move(candidate);units_.erase(units_.begin()+n);
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+source_ruck);se_.children.erase(se_.children.begin()+n);
         auto& item=moved.local->item();auto& entity=*moved.entity;
+        if(jacket)jacket->row_.id=logical;
         moved.logical=logical;moved.ticket=*ticket;moved.local->parent(&target.actor_);
         item.m_pInventory=&target.inv_;entity.owner=&target.client_;entity.ID_Parent=target.se_.ID;
         target.inv_.m_all.insert(target.inv_.m_all.begin()+at,&item);target.inv_.m_ruck.insert(target.inv_.m_ruck.begin()+target_ruck,&item);
@@ -1436,14 +1444,21 @@ public:
         if(!actual||!owned||pending_||!shape(se_))return {};
         const auto reread=capture(actual);if(!reread||!(*reread==expected))return {};
         remote_native_bag::Source source;source.bag=identity_.mark();source.units.reserve(units_.size());
+        auto display=expected; // exact native OH projection, not a save/custody edit
         float weight=0.f;
         for(const auto& u:units_){
             if(!u.entity||!u.local||!u.ticket||!actual(*u.entity)||!owned(*u.entity,*u.ticket,u.born.mark()))return {};
             // Identical stock Weight() sum/order as CInventory::CalcTotalWeight.
             const float one=u.local->item().Weight();if(!std::isfinite(one)||one<0.f)return {};
             weight+=one;source.units.push_back({u.logical,u.born.mark()});
+            if(personal::weapon_kind(u.kind)||u.kind==personal::Kind::jacket){
+                auto row=std::find_if(display.items.begin(),display.items.end(),[&](const auto& item){return item.id==u.logical&&item.kind==u.kind;});
+                if(row==display.items.end())return {};
+                const auto observed=remote_native_bag::observed_gear_row(*row,u.local->item().GetCondition(),u.entity->m_fCondition);
+                if(!observed)return {};*row=*observed;
+            }
         }
-        const auto image=remote_native_bag::project(expected,weight);if(!image)return {};
+        const auto image=remote_native_bag::project(display,weight);if(!image)return {};
         source.image=*image;
         return source.valid()?std::optional<remote_native_bag::Source>{std::move(source)}:std::nullopt;
     }

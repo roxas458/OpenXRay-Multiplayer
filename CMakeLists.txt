@@ -6,6 +6,11 @@ project(OXRMP VERSION 0.15.0 LANGUAGES C CXX)
 if(WIN32)
   add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
+# MSVC Debug endpoint.cpp and the native test templates exceed the
+# standard COFF section table; use the compiler's extended object format.
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/bigobj>)
+endif()
 option(OXRMP_ENET "Build experimental local ENet transport" OFF)
 option(OXRMP_LOCAL_RELAY "Build explicit loopback-only noncampaign Free Play relay" OFF)
 if(OXRMP_LOCAL_RELAY AND NOT OXRMP_ENET)

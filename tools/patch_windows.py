@@ -40,7 +40,7 @@ def fragment(text,includes,libs=(),defines=(),fixture=False):
     return result
 
 def fixture_archive(build):
-    cache=(build/"CMakeCache.txt").read_text()
+    cache=(build/"CMakeCache.txt").read_text(encoding='utf-8-sig')
     for entry in ("OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE:BOOL=ON","OXRMP_ENET:BOOL=ON",
                   "OXRMP_TESTS:BOOL=OFF","CMAKE_GENERATOR_PLATFORM:INTERNAL=x64"):
         if entry not in cache.splitlines():
@@ -96,7 +96,7 @@ def main():
     if fixture:fixture_archive(build)
     else:
         cache=build/"CMakeCache.txt"
-        if cache.is_file() and "OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE:BOOL=ON" in cache.read_text().splitlines():
+        if cache.is_file() and "OXRMP_MSBUILD_NATIVE_GUEST_FIXTURE:BOOL=ON" in cache.read_text(encoding='utf-8-sig').splitlines():
             raise SystemExit("Ordinary MSBuild overlay cannot link the fixture-only transport archive")
         net=build/"oxrmp_net.vcxproj"
         if net.is_file() and "OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE=1" in net.read_text(encoding="utf-8-sig"):

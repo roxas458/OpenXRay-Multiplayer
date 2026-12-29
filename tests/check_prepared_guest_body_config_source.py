@@ -15,7 +15,7 @@ def main():
     a=p.parse_args()
     assert subprocess.check_output(["git","-C",str(a.engine),"rev-parse","HEAD"],text=True).strip()==PIN
     def stock(f):return (a.engine/"src"/f).read_text(encoding="utf-8-sig")
-    def local(f):return (Path(__file__).resolve().parents[1]/"adapters/openxray16"/f).read_text()
+    def local(f):return (Path(__file__).resolve().parents[1]/"adapters/openxray16"/f).read_text(encoding='utf-8-sig')
     actor=stock("xrGame/Actor.cpp");movement=stock("xrGame/PHMovementControl.cpp");character=stock("xrPhysics/PHSimpleCharacter.cpp")
     actor_box=actor[actor.index("void set_box("):actor.index("void CActor::Load(")]
     for value in ('"ph_box"','"_center"','"_size"','vBOX_size.y += cammera_into_collision_shift / 2.f','bb.set(vBOX_center, vBOX_center)','bb.grow(vBOX_size)','mc.SetBox(box_num, bb)'):

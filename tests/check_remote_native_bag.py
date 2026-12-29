@@ -27,7 +27,7 @@ stock=read("adapters/openxray16/managed_stock_ruck.hpp")
 ordered(stock,"private_bag_edition(", "pending_||!shape(se_)","reread=capture(actual)","*reread==expected",
         "source.bag=identity_.mark()","actual(*u.entity)","owned(*u.entity,*u.ticket,u.born.mark())",
         "u.local->item().Weight()","source.units.push_back({u.logical,u.born.mark()})",
-        "remote_native_bag::project(expected,weight)","source.valid()")
+        "remote_native_bag::project(display,weight)","source.valid()")
 reg=read("adapters/openxray16/remote_inventory_registry.inc")
 ordered(reg,"void remote_inventory_bag_stamp", "remote_inventory_receipt(r)","stamp_checkpoint_native_bag_host(*receipt,r.lease,{})",
         "checkpoint_native_bag_read_pending","active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt",
@@ -69,3 +69,20 @@ ordered(scene,"remote_bag_display::Page bag_page_","bag_focus(bool shown)","inpu
         "bag_page_.draw(font)","if(bag_press(key))return;","if(bag_visible()){bag_page_.move(x,y);return;}","if(movement_allowed())input_.mouse(x,y)")
 ordered(scene,"bool movement_allowed()const noexcept","&&!bag_visible()","&&!journal_.visible()")
 print("REMOTE_PRIVATE_BAG_VIEW_SOURCE_OK original atlas/labels, private authenticated rows only, native inventory key, read-only focus; stock actor menu unchanged")
+
+# Exact read-only projection of an original legacy gear row. No inferred
+# bits from wire or persisted value are substituted for physical readback.
+ordered(core,"observed_gear_row(","condition_float(row)","condition_word(local)",
+    "word!=personal::condition_word(server)","word!=personal::condition_word(*materialized)",
+    "exact_jacket_condition(projected,local)","exact_pm_condition(projected,local)","projected.condition!=row.condition")
+ordered(core,"matches_captured_rows(","observed.size()!=expected.size()","!personal::condition_value(live)",
+    "if(live==prior)","if(prior.condition_bits)return false","condition_value(live)",
+    "observed_gear_row(prior,*wear,*wear)","*projected==live")
+ordered(stock,"private_bag_edition(","capture(actual)","*reread==expected","auto display=expected",
+    "owned(*u.entity,*u.ticket,u.born.mark())","observed_gear_row(*row,u.local->item().GetCondition(),u.entity->m_fCondition)",
+    "*row=*observed","remote_native_bag::project(display,weight)","source.valid()")
+gift=read("adapters/openxray16/remote_gift_registry.inc")
+ordered(gift,"remote_host_gift_removed","!remote_native_bag::matches_captured_rows(after.image.rows,escrow.expected)","after.image.money!=escrow.before.image.money")
+ordered(reg,"remote_inventory_drop_step","private_bag_edition(*after,exact,owned)",
+    "!remote_native_bag::matches_captured_rows(source->image.rows,pending.expected)","unit.born.same_retirement_origin(pending.born)")
+print("LEGACY_NATIVE_BAG_PROJECTION_SOURCE_OK actual matching two-domain wear, unchanged private custody, exact withdrawal comparisons")

@@ -1,6 +1,7 @@
 #include "managed_action_panel.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_native_gift.hpp"
 #include <iostream>
 using namespace oxrmp;namespace na=native_guest_action;namespace nr=native_guest_role;
 #define CHECK(x) do{if(!(x)){std::cerr<<"line "<<__LINE__<<": " #x "\n";return 1;}}while(false)
@@ -674,6 +675,39 @@ int main(){
     const auto bag_bytes=rb::wire::encode(snapshot);CHECK(!bag_bytes.empty()&&bag_bytes[2]==2);
     const auto bag_read=rb::wire::decode(bag_bytes.data(),bag_bytes.size());CHECK(bag_read&&bag_read->image&&*bag_read->image==*image);
     auto corrupt_bag=bag_bytes;corrupt_bag[2]=1;CHECK(!rb::wire::decode(corrupt_bag.data(),corrupt_bag.size()));
+    {
+        // Old private jacket/PM rows can be restored without exact saved
+        // bits. The observed edition must still prove both native operands.
+        const personal::Item novice{51,personal::Kind::jacket,1,1000,0};
+        const auto novice_read=rb::observed_gear_row(novice,1.f,1.f);
+        CHECK(novice_read&&novice_read->condition_bits&&!novice.condition_bits&&!novice_read->native_outfit);
+        CHECK(!rb::observed_gear_row(novice,1.f,.99f)&&!rb::observed_gear_row(novice,.9999f,.9999f));
+        CHECK(rb::matches_captured_rows({*novice_read},{novice})&&!rb::matches_captured_rows({novice},{novice}));
+        auto forged_novice=*novice_read;CHECK(personal::exact_jacket_condition(forged_novice,.9999f));
+        CHECK(forged_novice.condition==novice.condition&&!rb::matches_captured_rows({forged_novice},{novice}));
+        forged_novice=*novice_read;++forged_novice.id;CHECK(!rb::matches_captured_rows({forged_novice},{novice}));
+        const personal::Item old_pm{52,personal::Kind::pm,1,625,3};
+        const auto old_pm_wear=personal::condition_float(old_pm);CHECK(old_pm_wear);
+        const auto pm_read=rb::observed_gear_row(old_pm,*old_pm_wear,*old_pm_wear);CHECK(pm_read&&pm_read->condition_bits);
+        CHECK(rb::matches_captured_rows({*novice_read,*pm_read},{novice,old_pm}));
+        CHECK(!rb::matches_captured_rows({*novice_read},{novice,old_pm}));
+        auto changed_pm=*pm_read;++changed_pm.rounds;CHECK(!rb::matches_captured_rows({changed_pm},{old_pm}));
+        CHECK(!rb::matches_captured_rows({old_pm},{*pm_read}));
+        auto legacy_owner=personal::managed_starter();legacy_owner.items.push_back(novice);
+        CHECK(!rb::project(legacy_owner,1.f)); // unobserved values never go on OH
+        auto projected_owner=legacy_owner;projected_owner.items.back()=*novice_read;
+        CHECK(rb::project(projected_owner,1.f)&&!legacy_owner.items.back().condition_bits);
+        namespace rg=remote_native_gift;
+        const rg::Target guest_target{2,11,12},host_target{1,0,0};
+        auto gift_view=rb::project(projected_owner,1.f);CHECK(gift_view);
+        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
+        gift_view->outfit=novice.id;CHECK(!rg::selectable_for(*gift_view,novice.id,guest_target));
+        gift_view->outfit=0;gift_view->rows.back().native_outfit=personal::OutfitSection::sunrise;
+        CHECK(personal::exact_jacket_condition(gift_view->rows.back(),.713f));
+        CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
+        gift_view->rows.back().condition_bits.reset();CHECK(!rg::selectable(*gift_view,novice.id));
+
+    }
     auto sunrise_bag=snapshot;
     personal::Item sunrise_item{50,personal::Kind::jacket,1,1000,0};
     sunrise_item.native_outfit=personal::OutfitSection::sunrise;

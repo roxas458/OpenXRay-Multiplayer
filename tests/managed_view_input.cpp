@@ -79,5 +79,18 @@ int main(){
     CHECK(bindings.key(40,K::forward,true,stock)&&stock.sample()->axes.forward==100);
     CHECK(!bindings.key(-1,K::forward,true,stock)&&!bindings.key(512,K::forward,true,stock));
 
+    // Actual local movement/crouch must not withdraw the detached held
+    // presentation, but unverified jump/aim/sprint and loss of focus must.
+    ManagedViewInput presented(true);presented.focus(true);CHECK(presented.activate({actor,role}));
+    CHECK(presented.ordinary_hud_presentation()&&presented.idle_presentation());
+    presented.key(K::forward,true,at);CHECK(presented.ordinary_hud_presentation()&&!presented.idle_presentation());
+    presented.key(K::crouch_left,true,at);CHECK(presented.ordinary_hud_presentation());presented.key(K::crouch_left,false,at);
+    presented.key(K::precision,true,at);CHECK(!presented.ordinary_hud_presentation());presented.key(K::precision,false,at);
+    presented.key(K::sprint,true,at);presented.key(K::sprint,false,at+milliseconds(10));CHECK(!presented.ordinary_hud_presentation());
+    presented.key(K::sprint,true,at+milliseconds(20));presented.key(K::sprint,false,at+milliseconds(30));CHECK(presented.ordinary_hud_presentation());
+    presented.key(K::jump,true,at+milliseconds(40));presented.key(K::jump,false,at+milliseconds(50));CHECK(!presented.ordinary_hud_presentation());
+    CHECK(presented.sample(at+milliseconds(60))->jump&&presented.ordinary_hud_presentation()); // body gate still requires grounded/no jump
+    presented.focus(false);CHECK(!presented.ordinary_hud_presentation());
+
     std::cout<<"managed input starts only on exact current ACK; live held axes, no pregrant/late jump or role replay\n";
 }

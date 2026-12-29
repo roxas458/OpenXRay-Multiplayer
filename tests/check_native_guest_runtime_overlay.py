@@ -19,7 +19,7 @@ def main():
     a=p.parse_args()
     assert subprocess.check_output(["git","-C",str(a.engine),"rev-parse","HEAD"],text=True).strip()==PIN
     root=a.engine/"src/xrGame"
-    cmake=(root/"CMakeLists.txt").read_text()
+    cmake=(root/"CMakeLists.txt").read_text(encoding='utf-8-sig')
     s={name:(root/name).read_text(encoding="utf-8-sig") for name in FILES}
     macro="target_compile_definitions(xrGame PRIVATE OXRMP_NATIVE_GUEST_RUNTIME_FIXTURE=1)"
     if a.mode=="default":

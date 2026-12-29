@@ -1,6 +1,7 @@
 #pragma once
 #include "remote_held_hud_pass.hpp"
 #include "Level.h"
+#include "oxrmp/native_solved_body.hpp"
 #include "remote_native_optic.hpp"
 #include "prepared_guest_view_contract.hpp"
 #include "Include/xrRender/Kinematics.h"
@@ -41,9 +42,9 @@ class IdleHeld final{
         return nullptr;
     }
     struct Model {IRenderVisual* visual{};IKinematicsAnimated* anim{};};
-    struct Layout{Fmatrix hands{},item{};const Asset* asset{};bool empty{};};
+    struct Layout{Fmatrix hands{},item{};const Asset* asset{};bool empty{};std::string hands_cycle,item_cycle;};
     IRender* renderer_{};Root root_;Model hands_,item_;
-    const Asset* loaded_{};bool opened_{};
+    const Asset* loaded_{};bool opened_{};MotionID hands_clip_,item_clip_;
     std::optional<Image> image_;std::optional<u16> anchor_;
     unsigned width_{},height_{};bool wide_{};
     std::chrono::steady_clock::time_point retry_after_{};
@@ -69,7 +70,9 @@ class IdleHeld final{
         Fmatrix out;const auto scale=PI/180.f;
         out.setHPB(rot->x*scale,rot->y*scale,rot->z*scale);out.translate_over(*pos);return out;
     }
-    static std::optional<Layout> config(const native_guest_action::WeaponState& item,bool wide){
+    static std::optional<Layout> config(const native_guest_action::WeaponState& item,bool wide,
+            const native_solved_body::Sample& motion){
+        if(!motion.grounded||motion.jumping||!motion.body.health)return {};
         namespace na=native_guest_action;namespace nw=native_weapon;namespace bag=remote_bag_display;
         if(!na::valid(item)||!item.known||!item.present||!item.hand)return {};
         const auto section=item.section==S::none?S::pm:item.section;
@@ -96,16 +99,39 @@ class IdleHeld final{
         }
         const auto hands=offset(a->hud,wide?"hands_position_16x9":"hands_position",wide?"hands_orientation_16x9":"hands_orientation");
         const auto held=offset(a->hud,"item_position","item_orientation");
-        if(!hands||!held)return {};return Layout{*hands,*held,a,empty};
+        if(!hands||!held)return {};
+        Layout out{*hands,*held,a,empty,a->idle,empty?a->opened:a->idle};
+        // Actual CHudItem::TryPlayAnimIdle chooses the original moving
+        // alias for ordinary standing locomotion. Vanilla supported HUDs
+        // have no crouched-moving alias; stock falls back to regular idle.
+        if(motion.moving&&motion.stance==native_solved_body::Stance::standing){
+            out.hands_cycle+= "_moving";
+            const auto alias=bag::installed_value(a->hud,"anm_idle_moving");
+            if(!alias||*alias!=out.hands_cycle)return {};
+            if(empty){
+                const auto opened=bag::installed_value(a->hud,"anm_idle_moving_empty");if(!opened)return {};
+                const auto comma=opened->find(',');
+                if(comma==std::string_view::npos||bag::trim(opened->substr(0,comma))!=out.hands_cycle||
+                   bag::trim(opened->substr(comma+1))!=a->opened)return {};
+            }else out.item_cycle=out.hands_cycle;
+        }else if(motion.moving&&bag::installed_value(a->hud,"anm_idle_moving_crouch"))return {};
+        return out;
     }
     static bool finite(const Fmatrix& matrix)noexcept{
         for(unsigned n=0;n<4;++n)for(unsigned j=0;j<4;++j)if(!std::isfinite(matrix.m[n][j]))return false;return true;
     }
-    static bool loop(IKinematicsAnimated& anim,MotionID motion){
+    static bool loop_available(IKinematicsAnimated& anim,MotionID motion){
         const auto* def=motion.valid()?anim.LL_GetMotionDef(motion):nullptr;
         if(!def||(def->flags&esmStopAtEnd))return false;
-        const auto count=anim.partitions().count();if(!count||count>MAX_PARTS)return false;
-        for(u16 part=0;part<count;++part)if(!anim.PlayCycle(part,motion,FALSE,nullptr,nullptr))return false;
+        const auto count=anim.partitions().count();return count&&count<=MAX_PARTS;
+    }
+    static bool loop(IKinematicsAnimated& anim,MotionID motion,BOOL mixing){
+        const auto count=anim.partitions().count();
+        for(u16 part=0;part<count;++part){
+            const auto* blend=anim.PlayCycle(part,motion,mixing,nullptr,nullptr);
+            if(!blend||blend->motionID!=motion||blend->bone_or_part!=part||blend->channel||
+               blend->Callback||blend->CallbackParam||blend->stop_at_end)return false;
+        }
         return true;
     }
     bool create(Model& model,const char* path,const char* exact_file){
@@ -124,7 +150,7 @@ class IdleHeld final{
         if(bool(bones.LL_GetBoneVisible(id))!=bool(visible))bones.LL_SetBoneVisible(id,visible,TRUE);
         return bool(bones.LL_GetBoneVisible(id))==bool(visible);
     }
-    bool load(const Asset& a,bool empty){
+    bool load(const Asset& a){
         if(!renderer_||renderer_!=GEnv.Render||g_bRendering)return false;
         const std::string_view path(a.model);
         std::string file(a.model);
@@ -141,13 +167,23 @@ class IdleHeld final{
         if(!apply_bone(*item_bones,"wpn_scope",a.scope)||!apply_bone(*item_bones,"wpn_silencer",a.silencer))return false;
         const auto launcher=item_bones->LL_BoneID("wpn_launcher")!=BI_NONE?"wpn_launcher":"wpn_grenade_launcher";
         if(!apply_bone(*item_bones,launcher,a.launcher))return false;
-        const auto hands_idle=hands_.anim->ID_Cycle_Safe(a.idle);
-        auto item_idle=item_.anim->ID_Cycle_Safe(empty?a.opened:a.idle);
+        anchor_=anchor;return true;
+    }
+    bool play_layout(const Layout& layout){
+        const auto hands_motion=hands_.anim->ID_Cycle_Safe(layout.hands_cycle.c_str());
+        auto item_motion=item_.anim->ID_Cycle_Safe(layout.item_cycle.c_str());
         // Generic "idle" is the original fallback only for the regular item
         // cycle. An explicit open-slide witness must not silently look loaded.
-        if(!empty&&!item_idle.valid())item_idle=item_.anim->ID_Cycle_Safe("idle");
-        if(!loop(*hands_.anim,hands_idle)||!loop(*item_.anim,item_idle))return false;
-        anchor_=anchor;return true;
+        if(!layout.empty&&!item_motion.valid())item_motion=item_.anim->ID_Cycle_Safe("idle");
+        // Preflight both renderer-only motions before changing either rig.
+        if(!loop_available(*hands_.anim,hands_motion)||!loop_available(*item_.anim,item_motion))return false;
+        if(hands_clip_==hands_motion&&item_clip_==item_motion&&opened_==layout.empty)return true;
+        const BOOL mixing=hands_clip_.valid()?TRUE:FALSE;
+        if(!loop(*hands_.anim,hands_motion,mixing)||!loop(*item_.anim,item_motion,mixing)){
+            // Even a partially installed pair must not reach the HUD.
+            clear();retry_after_=std::chrono::steady_clock::now()+std::chrono::seconds(1);return false;
+        }
+        hands_clip_=hands_motion;item_clip_=item_motion;opened_=layout.empty;return true;
     }
     static void update(Model& model){
         model.anim->UpdateTracks();auto* bones=model.anim->dcast_PKinematics();
@@ -163,21 +199,22 @@ public:
             if(hands_.visual)renderer_->model_Delete(hands_.visual);
             if(item_.visual)renderer_->model_Delete(item_.visual);
         }
-        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;opened_=false;
+        renderer_=nullptr;hands_={};item_={};anchor_.reset();width_=height_=0;wide_=false;loaded_=nullptr;opened_=false;hands_clip_={};item_clip_={};
     }
-    bool prepare(CLevel& level,const native_guest_action::WeaponState& held,const guest_actor::view_contract::CameraFrame& frame){
+    bool prepare(CLevel& level,const native_guest_action::WeaponState& held,const guest_actor::view_contract::CameraFrame& frame,
+            const native_solved_body::Sample& motion){
         disarm();
         if(&level!=g_pGameLevel||!level.OXRMP_PreparedGuestFrontend()||!level.pHUD||!GEnv.Render||g_bRendering||!Device.dwWidth||!Device.dwHeight||
            !find_consumer(GEnv.Render)||!psHUD_Flags.is(HUD_WEAPON|HUD_WEAPON_RT|HUD_WEAPON_RT2)||psHUD_Flags.test(HUD_LEFT_HANDED))return false;
-        const bool wide=UICore::is_widescreen();const auto layout=config(held,wide);if(!layout)return false;
-        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset||opened_!=layout->empty))clear();
+        const bool wide=UICore::is_widescreen();const auto layout=config(held,wide,motion);if(!layout)return false;
+        if(renderer_&&(renderer_!=GEnv.Render||width_!=Device.dwWidth||height_!=Device.dwHeight||wide_!=wide||loaded_!=layout->asset))clear();
         if(!renderer_){
             const auto now=std::chrono::steady_clock::now();if(now<retry_after_)return false;
             renderer_=GEnv.Render;width_=Device.dwWidth;height_=Device.dwHeight;wide_=wide;
-            if(!load(*layout->asset,layout->empty)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
-            loaded_=layout->asset;opened_=layout->empty;
+            if(!load(*layout->asset)){clear();retry_after_=now+std::chrono::seconds(1);return false;}
+            loaded_=layout->asset;
         }
-        if(!anchor_||!hands_.anim||!item_.anim)return false;
+        if(!anchor_||!hands_.anim||!item_.anim||!play_layout(*layout))return false;
         const auto v=[](const auto& a){return Fvector().set(a[0],a[1],a[2]);};
         const auto direction=v(frame.direction),top=v(frame.top);Fvector right;right.crossproduct(top,direction);
         Fmatrix camera;camera.set(right,top,direction,v(frame.position));

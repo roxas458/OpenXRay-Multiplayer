@@ -14,6 +14,7 @@ function Stage-OxrNativeHostContactLocal([string]$root,[string]$engine,[string]$
     Copy-Item (Join-Path $root 'docs/windows-managed-contact-local-ru.md') $stage
     # Keep the actual separate-PC menu path discoverable in the same matched kit.
     Copy-Item (Join-Path $root 'docs/native-vanilla-playtest-ru.md') $stage
+    Copy-Item (Join-Path $root 'tools/collect-playtest.ps1') $stage
     foreach($name in @('campaign-acceptance-ru.md','vanilla-coop-contract-ru.md','windows-four-player-world-acceptance-ru.md','windows-coop-recovery-acceptance-ru.md')){Copy-Item (Join-Path $root "docs/$name") $stage}
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'OXRMP-LICENSE.txt')
     Copy-Item (Join-Path $engine 'License.txt') (Join-Path $stage 'OpenXRay-License.txt')

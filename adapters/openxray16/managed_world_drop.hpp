@@ -430,6 +430,19 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     }return {};
 }
 inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon,key.outfit,key.ammo);}
+// Private gear travels as the same native object; unlike a stock-world
+// intake, its old original section and condition must be preserved exactly.
+inline std::optional<personal::State> project_gift(const personal::State& before,const personal::Item& exact){
+    if(exact.kind!=personal::Kind::jacket)return project(before,exact.kind);
+    if(!jacket_recipe::owned_item(exact))return {};
+    auto projected=project(before,exact.kind,{},exact.native_outfit);if(!projected)return {};
+    auto arrived=std::find_if(projected->items.begin(),projected->items.end(),[](const auto& row){return row.kind==personal::Kind::jacket;});
+    if(arrived==projected->items.end())return {};
+    const auto id=arrived->id;*arrived=exact;arrived->id=id;
+    if(!pending_inventory::managed_state(*projected))return {};
+    return projected;
+}
+
 // A generic weapon is a new independent physical row, NOT a stack or an
 // overwrite of an existing legacy PM. Resolve the exact newly allocated ID
 // solely from the proved complete before/after projection.
