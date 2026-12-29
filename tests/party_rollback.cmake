@@ -1,5 +1,5 @@
 if(OXRMP_TESTS)
-  foreach(name IN ITEMS stock_save_request party_rollback_file party_rollback_session save_world_witness stock_quest_witness host_save_baseline dropin_local_package dropin_local_lineage host_only_rollback host_only_recovery first_managed_enrollment manual_shared_rejoin cross_shared_rejoin cold_shared_rejoin)
+  foreach(name IN ITEMS stock_save_request party_rollback_file party_rollback_session save_world_witness stock_task_grant stock_quest_witness host_save_baseline dropin_local_package dropin_local_lineage host_only_rollback host_only_recovery first_managed_enrollment manual_shared_rejoin cross_shared_rejoin cold_shared_rejoin)
     add_executable(oxrmp_${name}_test tests/${name}.cpp)
     target_include_directories(oxrmp_${name}_test PRIVATE adapters/openxray16)
     target_link_libraries(oxrmp_${name}_test PRIVATE oxrmp_core)

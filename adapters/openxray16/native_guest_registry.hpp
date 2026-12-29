@@ -194,6 +194,8 @@ private:
         struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;personal::Kind kind{};std::uint8_t slot{};std::optional<personal::OutfitSection> outfit{};};
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
+        std::optional<personal::State> shared_quest_before;
+        std::optional<stock_quest_pickup::Offer> shared_quest_offer;std::uint64_t shared_quest_probe_at{};
         std::optional<ground_native::BoxOffer> box_offer;std::uint64_t box_edition{},box_probe_at{};
         struct HostCreditPeer{Lease lease;lifetime::Mark role,bag;remote_native_bag::Source source;const void* visual{};const void* form{};};
         struct HostCredit{

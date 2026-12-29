@@ -52,3 +52,31 @@ ordered(creatures,'void CSE_ALifeCreatureAbstract::UPDATE_Write(','w_vec3(o_Posi
 items=(engine/'src/xrServerEntities/xrServer_Objects_ALife_Items.cpp').read_text()
 ordered(items,'void CSE_ALifeInventoryItem::UPDATE_Read(','base()->o_Position.set(State.position)')
 print('CANONICAL_NPC_IDENTITY_SOURCE_OK original named CSE identity and native creature spawn transform checked against saved registry; stock item physics remains untouched')
+
+# Every marked stock load must verify both native storyline registries
+# after all registry readers returned, before any on_register callback.
+ordered(storage,'save_world_witness::StoryReader','registry().load(source);','storyRead.complete()',
+        'exact_story&&graph().actor()', 'verify_loaded_registry(','local_lineage_loaded(','object.second->on_register()')
+story=extra[engine/'src/xrGame/alife_registry_container.cpp'].decode()
+ordered(story,'std::is_same_v<Head,CGameTaskRegistry>','read_story_registry','StoryRegistry::tasks',
+        'std::is_same_v<Head,CInfoPortionRegistry>','read_story_registry','StoryRegistry::info',
+        'RegistryHelper<CALifeRegistryContainer, TYPE_LIST>::Load(this, file_stream);',
+        'verify_story_registry<CMemoryWriter>','StoryRegistry::tasks',
+        'verify_story_registry<CMemoryWriter>','StoryRegistry::info')
+ordered(h,'enum class StoryRegistry','class StoryReader','if((tag&0x7fffffffu)!=9)','tag!=9||found',
+        'void captured(', 'end-first>32u*1024u*1024u','bool compare(',
+        'std::memcmp(data_+range.first,bytes,size)==0','bool complete()',
+        'read_story_registry(', 'original();','read->captured',
+        'verify_story_registry(', 'books.Registry::save(exact);','read->compare')
+task_code=(engine/'src/xrGame/GameTask.cpp').read_text()
+info_code=(engine/'src/xrGame/InfoPortion.cpp').read_text()
+for begin,end in [('void SGameTaskObjective::save','void SGameTaskObjective::load'),
+                  ('void CGameTask::save','void CGameTask::load'),
+                  ('void SScriptTaskHelper::save','void SGameTaskKey::save'),
+                  ('void SGameTaskKey::save','void SGameTaskKey::load')]:
+    body=task_code[task_code.index(begin):task_code.index(end)]
+    assert 'save_data(' in body
+    for forbidden in ('CallAllFuncs','SendInfo','ScriptEngine','functor(','ChangeStateCallback','SetTaskState'):
+        assert forbidden not in body
+assert 'save_data(info_id, stream);' in info_code and 'save_data(receive_time, stream);' in info_code
+print('STORY_REGISTRY_READBACK_OK exact all native task roots/objectives and original info portions, before any stock on_register; no Lua replay')

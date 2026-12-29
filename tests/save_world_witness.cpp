@@ -21,7 +21,82 @@ Example make(unsigned child=12,unsigned parent=0,const char* section="medkit",co
     Example x;tlv(x.bytes,2,o);x.j=x.bytes.size()+8+2; // other stock registries precede/follow journal
     tlv(x.bytes,9,{42,42,1,0,0,0,0,0,0,0,0,0,0,0,0,99});return x;
 }
+// Fake byte-only stock registries to exercise the exact restore witness,
+// including qualified base dispatch rather than an enclosing virtual save.
+struct StoryOutput{
+    B bytes;
+    const void* pointer()const{return bytes.data();}
+    std::size_t size()const{return bytes.size();}
+};
+struct StoryInput{
+    std::size_t position{};
+    std::size_t tell()const{return position;}
+};
+struct StoryBook{
+    B rows;
+    unsigned writes{};
+    virtual void save(StoryOutput& out){++writes;out.bytes=rows;}
+};
+struct StoryContainer:StoryBook{void save(StoryOutput& out)override{out.bytes={99};}};
 int main(){
+    {
+        B stock;
+        tlv(stock,0,{1,2});
+        const auto first=stock.size()+8;
+        tlv(stock,9,{42,42,1,2,3,44,55,7,8,9,10,66}); // tasks and infos are disjoint ranges
+        StoryInput input;
+        StoryContainer tasks,infos;
+        tasks.rows={1,2,3};infos.rows={7,8,9,10};
+        auto load=[&]{
+            input.position=first+2;
+            sw::read_story_registry(input,sw::StoryRegistry::tasks,[&]{input.position+=tasks.rows.size();});
+            input.position=first+7;
+            sw::read_story_registry(input,sw::StoryRegistry::info,[&]{input.position+=infos.rows.size();});
+        };
+        auto verify=[&]{
+            auto shape=[](const auto&){return true;};
+            sw::verify_story_registry<StoryOutput>(static_cast<StoryBook&>(tasks),input,sw::StoryRegistry::tasks,shape);
+            sw::verify_story_registry<StoryOutput>(static_cast<StoryBook&>(infos),input,sw::StoryRegistry::info,shape);
+        };
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);load();CHECK(!read.complete());
+            verify();CHECK(read.complete()&&tasks.writes==1&&infos.writes==1);
+        }
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);load();tasks.rows[1]=11;
+            verify();CHECK(!read.complete());tasks.rows[1]=2;
+        }
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);load();infos.rows.pop_back();
+            verify();CHECK(!read.complete());infos.rows.push_back(10);
+        }
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);
+            read.captured(&input,sw::StoryRegistry::tasks,first+2,first+5);
+            read.captured(&input,sw::StoryRegistry::info,first+4,first+11); // overlapping false proof
+            verify();CHECK(!read.complete());
+        }
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);
+            read.captured(&input,sw::StoryRegistry::tasks,first+2,first+5);
+            verify();CHECK(!read.complete()); // no information registry read
+        }
+        {
+            sw::StoryReader read(&input,stock.data(),stock.size(),true);load();
+            {sw::StoryReader nested(&input,stock.data(),stock.size(),true);}
+            verify();CHECK(!read.complete()); // nested stock operation cannot inherit authority
+        }
+        {
+            B corrupt=stock;tlv(corrupt,9,{2,3});
+            sw::StoryReader read(&input,corrupt.data(),corrupt.size(),true);load();
+            verify();CHECK(!read.complete());
+        }
+        {
+            const auto writes=tasks.writes+infos.writes;
+            sw::StoryReader read(&input,nullptr,0,false);load();verify();
+            CHECK(read.complete()&&tasks.writes+infos.writes==writes); // vanilla original load unchanged
+        }
+    }
     const sw::Scope scope{{{1,2},{3,4}},7,19,0,{1,22}};
     const party_profile::Guid campaign{8,9};
     bootstrap::BaselineId base{7,19,123,128,5};

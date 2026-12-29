@@ -28,89 +28,141 @@ inline int local_at(lua_State* vm,lua_Debug& frame,const char* wanted){
         if(!std::strcmp(name,wanted)){if(found)return 0;found=lua_gettop(vm);}else lua_pop(vm,1);}
     return 0;
 }
-inline bool callsite(lua_State* vm,lua_Debug& logic_frame){
+inline bool callsite(lua_State* vm,lua_Debug& logic_frame,const Rule& rule){
     string_path logic_path{},idle_path{};
     if(!FS.update_path(logic_path,"$game_scripts$","xr_logic.script",false)||!FS.update_path(idle_path,"$game_scripts$","sr_idle.script",false))return false;
     const std::string logic_source=std::string("@")+logic_path,idle_source=std::string("@")+idle_path;bool inner=false;
     for(int depth=0;depth<16;++depth){lua_Debug frame{};if(!lua_getstack(vm,depth,&frame))break;
         if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return false;if(!std::strcmp(frame.what,"C"))continue;
-        if(!inner){if(logic_source!=frame.source||frame.currentline!=logic_line||frame.linedefined!=logic_begin||frame.lastlinedefined!=logic_end)return false;
+        if(!inner){if(logic_source!=frame.source||frame.currentline!=(named(rule)?named_logic_line:logic_line)||frame.linedefined!=logic_begin||frame.lastlinedefined!=logic_end)return false;
             logic_frame=frame;inner=true;continue;}
         return idle_source==frame.source&&frame.currentline==26&&frame.linedefined==17&&frame.lastlinedefined==29;
     }return false;
 }
-inline bool flag(lua_State* vm,int row,const char* key,const char* expected){
-    if(!raw(vm,row,key)||!plain(vm,lua_gettop(vm),1))return false;lua_rawgeti(vm,-1,1);const int one=lua_gettop(vm);
-    if(!plain(vm,one,2)||!field(vm,one,"name",expected)||!raw(vm,one,"required")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
-    lua_pop(vm,3);return true;
+inline bool flags(lua_State* vm,int row,const char* key,const Flags& expected){
+    if(!raw(vm,row,key)||!plain(vm,lua_gettop(vm),unsigned(expected.size())))return false;const int list=lua_gettop(vm);
+    for(std::size_t n=0;n<expected.size();++n){
+        lua_rawgeti(vm,list,int(n+1));const int one=lua_gettop(vm);
+        if(!plain(vm,one,2)||!field(vm,one,"name",expected[n].name.c_str())||!raw(vm,one,"required")||
+           !lua_isboolean(vm,-1)||bool(lua_toboolean(vm,-1))!=expected[n].required)return false;
+        lua_pop(vm,2);
+    }
+    lua_pop(vm,1);return true;
 }
-inline std::string compact(std::string_view p){std::string out;for(char c:p)if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')out.push_back(c);return out;}
+inline bool world_flags(const CActor& actor,const Rule& rule,const Descriptor& descriptor){
+    for(const auto& f:descriptor.required)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)return false;
+    bool changed=false;for(const auto& f:descriptor.give)if(bool(actor.HasInfo(f.name.c_str()))!=f.required)changed=true;
+    // Do not reapply a no-section-change pulse. A still-active exact
+    // transition is valid even if another stock path already set its flags.
+    return changed||*rule.next;
+}
 inline std::string path_key(std::string_view p){std::string out;for(char c:p){if(c=='/')c='\\';if(c>='A'&&c<='Z')c=char(c-'A'+'a');out.push_back(c);}return out;}
-inline bool actual_ini(lua_State* vm,int at,const Rule& rule){
+inline bool actual_ini(lua_State* vm,int at,const Rule& rule,Descriptor& result){
     using namespace luabind::detail;
     if(lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return false;
     const auto* instance=get_instance(vm,at);const auto* cls=instance?instance->crep():nullptr;
     if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
     const CInifile* ini=static_cast<const CScriptIniFile*>(instance->get_instance(registered_class<CScriptIniFile>::id).first);
     string_path effective{};if(!ini||!ini->fname()||!FS.update_path(effective,"$game_config$",rule.config,false)||path_key(ini->fname())!=path_key(effective))return false;
-    if(!ini->section_exist(rule.start)||!ini->section_exist(rule.next)||ini->line_count(rule.start)!=1||ini->line_count(rule.next)!=0||!ini->line_exist(rule.start,"on_actor_inside"))return false;
-    const auto* actual=ini->r_string(rule.start,"on_actor_inside");
-    const auto expected=std::string("{+")+rule.required+"}"+rule.next+"%+"+rule.give+"%";
-    return actual&&compact(actual)==expected;
+    if(!ini->section_exist(rule.start)||(*rule.next&&!ini->section_exist(rule.next))||
+       ini->line_count(rule.start)!=rule.lines||!ini->line_exist(rule.start,rule.condition))return false;
+    const auto* actual=ini->r_string(rule.start,rule.condition);
+    if(!actual)return false;
+    const auto descriptor=describe(rule,actual);
+    if(!descriptor)return false;result=*descriptor;return true;
 }
-inline bool logic_current(lua_State* vm,const Rule& rule,const CScriptGameObject* zone,const CScriptGameObject* actor,std::uint16_t native_id){
+inline bool wrapper(lua_State* vm,int at,const CScriptGameObject* actual){
+    using namespace luabind::detail;
+    if(!actual||lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return false;
+    const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
+    return cls&&cls->get_class_type()==class_rep::cpp_class&&cls->name()&&!std::strcmp(cls->name(),"game_object")&&
+        obj->get_instance(registered_class<CScriptGameObject>::id).first==actual;
+}
+inline bool active_source(lua_State* vm,const Rule& rule){
+    if(!lua_checkstack(vm,52)||lua_gethook(vm))return false;
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    lua_Debug frame{};if(!callsite(vm,frame,rule))return false;
+    const auto st=local_at(vm,frame,"st"),condition=local_at(vm,frame,"c");
+    return st&&condition&&field(vm,st,"scheme","sr_idle")&&field(vm,st,"section",rule.start)&&field(vm,condition,"name",rule.condition);
+}
+inline bool logic_current(lua_State* vm,const Rule& rule,const CScriptGameObject* owner,const CScriptGameObject* actor,
+                          const CScriptGameObject* target,std::uint16_t native_id,Descriptor& result){
     if(!lua_checkstack(vm,160)||lua_gethook(vm))return false;
     struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
-    lua_Debug frame{};if(!callsite(vm,frame))return false;
-    const auto st=local_at(vm,frame,"st"),list=local_at(vm,frame,"l"),condition=local_at(vm,frame,"c");
-    if(!st||!list||!condition||!plain(vm,list,1)||!plain(vm,condition,2)||!field(vm,condition,"name","on_actor_inside")||
+    lua_Debug frame{};if(!callsite(vm,frame,rule))return false;
+    const auto st=local_at(vm,frame,"st"),list=local_at(vm,frame,"l"),condition=local_at(vm,frame,"c"),index=local_at(vm,frame,"n");
+    if(!st||!list||!condition||!index||!plain(vm,list,rule.lines)||lua_type(vm,index)!=LUA_TNUMBER||
+       !plain(vm,condition,named(rule)?3:2)||!field(vm,condition,"name",rule.condition)||
        !field(vm,st,"scheme","sr_idle")||!field(vm,st,"section",rule.start)||!same_field(vm,st,"logic",list))return false;
-    lua_rawgeti(vm,list,1);if(!lua_rawequal(vm,-1,condition))return false;lua_pop(vm,1);
+    const auto at=lua_tonumber(vm,index);
+    if(!(at>=1&&at<=rule.lines)||at!=int(at))return false;
+    lua_rawgeti(vm,list,int(at));if(!lua_rawequal(vm,-1,condition))return false;lua_pop(vm,1);
+    if(named(rule)&&!field(vm,condition,"v1",rule.zone))return false;
     if(!raw(vm,condition,"condlist")||!plain(vm,lua_gettop(vm),1))return false;
     lua_rawgeti(vm,-1,1);const int row=lua_gettop(vm);
-    if(!plain(vm,row,3)||!field(vm,row,"section",rule.next)||!flag(vm,row,"infop_check",rule.required)||!flag(vm,row,"infop_set",rule.give))return false;
-    // The local scheme and its native ini are still the actual db.storage
-    // row for this zone, in the exact currently active source section.
+    if(!plain(vm,row,3)||!field(vm,row,"section",rule.next))return false;
+    // Independently identify the original owner storage and the actual
+    // named-zone Lua wrapper. No target ID or coordinate from the caller.
     lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
     if(!raw(vm,globals,"db"))return false;const int db=lua_gettop(vm);
-    const auto actor_wrapper=local_at(vm,frame,"actor");const auto zone_wrapper=local_at(vm,frame,"npc");
-    if(!actor_wrapper||!zone_wrapper)return false;
-    // Both arguments came through the stock game's typed Lua binding. Match
-    // them to the genuine original frame and owner, never a supplied ID.
-    using namespace luabind::detail;
-    const auto wrapper=[&](int at,const CScriptGameObject* actual){
-        if(lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return false;
-        const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
-        return cls&&cls->get_class_type()==class_rep::cpp_class&&cls->name()&&!std::strcmp(cls->name(),"game_object")&&
-            obj->get_instance(registered_class<CScriptGameObject>::id).first==actual;
-    };
-    if(!wrapper(actor_wrapper,actor)||!wrapper(zone_wrapper,zone)||!same_field(vm,db,"actor",actor_wrapper)||
-       !raw(vm,st,"npc")||!wrapper(lua_gettop(vm),zone)||!raw(vm,db,"storage")||!lua_istable(vm,-1))return false;
+    const auto actor_wrapper=local_at(vm,frame,"actor");const auto owner_wrapper=local_at(vm,frame,"npc");
+    if(!actor_wrapper||!owner_wrapper||!wrapper(vm,actor_wrapper,actor)||!wrapper(vm,owner_wrapper,owner)||
+       !same_field(vm,db,"actor",actor_wrapper)||!raw(vm,st,"npc")||!wrapper(vm,lua_gettop(vm),owner))return false;
+    if(named(rule)){
+        if(!raw(vm,db,"zone_by_name")||!raw(vm,lua_gettop(vm),rule.zone)||!wrapper(vm,lua_gettop(vm),target))return false;
+    }else if(target!=owner)return false;
+    if(!raw(vm,db,"storage")||!lua_istable(vm,-1))return false;
     lua_rawgeti(vm,-1,native_id);const int storage=lua_gettop(vm);
     if(!field(vm,storage,"active_scheme","sr_idle")||!field(vm,storage,"active_section",rule.start)||!field(vm,storage,"ini_filename",rule.config)||
-       !same_field(vm,storage,"sr_idle",st)||!raw(vm,st,"ini")||!same_field(vm,storage,"ini",lua_gettop(vm))||!actual_ini(vm,lua_gettop(vm),rule))return false;
-    return true;
+       !same_field(vm,storage,"sr_idle",st)||!raw(vm,st,"ini")||!same_field(vm,storage,"ini",lua_gettop(vm))||!actual_ini(vm,lua_gettop(vm),rule,result))return false;
+    return flags(vm,row,"infop_check",result.required)&&flags(vm,row,"infop_set",result.give);
 }
-inline bool zone_current(CSpaceRestrictor& zone,const Rule& rule){return stock_task_party::detail::zone_current(zone,stock_task_party::Rule{"","zaton",rule.zone});}
+inline bool zone_current(CSpaceRestrictor& zone,const Rule& rule,const char* name){
+    return stock_task_party::detail::zone_current(zone,stock_task_party::Rule{"",rule.level,name});
+}
+inline CSpaceRestrictor* target_zone(CSpaceRestrictor& owner,const Rule& rule){
+    if(std::string_view(rule.zone)==rule.owner)return &owner;
+    if(Level().Objects.o_count()>8192)return nullptr;
+    CSpaceRestrictor* found=nullptr;
+    for(u32 n=0;n<Level().Objects.o_count();++n){
+        auto* obj=smart_cast<CGameObject*>(Level().Objects.o_get_by_iterator(n));
+        if(!obj||!obj->cName().c_str()||std::string_view(obj->cName().c_str())!=rule.zone)continue;
+        if(found)return nullptr;found=dynamic_cast<CSpaceRestrictor*>(obj);if(!found)return nullptr;
+    }
+    return found;
+}
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!script_zone||!script_actor||!g_actor||script_actor!=g_actor->OXRMP_ExistingLuaGameObject()||!g_pGameLevel)return false;
-        auto* target=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
-        if(!target||target->OXRMP_ExistingLuaGameObject()!=script_zone||!target->cName().c_str())return false;
-        const auto* selected=rule(target->cName().c_str()); // cheap: no other restrictor is broadened
-        if(!selected||!detail::owner_ready()||!Level().name().c_str()||std::string_view(Level().name().c_str())!="zaton"||
-           !g_actor->HasInfo(selected->required)||g_actor->HasInfo(selected->give)||!detail::zone_current(*target,*selected)||
+        auto* owner=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
+        if(!owner||owner->OXRMP_ExistingLuaGameObject()!=script_zone||!owner->cName().c_str())return false;
+        const std::string_view owner_name=owner->cName().c_str();
+        bool candidate=false;for(const auto& r:rules)if(owner_name==r.owner){candidate=true;break;}
+        if(!candidate||!detail::owner_ready()||!Level().name().c_str()||
            !GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
-        const auto id=target->ID();const auto born=target->spawn_time();const auto* entity=Level().Server->ID_to_entity(id);
+        const Rule* selected=nullptr;CSpaceRestrictor* target=nullptr;Descriptor descriptor;
+        for(const auto& r:rules){
+            if(owner_name!=r.owner||std::string_view(Level().name().c_str())!=r.level||
+               !detail::active_source(vm,r)||!detail::zone_current(*owner,r,r.owner))continue;
+            auto* zone=detail::target_zone(*owner,r);Descriptor observed;
+            if(!zone||!detail::zone_current(*zone,r,r.zone)||
+               !detail::logic_current(vm,r,script_zone,script_actor,zone->OXRMP_ExistingLuaGameObject(),owner->ID(),observed)||!detail::world_flags(*g_actor,r,observed))continue;
+            if(selected)return false;selected=&r;target=zone;descriptor=std::move(observed);
+        }
+        if(!selected||!target)return false;
+        const auto id=target->ID(),owner_id=owner->ID();const auto born=target->spawn_time(),owner_born=owner->spawn_time();
+        const auto* entity=Level().Server->ID_to_entity(id);const auto* owner_entity=Level().Server->ID_to_entity(owner_id);
         const auto* scene=g_pGameLevel;auto* story=g_actor;const auto epoch=native::connection_epoch();const auto world=native::ground_generation();
-        const auto host_position=story->Position();if(!entity||!scene||!world||!epoch||!_valid(host_position)||!physics_world())return false;
+        const auto host_position=story->Position();if(!entity||!owner_entity||!scene||!world||!epoch||!_valid(host_position)||!physics_world())return false;
         const auto still=[&]{return detail::owner_ready()&&g_pGameLevel==scene&&g_actor==story&&native::connection_epoch()==epoch&&native::ground_generation()==world&&
             managed_sleep_zone::detail::same_position(story->Position(),host_position)&&Level().Objects.net_Find(id)==target&&Level().Server->ID_to_entity(id)==entity&&
-            target->spawn_time()==born&&detail::zone_current(*target,*selected)&&story->HasInfo(selected->required)&&!story->HasInfo(selected->give);};
+            Level().Objects.net_Find(owner_id)==owner&&Level().Server->ID_to_entity(owner_id)==owner_entity&&owner->spawn_time()==owner_born&&
+            target->spawn_time()==born&&detail::zone_current(*owner,*selected,selected->owner)&&detail::zone_current(*target,*selected,selected->zone)&&
+            detail::world_flags(*story,*selected,descriptor);};
         if(!still())return false;const auto step=physics_world()->StepsNum();unsigned visited=0;bool any=false,malformed=false;
         const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& cse,const observer_control::Lease& lease,
             const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
@@ -135,13 +187,14 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         if(!complete||malformed||!visited||!any||!still()||physics_world()->StepsNum()!=step)return false;
         // Only a positively solved candidate needs the private source/logic
         // proof. All other stock conditions keep their usual cost/behavior.
+        Descriptor confirmed;
         if(!original_surge_task::cop_resource("$game_scripts$","xr_logic.script",logic)||
            !original_surge_task::cop_resource("$game_scripts$","sr_idle.script",idle)||!original_surge_task::cop_resource("$game_scripts$","utils.script",utils)||
            !original_surge_task::cop_resource("$game_config$",selected->config,selected->pin)||
            !managed_shelter_native::cop_cover_callback("utils","npc_in_zone","utils.script",566,568)||
            !managed_shelter_native::cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678)||
            !managed_shelter_native::cop_cover_callback("xr_logic","switch_to_section","xr_logic.script",682,710)||
-           !detail::logic_current(vm,*selected,script_zone,script_actor,id))return false;
+           !detail::logic_current(vm,*selected,script_zone,script_actor,target->OXRMP_ExistingLuaGameObject(),owner_id,confirmed)||!same(descriptor,confirmed))return false;
         // Returning true permits the original currently executing stock
         // predicate to continue with its exact existing actor0 and condlist.
         // It is the stock script that gives the flag and switches state.

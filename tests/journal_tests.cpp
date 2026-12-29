@@ -59,5 +59,45 @@ int main(){
  CHECK(decoded_row&&decoded_row->journal&&decoded_row->journal->row.row==r);
  part.part=oj::Part::withdraw;part.sequence=3;signed_header.serial=3;signed_header.journal=part;
  const auto withdrawal=rj::wire::encode(signed_header);CHECK(rj::wire::decode(withdrawal.data(),withdrawal.size()));
+ // Long late-join histories and objective changes share the same exact
+ // revision and logical sequence, even though eight rows share one packet.
+ JournalBook complete{}; for(unsigned i=0;i<400;++i){
+   auto row=r;row.key={std::uint64_t(700+i),std::uint64_t(i+1),0};
+   row.phase=i%3==0?QuestPhase::active:i%3==1?QuestPhase::completed:QuestPhase::failed;
+   complete.rows.push_back(row);row.objective=1;complete.rows.push_back(row);
+ }
+ JournalStore large;CHECK(large.observe(complete,3));
+ JournalReceiver target;CHECK(target.begin(91,journal_plan(91,{},large.book()),3));
+ rj::Frame run{rj::Op::rows,checkpoint,ack.scope.token,44,2,ack};run.tag.fill(0x5a);
+ for(std::size_t offset=0;offset<complete.rows.size();offset+=journal_run_max){
+   run.serial=offset+2;run.run.clear();
+   for(std::size_t i=offset;i<std::min(offset+journal_run_max,complete.rows.size());++i)
+     run.run.push_back({91,1,std::uint16_t(i),complete.rows[i],3});
+   auto packet=rj::wire::encode(run);const auto decoded=rj::wire::decode(packet.data(),packet.size());
+   CHECK(decoded&&decoded->run.size()==run.run.size()&&rj::host_to_guest(decoded->op));
+   auto bad=run;bad.run.back().epoch=5;CHECK(rj::wire::encode(bad).empty());
+   bad=run;bad.run.back().index++;CHECK(rj::wire::encode(bad).empty());
+   bad=run;bad.serial=UINT32_MAX;CHECK(rj::wire::encode(bad).empty());
+   CHECK(!target.append_run(91,bad.run,5));
+   if(offset==0){bad=run;bad.run.back().revision=2;CHECK(!target.append_run(91,bad.run,3));}
+   CHECK(target.append_run(91,decoded->run,3));CHECK(!target.append_run(91,decoded->run,3));
+   if(offset+journal_run_max<complete.rows.size())CHECK(!target.complete_book());
+ }
+ CHECK(target.complete_book()&&target.complete_book()->rows==complete.rows);
+ // A new task phase after the front of a long history must not cause
+ // the host to resubmit the same confirmed prefix forever.
+ const auto first_edition=large.book();
+ JournalReceiver busy;CHECK(busy.begin(91,journal_plan(91,{},first_edition),3));
+ for(std::size_t k=0;k<200;++k)CHECK(busy.append(91,{91,1,std::uint16_t(k),complete.rows[k],3},3));
+ complete.rows[300].phase=QuestPhase::failed;
+ CHECK(large.observe(complete,3));
+ const auto rebase=journal_pending_plan(91,first_edition,large.book(),200);
+ CHECK(rebase.base==1&&rebase.prefix==200&&rebase.revision==2&&!rebase.suffix);
+ CHECK(!busy.begin(91,rebase,3)); // ordinary legacy receiver cannot accept a partial base
+ auto forged=rebase;forged.prefix=201;CHECK(!busy.begin(91,forged,3,true));
+ forged=rebase;forged.epoch=5;CHECK(!busy.begin(91,forged,5,true));
+ CHECK(busy.begin(91,rebase,3,true)&&!busy.complete_book());
+ for(std::size_t k=200;k<complete.rows.size();++k)CHECK(busy.append(91,{91,2,std::uint16_t(k),complete.rows[k],3},3));
+ CHECK(busy.complete_book()&&busy.complete_book()->rows==complete.rows);
  return 0;
 }

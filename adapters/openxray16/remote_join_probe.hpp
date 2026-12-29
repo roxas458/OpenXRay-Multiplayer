@@ -24,7 +24,10 @@ using Clock=std::chrono::steady_clock;
 // its exact value-only witness; closing a menu never waits on or reuses
 // the worker. Stock FS/Level and Endpoint are not touched by this worker.
 class ImportJob final {
-    std::future<std::optional<cp::VerifiedImport>> work_;
+    // MSVC future's stored result needs a move assignment. The native
+    // VerifiedImport is intentionally only move-constructible; move a
+    // unique owner rather than adding any way to overwrite its witness.
+    std::future<std::unique_ptr<cp::VerifiedImport>> work_;
     std::shared_ptr<std::atomic_bool> live_;
     std::uint64_t id_{};
 public:
@@ -45,7 +48,8 @@ public:
                 const cp::Witness witness=[live,selected,member](const bootstrap::Offer& offer,const personal::Binding& actual){
                     return live->load(std::memory_order_acquire)&&bootstrap::same(offer,selected.offer)&&observer_action::same(actual,member);
                 };
-                return cp::stage(root,saves,selected.offer.target,world,installed_content,selected.offer,member,completed,witness);
+                auto checked=cp::stage(root,saves,selected.offer.target,world,installed_content,selected.offer,member,completed,witness);
+                return checked?std::make_unique<cp::VerifiedImport>(std::move(*checked)):std::unique_ptr<cp::VerifiedImport>{};
             });
             return ++id_;
         }catch(...){live_->store(false,std::memory_order_release);live_.reset();return 0;}
@@ -57,7 +61,8 @@ public:
             if(work_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
             if(!live_||!live_->load(std::memory_order_acquire))return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
             auto checked=work_.get();live_.reset();
-            return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,std::move(checked));
+            if(!checked)return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);
+            return std::optional<std::optional<cp::VerifiedImport>>(std::in_place,std::in_place,std::move(*checked));
         }catch(...){live_.reset();return std::optional<std::optional<cp::VerifiedImport>>(std::in_place);}
     }
 };

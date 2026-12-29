@@ -22,13 +22,16 @@ constexpr personal::Kind box_kind(na::Verb op)noexcept{
 }
 inline bool box_ready(const na::Outcome& o)noexcept{return (o.capabilities&(na::take_box_medkit_cap|na::take_box_bandage_cap))||o.box_mask;}
 constexpr bool supported(na::Verb op)noexcept{
-    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
+    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::subscribe||op==na::Verb::refresh_weapon||na::shared_quest_pickup_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||
         op==na::Verb::equip_pm||op==na::Verb::holster_pm||op==na::Verb::reload_pm||op==na::Verb::fire_pm_flight||na::jacket_active_verb(op)||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||op==na::Verb::cycle_weapon||na::weapon_mode_verb(op)||na::echo_active_verb(op)||na::echo_verb(op)||na::medusa_verb(op)||na::medusa_belt_verb(op)||na::jacket_verb(op)||box_action(op);
 }
+inline bool source_ready(const na::Outcome& o){return box_ready(o)||o.shared_quest_pickup_available;}
+constexpr bool source_action(na::Verb op)noexcept{return box_action(op)||na::shared_quest_pickup_verb(op);}
+
 // Only these real native providers retain a queued physical operation.
 // A pending status is never a wire outcome or a generic new action grant.
 constexpr bool deferred(na::Verb op)noexcept{
-    return drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
+    return na::shared_quest_pickup_verb(op)||drop_supply(op)||pickup_supply(op)||na::consume_verb(op)||op==na::Verb::pickup_medkit||op==na::Verb::use_medkit||op==na::Verb::use_bandage||op==na::Verb::pickup_weapon||op==na::Verb::pickup_ammo||
         na::echo_verb(op)||na::medusa_verb(op)||na::jacket_verb(op)||box_action(op);
 }
 // Closed inventory vocabulary. Readiness is projected only DOWN from a
@@ -146,6 +149,8 @@ inline bool follows(const na::Request& req,const na::Receipt& reply,const na::Ou
         projected.medusa_belt_active=reply.value.medusa_belt_active;
     }else if(na::echo_active_verb(req.verb)){
         if(!na::echo_active_receipt_follows(req,reply,before))return false;projected.echo_active=reply.value.echo_active;
+    }else if(na::shared_quest_pickup_verb(req.verb)){
+        if(!reply.value.native_shared_quest_pickup)return false; // actual canonical stock item; guest bag unchanged
     }else if(req.verb==na::Verb::refresh_weapon)return true; // actual new readback, not a local mutation
     else return false;
     return same_bag(projected,reply.value);

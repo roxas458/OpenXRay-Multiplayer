@@ -538,6 +538,7 @@ bool close_authenticated_managed(Row& r){
     if(!r.managed||!r.managed->remote_active||!r.participant)return false;
     auto& m=*r.managed;auto& active=*m.remote_active;
     if(m.closing)return false;
+    if(active.shared_quest_before){stock_quest_pickup::fault(m.role_life.mark());(void)remote_inventory_fault(r);}
 #if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT) && defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     typed_stock_quest::native::conversation_cancel_managed(r.lease); // exact visit, before any inverse
 #endif

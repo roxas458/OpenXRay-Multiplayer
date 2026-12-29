@@ -29,7 +29,7 @@ assert 'if(na::weapon_mode_verb(verb))return false;' in read('net/src/native_gue
 wire=read('core/include/oxrmp/native_guest_action.hpp');ordered(wire,'cycle_weapon_mode=0x74','weapon_mode_verb','next_mode(WeaponState','weapon_mode_available{},native_weapon_mode{}',
         'o.native_weapon_mode&&(o.status!=Status::applied','before.weapon_mode_available&&after.native_weapon_mode&&next&&b.fire_mode==*next',
         'mode_extension=r.value.weapon_mode_available||r.value.native_weapon_mode','start(sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23','if(mode_extension||sixth_reserve)c::put','ack=read(d,n,25)',
-        'mode_extension?1:0','if(mode_extension){const auto flags=r.get(1);if((!flags&&!sixth_reserve)||flags>3)return {}')
+        'mode_extension?1:0','if(mode_extension){const auto flags=r.get(1);if((!flags&&!sixth_reserve)||flags>15)return {}')
 assert 'na::weapon_mode_verb(req.verb)' in read('core/include/oxrmp/remote_native_inventory.hpp')
 assert 'inventory_actions_.weapon_mode_key(down)' in read(A+'remote_checkpoint_scene_owner.inc')
 assert 'if(weapon_mode_held_)return;weapon_mode_held_=true' in read(A+'managed_action_panel.hpp')

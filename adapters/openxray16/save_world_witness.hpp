@@ -231,6 +231,105 @@ template<class Map> bool verify_loaded_registry(const void* ptr,std::size_t n,co
         return true;
     }catch(...){return false;}
 }
+// The task and info registries are distinct canonical native stock state.
+// On a marked restore, capture the byte range the actual stock reader
+// consumes for each; after the full registry pass, read back precisely those
+// two native dictionaries (not a localized/truncated UI journal). This
+// covers every persisted flag, task/root, objective and saved task selector,
+// including inactive/offline entries, without a list of supported quests.
+enum class StoryRegistry{tasks,info};
+class StoryReader;
+inline thread_local StoryReader* story_reader=nullptr;
+class StoryReader final{
+    struct Range{std::size_t first{},end{};bool captured{},verified{};};
+    const void* owner_;
+    const std::uint8_t* data_;
+    const bool required_;
+    StoryReader* previous_;
+    bool valid_{};
+    std::size_t first_{},end_{};
+    std::array<Range,2> ranges_{};
+    static std::size_t index(StoryRegistry id)noexcept{return id==StoryRegistry::tasks?0:1;}
+public:
+    StoryReader(const void* owner,const void* bytes,std::size_t n,bool required)noexcept:
+        owner_(owner),data_(static_cast<const std::uint8_t*>(bytes)),required_(required),previous_(story_reader){
+        if(previous_)previous_->valid_=false;
+        story_reader=this;
+        if(!required_||previous_||!owner_||!data_||!n||n>512u*1024u*1024u)return;
+        detail::View root{data_,n};bool found=false;
+        for(unsigned chunks=0;root.n;++chunks){
+            std::uint32_t tag{};detail::View body{};
+            if(chunks>=64||!root.next(tag,body))return;
+            if((tag&0x7fffffffu)!=9)continue;
+            if(tag!=9||found)return;
+            first_=static_cast<std::size_t>(body.p-data_);end_=first_+body.n;found=true;
+        }
+        valid_=found;
+    }
+    ~StoryReader(){story_reader=previous_;}
+    StoryReader(const StoryReader&)=delete;StoryReader& operator=(const StoryReader&)=delete;
+    bool watches(const void* owner)const noexcept{return required_&&story_reader==this&&owner==owner_;}
+    void invalidate()noexcept{valid_=false;}
+    bool ready()const noexcept{return valid_;}
+    void captured(const void* owner,StoryRegistry id,std::size_t first,std::size_t end)noexcept{
+        if(!valid_)return;
+        auto& range=ranges_[index(id)];
+        const auto& other=ranges_[1-index(id)];
+        if(!watches(owner)||range.captured||first<first_||end>end_||end<=first||
+           end-first>32u*1024u*1024u||(other.captured&&first<other.end&&other.first<end)){
+            valid_=false;return;
+        }
+        range={first,end,true,false};
+    }
+    bool compare(const void* owner,StoryRegistry id,const void* bytes,std::size_t size)noexcept{
+        if(!valid_)return false;
+        auto& range=ranges_[index(id)];
+        if(!watches(owner)||!range.captured||range.verified||!bytes||size!=range.end-range.first||
+           !(std::memcmp(data_+range.first,bytes,size)==0)){valid_=false;return false;}
+        range.verified=true;return true;
+    }
+    bool complete()const noexcept{return !required_||(valid_&&ranges_[0].verified&&ranges_[1].verified);}
+};
+template<class Reader,class Restore>
+void read_story_registry(Reader& reader,StoryRegistry id,Restore&& original){
+    auto* const read=story_reader;
+    if(!read||!read->watches(&reader)){original();return;}
+    const auto first=reader.tell();
+    original(); // original load exactly once, same stream and ordering
+    read->captured(&reader,id,first,reader.tell());
+}
+template<class Writer,class Registry,class Reader,class Shape>
+void verify_story_registry(Registry& books,Reader& reader,StoryRegistry kind,Shape&& shape)noexcept{
+    auto* const read=story_reader;
+    if(!read||!read->watches(&reader)||!read->ready())return;
+    try{
+        if(!shape(books)){read->invalidate();return;}
+        Writer exact;
+        // Qualified base call: CALifeRegistryContainer overrides the same
+        // virtual save signature. Never dispatch to the enclosing container.
+        // Pinned stock task/INFO_DATA save methods only write native values,
+        // never call script conditions, issue rewards or invoke on_register.
+        books.Registry::save(exact);
+        (void)read->compare(&reader,kind,exact.pointer(),exact.size());
+    }catch(...){read->invalidate();}
+}
+// The exact stock serializer asserts task_id==game_task->m_ID. Avoid
+// serializing invalid native roots, and bound total task/flag row counts
+// before allocating a second temporary registry image at load time.
+template<class Registry,class Check>
+bool story_rows(const Registry& registry,std::size_t cap,Check&& check)noexcept{
+    try{
+        const auto& owners=registry.objects();
+        if(owners.size()>65535)return false;
+        std::size_t count{};
+        for(const auto& owner:owners){
+            if(owner.second.size()>cap-count)return false;
+            count+=owner.second.size();
+            for(const auto& row:owner.second)if(!check(row))return false;
+        }
+        return true;
+    }catch(...){return false;}
+}
 // A single CMemoryWriter, on the same thread, must produce both ranges.
 // A recursive save invalidates the outer pass even if the inner save fails.
 class Writer;

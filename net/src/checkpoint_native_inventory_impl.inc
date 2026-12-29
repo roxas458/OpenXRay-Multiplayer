@@ -81,7 +81,7 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
     if(!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(checkpoint_dialogue_blocks_inventory(row,now)||(checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row))))||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&row.gift.busy())||
-       (req.ordinal&&ri::box_action(req.verb)&&(!p.box_edition||inv.stamp->box_edition!=p.box_edition))||
+       (req.ordinal&&ri::source_action(req.verb)&&(!p.box_edition||inv.stamp->box_edition!=p.box_edition))||
        (req.ordinal&&(!inv.published||packet.basis!=inv.sent||!ri::available(req.verb,*inv.published)||
           !ri::available(req.verb,inv.stamp->value)||(req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(*inv.published,inv.stamp->value))))){
         inv.response=CheckpointInventoryPeer::Completed{std::move(p),na::Outcome{inv.recovery?na::Status::recovery:na::Status::denied}};
@@ -132,7 +132,7 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     value.capabilities=0;value.box_mask=0;value.consume_mask=0;value.extended_mask=0;value.jacket_activation_available=value.jacket_pickup_available=false;
     std::uint64_t box_edition=0;
     value.echo_activation_available=value.echo_pickup_available=value.medusa_pickup_available=value.medusa_belt_available=false;
-    value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=value.weapon_mode_available=false;
+    value.weapon_pickup_available=value.weapon_cycle_available=value.ammo_pickup_available=value.weapon_mode_available=value.shared_quest_pickup_available=false;
     if(checkpoint_inventory_stamp_current(row,now)&&value.inventory_known){
         value.capabilities=inv.stamp->value.capabilities&na::refresh_weapon_cap;
         if(ri::same_bag(value,inv.stamp->value)){
@@ -146,6 +146,7 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
             value.weapon_cycle_available=inv.stamp->value.weapon_cycle_available;
             value.ammo_pickup_available=inv.stamp->value.ammo_pickup_available;
             value.weapon_mode_available=inv.stamp->value.weapon_mode_available;
+            value.shared_quest_pickup_available=inv.stamp->value.shared_quest_pickup_available;
             // A read-only reply can carry the latest actual condition
             // readback. An applied receipt keeps the exact historical
             // native postimage and receives new readiness only if equal.
@@ -161,6 +162,6 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     ri::Frame packet{ri::Op::receipt,row.selected->offer.token,ack->scope.token,row.native.request_serial,inv.sent+1,original.serial};
     packet.result=reply;bool sent=false;
     if(!checkpoint_inventory_send(peer,grant,std::move(packet),sent))return false;
-    if(sent){++inv.sent;inv.published=value;inv.published_box_edition=ri::box_ready(value)?box_edition:0;inv.response.reset();}
+    if(sent){++inv.sent;inv.published=value;inv.published_box_edition=ri::source_ready(value)?box_edition:0;inv.response.reset();}
     return true;
 }

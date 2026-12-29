@@ -1,41 +1,131 @@
 #!/usr/bin/env python3
-"""Read-only source/provenance checks for the original Zaton story restrictors."""
+"""Read-only source/provenance regression for the original shared story restrictors."""
 from pathlib import Path
-import argparse,hashlib,zipfile
+import argparse,hashlib,zipfile,re
 ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser();p.add_argument('--private-input',type=Path);args=p.parse_args()
 r=lambda n:(ROOT/n).read_text()
 s=r('adapters/openxray16/stock_story_zone_script.hpp');l=r('adapters/openxray16/stock_task_party_script_native.hpp');n=r('adapters/openxray16/stock_story_zone_native.hpp');patch=r('tools/patch_openxray.py');runtime=r('adapters/openxray16/runtime_impl.hpp')
-for want in ['insertion=31200','logic_line=798,logic_begin=720,logic_end=817','matches(logic,source,digest)','source.substr(insertion,5)!=" then"','out.insert(insertion,fallback)',
-             " or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))",'zat_b22_stalker_cop_place','zat_b38_actor_jump_down']:
+for want in ['insertion=31200','named_insertion=30281','logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817',
+             'matches(logic,source,digest)','source.substr(insertion,5)!=" then"','source.substr(named_insertion,5)!=" then"',
+             'out.insert(insertion,fallback);out.insert(named_insertion,fallback)',
+             " or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))",
+             'std::array<Rule,9>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
+             'jup_b202_logic','zat_b33_logic','zat_b22_stalker_medic_identified',
+             'std::optional<Descriptor> describe(', 'std::string_view text(compact);Descriptor d;',
+             'text.substr(0,n)!=safety.zone','text.substr(0,effect)!=safety.next',
+             'parse_flags(text.substr(1,n-1),d.required,false)','parse_flags(text,d.give,true)',
+             "sign!='+'&&(sign!='-'||effects)",'out.size()>=8','std::string_view(f.name)==token']:
  assert want in s,want
 for want in ['!std::strcmp(name,"xr_logic")','FS.update_path(effective,"$game_scripts$","xr_logic.script",false)','original_surge_task::cop_resource("$game_scripts$","sr_idle.script",stock_story_zone::idle)',
              'stock_story_zone::adapt(source','std::strcmp(name,"task_objects")']:
  assert want in l,want
-for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_travel_preflight_blocked()', 'lua_getlocal(vm,&frame,n)', 'frame.currentline!=logic_line',
-             'frame.currentline==26&&frame.linedefined==17&&frame.lastlinedefined==29','same_field(vm,st,"logic",list)','plain(vm,condition,2)', 'field(vm,condition,"name","on_actor_inside")',
-             'plain(vm,row,3)','flag(vm,row,"infop_check",rule.required)','flag(vm,row,"infop_set",rule.give)','same_field(vm,storage,"sr_idle",st)', 'field(vm,storage,"ini_filename",rule.config)',
-             'same_field(vm,storage,"ini",lua_gettop(vm))','path_key(ini->fname())!=path_key(effective)','ini->line_count(rule.start)!=1||ini->line_count(rule.next)!=0',
-             'compact(actual)==expected','script_actor!=g_actor->OXRMP_ExistingLuaGameObject()', 'stock_task_party::detail::zone_current(zone,','g_actor->HasInfo(selected->required)', 'story->HasInfo(selected->give)',
+for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_travel_preflight_blocked()', 'lua_getlocal(vm,&frame,n)',
+             'frame.currentline!=(named(rule)?named_logic_line:logic_line)',
+             'frame.currentline==26&&frame.linedefined==17&&frame.lastlinedefined==29',
+             'plain(vm,list,rule.lines)','lua_type(vm,index)!=LUA_TNUMBER','same_field(vm,st,"logic",list)',
+             'plain(vm,condition,named(rule)?3:2)','field(vm,condition,"name",rule.condition)',
+             'lua_rawgeti(vm,list,int(at))','lua_rawequal(vm,-1,condition)','field(vm,condition,"v1",rule.zone)',
+             'plain(vm,row,3)','flags(vm,row,"infop_check",result.required)','flags(vm,row,"infop_set",result.give)',
+             'plain(vm,lua_gettop(vm),unsigned(expected.size()))','bool(lua_toboolean(vm,-1))!=expected[n].required',
+             'raw(vm,db,"zone_by_name")','wrapper(vm,lua_gettop(vm),target)','same_field(vm,storage,"sr_idle",st)',
+             'field(vm,storage,"ini_filename",rule.config)','same_field(vm,storage,"ini",lua_gettop(vm))',
+             'path_key(ini->fname())!=path_key(effective)','ini->line_count(rule.start)!=rule.lines',
+             'describe(rule,actual)','script_actor!=g_actor->OXRMP_ExistingLuaGameObject()','stock_task_party::detail::zone_current(zone,',
+             'bool(actor.HasInfo(f.name.c_str()))!=f.required','detail::world_flags(*g_actor,r,observed)','detail::active_source(vm,r)',
+             'Level().Objects.net_Find(owner_id)==owner','Level().Objects.net_Find(id)==target',
              'guest.ID()!=pose.id','guest.spatial.node_ptr','solved.step!=step','managed_sleep_zone::detail::same_solved_position(guest.Position(),pose)',
              'managed_sleep_zone::detail::inside(*target,guest.Position())','visit_zone_party(','visit_managed_sensory_party(inspect)','!complete||malformed||!visited||!any||!still()',
-             'cop_cover_callback("xr_logic","pick_section_from_condlist"','cop_cover_callback("xr_logic","switch_to_section"','logic_current(vm,*selected,script_zone,script_actor,id)']:
+             'cop_cover_callback("xr_logic","pick_section_from_condlist"','cop_cover_callback("xr_logic","switch_to_section"',
+             'logic_current(vm,*selected,script_zone,script_actor,target->OXRMP_ExistingLuaGameObject(),owner_id,confirmed)']:
  assert want in n,want
-for forbidden in ['OnReceiveInfo(', 'SetTaskState(', 'GiveGameTaskToActor(', 'lua_pcall(', 'luaL_loadbuffer(', 'SetMoney(']:assert forbidden not in n,forbidden
+for forbidden in ['OnReceiveInfo(', 'SetTaskState(', 'GiveGameTaskToActor(', 'lua_pcall(', 'luaL_loadbuffer(', 'SetMoney(', 'SetPosition(']:
+ assert forbidden not in n,forbidden
 assert 'def("oxrmp_story_party_inside"' in patch and 'stock_story_zone::party_inside(zone,actor)' in runtime
+# Every admitted rule is an explicit current-state contract, not all uses
+# of the same zone or a predicate rewritten globally.
+rows=[
+ ('zaton/zat_b22_stalker_cop_place','sr_idle@1','on_actor_inside','',1,'sr_idle@2',
+  '+zat_b38_disappearance_stalkers_meet_cop_24h_past_give','+zat_b22_stalker_cop_place'),
+ ('zaton/zat_b38_actor_jump_down','sr_idle@1','on_actor_inside','',1,'sr_idle@2',
+  '+zat_b38_disappearance_stalkers_get_out_from_den_of_the_bloodsucker_give','+zat_b38_actor_jump_down'),
+ ('zaton/zat_b20_actor_cross_the_teleport','sr_idle@start','on_actor_inside','',1,'sr_idle@nil','','+zat_b20_plateau_way_done'),
+ ('jupiter/jup_b202_logic','sr_idle@jup_b202_wait_for_actor','on_actor_inside','',5,'',
+  '-jup_b202_actor_find_snag+jup_b202_actor_items_stolen','+jup_b202_actor_find_snag'),
+ ('zaton/zat_b33_logic','sr_idle@zat_b33_pic_habar','on_actor_in_zone2','zat_b33_logic',3,'','-zat_b33_actor_go_down','+zat_b33_actor_go_down'),
+ *[('zaton/zat_b22_logic','sr_idle@'+str(state),'on_actor_in_zone','zat_b22_stalker_medic_identified',count,'sr_idle@6','',
+    '+zat_b38_disappearance_stalkers_deal_with_medic_give+zat_b22_stalker_vampire' if state!=5 else
+    '+zat_b22_stalker_vampire+zat_b38_disappearance_stalkers_deal_with_medic_give') for state,count in [(2,3),(3,2),(4,2),(5,1)]]
+]
 if args.private_input:
  with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
   source=archive.read('scripts/xr_logic.script');assert hashlib.sha1(source).hexdigest()=='f527796a762a0b8ad857609e2a143c5aa139881b'
-  assert source[:31200].count(b'\n')==797 and source[31200:31205]==b' then'
+  for offset,line in [(31200,798),(30281,782)]:assert source[:offset].count(b'\n')==line-1 and source[offset:offset+5]==b' then'
   fallback=s.split('fallback="',1)[1].split('";',1)[0].encode()
-  adapted=source[:31200]+fallback+source[31200:];assert adapted.count(b'\n')==source.count(b'\n')
-  old=source.splitlines();new=adapted.splitlines();assert old[:797]==new[:797] and old[798:]==new[798:]
+  adapted=source[:31200]+fallback+source[31200:]
+  adapted=adapted[:30281]+fallback+adapted[30281:]
+  old=source.splitlines();new=adapted.splitlines();assert len(old)==len(new)
+  assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[782,798]
+  assert b'utils.npc_in_zone(actor, db.zone_by_name[c.v1])' in new[781] and b'oxrmp_story_party_inside(npc,actor)' in new[781]
   assert b'utils.npc_in_zone(actor, npc)' in new[797] and b'oxrmp_story_party_inside(npc,actor)' in new[797]
   assert hashlib.sha1(archive.read('scripts/sr_idle.script')).hexdigest()=='85399254d3dae2e75139af3ec87f0073f853d2e5'
   assert hashlib.sha1(archive.read('scripts/utils.script')).hexdigest()=='08a13b4160ced7150c29397e33be42dd3a5c03e2'
  with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
-  for name,sha,required,give in [('zat_b22_stalker_cop_place','8fa2ead5bfc93a44dea1746bcdaa2a5d70610447','zat_b38_disappearance_stalkers_meet_cop_24h_past_give','zat_b22_stalker_cop_place'),('zat_b38_actor_jump_down','e49bfd37af4de95d7e1de7a33f514ee1c2b9352b','zat_b38_disappearance_stalkers_get_out_from_den_of_the_bloodsucker_give','zat_b38_actor_jump_down')]:
-   source=archive.read('configs/scripts/zaton/'+name+'.ltx');assert hashlib.sha1(source).hexdigest()==sha
-   data=''.join(source.decode('cp1251').split())
-   assert data=='[logic]active=sr_idle@1[sr_idle@1]on_actor_inside={+'+required+'}sr_idle@2%+'+give+'%[sr_idle@2]'
-print('PASS: original exact Zaton restrictor state, actual native guest inside, unchanged actor0 stock condlist/transition (source only)')
+  total={'inside':0,'in_zone':0}
+  pattern=re.compile(r'^on_actor_(inside|in_zone)\d*\s*=')
+  for path in archive.namelist():
+   if not path.startswith('configs/scripts/') or not path.endswith('.ltx'):continue
+   for line in archive.read(path).decode('cp1251').splitlines():
+    match=pattern.match(line.split(';',1)[0].strip())
+    if match:total[match[1]]+=1
+  assert total=={'inside':35,'in_zone':125},total
+  for path,state,condition,zone,count,next_,checks,sets in rows:
+   level,owner=path.split('/')
+   rel='scripts\\\\'+level+'\\\\'+owner+'.ltx'
+   target=zone or owner
+   anchor='"'+level+'","'+owner+'","'+target+'","'+rel+'","'+condition+'","'+state+'","'+next_+'",'+str(count)+','
+   assert anchor in s,anchor
+   source=archive.read('configs/scripts/'+path+'.ltx')
+   actual_hash=hashlib.sha1(source).digest();stamp=0xcbf29ce484222325
+   for byte in source:stamp=((stamp^byte)*1099511628211)&((1<<64)-1)
+   assert '{{'+','.join(f'0x{x:02x}' for x in actual_hash)+'}}' in s and f'0x{stamp:x}' in s,path
+   entries={};section=None
+   for line in source.decode('cp1251').splitlines():
+    line=line.split(';',1)[0].strip()
+    if not line:continue
+    match=re.match(r'\[(.*?)\]',line)
+    if match:section=match[1];entries[section]={}
+    else:
+     key,value=line.split('=',1);entries[section][key.strip()]=''.join(value.split())
+   value=(zone+'|' if zone else '')+('{'+checks+'}' if checks else '')+next_+'%'+sets+'%'
+   assert len(entries[state])==count and entries[state][condition]==value,(path,state)
+   assert not next_ or next_ in entries
+# Reference parser checks the allowed descriptor shape. The actual engine
+# still independently binds the current stock Lua row, not this oracle.
+def parse_descriptor(text,zone,next_):
+ text=''.join(text.split())
+ if zone:
+  if not text.startswith(zone+'|'):return None
+  text=text[len(zone)+1:]
+ match=re.fullmatch(r'(?:\{([+-][A-Za-z0-9_]+(?:[+-][A-Za-z0-9_]+)*)\})?([^%]*)%([+][A-Za-z0-9_]+(?:[+][A-Za-z0-9_]+)*)%',text)
+ if not match or match[2]!=next_:return None
+ out=[]
+ for fields in (match[1] or '',match[3]):
+  flags=re.findall(r'([+-])([A-Za-z0-9_]+)',fields)
+  if len(flags)>8 or len({name for sign,name in flags})!=len(flags) or any(len(name)>128 for sign,name in flags):return None
+  out.append(flags)
+ return tuple(out)
+assert parse_descriptor('zone | {-notyet +ready} sr_idle@next %+shared%', 'zone','sr_idle@next')==([('-', 'notyet'),('+','ready')],[('+','shared')])
+assert parse_descriptor('{+a} %+b%', '', '')==([('+','a')],[('+','b')])
+for text in ['{=actor_has_item(x)} %+b%', '%=teleport_actor(x)%','%+a -b%','%+a +a%','%+a%, %+b%', '%~20%', '%+a% trailing']:
+ assert parse_descriptor(text,'','') is None,text
+assert parse_descriptor('other | %+ok%', 'zone','') is None
+# Shared world prerequisite evaluation; no other actor-owned effect may be
+# synthesized or triggered from the observer. The stock execution is unchanged.
+def admissible(checks,effects,next_,flags,guest_inside,all_current):
+ return all_current and guest_inside and all((v[1:] in flags)==(v[0]=='+') for v in checks) and (bool(next_) or any((v[1:] in flags)!=(v[0]=='+') for v in effects))
+assert admissible(['+stolen','-found'],['+found'],'',{'stolen'},True,True)
+assert not admissible(['+stolen','-found'],['+found'],'',{'stolen','found'},True,True)
+assert not admissible(['+stolen'],['+found'],'',set(),True,True)
+assert not admissible([],['+progress'],'next',set(),True,False)
+print('PASS: nine original exact source-state trigger rules, named and direct zones, one stock flags-only condlist, current native guest cohort (source only)')

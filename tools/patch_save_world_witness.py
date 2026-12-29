@@ -36,7 +36,17 @@ def save_world_edits(engine, checkpoints, extras):
     # The actual original reader already reconstructed and registered all
     # native IDs; check those exact object identities from the same raw file
     # BEFORE ordinary on_register / Lua effects. Never deserialize twice.
-    change(checkpoints,f,'    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());','''    const bool exact_roster=!oxrmp::party_rollback::requires_loaded_roster(source.begin(),source.length()) || (graph().actor() &&
+    change(checkpoints,f,'''    registry().load(source);
+    oxrmp::handoff_runtime::load_chunk(source);
+    oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length());''','''    const bool marked=oxrmp::party_rollback::requires_loaded_roster(source.begin(),source.length());
+    bool exact_story=false;
+    {
+        oxrmp::save_world_witness::StoryReader storyRead(&source,source.begin(),source.length(),marked);
+        registry().load(source);
+        exact_story=storyRead.complete();
+    }
+    oxrmp::handoff_runtime::load_chunk(source);
+    const bool exact_roster=!marked || (exact_story&&graph().actor() &&
         oxrmp::save_world_witness::verify_loaded_registry(source.begin(),source.length(),objects().objects(),graph().actor()->ID));
     oxrmp::party_rollback::local_lineage_loaded(source.begin(),source.length(),exact_roster);''')
     a='            baselineFacts=oxrmp::host_save_baseline::inspect(source_data,source_count);'
@@ -97,7 +107,7 @@ def save_world_edits(engine, checkpoints, extras):
         if (oxrmp_root_redundant)
             continue;''')
     f='alife_registry_container.cpp'
-    change(extras,f,'#include "alife_registry_container.h"','#include "alife_registry_container.h"\n#include "save_world_witness.hpp"')
+    change(extras,f,'#include "alife_registry_container.h"','#include "alife_registry_container.h"\n#include "GameTask.h"\n#include "save_world_witness.hpp"')
     a='''        if constexpr (isSerializable)
             self->Head::save(writer);'''
     change(extras,f,a,'''        if constexpr (isSerializable && std::is_same_v<Head,CGameTaskRegistry>)
@@ -107,3 +117,27 @@ def save_world_edits(engine, checkpoints, extras):
         }
         else if constexpr (isSerializable)
             self->Head::save(writer);''')
+
+    # Exact original reader ranges cover every real task root and info flag,
+    # including dormant/offline owners. The two base serializers are pure
+    # value writes at this pinned revision; compare after all native registry
+    # loading, before ordinary CSE/script on_register callbacks.
+    change(extras,f,'''        if constexpr (isSerializable)
+            self->Head::load(reader);''','''        if constexpr (isSerializable && std::is_same_v<Head,CGameTaskRegistry>)
+            oxrmp::save_world_witness::read_story_registry(reader,oxrmp::save_world_witness::StoryRegistry::tasks,
+                [&]{self->Head::load(reader);});
+        else if constexpr (isSerializable && std::is_same_v<Head,CInfoPortionRegistry>)
+            oxrmp::save_world_witness::read_story_registry(reader,oxrmp::save_world_witness::StoryRegistry::info,
+                [&]{self->Head::load(reader);});
+        else if constexpr (isSerializable)
+            self->Head::load(reader);''')
+    change(extras,f,'    RegistryHelper<CALifeRegistryContainer, TYPE_LIST>::Load(this, file_stream);','''    RegistryHelper<CALifeRegistryContainer, TYPE_LIST>::Load(this, file_stream);
+    oxrmp::save_world_witness::verify_story_registry<CMemoryWriter>(*static_cast<CGameTaskRegistry*>(this),file_stream,
+        oxrmp::save_world_witness::StoryRegistry::tasks,[](const auto& registry){
+            return oxrmp::save_world_witness::story_rows(registry,65535,[](const auto& row){
+                return row.game_task&&row.task_id==row.game_task->m_ID;});
+        });
+    oxrmp::save_world_witness::verify_story_registry<CMemoryWriter>(*static_cast<CInfoPortionRegistry*>(this),file_stream,
+        oxrmp::save_world_witness::StoryRegistry::info,[](const auto& registry){
+            return oxrmp::save_world_witness::story_rows(registry,1048576,[](const auto&){return true;});
+        });''')

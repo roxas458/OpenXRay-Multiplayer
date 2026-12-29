@@ -35,12 +35,21 @@ class Mirror {
     JournalReceiver receiver_;std::optional<bootstrap::Offer> scope_;std::uint32_t sequence_{},epoch_{},highest_revision_{};
 public:
     JournalPtr view()const{return receiver_.complete_book();}
-    bool apply(const bootstrap::Offer& bound,const Frame& f){
+    // OK row runs consume one logical sequence for each original row;
+    // OJ1 legacy observer frames continue to use their unchanged path.
+    bool apply_run(const bootstrap::Offer& bound,const bootstrap::Token& token,std::uint64_t sequence,
+                   const std::vector<JournalPiece>& rows){
+        if(!scope_||!bootstrap::same(*scope_,bound)||!(bound.token==token)||!epoch_||
+           !valid_journal_run(rows)||sequence_>UINT32_MAX-rows.size()||sequence!=sequence_+1)return false;
+        if(!receiver_.append_run(bound.base.level,rows,epoch_))return false;
+        sequence_+=std::uint32_t(rows.size());return true;
+    }
+    bool apply(const bootstrap::Offer& bound,const Frame& f,bool retain_pending=false){
         if(!bootstrap::wire::codec::offer_ok(bound)||bound.basis!=bootstrap::Basis::live_after_save||
            (scope_&&!bootstrap::same(*scope_,bound))||!(bound.token==f.token)||!f.sequence||sequence_==UINT32_MAX||f.sequence!=sequence_+1)return false;
         if(f.part==Part::header){
             if(!f.header.epoch||!(f.header.epoch&1u)||f.header.omitted||f.header.revision<highest_revision_||(epoch_&&epoch_!=f.header.epoch)||
-               !receiver_.begin(bound.base.level,f.header,f.header.epoch))return false;
+               !receiver_.begin(bound.base.level,f.header,f.header.epoch,retain_pending))return false;
             epoch_=f.header.epoch;highest_revision_=f.header.revision;
         }else if(f.part==Part::row){
             if(!epoch_||!receiver_.append(bound.base.level,f.row,epoch_))return false;

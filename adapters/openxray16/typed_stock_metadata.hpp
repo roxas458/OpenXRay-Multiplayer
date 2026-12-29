@@ -55,7 +55,7 @@ inline bool loaded_dialogue(const CPhraseDialog& d,const StaticDialogue& x){
 }
 // Static original graph. Only the exact passive silent-pair hub and the original Kovalsky return-menu may cycle;
 // stock AddPhrase stops recursion on an already inserted original vertex.
-inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog){
+inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml,CONST_XML_NODE node,std::string dialog,bool generic_npc_opening=false){
     if(!node||xml.IsErrored()||!id(dialog)||!same_text(xml.ReadAttrib(node,"id",nullptr),dialog)||
        !absent(xml,node,{"init_func","give_info","disable_info","script_text"})||xml.GetNodesNum(node,"phrase_list")!=1||
        xml.GetNodesNum(node,"caption")>1)return {};
@@ -64,6 +64,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
     const auto count=xml.GetNodesNum(list,"phrase");if(!count||count>stock_kovalsky::node_limit(dialog))return {};
     const auto* caption=xml.Read(node,"caption",0,nullptr);
     stock_dialogue::Graph out{std::move(dialog),caption?caption:"",xml.ReadAttribInt(node,"priority",0),std::move(*have),std::move(*lacks),std::move(*pre),{},topic_actions->empty()?"":topic_actions->front()};
+    out.generic_npc_opening=generic_npc_opening;
     for(std::size_t i=0;i<count;++i){
         const auto n=xml.NavigateToNode(list,"phrase",i);if(!n||!absent(xml,n,{"script_text"})||
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};

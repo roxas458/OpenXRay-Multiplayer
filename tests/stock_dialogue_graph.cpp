@@ -101,6 +101,57 @@ int main(){
             wrong=report;wrong.eligible.erase("1");CHECK(!sd::valid(wrong));
         }
     }
+    {
+        const auto paid=stock_registry_xml::paid_completion_flags(
+            "[paid]\ncondlist_0 = {+paid_end -unpaid} complete %+post%\nreward_money = 10\n"
+            "[free]\ncondlist_0 = {+free_end} complete\n"
+            "[later]\nreward_item = a\ncondlist_0 = {+next_end} complete\n");
+        CHECK(paid==std::set<std::string>({"paid_end","next_end"}));
+        // Source-derived path with an unrelated topic/flag, not one of the
+        // legacy closed quest IDs. The actual pure flag may open a stock
+        // task later; this transaction creates no replacement native task.
+        auto generic=f;generic.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        generic.scope.script=script_dialogue::Person::beard;generic.scope.story=UINT32_MAX;
+        generic.registry_source="gameplay\\dialogs_zaton.xml";
+        generic.graph={"unlisted_native_topic","",0,{"earned"},{"ended"},{},{
+            {"0","Question","Question",{},{},{},"",{"1"},false},
+            {"1","Explain","Explain",{},{},{},"",{"2"},false},
+            {"2","Accept","Accept",{},{},{},"",{"3","4"},false},
+            {"3","Reply","Reply",{"actual_outcome"},{},{},"new_original_lead",{},false},
+            {"4","Other reply","Other reply",{},{"actual_outcome"},{},"different_original_lead",{},false}
+        }};
+        generic.info_reads={{"earned",true},{"ended",false},{"new_original_lead",false},{"actual_outcome",true}};
+        generic.eligible={"0","1","2","3"};generic.effects.clear();
+        int source_index=0,source_data=0;
+        tq::Definition effect{tq::Kind::story,generic.graph.id,"3","new_original_lead",{},{},"Reply",{"actual_outcome"},{},{},
+            {"fixture","fixture","pure_original_info","new_original_lead","0"}};
+        effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
+        effect.passive_roots=std::vector<tq::PassiveRoot>{};generic.effects.emplace("3",effect);
+        CHECK(sd::registry_source_topic(generic.graph)&&sd::registry_source_frame(generic)&&sd::valid(generic));
+        auto wrong=generic;wrong.registry_source.clear();CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.registry_source="gameplay\\edited.xml";CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.graph.nodes[3].action="unknown.lua";CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.info_reads["new_original_lead"]=true;CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.effects.at("3").story_info->unlocks={"hidden"};CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.effects.clear();CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.info_reads["earned"]=false;CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.eligible.erase("3");CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.eligible.insert("4");CHECK(!sd::valid(wrong));
+        sd::Session progress;const auto offer=progress.begin_topics({generic},now);CHECK(offer);
+        const auto initial=progress.choose(generic,offer->token,generic.graph.id,now);
+        CHECK(initial&&initial->next&&!initial->quest&&initial->npc_reply=="Explain");
+        const auto choose=progress.choose(generic,initial->next->token,"2",now);
+        CHECK(choose&&choose->quest&&choose->quest->give_info=="new_original_lead"&&choose->npc_reply=="Reply"&&!choose->next);
+        CHECK(!progress.choose(generic,initial->next->token,"2",now));
+        sd::Graph greeting{"unlisted_native_greeting","",0,{},{},{},{
+            {"0","","",{},{},{},"",{"1"},false},
+            {"1","","",{},{},{},"",{"2"},false},
+            {"2","Greeting","Greeting",{},{},{},"",{},false}
+        }};
+        greeting.generic_npc_opening=true;
+        const auto speakers=sd::roles(greeting);CHECK(speakers&&!speakers->at("2"));
+        greeting.nodes[2].info="would_mutate";CHECK(!sd::roles(greeting));
+    }
     // A managed guest may ask a real side-quest question without inventing
     // a task transaction. Lost eligibility cancels an already displayed row.
     {

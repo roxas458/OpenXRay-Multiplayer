@@ -6,7 +6,7 @@ bool Endpoint::stamp_checkpoint_native_inventory_host(const checkpoint_transfer:
         if(!row)return false;
         auto& inv=row->inventory;inv.stamp.reset();
         const auto ack=p_->checkpoint_inventory_host_ack(*row,Clock::now());const auto value=ri::project(actual_idle);
-        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_active()||ri::box_ready(*value)!=bool(box_edition))return false;
+        if(!ack||!value||actual_idle.status!=na::Status::idle||!value->inventory_known||inv.recovery||p_->native_party_sleep_active()||ri::source_ready(*value)!=bool(box_edition))return false;
         inv.stamp=Impl::CheckpointInventoryPeer::Stamp{*ack,*value,Clock::now(),box_edition};return true;
     }catch(...){return false;}
 }
@@ -25,7 +25,7 @@ bool Endpoint::handle_checkpoint_native_inventory(const checkpoint_transfer::Nat
         if(!p_->checkpoint_inventory_stamp_current(*row,now)||now<pending.at||
            (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(p_->checkpoint_dialogue_blocks_inventory(*row,now)||(p_->checkpoint_load_vote_blocks(*row)||p_->checkpoint_sleep_blocks(*row))||row->gift.busy()))||
            now-pending.at>=std::chrono::milliseconds(na::request_ttl_ms(req.verb))||
-           (req.ordinal&&ri::box_action(req.verb)&&(!pending.box_edition||inv.stamp->box_edition!=pending.box_edition))||
+           (req.ordinal&&ri::source_action(req.verb)&&(!pending.box_edition||inv.stamp->box_edition!=pending.box_edition))||
            (req.ordinal&&(!ri::available(req.verb,inv.stamp->value)||
             (req.verb!=na::Verb::refresh_weapon&&!ri::same_bag(pending.before,inv.stamp->value))))){
             inv.response=Impl::CheckpointInventoryPeer::Completed{pending,na::Outcome{na::Status::denied}};
@@ -110,6 +110,7 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         value.native_echo_activate=value.native_echo_deactivate=value.native_echo_pickup=value.native_medusa_pickup=value.native_medusa_belt=value.native_medusa_unbelt=false;
         value.weapon_pickup_available=value.weapon_cycle_available=value.native_weapon_pickup=value.native_weapon_cycle=false;
         value.weapon_mode_available=value.native_weapon_mode=false;
+        value.shared_quest_pickup_available=value.native_shared_quest_pickup=false;
         value.ammo_pickup_available=false;value.native_ammo_pickup=native_weapon::Ammo::none;value.native_ammo_count=0;
         value.native_discharge=0;value.native_discharge_flight=false;
         return na::valid(value)?std::optional<na::Outcome>{value}:std::nullopt;

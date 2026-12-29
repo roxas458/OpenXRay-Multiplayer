@@ -17,13 +17,13 @@ assert 'xml.GetNodesNum(n,"text")!=1' in metadata and 'xml.Read(n,"text",0,"")' 
 assert 'return stock_dialogue::roles(out)?' in metadata
 assert 'if(!stock_dialogue::roles(g)||typeid(actual)' in metadata
 assert all(x in w for x in ('Person::vano,vano_key,"jupiter","stalker"', 'Person::beard,beard_key,"zaton","stalker"'))
-for x in ('const auto person=registered_story_person(*npc,*owner)', 'npc->GetStartDialog()!=rule->start',
+for x in ('const auto person=registered_story_person(*npc,*owner)', '(rule&&start_name!=rule->start)',
           'metadata::loaded_graph(actual,*graph)', 'sd::info_predicate(*known,reads,flag,true)',
-          'sd::info_predicate(*known,reads,flag,false)', 'stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule->level)',
+          'sd::info_predicate(*known,reads,flag,false)', 'stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule?rule->level:Level().name().c_str())',
           'if(next)return {};next=graph->get(id)', 'sd::info_effect(*chosen)||!chosen->action.empty()',
-          'if(simple_opening()!=registry_opening)return {}', '!sd::registry_topic(proof.script,*graph)'):
+          'if(simple_opening()!=registry_opening)return {}', 'sd::registry_topic(proof.script,*graph)'):
     assert x in a,x
-assert 'person&&a->kind==AgentKind::stalker&&a->section==section_id(person->key)' in read('net/src/native_guest_dialogue_impl.inc')
+assert 'person&&a->section==section_id(person->key)' in read('net/src/native_guest_dialogue_impl.inc')
 # Parse the actual closed C++ metadata in the production admission branch. No
 # original speech, scripts or XML are committed. This verifies the actual pins
 # rather than a second independent set of supposedly matching topology rows.

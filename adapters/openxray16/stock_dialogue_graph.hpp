@@ -1,4 +1,5 @@
 #pragma once
+#include "stock_registry_xml_pins.hpp"
 #include "typed_stock_quest.hpp"
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
@@ -90,7 +91,8 @@ struct Graph{
     std::vector<std::string> have,lacks,conditions;
     std::vector<Node> nodes;
     std::string topic_action{}; // actual stock inert topic-level action (not a spoken phrase action)
-    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,conditions,nodes,topic_action)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.conditions,x.nodes,x.topic_action);}
+    bool generic_npc_opening{}; // actual live start source, never a selectable member topic
+    bool operator==(const Graph& x)const{return std::tie(id,caption,priority,have,lacks,conditions,nodes,topic_action,generic_npc_opening)==std::tie(x.id,x.caption,x.priority,x.have,x.lacks,x.conditions,x.nodes,x.topic_action,x.generic_npc_opening);}
     const Node* get(const std::string& id)const{for(const auto& n:nodes)if(n.id==id)return &n;return nullptr;}
 };
 inline bool flags(const std::vector<std::string>& have,const std::vector<std::string>& lacks){
@@ -573,6 +575,26 @@ inline bool registry_effect_topic(script_dialogue::Person p,const Graph& g){
 inline bool registry_topic(script_dialogue::Person p,const Graph& g){
     return registry_read_only_topic(p,g)||registry_effect_topic(p,g);
 }
+// A static NPC-first greeting can be reviewed without invoking its Lua
+// or inventing a response. Every spoken node must be a terminal NPC line;
+// silent nodes only direct the actual stock predicate-selected path.
+inline std::optional<std::map<std::string,bool>> source_opening_roles(const Graph& g){
+    if(!g.generic_npc_opening||g.priority<0||!g.topic_action.empty()||
+       !std::all_of(g.conditions.begin(),g.conditions.end(),world_condition_name))return {};
+    const auto* entry=g.get("0");if(!entry)return {};
+    std::map<std::string,bool> parity;std::set<std::string> active;
+    const auto visit=[&](auto&& self,const Node& n,bool member)->bool{
+        if(active.count(n.id))return false;
+        const auto known=parity.find(n.id);if(known!=parity.end())return known->second==member;
+        if(info_effect(n)||!n.action.empty()||n.finalizer||
+           !std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name)||
+           (n.text.empty()?n.next.empty():(member||!n.next.empty())))return false;
+        parity.emplace(n.id,member);active.insert(n.id);
+        for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child,!member))return false;}
+        active.erase(n.id);return true;
+    };
+    return visit(visit,*entry,false)&&parity.size()==g.nodes.size()?std::optional<std::map<std::string,bool>>(std::move(parity)):std::nullopt;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
@@ -595,6 +617,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     // actor-choice hub deliberately refuses that form. Both the installed
     // XML parser and loaded native CPhrase verification must reach this
     // specialized branch before the ordinary silent-node route.
+    if(g.generic_npc_opening)return source_opening_roles(g);
     if(registry_start_id(g.id))return registry_start_roles(g); // NPC-only, read/verify outside the topic catalogue
     if(has_silent_nodes(g)&&g.id!=stock_pripyat_start::evacuation)return pure_hub_roles(g);
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
@@ -621,6 +644,26 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     }
     return parity;
 }
+// Generic registry lane: use the loaded, vanilla, actor-first source graph
+// itself. No topic name is a whitelist. Unsupported Lua, multi-give,
+// disable-info, staged effects, random replies and hidden actions are not
+// silently converted to successful choices.
+inline bool registry_source_topic(const Graph& g){
+    if(g.generic_npc_opening||registry_start_id(g.id)||!g.topic_action.empty()||!g.conditions.empty()||has_silent_nodes(g))return false;
+    const auto parity=roles(g);if(!parity)return false;
+    std::set<std::string> active,done;
+    const auto visit=[&](auto&& self,const Node& n)->bool{
+        if(active.count(n.id))return false;
+        if(done.count(n.id))return true;
+        active.insert(n.id);
+        if(n.finalizer||!n.action.empty()||!n.conditions.empty()||!n.disable.empty()||!n.more_info.empty()||
+           (!n.info.empty()&&!n.next.empty()&&(!parity->at(n.id)||!pure_closing_replies(g,n))))return false;
+        for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
+        active.erase(n.id);done.insert(n.id);return true;
+    };
+    const auto* root=g.get("0");
+    return root&&parity->at("0")&&visit(visit,*root)&&done.size()==g.nodes.size();
+}
 using InfoFlags=std::set<std::string>;
 using InfoReads=std::map<std::string,bool>;
 // Deliberately separate immutable canonical info from personal supplies. The
@@ -645,7 +688,41 @@ struct Frame{
     // Only the original already-committed intermediate choices of this
     // local active visit can keep a no-longer-initially-offered topic open.
     std::set<std::string> resumed_gives{};
+    // Empty for the previous exact legacy registry policy. Populated only by
+    // the native provider's mounted-source hash check; never a wire field.
+    std::string registry_source{};
 };
+inline bool registry_source_frame(const Frame& f){
+    if(!f.scope.managed||f.scope.script==script_dialogue::Person::none||f.registry_source.empty()||
+       !stock_registry_xml::source(f.registry_source)||!registry_source_topic(f.graph)||!f.passive_closes.empty()||
+       !f.resumed_gives.empty()||!f.reviewed.empty()||f.bags.counterparty)return false;
+    const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
+        bool all=true;
+        for(const auto& id:required){const auto it=f.info_reads.find(id);if(it==f.info_reads.end())return {};all=all&&(it->second==expected);}
+        return all;
+    };
+    const auto h=reads(f.graph.have,true),l=reads(f.graph.lacks,false);
+    if(!h||!*h||!l||!*l)return false;
+    const auto parity=roles(f.graph);if(!parity)return false;
+    std::size_t expected_effects=0;
+    for(const auto& n:f.graph.nodes){
+        const auto have=reads(n.have,true),lacks=reads(n.lacks,false);
+        if(!have||!lacks||bool(f.eligible.count(n.id))!=(*have&&*lacks))return false;
+        if(!f.eligible.count(n.id))continue;
+        // Multiple authored conditional answers are fine when the current
+        // canonical flags choose exactly one. Never replace a stock random
+        // or ambiguous choice with an invented deterministic outcome.
+        if(parity->at(n.id)&&!n.next.empty()&&std::count_if(n.next.begin(),n.next.end(),
+            [&](const auto& reply){return f.eligible.count(reply)!=0;})!=1)return false;
+        if(n.info.empty())continue;
+        const auto present=f.info_reads.find(n.info);const auto effect=f.effects.find(n.id);
+        if(present==f.info_reads.end()||present->second||effect==f.effects.end())return false;
+        const auto& d=effect->second;
+        if(!tq::registry_pure_effect(d)||d.dialogue!=f.graph.id||d.phrase!=n.id||d.give_info!=n.info||d.have!=n.have||d.lacks!=n.lacks)return false;
+        ++expected_effects;
+    }
+    return expected_effects==f.effects.size();
+}
 // Only an actor-initiated, wholly spoken inquiry unlocked by the canonical
 // campaign. Check the original graph, not merely an empty derived effect
 // list: an unimplemented item transfer is not a harmless conversation.
@@ -768,8 +845,10 @@ inline bool flag_closing_frame(const Frame& f){
         effect->second.give_info==give&&stageable(effect->second);
 }
 inline bool valid(const Frame& f){
-    if(registry_start_id(f.graph.id))return false; // never a member option
-    if(f.scope.script!=script_dialogue::Person::none){
+    if(registry_start_id(f.graph.id)||f.graph.generic_npc_opening)return false; // never a member option
+    if(!f.registry_source.empty()){
+        if(!registry_source_frame(f))return false;
+    }else if(f.scope.script!=script_dialogue::Person::none){
         if(!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty)return false;
         if(registry_effect_topic(f.scope.script,f.graph)){
             const auto* rule=script_dialogue::commit_rule(f.scope.script,f.graph.id);
@@ -897,7 +976,7 @@ inline std::optional<std::string> opening_text_key(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }

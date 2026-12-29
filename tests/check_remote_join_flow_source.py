@@ -62,3 +62,9 @@ assert transfer_ms<hard_ms and transfer_ms<menu_ms, (transfer_ms, hard_ms, menu_
 assert menu_ms==hard_ms and 'now-started_>=absolute_ms' in s
 assert 'slow sustained checkpoint transfer' in f
 print('REMOTE_JOIN_FLOW_SOURCE_OK explicit masked invite, exact offer/auth/content/staging, no gameplay grant')
+# MSVC's future shared state assigns the result: the verified receipt is
+# deliberately move-construct-only. Move one unique owner over the worker
+# boundary without making the immutable receipt assignable/copyable.
+assert 'std::future<std::unique_ptr<cp::VerifiedImport>> work_' in probe
+assert 'std::make_unique<cp::VerifiedImport>(std::move(*checked))' in probe
+assert 'std::in_place,std::in_place,std::move(*checked)' in probe

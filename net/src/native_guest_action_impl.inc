@@ -289,6 +289,7 @@ bool action_verb_current(ENetPeer* peer,const Probe& p,Clock::time_point now,nat
     namespace na=native_guest_action;
     if(na::subscription(verb))return true;
     if(na::corpse_gear_verb(verb))return false; // only the signed OI exact source edition may admit this operation
+    if(na::shared_quest_pickup_verb(verb))return false; // signed native OI only
     if(na::weapon_mode_verb(verb))return false; // authenticated native remote owner only
     if(verb==na::Verb::refresh_weapon)return bool(action_caps(peer,p,now)&na::refresh_weapon_cap);
     if(independent_medicine_verb(verb)){

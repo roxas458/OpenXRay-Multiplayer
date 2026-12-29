@@ -922,6 +922,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_M){inventory_actions_.key(na::Verb::take_box_bandage,down);return;}
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
         if(key==SDL_SCANCODE_0){inventory_actions_.jacket_key(down);return;}
+        if(key==SDL_SCANCODE_F){inventory_actions_.shared_pickup_key(down);return;}
         if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
         if(key==SDL_SCANCODE_G){inventory_actions_.ammo_pickup_key(down);return;}
         if(key==SDL_SCANCODE_F11){inventory_actions_.weapon_cycle_key(down);return;}
@@ -930,7 +931,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_RIGHTBRACKET){inventory_actions_.echo_key(down);return;}
         if(key==SDL_SCANCODE_SEMICOLON){inventory_actions_.medusa_key(down);return;}
         if(key==SDL_SCANCODE_LEFTBRACKET){inventory_actions_.medusa_belt_key(down);return;}
-        const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_K?na::Verb::use_bandage:key==SDL_SCANCODE_F?na::Verb::pickup_medkit:
+        const auto verb=key==SDL_SCANCODE_H?na::Verb::use_medkit:key==SDL_SCANCODE_K?na::Verb::use_bandage:
             key==SDL_SCANCODE_DELETE?na::Verb::drop_medkit:key==SDL_SCANCODE_INSERT?na::Verb::drop_bandage:key==SDL_SCANCODE_N?na::Verb::pickup_bandage:
             key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}
@@ -1200,7 +1201,7 @@ public:
                         sleep_vote_->vote==Vote::committed?journal_view::tr(ru,"SHARED SLEEP: completed",u8"ОБЩИЙ СОН: завершён"):
                         journal_view::tr(ru,"SHARED SLEEP: cancelled",u8"ОБЩИЙ СОН: отменён");
                     const auto label=journal_view::font_bytes(text,font->IsMultibyte(),ru);
-                    font->SetColor(0xffffd78b);font->Out(20,load_vote_?175:155,"%s | %u h",label.c_str(),unsigned(sleep_vote_->hours));
+                    font->SetColor(0xffffd78b);font->Out(20.f,load_vote_?175.f:155.f,"%s | %u h",label.c_str(),unsigned(sleep_vote_->hours));
                 }
 #endif
                 font->SetColor(old);

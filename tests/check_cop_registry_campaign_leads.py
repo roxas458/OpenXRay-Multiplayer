@@ -40,8 +40,8 @@ assert 'flags->count(registry_rule->required)&&!flags->count(registry_rule->flag
 assert '(!registry_rule->other_have||flags->count(registry_rule->other_have))' in native
 assert 'result->quest->give_info==rule.flag' in fixture and 'wrong.info_reads.erase(rule.required)' in fixture
 assert 'wrong.info_reads[rule.flag]=true' in fixture and 'wrong.effects.at("1").passive_roots->front().id="unrelated"' in fixture
-assert 'capability=0x4f435044u' in read("core/include/oxrmp/checkpoint_transfer.hpp")
-assert '"OXRMP-REMOTE-MEMBER-OCPD-v1"' in read("core/src/remote_member_auth.cpp")
+assert 'capability=0x4f435045u' in read("core/include/oxrmp/checkpoint_transfer.hpp")
+assert '"OXRMP-REMOTE-MEMBER-OCPE-v1"' in read("core/src/remote_member_auth.cpp")
 if '--private-input' in sys.argv:
     data = Path(sys.argv[sys.argv.index('--private-input') + 1])
     with zipfile.ZipFile(data / 'configs.zip') as archive:

@@ -51,6 +51,7 @@
 #include "managed_shelter_native.hpp"
 #include "stock_task_party_native.hpp"
 #include "stock_story_zone_native.hpp"
+#include "stock_task_grant_native.inc"
 #include "native_combat_capture.hpp"
 #include "peer_identity_native.hpp"
 #include "native_npc_perception_capture.hpp"

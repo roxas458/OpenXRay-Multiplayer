@@ -30,6 +30,6 @@ recipe=read(A+'managed_pm_recipe.hpp');ordered(recipe,'const auto* primary=nativ
 assert 'if(!native_weapon::private_cartridge_index(selected)||!s)return {}' in read(A+'managed_stock_cartridge.hpp')
 assert 'weapon.IsScopeAttached()?1u:0u' in read(A+'managed_weapon_visual_native.hpp') and 'if(cfg==1)continue;' in read(A+'loadout_projection.hpp')
 wire=read('core/include/oxrmp/native_guest_action.hpp');ordered(wire,'const bool sixth_reserve=r.value.weapon.reserves[5]!=0','start(sixth_reserve?26:mode_extension?25','if(mode_extension||sixth_reserve)c::put',
-        'if(sixth_reserve)c::put(b,r.value.weapon.reserves[5],2)','ack=read(d,n,26)','sixth_reserve?2:0','if((!flags&&!sixth_reserve)||flags>3)','out.value.weapon.reserves[5]=std::uint16_t(r.get(2))','if(!out.value.weapon.reserves[5])return {}')
+        'if(sixth_reserve)c::put(b,r.value.weapon.reserves[5],2)','ack=read(d,n,26)','sixth_reserve?2:0','if((!flags&&!sixth_reserve)||flags>15)','out.value.weapon.reserves[5]=std::uint16_t(r.get(2))','if(!out.value.weapon.reserves[5])return {}')
 assert 'const auto sixth_bytes=p::encode(*fox,{2,mixed})' in read('tests/personal_pm_condition.cpp') and 'const auto ov26_read=na::wire::receipt' in read('tests/native_guest_action.cpp')
 print('NATIVE_SCOPED_WEAPON_SOURCE_OK exact original SVD/SVU native classes, fixed authored game scope, sixth original single-section owned stock box and OV26; existing single-edge stock path, no new zoom/addon/automatic admission')

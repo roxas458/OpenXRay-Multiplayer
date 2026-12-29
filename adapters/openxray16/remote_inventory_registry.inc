@@ -329,6 +329,20 @@ native_guest_action::Outcome remote_inventory_outcome(Row& r,const personal::Sta
     value.weapon_mode_available=!worn&&!p.wound_medicine_.active()&&r.managed->ruck->can_cycle_weapon_mode(actual,
         [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& birth){return owned_supply(r,e,t,birth);});
     if(!worn&&!p.wound_medicine_.active())remote_box_readiness(r,actual,step,value);
+    if(!active.inventory_medkit&&!active.inventory_drop&&!active.inventory_pickup&&!active.host_menu_transfer&&!active.host_credit&&managed_pickup_origin(r)){
+        // The original Lua identity/marker witness is intentionally bounded.
+        // On press, begin() re-borrows the exact current offered object.
+        const auto now=managed_action_now();
+        if(!active.shared_quest_probe_at||now<active.shared_quest_probe_at||now-active.shared_quest_probe_at>=200){
+            const auto quest=stock_quest_pickup::offer(*r.participant->actor_);
+            if(!quest||!active.shared_quest_offer||!active.shared_quest_offer->same(*quest)){
+                active.shared_quest_offer.reset();
+                if(quest&&active.box_edition!=UINT64_MAX){++active.box_edition;active.shared_quest_offer=*quest;}
+            }
+            active.shared_quest_probe_at=now;
+        }
+    }else{active.shared_quest_offer.reset();active.shared_quest_probe_at=0;}
+    value.shared_quest_pickup_available=bool(active.shared_quest_offer);
     return na::valid(value)?value:na::Outcome{na::Status::recovery};
 }
 native_guest_action::Outcome remote_inventory_fault(Row& r){
@@ -923,21 +937,39 @@ void remote_inventory_frame(Row& r,u64 step){
     namespace na=native_guest_action;
     auto receipt=remote_inventory_receipt(r);if(!receipt)return;
     auto& active=*r.managed->remote_active;
+    const auto role=r.managed->role_life.mark();
+    // The global stock custody gate is closed until the exact original
+    // actor0 ownership event settles. Poll this owner before the ordinary
+    // context fence; no second guest can start an acquisition while held.
+    if(stock_quest_pickup::owns(role)){
+        const auto status=stock_quest_pickup::observe(role);
+        if(status==stock_quest_pickup::Result::pending)return;
+        const auto after=status==stock_quest_pickup::Result::delivered?remote_inventory_capture(r,step):std::nullopt;
+        if(!after||!active.shared_quest_before||!typed_stock_quest::same_visit_assets(*active.shared_quest_before,*after,true)||
+           after->belt!=active.shared_quest_before->belt){
+            active.inventory_receipt=remote_inventory_fault(r);
+        }else{
+            auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);
+            value.native_shared_quest_pickup=true;active.inventory_receipt=na::valid(value)?value:remote_inventory_fault(r);
+        }
+        active.shared_quest_before.reset();
+        if(endpoint_.complete_checkpoint_native_inventory(*receipt,r.lease,*active.inventory_receipt))active.inventory_receipt.reset();
+        return;
+    }
     const auto before=remote_inventory_context()?remote_inventory_capture(r,step):std::nullopt;
     if(!before||!acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact)){
         // Revoke the old provider stamp, not an already completed outcome.
-        active.box_offer.reset();active.box_probe_at=0;
+        active.box_offer.reset();active.box_probe_at=0;active.shared_quest_offer.reset();active.shared_quest_probe_at=0;
         (void)endpoint_.stamp_checkpoint_native_inventory_host(*receipt,r.lease,{na::Status::denied});return;
     }
     const auto readiness=remote_inventory_outcome(r,*before,step,na::Status::idle);
     if(!endpoint_.stamp_checkpoint_native_inventory_host(*receipt,r.lease,readiness,
-        remote_native_inventory::box_ready(readiness)?active.box_edition:0))return;
+        remote_native_inventory::source_ready(readiness)?active.box_edition:0))return;
     if(active.inventory_receipt){
         if(endpoint_.complete_checkpoint_native_inventory(*receipt,r.lease,*active.inventory_receipt))active.inventory_receipt.reset();
         return;
     }
     if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop)return;
-    const auto role=r.managed->role_life.mark();
     const bool handled=endpoint_.handle_checkpoint_native_inventory(*receipt,r.lease,[&](const na::Accepted& accepted)->na::Outcome{
         if(!r.managed->role_life.mark().same(role)||!remote_inventory_ack(r,accepted,step,true)||!remote_inventory_context())return {na::Status::stale};
         const auto now=remote_inventory_capture(r,step);if(!now||!(*now==*before))return {na::Status::stale};
@@ -945,6 +977,12 @@ void remote_inventory_frame(Row& r,u64 step){
         if(verb==na::Verb::subscribe)return readiness;
         if(verb==na::Verb::refresh_weapon)return remote_inventory_outcome(r,*now,step,na::Status::applied);
         if(!remote_native_inventory::available(verb,readiness))return remote_inventory_outcome(r,*now,step,na::Status::denied);
+        if(na::shared_quest_pickup_verb(verb)){
+            if(!remote_inventory_peers(r,step)||!managed_pickup_origin(r)||!active.shared_quest_offer||!stock_quest_pickup::begin(*r.participant->actor_,role,*active.shared_quest_offer))
+                return remote_inventory_outcome(r,*now,step,na::Status::denied);
+            active.shared_quest_before=*now;active.shared_quest_offer.reset();active.shared_quest_probe_at=0;
+            return {na::Status::pending};
+        }
         if(verb==na::Verb::fire_pm_flight)return remote_pm_discharge(r,*now,step,accepted);
         if(verb==na::Verb::reload_pm||verb==na::Verb::equip_pm||verb==na::Verb::holster_pm||verb==na::Verb::cycle_weapon||na::weapon_mode_verb(verb)||na::jacket_active_verb(verb)||na::echo_active_verb(verb)||na::medusa_belt_verb(verb))return remote_inventory_gear(r,*now,step,verb);
         if(remote_native_inventory::drop_supply(verb))return remote_inventory_drop_begin(r,*now,step,verb);

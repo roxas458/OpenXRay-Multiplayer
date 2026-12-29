@@ -18,11 +18,13 @@ def task_observation_edits(engine):
     // when observing a canonical actor-0 registry or its absence.
     const vGameTasks* OXRMP_TaskRows() const noexcept { return m_gametasks; }''')
     change('GametaskManager.cpp','#include "GametaskManager.h"',
-           '#include "GametaskManager.h"\n#include "stock_quest_events.hpp"\n#include "stock_task_party_scope.hpp"')
+           '#include "GametaskManager.h"\n#include "stock_quest_events.hpp"\n#include "stock_task_party_scope.hpp"\n#include "stock_task_grant.hpp"')
     change('GametaskManager.cpp','CGameTaskManager::~CGameTaskManager()\n{',
            'CGameTaskManager::~CGameTaskManager()\n{\n    oxrmp::stock_quest::events::owner().forget(this);')
+    change('GametaskManager.cpp','    t->CommitScriptHelperContents();','''    auto oxrmp_grant=oxrmp::stock_task_grant::begin(this,t,timeToComplete,bCheckExisting,timer_ttl);
+    t->CommitScriptHelperContents();''')
     change('GametaskManager.cpp','    t->ChangeStateCallback();\n\n    return t;',
-           '    t->ChangeStateCallback();\n\n    oxrmp::stock_quest::events::owner().mark(this);\n    return t;')
+           '    t->ChangeStateCallback();\n\n    oxrmp::stock_task_grant::finish(oxrmp_grant,this,t);\n    oxrmp::stock_quest::events::owner().mark(this);\n    return t;')
     change('GametaskManager.cpp','''    if (CurrentGameUI())
         CurrentGameUI()->UpdatePda();
 }

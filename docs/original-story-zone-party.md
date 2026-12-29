@@ -1,9 +1,47 @@
-# Original shared disappearance quest restrictors
+# Original shared campaign restrictors
 
-The original Zaton `zat_b22_stalker_cop_place` and `zat_b38_actor_jump_down` restrictors use a pure one-condition `sr_idle` state transition after their original story prerequisites. A verified active native guest can now satisfy that **positive** physical condition using the same stock position/shape test as the host. This enables progress when the guest, rather than actor zero, reaches the relevant original meeting point or the original escape-path trigger.
+A verified active native guest can satisfy a positive physical story
+predicate using the same stock position/shape test as the host. This
+supports both the original direct `on_actor_inside` and named-zone
+`on_actor_in_zone[digits]` branches of `xr_logic.script`, including
+conditions within a multi-condition active `sr_idle` scheme.
 
-The original `xr_logic.script` host condition stays first. The additional read-only predicate is inserted before `then` on exact original line 798, preserving every original line and leaving subsequent ordinary `pick_section_from_condlist(actor,npc,...)` and `switch_to_section` untouched. In particular actor zero is still the canonical world story owner, and stock logic, not the adapter, gives the original flag and changes the real active scheme.
+The adapter does not hardcode the original info portions or perform the
+quest effects. It derives the bounded positive-effects descriptor from
+the source-pinned, actually mounted native ini row and independently
+compares its destination, signed requirements and complete effect list
+with the actual currently parsed Lua condlist. Randomness, arbitrary
+functions, alternatives, nonpositive effects and unknown syntax fail
+closed. The exact stock owner, named target, Lua wrappers, active scheme,
+current source/section, pristine owner/world, and the complete currently
+solved native guest cohort all have to agree.
 
-The native fallback admits only these two exact owner-supplied original configurations on Zaton and an actual original `sr_idle` update at its exact loaded Lua source/callsite. It verifies the current active Lua storage, original one-row parsed condition and pure positive flag, actual native `ini_file` binding and empty destination section, canonical original restrictor and geometry, actual living solved native participant cohort, and absence of conflicting recovery/story/checkpoint writes. It refuses unknown or modified source, incomplete actors, arbitrary calls, actor inventory/health effects, negative outside tests, teleport/cutscene effects, and unrelated restrictors. The original source and data archives are not shipped.
+Both original actor0 predicates remain first. Only the fallback boolean
+is inserted before `then` at stable original lines 782 and 798. The
+original `pick_section_from_condlist` and `switch_to_section` still do
+all flag changes and transitions exactly once, under their original stock
+ordering. No additional reward, item, timer, spawn, cutscene or teleport
+is produced by this adapter.
 
-These are two real original world progression predicates, not a general replacement of story scripts. Source verification includes the exact private script ranges, hashes and source conditions; Windows compilation and the actual campaign runtime have not been tested in this source-only stage.
+The supplied original 1.6.02 configurations contain 35 direct positive
+inside conditions and 125 positive named-zone conditions. Much of that
+catalog is actor-specific (teleports, cutscenes, puzzles, tutorial UI,
+health, inventory, hostility or reversible actor-presence flags). A
+generic any-player rewrite would incorrectly trigger actor0 effects.
+The present source-state safety anchors admit nine reviewed stock rows:
+
+* Disappearance: two original direct triggers and four original named
+  medic-location investigation states.
+* Plateau: the original armed arrival trigger, not the teleport itself.
+* Snag's stolen-equipment search: a stock shared information pulse after
+  the actual original stolen-equipment prerequisite.
+* The subterranean package approach: a stock shared location flag, not
+  the later separately scripted encounter or reward.
+
+These anchors refer to exact owner-supplied configuration hashes and
+original active sections, not custom quest definitions. Other uses of
+the same zone and all negative/outside conditions remain unmodified.
+The source checks optionally inspect the private script/config archives
+and verify all nine descriptions and both insertion lines. Raw game
+resources are not distributed. Windows compilation and campaign
+playthrough are still acceptance gates.

@@ -778,8 +778,33 @@ int main(){
     forged_mode=mode_applied;forged_mode.value.weapon.reserves[4]=1;CHECK(!remote_native_inventory::follows(mode_request,forged_mode,mode_before));
     forged_mode=mode_applied;forged_mode.value.native_discharge=1;CHECK(na::wire::encode(forged_mode).empty());
     auto bad25=ov25;bad25.back()=0;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
-    bad25=ov25;bad25.back()=4;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
+    bad25=ov25;bad25.back()=16;CHECK(!na::wire::receipt(bad25.data(),bad25.size()));
     CHECK(!na::wire::receipt(ov25.data(),ov25.size()-1)&&na::wire::encode(mode22)==mode22_bytes);
+    // Signed exact actor0 stock quest pickup is intentionally not an
+    // independent private bag grant. Wrong ordinal/cross-verb receipts,
+    // fabricated success or a second benefit cannot satisfy it.
+    auto quest_before=mode_before;quest_before.shared_quest_pickup_available=true;
+    const na::Request quest_request{ack,na::Verb::pickup_shared_quest,121};
+    CHECK(remote_native_inventory::available(quest_request.verb,quest_before));
+    const auto quest_ready=remote_native_inventory::receipt(ack,0,quest_before);
+    const auto quest_ready_bytes=na::wire::encode(quest_ready);
+    const auto quest_ready_read=na::wire::receipt(quest_ready_bytes.data(),quest_ready_bytes.size());
+    CHECK(quest_ready_read&&quest_ready_read->value.shared_quest_pickup_available);
+    auto quest_after=remote_native_inventory::receipt(ack,121,quest_before);
+    quest_after.value.status=na::Status::applied;quest_after.value.native_shared_quest_pickup=true;quest_after.value.shared_quest_pickup_available=false;
+    const auto quest_bytes=na::wire::encode(quest_after);
+    const auto quest_read=na::wire::receipt(quest_bytes.data(),quest_bytes.size());
+    CHECK(quest_read&&remote_native_inventory::follows(quest_request,*quest_read,quest_before));
+    CHECK(!na::matches_verb(na::Verb::pickup_medkit,quest_after.value));
+    auto forged_quest=quest_after;forged_quest.value.native_shared_quest_pickup=false;
+    CHECK(!remote_native_inventory::follows(quest_request,forged_quest,quest_before));
+    forged_quest=quest_after;forged_quest.value.medkits++;
+    CHECK(!remote_native_inventory::follows(quest_request,forged_quest,quest_before));
+    forged_quest=quest_after;forged_quest.value.native_weapon_mode=true;
+    CHECK(na::wire::encode(forged_quest).empty());
+    panel.clear();panel.focus(true);panel.update(quest_before,true);panel.shared_pickup_key(true);
+    CHECK(panel.take()==na::Verb::pickup_shared_quest);
+    panel.update(quest_after.value,true);panel.shared_pickup_key(true);CHECK(!panel.take());
     auto one_mode=mode_before;one_mode.weapon.section=nw::Section::fort;one_mode.weapon.capacity=12;one_mode.weapon.rounds=4;one_mode.weapon.fire_mode=0;one_mode.weapon.reserve=one_mode.weapon.reserves[0];
     CHECK(!na::valid(one_mode)); // cannot grant mode control to a single-mode row
     panel.clear();panel.focus(true);panel.update(mode_before,true);panel.weapon_mode_key(true);CHECK(panel.take()==na::Verb::cycle_weapon_mode);

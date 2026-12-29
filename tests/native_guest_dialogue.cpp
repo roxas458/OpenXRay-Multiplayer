@@ -34,7 +34,7 @@ int main(){
         CHECK(decoded&&decoded->value==first&&packet.size()>nd::wire::header+17+14);
         auto wrong=packet;wrong[nd::wire::header+17+14]=0xff;
         CHECK(!nd::wire::reply(wrong.data(),wrong.size()));
-        for(const auto person:{script_dialogue::Person::vano,script_dialogue::Person::beard}){
+        for(const auto person:{script_dialogue::Person::vano,script_dialogue::Person::beard,script_dialogue::Person::registered}){
             auto next=first;next.contact.script=person;
             CHECK(nd::valid(next)&&!(next.contact==first.contact));
             const auto v=nd::wire::encode(nd::Reply{ack,8,11,next});
@@ -43,11 +43,11 @@ int main(){
         }
         for(std::size_t end=0;end<packet.size();++end)CHECK(!nd::wire::reply(packet.data(),end));
         nd::Outcome speech{nd::Status::closed,scripted,0,{},"Ask","Reply"};
-        CHECK(nd::valid(speech));speech.status=nd::Status::committed;CHECK(!nd::valid(speech));
+        CHECK(nd::valid(speech));speech.status=nd::Status::committed;CHECK(nd::valid(speech));
         speech.status=nd::Status::spoken;speech.token=77;speech.options={"Next"};speech.wallet=nd::WalletDelta{10,false};
         CHECK(!nd::valid(speech));
         nd::Event event{ack,9,3,scripted,"Ask","Reply",false};
-        CHECK(nd::valid(event));event.committed=true;CHECK(!nd::valid(event));
+        CHECK(nd::valid(event));event.committed=true;CHECK(nd::valid(event));
         event.contact.script=script_dialogue::Person::vano;CHECK(nd::valid(event));
         event.contact.script=script_dialogue::Person::beard;CHECK(nd::valid(event));event.speaker=1;CHECK(!nd::valid(event));
         event.speaker=3;event.npc_reply.clear();CHECK(!nd::valid(event));
@@ -57,7 +57,9 @@ int main(){
         auto forbidden= speech;forbidden.wallet=nd::WalletDelta{10,false};CHECK(!nd::valid(forbidden));
         forbidden=speech;forbidden.npc_reply.clear();CHECK(!nd::valid(forbidden));
         forbidden=speech;forbidden.contact.script=script_dialogue::Person::vano;CHECK(nd::valid(forbidden));
-        forbidden.contact.script=script_dialogue::Person::kovalsky;CHECK(!nd::valid(forbidden));
+        forbidden.contact.script=script_dialogue::Person::kovalsky;CHECK(nd::valid(forbidden));
+        forbidden.contact.script=script_dialogue::Person::registered;CHECK(nd::valid(forbidden));
+        forbidden.contact.story=61;CHECK(!nd::valid(forbidden));
         event.committed=false;event.speaker=1;CHECK(!nd::valid(event));
     }
     nd::Outcome action{nd::Status::spoken,npc,123,{"Yes","No"},"Ask","Can you help?"};

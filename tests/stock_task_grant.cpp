@@ -1,0 +1,42 @@
+#include "stock_task_grant.hpp"
+#include <iostream>
+using namespace oxrmp;
+namespace g=stock_task_grant;
+#define CHECK(x) do{if(!(x)){std::cerr<<"stock task grant failure "<<__LINE__<<'\n';return 1;}}while(false)
+int main(){
+    int actor{},manager{},registry{},old{},body{},other{};
+    const g::Scope scope{{{{1,2},{3,4}},7,19,3,&actor,&registry},&manager,2,0};
+    g::Snapshot before{scope,{{"finished_before",&old,10,QuestPhase::completed}}};
+    const g::Root root{"original_task",&body,20,QuestPhase::active};
+    auto after=before;after.roots.push_back(root);
+    g::Pass a(before,&body,root.id);CHECK(a.valid());
+    const auto proof=a.finish(after);CHECK(proof);
+    CHECK(!a.finish(after)); // no replay
+    auto repeated=before;repeated.roots[0].id=root.id;
+    g::Pass repeat(repeated,&body,root.id);
+    auto repeat_after=repeated;repeat_after.roots.push_back(root);
+    CHECK(repeat.valid()&&repeat.finish(repeat_after)); // legitimate completed edition does not block a new one
+    repeated.roots[0].phase=QuestPhase::active;
+    g::Pass duplicate(repeated,&body,root.id);CHECK(!duplicate.valid());
+    {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots.back().id="other_task";CHECK(!p.finish(wrong));}
+    {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots.back().native=&other;CHECK(!p.finish(wrong));}
+    {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots[0].phase=QuestPhase::active;CHECK(!p.finish(wrong));}
+    {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots.push_back({"also_added",&other,21,QuestPhase::active});CHECK(!p.finish(wrong));}
+    {g::Pass p(before,&body,root.id);auto wrong=after;++wrong.scope.load;CHECK(!p.finish(wrong));}
+    {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots.pop_back();CHECK(!p.finish(wrong));}
+    const auto now=g::Clock::time_point{}+std::chrono::seconds(1);
+    const auto verify=[](const auto&){return true;};
+    g::Ledger ledger;const auto cursor=ledger.cursor(scope,now);
+    CHECK(ledger.publish(*proof,now)&&!ledger.publish(*proof,now));
+    CHECK(!ledger.consume(cursor,after,root.id,now,[](const auto&){return false;})); // Lua row not yet bound
+    CHECK(!ledger.consume(cursor,after,"other_task",now,verify));
+    CHECK(!ledger.consume(ledger.cursor(scope,now),after,root.id,now,verify)); // older than witness cursor
+    auto wrong=after;++wrong.scope.scene;
+    CHECK(!ledger.consume(cursor,wrong,root.id,now,verify));
+    CHECK(ledger.consume(cursor,after,root.id,now,verify)&&!ledger.consume(cursor,after,root.id,now,verify));
+    CHECK(ledger.publish(*proof,now));
+    CHECK(!ledger.consume(cursor,after,root.id,now+std::chrono::seconds(30),verify));
+    CHECK(ledger.publish(*proof,now+std::chrono::seconds(31)));
+    const auto newer=ledger.cursor(wrong.scope,now+std::chrono::seconds(31));
+    CHECK(!ledger.consume(newer,wrong,root.id,now+std::chrono::seconds(31),verify));
+}

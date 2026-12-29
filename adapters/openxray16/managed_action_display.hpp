@@ -53,6 +53,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         text=journal_view::tr(ru,"Jellyfish placed on actual native belt",u8"Медуза закреплена на поясе");
     else if(verb==na::Verb::unbelt_medusa&&view->status==na::Status::applied&&view->native_medusa_unbelt)
         text=journal_view::tr(ru,"Jellyfish returned to backpack",u8"Медуза возвращена в рюкзак");
+    else if(verb==na::Verb::pickup_shared_quest&&view->status==na::Status::applied&&view->native_shared_quest_pickup)
+        text=journal_view::tr(ru,"Quest item acquired (shared campaign inventory)",u8"Квестовый предмет подобран (общая кампания)");
     else if(verb==na::Verb::pickup_medusa&&view->status==na::Status::applied&&view->native_medusa_pickup)
         text=journal_view::tr(ru,"Jellyfish picked up (actual private custody)",u8"Медуза подобрана (личный рюкзак подтверждён)");
     else if(verb==na::Verb::drop_echo&&view->status==na::Status::applied&&view->native_echo_drop)
@@ -90,7 +92,8 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     std::string help;
     if(view->capabilities&na::use_medkit_cap)help=journal_view::tr(ru,"H: use medkit",u8"H: использовать аптечку");
     if(view->capabilities&na::drop_medkit_cap){if(!help.empty())help+=" | ";help+=remote_native?journal_view::tr(ru,"Del: drop medkit",u8"Del: выбросить аптечку"):journal_view::tr(ru,"G: drop medkit",u8"G: выбросить аптечку");}
-    if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
+    if(view->shared_quest_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: take shared quest item",u8"F: подобрать общий квестовый предмет");}
+    else if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
     if(view->ammo_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: pick up visible ammo box",u8"G: подобрать видимую коробку патронов");}
     if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);

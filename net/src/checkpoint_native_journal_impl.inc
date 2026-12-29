@@ -4,7 +4,7 @@ bool checkpoint_journal_send(ENetPeer* peer,const remote_member_auth::Grant& gra
     namespace rj=remote_native_journal;namespace ra=remote_member_auth;sent=false;
     const auto payload=rj::wire::payload(frame);if(!peer||payload.empty())return false;
     if(!bulk_room(peer,payload.size()+32))return true;
-    if(frame.op==rj::Op::part&&frame.journal->part==observer_journal::Part::row&&!probe_scene_room(peer,payload.size()+32))return true;
+    if((frame.op==rj::Op::rows||(frame.op==rj::Op::part&&frame.journal->part==observer_journal::Part::row))&&!probe_scene_room(peer,payload.size()+32))return true;
     const auto tag=grant.sign(rj::host_to_guest(frame.op)?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     if(!send_bytes(peer,rj::wire::encode(frame),0))return false;sent=true;return true;
@@ -22,13 +22,15 @@ bool service_checkpoint_journal(const ENetEvent& event,const std::uint8_t* d,std
            !grant->verify(ra::Direction::guest_to_host,packet->serial,payload.data(),payload.size(),packet->tag))return false;
         row.control.journal_subscription=packet->ack;return true;
     }
-    if(event.peer!=remote||packet->op!=rj::Op::part||!checkpoint_motion_guest||!checkpoint_selected)return false;
+    if(event.peer!=remote||!rj::host_to_guest(packet->op)||!checkpoint_motion_guest||!checkpoint_selected)return false;
     const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!local.journal_subscription||!(packet->checkpoint==checkpoint_selected->offer.token)||
        packet->request!=checkpoint_native.request_serial||!rj::follows_ack(*local.journal_subscription,packet->ack)||
        (local.journal_last_ack&&!rj::follows_ack(*local.journal_last_ack,packet->ack))||
-       !rj::follows_ack(packet->ack,*ack)||!grant->verify(ra::Direction::host_to_guest,packet->serial,payload.data(),payload.size(),packet->tag)||
-       !local.journal_mirror.apply(local.admitted,*packet->journal))return false;
+       !rj::follows_ack(packet->ack,*ack)||!grant->verify(ra::Direction::host_to_guest,packet->serial,payload.data(),payload.size(),packet->tag))return false;
+    if(packet->op==rj::Op::rows){
+        if(!local.journal_mirror.apply_run(local.admitted,packet->native,packet->serial,packet->run))return false;
+    }else if(!local.journal_mirror.apply(local.admitted,*packet->journal,true))return false;
     // Never paint a partial, omitted or withdrawn old edition. Only a
     // completely checked host book (or its exact pulse) refreshes display.
     local.journal_last_ack=packet->ack;local.journal_received=local.journal_mirror.view()?now:Clock::time_point{};return true;
@@ -55,7 +57,9 @@ bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_me
         return true;
     }
     if(now<cursor.next)return true;cursor.next=now+rj::part_period;
-    if(!transport.journal_supersession.ready(cursor.active,current,now))return true;
+    const auto retained=journal_pending_plan(level(),cursor.active,current,cursor.pos);
+    if(!transport.journal_supersession.ready(cursor.active,current,now)&&
+       (!retained.prefix||retained.prefix!=cursor.pos))return true;
     if(!cursor.active&&cursor.sent==current){
         if(now>=transport.journal_pulse&&now-transport.journal_pulse>=rj::pulse_period){
             oj::Frame part;part.part=oj::Part::pulse;part.epoch=current->epoch;part.revision=current->revision;bool sent=false;
@@ -63,18 +67,35 @@ bool flush_checkpoint_journal(ENetPeer* peer,CheckpointPeer& row,const remote_me
         }return true;
     }
     if(!cursor.active||cursor.active!=current){
-        // Rebase on last fully queued immutable edition, never an obsolete
-        // partial cursor. Ordered reliable channel delivers old rows first.
-        const auto header=journal_plan(level(),cursor.sent,current);if(!valid_journal_header(header))return false;
+        // Normally diff from last complete edition. If exact already
+        // delivered prefix saves more work, name that partial base instead.
+        // Never send superseded rows or sacrifice the atomic publication.
+        auto header=journal_plan(level(),cursor.sent,current);if(!valid_journal_header(header))return false;
+        if(retained.prefix>header.prefix+header.suffix)header=retained;
         oj::Frame part;part.part=oj::Part::header;part.header=header;bool sent=false;
         if(!send_part(part,sent))return false;if(!sent)return true;
         cursor.active=current;cursor.header=header;cursor.pos=header.prefix;
     }
     const auto end=cursor.header.count-cursor.header.suffix;
-    // Bound per-owner CPU and reliable span, leave actual role/control room.
-    for(unsigned budget=0;budget<2&&cursor.pos<end;++budget){
-        oj::Frame part;part.part=oj::Part::row;part.row={level(),cursor.active->revision,cursor.pos,cursor.active->rows[cursor.pos],cursor.active->epoch};
-        bool sent=false;if(!send_part(part,sent))return false;if(!sent)break;++cursor.pos;
+    // Batch the exact consecutive canonical objectives into one signed
+    // packet. Shrink on MTU/ordered queue pressure, never advance unsent
+    // rows. At most one run per owner poll: control and motion keep room.
+    if(cursor.pos<end){
+        const auto limit=(std::min)({journal_run_max,std::size_t(end-cursor.pos),std::size_t(UINT32_MAX-transport.journal_sequence)});
+        if(!limit)return false;
+        for(auto count=limit;count;--count){
+            rj::Frame packet{rj::Op::rows,row.selected->offer.token,ack->scope.token,row.native.request_serial,
+                std::uint64_t(transport.journal_sequence)+1,*ack};
+            for(std::size_t i=0;i<count;++i){
+                const auto pos=std::uint16_t(cursor.pos+i);
+                packet.run.push_back({level(),cursor.active->revision,pos,cursor.active->rows[pos],cursor.active->epoch});
+            }
+            if(rj::wire::payload(packet).empty())continue;
+            bool sent=false;
+            if(!checkpoint_journal_send(peer,grant,std::move(packet),sent))return false;
+            if(!sent)continue;
+            transport.journal_sequence+=std::uint32_t(count);cursor.pos+=std::uint16_t(count);break;
+        }
     }
     if(cursor.pos==end){cursor.sent=std::move(cursor.active);cursor.header={};cursor.pos=0;transport.journal_pulse=now;}
     return true;

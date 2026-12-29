@@ -1,4 +1,5 @@
 #include "typed_stock_quest.hpp"
+#include "stock_registered_contact.hpp"
 #include "stock_dialogue_graph.hpp"
 #include "stock_task_marker.hpp"
 #include "stock_task_marker_lookup.hpp"
@@ -435,6 +436,23 @@ int main(){
     // commit acknowledgement or replay when metadata, scope or journal changed.
     lifetime::Owner lease,guest,scene,owner;int contact=0,actor_object=0,native_owner=0;
     tq::Scope scope{ctx,3,71,42,19,21,99,{23,24},lease.mark(),guest.mark(),scene.mark(),owner.mark(),&contact,&actor_object,&native_owner};
+    namespace registry=stock_registered_contact;
+    const auto read=registry::scan("[npc_a]:base\r\ncharacter_profile = profile_a ; comment\r\nstory_id=alias_a\r\n[npc_b]\r\n", "npc_a");
+    CHECK(read&&read->section&&read->authored&&read->authored->alias=="alias_a"&&read->authored->profile=="profile_a");
+    const auto no_direct=registry::scan("[npc_a]:base\ncharacter_profile=profile_a\n", "npc_a");
+    CHECK(no_direct&&no_direct->section&&!no_direct->authored);
+    CHECK(!registry::scan("[npc_a]\nstory_id=alias_a\nstory_id=alias_a\ncharacter_profile=profile_a\n", "npc_a"));
+    CHECK(!registry::scan("[npc_a]\nstory_id=alias_a\n[npc_a]\ncharacter_profile=profile_a\n", "npc_a"));
+    CHECK(!registry::scan("[npc_a]\nstory_id=\"alias_a\"\ncharacter_profile=profile_a\n", "npc_a"));
+    const auto identity=registry::stamp("npc_a","alias_a","profile_a","specific_a");
+    CHECK(identity&&identity!=registry::stamp("npc_a","alias_b","profile_a","specific_a")&&
+        identity!=registry::stamp("npc_a","alias_a","profile_a","specific_b")&&!registry::stamp("","a","b","c"));
+    auto registered=scope;registered.script=script_dialogue::Person::registered;registered.story=UINT32_MAX;
+    CHECK(!tq::valid(registered));registered.managed=tq::ManagedVisit{1,2,3,&actor_object};CHECK(!tq::valid(registered));
+    registered.registry_identity=identity;CHECK(tq::valid(registered)&&tq::same_scope(registered,registered));
+    auto remapped=registered;remapped.registry_identity=registry::stamp("npc_a","alias_b","profile_a","specific_a");
+    CHECK(tq::valid(remapped)&&!tq::same_scope(registered,remapped));
+    remapped.story=1;CHECK(!tq::valid(remapped));
     tq::BagStamp bags{{reinterpret_cast<void*>(11),71,200,7,{}},{reinterpret_cast<void*>(12),0,100,5,{}}};
     auto mapped=bags.guest;CHECK(!tq::verified_supply_bag(mapped)); // unknown, not zero
     mapped.custody=personal::State{};mapped.custody->money=200;CHECK(tq::verified_supply_bag(mapped));

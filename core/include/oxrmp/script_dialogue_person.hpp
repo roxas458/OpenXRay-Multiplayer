@@ -2,8 +2,11 @@
 #include <cstdint>
 #include <string_view>
 namespace oxrmp::script_dialogue {
-// This is a closed identity dimension, never a substitute numeric ALife story id.
-enum class Person : std::uint8_t { none, kovalsky, vano, beard };
+// Tagged identity source, never a substitute numeric ALife story id.
+// registered denotes the exact host-derived stock registry identity of any
+// authored NPC, not a peer-supplied alias. Existing tag ordinals stay fixed.
+enum class Person : std::uint8_t { none, kovalsky, vano, beard, registered };
+inline constexpr bool is_generic(Person p)noexcept{return p==Person::registered;}
 inline constexpr char colonel[]="pri_a17_military_colonel_kovalski";
 inline constexpr char greeting[]="pri_a17_military_base_commander_start";
 inline constexpr char sentry[]="pri_a16_colonel_a21_about_sentry_dialog";
@@ -41,7 +44,7 @@ inline constexpr const CommitRule* commit_rule(Person p,std::string_view topic)n
     for(const auto& row:commits)if(row.person==p&&topic==row.topic)return &row;
     return nullptr;
 }
-inline constexpr bool permits_commit(Person p)noexcept{return p==Person::beard||p==Person::vano;}
+inline constexpr bool permits_commit(Person p)noexcept{return p==Person::beard||p==Person::vano||p==Person::kovalsky||is_generic(p);}
 struct Rule{Person person;const char *key,*level,*faction,*start,*topic;};
 inline constexpr Rule rules[]={
     {Person::kovalsky,colonel,"pripyat","army",greeting,sentry},
@@ -53,6 +56,6 @@ inline constexpr const Rule* rule(Person person)noexcept{
     return nullptr;
 }
 inline constexpr bool valid(std::uint32_t numeric,Person p)noexcept{
-    return numeric==UINT32_MAX?rule(p)!=nullptr:p==Person::none;
+    return numeric==UINT32_MAX?(rule(p)!=nullptr||is_generic(p)):p==Person::none;
 }
 }

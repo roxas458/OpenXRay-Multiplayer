@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <array>
 #include "stock_plant_custody_native.hpp"
+#include "stock_quest_pickup_native.hpp"
 #include <optional>
 #include <functional>
 #include "oxrmp/local_lifetime.hpp"

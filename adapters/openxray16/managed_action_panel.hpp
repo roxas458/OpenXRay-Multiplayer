@@ -10,12 +10,12 @@ class ManagedActionPanel final{
     // Three separate physical edges: C selects a recipe, Z drops it, L
     // picks it up. O uses it and Q takes it from an eligible native box.
     // Changing selection cannot replay an already held key.
-    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{},medusa_held_{},medusa_belt_held_{},jacket_active_held_{},weapon_pickup_held_{},weapon_cycle_held_{},ammo_pickup_held_{},weapon_mode_held_{};unsigned selected_{};
+    std::array<bool,2> extended_held_{};bool cycle_held_{},consume_held_{},box_held_{},jacket_held_{},jacket_drop_held_{},echo_held_{},echo_drop_held_{},echo_active_held_{},medusa_held_{},medusa_belt_held_{},jacket_active_held_{},weapon_pickup_held_{},weapon_cycle_held_{},ammo_pickup_held_{},weapon_mode_held_{},shared_pickup_held_{};unsigned selected_{};
     std::optional<Outcome> view_;std::optional<Verb> queued_,last_;bool box_open_{};std::array<bool,9> box_number_held_{};
     bool allowed(Verb verb)const noexcept{return focused_&&armed_&&view_&&
         native_guest_action::action_available(verb,*view_)&&native_guest_action::weapon_available(verb,*view_)&&native_guest_action::bandage_available(verb,*view_)&&native_guest_action::extended_available(verb,*view_);}
 public:
-    void clear()noexcept{box_open_=false;box_number_held_.fill(false);held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=medusa_belt_held_=jacket_active_held_=weapon_pickup_held_=weapon_cycle_held_=ammo_pickup_held_=weapon_mode_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
+    void clear()noexcept{box_open_=false;box_number_held_.fill(false);held_.fill(false);extended_held_.fill(false);cycle_held_=consume_held_=box_held_=jacket_held_=jacket_drop_held_=echo_held_=echo_drop_held_=echo_active_held_=medusa_held_=medusa_belt_held_=jacket_active_held_=weapon_pickup_held_=weapon_cycle_held_=ammo_pickup_held_=weapon_mode_held_=false;shared_pickup_held_=false;selected_=0;trigger_held_=false;armed_=false;view_.reset();queued_.reset();last_.reset();}
     void focus(bool active)noexcept{
         focused_=active;
         if(!active){box_open_=false;box_number_held_.fill(false);held_.fill(false);armed_=false;view_.reset();queued_.reset();}
@@ -116,6 +116,10 @@ public:
         if(!view_)return;
         const auto verb=view_->medusa_belt_active?Verb::unbelt_medusa:Verb::belt_medusa;
         if(allowed(verb)&&!queued_)queued_=verb;
+    }
+    void shared_pickup_key(bool down)noexcept{
+        if(!down){shared_pickup_held_=false;return;}if(shared_pickup_held_)return;shared_pickup_held_=true;
+        if(!queued_){if(allowed(Verb::pickup_shared_quest))queued_=Verb::pickup_shared_quest;else if(allowed(Verb::pickup_medkit))queued_=Verb::pickup_medkit;}
     }
     void weapon_pickup_key(bool down)noexcept{
         if(!down){weapon_pickup_held_=false;return;}if(weapon_pickup_held_)return;weapon_pickup_held_=true;
