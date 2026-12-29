@@ -9,6 +9,7 @@
 #include "PDA.h"
 #include "PhraseDialog.h"
 #include "PhraseScript.h"
+#include <iterator> // std::size on the exact native leaf array
 namespace oxrmp::stock_shared_turnin {
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
 // Exact original source identities. The active second definition of the

@@ -29,6 +29,25 @@ assert 'shared_turnin_pending()' in (a/'party_rollback_runtime.inc').read_text()
 assert 'stock_shared_turnin_native.hpp' in (root/'tools/patch_openxray.py').read_text()
 game=args.engine/'src/xrGame'
 assert re.search(r'void Action\(const CGameObject\* pSpeaker1, const CGameObject\* pSpeaker2, LPCSTR dialog_id, LPCSTR phrase_id\) const;', (game/'PhraseScript.h').read_text())
+# Check the actual declaration and injector boundary rather than only
+# verifying that the adapter text references a plausible helper name.
+phrase=(game/'PhraseScript.h').read_text()
+assert re.search(r'void AddAction\(LPCSTR str\);',phrase)
+assert 'INFO_VECTOR m_GiveInfo;' in phrase and 'INFO_VECTOR m_DisableInfo;' in phrase
+assert re.search(r'const ACTION_NAME_VECTOR& Actions\(\) const',phrase)
+api=(root/'tools/patch_typed_stock_metadata.py').read_text()
+for accessor,field in (('OXRMP_GiveInfos','m_GiveInfo'),('OXRMP_DisableInfos','m_DisableInfo')):
+    assert f'const auto& {accessor}() const noexcept {{ return {field}; }}' in api
+assert 'static const SPhraseDialogData* OXRMP_ExistingShared(const shared_str& key)' in api
+assert re.search(r'(?<!explicit )shared_str\(pcstr rhs\)',(args.engine/'src/xrCore/xrstring.h').read_text())
+assert 'class CActor : public CEntityAlive' in (game/'Actor.h').read_text()
+assert 'class CAI_Stalker : public CCustomMonster' in (game/'ai/stalker/ai_stalker.h').read_text()
+assert 'class CCustomMonster : public CEntityAlive' in (game/'CustomMonster.h').read_text()
+assert 'class CEntityAlive : public CEntity' in (game/'entity_alive.h').read_text()
+assert 'class CEntity : public CPhysicsShellHolder' in (game/'Entity.h').read_text()
+assert 'class CPhysicsShellHolder : public CGameObject' in (game/'PhysicsShellHolder.h').read_text()
+assert '#include <iterator>' in native and 'std::size(leafs)' in native
+
 transfer=(game/'script_game_object_inventory_owner.cpp').read_text()
 fn=transfer.split('void CScriptGameObject::TransferItem(',1)[1].split('u32 CScriptGameObject::Money',1)[0]
 assert fn.index('GE_TRADE_SELL')<fn.index('GE_TRADE_BUY')

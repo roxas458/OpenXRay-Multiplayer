@@ -32,3 +32,13 @@ assert avatar.index('#include "xrCore/Animation/Motion.hpp"') < avatar.index('de
 engine=read('engines/openxray16/src/xrCore/Animation/Motion.hpp')
 assert 'enum ESMFlags' in engine and 'esmStopAtEnd = 1 << 1' in engine
 print('PINNED_MANAGED_AVATAR_STOP_FLAG_OK direct stock motion enum header')
+# Do not leave any other native adapter relying on the enum through a
+# transitive precompiled header: the compiler failure occurs only when that
+# adapter is instantiated by a different native fixture translation unit.
+for unit in (r/'adapters/openxray16').rglob('*'):
+    if unit.suffix not in {'.hpp','.inc','.cpp','.h'} or not unit.is_file():
+        continue
+    text=unit.read_text(encoding='utf-8-sig')
+    if 'esmStopAtEnd' in text:
+        assert '#include "xrCore/Animation/Motion.hpp"' in text, str(unit.relative_to(r))
+print('PINNED_NATIVE_MOTION_ENUM_INCLUDES_OK all native stock flag consumers declare their direct dependency')
