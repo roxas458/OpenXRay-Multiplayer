@@ -67,9 +67,10 @@ inline bool within_limit(const fs::path& root){
     unsigned count=0;
     for(const auto& item:fs::directory_iterator(root)){
         if(++count>=campaign_limit||!remote_checkpoint::cache_detail::private_directory(item.path(),true))return false;
-        const auto name=item.path().filename().string();constexpr std::string_view prefix="campaign-";
-        if(name.size()!=prefix.size()+32||name.substr(0,prefix.size())!=prefix)return false;
-        for(const auto c:std::string_view(name).substr(prefix.size()))if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
+        const auto name=item.path().filename().native();
+        const auto prefix=fs::path("campaign-").native();
+        if(name.size()!=prefix.size()+32||name.compare(0,prefix.size(),prefix)!=0)return false;
+        for(const auto c:name.substr(prefix.size()))if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')))return false;
     }
     return true;
 }
