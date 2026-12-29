@@ -40,15 +40,16 @@ namespace detail {
 // checkpoint importer, but a separate root and stable campaign namespace.
 // A marked save may LOOK UP its exact local root, never create a new one
 // or pick a more recent candidate, profile, nickname or network path.
-inline std::optional<fs::path> root(const fs::path& stock_saves,bool create)noexcept{
+inline std::optional<fs::path> root(const fs::path& stock_saves,bool create,const char** reason=nullptr)noexcept{
     try{
 #if defined(_WIN32)
         PWSTR path=nullptr;
         const auto rc=SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&path);
         struct Free{PWSTR p;~Free(){if(p)CoTaskMemFree(p);}} free{path};
-        if(FAILED(rc)||!path)return {};
+        if(FAILED(rc)||!path){if(reason)*reason="LocalAppData known folder lookup failed";return {};}
         const auto parent=fs::path(path).lexically_normal();
-        if(!io::safe_dir(parent)||!io::safe_dir(stock_saves))return {};
+        if(!io::safe_dir(parent)){if(reason)*reason="LocalAppData path safety rejected";return {};}
+        if(!io::safe_dir(stock_saves)){if(reason)*reason="stock VFS save directory safety rejected";return {};}
         const auto out=parent/L"OXRMP-Host-Private-v1";
         if(!fs::exists(fs::symlink_status(out))){
             if(!create||!io::separate_candidate(out,stock_saves))return {};
@@ -56,7 +57,8 @@ inline std::optional<fs::path> root(const fs::path& stock_saves,bool create)noex
             // require the final protected ACL and separation proof below.
             (void)remote_checkpoint::cache_detail::make_private_directory(out);
         }
-        if(!remote_checkpoint::cache_detail::private_directory(out,true)||!io::separate(out,stock_saves))return {};
+        if(!remote_checkpoint::cache_detail::private_directory(out,true)){if(reason)*reason="private root owner or protected ACL rejected";return {};}
+        if(!io::separate(out,stock_saves)){if(reason)*reason="private root overlaps stock save directory";return {};}
         return out;
 #else
         (void)stock_saves;(void)create;return {};
@@ -98,7 +100,8 @@ inline std::optional<Package> create(const fs::path& saves,const party_profile::
     try{
 #if defined(_WIN32)
         if(!world.valid()||!party_profile::label_ok(label))return fail("invalid campaign world or label");
-        const auto parent=detail::root(saves,true);if(!parent)return fail("private root path or ACL rejected");
+        const char* root_failure="private root path or ACL rejected";
+        const auto parent=detail::root(saves,true,&root_failure);if(!parent)return fail(root_failure);
         if(!detail::within_limit(*parent))return fail("private root entries or campaign limit rejected");
         Guid campaign{};
         if(BCryptGenRandom(nullptr,reinterpret_cast<PUCHAR>(campaign.data()),static_cast<ULONG>(sizeof(campaign)),BCRYPT_USE_SYSTEM_PREFERRED_RNG)<0||
