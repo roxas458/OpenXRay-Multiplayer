@@ -12,6 +12,40 @@ struct Custody {
     Origin origin;
     std::optional<personal::CheckpointMember> restored;
 };
+// Gather simultaneous actual authenticated readers before the pristine
+// first immutable group is sealed. A brief initial window absorbs slots
+// crossing 150–200ms RTT. Only genuinely authenticated readers which are
+// still transferring/loading permit the longer bounded window, never
+// unused invitation capacity.
+inline constexpr std::uint64_t first_cohort_quick_ms=750,first_cohort_readers_ms=10000;
+inline bool first_cohort_wait(std::size_t requested,std::size_t authenticated,std::uint64_t elapsed_ms)noexcept{
+    if(!requested||requested>bootstrap::max_managed_guests||authenticated<requested||
+       authenticated>bootstrap::max_managed_guests)return true; // inconsistent/outdated census is not a first proof
+    if(requested==bootstrap::max_managed_guests)return false;
+    return elapsed_ms<first_cohort_quick_ms||(authenticated>requested&&elapsed_ms<first_cohort_readers_ms);
+}
+// A sealed campaign admits supplemental first kits one immutable writer
+// at a time. Determine that writer's stable first member independently
+// of ENet arrival/order, and validate the entire waiting trial cohort.
+// Other actual trials may only carry their own signed newer-writer retry.
+inline std::optional<pending_inventory::Roster> supplemental_order(const pending_inventory::Members& enrolled,
+        pending_inventory::Roster trials){
+    if(enrolled.empty()||trials.empty()||enrolled.size()>=bootstrap::max_managed_guests||
+       trials.size()>bootstrap::max_managed_guests-enrolled.size()||!pending_inventory::same_roster(trials,trials))return {};
+    pending_inventory::Roster existing;
+    const auto& anchor=enrolled.front().key;
+    for(const auto& row:enrolled){
+        if(!row.expected_revision||row.key.campaign()!=anchor.campaign()||row.key.manifest()!=anchor.manifest())return {};
+        existing.push_back(row.key);
+    }
+    if(!pending_inventory::same_roster(existing,existing))return {};
+    for(const auto& member:trials)
+        if(member.campaign()!=anchor.campaign()||member.manifest()!=anchor.manifest()||
+           member.player()==personal::Guid{}||member.player()==anchor.campaign()||
+           pending_inventory::select_member(enrolled,member))return {};
+    std::sort(trials.begin(),trials.end(),[](const auto& a,const auto& b){return a.player()<b.player();});
+    return trials;
+}
 inline std::optional<Custody> group_custody(const Profile& profile,personal::Guid campaign,
     const personal::Binding& selected,const std::vector<personal::Guid>& approved,
     const personal::CheckpointResult& group,bool pristine,bool exact_closed_absence=false){

@@ -5,6 +5,7 @@
 #include "stock_task_grant_index.hpp"
 #include "stock_task_grant_row.hpp"
 #include "stock_task_completion_source.hpp"
+#include "stock_task_shared_effect_native.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "cop_world_supply_script.hpp"
 #include "private_route_hooks.hpp"
@@ -229,6 +230,16 @@ void arm_guest_flag(GuestClaim guest,std::string_view flag,std::uint64_t receive
     (void)guest;(void)flag;(void)received;
 #endif
 }
+void arm_guest_removal(GuestClaim guest,std::string_view flag,std::uint64_t received)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        if(!guest.live()||!key_ok(flag)||!zone::owner_ready())return;
+        arm_completion(guest,flag,received,false);
+    }catch(...){}
+#else
+    (void)guest;(void)flag;(void)received;
+#endif
+}
 void guest_receipts_tick()noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     try{
@@ -263,7 +274,9 @@ std::uint64_t completion_begin(CGameTaskManager* manager,CGameTask* task,std::ui
             [&](const auto& p){return p.active.native==task;});
         if(matched==completion_pending().end())return 0;
         const auto actual=snapshot(manager);if(!actual||std::count(actual->roots.begin(),actual->roots.end(),matched->active)!=1||
-           !completion_live(*matched,actual->scope,Clock::now())||!conditions_live(*matched)||!exact_script_root(*task)||
+           !completion_live(*matched,actual->scope,Clock::now())||!conditions_live(*matched)||
+           (!matched->positive&&completion_info()!=matched->removed_snapshot)||
+           !stock_task_shared_effect::callbacks(matched->source.completion_effects,matched->source.world_effects)||!exact_script_root(*task)||
            !manager_bound_with_completion(matched->active,&matched->source))return 0;
         return matched->serial;
     }catch(...){return 0;}

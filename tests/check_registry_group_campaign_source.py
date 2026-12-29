@@ -21,7 +21,8 @@ assert 'registry_effect&&!registry_pure_effect(d)&&!registry_effect_current()' i
 assert 'registry_expected_info=expected_sequence_info' in n and 'registry_expected_info=expected_removed_info' in n
 assert "paid_predicate_flags(source,'-')" in p
 assert '!positive_paid(addition.flag)' in n and 'paid_flags->count(d->replacement->flag)' in n
-assert 'accepted_flag(addition.flag)' in n
+assert 'matched=matched&&append(addition.flag)' in n and 'matched&&expected==*actual' in n
+assert 'stock_task_grant::arm_guest_removal(claim,removed->first,removed->second)' in n
 assert 'if(paid)return false;paid=flag' in n and 'registry_cash_group' in n and 'candidate.rule&&dynamic_selected.rule' in n
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])

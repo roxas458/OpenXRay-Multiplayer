@@ -64,7 +64,10 @@ bool actual_row(lua_State* vm,const index::Rule& r,const Waiting& claim,std::str
     if(!zone::same_field(vm,storage,"ini",ini_at)||lua_type(vm,ini_at)!=LUA_TUSERDATA||lua_objlen(vm,ini_at)!=sizeof(object_rep))return false;
     const auto* obj=get_instance(vm,ini_at);const auto* cls=obj?obj->crep():nullptr;
     if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
-    const auto* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
+    // The exact Lua class was checked above. Read its public const
+    // CInifile base only after section/line existence checks; the Lua
+    // CScriptIniFile::r_string wrapper is nonconst in the pinned engine.
+    const CInifile* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
     string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$",file.path,false)||zone::path_key(path)!=zone::path_key(ini->fname())||
        !ini->section_exist(r.section)||!ini->line_exist(r.section,r.key)||!original_surge_task::cop_resource("$game_config$",file.path,file.pin))return false;
     const char* text=ini->r_string(r.section,r.key);const auto cfg=text?authored_row(text,claim.flag,task,r.section):std::nullopt;

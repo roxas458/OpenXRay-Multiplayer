@@ -14,6 +14,16 @@ bool enroll_remote_first(const checkpoint_transfer::Digest& installed_content){
         std::vector<FirstRow> cohort;
         const auto requests=endpoint_.checkpoint_native_guest_requests();
         if(requests.empty()||requests.size()>bootstrap::max_managed_guests)return true;
+        // Wait only on actual authenticated transfer readers, not the
+        // approved invitation list. Keep ONE monotonic gather interval even
+        // if new readers appear, and proceed on the actual joined cohort
+        // at its boundary. No waiting reader becomes a kit/profile here.
+        const auto now=std::chrono::steady_clock::now();
+        if(!remote_first_wait_started_)remote_first_wait_started_=now;
+        if(now<*remote_first_wait_started_)return true;
+        const auto readers=endpoint_.attached_checkpoint_transfer_peer_count(remote_listener_);
+        const auto elapsed=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-*remote_first_wait_started_).count());
+        if(remote_native_owner_startup::first_cohort_wait(requests.size(),readers,elapsed))return true;
         // A returning row never participates in first issuance, even when
         // its old contents happen to coincide with the standard starter.
         for(const auto& item:remote_pending_)if(item){

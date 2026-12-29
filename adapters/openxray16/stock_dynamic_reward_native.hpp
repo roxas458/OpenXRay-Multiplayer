@@ -1,6 +1,7 @@
 #pragma once
 #include "stock_task_party_native.hpp"
 #include "stock_task_reward_source.hpp"
+#include "stock_task_shared_effect_native.hpp"
 #include "stock_story_zone_native.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "stock_alife_condition_native.hpp"
@@ -91,25 +92,7 @@ inline bool code_is(lua_State* vm,int fn,const Bytes& actual,const char* module)
     const auto observed=orig::code(vm,fn,0);return observed&&*observed==actual&&orig::environment(vm,fn,module);
 }
 inline bool source_callbacks(const source::Recipe& recipe){
-    using P=original_surge_task::cop::Pin;
-    const P effects_pin{92841,{{0xac,0x7e,0x43,0xd9,0xd2,0x90,0xe4,0xcd,0x3c,0x7a,0xf1,0x31,0xeb,0x66,0xb0,0xf8,0xf9,0xa9,0xaa,0x63}},UINT64_C(0x67fd981c414a29b0)};
-    const P relations_pin{10777,{{0x7f,0x2f,0x91,0xc5,0xeb,0xb8,0x56,0x94,0xe3,0x41,0x59,0x7a,0x8f,0x85,0x82,0xa8,0xd9,0xe3,0xb3,0xc6}},UINT64_C(0x790b0601e4524dff)};
-    const P treasure_pin{9216,{{0xc3,0x33,0x0d,0x34,0xf6,0xfc,0x9e,0x4d,0x15,0xb1,0x07,0xc8,0xba,0x00,0xd4,0x36,0xaa,0xe8,0x4d,0x4c}},UINT64_C(0xbe6768282aacf28d)};
-    using original_surge_task::cop_resource;using managed_shelter_native::cop_cover_callback;
-    if(!cop_resource("$game_scripts$","xr_effects.script",effects_pin)||
-       !cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678))return false;
-    const auto current=[&](const source::Effect& effect){
-        if(effect.flag)return true;
-        if(effect.name=="inc_faction_goodwill_to_actor")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1737,1745)&&
-            cop_resource("$game_scripts$","game_relations.script",relations_pin)&&cop_cover_callback("game_relations","change_factions_community_num","game_relations.script",38,44);
-        if(effect.name=="inc_counter")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",780,789);
-        if(effect.name=="give_treasure")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1784,1791)&&
-            cop_resource("$game_scripts$","treasure_manager.script",treasure_pin);
-        if(effect.name=="set_squad_goodwill")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1725,1729)&&
-            cop_resource("$game_scripts$","game_relations.script",relations_pin)&&cop_cover_callback("game_relations","set_squad_goodwill","game_relations.script",108,124);
-        return false;
-    };
-    return std::all_of(recipe.done_effects.begin(),recipe.done_effects.end(),current)&&std::all_of(recipe.world_effects.begin(),recipe.world_effects.end(),current);
+    return stock_task_shared_effect::callbacks(recipe.done_effects,recipe.world_effects);
 }
 inline std::optional<source::Recipe> current_recipe(const Rule& rule){
     if(rule.on_complete!=stock_task_party::RewardWorld::source_shared||rule.source_dependency<6||rule.source_dependency>8)return {};
@@ -118,31 +101,7 @@ inline std::optional<source::Recipe> current_recipe(const Rule& rule){
     auto parsed=source::recipe(*mounted,rule);return parsed&&source_callbacks(*parsed)?parsed:std::nullopt;
 }
 inline bool effect_shape(lua_State* vm,int row,const std::vector<source::Effect>& expected){
-    const auto top=lua_gettop(vm);bool ok=false;
-    const auto check=[&]{
-        if(!orig::raw_member(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),unsigned(expected.size())))return false;
-        const int list=lua_gettop(vm);
-        for(unsigned n=0;n<expected.size();++n){
-            const auto& e=expected[n];lua_rawgeti(vm,list,int(n+1));const int at=lua_gettop(vm);
-            if(e.flag){
-                if(!plain(vm,at,2)||!field_text(vm,at,"name",e.name)||!orig::raw_member(vm,at,"required")||
-                   !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
-            }else{
-                if(!plain(vm,at,3)||!field_text(vm,at,"func",e.name)||!orig::raw_member(vm,at,"expected")||
-                   !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||!orig::raw_member(vm,at,"params")||
-                   !plain(vm,lua_gettop(vm),unsigned(e.params.size())))return false;
-                const int args=lua_gettop(vm);
-                for(unsigned j=0;j<e.params.size();++j){
-                    lua_rawgeti(vm,args,int(j+1));const auto numeric=source::number(e.params[j]);
-                    if(numeric?(lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=*numeric):!text(vm,-1,e.params[j]))return false;
-                    lua_pop(vm,1);
-                }
-            }
-            lua_settop(vm,list);
-        }
-        return true;
-    };
-    ok=check();lua_settop(vm,top);return ok;
+    return stock_task_shared_effect::exact_shape(vm,row,expected);
 }
 inline bool sole_completion(lua_State* vm,int condlist,unsigned slot){
     // Inspect every loaded sibling row. A different original/modified
@@ -174,7 +133,10 @@ inline bool actual_task_ini(lua_State* vm,int manager,int task,const Rule& rule,
     using namespace luabind::detail;
     const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
     if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
-    const auto* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
+    // The exact Lua class was checked above. Read its public const
+    // CInifile base only after section/line existence checks; the Lua
+    // CScriptIniFile::r_string wrapper is nonconst in the pinned engine.
+    const CInifile* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
     string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$","misc\\task_manager.ltx",false)||
         stock_story_zone::detail::path_key(path)!=stock_story_zone::detail::path_key(ini->fname())||!ini->section_exist(rule.task.data()))return false;
     const auto same_value=[&](const char* key,const std::string& expected){

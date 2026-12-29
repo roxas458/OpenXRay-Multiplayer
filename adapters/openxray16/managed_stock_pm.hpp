@@ -93,22 +93,25 @@ inline bool class_exact(const CWeaponMagazined& weapon,native_weapon::Family fam
 // the genuine unmodified original game configs instead of treating an
 // attachable slot as an attached object or rewriting its status to disabled.
 inline bool empty_wgl_statuses(native_weapon::Section section,const std::array<u32,3>& actual)noexcept{
-    const auto disabled=u32(ALife::eAddonDisabled),attachable=u32(ALife::eAddonAttachable);
+    const auto disabled=u32(ALife::eAddonDisabled),attachable=u32(ALife::eAddonAttachable),permanent=u32(ALife::eAddonPermanent);
     switch(section){
+    case native_weapon::Section::abakan:return actual==std::array<u32,3>{{attachable,disabled,disabled}};
+    case native_weapon::Section::g36:case native_weapon::Section::l85:return actual==std::array<u32,3>{{permanent,disabled,disabled}};
     case native_weapon::Section::ak74u:return actual==std::array<u32,3>{{disabled,disabled,disabled}};
     case native_weapon::Section::ak74:return actual==std::array<u32,3>{{disabled,disabled,attachable}};
     case native_weapon::Section::sig550:return actual==std::array<u32,3>{{disabled,disabled,attachable}};
     case native_weapon::Section::lr300:return actual==std::array<u32,3>{{attachable,attachable,attachable}};
     default:return false;}
 }
-inline bool fixed_stock_scope(native_weapon::Family family)noexcept{
-    return family==native_weapon::Family::svd||family==native_weapon::Family::svu;
+inline bool fixed_stock_scope(native_weapon::Family family,std::string_view section)noexcept{
+    const auto* stock=native_weapon::find(section);
+    return stock&&stock->family==family&&native_weapon::private_fixed_scope(stock->section);
 }
 inline bool exact_unattached(const CWeaponMagazined& weapon,const Config& expected)noexcept{
     // A real permanent original model scope is not an addon inventory row.
     // Preserve its authored presence. All mutable attached addons remain
     // refused, including any permanent part on an unreviewed class.
-    return !weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()&&
+    return !weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family,expected.section)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()&&
         u32(weapon.get_ScopeStatus())==expected.statuses[0]&&u32(weapon.get_SilencerStatus())==expected.statuses[1]&&
         u32(weapon.get_GrenadeLauncherStatus())==expected.statuses[2];
 }
@@ -117,6 +120,14 @@ inline bool entity_family(const CSE_ALifeItemWeaponMagazined& e,native_weapon::F
     const auto* wgl=dynamic_cast<const CSE_ALifeItemWeaponMagazinedWGL*>(&e);
     if(family==native_weapon::Family::ak74)return wgl&&!wgl->m_bGrenadeMode&&(!native_exact||typeid(e)==typeid(CSE_ALifeItemWeaponMagazinedWGL));
     return !wgl&&(!native_exact||typeid(e)==typeid(CSE_ALifeItemWeaponMagazined));
+}
+// The installed owner's original LTX string and native r_float result
+// must consist of the same bounded number (optional stock literal suffix).
+inline std::optional<float> control_inertion(const Reader& r,const char* s){
+    if(!r.present(s,"control_inertion_factor"))return 1.f;
+    const auto* raw=r.text(s,"control_inertion_factor");if(!raw)return {};
+    const auto value=pm_recipe::control_inertion_text(raw);
+    return value&&r.ini->r_float(s,"control_inertion_factor")==*value?value:std::nullopt;
 }
 inline std::optional<Config> config(const personal::Item& row){
     const Reader r;const auto* s=pm_recipe::section_for(row);if(!s)return {};
@@ -143,12 +154,12 @@ inline std::optional<Config> config(const personal::Item& row){
     const auto capacity=r.natural(s,"ammo_mag_size",c.capacity,c.capacity);
     const auto hand=r.natural(s,"hand_dependence",hd1Hand,hd1Hand);
     const auto sprint=r.flag(s,"sprint_allowed",true),ruck=r.flag(s,"default_to_ruck",true);
-    const auto control=r.present(s,"control_inertion_factor")?r.number(s,"control_inertion_factor",.01f,100.f):std::optional<float>(1.f);
+    const auto control=control_inertion(r,s);
     if(!weight||!cost||!slot||!anim||!capacity||!hand||!sprint||!ruck||!control)return {};
     c.weight=*weight;c.cost=*cost;c.native_slot=expected_slot;c.animation_slot=*anim;c.sprint_allowed=*sprint;c.default_to_ruck=*ruck;c.control_inertion=*control;
     constexpr const char* status_keys[]{"scope_status","silencer_status","grenade_launcher_status"};
-    for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||(*v==ALife::eAddonPermanent&&!(i==0&&fixed_stock_scope(family))))return {};c.statuses[i]=*v;}
-    if(fixed_stock_scope(family)&&c.statuses!=std::array<u32,3>{{ALife::eAddonPermanent,ALife::eAddonDisabled,ALife::eAddonDisabled}})return {};
+    for(unsigned i=0;i<3;++i){const auto v=r.natural(s,status_keys[i],0,2);if(!v||(*v==ALife::eAddonPermanent&&!(i==0&&fixed_stock_scope(family,c.section))))return {};c.statuses[i]=*v;}
+    if(fixed_stock_scope(family,c.section)&&c.statuses!=std::array<u32,3>{{ALife::eAddonPermanent,ALife::eAddonDisabled,ALife::eAddonDisabled}})return {};
     if(family==native_weapon::Family::ak74&&(!row.native_weapon||!empty_wgl_statuses(row.native_weapon->section,c.statuses)))return {};
     auto vector=[&](const char* key)->std::optional<guest_actor::body_config::Vec3>{
         const auto* raw=r.text(s,key);if(!raw)return {};
@@ -254,10 +265,10 @@ inline bool model_intact(IKinematics& k,IKinematicsAnimated* anim,const Config& 
     if(!k.LL_BoneCount()||k.LL_BoneCount()>64||k.LL_GetBoneRoot()>=k.LL_BoneCount()||k.GetUpdateCallback()||k.GetUpdateCallbackParam()||
        (anim&&(anim->GetUpdateTracksCalback()||anim->GetBlendDestroyCallback())))return false;
     for(u16 i=0;i<k.LL_BoneCount();++i){auto& b=k.LL_GetBoneInstance(i);if(b.callback()||b.callback_param())return false;}
-    if(!fixed_stock_scope(cfg.family)&&scope_authored)return false;
+    if(!fixed_stock_scope(cfg.family,cfg.section)&&scope_authored)return false;
     for(const auto* bone:addon_bones){const auto i=k.LL_BoneID(bone);
         if(i!=BI_NONE&&(i>=k.LL_BoneCount()||i==k.LL_GetBoneRoot()))return false;
-        if(fixed_stock_scope(cfg.family)&&!std::strcmp(bone,"wpn_scope")){
+        if(fixed_stock_scope(cfg.family,cfg.section)&&!std::strcmp(bone,"wpn_scope")){
             // Weapon.cpp leaves permanent world-model geometry authored.
             // Never fabricate a separate scope bone, detach it, or guess its
             // visibility from config or network data after model creation.
@@ -483,7 +494,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
         // enters global HUD code, which is not an allowed private route).
         for(const auto* name:pm_native::addon_bones){const auto n=k->LL_BoneID(name);if(n==BI_NONE)continue;
             if(n>=k->LL_BoneCount()||n==k->LL_GetBoneRoot())return false;
-            if(pm_native::fixed_stock_scope(config_.family)&&!std::strcmp(name,"wpn_scope")){
+            if(pm_native::fixed_stock_scope(config_.family,config_.section)&&!std::strcmp(name,"wpn_scope")){
                 scope_authored_=bool(k->LL_GetBoneVisible(n));continue;
             }
             if(k->LL_GetBoneVisible(n))k->LL_SetBoneVisible(n,FALSE,TRUE);}

@@ -98,6 +98,9 @@ inline constexpr PrivateSpec private_specs[]{
     {Section::beretta,Family::magazined,Ammo::fmj9x19,15},{Section::walther,Family::magazined,Ammo::fmj9x19,16},
     {Section::sig220,Family::magazined,Ammo::fmj45,7},{Section::usp,Family::magazined,Ammo::fmj45,12},
     {Section::mp5,Family::magazined,Ammo::fmj9x19,30,Slot::primary,{{1,3,-1}},3},
+    {Section::abakan,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,2,-1}},3},
+    {Section::g36,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,3,-1}},3},
+    {Section::l85,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,-1,0}},2},
     {Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2},
     {Section::ak74,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2},
     {Section::lr300,Family::ak74,Ammo::ss190_556,30,Slot::primary,{{1,3,-1}},3},
@@ -106,6 +109,11 @@ inline constexpr PrivateSpec private_specs[]{
     {Section::svu,Family::svu,Ammo::h1_762,10,Slot::primary}
 };
 inline const PrivateSpec* private_spec(Section id)noexcept{for(const auto& row:private_specs)if(row.section==id)return &row;return nullptr;}
+// Physical authored permanent optics in the closed private catalogue.
+// Not an item-addon bit: the native raw flags must still be zero.
+inline constexpr bool private_fixed_scope(Section s)noexcept{
+    return s==Section::svd||s==Section::svu||s==Section::g36||s==Section::l85;
+}
 inline constexpr unsigned max_private_sidearms=4,max_private_magazine=30;
 inline bool private_supported(const Record& r)noexcept{
     const auto* stock=private_spec(r.section);

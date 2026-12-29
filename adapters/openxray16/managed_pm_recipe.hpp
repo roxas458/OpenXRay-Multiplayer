@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/personal_profile.hpp"
+#include "prepared_guest_body_config.hpp"
 #include <array>
 #include <optional>
 #include <string_view>
@@ -43,11 +44,20 @@ inline std::optional<ModeTable> modes(const personal::Item& row,std::optional<st
         while(!token.empty()&&(token.front()==' '||token.front()=='\t'))token.remove_prefix(1);
         while(!token.empty()&&(token.back()==' '||token.back()=='\t'))token.remove_suffix(1);
         if(n>=result.count)return {};
-        const auto wanted=result.values[n]==1?std::string_view("1"):result.values[n]==3?std::string_view("3"):std::string_view("-1");
+        const auto wanted=result.values[n]==1?std::string_view("1"):result.values[n]==2?std::string_view("2"):result.values[n]==3?std::string_view("3"):std::string_view("-1");
         if(token!=wanted)return {}; ++n;
         if(sep==std::string_view::npos)break;list.remove_prefix(sep+1);
     }
     return n==result.count?std::optional<ModeTable>(result):std::nullopt;
+}
+// Stock CInifile r_float uses atof; original CoP appends a lowercase
+// f to this particular native field in eight closed stock sections.
+// Do not relax the general scalar parser or accept arbitrary suffixes.
+inline std::optional<float> control_inertion_text(std::string_view raw){
+    if(raw.empty()||raw.size()>32)return {};
+    if(raw.back()=='f')raw.remove_suffix(1);
+    const auto value=guest_actor::body_config::detail::scalar(raw);
+    return value&&*value>=.01f&&*value<=100.f?value:std::nullopt;
 }
 inline unsigned capacity_for(const personal::Item& row)noexcept{return section_for(row)?personal::magazine_capacity(row):0;}
 inline native_weapon::Ammo loaded_ammo(const personal::Item& row)noexcept{return row.native_weapon?row.native_weapon->ammo:native_weapon::Ammo::fmj9x18;}

@@ -37,7 +37,12 @@ int main(){
     CHECK(!task_finish::recipe(completion+"reward_money=50", "demo",6));
     CHECK(!task_finish::recipe(completion+"reward_item=food", "demo",6));
     CHECK(!task_finish::recipe(completion+"condlist_1={+other} complete", "demo",6));
-    CHECK(!task_finish::recipe("[demo]\ncondlist_0={-absent}complete", "demo",6));
+    const auto removed=task_finish::recipe("[demo]\ncondlist_0={-absent}complete", "demo",6);
+    CHECK(removed&&task_finish::trigger(*removed,"absent",false)&&!task_finish::trigger(*removed,"absent"));
+    const auto shared=task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=set_squad_goodwill(squad:friend)%\non_complete=%=dec_faction_goodwill_to_actor(stalker:200)=inc_counter(counter)%", "demo",6);
+    CHECK(shared&&shared->completion_effects.size()==1&&shared->world_effects.size()==2);
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=give_money(100)%", "demo",6));
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete\non_complete=%=set_squad_goodwill(squad:enemy)%", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={=opaque()}complete", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=opaque()%", "demo",6));
     CHECK(!task_finish::recipe(completion+"[demo]\ncondlist_0={+ready}complete", "demo",6));

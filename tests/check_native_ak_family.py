@@ -18,7 +18,12 @@ assert 'class CSE_ALifeItemWeaponMagazinedWGL : public CSE_ALifeItemWeaponMagazi
 cat=read('core/include/oxrmp/native_weapon_catalog.hpp')
 assert 'std::array<Ammo,6> private_cartridges' in cat and 'Section::ak74u,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2' in cat
 assert 'Section::ak74,Family::ak74,Ammo::fmj545,30,Slot::primary,{{1,-1,0}},2' in cat
+assert 'Section::abakan,Family::ak74' in cat and 'Section::g36,Family::ak74' in cat and 'Section::l85,Family::ak74' in cat
 s=read(A+'managed_stock_pm.hpp')
+assert 'case native_weapon::Section::abakan:return actual==std::array<u32,3>{{attachable,disabled,disabled}}' in s
+assert 'case native_weapon::Section::g36:case native_weapon::Section::l85:return actual==std::array<u32,3>{{permanent,disabled,disabled}}' in s
+assert 'stock&&stock->family==family&&native_weapon::private_fixed_scope(stock->section)' in s
+assert 'Section::svd||s==Section::svu||s==Section::g36||s==Section::l85' in cat
 ordered(s,'CLSID_OBJECT_W_AK74','"CWeaponAK74","se_item.se_weapon_magazined_w_gl","wpn_ak74_s"','typeid(weapon)==typeid(CWeaponAK74)',
         'entity_family(','CSE_ALifeItemWeaponMagazinedWGL','!wgl->m_bGrenadeMode','family==native_weapon::Family::ak74&&(!row.native_weapon||!empty_wgl_statuses(row.native_weapon->section,c.statuses))',
         'secondary_empty()','std::is_same_v<Native,CWeaponAK74>','!this->iAmmoElapsed2','this->m_magazine2.empty()','this->m_rockets.empty()','this->m_launched_rockets.empty()',
@@ -29,7 +34,7 @@ ordered(s,'CLSID_OBJECT_W_AK74','"CWeaponAK74","se_item.se_weapon_magazined_w_gl
         'wgl->IsGrenadeLauncherAttached()','pm_native::exact_unattached(weapon,*cfg)','xr_new<CSE_ALifeItemWeaponMagazinedWGL>','entity_family(*entity,cfg->family,true)')
 ordered(s,'empty_wgl_statuses(native_weapon::Section section','case native_weapon::Section::ak74u:return actual==std::array<u32,3>{{disabled,disabled,disabled}}',
         'case native_weapon::Section::ak74:return actual==std::array<u32,3>{{disabled,disabled,attachable}}','default:return false','exact_unattached(const CWeaponMagazined& weapon',
-        '!weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()',
+        '!weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family,expected.section)&&!weapon.IsSilencerAttached()&&!weapon.IsGrenadeLauncherAttached()',
         'u32(weapon.get_GrenadeLauncherStatus())==expected.statuses[2]')
 weapon=(E/'src/xrGame/Weapon.cpp').read_text(encoding='utf-8-sig')
 ordered(weapon,'bool CWeapon::IsGrenadeLauncherAttached() const','ALife::eAddonAttachable == m_eGrenadeLauncherStatus','m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonGrenadeLauncher','ALife::eAddonPermanent == m_eGrenadeLauncherStatus')

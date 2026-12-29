@@ -237,14 +237,16 @@ inline bool registry_pure_effect(const Definition& d){
 // A wholly source-derived original XML give list, or give-list
 // followed by its one original disable_info, uses the exact same
 // native ordered info transaction as the numeric-story lane. No task,
-// arbitrary action, unlock payload, payment, or symbolic task grant.
+// arbitrary action, unlock payload, payment, or symbolic task grant. A
+// terminal stock close may follow the complete checked give-list, using the
+// existing native two-owner transaction and exact mounted graph witness.
 inline bool registry_source_effect(const Definition& d){
     if(registry_pure_effect(d))return true;
-    if(!story_only(d.kind)||d.kind==Kind::story||d.root||!d.task.empty()||!d.complete_info.empty()||!d.fail_info.empty()||
+    if(!story_only(d.kind)||(d.kind==Kind::story&&!d.close_member_first)||d.root||!d.task.empty()||!d.complete_info.empty()||!d.fail_info.empty()||
        !d.story_info||!d.story_info->unlocks.empty()||!d.passive_roots||
        d.reward||d.item_payment||d.info_action||d.icon||d.map||d.map_grant||d.symbolic_effect||
        d.outcome_source||d.conjunction_source||!d.outcome_additions.empty()||!d.grant_prefix.empty()||
-       d.close_member_first)return false;
+       (d.close_member_first&&d.kind==Kind::story_disable))return false;
     if((d.kind==Kind::story_replace)!=bool(d.replacement)||
        (d.replacement&&!d.replacement->source.unlocks.empty())||
        (d.kind==Kind::story_sequence&&d.story_additions.empty())||

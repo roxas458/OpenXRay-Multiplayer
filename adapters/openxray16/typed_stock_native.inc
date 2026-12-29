@@ -45,6 +45,7 @@ extern float cammera_into_collision_shift;
 #include "stock_dialogue_money_native.hpp"
 #include "stock_dynamic_reward_native.hpp"
 #include "stock_dynamic_hello_native.hpp"
+#include "stock_farewell_native.hpp"
 #include "stock_actor_info_callback_native.hpp"
 #include "xrServer_Objects_ALife_Items.h"
 #include "pending_observer_reach.hpp"
@@ -1480,6 +1481,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+        if(name=="actor_break_dialog"&&script_dialogue::is_generic(proof.script)&&script_read_window(*s)){
+            if(resume_graph||!stock_story_queue_idle(*g_actor)||!stock_close_idle(*actor,*contact_match)||
+               !stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog")||
+               stock_registry_xml::source(xml.m_xml_file_name)!=&stock_registry_xml::sources[0]||!registry_xml_installed(xml.m_xml_file_name))continue;
+            const auto actual=stock_farewell::from_source(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file));
+            if(!actual)continue;
+            const auto key=sd::farewell_key(actual->seed);
+            const auto text=StringTable().translate(key.data());
+            if(!text.c_str()||text==key.data())continue;
+            const auto line=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
+            sd::Graph graph{"actor_break_dialog","",-5,{},{},{},{{"0","actor_break_dialog_0",line,{},{},{},"",{},true,"dialogs.break_dialog"}}};
+            sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},{"0"},{},{},npc_label};
+            frame.registry_source=xml.m_xml_file_name;frame.passive_closes={{"0",true}};frame.farewell=actual;
+            if(sd::valid(frame)&&(!topic||*topic=="actor_break_dialog")&&(other_topics||topic))
+                passive_hubs.push_back({std::move(frame),g_actor,{},npc_label,community});
+            continue; // no unreviewed dynamic text, action or default greeting
+        }
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
         if(contact_match->simulation&&!sd::simulation_skadovsk_topic(*graph))continue;
@@ -1650,6 +1668,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                         return !expected(addition.flag,false)||!positive_paid(addition.flag);
                     }))continue;
                     if(paid){
+                        // This continuation carries no separate money
+                        // receipt. Only the original terminal paid lane
+                        // may establish a delayed guest claim.
+                        if(close_pair)continue; // a paid original close needs an independent reviewed settlement
+                        if(sd::registry_stageable_node(frame.graph,n,roles->at(n.id)))continue;
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
                         const auto selected=stock_dynamic_reward::select(*paid,*view);
                         if((!tq::registry_pure_effect(*d)&&d->kind!=Kind::story_sequence)||selected.ambiguous||!selected.rule||!gb->custody||
@@ -1833,6 +1856,19 @@ Status execute_passive_close(const GraphInspection& inspected,bool member_first,
     const guest_story::Book::Witness& witness,const stock_quest::Window& exclusive,ActorReader read_actor){
     const auto& original=inspected.frame;auto* story=inspected.story;
     if(!original.scope.managed||!g_actor||story!=g_actor||!exclusive.clean()||!story_callbacks_readable(*story)||!stock_story_queue_idle(*story))return Status::stale;
+    const bool registered=original.scope.script!=script_dialogue::Person::none;
+    const bool registered_farewell=registered&&original.farewell&&sd::stock_farewell_frame(original)&&original.farewell->seed;
+    if(registered){
+        // Re-read the actual original graph even for dynamic farewell.
+        // Its independently rooted rnd and translation proof cannot be
+        // replaced by the generic campaign-task lane or a stale receipt.
+        if((original.farewell&&!registered_farewell)||!registry_xml_installed(original.registry_source)||
+           (!registered_farewell&&(!sd::registry_source_frame(original)||!registry_task_sources_installed())))return Status::stale;
+        const auto* resume=original.resumed_gives.empty()?nullptr:&original.graph;
+        const auto* committed=resume?&original.resumed_gives:nullptr;
+        const auto fresh=inspect_graph(ticket,witness,read_actor,&original.graph.id,nullptr,resume,committed);
+        if(!fresh||!sd::same(original,fresh->frame)||!exclusive.clean())return Status::stale;
+    }
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(pending_inventory::managed_world_drop_blocked())return Status::stale;
 #endif
@@ -1844,14 +1880,14 @@ Status execute_passive_close(const GraphInspection& inspected,bool member_first,
     const auto resolve=[&]()->std::optional<Owners>{
         if(!GEnv.ScriptEngine||!stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog")||
            !g_actor||g_actor!=story||!exclusive.clean()||!story_callbacks_readable(*story)||!stock_story_queue_idle(*story))return {};
-        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed||!community_matches(inspected.community,own))return {};
+        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed||(registered&&!script_read_window(own->scope))||!community_matches(inspected.community,own))return {};
         auto* member=current_actor(*own,original.scope.context);if(!member)return {};
-        const auto target=contact(*member,original.scope.context,own->scope);
+        const auto target=contact(*member,original.scope.context,own->scope,registered);
         if(!target||!stock_close_idle(*member,*target))return {};
         const auto& s=own->scope;
         const tq::Scope exact{original.scope.context,s.peer,s.native_actor,s.native_client,target->object->ID(),
             target->object->story_id(),target->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
-            target->object,s.actor,s.native_owner,visit_identity(s)};
+            target->object,s.actor,s.native_owner,visit_identity(s),target->script,target->registry_identity};
         if(!same_scope(exact,original.scope))return {};
         const auto fresh=canonical();const auto gb=bag(*member,&s),hb=bag(*story);
         if(!fresh||!(fresh->context==original.journal.context)||fresh->roots!=original.journal.roots||
@@ -1859,16 +1895,22 @@ Status execute_passive_close(const GraphInspection& inspected,bool member_first,
            !(canonical_info_rows(*story)==info)||!(story_markers()==markers)||
            Level().GameTaskManager().OXRMP_TaskRows()!=task_rows||!exclusive.clean())return {};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-        if(!(personal_currency::native::managed_npc_balance(ticket,witness,s,exact)==original.bags.counterparty))return {};
+        if(registered?bool(original.bags.counterparty):
+           !(personal_currency::native::managed_npc_balance(ticket,witness,s,exact)==original.bags.counterparty))return {};
 #endif
         const auto confirmed=read_actor(ticket,witness);
         if(!confirmed||!guest_story::same_owner_scope(s,confirmed->scope)||confirmed->actor!=member||
-           !g_actor||g_actor!=story||!exclusive.clean())return {};
+           (registered&&!script_read_window(confirmed->scope))||!g_actor||g_actor!=story||!exclusive.clean())return {};
         // The currency/controller witness can retire native objects. Refetch
         // the actual target before either borrowed owner is dereferenced.
-        const auto live=contact(*member,original.scope.context,confirmed->scope);
-        if(!live||live->object!=target->object||live->agent!=target->agent||!stock_close_idle(*member,*live)||
+        const auto live=contact(*member,original.scope.context,confirmed->scope,registered);
+        if(!live||live->script!=target->script||live->registry_identity!=target->registry_identity||live->object!=target->object||live->agent!=target->agent||!stock_close_idle(*member,*live)||
            !(canonical_info_rows(*story)==info)||!(story_markers()==markers)||!exclusive.clean())return {};
+        // The extra native owner read above may invalidate a displayed
+        // dynamic label. Inspect its actual unchanged stock Lua seed and
+        // source immediately before each StopTalk and in both readbacks.
+        if(registered_farewell&&(!registry_xml_installed(original.registry_source)||
+           !(stock_farewell::review()==original.farewell)))return {};
         CInventoryOwner* a=member;CInventoryOwner* b=live->owner;
         return member_first?Owners{a,b}:Owners{b,a};
     };
@@ -1924,7 +1966,12 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
             if(!v->registry_frame||v->registry_frame->registry_source.empty()||
                !registry_xml_installed(v->registry_frame->registry_source)||
                !(current_story_source(d.give_info)==d.story_info))return false;
-            const auto fresh=inspect_graph(ticket,witness,read_actor,&d.dialogue);
+            // The chosen frame already owns any successful intermediate
+            // stock writes. Reinspect that exact resumed graph and canonical
+            // flag set, never pretend it is a brand-new topic.
+            const auto* resume=v->registry_frame->resumed_gives.empty()?nullptr:&v->registry_frame->graph;
+            const auto* committed=resume?&v->registry_frame->resumed_gives:nullptr;
+            const auto fresh=inspect_graph(ticket,witness,read_actor,&d.dialogue,nullptr,resume,committed);
             return fresh&&sd::same(*v->registry_frame,fresh->frame)&&
                 same_scope(fresh->frame.scope,v->proof.scope)&&exclusive.clean();
         }
@@ -2008,15 +2055,15 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     const auto close_owners=[&]()->std::optional<CloseOwners>{
         if(!d.close_member_first||!GEnv.ScriptEngine||
            !stock_script_shape::stock_close_pair(GEnv.ScriptEngine->lua(),"dialogs.break_dialog"))return {};
-        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed)return {};
+        const auto own=read_actor(ticket,witness);if(!own||!own->scope.managed||(registry_effect&&!script_read_window(own->scope)))return {};
         auto* member=current_actor(*own,v->proof.scope.context);
         if(!member||member!=v->proof.scope.actor_object)return {};
-        const auto c=contact(*member,v->proof.scope.context,own->scope);
+        const auto c=contact(*member,v->proof.scope.context,own->scope,registry_effect);
         if(!c||!stock_close_idle(*member,*c)||!exclusive.clean())return {};
         const auto& s=own->scope;
         const tq::Scope exact{v->proof.scope.context,s.peer,s.native_actor,s.native_client,c->object->ID(),
             c->object->story_id(),c->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
-            c->object,s.actor,s.native_owner,visit_identity(s)};
+            c->object,s.actor,s.native_owner,visit_identity(s),c->script,c->registry_identity};
         if(!same_scope(exact,v->proof.scope))return {};
         CInventoryOwner* a=member;CInventoryOwner* b=c->owner;
         return *d.close_member_first?CloseOwners{a,b}:CloseOwners{b,a};
@@ -2094,6 +2141,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the actual local InfoPortion and every dormant native root,
     // with an unchanged map registry proof before/after the stock write.
     std::optional<StoryMarkers> before_story_markers;const vGameTasks* before_story_tasks=nullptr;
+    // Keep an independent canonical info-vector receipt for any accepted
+    // original story/InfoAction, not only registry-only pure XML choices.
+    const auto source_task_info_before=story_only(d.kind)?canonical_info_rows(*story):std::nullopt;
     std::optional<metadata::InfoRows> expected_removed_info,before_pair_info,before_passive_info,registry_expected_info;
     std::optional<metadata::InfoRows> before_sequence_info,expected_sequence_info;
     std::optional<metadata::InfoRows> before_grant_prefix_info,expected_grant_prefix_info,expected_grant_info;
@@ -2371,7 +2421,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         const auto owners=close_owners();
         if(!owners||owners!=expected_close){quarantine(receipt);return Status::requires_recovery;}
         owners->first->StopTalk();
-        owners->second->StopTalk();
+        const auto after_first=close_owners();
+        if(after_first!=expected_close||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
+        after_first->second->StopTalk();
         if(close_owners()!=expected_close||!exclusive.clean()){quarantine(receipt);return Status::requires_recovery;}
     }
     if(d.kind!=Kind::grant&&!story_only(d.kind)){
@@ -2592,21 +2644,37 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // later task evaluation. No guest payment has occurred in this choice.
     if(dynamic_claim&&!stock_dynamic_reward::arm(std::move(*dynamic_claim),*after,*scope)){
         quarantine(receipt);return Status::requires_recovery;}
-    // These witnesses are armed only after Gate accepted the source-proven
-    // original ordered stock info appends. Its later task ID will come from the original LTX
-    // scheduler and the host's actual task registry, never the network.
-    if(v->registry_frame&&registry_expected_info&&!registry_expected_info->empty()&&
-       (registry_pure_effect(d)||registry_source_effect(d))&&d.kind!=Kind::story_disable){
-        const auto accepted_flag=[&](const std::string& flag){
-            const auto accepted=std::find_if(registry_expected_info->begin(),registry_expected_info->end(),
-                [&](const auto& row){return row.first==flag;});
-            if(accepted==registry_expected_info->end())return;
-            const auto& witness=v->proof.scope;
-            stock_task_grant::arm_guest_flag({after->context,witness.member,witness.peer,witness.lease,
-                witness.actor_life,witness.scene_life,witness.owner_life},accepted->first,accepted->second);
-        };
-        accepted_flag(d.give_info);
-        for(const auto& addition:d.story_additions)accepted_flag(addition.flag);
+    // A real original ordered append/removal is attributable only when the
+    // entire canonical native vector agrees with the signed Gate effect.
+    // Includes typed NPC actions and exact existing member item/money
+    // turn-ins; neither arbitrary Lua nor a caller-supplied task ID.
+    if(source_task_info_before&&story_only(d.kind)){
+        const auto actual=canonical_info_rows(*story);
+        if(actual&&(!registry_effect||(registry_expected_info&&*actual==*registry_expected_info))){
+            auto expected=*source_task_info_before;metadata::InfoRows appended;
+            std::optional<std::pair<std::string,std::uint64_t>> removed;
+            const auto append=[&](const std::string& flag){
+                if(std::any_of(expected.begin(),expected.end(),[&](const auto& row){return row.first==flag;}))return false;
+                const auto row=std::find_if(actual->begin(),actual->end(),[&](const auto& r){return r.first==flag;});
+                if(row==actual->end())return false;
+                expected.push_back(*row);appended.push_back(*row);return true;
+            };
+            const auto remove=[&](const std::string& flag){
+                const auto row=std::find_if(expected.begin(),expected.end(),[&](const auto& r){return r.first==flag;});
+                if(row==expected.end()||removed)return false;
+                removed=*row;expected.erase(row);return true;
+            };
+            bool matched=d.kind==Kind::story_disable?remove(d.give_info):append(d.give_info);
+            for(const auto& addition:d.story_additions)matched=matched&&append(addition.flag);
+            if(d.replacement)matched=matched&&remove(d.replacement->flag);
+            if(matched&&expected==*actual){
+                const auto& witness=v->proof.scope;
+                const stock_task_grant::GuestClaim claim{after->context,witness.member,witness.peer,witness.lease,
+                    witness.actor_life,witness.scene_life,witness.owner_life};
+                for(const auto& row:appended)stock_task_grant::arm_guest_flag(claim,row.first,row.second);
+                if(removed)stock_task_grant::arm_guest_removal(claim,removed->first,removed->second);
+            }
+        }
     }
 
 #endif
@@ -2812,6 +2880,48 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
                !managed_conversations().bound(visit,bound)||managed_conversations().occupied(bound,&visit))return {Status::stale,{},{},{},{}};
         }
         candidates.push_back(std::move(inspected->frame));
+        // A genuine stock farewell requires the original Lua label seed.
+        // Internal seed-zero previews can never enter a Session: materialize
+        // exactly once after this real live Begin and all source/bag checks.
+        for(auto& frame:candidates)if(frame.farewell){
+            const std::function<bool()> current=[&]{return live_begin()&&exclusive.clean()&&g_actor==inspected->story&&
+                tq::same_scope(frame.scope,bound)&&Level().Objects.net_Find(bound.npc)==bound.contact&&
+                managed_conversations().bound(visit,bound)&&!managed_conversations().occupied(bound,&visit);};
+            // Each possible authentic phrase must be available locally and
+            // distinct from the other menu labels, BEFORE the stock draw.
+            bool labels_ok=true;std::array<std::string,3> labels;
+            for(unsigned i=0;i<3;++i){
+                const auto key=sd::farewell_key(1+33*i);const auto text=StringTable().translate(key.data());
+                labels[i]=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
+                if(!text.c_str()||text==key.data()||!valid_dialogue_label(labels[i])||
+                   std::any_of(candidates.begin(),candidates.end(),[&](const sd::Frame& x){return &x!=&frame&&x.graph.get("0")->label==labels[i];}))labels_ok=false;
+            }
+            if(!labels_ok||!current())return {};
+            // Before consuming a random draw prove the actual complete
+            // candidate set (using a known valid internal trial seed).
+            auto trial=candidates;
+            for(auto& c:trial)if(c.farewell){
+                if(!c.farewell->seed)c.farewell->seed=1;c.graph.nodes.front().label=labels[c.farewell->seed>=66?2:c.farewell->seed>=33?1:0];
+            }
+            sd::Session probe;auto preview_offer=probe.begin_topics(std::move(trial),Clock::now());if(!preview_offer)return {};
+            if(inspected->hello){
+                const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+                for(const auto& choice:inspected->hello->lines){
+                    const auto text=StringTable().translate(choice.key.c_str());
+                    const auto greet=dialogue_view::opening_label(text.c_str(),dialogue_hud::russian());
+                    if(!text.c_str()||text==choice.key.c_str()||!valid_dialogue_label(greet,native_guest_dialogue::opening_text_max))return {};
+                    for(const auto& label:labels){
+                        native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,preview_offer->token,{}, {},greet};
+                        for(const auto& option:preview_offer->options)preview.options.push_back(option.id=="actor_break_dialog"?label:option.label);
+                        if(!native_guest_dialogue::valid(preview))return {};
+                    }
+                }
+            }
+            const auto materialized=stock_farewell::review(&*frame.farewell,&current);
+            if(!materialized||!materialized->seed||!current())return {};
+            frame.farewell=materialized;
+            frame.graph.nodes.front().label=labels[materialized->seed>=66?2:materialized->seed>=33?1:0];
+        }
         auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
         if(!offer)return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
@@ -2881,7 +2991,15 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             // not an invented closing NPC line. Legacy registered effects
             // still require their authored NPC response.
             const bool member_terminal=step->quest&&sd::registry_terminal_member_effect(inspected->frame,*step->quest,step->selected);
-            if(step->passive_close||step->resume||
+            const bool source_continue=step->quest&&step->resume&&!step->resume->terminal&&!step->resume->reactive&&
+                sd::registry_staged_effect(inspected->frame,*step->quest);
+            const bool original_farewell=step->passive_close&&sd::stock_farewell_frame(inspected->frame)&&
+                inspected->frame.farewell->seed&&managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&original_request->live(native_guest_motion::millis())&&
+                original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner);
+            const bool source_close=step->passive_close&&sd::registry_source_frame(inspected->frame)&&
+                managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&original_request->live(native_guest_motion::millis())&&
+                original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner)&&registry_task_sources_installed();
+            if((step->passive_close&&!source_close&&!original_farewell)||(step->resume&&!source_continue)||
                (step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal)||
                 !managed_visit||!original_request||!original_request->live(native_guest_motion::millis())||
                 !original_request->lease().body_lifetime().same(bound.lease)||!registry_task_sources_installed()))){

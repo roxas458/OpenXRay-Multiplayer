@@ -23,6 +23,31 @@ int main(){
     auto sa=personal::managed_armed_starter(),sb=personal::managed_starter();
     sa.money=111;sb.money=222;
     personal::CheckpointResult group{personal::Status::restored,{{*a,4,sa},{*b,7,sb}}};
+    // Actual authenticated transfer readers, not unused invitation slots,
+    // keep the pristine first writer open briefly for simultaneous joins.
+    CHECK(rs::first_cohort_wait(1,1,0)&&rs::first_cohort_wait(1,1,749)&&!rs::first_cohort_wait(1,1,750));
+    CHECK(rs::first_cohort_wait(1,3,200)&&rs::first_cohort_wait(2,3,9999)&&!rs::first_cohort_wait(3,3,9999));
+    CHECK(!rs::first_cohort_wait(2,3,10000)); // no indefinite delay by a slow/preflight reader
+    CHECK(rs::first_cohort_wait(2,1,10000)&&rs::first_cohort_wait(3,4,10000)); // stale census
+    // Two new guests finish stock prep on the same host writer in either
+    // order. Admit neither by a fabricated approval, deterministically
+    // choose one real trial, and preserve the original participant.
+    const pending_inventory::Members original{{*a,4,sa}};
+    const auto queued=rs::supplemental_order(original,{*c,*b});
+    const auto reverse=rs::supplemental_order(original,{*b,*c});
+    CHECK(queued&&reverse&&queued->size()==2&&reverse->size()==2&&
+        pending_inventory::same((*queued)[0],*b)&&pending_inventory::same((*reverse)[0],*b)&&
+        pending_inventory::same((*queued)[1],*c)&&pending_inventory::same((*reverse)[1],*c));
+    CHECK(!rs::supplemental_order(original,{*b,*b})&&!rs::supplemental_order(original,{*a,*c}));
+    CHECK(!rs::supplemental_order(original,{*b,*c,*other}));
+    auto foreign=personal::bind_guest(profile,personal::Guid{8,9},third);CHECK(foreign);
+    CHECK(!rs::supplemental_order(original,{*b,*foreign}));
+    auto enrolled_next=original;enrolled_next.push_back({*b,1,personal::managed_armed_starter()});
+    const auto next=rs::supplemental_order(enrolled_next,{*c});
+    CHECK(next&&next->size()==1&&pending_inventory::same(next->front(),*c));
+    CHECK(enrolled_next.front().state==sa&&enrolled_next.front().expected_revision==4);
+    enrolled_next.push_back({*c,1,personal::managed_armed_starter()});
+    CHECK(!rs::supplemental_order(enrolled_next,{*other}));
     const auto returning_member=rs::group_custody(profile,campaign,*b,approved,group,false);
     CHECK(returning_member&&returning_member->origin==rs::Origin::returning_checkpoint&&returning_member->restored&&
         returning_member->restored->expected_revision==7&&returning_member->restored->state==sb);

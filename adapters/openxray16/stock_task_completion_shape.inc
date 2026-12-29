@@ -19,7 +19,7 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
             const bool complete=zs::text(vm,-1,"complete");lua_pop(vm,1);
             if(complete){
                 if(unsigned(key)!=r.slot||j!=1||n!=1||++terminal!=1||
-                   !zs::flags(vm,row,"infop_check",r.requirements)||!zs::flags(vm,row,"infop_set",r.completion_effects))return false;
+                   !zs::flags(vm,row,"infop_check",r.requirements)||!stock_task_shared_effect::exact_shape(vm,row,r.completion_effects))return false;
             }
             lua_settop(vm,branch);
         }
@@ -32,7 +32,7 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
         if(!zs::plain(vm,world,1))return false;lua_rawgeti(vm,world,1);
         const int row=lua_gettop(vm);
         if(!zs::plain(vm,row,3)||!zs::field(vm,row,"section","")||!zs::flags(vm,row,"infop_check",{})||
-           !zs::flags(vm,row,"infop_set",r.world_effects))return false;
+           !stock_task_shared_effect::exact_shape(vm,row,r.world_effects))return false;
     }
     // Qualify the active original CRandomTask's live merged task ini and
     // the CGeneralTask's exact same ini. Source pins alone are not authority.
@@ -42,7 +42,10 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
     using namespace luabind::detail;
     const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
     if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
-    const auto* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
+    // The exact Lua class was checked above. Read its public const
+    // CInifile base only after section/line existence checks; the Lua
+    // CScriptIniFile::r_string wrapper is nonconst in the pinned engine.
+    const CInifile* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
     string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$","misc\\task_manager.ltx",false)||
         zs::path_key(path)!=zs::path_key(ini->fname())||!ini->section_exist(r.task.c_str()))return false;
     const auto equals=[&](const char* key,const std::string& expected){

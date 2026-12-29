@@ -55,18 +55,18 @@ if args.private_input:
         chars=archive.read('configs/gameplay/character_desc_general.xml')
         specific=re.findall(rb'<specific_character\s+([^>]+)>(.*?)</specific_character\s*>',chars,re.S)
         count=0
-        for faction in ['stalker','bandit']:
+        for section_group,faction in [('stalker','stalker'),('bandit','bandit'),('duty','dolg'),('freedom','freedom'),('military','army'),('killer','killer')]:
             for rank in range(5):
-                key=f'sim_default_{faction}_{rank}'
+                key=f'sim_default_{section_group}_{rank}'
                 body=re.search(rb'^\['+key.encode()+rb'\][^\n]*\n[^\[]*',sections,re.M)[0]
                 assert key in profile and profile[key].findtext('class')==key and not profile[key].findtext('specific_character')
                 assert re.search(rb'^character_profile\s*=\s*'+key.encode()+rb'\s*$',body,re.M)
-                assert re.search(rb'^community\s*=\s*'+faction.encode()+rb'\s*$',body,re.M)
+                assert re.search(rb'^community\s*=\s*'+('military' if faction=='army' else faction).encode()+rb'\s*$',body,re.M)
                 assert b'story_id' not in body
                 rows=[(a,b) for a,b in specific if b'<class>'+key.encode()+b'</class>' in b]
                 assert rows and all(b'no_random' not in a and b'#include "gameplay\\character_dialogs.xml"' in b for a,b in rows)
                 count+=len(rows)
-        assert count==63
+        assert count==149
         dialogs=ET.fromstring(archive.read('configs/gameplay/dialogs.xml').decode('cp1251'))
         for topic,cond in [('about_skadovsk_dialog_stalkers','dialogs.npc_stalker'),('about_skadovsk_dialog_bandit','dialogs.npc_bandit')]:
             rows=[x for x in dialogs.findall('dialog') if x.get('id')==topic]
@@ -107,5 +107,5 @@ end
                 assert not rc,vm.lua_tolstring(L,-1,None)
             finally:vm.lua_close(L)
             print('Private Lua oracle: exact speaker-independent canonical NPC selection and 24 positive/negative faction predicate cases')
-    print(f'Private source coverage: 10 original ordinary spawn profiles / {count} original specific-character choices and exactly 2 once-only topics')
-print('STOCK_SIMULATION_DIALOGUE_SOURCE_OK: bounded graph + canonical shared info once; dynamic universal, travel and goodbye fenced')
+    print(f'Private source coverage: 30 original ordinary spawn profiles / {count} original specific-character choices and exactly 2 once-only topics')
+print('STOCK_SIMULATION_DIALOGUE_SOURCE_OK: bounded graph + canonical shared info once; dynamic universal and travel fenced; original farewell separate lane')

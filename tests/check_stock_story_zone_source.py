@@ -42,6 +42,22 @@ for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_t
 for forbidden in ['OnReceiveInfo(', 'SetTaskState(', 'GiveGameTaskToActor(', 'lua_pcall(', 'luaL_loadbuffer(', 'SetMoney(', 'SetPosition(']:
  assert forbidden not in n,forbidden
 assert 'def("oxrmp_story_party_inside"' in patch and 'stock_story_zone::party_inside(zone,actor)' in runtime
+# Original native monster binder transitions. No general actor substitution;
+# all source metadata must bind real mob_walker/home condition rows.
+assert 'std::array<MonsterAnchor,68> monster_anchors' in s
+assert 'monster_distance_insertion=28056' in s and 'monster_zone_insertion=23094' in s
+assert "type(npc)=='userdata' and type(actor)=='userdata'" in s and 'pcall(level.oxrmp_story_party_inside,npc,actor)' in s
+for want in ['matches_monster_stack','frame.currentline!=60','frame.linedefined!=40','frame.lastlinedefined!=133',
+    'monster_source_current','monster_ini','monster_condlist','monster_kind_current','HostAgentSource::bind(*g_actor)',
+    'scripted_monster_party','managed_sleep_zone::detail::inside(*target,guest.Position())',
+    'guest.Position().distance_to(monster.Position())<=observed->distance','physics_world()->StepsNum()==step']:
+ assert want in n,want
+memo=n[n.index('struct MonsterPinFrame'):n.index('inline bool monster_source_pins')]
+assert 'inline thread_local MonsterPinFrame' in memo and 'Device.dwFrame' in memo
+assert 'native::connection_epoch()' in memo and 'native::ground_generation()' in memo and 'native_load_serial()' in memo
+assert 'FS.m_Flags.test(CLocatorAPI::flNeedRescan)' in memo
+assert 'cop_cover_callback(' not in memo and 'CGameObject' not in memo and 'CSE_Abstract' not in memo
+assert 'monster_mounted_pins(match)&&' in n
 # Every admitted rule is an explicit current-state contract, not all uses
 # of the same zone or a predicate rewritten globally.
 rows=[
@@ -62,12 +78,15 @@ rows=[
 if args.private_input:
  with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
   source=archive.read('scripts/xr_logic.script');assert hashlib.sha1(source).hexdigest()=='f527796a762a0b8ad857609e2a143c5aa139881b'
-  for offset,line in [(31200,798),(30281,782)]:assert source[:offset].count(b'\n')==line-1 and source[offset:offset+5]==b' then'
+  for offset,line in [(31200,798),(30281,782),(28056,743),(23094,597)]:assert source[:offset].count(b'\n')==line-1 and source[offset:offset+5]==b' then'
   fallback=s.split('fallback="',1)[1].split('";',1)[0].encode()
   adapted=source[:31200]+fallback+source[31200:]
   adapted=adapted[:30281]+fallback+adapted[30281:]
+  adapted=adapted[:28056]+fallback+adapted[28056:]
+  zone_fallback=re.search(r'monster_zone_fallback="([^"]*)"',s)[1].replace(r'\"','"').encode()
+  adapted=adapted[:23094]+zone_fallback+adapted[23094:]
   old=source.splitlines();new=adapted.splitlines();assert len(old)==len(new)
-  assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[782,798]
+  assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[597,743,782,798]
   assert b'utils.npc_in_zone(actor, db.zone_by_name[c.v1])' in new[781] and b'oxrmp_story_party_inside(npc,actor)' in new[781]
   assert b'utils.npc_in_zone(actor, npc)' in new[797] and b'oxrmp_story_party_inside(npc,actor)' in new[797]
   assert hashlib.sha1(archive.read('scripts/sr_idle.script')).hexdigest()=='85399254d3dae2e75139af3ec87f0073f853d2e5'
@@ -155,6 +174,50 @@ for evidence in ['spawn_effects_current(vm,row,rule.spawn)','plain(vm,fn,3)','fi
     'detail::spawn_ready(vm,*selected)&&still()','path=ai().patrol_paths().path(patrol,true)','path?path->vertex(0):nullptr','!members_ready(sq,patrol)','stamp!=expected->list','!pSettings->section_exist(entry.c_str())']:
  assert evidence in n,evidence
 assert 'lua_call(' not in n and 'alife().create(' not in n
+if args.private_input:
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  found=set()
+  for file_index,rel in enumerate(('jupiter/jup_b205_evil_tushkano','pripyat/pri_b303_burer_01')):
+   data=archive.read('configs/scripts/'+rel+'.ltx')
+   sections={};group=None
+   for line in data.decode('cp1251').splitlines():
+    line=line.split(';',1)[0].strip()
+    if line.startswith('['):group=line[1:].split(']',1)[0];sections.setdefault(group,{})
+    elif group and '=' in line:
+     key,val=line.split('=',1);sections[group][key.strip()]=''.join(val.split())
+   for section,entries in sections.items():
+    if not section.startswith(('mob_walker@','mob_home@')):continue
+    logic_count=sum(bool(re.fullmatch(r'on_(actor_dist_(?:le|ge)(?:_nvis)?|signal|info|timer|game_timer|actor_(?:not_)?in_zone|actor_inside|actor_outside|npc_(?:not_)?in_zone)\d*',key)) for key in entries)
+    for key,value in entries.items():
+     if not (key=='on_actor_dist_le_nvis' and re.fullmatch(r'\d+\|mob_home@\w+',value) or re.fullmatch(r'on_info\d*',key) and re.fullmatch(r'(?:\{(?:[=!]actor_in_zone\(\w+\)){1,2}\}mob_(?:walker|home)@\w+,?){1,2}',value)):continue
+     stamp=0xcbf29ce484222325
+     for byte in value.encode('ascii'):stamp=(stamp^byte)*1099511628211&((1<<64)-1)
+     anchor='{'+str(file_index)+',"'+section+'","'+key+'",'+str(len(entries))+','+str(logic_count)+',UINT64_C('+hex(stamp)+')}'
+     assert anchor in s,anchor
+     found.add((file_index,section,key))
+  assert len(found)==68,found
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  for script in ('bind_monster','mob_walker','mob_home'):
+   data=archive.read('scripts/'+script+'.script')
+   pin=re.search(r'monster_'+script+r'\{(\d+),\{\{([^}]*)\}\},UINT64_C\((0x[0-9a-f]+)\)\}',s);assert pin,script
+   assert int(pin[1])==len(data) and bytes(int(c,16) for c in pin[2].split(','))==hashlib.sha1(data).digest()
+   stamp=0xcbf29ce484222325
+   for byte in data:stamp=(stamp^byte)*1099511628211&((1<<64)-1)
+   assert int(pin[3],16)==stamp
+  binder=archive.read('scripts/bind_monster.script').decode('cp1251').splitlines()
+  assert binder[39].startswith('function generic_object_binder:update(') and 'xr_logic.try_switch_to_another_section(self.object, st[st.active_scheme], db.actor)' in binder[59] and binder[132]=='end'
+  logic=archive.read('scripts/xr_logic.script').decode('cp1251').splitlines()
+  assert 'distance_between(actor, npc) <= c.v1 then' in logic[742]
+  assert 'xr_conditions[infop.func](actor, npc, infop.params) then' in logic[596]
+  assert 'on_actor_dist_le_nvis' in logic[741]
+  assert 'pick_section_from_condlist(actor, npc, c.condlist)' in logic[766]
+  assert 'if not infop.expected then' in logic[597]
+  conditions=archive.read('scripts/xr_conditions.script').decode('cp1251').splitlines()
+  assert conditions[189].startswith('function actor_in_zone(') and 'utils.npc_in_zone(db.actor, zone)' in conditions[191]
+  classes=archive.read('scripts/class_registrator.script').decode('cp1251')
+  for row in (('CTushkano','SM_TUSHK','tushkano_s'),('CBurer','SM_BURER','burer_s')):
+   assert any(all(part in line for part in row) and 'se_monster.se_monster' in line for line in classes.splitlines())
+  print('68 original pinned monster warning-zone/approach/return transitions; stock binder only')
 # Reference parser checks the allowed descriptor shape. The actual engine
 # still independently binds the current stock Lua row, not this oracle.
 def parse_descriptor(text,zone,next_):

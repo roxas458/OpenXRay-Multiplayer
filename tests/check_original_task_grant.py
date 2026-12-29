@@ -82,7 +82,7 @@ assert index_rows('[sr_idle]\non_info = {+ready} %=give_task(task_a)%')[1][3]==0
 guest=(a/'stock_task_grant_guest.inc').read_text()
 order(guest,'lua_getstack','f.currentline!=653','f.currentline!=767','f.currentline==26','zone::local_at(vm,change,"st")','zone::same_field(vm,c,"condlist",condlist)','CSpaceRestrictor','zone_current','"active_section"','"ini_filename"','registered_class<CScriptIniFile>','cop_resource("$game_config$"','authored_row(','"infop_check"','"infop_set"','lua_rawequal(vm,-1,set)','"params"','observe(const Proof&','actual_row(vm','witness->observed=proof.root')
 order(n,'auto actual=pass->finish','ledger().publish(*actual','observe(*actual)','void arm_guest_flag','current_cursor()','q.flag==flag','rows.size()>=16','void guest_receipts_tick','consume(it->cursor','proof->root==*it->observed','stock_quest::events::owner().mark(scope->manager)')
-order((a/'typed_stock_native.inc').read_text(),'!gate().finish(receipt,fresh','registry_pure_effect(d)','stock_task_grant::arm_guest_flag')
+order((a/'typed_stock_native.inc').read_text(),'!gate().finish(receipt,fresh','matched&&expected==*actual','stock_task_grant::arm_guest_flag')
 for new in ['stock_task_grant_row.hpp','stock_task_grant_index.hpp','stock_task_grant_guest.inc']:
     assert new in (t/'patch_openxray.py').read_text()
 if len(sys.argv)>1:
@@ -105,9 +105,9 @@ order(patch,'completion_begin(this,t,i)','stock_task_party::Scope oxrmp_stock_ta
 completion_src=(a/'stock_task_completion_source.hpp').read_text()
 shape=(a/'stock_task_completion_shape.inc').read_text()
 complete=(a/'stock_task_completion_native.inc').read_text()
-for evidence in ['values.count("reward_item")','values.count("reward_money")','pure_flags(tail)','stock_story_zone::parse_flags','if(result)return {}']:
+for evidence in ['values.count("reward_item")','values.count("reward_money")','src::effects(tail)','stock_story_zone::parse_flags','if(result)return {}']:
     assert evidence in completion_src
-for evidence in ['"reward_money"','"reward_item"','"condlist"','++terminal!=1','"infop_check"','"infop_set"','"on_complete"',
+for evidence in ['"reward_money"','"reward_item"','"condlist"','++terminal!=1','"infop_check"','stock_task_shared_effect::exact_shape','"on_complete"',
                  'registered_class<CScriptIniFile>','task_manager.ltx']:
     assert evidence in shape,evidence
 order(complete,'completion_live(const PendingCompletion&','d.receive_time==p.received','conditions_live','mounted_task_table',
@@ -118,7 +118,24 @@ order(n,'void arm_guest_flag','arm_completion(guest,flag,received)','std::uint64
 assert 'SetTaskState(' not in shape+complete+n and 'give_info_portion' not in complete
 if len(sys.argv)>1:
     import collections
-    candidate_count=collections.Counter()
+    candidate_count=collections.Counter();scripted=0;negative=0
+    def allowed_effect(value):
+        if not value:return True
+        if not value.startswith('%') or not value.endswith('%'):return False
+        rest=value[1:-1];count=0
+        while rest:
+            if count>=4:return False
+            m=re.match(r'(\+[A-Za-z_][A-Za-z0-9_]*|=(?:inc_faction_goodwill_to_actor|dec_faction_goodwill_to_actor|give_treasure|inc_counter|set_squad_goodwill)\([A-Za-z0-9_:]+\))',rest)
+            if not m:return False
+            token=m[0]
+            if token.startswith('='):
+                fun,args=token[1:-1].split('(');args=args.split(':')
+                if fun.endswith('faction_goodwill_to_actor') and (len(args)!=2 or not args[1].isdigit() or not 0<int(args[1])<=1000):return False
+                if fun=='inc_counter' and len(args)!=1:return False
+                if fun=='give_treasure' and not 1<=len(args)<=3:return False
+                if fun=='set_squad_goodwill' and (len(args)!=2 or args[1]!='friend'):return False
+            rest=rest[len(token):];count+=1
+        return True
     with zipfile.ZipFile(private/'configs.zip') as archive:
         for location in ('zaton','jupiter','pripyat'):
             rows=collections.defaultdict(dict); section=''
@@ -131,12 +148,22 @@ if len(sys.argv)>1:
                 if 'reward_money' in values or 'reward_item' in values:continue
                 endings=[v for k,v in values.items() if k.startswith('condlist_') and '}complete' in v]
                 if len(endings)!=1:continue
-                m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(?:%((?:\+\w+)+)%)?',endings[0])
-                if not m or '+' not in m[1]:continue
-                if values.get('on_complete') and not re.fullmatch(r'%(?:\+\w+)+%',values['on_complete']):continue
+                m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(%[^%]*%)?',endings[0])
+                if not m or not allowed_effect(m[2] or '') or not allowed_effect(values.get('on_complete','')):continue
+                names=re.findall(r'[+-](\w+)',m[1])
+                if len(names)>8 or len(set(names))!=len(names):continue
                 candidate_count[location]+=1
-    assert sum(candidate_count.values())>=35
-    print('PRIVATE_COP_COMPLETION_SOURCE_OK',sum(candidate_count.values()),'no-personal-payout source candidates',dict(candidate_count))
+                scripted+=int('=' in (m[2] or '') or '=' in values.get('on_complete',''))
+                negative+=int('-' in m[1])
+    assert sum(candidate_count.values())>=50 and scripted>=10 and negative>=1
+    print('PRIVATE_COP_COMPLETION_SOURCE_OK',sum(candidate_count.values()),'no-personal-payout source candidates',dict(candidate_count),
+          scripted,'reviewed stock world-action roots;',negative,'roots with a negative flag requirement')
 assert 'completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool completed)' in n
 assert 'completion_finish(oxrmp_completion,this,t,' not in patch
+shared=(a/'stock_task_shared_effect_native.hpp').read_text()
+assert 'dec_faction_goodwill_to_actor' in shared and 'cop_cover_callback' in shared and 'cop_resource("$game_scripts$"' in shared
+assert 'stock_task_shared_effect::callbacks(matched->source.completion_effects,matched->source.world_effects)' in n
+assert 'completion_info()!=matched->removed_snapshot' in n
+typed=(a/'typed_stock_native.inc').read_text()
+order(typed,'source_task_info_before','!gate().finish(receipt,fresh','matched&&expected==*actual','stock_task_grant::arm_guest_flag','stock_task_grant::arm_guest_removal')
 print('GUEST_TASK_COMPLETION_SOURCE_OK real canonical UpdateState -> SetTaskState receipt, exact active Lua root; no artificial completion')

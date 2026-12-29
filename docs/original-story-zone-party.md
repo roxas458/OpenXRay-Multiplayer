@@ -61,3 +61,39 @@ The source checks optionally inspect the private script/config archives
 and verify all 22 descriptions and both insertion lines. Raw game
 resources are not distributed. Windows compilation and campaign
 playthrough are still acceptance gates.
+
+## Original scripted-monster party presence
+
+The same exact stock `xr_logic` wrapper also covers 68 source-derived
+positive presence/approach and negative return conditions in two real CoP
+encounters. These are **64 authored state-transition rows for eight Jupiter
+Tushkano** (eat, warning-zone approach, home and return) and **four authored
+rows for the Pripyat Burer** (wait/approach/return). They are not 68 monsters
+or completed quests. The native monster binder's actual stock update
+performs its original transition and original `mob_walker`/`mob_home`
+actions. No guest is registered under actor0 or inserted into the stock
+enemy registry, and no new damage, AI action, story flag or spawn occurs
+inside this adapter.
+
+For these rows only, the original actor0 `actor_in_zone` and
+`on_actor_dist_le_nvis` results can be supplemented by another confirmed
+guest's actual host-owned solved body. This keeps the original zone-entry
+and zone-exit logic coherent: a negative authored presence condition cannot
+release a creature while another fully verified member remains in the same
+zone. The verified exact original CSE/factory/body birth, active scheme and
+native INI, complete parsed Lua row and active stock binder call, source-pinned
+original condition/distance routines, and current complete party are rechecked
+synchronously. All effects-bearing and arbitrary other condlists, visible
+range tests, personal checks, dialogue, sound callbacks, special attacks and
+unreviewed NPC classes stay on their original path. This extends real
+scripted movement/encounter state; it does not yet prove every creature attack
+or NPC target selection.
+
+Manual Windows acceptance: keep host outside the Jupiter warning areas,
+then move guests independently into and out of the stairs/gate zones;
+observe stock approach, retreat and re-entry for all eight native animals.
+In Pripyat, keep host elsewhere on the same level and enter/leave the
+original Burer encounter with two to three guests. Check the real state
+transitions, no duplicate spawn, no skipped original story outcome, and
+ordinary single-player behavior unchanged. Source-only private archive
+checks passed; the game and build were not run.

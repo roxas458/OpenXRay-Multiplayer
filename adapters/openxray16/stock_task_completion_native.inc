@@ -1,17 +1,32 @@
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+using CompletionInfo=std::vector<std::pair<std::string,std::uint64_t>>;
 struct PendingCompletion{
     GuestClaim guest;Scope scope;Root active;comp::Recipe source;
     std::string trigger;std::uint64_t received{},serial{};
-    Clock::time_point at;
+    Clock::time_point at;bool positive=true;std::optional<CompletionInfo> removed_snapshot;
 };
 std::vector<PendingCompletion>& completion_pending(){static thread_local std::vector<PendingCompletion> rows;return rows;}
 inline thread_local std::uint64_t next_completion_serial{};
+std::optional<CompletionInfo> completion_info(){
+    if(!g_actor||!g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife())return {};
+    const auto& ir=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
+    const auto* canonical=stock_quest::owner_rows(ir);
+    if(g_actor->m_known_info_registry->registry().objects_ptr()!=canonical)return {};
+    CompletionInfo values;if(!canonical)return values;if(canonical->size()>8192)return {};
+    std::set<std::string> unique;
+    for(const auto& row:*canonical){
+        if(!row.info_id.c_str()||!key_ok(row.info_id.c_str())||!unique.insert(row.info_id.c_str()).second)return {};
+        values.emplace_back(row.info_id.c_str(),row.receive_time);
+    }
+    return values;
+}
 bool completion_live(const PendingCompletion& p,const Scope& now,Clock::time_point t){
     if(!p.guest.live()||!(p.scope==now)||!(p.guest.story==now.story)||t<p.at||t-p.at>=std::chrono::seconds(30)||
        !g_actor||g_actor!=now.story.actor||!g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife())return false;
     const auto& ir=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
     if(g_actor->m_known_info_registry->registry().objects_ptr()!=stock_quest::owner_rows(ir))return false;
-    INFO_DATA d;return g_actor->GetInfo(p.trigger.c_str(),d)&&d.receive_time==p.received;
+    INFO_DATA d;const bool exists=g_actor->GetInfo(p.trigger.c_str(),d);
+    return p.positive?(exists&&d.receive_time==p.received):(!exists&&bool(p.removed_snapshot));
 }
 bool conditions_live(const PendingCompletion& p){
     for(const auto& f:p.source.requirements)if(bool(g_actor->HasInfo(f.name.c_str()))!=f.required)return false;
@@ -32,7 +47,7 @@ std::optional<std::string> mounted_task_table(unsigned dep){
     if(!stock_task_party::matches(file.pin,text,crypto::xr_sha1::calculate(bytes,static_cast<u32>(file.pin.size))))return {};
     return std::string(text);
 }
-void arm_completion(const GuestClaim& guest,std::string_view flag,std::uint64_t received){
+void arm_completion(const GuestClaim& guest,std::string_view flag,std::uint64_t received,bool positive=true){
     if(!g_pGameLevel||!guest.live()||!zone::owner_ready()||!sources_current())return;
     const auto actual=snapshot(&Level().GameTaskManager());if(!actual||!(actual->scope.story==guest.story))return;
     const auto now=Clock::now();prune_completion(actual->scope);
@@ -46,11 +61,11 @@ void arm_completion(const GuestClaim& guest,std::string_view flag,std::uint64_t 
         std::optional<comp::Recipe> found;
         for(unsigned i=0;i<text.size();++i){
             auto candidate=comp::recipe(*text[i],root.id,i+6);
-            if(!candidate||!comp::trigger(*candidate,flag))continue;
+            if(!candidate||!comp::trigger(*candidate,flag,positive))continue;
             if(found){found.reset();break;}found=std::move(candidate);
         }
-        if(!found)continue;
-        PendingCompletion p{guest,actual->scope,root,std::move(*found),std::string(flag),received,0,now};
+        if(!found||!stock_task_shared_effect::callbacks(found->completion_effects,found->world_effects))continue;
+        PendingCompletion p{guest,actual->scope,root,std::move(*found),std::string(flag),received,0,now,positive,positive?std::nullopt:completion_info()};
         // Check the genuinely active native task and its already-instantiated
         // original manager row; missed/stale/foreign scopes confer nothing.
         if(!completion_live(p,actual->scope,now)||!conditions_live(p)||

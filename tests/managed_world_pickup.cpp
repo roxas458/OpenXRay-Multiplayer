@@ -107,8 +107,8 @@ int main(){
     lifetime::Owner new_placement;int box_object{},box_entity{};
     auto box=source;box.box=p::Box{&box_object,&box_entity,91,5};
     CHECK(!j.begin(box,new_placement.mark(),now)&&!j.begin_box(source,now));
-    // Distinct exact ordinary box extraction can now admit the full six
-    // pristine supply recipes internally, never PM, armor or other items.
+    // Legacy ordinary box extraction admits the six pristine supplies;
+    // new native source-qualified gear uses the same exclusive journal.
     for(const auto kind:{personal::Kind::antirad,personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
         auto supply_box=box;supply_box.kind=kind;
         auto receipt=j.begin_box(supply_box,now);CHECK(receipt&&receipt->kind==kind&&receipt->box);
@@ -118,6 +118,25 @@ int main(){
     }
     auto unsupported_box=box;unsupported_box.kind=personal::Kind::jacket;CHECK(!j.begin_box(unsupported_box,now));
     unsupported_box.kind=personal::Kind::pm;CHECK(!j.begin_box(unsupported_box,now));
+    for(const auto kind:{personal::Kind::echo,personal::Kind::jacket,personal::Kind::medusa}){
+        auto gear=box;gear.kind=kind;
+        if(kind==personal::Kind::jacket)gear.outfit=personal::OutfitSection::sunrise;
+        gear.cop_gear_alias=kind!=personal::Kind::medusa;
+        CHECK(p::native_box_supported(kind)&&!managed_supply::world_drop::box_supported(kind));
+        CHECK(!j.begin(gear,new_placement.mark(),now)&&!j.begin_corpse_ruck(gear,now)&&!j.begin_host_ruck(gear,now));
+        auto forged=gear;
+        if(kind==personal::Kind::jacket)forged.outfit.reset();else forged.outfit=personal::OutfitSection::sunrise;
+        CHECK(!j.begin_box(forged,now));
+        forged=gear;forged.anomaly=std::make_shared<const p::AnomalySource>(anomaly);CHECK(!j.begin_box(forged,now));
+        if(kind==personal::Kind::medusa){forged=gear;forged.cop_gear_alias=true;CHECK(!j.begin_box(forged,now));}
+        auto receipt=j.begin_box(gear,now);CHECK(receipt&&receipt->box&&receipt->kind==kind);
+        CHECK(!j.claim(*receipt,bag.mark(),now)&&!j.begin_box(gear,now));
+        j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now));
+        CHECK(j.box_detach(*receipt,true,now));j.destroying(&scene,73,&object);
+        CHECK(j.complete_removal(*receipt,true,now)&&!j.claim(*receipt,wrong.mark(),now));
+        CHECK(j.claim(*receipt,bag.mark(),now)&&j.credited(*receipt,now)&&!j.credited(*receipt,now));
+    }
+
     CHECK(managed_supply::world_drop::reviewed_handoff(personal::Kind::antirad)&&managed_supply::world_drop::reviewed_handoff(personal::Kind::bread));
     // Remaining original child identity and lifetime are part of the proof.
     int child_go{},child_cse{},added{};

@@ -942,15 +942,96 @@ CSE_ALifeItem* box_item(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGam
     const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(id))return nullptr;
     return e->can_save()&&e->match_configuration()?e:nullptr;
 }
+
+personal::Kind box_equipment_kind(const char* section){
+    if(!section)return {};
+    if(!std::strcmp(section,managed_supply::echo_recipe::section))return personal::Kind::echo;
+    if(!std::strcmp(section,managed_supply::jacket_recipe::sunrise_section))return personal::Kind::jacket;
+    if(!std::strcmp(section,managed_supply::medusa_recipe::section))return personal::Kind::medusa;
+    return {};
+}
+// An ordinary open container can hold the same passive actual native
+// gear as a dead NPC ruck. Re-use the installed stock recipes and check
+// the real box parent's full CSE/local identity; never a guessed mesh,
+// active gear, modified upgrade, story item or anomaly-owned object.
+CSE_ALifeItem* box_equipment_item(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGameObject& obj,personal::Kind kind){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    using namespace managed_supply;
+    auto* item=smart_cast<CInventoryItem*>(&obj);const auto id=obj.ID();const auto* section=obj.cNameSect().c_str();
+    if(!pickup::box_gear_supported(kind)||box_equipment_kind(section)!=kind||!item||!id||id==UINT16_MAX||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||
+       obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=&box||!obj.Visual()||obj.story_id()!=INVALID_STORY_ID||
+       obj.spawn_ini()||!obj.cName().c_str()||!handoff::generated_name(section,obj.cName().c_str(),id)||
+       item->m_pInventory||item->GetDropManual()||item->is_helper_item()||item->IsQuestItem()||
+       item->has_any_upgrades()||!item->CanTake()||!item->CanTrade()||item->GetCondition()!=1.f||
+       !pSettings||pSettings->line_exist(section,"story_id")||!obj.cNameVisual().c_str()||state().stock_edges.pending(id)||
+       Level().Objects.net_Find(id)!=&obj||std::count(box.m_items.begin(),box.m_items.end(),id)!=1||
+       std::count(container.children.begin(),container.children.end(),id)!=1)return nullptr;
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+    if(!e||!container.owner||!server_custody(*e,*container.owner,sim.objects().object(id,true),&container,id,section,container.ID)||
+       e->m_tClassID!=obj.GetClassId()||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||
+       e->m_story_id!=INVALID_STORY_ID||e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||
+       e->ID_Phantom!=UINT16_MAX||e->RespawnTime||!e->children.empty()||e->m_ini_string.size()||
+       (e->m_ini_file&&!e->m_ini_file->sections().empty())||!e->client_data.empty()||!e->m_upgrades.empty()||
+       !e->name_replace()||!handoff::generated_name(section,e->name_replace(),id)||sim.graph().level().object(id,true)||
+       !cop_box::no_story_or_treasure(id))return nullptr;
+    const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(id))return nullptr;
+    if(kind==personal::Kind::echo){
+        const auto config=echo_native::config();const auto* detector=dynamic_cast<const CSimpleDetector*>(&obj);
+        auto* native=dynamic_cast<CSE_ALifeItemDetector*>(e);
+        if(!config||!detector||typeid(obj)!=typeid(CSimpleDetector)||!native||obj.GetClassId()!=config->class_id||
+           obj.GetScriptBinderObject()||item->BaseSlot()!=DETECTOR_SLOT||
+           !echo_native::mesh_exists(*config)||normalize_model(obj.cNameVisual().c_str())!=config->model||
+           item->Weight()!=config->weight||item->Cost()!=config->cost||item->IsUsingCondition()!=config->use_condition||
+           detector->ef_detector_type()!=1||!detector->OXRMP_StockLooseDetectorOff(config->af,config->zone,config->visible,config->decay))return nullptr;
+        for(u32 n=0;n<ALife::eHitTypeMax;++n)if(detector->GetHitImmunity(static_cast<ALife::EHitType>(n))!=config->immunity[n])return nullptr;
+        if(config->class_id==xray::make_clsid("DET_SIMP")){
+            if(typeid(*native)==typeid(CSE_ALifeItemDetector)||native->m_fCondition!=1.f||native->m_fMass!=config->weight||
+               native->m_dwCost!=config->cost||native->m_ef_detector_type!=1||!native->get_visual()||
+               normalize_model(native->get_visual())!=config->model||!cop_equipment::ordinary(kind,*native))return nullptr;
+        }else if(e->m_ini_file||!echo_native::native_entity(*native,*config))return nullptr;
+    }else if(kind==personal::Kind::jacket){
+        const auto config=jacket_native::config(personal::OutfitSection::sunrise);
+        const auto* outfit=dynamic_cast<const CStalkerOutfit*>(&obj);auto* native=dynamic_cast<CSE_ALifeItemCustomOutfit*>(e);
+        if(!config||!outfit||typeid(obj)!=typeid(CStalkerOutfit)||!native||obj.GetClassId()!=config->class_id||
+           obj.GetScriptBinderObject()||item->BaseSlot()!=OUTFIT_SLOT||!item->IsUsingCondition()||
+           !jacket_native::mesh_exists(*config)||normalize_model(obj.cNameVisual().c_str())!=config->model||
+           item->Weight()!=config->weight||item->Cost()!=config->cost||outfit->ef_equipment_type()!=config->equipment||
+           outfit->get_artefact_count()!=config->artefacts)return nullptr;
+        for(u32 n=0;n<ALife::eHitTypeMax;++n){const auto type=static_cast<ALife::EHitType>(n);
+            if(outfit->GetDefHitTypeProtection(type)!=config->protection[n]||outfit->GetHitImmunity(type)!=config->immunity[n])return nullptr;}
+        if(config->class_id==xray::make_clsid("E_STLK  ")){
+            if(typeid(*native)==typeid(CSE_ALifeItemCustomOutfit)||native->m_fCondition!=1.f||native->m_fMass!=config->weight||
+               native->m_dwCost!=config->cost||native->m_ef_equipment_type!=config->equipment||!native->get_visual()||
+               normalize_model(native->get_visual())!=config->model||!cop_equipment::ordinary(kind,*native))return nullptr;
+        }else if(e->m_ini_file||!jacket_native::native_entity(*native,*config))return nullptr;
+    }else{
+        const auto config=medusa_native::config();auto* a=obj.cast_artefact();auto* native=dynamic_cast<CSE_ALifeItemArtefact*>(e);
+        if(!config||!native||!a||static_cast<CGameObject*>(a)!=&obj||obj.GetClassId()!=config->class_id||
+           (config->class_id==medusa_native::cop_class?typeid(obj)!=typeid(CGraviArtefact):typeid(obj)!=typeid(CElectricBall))||
+           bool(obj.GetScriptBinderObject())!=config->script_binding||!item->Belt()||!a->CanBeInvisible()||
+           !a->OXRMP_PassiveLootOwner(&box,config->lights,config->light_range,config->color[0],config->color[1],config->color[2])||
+           !medusa_native::mesh_exists(*config)||normalize_model(obj.cNameVisual().c_str())!=config->model||
+           (config->particles.empty()?a->OXRMP_DetectorIdleParticles().size()!=0:a->OXRMP_DetectorIdleParticles()!=config->particles.c_str())||
+           !medusa_native::numeric_exact(*a,*config)||!medusa_native::native_entity(*native,*config)||e->m_ini_file||
+           (config->script_binding&&!cop_medusa::ordinary(id,&obj)))return nullptr;
+    }
+    return e->can_save()&&e->match_configuration()?e:nullptr;
+#else
+    (void)box;(void)container;(void)obj;(void)kind;return nullptr;
+#endif
+}
 // The exact native stock parent relationship is observed for *all*
 // children, not just transferable pristine supplies. Retained-only rows
 // carry no personal Kind. Never ask an unknown CSE to run a virtual
 // save/registration callback merely to prove its continued presence.
 std::optional<pickup::BoxChild> box_child(CInventoryBox& box,CSE_ALifeInventoryBox& container,CGameObject& obj){
     auto* item=smart_cast<CInventoryItem*>(&obj);const auto id=obj.ID();const auto* section=obj.cNameSect().c_str();
+    const auto gear_kind=box_equipment_kind(section);
+    auto* equipment=item&&pickup::box_gear_supported(gear_kind)?box_equipment_item(box,container,obj,gear_kind):nullptr;
     if(!item||!id||id==UINT16_MAX||id==box.ID()||!section||!*section||std::strlen(section)>127||
        !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.H_Parent()!=&box||
-       obj.getVisible()||obj.getEnabled()||obj.GetScriptBinderObject()||obj.spawn_ini()||obj.story_id()!=INVALID_STORY_ID||
+       obj.getVisible()||obj.getEnabled()||(obj.GetScriptBinderObject()&&!equipment)||obj.spawn_ini()||obj.story_id()!=INVALID_STORY_ID||
        !pSettings||!pSettings->section_exist(section)||item->m_pInventory||item->GetDropManual()||state().stock_edges.pending(id)||
        Level().Objects.net_Find(id)!=&obj||std::count(box.m_items.begin(),box.m_items.end(),id)!=1||
        std::count(container.children.begin(),container.children.end(),id)!=1)return {};
@@ -968,7 +1049,8 @@ std::optional<pickup::BoxChild> box_child(CInventoryBox& box,CSE_ALifeInventoryB
     for(const auto& name:upgrades){const auto* raw=name.c_str();if(!raw||!*raw||std::strlen(raw)>127)return {};retained.local_upgrades.emplace_back(raw);}
     for(const auto& name:e->m_upgrades){const auto* raw=name.c_str();if(!raw||!*raw||std::strlen(raw)>127)return {};retained.server_upgrades.emplace_back(raw);}
     personal::Kind kind{};
-    for(const auto& candidate:resident_inventory::supply_recipes)if(!std::strcmp(section,candidate.section)){
+    if(equipment==e)kind=gear_kind;
+    else for(const auto& candidate:resident_inventory::supply_recipes)if(!std::strcmp(section,candidate.section)){
         const auto recipe=resident_inventory::NativeSupply::private_recipe(candidate.kind);
         if(recipe&&managed_supply::world_drop::box_supported(recipe->kind)&&box_item(box,container,obj,*recipe)==e)kind=recipe->kind;
         break;
@@ -1089,7 +1171,8 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
         for(const auto& row:registered){const auto* e=row.second;if(!e||e->ID!=row.first)return {};
             if(e->ID_Parent==container->ID&&(!ids.count(e->ID)||Level().Server->ID_to_entity(e->ID)!=e||!alife_children.insert(e->ID).second))return {};}
         if(alife_children!=ids)return {};
-        if(std::none_of(children.begin(),children.end(),[](const auto& child){return managed_supply::world_drop::box_supported(child.kind);}))return {};
+        if(std::none_of(children.begin(),children.end(),[include_corpses](const auto& child){
+            return include_corpses?pickup::native_box_supported(child.kind):managed_supply::world_drop::box_supported(child.kind);}))return {};
         std::sort(children.begin(),children.end(),[](const auto& a,const auto& b){return a.id<b.id;});
         return BoxOffer{g_pGameLevel,Level().Server,&sim.objects(),
             pickup::Box{static_cast<const CGameObject*>(selected),static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID,selected->spawn_time()},std::move(children)};
@@ -1097,7 +1180,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
     try{
-        if((!managed_supply::world_drop::box_supported(kind)&&!((kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa)&&prior&&prior->corpse))||!bag.alive())return {};
+        if(!pickup::native_box_supported(kind)||!bag.alive()||(pickup::box_gear_supported(kind)&&!prior))return {};
         const auto offer=box_offer(actor,prior!=nullptr);if(!offer||(prior&&!offer->same(*prior)))return {};
         const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind](const auto& row){return row.kind==kind;});
         if(selected==offer->children.end())return {};
@@ -1113,10 +1196,14 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
         auto* container=box?ordinary_box(*box):nullptr;
         const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
         if(!box||!container||static_cast<CGameObject*>(box)!=offer->box.object||
-           static_cast<const CSE_Abstract*>(container)!=offer->box.entity||!recipe||
-           box_item(*box,*container,*item,*recipe)!=entity)return {};
+           static_cast<const CSE_Abstract*>(container)!=offer->box.entity||
+           (pickup::box_gear_supported(kind)?box_equipment_item(*box,*container,*item,kind)!=entity:
+               (!recipe||box_item(*box,*container,*item,*recipe)!=entity)))return {};
         pickup::Key source{offer->scene,offer->server,offer->registry,item,static_cast<const CSE_Abstract*>(entity),item->ID(),entity->m_tGraphID,bag,0,kind};
         source.box=offer->box;
+        source.cop_gear_alias=(kind==personal::Kind::echo&&item->GetClassId()==xray::make_clsid("DET_SIMP"))||
+            (kind==personal::Kind::jacket&&item->GetClassId()==xray::make_clsid("E_STLK  "));
+        if(kind==personal::Kind::jacket)source.outfit=personal::OutfitSection::sunrise;
         const auto& children=offer->children;
         if(children.empty()||children.size()>pickup::stock_box_capacity)return {};
         source.box->remaining.reserve(children.size()-1);

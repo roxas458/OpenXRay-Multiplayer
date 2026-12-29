@@ -88,6 +88,30 @@ int main(){
         CHECK(timing::credential_retry_delay_ms(1)==1000&&timing::credential_retry_delay_ms(2)==1000&&
             timing::credential_retry_delay_ms(3)==10000&&timing::credential_retry_delay_ms(UINT32_MAX)==10000);
     }
+    // Simultaneous late guests receive independent notices for the same
+    // next genuine writer. Only one becomes enrolled there; the other
+    // follows the next verified generation without restarting its budget.
+    {
+        const auto b=personal::bind_guest(profile,campaign,second),c=personal::bind_guest(profile,campaign,third);
+        CHECK(b&&c);auto base_b=offer,base_c=offer;base_b.token.peer=3;base_c.token.peer=4;
+        remote_join_menu::ResumeOrigin rb{"192.168.1.5",29860,base_b,world,*b};
+        remote_join_menu::ResumeOrigin rc{"192.168.1.5",29860,base_c,world,*c};
+        rb.minimum_generation=rc.minimum_generation=2;
+        using Ms=std::chrono::milliseconds;
+        const auto start=remote_join_menu::ResumeOrigin::Clock::time_point{}+Ms(1000);
+        CHECK(rb.begin_retry(start)&&rc.begin_retry(start)&&rb.next_attempt(start,true,true)&&rc.next_attempt(start,true,true));
+        auto next_b=base_b,next_c=base_c;++next_b.token.serial;++next_c.token.serial;
+        next_b.base.generation=next_c.base.generation=2;
+        CHECK(rb.note_candidate(next_b,world,*b,start)&&rc.note_candidate(next_c,world,*c,start));
+        CHECK(!rc.observed_candidate(next_b,world,*c,start)&&!rc.observed_candidate(next_c,world,*b,start));
+        remote_join_menu::ResumeOrigin rc_trial{"192.168.1.5",29860,next_c,world,*c};
+        CHECK(rc_trial.inherit_retry(rc,start+Ms(3000)));rc_trial.minimum_generation=3;
+        CHECK(!rc_trial.candidate(next_c,world)&&!rc_trial.candidate(next_b,world));
+        auto last=next_c;++last.token.serial;++last.base.generation;
+        CHECK(rc_trial.candidate(last,world)&&rc_trial.next_attempt(start+Ms(3000),true,true)&&
+            rc_trial.note_candidate(last,world,*c,start+Ms(3000)));
+        CHECK(rc_trial.retry_deadline==rc.retry_deadline&&rc_trial.retry_attempts==2&&rb.retry_attempts==1);
+    }
     auto next=offer;next.token.serial=5;
     CHECK(origin.candidate(next,world)&&!origin.candidate(offer,world));
     origin.minimum_generation=2;

@@ -257,6 +257,17 @@ public:
         if(row==audited.items.end()||row->native_outfit!=key.outfit||!jacket_recipe::owned_item(*row))return false;
         jacket_expected_=*row;captured_=audited;return true;
     }
+    // Distinct exact ordinary box source, fully settled before a single
+    // real protected private child may advance this owner's bag.
+    bool note_sunrise_box_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!sunrise_pickup_source(owner,before)||key.kind!=personal::Kind::jacket||
+           key.outfit!=personal::OutfitSection::sunrise||!key.serial||!key.bag.alive()||!key.box||key.host_ruck||key.anomaly||!world_pickup::valid(*key.box)||world_pickup::retained(*key.box,key.id)||
+           !base_||!snapshot_live(*base_,owner,before))return false;
+        const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::jacket;});
+        if(row==audited.items.end()||row->native_outfit!=key.outfit||!jacket_recipe::owned_item(*row))return false;
+        jacket_expected_=*row;captured_=audited;return true;
+    }
     // Existing actor0 spare original outfit, already removed via the real
     // stock owner roster and confirmed passive guest child. No worn
     // descriptor is transferred; a later equip has its own native audit.
@@ -425,6 +436,17 @@ public:
         if(row==audited.items.end()||!echo_recipe::item(*row))return false;
         echo_expected_=*row;captured_=audited;return true;
     }
+    // Distinct exact ordinary box source, fully settled before a single
+    // real protected private child may advance this owner's bag.
+    bool note_echo_box_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!echo_pickup_source(owner,before)||key.kind!=personal::Kind::echo||!key.serial||!key.bag.alive()||
+           !key.box||key.host_ruck||key.anomaly||key.outfit||!world_pickup::valid(*key.box)||world_pickup::retained(*key.box,key.id)||
+           !base_||!snapshot_live(*base_,owner,before))return false;
+        const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::echo;});
+        if(row==audited.items.end()||!echo_recipe::item(*row))return false;
+        echo_expected_=*row;captured_=audited;return true;
+    }
     // Stock actor0 inventory menu -> one exact passive detector. It must
     // use an independently proved actor0 source roster, never a corpse,
     // a generic drop or an invented private child.
@@ -491,6 +513,17 @@ public:
     bool note_medusa_corpse_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
         if(!medusa_pickup_source(owner,before)||key.kind!=personal::Kind::medusa||!key.serial||!key.bag.alive()||
            key.box||!key.host_ruck||!key.host_ruck->parent||!world_pickup::valid_host_ruck(*key.host_ruck)||
+           !base_||!snapshot_live(*base_,owner,before))return false;
+        const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
+        const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::medusa;});
+        if(row==audited.items.end()||!medusa_recipe::item(*row))return false;
+        medusa_expected_=*row;captured_=audited;return true;
+    }
+    // Distinct exact ordinary box source, fully settled before a single
+    // real protected private child may advance this owner's bag.
+    bool note_medusa_box_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+        if(!medusa_pickup_source(owner,before)||key.kind!=personal::Kind::medusa||!key.serial||!key.bag.alive()||
+           !key.box||key.host_ruck||key.anomaly||key.outfit||key.cop_gear_alias||!world_pickup::valid(*key.box)||world_pickup::retained(*key.box,key.id)||
            !base_||!snapshot_live(*base_,owner,before))return false;
         const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;
         const auto row=std::find_if(audited.items.begin(),audited.items.end(),[](const auto& item){return item.kind==personal::Kind::medusa;});

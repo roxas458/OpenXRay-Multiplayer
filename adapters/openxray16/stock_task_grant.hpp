@@ -130,6 +130,8 @@ struct GuestClaim {
     bool live()const noexcept{return story.valid()&&peer&&(member[0]||member[1])&&lease.alive()&&actor.alive()&&scene.alive()&&owner.alive();}
 };
 void arm_guest_flag(GuestClaim,std::string_view,std::uint64_t)noexcept;
+// Exact Gate-retained native removal. Never create an info flag or task.
+void arm_guest_removal(GuestClaim,std::string_view,std::uint64_t)noexcept;
 void guest_receipts_tick()noexcept;
 
 // Called around the *existing* root objective UpdateState/SetTaskState.

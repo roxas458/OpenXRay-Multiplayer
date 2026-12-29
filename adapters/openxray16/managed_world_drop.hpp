@@ -165,6 +165,11 @@ struct HostTransferItem {
 };
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
+// Native complete-container provider extends the old six-supply UI,
+// not its legacy consuming/world-drop protocol or NPC hand-off domain.
+inline bool box_gear_supported(personal::Kind kind)noexcept{return kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
+inline bool native_box_supported(personal::Kind kind)noexcept{return world_drop::box_supported(kind)||box_gear_supported(kind);}
+
 // A box source is a real, ordinary registered stock parent; it is not a
 // network ID or a publicly dropped object. Keep both native identities.
 // The non-target children are part of the proof, not another bag. Their
@@ -199,7 +204,7 @@ inline bool valid(const Box& b)noexcept{
     std::array<const void*,2*stock_box_capacity> identities;std::size_t used=0;
     for(const auto& c:b.remaining){
         if(!c.object||!c.entity||c.object==c.entity||c.object==b.object||c.object==b.entity||c.entity==b.object||c.entity==b.entity||c.id<=previous||c.id==UINT16_MAX||c.id==b.id||
-           (c.kind!=personal::Kind{}&&!world_drop::box_supported(c.kind))||!c.state||c.state->section.empty()||
+           (c.kind!=personal::Kind{}&&!native_box_supported(c.kind))||!c.state||c.state->section.empty()||
            c.state->section.size()>127||!c.state->class_id||c.state->condition>personal::max_condition_bits||
            c.state->server_condition>personal::max_condition_bits||c.state->local_upgrades.size()>32||c.state->server_upgrades.size()>32)return false;
         for(const auto& name:c.state->local_upgrades)if(name.empty()||name.size()>127)return false;
@@ -467,9 +472,9 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||k.box||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
            bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
-           (k.cop_gear_alias&&(k.box||(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
+           (k.cop_gear_alias&&(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
         registry_removed_=local_destroyed_=false;box_detached_=host_detached_=anomaly_taken_=anomaly_retired_=false;return key_;
@@ -482,7 +487,9 @@ public:
     // public ground placement birth. A distinct transaction is never allowed
     // to reinterpret ordinary pickup as a box extraction.
     std::optional<Key> begin_box(Key k,Clock::time_point t)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(!world_drop::box_supported(k.kind)||k.weapon||k.ammo||k.host_ruck||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
+        try{std::lock_guard<std::mutex> l(m_);if(!native_box_supported(k.kind)||k.weapon||k.ammo||k.host_ruck||k.anomaly||
+               (k.kind==personal::Kind::jacket?k.outfit!=personal::OutfitSection::sunrise:bool(k.outfit))||
+               (k.cop_gear_alias&&k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo)||!k.box||!valid(*k.box)||k.box->id==k.id||k.box->object==k.object||k.box->entity==k.entity||retained(*k.box,k.id))return {};
             for(const auto& child:k.box->remaining)if(child.object==k.object||child.object==k.entity||child.entity==k.object||child.entity==k.entity)return {};
             return start(k,t);}catch(...){return {};}
     }

@@ -32,7 +32,7 @@ inline std::optional<unsigned> number(std::string_view s){
 inline bool identifier(std::string_view s){return name(s)&&((s.front()>='a'&&s.front()<='z')||(s.front()>='A'&&s.front()<='Z')||s.front()=='_');}
 inline bool shared_call(const Effect& e){
     const auto& p=e.params;
-    if(e.name=="inc_faction_goodwill_to_actor")return p.size()==2&&identifier(p[0])&&number(p[1])&&*number(p[1])>0&&*number(p[1])<=1000;
+    if(e.name=="inc_faction_goodwill_to_actor"||e.name=="dec_faction_goodwill_to_actor")return p.size()==2&&identifier(p[0])&&number(p[1])&&*number(p[1])>0&&*number(p[1])<=1000;
     if(e.name=="inc_counter")return p.size()==1&&identifier(p[0]);
     if(e.name=="give_treasure")return !p.empty()&&p.size()<=3&&std::all_of(p.begin(),p.end(),identifier);
     if(e.name=="set_squad_goodwill")return p.size()==2&&identifier(p[0])&&p[1]=="friend";

@@ -12,9 +12,11 @@ namespace original=original_surge_task::cop;
 namespace md=typed_stock_quest::metadata;
 inline constexpr original::NamedPin dialogues_pin{"gameplay\\character_dialogs.xml",{550,{{0x8a,0x94,0x64,0x9f,0xf3,0x25,0x41,0x52,0x44,0xd4,0x03,0xf6,0x21,0x2a,0x25,0x71,0x8c,0x44,0x25,0x8b}},UINT64_C(0x1f411116e4251f93)}};
 inline std::optional<std::string> faction(std::string_view section){
-    for(const char* group:{"stalker","bandit"}){
-        const auto prefix=std::string("sim_default_")+group+"_";
-        if(section.size()==prefix.size()+1&&section.substr(0,prefix.size())==prefix&&section.back()>='0'&&section.back()<='4')return std::string(group);
+    constexpr std::pair<const char*,const char*> groups[]={{"stalker","stalker"},{"bandit","bandit"},
+                       {"duty","dolg"},{"freedom","freedom"},{"military","army"},{"killer","killer"}};
+    for(const auto& row:groups){
+        const auto prefix=std::string("sim_default_")+row.first+"_";
+        if(section.size()==prefix.size()+1&&section.substr(0,prefix.size())==prefix&&section.back()>='0'&&section.back()<='4')return std::string(row.second);
     }
     return {};
 }
@@ -43,7 +45,7 @@ inline std::optional<std::uint64_t> review(CGameObject& obj,CInventoryOwner& own
     const auto community=owner.CharacterInfo().Community().id();
     if(!profile_name||!faction_name||!profile.c_str()||!specific.c_str()||!community.c_str()||
        section!=profile||profile!=profile_name||stock.m_sCharacterProfile!=profile||stock.m_SpecificCharacter!=specific||
-       *group!=faction_name||*group!=community.c_str()||owner.Community()!=stock.m_community_index)return {};
+       (*group=="army"?std::string_view(faction_name)!="military":std::string_view(faction_name)!=*group)||*group!=community.c_str()||owner.Community()!=stock.m_community_index)return {};
     if(!original_surge_task::cop_resource("$game_config$",pin::profile_pin.name,pin::profile_pin.pin)||
        !original_surge_task::cop_resource("$game_config$",dialogues_pin.name,dialogues_pin.pin))return {};
     for(const auto& file:pin::specific_pins)if(!original_surge_task::cop_resource("$game_config$",file.name,file.pin))return {};

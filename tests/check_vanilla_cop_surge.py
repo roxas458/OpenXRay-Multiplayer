@@ -128,9 +128,14 @@ ordered(native,'bool cop_cover_info_binding(','has_alife_info','lua_getupvalue(v
     'stock_alife_condition::binding::exact_binding','bool cop_cover_runtime','if(kind==K::world_info)return cop_cover_info_binding()')
 ordered(native,'std::optional<bool> cop_cover_info_result(','source=campaign_native::HostAgentSource::bind(*g_actor)',
     'source->sim.graph().actor()','source->sim.registry(static_cast<CInfoPortionRegistry*>(nullptr))',
-    'registry.object(0,true)','m_known_info_registry->registry().objects_ptr()','canonical!=installed',
+    'registry.objects()','owners.find(0)','current==owners.end()?nullptr:&current->second','m_known_info_registry->registry().objects_ptr()','canonical!=installed',
     'g_actor->HasInfo','cop::evaluate_world_info')
 assert 'row.allowed==*actual' in native
+registry_header=(args.engine/'src/xrGame/alife_abstract_registry.h').read_text(encoding="utf-8-sig")
+assert 'IC const OBJECT_REGISTRY& objects() const;' in registry_header
+assert 'IC _data_type* object(const _index_type& index, bool no_assert = false);' in registry_header
+assert 'registry.object(0,true)' not in native
+
 assert 'std::array<std::optional<bool>,5> ready' in native
 # Stock pairs(hides) can skip a candidate after table.remove. The captured
 # untouched full list includes the exact shape-only proof, not a purported

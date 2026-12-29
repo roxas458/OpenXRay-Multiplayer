@@ -14,4 +14,5 @@ def patch_phrase_context(change):
     # outside CDialogScriptHelper: inspecting the cached display string is wrong.
     anchor='    LPCSTR GetScriptText() const;'
     change('Phrase.h',anchor,anchor+'''
-    bool OXRMP_HasDynamicText() const noexcept { return !m_script_text_id.empty(); }''')
+    bool OXRMP_HasDynamicText() const noexcept { return !m_script_text_id.empty(); }
+    const char* OXRMP_DynamicTextId() const noexcept { return m_script_text_id.c_str(); }''')

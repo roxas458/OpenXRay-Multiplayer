@@ -169,6 +169,27 @@ int main(){
         if(!alt)CHECK(spec.ammo==nw::Ammo::h1_762&&!managed_supply::pm_recipe::ammo(std::string(name)+",ammo_9x18_fmj",spec.ammo));
         if(spec.ammo!=nw::Ammo::fmj9x18)CHECK(!managed_supply::pm_recipe::ammo("ammo_9x18_fmj,ammo_9x18_pmm",spec.ammo));
     }
+    // Retail CoP writes a C-style lowercase f suffix on some stock control
+    // inertia scalars. The private stock field must accept that exact syntax,
+    // but no arbitrary trailing text, invalid ranges or nonfinite tokens.
+    namespace recipe=managed_supply::pm_recipe;
+    for(auto raw:{"1.1","1.1f","1.2f","1.4f","1.5f","2.2f"})
+        CHECK(recipe::control_inertion_text(raw));
+    CHECK(recipe::control_inertion_text("1.4f")==recipe::control_inertion_text("1.4"));
+    for(auto raw:{"","f","1.4ff","1.4junk","nanf","inff","0f","101f"})
+        CHECK(!recipe::control_inertion_text(raw));
+    // The additional stock primary carriers keep exact native mode order;
+    // a permanent original scope does not create an addon inventory row.
+    for(auto section:{nw::Section::abakan,nw::Section::g36,nw::Section::l85}){
+        auto one=generic;auto& row=one.items.front();const auto* spec=nw::private_spec(section);CHECK(spec);
+        row.native_weapon=nw::Record{section,spec->family,spec->slot,spec->ammo,spec->capacity,0,0,false};
+        row.rounds=4;
+        const auto text=section==nw::Section::abakan?"1, 2, -1":section==nw::Section::g36?"1, 3, -1":"1, -1";
+        const auto modes=managed_supply::pm_recipe::modes(row,std::string_view(text));CHECK(modes&&modes->count==spec->mode_count);
+        CHECK(!managed_supply::pm_recipe::modes(row,std::string_view("1, 4, -1"))&&pending_inventory::managed_state(one));
+        auto invented=one;invented.items.front().native_weapon->addons=1;CHECK(!pending_inventory::managed_state(invented));
+        CHECK(p::decode(*fox,p::encode(*fox,{2,one}))->state==one);
+    }
     // Actual primary source retains all original mode identities; the
     // remote action remains one deliberate first-shot edge (not a queue).
     auto primary=generic;auto& machine=primary.items.front();

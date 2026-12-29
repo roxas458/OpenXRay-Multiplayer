@@ -423,15 +423,18 @@ static std::optional<remote_live_group_save::Images> remote_detached_checkpoint_
     return remote_live_group_save::merge(source,images)?std::optional<remote_live_group_save::Images>(std::move(images)):std::nullopt;
 }
 bool remote_live_checkpoint_images(const remote_live_group_save::Source& source,remote_live_group_save::Images& images,
-    const personal::Binding* trial_member=nullptr){
+    const pending_inventory::Roster* trial_members=nullptr){
     if(thread_!=std::this_thread::get_id()||frame_active_||staging_||!remote_pending_mode_||!gate_ready()||
        source.world.epoch!=scope_.session||source.world.stock_load!=managed_scripted_emission::native_load_serial())return false;
     for(const auto& row:rows_)if(row){
         // A pending/prepared/excluded body is not an admitted owner. Do not
         // serialize while its independent first trial is unsettled.
         if(!row->owned_client)return false;
-        if(trial_member&&!row->managed&&row->remote_prepared&&pending_inventory::same(row->member,*trial_member)&&
-           row->remote_prepared->plan.origin==remote_native_owner_startup::Origin::supplemental_trial)continue; // separately rechecked exact actual trial
+        if(trial_members&&!row->managed&&row->remote_prepared&&
+           row->remote_prepared->plan.origin==remote_native_owner_startup::Origin::supplemental_trial&&
+           !row->remote_prepared->plan.expected_revision&&std::count_if(trial_members->begin(),trial_members->end(),[&](const auto& member){
+               return pending_inventory::same(row->member,member);
+           })==1)continue; // all independently verified exact actual trials; none belong to the old enrolled group
         if(!row->managed||!row->managed->remote_active)return false;
         const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
         if(!verify(h,lease,member))return false;
@@ -468,69 +471,127 @@ std::optional<remote_live_group_save::LateCapture> remote_late_checkpoint_images
        source.original.empty()||source.original.size()>=bootstrap::max_managed_guests)return {};
     auto& first_bank=remote_live_group_save::first_bank();
     first_bank.discard_older(source.world.stock_load);
-    // One new real trial per writer, not one globally pending player.
-    // Earlier absent first members retain their own exact unspent rows.
+    // One NEW durable member per actual common writer; multiple real
+    // pending supplemental guests are permitted and each owns its own
+    // separately verified trial and signed retry notice. Never reject the
+    // entire cohort merely because two friends finished joining together.
     if(!first_bank.can_add(source.key,source.world.stock_load))return {};
     const auto requests=endpoint_.checkpoint_native_guest_requests();
-    if(requests.size()!=1)return {}; // one newly arriving trial per fresh common writer; never omit another pending role
-    const auto request=requests.front();
-    Row* row=nullptr;
-    for(auto& candidate:rows_)if(candidate){
-        if(candidate->managed){if(!candidate->managed->remote_active||!candidate->managed->remote_active->approval_sent)return {};continue;}
-        if(row||!candidate->remote_prepared||candidate->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::supplemental_trial||
-           !observer_action::same(candidate->member,request.member()))return {};
-        row=&*candidate;
-    }
-    if(!row||pending_inventory::select_member(source.original,row->member)||first_bank.contains(row->member)||!row->lease.alive())return {};
-    const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
-    if(!remote_stock_ready(h,lease,member))return {};
-    const auto role=endpoint_.native_guest_role_request(lease);
-    row=find(h);if(!role||!row||!row->remote_prepared||!row->participant||!row->remote_prepared->bag||
-        row->remote_prepared->plan.expected_revision||
-        !(row->remote_prepared->plan.state==personal::managed_armed_starter())||!native_guest_role::valid(*role))return {};
-    const auto actual=native_observation(*row);if(!actual||!(role->token==lease.offer().token)||
-       role->world!=scope_.world||!(role->identity==native_guest_actor::game_identity(*actual)))return {};
-    const auto actor=row->participant->actor_witness(),controller=row->participant->controller_resource_witness();
-    const auto bag=row->remote_prepared->bag->pickup_bag(),row_mark=row->mark.mark();
-    if(!actor||!controller||!bag.alive()||!row_mark.alive())return {};
-    const auto same_ticket=[&]{return late_ticket_&&remote_native_owner_startup::same_request(late_ticket_->request,request)&&
-        late_ticket_->lease.same_lifetime(lease)&&native_guest_role::same_owner(late_ticket_->role,*role)&&
-        late_ticket_->role.actor_sequence==role->actor_sequence&&late_ticket_->role.game_sequence==role->game_sequence&&
-        late_ticket_->generation==generation&&late_ticket_->actor.same(*actor)&&late_ticket_->controller.same(*controller)&&
-        late_ticket_->bag.same(bag)&&late_ticket_->row.same(row_mark)&&late_ticket_->trial.mark().alive();};
-    const auto source_current=[&]{
-        // The real row was prepared from inspect()'s full immutable bytes,
-        // mounted content and closed absence proof. Recheck that exact live
-        // writer and old roster now without spending the short role/clock
-        // receipt lifetime on a duplicate large checkpoint hash.
-        const auto verified=remote_native_owner_startup::detail::capture_scope(endpoint_,remote_listener_,request,installed);
-        return verified&&request.live()&&verified->package.campaign==source.world.campaign&&
-            managed_supply::same_profile(verified->package.target,source.world.profile)&&
-            verified->package.base.level==source.key.level&&verified->package.base.receipt==source.key.receipt&&
-            verified->package.base.byte_count==source.key.byte_count&&verified->package.base.epoch==source.world.epoch&&
-            verified->directory.parent_path()==source.world.root;
+    if(requests.empty()||requests.size()>bootstrap::max_managed_guests-source.original.size())return {};
+    struct Prepared {
+        Handle h;Lease lease;checkpoint_transfer::NativeRequest request;personal::Binding member;
+        native_guest_role::Scope role;lifetime::Mark row,actor,controller,bag;
+        std::size_t ticket{};
     };
-    if(!same_ticket()){
-        late_ticket_.reset();if(!source_current()||!remote_stock_ready(h,lease,member))return {};
-        late_ticket_.emplace(LateTicket{request,lease,*role,row_mark,*actor,*controller,bag,generation,{}});
-        if(!endpoint_.request_checkpoint_native_late_first(request,lease,*role,late_ticket_->trial.mark(),generation))late_ticket_.reset();
-        return {}; // real signed guest ACK still required; no writer or first profile yet
+    std::vector<Prepared> waiting;pending_inventory::Roster trials;
+    for(const auto& request:requests){
+        Row* row=nullptr;
+        for(auto& candidate:rows_)if(candidate&&!candidate->managed&&observer_action::same(candidate->member,request.member())){
+            if(row)return {};row=&*candidate;
+        }
+        // A returning existing member still awaiting its actual native
+        // admission is not a new kit. Let it activate before any writer.
+        if(!row||!row->owned_client||!row->remote_prepared||
+           row->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::supplemental_trial||
+           pending_inventory::select_member(source.original,row->member)||first_bank.contains(row->member)||!row->lease.alive()||
+           !row->lease.control_lifetime().same(request.link_lifetime()))return {};
+        const auto h=handle(*row);const auto lease=row->lease;const auto member=row->member;
+        if(!remote_stock_ready(h,lease,member))return {};
+        const auto role=endpoint_.native_guest_role_request(lease);
+        row=find(h);if(!role||!row||!row->remote_prepared||!row->participant||!row->remote_prepared->bag||
+            row->remote_prepared->plan.expected_revision||
+            !(row->remote_prepared->plan.state==personal::managed_armed_starter())||!native_guest_role::valid(*role))return {};
+        const auto actual=native_observation(*row);if(!actual||!(role->token==lease.offer().token)||
+            role->world!=scope_.world||!(role->identity==native_guest_actor::game_identity(*actual)))return {};
+        const auto actor=row->participant->actor_witness(),controller=row->participant->controller_resource_witness();
+        const auto bag=row->remote_prepared->bag->pickup_bag(),row_mark=row->mark.mark();
+        if(!actor||!controller||!bag.alive()||!row_mark.alive())return {};
+        waiting.push_back({h,lease,request,member,*role,row_mark,*actor,*controller,bag,0});trials.push_back(member);
     }
-    if(!endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation)){
-        // Bounded same-ticket retry only until the initial signed notice
-        // enters ENet's reliable queue. The transport does not mint a new
-        // nonce/deadline or refresh an already-sent trial while waiting ACK.
-        (void)endpoint_.request_checkpoint_native_late_first(request,lease,*role,late_ticket_->trial.mark(),generation);
-        return {};
+    const auto order=remote_native_owner_startup::supplemental_order(source.original,trials);if(!order)return {};
+    std::sort(waiting.begin(),waiting.end(),[](const auto& a,const auto& b){return a.member.player()<b.member.player();});
+    // Every actual native row is either an approved returning role or an
+    // explicitly known supplemental trial. No other pending body may be
+    // omitted from the original private-inventory/load reconciliation.
+    for(const auto& row:rows_)if(row){
+        if(row->managed){if(!row->managed->remote_active||!row->managed->remote_active->approval_sent)return {};continue;}
+        if(std::count_if(waiting.begin(),waiting.end(),[&](const auto& entry){
+            return entry.lease.same_lifetime(row->lease)&&observer_action::same(entry.member,row->member)&&entry.row.same(row->mark.mark());
+        })!=1)return {};
     }
-    // Reverify original immutable group and actual prepared kit after the
-    // exact signed pending retry acknowledgement, before active capture.
-    if(!source_current()||!remote_stock_ready(h,lease,member))return {};
-    auto images=remote_detached_checkpoint_images(source);if(!images||!remote_live_checkpoint_images(source,*images,&member))return {};
-    row=find(h);
-    if(!row||!row->remote_prepared||!row->participant||!remote_stock_ready(h,lease,member)||!same_ticket()||
-       !endpoint_.checkpoint_native_late_first_ready(request,lease,*role,late_ticket_->trial.mark(),generation))return {};
-    remote_live_group_save::LateTrial trial({member,1,row->remote_prepared->plan.state},generation,late_ticket_->trial.mark());
+    const auto matches=[&](const LateTicket& t,const Prepared& entry){
+        return remote_native_owner_startup::same_request(t.request,entry.request)&&t.lease.same_lifetime(entry.lease)&&
+            native_guest_motion::exact_scope(t.role,entry.role)&&t.generation==generation&&t.actor.same(entry.actor)&&
+            t.controller.same(entry.controller)&&t.bag.same(entry.bag)&&t.row.same(entry.row)&&t.trial.mark().alive();
+    };
+    const auto source_current=[&](const Prepared& entry){
+        // Recheck the real immutable writer, role request and exact actual
+        // starter bag after each bounded network wait. No duplicate disk
+        // hash, no reissued trial identity, no newly constructed equipment.
+        const auto verified=remote_native_owner_startup::detail::capture_scope(endpoint_,remote_listener_,entry.request,installed);
+        if(!verified||!entry.request.live()||verified->package.campaign!=source.world.campaign||
+           !managed_supply::same_profile(verified->package.target,source.world.profile)||
+           verified->package.base.level!=source.key.level||verified->package.base.receipt!=source.key.receipt||
+           verified->package.base.byte_count!=source.key.byte_count||verified->package.base.epoch!=source.world.epoch||
+           verified->directory.parent_path()!=source.world.root||!remote_stock_ready(entry.h,entry.lease,entry.member))return false;
+        const auto role=endpoint_.native_guest_role_request(entry.lease);
+        auto* row=find(entry.h);if(!role||!native_guest_motion::exact_scope(*role,entry.role)||!row||row->managed||
+           !row->participant||!row->remote_prepared||!row->remote_prepared->bag||
+           row->remote_prepared->plan.origin!=remote_native_owner_startup::Origin::supplemental_trial||
+           row->remote_prepared->plan.expected_revision||!(row->remote_prepared->plan.state==personal::managed_armed_starter())||
+           !row->mark.mark().same(entry.row)||!row->remote_prepared->bag->pickup_bag().same(entry.bag))return false;
+        const auto actor=row->participant->actor_witness(),controller=row->participant->controller_resource_witness();
+        return actor&&controller&&actor->same(entry.actor)&&controller->same(entry.controller);
+    };
+    // Never reset a still-present trial to create a replacement nonce.
+    // Reap only a genuinely departed exact request; each sibling retains
+    // its original trial lifetime and independently signed response.
+    for(auto& ticket:late_tickets_)if(ticket&&std::none_of(waiting.begin(),waiting.end(),[&](const auto& entry){
+        return remote_native_owner_startup::same_request(ticket->request,entry.request)&&ticket->lease.same_lifetime(entry.lease);
+    }))ticket.reset();
+    bool all_ready=true;
+    for(auto& entry:waiting){
+        if(!source_current(entry))return {};
+        auto found=std::find_if(late_tickets_.begin(),late_tickets_.end(),[&](const auto& ticket){
+            return ticket&&remote_native_owner_startup::same_request(ticket->request,entry.request)&&ticket->lease.same_lifetime(entry.lease);
+        });
+        if(found==late_tickets_.end()){
+            found=std::find_if(late_tickets_.begin(),late_tickets_.end(),[](const auto& ticket){return !ticket;});
+            if(found==late_tickets_.end())return {};
+            found->emplace(LateTicket{entry.request,entry.lease,entry.role,entry.row,entry.actor,entry.controller,entry.bag,generation,{}});
+        }
+        if(!matches(**found,entry))return {};
+        entry.ticket=std::size_t(found-late_tickets_.begin());
+        const auto mark=(*found)->trial.mark();
+        // Queue ALL current exact trials, including later-arriving guests.
+        // Ack on one socket cannot substitute for another member. A queue
+        // retry uses the original nonce/mark/deadline even if congested.
+        if(!endpoint_.request_checkpoint_native_late_first(entry.request,entry.lease,entry.role,mark,generation)||
+           !endpoint_.checkpoint_native_late_first_ready(entry.request,entry.lease,entry.role,mark,generation))all_ready=false;
+    }
+    if(!all_ready)return {}; // wait every actual pending guest's own signed rejoin ACK
+    const auto still_ready=[&](const Prepared& entry){
+        const auto& ticket=late_tickets_[entry.ticket];
+        return ticket&&matches(*ticket,entry)&&source_current(entry)&&
+            endpoint_.checkpoint_native_late_first_ready(entry.request,entry.lease,entry.role,ticket->trial.mark(),generation);
+    };
+    for(const auto& entry:waiting)if(!still_ready(entry))return {};
+    auto images=remote_detached_checkpoint_images(source);
+    if(!images||!remote_live_checkpoint_images(source,*images,&*order))return {};
+    const auto live=endpoint_.checkpoint_native_guest_requests();
+    if(live.size()!=waiting.size())return {}; // never strand a new request under this writer
+    for(const auto& entry:waiting)if(!still_ready(entry)||std::count_if(live.begin(),live.end(),[&](const auto& request){
+        return remote_native_owner_startup::same_request(request,entry.request);
+    })!=1)return {};
+    // Exactly one new physical kit is sealed with this immutable writer.
+    // Its siblings were NOT enrolled or copied from another bag; they now
+    // hold independent authenticated retry notices for the newer writer.
+    // Deterministic stable order progresses one per generation, so after
+    // the first reconnect the next previously absent member can enroll.
+    const auto& selected=waiting.front();auto* row=find(selected.h);
+    if(!pending_inventory::same(selected.member,order->front())||!row||!row->remote_prepared||!still_ready(selected))return {};
+    remote_live_group_save::LateTrial trial({selected.member,1,row->remote_prepared->plan.state},generation,
+        late_tickets_[selected.ticket]->trial.mark());
     return remote_live_group_save::LateCapture{std::move(trial),std::move(*images)};
 }
 #endif

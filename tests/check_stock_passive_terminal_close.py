@@ -19,7 +19,7 @@ assert 'frame.passive_closes.empty()' in native
 close=native[native.index('Status execute_passive_close('):native.index('Status execute(Inspection*')]
 for proof in ['stock_close_pair(', 'same_scope(exact,original.scope)', 'canonical_info_rows(*story)==info',
               'fresh->roots!=original.journal.roots', 'gb==original.bags.guest','story_markers()==markers',
-              'const auto live=contact(*member,original.scope.context,confirmed->scope)', 'stock_close_idle(*member,*live)']:
+              'const auto live=contact(*member,original.scope.context,confirmed->scope,registered)', 'stock_close_idle(*member,*live)']:
     assert proof in close
 assert close.index('const auto owners=resolve()')<close.index('owners->first->StopTalk()')<close.index('const auto after_first=resolve()')<close.index('after_first->second->StopTalk()')<close.index('if(resolve()!=owners)')
 for forbidden in ['gate().publish(', 'TransferInfo(', 'SetTaskState(', 'managed_mint_reward(', 'g_actor->StopTalk()']:

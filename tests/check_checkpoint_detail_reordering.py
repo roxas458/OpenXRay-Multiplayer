@@ -12,7 +12,7 @@ core=read('core/include/oxrmp/remote_native_scene_detail.hpp')
 ct=read('core/include/oxrmp/checkpoint_transfer.hpp')
 net=read('net/src/checkpoint_native_scene_detail_impl.inc')
 assert 'max_pages=(max_living+page_size-1)/page_size' in core
-assert 'detail_channels=6' in ct and 'channel_count=12' in ct and 'capability=0x4f43504au' in ct
+assert 'detail_channels=6' in ct and 'channel_count=12' in ct and 'capability=0x4f43504bu' in ct
 ordered(core,'static_assert(max_pages==checkpoint_transfer::detail_channels','std::size_t lane(', '(serial-1)%max_pages',
         'channel(Op op,std::uint64_t serial)','checkpoint_transfer::detail_channel+lane(serial)',
         'std::array<std::uint64_t,max_pages> lane_seen_', 'bool seen(std::uint64_t serial)',

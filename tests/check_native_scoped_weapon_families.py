@@ -20,10 +20,10 @@ assert 'std::array<Ammo,6> private_cartridges' in cat and 'Ammo::h1_762}}' in ca
 assert 'Section::svd,Family::svd,Ammo::h1_762,10,Slot::primary' in cat and 'Section::svu,Family::svu,Ammo::h1_762,10,Slot::primary' in cat
 s=read(A+'managed_stock_pm.hpp')
 ordered(s,'"CWeaponSVD","se_item.se_weapon_magazined","wpn_svd_s"','"CWeaponSVU","se_item.se_weapon_magazined","wpn_svu_s"','typeid(weapon)==typeid(CWeaponSVD)','typeid(weapon)==typeid(CWeaponSVU)',
-        'fixed_stock_scope(native_weapon::Family family)','family==native_weapon::Family::svd||family==native_weapon::Family::svu','!weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family)',
-        'fixed_stock_scope(family)&&c.statuses!=std::array<u32,3>{{ALife::eAddonPermanent,ALife::eAddonDisabled,ALife::eAddonDisabled}}',
+        'fixed_stock_scope(native_weapon::Family family,std::string_view section)','stock&&stock->family==family&&native_weapon::private_fixed_scope(stock->section)','!weapon.GetAddonsState()&&weapon.IsScopeAttached()==fixed_stock_scope(expected.family,expected.section)',
+        'fixed_stock_scope(family,c.section)&&c.statuses!=std::array<u32,3>{{ALife::eAddonPermanent,ALife::eAddonDisabled,ALife::eAddonDisabled}}',
         'model_intact(IKinematics& k,IKinematicsAnimated* anim,const Config& cfg,const std::optional<bool>& scope_authored)',
-        'fixed_stock_scope(cfg.family)&&!std::strcmp(bone,"wpn_scope")','bool(k.LL_GetBoneVisible(i))!=*scope_authored',
+        'fixed_stock_scope(cfg.family,cfg.section)&&!std::strcmp(bone,"wpn_scope")','bool(k.LL_GetBoneVisible(i))!=*scope_authored',
         'this->m_zoom_params.m_bZoomEnabled=false','scope_authored_=bool(k->LL_GetBoneVisible(n));continue','pm_native::model_intact(*k,anim,config_,scope_authored_)',
         '!pm_native::exact_unattached(*this,config_)','entity_family(*native,config_.family,true)','LocalStock<CWeaponSVD>::create_native','LocalStock<CWeaponSVU>::create_native')
 recipe=read(A+'managed_pm_recipe.hpp');ordered(recipe,'const auto* primary=native_weapon::ammo_section(selected);const auto* other_ammo=alternate_for(selected)','!primary||!native_weapon::private_cartridge_index(selected)','else if(other_ammo&&name==other_ammo)','return found?')

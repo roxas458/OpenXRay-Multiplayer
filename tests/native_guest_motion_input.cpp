@@ -607,7 +607,7 @@ int main(){
     // Raw native inventory remains unattached, while a true authored
     // original scope is visible on the held game model. This must not
     // withdraw a live paid companion or reject its genuine audio/animation.
-    for(auto section:{native_weapon::Section::svd,native_weapon::Section::svu}){
+    for(auto section:{native_weapon::Section::svd,native_weapon::Section::svu,native_weapon::Section::g36,native_weapon::Section::l85}){
         auto scoped=paid;scoped.stamps[0].action.section=section;scoped.own_action.section=section;
         scoped.gear->rows[0].held=pa::held_section(scoped.stamps[0].action);scoped.gear->rows[0].addons=1;
         CHECK(pa::matches_visual_addons(scoped.stamps[0].action,1)&&rp::valid(scoped));
@@ -617,6 +617,11 @@ int main(){
         auto forged_scope=scoped;forged_scope.gear->rows[0].addons=0;CHECK(!rp::valid(forged_scope));
         forged_scope.gear->rows[0].addons=3;CHECK(!rp::valid(forged_scope));
     }
+    // An ordinary attachable scope slot is not an authored permanent scope.
+    auto abakan=paid;abakan.stamps[0].action.section=native_weapon::Section::abakan;
+    abakan.gear->rows[0].held=pa::held_section(abakan.stamps[0].action);abakan.gear->rows[0].addons=0;
+    CHECK(pa::matches_visual_addons(abakan.stamps[0].action,0)&&rp::valid(abakan));
+    abakan.gear->rows[0].addons=1;CHECK(!rp::valid(abakan));
     auto invented_pm_scope=paid;invented_pm_scope.gear->rows[0].addons=1;CHECK(!rp::valid(invented_pm_scope));
     // Genuine stock leg observation is an optional presentation field,
     // independent of the paid stock action on the other authored part.

@@ -48,6 +48,29 @@ int main(){
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
     {
+        auto bye=f;bye.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        bye.scope.script=script_dialogue::Person::registered;bye.scope.story=UINT32_MAX;bye.scope.registry_identity=47;
+        bye.registry_source="gameplay\\dialogs.xml";
+        bye.graph={"actor_break_dialog","",-5,{},{},{},{{"0","actor_break_dialog_0","Bye",{},{},{},"",{},true,"dialogs.break_dialog"}}};
+        bye.eligible={"0"};bye.effects.clear();bye.passive_closes={{"0",true}};bye.farewell=sd::FarewellRead{&npc,0};
+        CHECK(sd::stock_farewell_frame(bye)&&sd::valid(bye));
+        sd::Session pending;CHECK(!pending.begin_topics({bye},now)); // unmaterialized preview
+        CHECK(!pending.begin(bye,now));
+        for(unsigned k=1;k<=99;++k){
+            bye.farewell->seed=k;CHECK(sd::farewell_key(k)==(k>=66?"actor_break_dialog_1":k>=33?"actor_break_dialog_2":"actor_break_dialog_3"));
+            sd::Session exact;auto offered=exact.begin_topics({bye},now);CHECK(offered&&offered->options.size()==1);
+            auto speech=exact.choose(bye,offered->token,"actor_break_dialog",now);
+            CHECK(speech&&speech->selected=="Bye"&&speech->npc_reply.empty()&&!speech->next&&!speech->quest&&speech->passive_close&&*speech->passive_close);
+            CHECK(!exact.active()&&!exact.choose(bye,offered->token,"actor_break_dialog",now));
+        }
+        auto changed=bye;changed.farewell->seed=98;CHECK(!sd::same(bye,changed));
+        changed=bye;changed.farewell->closure=&actor;CHECK(!sd::same(bye,changed));
+        changed=bye;changed.graph.nodes[0].action="unknown_action";CHECK(!sd::valid(changed));
+        changed=bye;changed.registry_source="gameplay\\dialogs_zaton.xml";CHECK(!sd::valid(changed));
+        changed=bye;changed.farewell.reset();CHECK(!sd::registry_source_topic(changed.graph)&&!sd::registry_source_frame(changed)&&!sd::valid(changed));
+        changed=bye;changed.passive_closes.clear();CHECK(!sd::valid(changed));
+    }
+    {
         // Original simulation-contact inquiry: a real source-derived NPC
         // reply gives one canonical once-flag. Exercise the fully integrated
         // Frame, stock world witness and Session's actual ordinal/token lane.
@@ -256,6 +279,35 @@ int main(){
         const auto committed=terminal.choose(only,choice->token,only.graph.id,now);
         CHECK(committed&&committed->quest&&committed->selected=="Report"&&committed->npc_reply.empty()&&!committed->next&&!committed->resume);
         CHECK(!terminal.choose(only,choice->token,only.graph.id,now)); // exact rejected replay
+        // A registered original terminal break_dialog is real native
+        // close work, with its exact speaker order and any proved flag.
+        auto member_close=only;
+        member_close.graph.nodes[0].action="dialogs.break_dialog";
+        member_close.effects["0"].close_member_first=true;
+        CHECK(tq::registry_source_effect(member_close.effects.at("0"))&&sd::valid(member_close));
+        auto close_offer=terminal.begin_topics({member_close},now);CHECK(close_offer);
+        auto close_result=terminal.choose(member_close,close_offer->token,member_close.graph.id,now);
+        CHECK(close_result&&close_result->quest&&close_result->quest->close_member_first==true&&close_result->npc_reply.empty());
+        auto bad_close=member_close;bad_close.effects["0"].close_member_first=false;CHECK(!sd::valid(bad_close));
+        bad_close=member_close;bad_close.effects["0"].close_member_first.reset();CHECK(!sd::valid(bad_close));
+        bad_close=member_close;bad_close.graph.nodes[0].action.clear();CHECK(!sd::valid(bad_close));
+        bad_close=member_close;bad_close.graph.nodes[0].next={"0"};CHECK(!sd::registry_source_topic(bad_close.graph));
+        auto passive_close=member_close;
+        passive_close.graph.nodes[0].info.clear();passive_close.effects.clear();
+        passive_close.passive_closes={{"0",true}};CHECK(sd::valid(passive_close));
+        close_offer=terminal.begin_topics({passive_close},now);CHECK(close_offer);
+        close_result=terminal.choose(passive_close,close_offer->token,passive_close.graph.id,now);
+        CHECK(close_result&&close_result->passive_close==true&&!close_result->quest&&!close_result->next);
+        bad_close=passive_close;bad_close.passive_closes["0"]=false;CHECK(!sd::valid(bad_close));
+        bad_close=passive_close;bad_close.passive_closes.clear();
+        CHECK(sd::valid(bad_close)&&!sd::Session::reachable_topic_root(bad_close)); // unproved native close is not an implicit success
+        auto npc_close=generic;
+        npc_close.graph.nodes[3].action="dialogs.break_dialog";
+        npc_close.effects["3"].close_member_first=false;CHECK(sd::valid(npc_close));
+        close_offer=terminal.begin_topics({npc_close},now);CHECK(close_offer);
+        close_result=terminal.choose(npc_close,close_offer->token,npc_close.graph.id,now);CHECK(close_result&&close_result->next);
+        close_result=terminal.choose(npc_close,close_result->next->token,"2",now);
+        CHECK(close_result&&close_result->quest&&close_result->quest->close_member_first==false&&close_result->npc_reply=="Reply");
         // Original ordered XML groups remain complete transactions even
         // for actor-only closing choices. No received flag is omitted or
         // replayed; a removal must have its exact previously held witness.
@@ -332,6 +384,61 @@ int main(){
         CHECK(mixed_reply&&mixed_reply->next&&mixed_reply->next->options.size()==2);
         const auto flavor_reply=independent.choose(flavor,mixed_reply->next->token,"2",now);
         CHECK(flavor_reply&&!flavor_reply->quest&&flavor_reply->npc_reply=="Reply");
+        // A registered original forward dialogue can write a genuine
+        // source-ordered intermediate list and a later NPC's flag before
+        // the final answer. The first grant consumes the original topic
+        // lack condition; only this exact live continuation can keep it.
+        auto forward=generic;
+        forward.graph={"registered_forward_story","",0,{"earned"},{"opened"},{},{
+            {"0","Begin","Begin",{},{},{},"opened",{"1"},false,"","",{"part_two"}},
+            {"1","Intro","Intro",{},{},{},"",{"2"},false},
+            {"2","Continue","Continue",{},{},{},"",{"3"},false},
+            {"3","Details","Details",{},{},{},"second_stage",{"4"},false},
+            {"4","Finish","Finish",{"second_stage"},{},{},"final_original",{"5"},false},
+            {"5","Thanks","Thanks",{},{},{},"",{},false}}};
+        forward.eligible={"0","1","2","3","5"};
+        forward.info_reads={{"earned",true},{"opened",false},{"part_two",false},{"second_stage",false},{"final_original",false}};
+        int forward_index=0,forward_data=0,second_stage_index=0,second_stage_data=0,final_index=0,final_data=0;
+        const auto definition=[&](const char* phrase,const void* index,const void* data){
+            auto d=declared;const auto* n=forward.graph.get(phrase);
+            d.dialogue=forward.graph.id;d.phrase=n->id;d.label=n->label;d.give_info=n->info;d.have=n->have;d.lacks=n->lacks;
+            d.source_identity={"fixture","fixture","pure_original_info",d.give_info,"0"};
+            d.story_info=tq::StoryInfo{index,data,{}};return d;
+        };
+        auto initial_list=definition("0",&forward_index,&forward_data);
+        initial_list.kind=tq::Kind::story_sequence;initial_list.source_identity[2]="pure_original_info_sequence";
+        initial_list.story_additions={{"part_two",{&second_index,&second_data,{}}}};
+        const auto npc_stage=definition("3",&second_stage_index,&second_stage_data);
+        const auto terminal_stage=definition("4",&final_index,&final_data);
+        forward.effects={{"0",initial_list},{"3",npc_stage}};
+        CHECK(sd::valid(forward)&&sd::registry_staged_effect(forward,initial_list)&&sd::registry_staged_effect(forward,npc_stage));
+        CHECK(!sd::registry_staged_effect(forward,terminal_stage));
+        sd::Session staged_visit;const auto started=staged_visit.begin_topics({forward},now);CHECK(started);
+        auto stage=staged_visit.choose(forward,started->token,forward.graph.id,now);
+        CHECK(stage&&stage->quest&&stage->resume&&stage->quest->give_info=="opened"&&stage->npc_reply=="Intro"&&!stage->next);
+        auto after_first=forward;
+        after_first.info_reads["opened"]=true;after_first.info_reads["part_two"]=true;after_first.resumed_gives={"opened","part_two"};
+        after_first.effects.erase("0");
+        CHECK(sd::valid(after_first)&&!staged_visit.begin(after_first,now)); // never a new initial offer
+        auto incomplete=after_first;incomplete.resumed_gives.erase("part_two");
+        CHECK(!sd::valid(incomplete)&&!staged_visit.resume(forward,incomplete,*stage->resume,now));
+        auto wrong_source=after_first;wrong_source.registry_source="gameplay\\dialogs_jupiter.xml";
+        CHECK(!staged_visit.resume(forward,wrong_source,*stage->resume,now));
+        auto forged_transition=*stage->resume;forged_transition.successors={"4"};
+        CHECK(!staged_visit.resume(forward,after_first,forged_transition,now));
+        auto next=staged_visit.resume(forward,after_first,*stage->resume,now);
+        CHECK(next&&next->options.size()==1&&next->options.front().id=="2"&&next->token!=started->token);
+        CHECK(!staged_visit.choose(after_first,started->token,"2",now));
+        stage=staged_visit.choose(after_first,next->token,"2",now);
+        CHECK(stage&&stage->quest&&stage->resume&&stage->quest->give_info=="second_stage"&&stage->npc_reply=="Details");
+        auto after_second=after_first;after_second.info_reads["second_stage"]=true;after_second.resumed_gives.insert("second_stage");
+        after_second.effects.erase("3");after_second.effects.emplace("4",terminal_stage);after_second.eligible.insert("4");
+        CHECK(sd::valid(after_second));
+        next=staged_visit.resume(after_first,after_second,*stage->resume,now);
+        CHECK(next&&next->options.size()==1&&next->options.front().id=="4");
+        const auto finished=staged_visit.choose(after_second,next->token,"4",now);
+        CHECK(finished&&finished->quest&&finished->quest->give_info=="final_original"&&finished->npc_reply=="Thanks"&&!finished->resume&&!staged_visit.active());
+        CHECK(!staged_visit.resume(after_first,after_second,*stage->resume,now));
         sd::Graph greeting{"unlisted_native_greeting","",0,{},{},{},{
             {"0","","",{},{},{},"",{"1"},false},
             {"1","","",{},{},{},"",{"2"},false},

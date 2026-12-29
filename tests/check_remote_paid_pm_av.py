@@ -32,10 +32,12 @@ assert 'gear->held==av::held_section(id.action)' in view
 print('REMOTE_PAID_NATIVE_SIDEARM_AV_SOURCE_OK explicit Fort cue carries exact actual stock section; canonical OG2/OG3 unchanged, exact typed cue retained in bounded OG4 gait')
 
 ordered(cue,'matches_visual_addons(const Cue& c','!c.serial||!valid(c)','Section::none)return actual==0',
-        'private_spec(c.section)','Family::svd||stock->family==native_weapon::Family::svu','actual==(fixed_scope?1u:0u)')
+        'private_spec(c.section)','native_weapon::private_fixed_scope(c.section)','actual==(fixed_scope?1u:0u)')
 assert 'matches_visual_addons(s.action,s.gear->addons)' in core and 'matches_visual_addons(cue,gear->addons)' in core
 assert 'matches_visual_addons(cue,held->held->addons)' in body and 'matches_visual_addons(paid.cue,held->held->addons)' in body
 assert 'matches_visual_addons(paid->cue,gear->addons)' in cap and 'av::matches_visual_addons(id.action,gear->addons)' in view
 assert 'matches_visual_addons(stamp->second.action,exact->addons)' in view
 assert 'forged_scope.gear->rows[0].addons=3' in read('tests/native_guest_motion_input.cpp')
+assert 'Section::svu,native_weapon::Section::g36,native_weapon::Section::l85' in read('tests/native_guest_motion_input.cpp')
+assert 'abakan.gear->rows[0].addons=1;CHECK(!rp::valid(abakan))' in read('tests/native_guest_motion_input.cpp')
 print('REMOTE_PAID_FIXED_SCOPE_AV_SOURCE_OK genuine original fixed-scope visual presence retains signed paid audio/animation of actual party row; all mutable addon mismatches still refused')

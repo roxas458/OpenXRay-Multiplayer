@@ -13,7 +13,22 @@ startup=(a/'remote_native_owner_startup.hpp').read_text();group=(a/'remote_nativ
 order(startup,'store.load_checkpoint','!pending_inventory::select_member(group.members,request.member())','store.load_closed_checkpoint','closed.status==personal::Status::restored&&pending_inventory::same_members','group_custody(package.target,package.campaign,request.member(),*approved,group,pristine,closed_absence)')
 order(group,'exact_closed_absence=false','exact_group(group,anchored,true)','if(member)return Custody{Origin::returning_checkpoint,*member}','if(exact_closed_absence&&group.members.size()<bootstrap::max_managed_guests)return Custody{Origin::supplemental_trial,{}}')
 active=(a/'remote_active_role_registry.inc').read_text()
-order(active,'remote_late_checkpoint_images','first_bank.discard_older(source.world.stock_load)','first_bank.can_add(source.key,source.world.stock_load)','requests.size()!=1','Origin::supplemental_trial','first_bank.contains(row->member)','remote_stock_ready(h,lease,member)','native_guest_role_request(lease)','personal::managed_armed_starter()', 'native_observation(*row)','actor_witness()', 'detail::capture_scope(endpoint_', 'source_current()','request_checkpoint_native_late_first','return {}; // real signed guest ACK still required','checkpoint_native_late_first_ready','remote_detached_checkpoint_images','remote_live_checkpoint_images(source,*images,&member)','checkpoint_native_late_first_ready','LateTrial trial')
+order(active,'remote_late_checkpoint_images','first_bank.discard_older(source.world.stock_load)','first_bank.can_add(source.key,source.world.stock_load)',
+      'requests.empty()||requests.size()>bootstrap::max_managed_guests-source.original.size()','for(const auto& request:requests)',
+      'Origin::supplemental_trial','first_bank.contains(row->member)','remote_stock_ready(h,lease,member)','native_guest_role_request(lease)',
+      'personal::managed_armed_starter()', 'native_observation(*row)','actor_witness()', 'supplemental_order(source.original,trials)',
+      'std::sort(waiting.begin(),waiting.end()', 'entry.lease.same_lifetime(row->lease)', 'detail::capture_scope(endpoint_',
+      'for(auto& ticket:late_tickets_)','std::none_of(waiting.begin(),waiting.end()', 'bool all_ready=true;',
+      'for(auto& entry:waiting)','source_current(entry)','found->emplace(LateTicket','matches(**found,entry)',
+      'request_checkpoint_native_late_first(entry.request,entry.lease','checkpoint_native_late_first_ready(entry.request,entry.lease',
+      'if(!all_ready)return {};','for(const auto& entry:waiting)if(!still_ready(entry))return {};','remote_detached_checkpoint_images',
+      'remote_live_checkpoint_images(source,*images,&*order)','live.size()!=waiting.size()','same_request(request,entry.request)',
+      'const auto& selected=waiting.front()', 'pending_inventory::same(selected.member,order->front())','LateTrial trial')
+assert 'requests.size()!=1' not in active
+registry=(a/'native_guest_registry.hpp').read_text()
+assert 'std::array<std::optional<LateTicket>,bootstrap::max_managed_guests> late_tickets_{};' in registry
+order(group,'supplemental_order(', 'bootstrap::max_managed_guests-enrolled.size()', 'same_roster(trials,trials)',
+      'same_roster(existing,existing)', 'select_member(enrolled,member)', 'std::sort(trials.begin(),trials.end()')
 order(active,'first_bank.take(actual_active.durable,actual_active.world.stock_load)','receipt->consume','expect_first_survival')
 cap=(a/'remote_live_group_save.hpp').read_text()
 order(cap,'class LateTrial final','friend class oxrmp::native_guest::Registry','class Capture final','begin_late','actual.trial.live()','personal::managed_armed_starter()','select_member(source.original,first.key)','first_generation_=actual.trial.generation()','take_first_receipt','sealed_key_','FirstEnrollment receipt','bool seal','proof.base.generation!=first_generation_','seal_closed_checkpoint_enroll','complete.push_back(*first_)','store.load_checkpoint','load_closed_checkpoint','same_members(old.members,source_.original)','same_members(read.members,complete)','sealed_key_=destination')
@@ -37,3 +52,21 @@ remember=bank[bank.index('bool remember('):bank.index('bool remember_cohort(')]
 assert '.reset()' not in remember and 'clear()' not in remember
 order(cap,'static bool forward_first(', 'bank.matches_scope(source,before)', 'for(const auto& receipt:bank.slots_)','receipt->matches_unspent(source,*row)', 'for(auto& receipt:bank.slots_)if(receipt)receipt->key_=destination', 'bank.key=destination;bank.load=after','bool first_receipt_current()', 'for(const auto& receipt:bank.slots_)','receipt->matches_unspent(source_.key,*old)','static std::optional<Capture> begin(', 'out.first_receipt_current()', 'begin_late(', 'first_bank().can_add(source.key,source.world.stock_load)', 'first_bank().contains(first.key)', 'auto out=begin(')
 assert 'if(first_bank.receipt)return {}' not in active
+
+# Only these covered provisional members may be omitted from the OLD
+# exact enrolled inventory capture. All enrolled active/retired rows
+# still undergo real role and complete StockRuck/Handoff verification.
+snapshot=active.split('bool remote_live_checkpoint_images(',1)[1].split('remote_late_checkpoint_images(',1)[0]
+order(snapshot,'const pending_inventory::Roster* trial_members', '!row->owned_client', 'Origin::supplemental_trial',
+      '!row->remote_prepared->plan.expected_revision','std::count_if(trial_members->begin(),trial_members->end()',
+      'pending_inventory::same(row->member,member)', '!row->managed||!row->managed->remote_active',
+      'remote_receipt_current','acknowledged_motion','active.custody.snapshot_live','remote_live_group_save::merge')
+fixture=(r/'tests/remote_native_owner_startup.cpp').read_text()
+for token in ('supplemental_order(original,{*c,*b})','supplemental_order(original,{*b,*c})',
+              '!rs::supplemental_order(original,{*b,*b})','enrolled_next.front().state==sa','supplemental_order(enrolled_next,{*c})'):
+    assert token in fixture,token
+rejoin=(r/'tests/saved_guest_profiles.cpp').read_text()
+for token in ('rb.minimum_generation=rc.minimum_generation=2','rc_trial.inherit_retry(rc,start+Ms(3000))',
+              'rc_trial.minimum_generation=3','rc_trial.retry_deadline==rc.retry_deadline'):
+    assert token in rejoin,token
+print('REMOTE_SUPPLEMENTAL_COHORT_SOURCE_OK up to two concurrent authenticated late trials, every own signed newer-writer ACK, deterministic one durable member per writer, old group intact')

@@ -118,7 +118,15 @@ assets_pattern=r'\{S::(\w+),"(\w+)",R"\(([^"]+)\)","(\w+)",(nullptr|"\w+"),(\d),
 assets=re.findall(assets_pattern,visual)
 catalog=read('core/include/oxrmp/native_weapon_catalog.hpp')
 private=re.findall(r'\{Section::(\w+),Family::\w+,Ammo::',catalog.split('private_specs[]{')[1].split('};')[0])
-assert len(assets)==16 and sorted(x[0] for x in assets)==sorted(private)
+assert len(assets)==19 and sorted(x[0] for x in assets)==sorted(private)
+assert {"abakan","g36","l85"} <= set(private)
+for section,mode in [('abakan','{{1,2,-1}},3'),('g36','{{1,3,-1}},3'),('l85','{{1,-1,0}},2')]:
+    assert mode in next(line for line in catalog.split('private_specs[]{')[1].splitlines() if 'Section::'+section+',' in line)
+recipe=read('adapters/openxray16/managed_pm_recipe.hpp')
+ordered(recipe,'control_inertion_text(std::string_view raw)',"raw.back()=='f'",'raw.remove_suffix(1)','body_config::detail::scalar(raw)','*value>=.01f&&*value<=100.f')
+provider=read('adapters/openxray16/managed_stock_pm.hpp')
+ordered(provider,'control_inertion(const Reader& r,const char* s)','r.present(s,"control_inertion_factor")','r.text(s,"control_inertion_factor")','pm_recipe::control_inertion_text(raw)','r.ini->r_float(s,"control_inertion_factor")==*value','const auto control=control_inertion(r,s)')
+ordered(stock('xrCore/xr_ini.cpp'),'bool _parse(pstr dest, pcstr src)','if (isspace((u8)*src))','*dest++ = *src++','float CInifile::r_float','return float(atof(C));')
 print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn grounded solved receipt, original separate stock hands/item/idle/movement/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
 
 # Optional original user archive check; no game data is copied into the repo.
@@ -142,11 +150,22 @@ if len(sys.argv)>2:
         v.update(own);return v
     arms=resolve('actor_hud_05')
     assert arms['visual']==r'dynamics\weapons\wpn_hand\wpn_hand_05' and arms['ancor_0']=='lead_gun'
+    suffixed=0
     for section,hud,model,idle,opened,scope,silencer,launcher in assets:
         base=resolve('wpn_'+section);h=resolve(hud)
         assert base['hud']==hud and h['item_visual']==model and h['anm_idle']==idle and h['attach_place_idx']=='0',section
         assert (scope,silencer,launcher)==tuple(base[k] for k in ('scope_status','silencer_status','grenade_launcher_status')),section
         assert h['anm_idle_moving']==idle+'_moving' and 'anm_idle_moving_crouch' not in h,section
+        inertia=base.get('control_inertion_factor','1')
+        suffixed+=inertia.endswith('f')
+        assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)?f?',inertia) and .01<=float(inertia[:-1] if inertia.endswith('f') else inertia)<=100
+        assert base['hand_dependence']=='1'
+        if section in ('abakan','g36','l85'):
+            assert base['class']=='WP_AK74' and base['slot']=='2' and base['ammo_mag_size']=='30'
+            assert base['animation_slot']=='2' and base['sprint_allowed']=='true' and base['default_to_ruck']=='false'
+            assert not ({'script_binding','custom_data','quest_item'}|{f'use{n}_{kind}functor' for n in range(1,5) for kind in ('','action_')})&base.keys()
+            assert tuple(x.strip() for x in base['ammo_class'].split(','))=={'abakan':('ammo_5.45x39_fmj','ammo_5.45x39_ap'),'g36':('ammo_5.56x45_ss190','ammo_5.56x45_ap'),'l85':('ammo_5.56x45_ss190','ammo_5.56x45_ap')}[section]
+            assert tuple(x.strip() for x in base['fire_modes'].split(','))=={'abakan':('1','2','-1'),'g36':('1','3','-1'),'l85':('1','-1')}[section]
         if base['class'] in ('WP_PM','WP_HPSA'):
             assert [v.strip() for v in h['anm_idle_empty'].split(',')]==[idle,opened.strip('"')],section
             assert [v.strip() for v in h['anm_idle_moving_empty'].split(',')]==[idle+'_moving',opened.strip('"')],section
@@ -154,4 +173,5 @@ if len(sys.argv)>2:
         for key in ['hands_position','hands_orientation','hands_position_16x9','hands_orientation_16x9','item_position','item_orientation']:
             vec=[float(x) for x in h[key].split(',')]
             assert len(vec)==3 and (sum(v*v for v in vec)<=4 if 'position' in key else max(map(abs,vec))<=720),section
-    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 16 closed display sets, local transforms, addon status and class-specific idle/movement; no retail assets included')
+    assert suffixed==8
+    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 19 closed display sets, local transforms, addon status and class-specific idle/movement; no retail assets included')

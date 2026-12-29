@@ -33,13 +33,13 @@ print('MANAGED_BOX_PICKUP_SOURCE_OK exact stock parent roster/reject+destroy/one
 # NPC handoff recipes. Neither admits gear or reinterprets player wire operations.
 assert 'bool box_supported(personal::Kind kind)noexcept{return supported(kind);}' in ledger
 assert 'bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}' in ledger
-assert '!world_drop::box_supported(k.kind)' in ledger and '!world_drop::reviewed_handoff(t.kind)' in ledger
+assert '!native_box_supported(k.kind)' in ledger and '!world_drop::reviewed_handoff(t.kind)' in ledger
 assert '(box&&(!wd::box_supported(kind)||!box_available(exact)))' in runtime
 item=proof[proof.index('CSE_ALifeItem* box_item('):proof.index('bool box_roster_after(const pickup::Key& k,')]
 for token in ('world_drop::box_supported(recipe.kind)','obj.is_spawned()','!exact_antirad(obj,*item,*e)','!exact_food(obj,*item,*e,recipe)',
               'item->GetCondition()!=1.f','e->m_fCondition!=1.f','GetRemainingUses()!=1','GetMaxUses()!=1','e->m_tSpawnID!=ALife::_SPAWN_ID(-1)'):
     assert token in item, token
-ordered(proof,'box_offer(CActor&','box_child(*selected,*container','children.push_back','std::sort(children.begin()','selected->spawn_time()','begin_box_pickup(CActor&','world_drop::box_supported(kind)','offer->same(*prior)','source.box=offer->box','source.box->remaining.push_back(child)','pickup::valid(*source.box)','pickup::journal().begin_box','item->DestroyObject()')
+ordered(proof,'box_offer(CActor&','box_child(*selected,*container','children.push_back','std::sort(children.begin()','selected->spawn_time()','begin_box_pickup(CActor&','pickup::native_box_supported(kind)','offer->same(*prior)','source.box=offer->box','source.box->remaining.push_back(child)','pickup::valid(*source.box)','pickup::journal().begin_box','item->DestroyObject()')
 # The actual stock target callback can span a transient server/client
 # parent mismatch for that target only. Every other child is immutable
 # until full private credit, and unrelated changes fence the journal.

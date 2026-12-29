@@ -230,7 +230,7 @@ private:
         lifetime::Mark row,actor,controller,bag;
         std::uint32_t generation{};lifetime::Owner trial;
     };
-    std::optional<LateTicket> late_ticket_;
+    std::array<std::optional<LateTicket>,bootstrap::max_managed_guests> late_tickets_{};
 #endif
 #endif
     struct ManagedState{
@@ -367,6 +367,7 @@ private:
     bool remote_pending_mode_{};
 #if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
     bool remote_first_attempted_{};
+    std::optional<std::chrono::steady_clock::time_point> remote_first_wait_started_;
 #endif
 #endif
     bool story_anchor()const{

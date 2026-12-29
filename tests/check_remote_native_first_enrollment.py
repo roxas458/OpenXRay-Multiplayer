@@ -56,3 +56,21 @@ order(cohort_storage,'roster.size()>3','canonical_members(profile,campaign,membe
 order(activation,'if(authenticated_cohort){','witness()&&authenticated_current()','store.create_first_armed_group(profile,campaign,key,party,current)',
       'sealed.status!=personal::Status::created','group=store.load_checkpoint(profile,campaign,key)',
       'same_members(group.members,proposed)','initial->emplace(FirstEnrollment(')
+
+# Real authenticated readers who have not yet sent a native install
+# request delay only the first writer within a fixed gather interval; no
+# unused invitation or untrusted connection creates a durable player.
+group=(A/'remote_native_owner_group.hpp').read_text()
+order(group,'first_cohort_quick_ms=750,first_cohort_readers_ms=10000','first_cohort_wait(',
+      'authenticated<requested','requested==bootstrap::max_managed_guests','elapsed_ms<first_cohort_quick_ms',
+      'authenticated>requested&&elapsed_ms<first_cohort_readers_ms')
+order(n,'checkpoint_native_guest_requests()','if(!remote_first_wait_started_)remote_first_wait_started_=now',
+      'attached_checkpoint_transfer_peer_count(remote_listener_)','now-*remote_first_wait_started_',
+      'first_cohort_wait(requests.size(),readers,elapsed)','remote_native_owner_startup::inspect',
+      'cohort.size()!=requests.size()','AuthenticatedFirstCohort proof')
+assert n.count('remote_first_wait_started_=now')==1
+fixture=(r/'tests/remote_native_owner_startup.cpp').read_text()
+for expected in ('!rs::first_cohort_wait(1,1,750)','rs::first_cohort_wait(2,3,9999)',
+        '!rs::first_cohort_wait(3,3,9999)','!rs::first_cohort_wait(2,3,10000)'):
+    assert expected in fixture,expected
+print('REMOTE_NATIVE_FIRST_GATHER_SOURCE_OK actual authenticated concurrent readers, bounded once-only gather, exact native trial cohort still required')

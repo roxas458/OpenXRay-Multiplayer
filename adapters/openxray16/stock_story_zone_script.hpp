@@ -137,6 +137,131 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
     if(!parse_flags(text,d.give,true)||d.give.empty())return {};
     return d;
 }
+// Only the two reviewed actual original scripted-monster schemes: eight
+// Tushkano warning-zone/approach/return cycles, and the original Burer
+// waiting/home encounter. No generic Lua function or target substitution.
+struct MonsterFile{const char* level;const char* config;unsigned kind;Pin pin;};
+struct MonsterAnchor{unsigned file;const char* start;const char* condition;unsigned ini_lines,logic_lines;std::uint64_t compact_stamp;};
+inline constexpr std::array<MonsterFile,2> monster_files{{
+    {"jupiter","scripts\\jupiter\\jup_b205_evil_tushkano.ltx",0,{11269,{{0xf5,0x30,0xb3,0x77,0x25,0x8b,0x72,0x33,0xaa,0xdb,0x93,0x50,0x2b,0x42,0x7f,0x8e,0xb8,0xee,0x5b,0x1d}},UINT64_C(0x8b5d7cc70d7d72ff)}},
+    {"pripyat","scripts\\pripyat\\pri_b303_burer_01.ltx",1,{1907,{{0x36,0x6f,0x25,0x7a,0xb7,0x4a,0x97,0x76,0xd1,0x43,0x2e,0x1b,0x1d,0x9e,0x68,0xb7,0xcc,0x21,0x90,0x4b}},UINT64_C(0x6d6d9c3bb6851008)}}
+}};
+inline constexpr std::array<MonsterAnchor,68> monster_anchors{{
+    {0,"mob_walker@eat_01","on_info",6,2,UINT64_C(0xb0f98bf6d73d3cf0)},
+    {0,"mob_walker@eat_01","on_info2",6,2,UINT64_C(0x654c620549e7eef4)},
+    {0,"mob_walker@attack_stairs_01","on_info",4,2,UINT64_C(0x7d28b0c9b01af00b)},
+    {0,"mob_walker@attack_stairs_01","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4bbcc161a6ea7)},
+    {0,"mob_home@attack_stairs_01","on_info",6,1,UINT64_C(0x7d28b0c9b01af00b)},
+    {0,"mob_walker@attack_gate_01","on_info",4,2,UINT64_C(0x4922ffae8bbd8ffc)},
+    {0,"mob_walker@attack_gate_01","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbd9d45f4afa40)},
+    {0,"mob_home@attack_gate_01","on_info",6,1,UINT64_C(0x4922ffae8bbd8ffc)},
+    {0,"mob_walker@eat_02","on_info",5,2,UINT64_C(0xb0f98ef6d73d4209)},
+    {0,"mob_walker@eat_02","on_info2",5,2,UINT64_C(0x654c650549e7f40d)},
+    {0,"mob_walker@attack_stairs_02","on_info",4,2,UINT64_C(0x7d28b1c9b01af1be)},
+    {0,"mob_walker@attack_stairs_02","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4bccc161a705a)},
+    {0,"mob_home@attack_stairs_02","on_info",5,1,UINT64_C(0x7d28b1c9b01af1be)},
+    {0,"mob_walker@attack_gate_02","on_info",4,2,UINT64_C(0x492302ae8bbd9515)},
+    {0,"mob_walker@attack_gate_02","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbdcd45f4aff59)},
+    {0,"mob_home@attack_gate_02","on_info",5,1,UINT64_C(0x492302ae8bbd9515)},
+    {0,"mob_walker@eat_03","on_info",5,2,UINT64_C(0xb0f98df6d73d4056)},
+    {0,"mob_walker@eat_03","on_info2",5,2,UINT64_C(0x654c640549e7f25a)},
+    {0,"mob_walker@attack_stairs_03","on_info",4,2,UINT64_C(0x7d28b2c9b01af371)},
+    {0,"mob_walker@attack_stairs_03","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4bdcc161a720d)},
+    {0,"mob_home@attack_stairs_03","on_info",5,1,UINT64_C(0x7d28b2c9b01af371)},
+    {0,"mob_walker@attack_gate_03","on_info",4,2,UINT64_C(0x492301ae8bbd9362)},
+    {0,"mob_walker@attack_gate_03","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbdbd45f4afda6)},
+    {0,"mob_home@attack_gate_03","on_info",5,1,UINT64_C(0x492301ae8bbd9362)},
+    {0,"mob_walker@eat_04","on_info",5,2,UINT64_C(0xb0f990f6d73d456f)},
+    {0,"mob_walker@eat_04","on_info2",5,2,UINT64_C(0x654c5f0549e7e9db)},
+    {0,"mob_walker@attack_stairs_04","on_info",4,2,UINT64_C(0x7d28b3c9b01af524)},
+    {0,"mob_walker@attack_stairs_04","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4b6cc161a6628)},
+    {0,"mob_home@attack_stairs_04","on_info",5,1,UINT64_C(0x7d28b3c9b01af524)},
+    {0,"mob_walker@attack_gate_04","on_info",4,2,UINT64_C(0x4922fcae8bbd8ae3)},
+    {0,"mob_walker@attack_gate_04","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbded45f4b02bf)},
+    {0,"mob_home@attack_gate_04","on_info",5,1,UINT64_C(0x4922fcae8bbd8ae3)},
+    {0,"mob_walker@eat_05","on_info",5,2,UINT64_C(0xb0f98ff6d73d43bc)},
+    {0,"mob_walker@eat_05","on_info2",5,2,UINT64_C(0x654c5e0549e7e828)},
+    {0,"mob_walker@attack_stairs_05","on_info",4,2,UINT64_C(0x7d28b4c9b01af6d7)},
+    {0,"mob_walker@attack_stairs_05","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4b7cc161a67db)},
+    {0,"mob_home@attack_stairs_05","on_info",5,1,UINT64_C(0x7d28b4c9b01af6d7)},
+    {0,"mob_walker@attack_gate_05","on_info",4,2,UINT64_C(0x4922fbae8bbd8930)},
+    {0,"mob_walker@attack_gate_05","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbddd45f4b010c)},
+    {0,"mob_home@attack_gate_05","on_info",5,1,UINT64_C(0x4922fbae8bbd8930)},
+    {0,"mob_walker@eat_06","on_info",5,2,UINT64_C(0xb0f992f6d73d48d5)},
+    {0,"mob_walker@eat_06","on_info2",5,2,UINT64_C(0x654c610549e7ed41)},
+    {0,"mob_walker@attack_stairs_06","on_info",4,2,UINT64_C(0x7d28b5c9b01af88a)},
+    {0,"mob_walker@attack_stairs_06","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4b8cc161a698e)},
+    {0,"mob_home@attack_stairs_06","on_info",5,1,UINT64_C(0x7d28b5c9b01af88a)},
+    {0,"mob_walker@attack_gate_06","on_info",4,2,UINT64_C(0x4922feae8bbd8e49)},
+    {0,"mob_walker@attack_gate_06","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbe0d45f4b0625)},
+    {0,"mob_home@attack_gate_06","on_info",5,1,UINT64_C(0x4922feae8bbd8e49)},
+    {0,"mob_walker@eat_07","on_info",5,2,UINT64_C(0xb0f991f6d73d4722)},
+    {0,"mob_walker@eat_07","on_info2",5,2,UINT64_C(0x654c600549e7eb8e)},
+    {0,"mob_walker@attack_stairs_07","on_info",4,2,UINT64_C(0x7d28b6c9b01afa3d)},
+    {0,"mob_walker@attack_stairs_07","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4b9cc161a6b41)},
+    {0,"mob_home@attack_stairs_07","on_info",5,1,UINT64_C(0x7d28b6c9b01afa3d)},
+    {0,"mob_walker@attack_gate_07","on_info",4,2,UINT64_C(0x4922fdae8bbd8c96)},
+    {0,"mob_walker@attack_gate_07","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbdfd45f4b0472)},
+    {0,"mob_home@attack_gate_07","on_info",5,1,UINT64_C(0x4922fdae8bbd8c96)},
+    {0,"mob_walker@eat_08","on_info",5,2,UINT64_C(0xb0f994f6d73d4c3b)},
+    {0,"mob_walker@eat_08","on_info2",5,2,UINT64_C(0x654c5b0549e7e30f)},
+    {0,"mob_walker@attack_stairs_08","on_info",4,2,UINT64_C(0x7d28a7c9b01ae0c0)},
+    {0,"mob_walker@attack_stairs_08","on_actor_dist_le_nvis",4,2,UINT64_C(0x4bb4b2cc161a5f5c)},
+    {0,"mob_home@attack_stairs_08","on_info",5,1,UINT64_C(0x7d28a7c9b01ae0c0)},
+    {0,"mob_walker@attack_gate_08","on_info",4,2,UINT64_C(0x492308ae8bbd9f47)},
+    {0,"mob_walker@attack_gate_08","on_actor_dist_le_nvis",4,2,UINT64_C(0x84cbe2d45f4b098b)},
+    {0,"mob_home@attack_gate_08","on_info",5,1,UINT64_C(0x492308ae8bbd9f47)},
+    {1,"mob_walker@save","on_info",6,2,UINT64_C(0x7c29094b57072e87)},
+    {1,"mob_walker@wait","on_actor_dist_le_nvis",12,5,UINT64_C(0x2c43938fa9868108)},
+    {1,"mob_walker@wait","on_info",12,5,UINT64_C(0x703e3a9006d43b15)},
+    {1,"mob_home@attack","on_info",8,3,UINT64_C(0x703e3a9006d43b15)}
+}};
+inline constexpr Pin monster_bind_monster{11503,{{0x3a,0x07,0x98,0xf1,0xf0,0x1d,0x20,0x2c,0xce,0xb4,0x2c,0x75,0x7c,0x51,0xce,0x65,0x43,0xaf,0x60,0xdd}},UINT64_C(0x6a49eef564a2f2ea)};
+inline constexpr Pin monster_mob_walker{9735,{{0xbe,0xf1,0x3f,0x6d,0x19,0x1c,0x9a,0x1b,0x4e,0x41,0x0f,0xe6,0x05,0x6a,0x2f,0x65,0xc8,0x6c,0xdb,0x27}},UINT64_C(0x6b641ae86d9d0ff8)};
+inline constexpr Pin monster_mob_home{5265,{{0x5d,0x46,0xe8,0xe3,0x2e,0x1a,0xe4,0x07,0x80,0x59,0x1f,0xb3,0xb0,0x71,0xf5,0x0d,0x38,0x88,0x5f,0x4c}},UINT64_C(0xa9f70376e028bcf)};
+struct MonsterCheck{std::string zone;bool expected;};
+struct MonsterBranch{std::string next;std::vector<MonsterCheck> checks;};
+struct MonsterDescriptor{unsigned distance{};std::vector<MonsterBranch> rows;};
+inline bool monster_distance(const MonsterAnchor& r){return std::string_view(r.condition)=="on_actor_dist_le_nvis";}
+inline bool monster_next(std::string_view v){
+    if(v.substr(0,11)!="mob_walker@"&&v.substr(0,9)!="mob_home@")return false;
+    const auto offset=v.find('@');if(offset==std::string_view::npos||offset+1>=v.size()||v.size()>128)return false;
+    for(char c:v.substr(offset+1))if(!info_name(c))return false;
+    return true;
+}
+inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& anchor,std::string_view value){
+    if(value.empty()||value.size()>512)return {};
+    std::string compact;for(char c:value)if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')compact.push_back(c);
+    // Compare the actual merged native INI row, not just its section name.
+    if(original_surge_task::fingerprint(compact)!=anchor.compact_stamp)return {};
+    std::string_view text(compact);MonsterDescriptor out;
+    if(monster_distance(anchor)){
+        const auto bar=text.find('|');if(bar==std::string_view::npos||!bar||bar>2)return {};
+        for(char c:text.substr(0,bar)){if(c<'0'||c>'9')return {};out.distance=out.distance*10+unsigned(c-'0');}
+        text.remove_prefix(bar+1);if(!out.distance||out.distance>16||!monster_next(text))return {};
+        out.rows.push_back({std::string(text),{}});return out;
+    }
+    while(!text.empty()){
+        if(out.rows.size()>=2||text.front()!='{')return {};text.remove_prefix(1);MonsterBranch branch;
+        while(!text.empty()&&text.front()!='}'){
+            if(branch.checks.size()>=2||(text.front()!='='&&text.front()!='!'))return {};
+            const bool expected=text.front()=='=';text.remove_prefix(1);
+            constexpr std::string_view prefix="actor_in_zone(";
+            if(text.substr(0,prefix.size())!=prefix)return {};text.remove_prefix(prefix.size());
+            const auto end=text.find(')');if(!end||end==std::string_view::npos||end>128)return {};
+            const auto zone=text.substr(0,end);for(char c:zone)if(!info_name(c))return {};
+            for(const auto& old:branch.checks)if(std::string_view(old.zone)==zone)return {};
+            branch.checks.push_back({std::string(zone),expected});text.remove_prefix(end+1);
+        }
+        if(text.empty()||branch.checks.empty())return {};text.remove_prefix(1);
+        const auto comma=text.find(',');const auto next=text.substr(0,comma);
+        if(!monster_next(next))return {};branch.next=next;out.rows.push_back(std::move(branch));
+        if(comma==std::string_view::npos)break;text.remove_prefix(comma+1);if(text.empty())return {};
+    }
+    return out.rows.empty()?std::nullopt:std::optional<MonsterDescriptor>(std::move(out));
+}
+inline constexpr std::size_t monster_distance_insertion=28056,monster_zone_insertion=23094;
+inline constexpr int monster_distance_line=743,monster_zone_line=597;
 inline constexpr std::size_t insertion=31200; // original line 798, before its then; no line shifts
 inline constexpr std::size_t named_insertion=30281; // original line 782
 inline constexpr int logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817;
@@ -145,8 +270,11 @@ inline constexpr int logic_line=798,named_logic_line=782,logic_begin=720,logic_e
 // The unmodified following stock line applies the original information and
 // original switch_to_section; this adapter never performs those writes.
 inline constexpr std::string_view fallback=" or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))";
+// Only the original positive actor_in_zone result is extended. Negative
+// stock tests still use the same boolean and preserve the original ordering.
+inline constexpr std::string_view monster_zone_fallback=" or (infop.func=='actor_in_zone' and type(npc)=='userdata' and type(actor)=='userdata' and level and type(level.oxrmp_story_party_inside)=='function' and (function(ok,v) return ok and v==true end)(pcall(level.oxrmp_story_party_inside,npc,actor)))";
 inline std::optional<std::string> adapt(std::string_view source,const original_surge_task::Digest& digest,bool inputs){
-    if(!inputs||!matches(logic,source,digest)||insertion>=source.size()||source.substr(insertion,5)!=" then"||source.substr(named_insertion,5)!=" then")return {};
-    std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);return out;
+    if(!inputs||!matches(logic,source,digest)||insertion>=source.size()||source.substr(insertion,5)!=" then"||source.substr(named_insertion,5)!=" then"||source.substr(monster_distance_insertion,5)!=" then"||source.substr(monster_zone_insertion,5)!=" then")return {};
+    std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);out.insert(monster_zone_insertion,monster_zone_fallback);return out;
 }
 }

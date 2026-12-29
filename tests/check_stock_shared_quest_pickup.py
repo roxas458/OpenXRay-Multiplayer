@@ -17,6 +17,42 @@ def ordered(s,*tokens):
 A='adapters/openxray16/'
 source=read(A+'stock_quest_pickup_native.inc')
 offer=read(A+'stock_quest_pickup_native.hpp')
+# Verify the actual C++ source spelling, not just Python-side zip paths.
+# A lone backslash in a normal C++ literal can be a C4129 warning/error
+# or a silently decoded control character; both are invalid VFS paths.
+from collections import Counter
+import hashlib
+def decode_cpp_path(raw,escaped):
+ if raw is not None:
+  actual=raw
+ else:
+  actual='';i=0
+  while i<len(escaped):
+   if escaped[i]=='\\':
+    assert i+1<len(escaped) and escaped[i+1]=='\\', ('invalid C++ VFS escape',escaped)
+    actual+='\\';i+=2
+   else:
+    actual+=escaped[i];i+=1
+ assert re.fullmatch(r'[A-Za-z0-9_]+(?:\\[A-Za-z0-9_]+)+\.(?:ltx|ogf)',actual),actual
+ return actual.replace('\\','/')
+literals=re.finditer(r'R"\(([^)]*)\)"|"((?:[^"\\]|\\.)*)"',source)
+actual_paths=Counter(decode_cpp_path(m[1],m[2]) for m in literals if (m[1] or m[2] or '').endswith(('.ltx','.ogf')))
+expected_paths=Counter({
+ 'misc/quest_items.ltx':3,'misc/items.ltx':2,'dynamics/equipments/quest/safe_container.ogf':1,
+ 'scripts/zaton/zat_b12_item_spawner.ltx':1,'scripts/zaton/zat_b12_conteiner.ltx':1,
+ 'scripts/zaton/zat_b12_quest_line.ltx':1,'scripts/zaton/zat_b22_stalker_medic.ltx':1,'scripts/jupiter/jup_b47_merc.ltx':1})
+assert actual_paths==expected_paths,(actual_paths,expected_paths)
+# Decode the actual compiled literal's path and every embedded pin value.
+# The same original physical config may be pinned by multiple independent
+# ownership routes; all copies must agree with the original archive bytes.
+native_pins=re.findall(r'R"\(([^)]*\.ltx)\)"\s*,\s*\{(\d+),\{\{([0-9a-fx,]+)\}\},UINT64_C\((0x[0-9a-f]+)\)\}',source)
+expected_pins=expected_paths.copy()
+expected_pins.pop('dynamics/equipments/quest/safe_container.ogf')
+expected_pins['misc/quest_items.ltx']-=1 # separate Snag dedicated pin
+assert Counter(decode_cpp_path(path,None) for path,*_ in native_pins)==expected_pins
+for path,length,sha,stamp in native_pins:
+ assert int(length)>0 and len(bytes(int(n,16) for n in sha.split(',')))==20 and int(stamp,16)>0
+
 ordered(source,'OXRMP_StockQuestPickupUseCallback()', 'm_callbacks->find(GameObject::eUseObject)','OXRMP_CallbackFunctor()', 'box::installed()', 'cs::code(l,lua_gettop(l),0)','cs::environment', 'luabind::get_back_reference(l,p->binder)&&lua_rawequal')
 ordered(source,'task_target(', 'stock_quest::owner_rows(registry)', 'OXRMP_TaskRows()', 'OXRMP_MapLocationRows()', 'task->GetTaskState()!=eTaskStateInProgress', 'objective.GetTaskState()!=eTaskStateInProgress','objective.m_map_object_id!=id','!spot||found','native.location==spot','native.object_id!=id','spot->ObjectID()!=id','spot->m_owner_task_id!=task->m_ID','OXRMP_MapProjectionCurrent','spot->OXRMP_MapOwnerEntity()!=&entity')
 ordered(source,'original_passive_pda(', 'box::no_treasure(obj.ID())', 'cs::exact_instance(l,lua_gettop(l),cls,"se_pda")', 'cs::no_secret', 'box::native_relcase', 'box::inert_storage')
@@ -106,6 +142,12 @@ ordered((stock/'InventoryBox.cpp').read_text(encoding='utf-8-sig'),'case GE_TRAD
 # Original metadata demonstrates this is a family, not a bespoke quest.
 if a.configs:
  with zipfile.ZipFile(a.configs) as z:
+  for path,length,sha,stamp in native_pins:
+   actual=z.read('configs/'+decode_cpp_path(path,None))
+   digest=bytes(int(n,16) for n in sha.split(','))
+   h=0xcbf29ce484222325
+   for byte in actual:h=((h^byte)*1099511628211)&0xffffffffffffffff
+   assert len(actual)==int(length) and hashlib.sha1(actual).digest()==digest and h==int(stamp,16),(path,digest.hex(),hex(h))
   items=z.read('configs/misc/items.ltx').decode('cp1251')
   quest=z.read('configs/misc/quest_items.ltx').decode('cp1251')
   fields=lambda body,k:re.search(r'(?m)^\s*'+k+r'\s*=\s*([^;\r\n]+)',body)

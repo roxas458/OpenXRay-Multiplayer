@@ -17,6 +17,7 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
                !original_surge_task::cop_resource("$game_scripts$","sr_idle.script",stock_story_zone::idle)||
                !original_surge_task::cop_resource("$game_scripts$","utils.script",stock_story_zone::utils))return {};
             bool installed=false;for(const auto& r:stock_story_zone::rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
+            for(const auto& file:stock_story_zone::monster_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             return stock_story_zone::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),installed);
         }
         if(!path||!name||!bytes||std::strcmp(name,"task_objects")||size!=objects_pin.size||!xr_FS||

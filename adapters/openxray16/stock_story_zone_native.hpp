@@ -4,6 +4,9 @@
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "xrServerEntities/script_ini_file.h"
+#include "ai/monsters/tushkano/tushkano.h"
+#include "ai/monsters/burer/burer.h"
+#include "xrServerEntities/clsid_game.h"
 #include "xrServerEntities/xrServer_Objects_ALife.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path_storage.h"
 #include "xrAICore/Navigation/PatrolPath/patrol_path.h"
@@ -276,12 +279,275 @@ inline CSpaceRestrictor* target_zone(CSpaceRestrictor& owner,const Rule& rule){
     }
     return found;
 }
+struct MonsterStack{lua_Debug switching{},picking{};bool distance{};};
+inline std::optional<MonsterStack> matches_monster_stack(lua_State* vm){
+    string_path logic_path{},binder_path{};
+    if(!FS.update_path(logic_path,"$game_scripts$","xr_logic.script",false)||
+       !FS.update_path(binder_path,"$game_scripts$","bind_monster.script",false))return {};
+    const std::string logic_source=std::string("@")+logic_path,binder_source=std::string("@")+binder_path;
+    MonsterStack out;unsigned depth_lua=0;
+    for(int depth=0;depth<16;++depth){
+        lua_Debug frame{};if(!lua_getstack(vm,depth,&frame))break;
+        if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return {};
+        if(!std::strcmp(frame.what,"C"))continue;
+        if(!depth_lua){
+            if(logic_source!=frame.source)return {};
+            if(frame.currentline==monster_distance_line&&frame.linedefined==logic_begin&&frame.lastlinedefined==logic_end){
+                out.distance=true;out.switching=frame;depth_lua=2;continue;
+            }
+            if(frame.currentline!=monster_zone_line||frame.linedefined!=567||frame.lastlinedefined!=678)return {};
+            out.picking=frame;depth_lua=1;continue;
+        }
+        if(depth_lua==1){
+            if(logic_source!=frame.source||frame.currentline!=767||frame.linedefined!=logic_begin||frame.lastlinedefined!=logic_end)return {};
+            out.switching=frame;depth_lua=2;continue;
+        }
+        // Real original live monster binder update; close calls from another
+        // scheme, a manually called condlist, dialogue, death, or Lua thread.
+        if(binder_source!=frame.source||frame.currentline!=60||frame.linedefined!=40||frame.lastlinedefined!=133)return {};
+        return out;
+    }
+    return {};
+}
+inline std::optional<MonsterDescriptor> monster_ini(lua_State* vm,int at,const MonsterAnchor& rule){
+    using namespace luabind::detail;
+    if(rule.file>=monster_files.size()||lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return {};
+    const auto* instance=get_instance(vm,at);const auto* cls=instance?instance->crep():nullptr;
+    if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return {};
+    const CInifile* ini=static_cast<const CScriptIniFile*>(instance->get_instance(registered_class<CScriptIniFile>::id).first);
+    string_path effective{};if(!ini||!ini->fname()||
+       !FS.update_path(effective,"$game_config$",monster_files[rule.file].config,false)||path_key(ini->fname())!=path_key(effective)||
+       !ini->section_exist(rule.start)||ini->line_count(rule.start)!=rule.ini_lines||!ini->line_exist(rule.start,rule.condition))return {};
+    const auto* value=ini->r_string(rule.start,rule.condition);if(!value)return {};
+    const auto descriptor=describe_monster(rule,value);if(!descriptor)return {};
+    for(const auto& branch:descriptor->rows)if(!ini->section_exist(branch.next.c_str()))return {};
+    return descriptor;
+}
+inline std::optional<unsigned> monster_index(lua_State* vm,int index,unsigned bound){
+    if(!index||lua_type(vm,index)!=LUA_TNUMBER)return {};
+    const auto at=lua_tonumber(vm,index);
+    if(!(at>=1&&at<=bound)||at!=unsigned(at))return {};return unsigned(at);
+}
+inline bool monster_condlist(lua_State* vm,int list,const MonsterDescriptor& descriptor){
+    if(!plain(vm,list,unsigned(descriptor.rows.size())))return false;
+    for(unsigned n=0;n<descriptor.rows.size();++n){
+        const auto& expected=descriptor.rows[n];
+        lua_rawgeti(vm,list,int(n+1));const int row=lua_gettop(vm);
+        if(!plain(vm,row,3)||!field(vm,row,"section",expected.next)||!raw(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),0)||
+           !raw(vm,row,"infop_check")||!plain(vm,lua_gettop(vm),unsigned(expected.checks.size())))return false;
+        const int checks=lua_gettop(vm);
+        for(unsigned j=0;j<expected.checks.size();++j){
+            const auto& condition=expected.checks[j];lua_rawgeti(vm,checks,int(j+1));const int check=lua_gettop(vm);
+            if(!plain(vm,check,3)||!field(vm,check,"func","actor_in_zone")||!raw(vm,check,"expected")||
+               !lua_isboolean(vm,-1)||bool(lua_toboolean(vm,-1))!=condition.expected||!raw(vm,check,"params")||!plain(vm,lua_gettop(vm),1))return false;
+            lua_rawgeti(vm,-1,1);if(!text(vm,-1,condition.zone))return false;
+            lua_pop(vm,4);
+        }
+        lua_pop(vm,3);
+    }
+    return true;
+}
+struct MonsterMatch{const MonsterAnchor* rule{};unsigned distance{};std::string zone;};
+inline std::optional<MonsterMatch> monster_source_current(lua_State* vm,const CScriptGameObject* owner,const CScriptGameObject* actor,u16 native_id){
+    if(!lua_checkstack(vm,192)||lua_gethook(vm)||!Level().name().c_str())return {};
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    auto frames=matches_monster_stack(vm);if(!frames)return {};
+    auto& frame=frames->switching;
+    const int st=local_at(vm,frame,"st"),list=local_at(vm,frame,"l"),condition=local_at(vm,frame,"c"),index=local_at(vm,frame,"n");
+    if(!st||!list||!condition||!index||!same_field(vm,st,"logic",list))return {};
+    const auto owner_wrapper=local_at(vm,frame,"npc"),actor_wrapper=local_at(vm,frame,"actor");
+    if(!owner_wrapper||!actor_wrapper||!wrapper(vm,owner_wrapper,owner)||!wrapper(vm,actor_wrapper,actor)||
+       !raw(vm,st,"npc")||!wrapper(vm,lua_gettop(vm),owner))return {};
+    if(!raw(vm,st,"section")||lua_type(vm,-1)!=LUA_TSTRING)return {};
+    std::size_t active_bytes=0,condition_bytes=0;
+    const auto* active_data=lua_tolstring(vm,-1,&active_bytes);if(!active_data)return {};
+    const std::string_view active(active_data,active_bytes);lua_pop(vm,1);
+    if(!raw(vm,condition,"name")||lua_type(vm,-1)!=LUA_TSTRING)return {};
+    const auto* condition_data=lua_tolstring(vm,-1,&condition_bytes);if(!condition_data)return {};
+    const std::string_view condition_name(condition_data,condition_bytes);lua_pop(vm,1);
+    const MonsterAnchor* selected=nullptr;
+    for(const auto& rule:monster_anchors)if(std::string_view(monster_files[rule.file].level)==Level().name().c_str()&&
+        frames->distance==monster_distance(rule)&&active==rule.start&&condition_name==rule.condition){
+        if(selected)return {};selected=&rule;
+    }
+    if(!selected)return {};
+    const auto& file=monster_files[selected->file];
+    const auto scheme=std::string_view(selected->start).substr(0,std::string_view(selected->start).find('@'));
+    if(!field(vm,st,"scheme",scheme)||!plain(vm,list,selected->logic_lines)||
+       !plain(vm,condition,frames->distance?3:2))return {};
+    const auto pos=monster_index(vm,index,selected->logic_lines);if(!pos)return {};
+    lua_rawgeti(vm,list,int(*pos));if(!lua_rawequal(vm,-1,condition))return {};lua_pop(vm,1);
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+    if(!raw(vm,globals,"db"))return {};const int db=lua_gettop(vm);
+    if(!same_field(vm,db,"actor",actor_wrapper)||!raw(vm,db,"storage")||!lua_istable(vm,-1))return {};
+    lua_rawgeti(vm,-1,native_id);const int storage=lua_gettop(vm);
+    const std::string scheme_name(scheme);
+    if(!field(vm,storage,"active_scheme",scheme)||!field(vm,storage,"active_section",selected->start)||!field(vm,storage,"ini_filename",file.config)||
+       !same_field(vm,storage,scheme_name.c_str(),st)||!raw(vm,st,"ini")||!same_field(vm,storage,"ini",lua_gettop(vm)))return {};
+    const auto descriptor=monster_ini(vm,lua_gettop(vm),*selected);if(!descriptor)return {};
+    if(!raw(vm,condition,"condlist"))return {};const int condlist=lua_gettop(vm);
+    if(!monster_condlist(vm,condlist,*descriptor))return {};
+    if(frames->distance){
+        if(!descriptor->distance||!raw(vm,condition,"v1")||lua_type(vm,-1)!=LUA_TNUMBER||
+           lua_tonumber(vm,-1)!=descriptor->distance)return {};
+        return MonsterMatch{selected,descriptor->distance,{}};
+    }
+    auto& pick=frames->picking;const auto pc=local_at(vm,pick,"condlist"),pn=local_at(vm,pick,"npc"),pa=local_at(vm,pick,"actor");
+    const auto cond=local_at(vm,pick,"cond"),infop=local_at(vm,pick,"infop");
+    const auto outer=monster_index(vm,local_at(vm,pick,"n"),unsigned(descriptor->rows.size()));
+    if(!pc||!pn||!pa||!cond||!infop||!outer||!lua_rawequal(vm,pc,condlist)||
+       !wrapper(vm,pn,owner)||!wrapper(vm,pa,actor))return {};
+    const auto& branch=descriptor->rows[*outer-1];
+    const auto inner=monster_index(vm,local_at(vm,pick,"inum"),unsigned(branch.checks.size()));
+    if(!inner)return {};
+    lua_rawgeti(vm,condlist,int(*outer));if(!lua_rawequal(vm,-1,cond)||!raw(vm,cond,"infop_check"))return {};
+    lua_rawgeti(vm,-1,int(*inner));if(!lua_rawequal(vm,-1,infop))return {};
+    const auto& zone=branch.checks[*inner-1].zone;
+    // The executing stock actor_in_zone would resolve this exact registered
+    // canonical restrictor; never take a caller-supplied zone handle.
+    return MonsterMatch{selected,0,zone};
+}
+inline bool monster_kind_current(CBaseMonster& monster,const MonsterFile& file){
+    const auto cls=monster.GetClassId();
+    if(file.kind==0&&typeid(monster)==typeid(CTushkano)){
+        if(cls==CLSID_AI_TUSHKANO)return true;
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+        return cls==xray::make_clsid("SM_TUSHK")&&g_object_factory&&
+            g_object_factory->OXRMP_MatchesScriptPair(cls,"CTushkano","se_monster.se_monster","tushkano_s");
+#endif
+    }
+    if(file.kind==1&&typeid(monster)==typeid(CBurer)){
+        if(cls==CLSID_AI_BURER)return true;
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+        return cls==xray::make_clsid("SM_BURER")&&g_object_factory&&
+            g_object_factory->OXRMP_MatchesScriptPair(cls,"CBurer","se_monster.se_monster","burer_s");
+#endif
+    }
+    return false;
+}
+inline CSpaceRestrictor* monster_zone(const MonsterMatch& match){
+    if(match.zone.empty()||Level().Objects.o_count()>8192)return nullptr;
+    CSpaceRestrictor* found=nullptr;
+    for(u32 n=0;n<Level().Objects.o_count();++n){
+        auto* obj=smart_cast<CGameObject*>(Level().Objects.o_get_by_iterator(n));
+        if(!obj||!obj->cName().c_str()||std::string_view(obj->cName().c_str())!=match.zone)continue;
+        if(found)return nullptr;found=dynamic_cast<CSpaceRestrictor*>(obj);if(!found)return nullptr;
+    }
+    if(!found||!stock_task_party::detail::zone_current(*found,stock_task_party::Rule{"",monster_files[match.rule->file].level,match.zone.c_str()}))return nullptr;
+    return found;
+}
+inline bool monster_zone_wrapper(lua_State* vm,const MonsterMatch& match,const CSpaceRestrictor& zone){
+    if(!lua_checkstack(vm,12)||lua_gethook(vm))return false;
+    struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+    lua_pushvalue(vm,LUA_GLOBALSINDEX);
+    return raw(vm,lua_gettop(vm),"db")&&raw(vm,lua_gettop(vm),"zone_by_name")&&raw(vm,lua_gettop(vm),match.zone.c_str())&&
+        wrapper(vm,lua_gettop(vm),zone.OXRMP_ExistingLuaGameObject());
+}
+// Repeated original mob binder updates can visit the same mounted bytes
+// for several NPCs in one owner Device frame. Share only exact VFS source
+// verification within that frame/scope. Never cache the registry, Lua
+// closure, condlist, creature, geometry, guest pose or predicate result.
+struct MonsterPinFrame{
+    const void* filesystem{};const void* vm{};const void* scene{};
+    std::uint64_t epoch{},load{};u32 world{},frame{};
+    std::array<std::optional<bool>,2> files{};
+    std::optional<bool> common,distance,zone;
+};
+inline thread_local MonsterPinFrame monster_pin_frame;
+inline bool monster_mounted_pins(const MonsterMatch& match){
+    using namespace original_surge_task;
+    auto& memo=monster_pin_frame;
+    if(!xr_FS||!GEnv.ScriptEngine||!g_pGameLevel||FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+        memo={};return false;
+    }
+    const auto* vm=GEnv.ScriptEngine->lua();const auto epoch=native::connection_epoch();
+    const auto world=native::ground_generation();const auto load=managed_scripted_emission::native_load_serial();
+    if(!vm||!epoch||!world||!load||match.rule->file>=monster_files.size()){memo={};return false;}
+    if(memo.filesystem!=xr_FS||memo.vm!=vm||memo.scene!=g_pGameLevel||memo.frame!=Device.dwFrame||
+       memo.epoch!=epoch||memo.world!=world||memo.load!=load){
+        memo={};memo.filesystem=xr_FS;memo.vm=vm;memo.scene=g_pGameLevel;memo.frame=Device.dwFrame;
+        memo.epoch=epoch;memo.world=world;memo.load=load;
+    }
+    auto& file=memo.files[match.rule->file];const auto& source=monster_files[match.rule->file];
+    if(!file)file=cop_resource("$game_config$",source.config,source.pin);
+    if(!memo.common)memo.common=cop_resource("$game_scripts$","xr_logic.script",logic)&&
+        cop_resource("$game_scripts$","bind_monster.script",monster_bind_monster)&&
+        cop_resource("$game_scripts$","mob_walker.script",monster_mob_walker)&&cop_resource("$game_scripts$","mob_home.script",monster_mob_home);
+    auto& lane=match.distance?memo.distance:memo.zone;
+    if(!lane)lane=match.distance?cop_resource("$game_scripts$","_g.script",cop::cover_inputs[5].pin):
+        cop_resource("$game_scripts$","xr_conditions.script",cop::cover_inputs[1].pin)&&cop_resource("$game_scripts$","utils.script",utils);
+    return *file&&*memo.common&&*lane&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan);
+}
+inline bool monster_source_pins(const MonsterMatch& match){
+    const auto active=std::string_view(match.rule->start).substr(0,9);
+    return monster_mounted_pins(match)&&
+        (active=="mob_home@"?managed_shelter_native::cop_cover_callback("mob_home","set_scheme","mob_home.script",116,129):
+            managed_shelter_native::cop_cover_callback("mob_walker","set_scheme","mob_walker.script",274,289))&&
+        managed_shelter_native::cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678)&&
+        managed_shelter_native::cop_cover_callback("xr_logic","switch_to_section","xr_logic.script",682,710)&&
+        (match.distance?managed_shelter_native::cop_cover_callback(nullptr,"distance_between","_g.script",179,181):
+            managed_shelter_native::cop_cover_callback("xr_conditions","actor_in_zone","xr_conditions.script",190,193)&&
+            managed_shelter_native::cop_cover_callback("utils","npc_in_zone","utils.script",566,568));
+}
+inline bool scripted_monster_party(CBaseMonster& monster,const CScriptGameObject* owner,const CScriptGameObject* script_actor){
+    if(typeid(monster)!=typeid(CTushkano)&&typeid(monster)!=typeid(CBurer))return false;
+    if(!owner_ready()||!g_actor||!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||
+       monster.OXRMP_ExistingLuaGameObject()!=owner||!g_pGameLevel||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||
+       !xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!physics_world())return false;
+    auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
+    const auto id=monster.ID();const auto observed=monster_source_current(vm,owner,script_actor,id);
+    if(!observed||!monster_kind_current(monster,monster_files[observed->rule->file]))return false;
+    const auto source=campaign_native::HostAgentSource::bind(*g_actor);if(!source)return false;
+    const auto birth=source->birth(monster,false);if(!birth)return false;
+    const auto* entity=source->sim.objects().object(id,true);
+    if(!entity||source->host.ID_to_entity(id)!=entity||!entity->m_bALifeControl||!entity->m_bOnline)return false;
+    auto* target=observed->distance?nullptr:monster_zone(*observed);
+    if(!observed->distance&&(!target||!monster_zone_wrapper(vm,*observed,*target)))return false;
+    const auto scene=g_pGameLevel;const auto story=g_actor;const auto epoch=native::connection_epoch();const auto world=native::ground_generation();
+    const auto pos=monster.Position();const auto target_born=target?target->spawn_time():0;
+    if(!epoch||!world||!_valid(pos))return false;
+    const auto still=[&]{
+        if(!owner_ready()||g_actor!=story||g_pGameLevel!=scene||native::connection_epoch()!=epoch||native::ground_generation()!=world||
+           Level().Objects.net_Find(id)!=&monster||!monster.g_Alive()||monster.getDestroy()||
+           !managed_sleep_zone::detail::same_position(monster.Position(),pos))return false;
+        const auto again=campaign_native::HostAgentSource::bind(*story);
+        return again&&again->sim.objects().object(id,true)==entity&&again->birth(monster,false)==birth&&
+            (!target||(monster_zone(*observed)==target&&target->spawn_time()==target_born));
+    };
+    if(!still())return false;const auto step=physics_world()->StepsNum();unsigned visited=0;bool any=false,malformed=false;
+    const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& cse,const observer_control::Lease& lease,
+        const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
+        if(!still()||++visited>bootstrap::max_managed_guests||!lease.alive()||lease.session()!=epoch||lease.world()!=world||
+           !native_guest_actor::valid(pose)||pose.world!=world||guest.ID()!=pose.id||cse.ID!=pose.id||&guest==story||
+           guest.spatial.node_ptr||guest.getDestroy()||!guest.g_Alive()||!cse.g_Alive()||!solved.step||solved.step!=step||
+           !(pose.body==solved.body)||pose.pitch!=solved.pitch||!managed_sleep_zone::detail::same_solved_position(guest.Position(),pose)){malformed=true;return;}
+        any=(target?managed_sleep_zone::detail::inside(*target,guest.Position()):
+            guest.Position().distance_to(monster.Position())<=observed->distance)||any;
+    };
+    bool complete=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+    if(native_guest_host_runtime::remote_manual_load_required()){
+        if(!native_guest_host_runtime::runtime().idle())return false;
+        complete=native_guest_host_runtime::remote_pending::native_owner().visit_zone_party(
+            [&](native_guest::Registry&,const CActor& guest,const CSE_ALifeCreatureActor& cse,const observer_control::Lease& lease,
+                const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){inspect(guest,cse,lease,pose,solved,true);});
+    }else
+#endif
+    complete=native_guest_host_runtime::visit_managed_sensory_party(inspect);
+    if(!complete||malformed||!visited||!any||!still()||physics_world()->StepsNum()!=step||!monster_source_pins(*observed))return false;
+    const auto confirmed=monster_source_current(vm,owner,script_actor,id);
+    return confirmed&&confirmed->rule==observed->rule&&confirmed->distance==observed->distance&&confirmed->zone==observed->zone&&
+        (!target||monster_zone_wrapper(vm,*observed,*target))&&still()&&physics_world()->StepsNum()==step;
+}
+
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
         if(!script_zone||!script_actor||!g_actor||script_actor!=g_actor->OXRMP_ExistingLuaGameObject()||!g_pGameLevel)return false;
+        if(auto* monster=dynamic_cast<CBaseMonster*>(&script_zone->object()))
+            return detail::scripted_monster_party(*monster,script_zone,script_actor);
         auto* owner=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
         if(!owner||owner->OXRMP_ExistingLuaGameObject()!=script_zone||!owner->cName().c_str())return false;
         const std::string_view owner_name=owner->cName().c_str();

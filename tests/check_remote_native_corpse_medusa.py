@@ -23,7 +23,7 @@ ordered(na,'take_corpse_medusa=0x72','corpse_medusa_verb(Verb v)','corpse_medusa
 ri=read('core/include/oxrmp/remote_native_inventory.hpp')
 ordered(ri,'box_action(na::Verb op)','na::corpse_medusa_verb(op)','box_kind(na::Verb op)','personal::Kind::medusa','follows(const na::Request&','na::corpse_medusa_verb(req.verb)','reply.value.native_box_code!=na::corpse_medusa_code','projected.medusa_carried=reply.value.medusa_carried')
 g=read(A+'remote_inventory_registry.inc')
-ordered(g,'remote_box_readiness','active.box_offer->corpse','remote_artifact_pickup_ready(r,actual,step,personal::Kind::medusa)','na::corpse_medusa_bit','remote_inventory_pickup_begin','na::corpse_medusa_verb(verb)','offered->corpse','begin_box_pickup','remote_inventory_pickup_step','grant_removed_supply','same_independent_equipment_peers','note_medusa_corpse_pickup','na::corpse_medusa_code')
+ordered(g,'remote_box_readiness','std::any_of(active.box_offer->children.begin()','remote_artifact_pickup_ready(r,actual,step,personal::Kind::medusa)','na::corpse_medusa_bit','remote_inventory_pickup_begin','na::corpse_medusa_verb(verb)','offered->same(*owner.box_offer)','begin_box_pickup','remote_inventory_pickup_step','grant_removed_supply','same_independent_equipment_peers','note_medusa_corpse_pickup','na::corpse_medusa_code')
 stock=(a.engine/'src/xrGame/Artefact.cpp').read_text(encoding='utf-8-sig')
 ordered(stock,'CArtefact::net_Destroy','StopLights()','m_detectorObj','CArtefact::OnH_A_Chield','StopLights()','m_currPatrolPath = NULL','m_currPatrolVertex = NULL','CArtefact::OnH_B_Independent','StartLights()','SwitchAfParticles(true)')
 print('REMOTE_NATIVE_CORPSE_MEDUSA_SOURCE_OK exact passive carried native artifact, original binder removal, distinct signed source and private Handoff')

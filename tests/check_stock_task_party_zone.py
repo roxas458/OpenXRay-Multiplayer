@@ -43,6 +43,20 @@ for text in ['Scope::current()', 'current->task!=task', 'root->GetTaskState()!=e
     assert text in native,text
 for text in ['SetTaskState(', 'GiveGameTaskToActor(', 'OnReceiveInfo(', 'GiveMoney(', 'SetMoney(', 'lua_pcall(', 'luaL_loadbuffer(']:
     assert text not in native,text
+# MSVC const-correct native ini witnesses: CScriptIniFile hides the
+# const base r_string with a nonconst Lua binding that delegates to the
+# exact same CInifile read. All callers precheck section/line existence.
+script_ini_h=(a.engine/'src/xrServerEntities/script_ini_file.h').read_text()
+script_ini_cpp=(a.engine/'src/xrServerEntities/script_ini_file.cpp').read_text()
+core_ini_h=(a.engine/'src/xrCore/xr_ini.h').read_text()
+assert 'class CScriptIniFile : public CInifile' in script_ini_h
+assert 'LPCSTR r_string(LPCSTR S, LPCSTR L);' in script_ini_h
+assert 'pcstr r_string(pcstr S, pcstr L) const;' in core_ini_h
+assert 'return inherited::r_string(S, L);' in script_ini_cpp
+for path in ('stock_task_completion_shape.inc','stock_task_grant_guest.inc','stock_dynamic_reward_native.hpp'):
+    evidence=r('adapters/openxray16/'+path)
+    assert 'const CInifile* ini=static_cast<const CScriptIniFile*>' in evidence
+    assert 'ini->section_exist' in evidence and 'ini->line_exist' in evidence and 'ini->r_string' in evidence
 # Real original source oracle is optional. Only compare hashes/ranges; never
 # print, copy or publish the retail files.
 if a.private_input:

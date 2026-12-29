@@ -153,7 +153,12 @@ std::optional<bool> cop_cover_info_result(const char* name)noexcept{
         if(!story||story->ID!=0||story->owner!=&source->local||story->owner->owner!=story||
            host.ID_to_entity(0)!=story||source->sim.objects().object(0,true)!=story)return {};
         const auto& registry=source->sim.registry(static_cast<CInfoPortionRegistry*>(nullptr));
-        const auto* canonical=registry.object(0,true);
+        // CALifeAbstractRegistry::object is non-const in the pinned
+        // engine, including its allegedly read-only no_assert argument.
+        // Match stock actor-zero registry directly by its const map.
+        const auto& owners=registry.objects();
+        const auto current=owners.find(0);
+        const auto* canonical=current==owners.end()?nullptr:&current->second;
         const auto* installed=g_actor->m_known_info_registry->registry().objects_ptr();
         if(canonical!=installed||!canonical||canonical->size()>65534)return {};
         // Validate exact names and unique rows for each reviewed flag.
