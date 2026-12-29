@@ -97,6 +97,15 @@ inline bool sources(const Rule& r){
         if(!cop_resource("$game_config$","scripts\\jupiter\\jup_b9_logic.ltx",logic)||
            !cop_resource("$game_config$","scripts\\jupiter\\jup_b217_stalker_tech.ltx",technician))return false;
     }
+    if(r.split_flags()){
+        // Preserve the actual two-hour research and subsequent stock
+        // repair availability. The first flag has no consumer other
+        // than this exact mounted dialogue's duplicate-prevention guard.
+        const original_surge_task::cop::Pin cardan_logic{906,{{0xc9,0x0a,0x12,0x9a,0x22,0x6a,0x02,0xf0,0xb0,0x8e,0xc7,0x51,0xb8,0xd3,0x7b,0x13,0xf7,0xcd,0x76,0xab}},UINT64_C(0x3adab6d3d6d7a99b)};
+        if(!cop_resource("$game_config$","scripts\\zaton\\zat_b3_quests.ltx",cardan_logic)||
+           !same_prototype({"dialogs_zaton","if_actor_has_zat_a23_gauss_rifle_docs",2,44465,44614,r.condition_first,r.condition_last})||
+           !same_prototype({"dialogs_zaton","give_zat_a23_gauss_rifle_docs",2,44103,44282,r.action_first,r.action_last}))return false;
+    }
     const Slice leafs[]{
         {module,zaton?"zat_b22_actor_has_proof":r.bundle()?"jupiter_a9_actor_has_all_mail_items":r.blackbox()?"if_actor_has_jup_b9_blackbox":"actor_has_plant",
          zaton?2u:1u,zaton?55704u:r.bundle()?587u:r.blackbox()?34393u:10163u,zaton?55858u:r.bundle()?831u:r.blackbox()?34519u:10275u,r.condition_first,r.condition_last},
@@ -108,7 +117,9 @@ inline bool sources(const Rule& r){
         {"news_manager","get_inv_name",4,7446,7534,233,235},
         {"news_manager","relocate_item",4,7536,8884,237,272}
     };
-    for(const auto& leaf:leafs)if(!same_prototype(leaf))return false;
+    // Cardan has its own two leafs above; all the unchanged common stock
+    // relocation and notification dependencies still have to match.
+    for(std::size_t n=r.split_flags()?2u:0u;n<std::size(leafs);++n)if(!same_prototype(leafs[n]))return false;
     if(r.bundle()&&(!same_prototype({"dialogs_jupiter","actor_relocate_power_info",1,7396,7563,170,172})||
        !same_prototype({"dialogs_jupiter","actor_relocate_way_info",1,7838,8001,183,185})))return false;
     return !zaton||same_prototype({"dialogs","actor_has_item",0,16898,17009,561,563});
@@ -150,7 +161,7 @@ inline std::optional<Live> borrow(const Unit& t){
        ai().alife().graph().level().object(t.npc_id,true)!=npc_se||!text(npc->cNameSect().c_str(),t.rule->profile))return {};
     const auto& owner=static_cast<const CInventoryOwner&>(*npc);const auto profile=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=owner.CharacterInfo().Community().id();
     if(!text(profile.c_str(),t.rule->profile)||!text(faction.c_str(),t.rule->faction))return {};
-    if(t.rule->bundle()){
+    if(t.rule->needs_story_registration()){
         namespace trace=stock_story_life_condition::contact_trace;
         if(!GEnv.ScriptEngine||!pSettings||!pSettings->line_exist(t.section,"story_id")||
            !text(pSettings->r_string(t.section,"story_id"),t.section)||
@@ -237,6 +248,18 @@ inline bool begin(Ticket& t,const CDialogScriptHelper& root,const std::string& t
            !root.OXRMP_DisableInfos().empty())return false;
         CDialogScriptHelper physical;physical.AddAction(root.Actions().front().c_str());
         t.entered=true;physical.Action(npc,actor,t.rule->topic,terminal.c_str());return true;
+    }
+    if(t.rule->split_flags()){
+        // Stock writes the first member flag (its own one-use topic latch)
+        // before the asynchronous engine transfer. It is not safe to
+        // leave that flag behind if ownership fails. Verify the exact real
+        // helper and run only its original action; once NPC possession is
+        // proved, the Gate commits both real authored flags in their order.
+        if(root.Actions().size()!=1||!text(root.Actions().front().c_str(),t.rule->action)||
+           root.OXRMP_GiveInfos().size()!=1||!text(root.OXRMP_GiveInfos().front().c_str(),t.rule->gives[0])||
+           !root.OXRMP_DisableInfos().empty())return false;
+        CDialogScriptHelper physical;physical.AddAction(root.Actions().front().c_str());
+        t.entered=true;physical.Action(actor,npc,t.rule->topic,"0");return true;
     }
     t.entered=true;root.Action(actor,npc,t.rule->topic,"0");return true;
 }

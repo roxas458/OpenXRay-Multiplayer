@@ -52,7 +52,7 @@ ordered(provider,'HostParticipant::cop_terminal_ready','#ifdef ACTOR_BEFORE_DEAT
 assert 'SetfHealth(' not in provider and 'SetHealth(' not in provider
 # The older optional AtmosFear lineage is still distinguishable.
 assert 'source_bytes=52108' in old and 'manager{23223,' in adapter
-assert len(re.findall(r'inline constexpr Pin \w+\{',adapter))==4
+assert len(re.findall(r'inline constexpr Pin \w+\{',adapter))==5
 # Exact stock setter semantics: this property does not assign HP.
 stock_health=(args.engine/'src/xrGame/script_game_object.cpp').read_text(encoding='utf-8-sig')
 assert 'CScriptGameObject::SetHealth, CEntityAlive, conditions().ChangeHealth' in stock_health
@@ -115,7 +115,7 @@ ordered(native,'bool cop_cover_callback(', 'FS.m_Flags.test(CLocatorAPI::flNeedR
     'bool cop_cover_runtime(', 'pick_section_from_condlist','check_smart_alarm_status','get_sim_board','squad_exist','get_story_squad','get_story_object_id','get_story_objects_registry',
     'bool cop_cover_name_current','shared_cover_kind(name)','void cop_shared_cover_roster','row.shared=false;row.allowed=false','bool cop_shared_cover_current')
 assert 'cop_shared_cover_roster(*roster)' in p and 'cop_shared_cover_current(*roster)' in p
-assert 'row.sheltered()' in p and 'row.unknown()' in p and 'cop_cover_name_current(row,*exact)' in p
+assert 'row.sheltered(target.plateau_inside)' in p and 'row.unknown(target.plateau_inside)' in p and 'cop_cover_name_current(row,*exact)' in p
 # Eight pure world story shelters: exact ordered conditions, actual native
 # actor-zero info registry, and reborrowed stock result (not new Lua call).
 assert 'SharedCoverKind {none,literal,alarm,squad,world_info}' in adapter
@@ -156,14 +156,14 @@ task=native.split('inline int observe_cop_task_party(',1)[1].split('inline int o
 ordered(task,'sr::party_limit==bootstrap::max_managed_guests','sr::parse(std::string_view(manifest,bytes),true)','roster->contains(host_cover)',
     'same_vec(story->Position(),story_point.P)','Level().Objects.net_Find(host_cover)==host_target','host_target->inside(story_point)',
     'owned(*exact)','cover[i]','auto cover_at','exact->spawn_time()==witness.spawned','(!verify_shape||owned(*exact))',
-    'visit_managed_sensory_party','guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
+    'const auto inspect=','guest.ID()!=pose.id','guest.spatial.node_ptr','shelter_position',
     'exact->inside(proof.point)','proof.inside[i]','sr::classify(inside_unconditional,inside_conditional)',
-    'proofs.push_back','!current||malformed||proofs.empty()','cover_at(i,true)',
+    'proofs.push_back','remote_pending::native_owner().visit_zone_party','visit_managed_sensory_party(inspect)','!current||malformed||proofs.empty()','cover_at(i,true)',
     'exact->inside(proof.point)!=proof.inside[i]','sr::party_status(states,proofs.size())',
     'task::enabled()','exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_descr_line)',
     'exact_original_surge_callsite(task::cop::task_native_line,task::cop::task_target_line)',
     'observe_cop_task_party(manifest,nearest)','observe_original_surge_roster(manifest,nearest,true')
-assert 'cop_shared_cover_roster(*roster)' in task and 'cop_shared_cover_current(*roster)' in task and 'row.sheltered()' in task and 'row.unknown()' in task
+assert 'cop_shared_cover_roster(*roster)' in task and 'cop_shared_cover_current(*roster)' in task and 'row.sheltered(proof.plateau_inside)' in task and 'row.unknown(proof.plateau_inside)' in task
 assert not any(x in task for x in ('apply_scripted_emission','apply_cop_party','SetTaskState','TransferInfo','GE_HIT','SetHealth','change_game_time'))
 shelter=read(a+'original_surge_shelter_roster.hpp')
 ordered(shelter,'party_status(const PartyCoverage&','if(!count||count>rows.size())','case Guest::outside','case Guest::unconditional',
@@ -210,7 +210,7 @@ if args.scripts or args.configs:
             return f.read(names[0])
     private={k:load(z,path) for k,z,path in [
         ('manager',args.scripts,'scripts/surge_manager.script'),('binder',args.scripts,'scripts/bind_stalker.script'),
-        ('statistic',args.scripts,'scripts/xr_statistic.script'),('config',args.configs,'configs/misc/surge_manager.ltx')]}
+        ('statistic',args.scripts,'scripts/xr_statistic.script'),('config',args.configs,'configs/misc/surge_manager.ltx'),('cover_utils',args.scripts,'scripts/utils.script')]}
     pins=re.findall(r'inline constexpr Pin (\w+)\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)\};',adapter)
     assert len(pins)==len(private)
     for name,length,digest,h in pins:
@@ -226,6 +226,14 @@ if args.scripts or args.configs:
             data=archive.read('scripts/'+name);original_extra[name]=data.decode('cp1251')
             assert len(data)==int(length) and bytes(int(c,16) for c in digest.split(','))==hashlib.sha1(data).digest() and fnv(data)==int(h,16)
     conditions=original_extra['xr_conditions.script']
+    assert conditions.splitlines()[189].startswith('function actor_in_zone(')
+    plateau_pred='\n'.join(conditions.splitlines()[189:193]);ordered(plateau_pred,'db.zone_by_name[p[1]]','utils.npc_in_zone(db.actor, zone)')
+    utils=private['cover_utils'].decode('cp1251').splitlines()
+    assert utils[565].startswith('function npc_in_zone(') and 'zone:inside(npc:position())' in utils[566]
+    block=private['config'].decode('cp1251').split('[zat_surge_hide_b28]',1)[1].split('[',1)[0]
+    cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M)
+    assert cond and re.sub(r'\s+','',cond.group(1))=='{=actor_in_zone(zat_sr_plateu)}true,false'
+    print('PRIVATE_COP_PLATEAU_ORACLE_OK exact original actor-point predicate, native utils and authored shelter config')
     alarm=conditions.split('function check_smart_alarm_status(actor, npc, p)',1)[1].split('\nend',1)[0]
     ordered(alarm,'local smart_name = p[1]','alarm_statuses[p[2]]','sim_board.get_sim_board():get_smart_by_name(smart_name)',
         'smart.base_on_actor_control','return smart_control:get_status() == status')
@@ -340,7 +348,7 @@ if args.scripts or args.configs:
     assert 'if(db.actor and db.actor:alive())' in lines[final_line]
     shared_observed=[i for i,line in enumerate(lines) if 'oxrmp_cop_cover_result(self,' in line]
     assert len(shared_observed)==3 and all('local sect = xr_logic.pick_section_from_condlist' in lines[i-1] for i in shared_observed)
-    assert len(lines)==len(new.replace(b'local oxrmp_cover_pinned = 0',b'local oxrmp_cover_pinned = 15').decode('cp1251').splitlines())
+    assert len(lines)==len(new.replace(b'local oxrmp_cover_pinned = 0',b'local oxrmp_cover_pinned = 31').decode('cp1251').splitlines())
     assert sum('local cover, oxrmp_cop_raw = oxrmp_cop_lookup(self, function() return self:get_nearest_cover() end)' in x for x in lines)==2
     # New game, late join to a running host, and a stock load differ: a
     # loaded active manager must resume, a saved-spent one must not repeat.
@@ -359,3 +367,18 @@ if args.scripts or args.configs:
         'function anabiotic_callback()', 'm:kill_all_unhided()','level.change_game_time','forced_weather_change()', 'function anabiotic_callback2()', 'disable_info("anabiotic_in_process")')
     ordered(private['statistic'].decode('cp1251'),'function marked_by_zone_functor()', 'local cnt_value = xr_logic.pstor_retrieve','if cnt_value > 2 then','db.actor:give_info_portion(')
     print('PRIVATE_COP_SURGE_COMPOSITION_OK original manager, config, binder + statistic; all original bytes recovered; no Lua executed')
+
+# Independent plateau geometry must not borrow a host's positive or negative
+# result. Shape-only 5 and observed actor0 6/7 enter the same guest geometry
+# lane; 6/7 are validated against actor0 only. Unresolved proof stays unknown.
+ordered(adapter,'local function oxrmp_plateau_cover','zat_surge_hide_b28','oxrmp_cover_pinned/16',"check.func=='actor_in_zone'", "check.params[1]=='zat_sr_plateu'",'local function oxrmp_shared_cover',"return value=='true' and 7 or 6")
+assert 'if bit==0 and oxrmp_plateau_cover(zone:name(),zone.condlist) then bit=5 end' in adapter
+assert 'lanes|=16' in installed and 'cover_sources>31' in adapter
+ordered(native,'std::optional<PlateauProof> cop_plateau_proof','roster.rows[n].plateau','cop_resource', 'cop_cover_callback("xr_conditions","actor_in_zone"','cop_cover_callback("utils","npc_in_zone"','Level().Objects.net_Find(candidate->id)','cop::plateau_cover','cop::plateau_zone','owned(*zone)','plateau_wrapper','zone_by_name','candidate->plateau==6&&host_inside','candidate->plateau==7&&!host_inside','PlateauProof{candidate->id','cop_plateau_point','zone->spawn_time()!=proof->spawned','zone->inside(point)','cop_plateau_current')
+for path,label in ((task,'proof'),(p,'target')):
+    ordered(path,'cop_plateau_proof(*roster)',f'{label}.plateau_inside=cop_plateau_point(plateau,{label}.point)',f'row.sheltered({label}.plateau_inside)',f'row.unknown({label}.plateau_inside)','cop_plateau_current(*roster,plateau)',f'cop_plateau_point(plateau,{label}.point)!={label}.plateau_inside')
+assert 'cop_plateau_proof' not in native.split('inline int observe_original_surge_roster(',1)[1].split('inline int observe_cop_task_party(',1)[0]
+# Verify native Lua inside() actually uses EPS_L same sphere as these paths.
+native_inside=(args.engine/'src/xrGame/script_game_object.cpp').read_text(encoding='utf-8-sig')
+ordered(native_inside,'bool CScriptGameObject::inside(const Fvector& position, float epsilon) const','sphere.P = position','sphere.R = epsilon','space_restrictor->inside(sphere)','return (inside(position, EPS_L))')
+print('PINNED_COP_PLATEAU_NATIVE_SOURCE_OK per-solved-guest plateau geometry and all admitted remote task guests; no host result reuse')

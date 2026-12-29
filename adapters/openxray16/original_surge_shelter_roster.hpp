@@ -6,8 +6,11 @@
 #include <string_view>
 namespace oxrmp::original_surge_shelter {
 constexpr std::size_t max_rows=64,max_text=max_rows*8;
-struct Entry{std::uint16_t id{};bool unconditional{},shared{},allowed{},world_info_candidate{};
+struct Entry{std::uint16_t id{};bool unconditional{},shared{},allowed{},world_info_candidate{};unsigned plateau{};
     bool sheltered()const noexcept{return unconditional||(shared&&allowed);}
+    // Independently observed geometry, never actor0's observed bit.
+    bool sheltered(std::optional<bool> local)const noexcept{return plateau&&local?*local:sheltered();}
+    bool unknown(std::optional<bool> local)const noexcept{return plateau&&local?false:unknown();}
     bool unknown()const noexcept{return !unconditional&&!shared;}
 };
 struct Roster{
@@ -19,7 +22,8 @@ struct Roster{
 // the separately exact original CoP callback may carry a shared condition
 // result (2=denied, 3=allowed) or an exact shape-only shared-info
 // candidate (4, still unknown until independently verified by the native
-// host). Generic/AtmosFear input rejects all three values.
+// host), or exact plateau shape (5, optionally observed actor0 result
+// 6=false/7=true). Generic/AtmosFear input rejects all optional values.
 inline std::optional<Roster> parse(std::string_view text,bool cop_shared=false)noexcept{
     if(text.empty()||text.size()>max_text)return {};
     Roster out;std::size_t pos=0;unsigned prior=0;
@@ -28,8 +32,8 @@ inline std::optional<Roster> parse(std::string_view text,bool cop_shared=false)n
         unsigned id=0,digits=0;
         do{if(++digits>5)return {};id=id*10+unsigned(text[pos++]-'0');}
         while(pos<text.size()&&text[pos]>='0'&&text[pos]<='9');
-        if(id<=prior||id>=65535||pos>=text.size()||text[pos++]!=':'||pos>=text.size()||(text[pos]!='0'&&text[pos]!='1'&&(!cop_shared||(text[pos]!='2'&&text[pos]!='3'&&text[pos]!='4'))))return {};
-        const char mode=text[pos++];out.rows[out.count++]={static_cast<std::uint16_t>(id),mode=='1',mode=='2'||mode=='3',mode=='3',mode=='4'};prior=id;
+        if(id<=prior||id>=65535||pos>=text.size()||text[pos++]!=':'||pos>=text.size()||(text[pos]!='0'&&text[pos]!='1'&&(!cop_shared||(text[pos]<'2'||text[pos]>'7'))))return {};
+        const char mode=text[pos++];out.rows[out.count++]={static_cast<std::uint16_t>(id),mode=='1',mode=='2'||mode=='3',mode=='3',mode=='4',mode>='5'?unsigned(mode-'0'):0u};prior=id;
         if(pos==text.size())break;
         if(text[pos++]!=','||pos==text.size())return {};
     }

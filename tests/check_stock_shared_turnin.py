@@ -17,7 +17,7 @@ native=(a/'stock_shared_turnin_native.hpp').read_text()
 graph=(a/'stock_dialogue_graph.hpp').read_text()
 gate=(a/'typed_stock_quest.hpp').read_text()
 runtime=(a/'typed_stock_native.inc').read_text()
-for snippet in ('root.Action(actor,npc,t.rule->topic,"0")','t.entered=true','parent(*x,true)','x.item_se->ID_Parent','copies==1&&parents==1','exact_active_root(r.task)','same_prototype(leaf)','binding::exact_object','original_passive_pda'):
+for snippet in ('root.Action(actor,npc,t.rule->topic,"0")','t.entered=true','parent(*x,true)','x.item_se->ID_Parent','copies==1&&parents==1','exact_active_root(r.task)','same_prototype(leafs[n])','binding::exact_object','original_passive_pda'):
     assert snippet in native,snippet
 for snippet in ('shared_turnin_shape','stock_shared_turnin:', 'f.effects.count(rule->terminal())==1'):
     assert snippet in graph,snippet
@@ -144,3 +144,63 @@ if args.scripts:
         act=re.search(r'function give_jup_b9_blackbox\([^\n]*\n(.*?)\nend',original,re.S)
         assert act and 'dialogs.relocate_item_section_from_actor' in act[1] and 'jup_b9_blackbox' in act[1]
 print('STOCK_SHARED_TURNIN_SOURCE_OK original Lua root action, actual NPC custody, once-only signed shared terminal and stock reward')
+# The original main-story "Product 62" documents: exactly one physical
+# object, the true original actor0-to-Cardan relocation, then both original
+# flags in their spoken order. First flag has NO other vanilla consumers;
+# defer both until the shared native custody receipt.
+for token in ('zat_b3_stalker_tech_produce_62_end','zat_a23_gauss_rifle_docs','pri_a17_task_find_gauss_rifle',
+              'zat_b3_actor_give_documents','zat_a23_produce_62_bring_documentation'):
+    assert token in rules,token
+for token in ('split_handoff_effect(f,n,effect->second)','r->split_flags()','root->info==gives[0]','reply->info==gives[1]','f.effects.count("0")'):
+    assert token in graph,token
+assert 'split_handoff&&n.id=="0"' in runtime and 'frame.graph.get("0")->info,{n.info}' in runtime
+assert 'needs_story_registration()' in native and 'observe_registered_pair' in native
+assert 'physical.Action(actor,npc,t.rule->topic,"0")' in native
+assert 'rule->split_flags()&&(!d.have.empty()||!d.lacks.empty())' in gate
+if args.configs:
+    import hashlib
+    with zipfile.ZipFile(args.configs) as z:
+        topic='zat_b3_stalker_tech_produce_62_end';first='zat_b3_actor_give_documents';last='zat_a23_produce_62_bring_documentation'
+        path='configs/gameplay/dialogs_zaton.xml';xml=z.read(path).decode('cp1251')
+        node=ET.fromstring(re.search(r'<dialog id="'+topic+r'">.*?</dialog>',xml,re.S)[0])
+        ph={v.get('id'):v for v in node.findall('phrase_list/phrase')}
+        assert set(ph)=={'0','1'}
+        assert node.findtext('precondition')=='dialogs_zaton.if_actor_has_zat_a23_gauss_rifle_docs'
+        assert [x.text for x in node.findall('dont_has_info')]==[first] and not node.findall('has_info')
+        assert [x.text for x in ph['0'].findall('give_info')]==[first]
+        assert [x.text for x in ph['0'].findall('action')]==['dialogs_zaton.give_zat_a23_gauss_rifle_docs']
+        assert [x.text for x in ph['0'].findall('next')]==['1']
+        assert [x.text for x in ph['1'].findall('give_info')]==[last] and not ph['1'].findall('action') and not ph['1'].findall('next')
+        profile=z.read('configs/gameplay/character_desc_zaton.xml').decode('cp1251')
+        cardan=ET.fromstring(re.search(r'<specific_character id="zat_a2_stalker_mechanic"[^>]*>.*?</specific_character>',profile,re.S)[0])
+        assert cardan.findtext('community')=='stalker' and topic in [x.text for x in cardan.findall('actor_dialog')]
+        pda=z.read('configs/misc/quest_items.ltx').decode('cp1251')
+        docs=re.search(r'^\[zat_a23_gauss_rifle_docs\]:device_pda[^\n]*\n(.*?)(?=^\[|\Z)',pda,re.M|re.S)
+        assert docs
+        assert all(re.search(r'\b'+k+r'\s*=\s*'+v+r'\b',docs[1]) for k,v in (('quest_item','true'),('can_trade','false'),('story_id','zat_a23_gauss_rifle_docs')))
+        task=z.read('configs/misc/tm_pripyat.ltx').decode('cp1251')
+        active=re.search(r'^\[pri_a17_task_find_gauss_rifle\][^\n]*\n(.*?)(?=^\[|\Z)',task,re.M|re.S)
+        assert active and 'storyline = true' in active[1] and '+pri_a23_dialog_about_gauss_labx8_end' in active[1]
+        logic=z.read('configs/scripts/zaton/zat_b3_quests.ltx')
+        assert b'{+zat_a23_produce_62_bring_documentation -zat_a23_stalker_tech_can_make_battery} sr_idle@time_to_learn' in logic
+        assert b'on_game_timer = 7200 | sr_idle@task %+zat_a23_stalker_tech_can_make_battery%' in logic
+        pin=re.search(r'Pin cardan_logic\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)',native)
+        assert pin and int(pin[1])==len(logic) and bytes(int(x,16) for x in pin[2].split(','))==hashlib.sha1(logic).digest()
+        digest=14695981039346656037
+        for b in logic:digest=((digest^b)*1099511628211)&((1<<64)-1)
+        assert digest==int(pin[3],16)
+        # No other original config consumes the actor-side duplicate latch.
+        # It is safe to postpone just this flag across the physical transfer.
+        usage=[(f,z.read(f).count(first.encode())) for f in z.namelist() if f.endswith(('.xml','.ltx')) and first.encode() in z.read(f)]
+        assert usage==[(path,2)],usage
+if args.scripts:
+    with zipfile.ZipFile(args.scripts) as z:
+        raw=z.read('scripts/dialogs_zaton.script')
+        for name,lo,hi in (('if_actor_has_zat_a23_gauss_rifle_docs',44465,44614),('give_zat_a23_gauss_rifle_docs',44103,44282)):
+            leaf=re.search(rb'^function '+name.encode()+rb'\(first_speaker, second_speaker\)(.*?)^end\r\n',raw,re.S|re.M)
+            assert leaf and leaf.span()==(lo,hi)
+            assert b'zat_a23_gauss_rifle_docs' in leaf[1]
+        assert re.search(rb'return first_speaker:object\("zat_a23_gauss_rifle_docs"\) ~= nil',raw[44465:44614])
+        assert re.search(rb'dialogs\.relocate_item_section_from_actor\(first_speaker, second_speaker, "zat_a23_gauss_rifle_docs"\)',raw[44103:44282])
+        assert all(b'zat_b3_actor_give_documents' not in z.read(f) for f in z.namelist() if f.endswith('.script'))
+print('CARDAN_GAUSS_DOCUMENTS_SOURCE_OK original physical quest PDA, one ordered two-flag receipt, original timer remains authoritative')

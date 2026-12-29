@@ -72,7 +72,16 @@ int main(){
     CHECK(!sr::parse("17:1,17:0")&&!sr::parse("23:1,17:1")&&!sr::parse("17:2")&&!sr::parse("17:1,")&&!sr::parse("17:1, 23:0"));
     // Only the exact vanilla shared-world source may carry an observed
     // allowed/denied result. Generic AtmosFear still rejects both digits.
-    CHECK(!sr::parse("17:3")&&!sr::parse("17:4")&&!sr::parse("17:5",true));
+    CHECK(!sr::parse("17:3")&&!sr::parse("17:4")&&!sr::parse("17:5")&&!sr::parse("17:6")&&!sr::parse("17:7")&&!sr::parse("17:8",true));
+    const auto plateau=sr::parse("17:5,23:6,24:7",true);CHECK(plateau&&plateau->count==3);
+    for(std::size_t n=0;n<plateau->count;++n){const auto& row=plateau->rows[n];
+        CHECK(row.plateau==n+5&&row.unknown()&&!row.sheltered()&&!row.shared);
+        CHECK(row.sheltered(true)&&!row.unknown(true)&&!row.sheltered(false)&&!row.unknown(false));
+        CHECK(!row.sheltered(std::nullopt)&&row.unknown(std::nullopt));
+        CHECK(sr::classify(row.sheltered(true),row.unknown(true))==sr::Guest::unconditional);
+        CHECK(sr::classify(row.sheltered(false),row.unknown(false))==sr::Guest::outside);
+        CHECK(sr::classify(row.sheltered(std::nullopt),row.unknown(std::nullopt))==sr::Guest::conditional_unknown);
+    }
     const auto candidate=sr::parse("17:4",true);
     CHECK(candidate&&candidate->rows[0].world_info_candidate&&candidate->rows[0].unknown()&&!candidate->rows[0].sheltered());
     const auto shared_cover=sr::parse("17:3,23:2,24:0,25:1",true);

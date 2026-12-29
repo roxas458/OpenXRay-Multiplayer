@@ -495,6 +495,7 @@ CHECKS = (
     ("check_remote_native_vital_hud.py", ""),
     ("check_remote_native_minimap.py", "positional"),
     ("check_remote_native_pda.py", "positional"),
+    ("check_remote_native_pda_map.py", "positional"),
     ("check_remote_held_pm_display.py", "positional"),
     ("check_remote_gift_resume_ui.py", ""),
     ("check_remote_gift_edition_crossing.py", ""),

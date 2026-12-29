@@ -11,7 +11,7 @@ wire=read("core/include/oxrmp/native_guest_dialogue.hpp")
 ui=read("adapters/openxray16/managed_dialogue_display.hpp")
 assert rules.count('{"dialogs_')==33
 assert 'rule->amount' in review and 'rule->reversed' in review and 'stock_script_shape::detail::matches(scratch.vm,*actual,body)' in review
-assert 'mounted_slice(inputs[rule.file==0?2:1],rule.begin,rule.end)' in review
+assert 'mounted_slice(inputs[rule.file==0?2:rule.file==1?1:3],rule.begin,rule.end)' in review
 for target in ['relocate_money_from_actor','relocate_money_to_actor','who_is_npc','money_quest_update','relocate_money']:
     assert target in review
 assert 'stats_pin' in review and 'news_pin' in review and 'expected.stats_captures' in review

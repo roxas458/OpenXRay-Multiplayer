@@ -106,31 +106,41 @@ int main(){
         // A map changes actual spoken rows and the exact original charge,
         // not an arbitrary client price. Reusing an old offer after the
         // host changes that flag is refused without a route request.
-        for(auto direction:{route::to_jupiter,route::to_zaton}){
+        for(auto direction:{route::to_jupiter,route::to_zaton,route::to_pripyat,route::return_zaton}){
             const auto make_pilot=[&](bool maps){
                 const auto* t=route::fare(direction,maps);
-                auto v=paid;v.graph.id=std::string(direction);v.registry_source="gameplay\\dialogs_zaton.xml";
+                auto v=paid;v.graph.id=std::string(direction);v.registry_source=route::pilot_route(direction)?"gameplay\\dialogs_zaton.xml":"gameplay\\dialogs_jupiter.xml";
+                v.bags.guest.money=t->threshold;v.bags.guest.custody->money=t->threshold;
                 v.graph.nodes.clear();v.eligible={"0",t->offer,t->choose,t->decline};
                 for(auto id:{"0",t->offer,t->choose,t->decline}){
-                    const std::string_view k=id;
-                    v.graph.nodes.push_back({id,v.graph.id+"_"+id,id,{},{},{},"",k=="0"?sd::Strings{t->offer}:
-                        k==t->offer?sd::Strings{t->choose,t->decline}:sd::Strings{},false});
+                    v.graph.nodes.push_back({id,v.graph.id+"_"+id,id,{},{},{},"",sd::fare_edges(*t,id),false});
                 }
+                if(t->decline_reply){v.eligible.insert(t->decline_reply);v.graph.nodes.push_back({t->decline_reply,v.graph.id+"_"+t->decline_reply,t->decline_reply,{},{},{},"",{},false});}
                 return v;
             };
             for(bool maps:{false,true}){
-                const auto* t=route::fare(direction,maps);CHECK(t&&t->price==(maps?1000u:3000u));
-                auto p=make_pilot(maps);CHECK(sd::valid(p));auto open=visit.begin_topics({p},now);CHECK(open);
+                const auto* t=route::fare(direction,maps);CHECK(t&&t->price==(direction==route::to_pripyat?(maps?4000u:6000u):(maps?1000u:3000u)));
+                CHECK(t->threshold==(direction==route::return_zaton?(maps?3000u:5000u):t->price));
+                CHECK(route::funded(*t,t->threshold)&&!route::funded(*t,t->threshold-1));
+                CHECK(route::fee_turn(*t,false,false,false)==!t->close_first);
+                CHECK(route::close_turn(*t,false,false,false)==t->close_first);
+                CHECK(route::fee_turn(*t,false,false,true)==t->close_first);
+                CHECK(route::close_turn(*t,true,true,false)==!t->close_first);
+                CHECK(!route::fee_turn(*t,true,true,t->close_first)&&!route::close_turn(*t,true,true,true));
+                auto p=make_pilot(maps);CHECK(sd::valid(p)&&sd::shown_route_fare(p.graph)==t);auto open=visit.begin_topics({p},now);CHECK(open);
                 auto opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next&&opts->npc_reply==t->offer);
                 auto yes=visit.choose(p,opts->next->token,t->choose,now);CHECK(yes&&yes->stock_route_choice&&!yes->next&&!yes->quest);
                 CHECK(!visit.choose(p,opts->next->token,t->choose,now));
                 open=visit.begin_topics({p},now);CHECK(open);opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next);
-                auto no=visit.choose(p,opts->next->token,t->decline,now);CHECK(no&&!no->stock_route_choice&&no->npc_reply.empty());
+                auto no=visit.choose(p,opts->next->token,t->decline,now);CHECK(no&&!no->stock_route_choice&&no->npc_reply==(t->decline_reply?t->decline_reply:""));
                 open=visit.begin_topics({p},now);CHECK(open);opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next);
                 CHECK(!visit.choose(make_pilot(!maps),opts->next->token,t->choose,now));visit.clear();
-                auto short_wallet=p;short_wallet.bags.guest.money=t->price-1;short_wallet.bags.guest.custody->money=t->price-1;
+                auto short_wallet=p;short_wallet.bags.guest.money=t->threshold-1;short_wallet.bags.guest.custody->money=t->threshold-1;
                 CHECK(!sd::valid(short_wallet));
-                auto wrong_source=p;wrong_source.registry_source=r.registry_source;CHECK(!sd::valid(wrong_source));
+                auto wrong_source=p;wrong_source.registry_source=route::pilot_route(direction)?"gameplay\\dialogs_jupiter.xml":"gameplay\\dialogs_zaton.xml";CHECK(!sd::valid(wrong_source));
+                auto mixed=p;const auto* other_terms=route::fare(direction,!maps);
+                mixed.graph.nodes.push_back({other_terms->offer,mixed.graph.id+"_"+other_terms->offer,"Other price",{},{},{},"",{},false});
+                CHECK(!sd::shown_route_fare(mixed.graph)&&!sd::valid(mixed));
             }
         }
         // Actual Zulus root requests NPC's original save. It does NOT
@@ -428,6 +438,48 @@ int main(){
         effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
         effect.passive_roots=std::vector<tq::PassiveRoot>{};generic.effects.emplace("3",effect);
         CHECK(sd::registry_source_topic(generic.graph)&&sd::registry_source_frame(generic)&&sd::valid(generic));
+        {
+            // Cardan's authored first-spoken flag and terminal stock flag
+            // are tied to the same deferred physical dialogue choice.
+            const auto* rule=stock_shared_turnin::find("zat_b3_stalker_tech_produce_62_end");
+            CHECK(rule&&rule->split_flags()&&rule->needs_story_registration());
+            auto cardan=generic;int docs=0,secondary_index=0,secondary_data=0;
+            const std::string first=rule->gives[0],last=rule->gives[1],topic=rule->topic;
+            cardan.graph={topic,"",0,{},{first},{rule->condition},{
+                {"0",topic+"_0","Here are the documents",{},{},{},first,{"1"},false,rule->action},
+                {"1",topic+"_1","I'll examine them",{},{},{},last,{},false}
+            }};
+            cardan.eligible={"0","1"};cardan.info_reads={{first,false},{last,false}};
+            cardan.bags.host.items={{30,&docs,1.0f}};
+            cardan.bags.guest.custody=personal::State{};cardan.bags.guest.custody->money=cardan.bags.guest.money;
+            cardan.bags.guest.read_only_custody=true;
+            cardan.reviewed={{"",{{"stock_shared_turnin:"+std::to_string(cardan.scope.npc)+":30",true}}}};
+            tq::Definition receipt{tq::Kind::story_sequence,topic,"1",first,{},{},"I'll examine them",{},{},{},
+                {"fixture","fixture","pure_original_info_sequence",first,"0"}};
+            receipt.story_info=effect.story_info;receipt.passive_roots=std::vector<tq::PassiveRoot>{};
+            receipt.story_additions={{last,{&secondary_index,&secondary_data,{}}}};
+            cardan.effects={{"1",receipt}};
+            CHECK(sd::shared_turnin_shape(cardan.graph)&&sd::registry_source_topic(cardan.graph)&&sd::valid(cardan));
+            sd::Session turnin;auto offered=turnin.begin(cardan,now);CHECK(offered);
+            const auto take=turnin.choose(cardan,offered->token,"0",now);
+            CHECK(take&&take->quest&&take->quest->give_info==first&&take->quest->story_additions.front().flag==last&&!take->next);
+            auto counterfeit=cardan;counterfeit.graph.nodes.front().info="foreign_flag";CHECK(!sd::shared_turnin_shape(counterfeit.graph)&&!sd::valid(counterfeit));
+            counterfeit=cardan;counterfeit.effects["1"].story_additions.clear();CHECK(!sd::valid(counterfeit));
+            counterfeit=cardan;counterfeit.effects["1"].story_additions.front().flag="foreign_flag";CHECK(!sd::valid(counterfeit));
+            counterfeit=cardan;counterfeit.info_reads[last]=true;CHECK(!sd::valid(counterfeit));
+            counterfeit=cardan;counterfeit.effects["0"]=receipt;CHECK(!sd::valid(counterfeit));
+            counterfeit=cardan;counterfeit.bags.host.items.clear();CHECK(!sd::valid(counterfeit));
+            tq::Gate deferred;
+            const tq::Snapshot before{cardan.scope,receipt,cardan.journal,cardan.bags};
+            const auto offer=deferred.publish(before,now);CHECK(offer);
+            const auto owner=deferred.take(offer->token,before,now);CHECK(owner);
+            CHECK(deferred.begin_shared_handoff(*owner,before,cardan.bags.host.items,now));
+            CHECK(!deferred.claim_shared_handoff(*owner,cardan.scope,cardan.journal,cardan.bags,cardan.bags.host.items,now));
+            auto delivered=cardan.bags;delivered.host.items.clear();++delivered.host.modify_frame;
+            CHECK(deferred.claim_shared_handoff(*owner,cardan.scope,cardan.journal,delivered,cardan.bags.host.items,now));
+            CHECK(deferred.shared_handoff_ready(*owner)&&!deferred.claim_shared_handoff(*owner,cardan.scope,cardan.journal,delivered,cardan.bags.host.items,now));
+        }
+
         // One pinned registry topic uses the host's actual level and surge state.
         // Another original condition is read even on an already-masked answer.
         auto conditioned=generic;

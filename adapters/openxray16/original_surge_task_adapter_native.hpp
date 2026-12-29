@@ -51,6 +51,7 @@ inline unsigned installed_cop_cover_sources()noexcept{
         if(exact(1)){ // actual original global predicates
             if(exact(2)&&exact(3)&&exact(4))lanes|=2; // smart alarm
             if(exact(5)&&exact(6))lanes|=4; // canonical squad registry
+            if(cop_resource("$game_scripts$","utils.script",cop::cover_utils))lanes|=16; // independent plateau point predicate
         }
         return lanes;
     }catch(...){return 0;}

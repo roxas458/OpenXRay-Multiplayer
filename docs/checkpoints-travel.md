@@ -258,14 +258,38 @@ stock dialogue close. The mounted original cutscene and group arrival
 logic remain responsible for entering the underground. The full three-NPC
 expedition's original immediate disable-UI action still needs independent
 binding proof for remote guests; its original host path remains intact.
-Pilot now uses this checkpoint/rejoin mechanism for both Zaton → Jupiter
-and Jupiter → Zaton. He must already have been met, and the original
-information about available routes must already be known in the campaign.
-The original maps flag selects the actual price: 3,000 rubles before the
-maps or 1,000 after them. Only the requesting member's wallet is charged,
-with an equal credit to Pilot, once the same member rejoins at the checkpoint
-and makes contact again. A refusal does not save, charge or move anyone.
-The host’s original single-player conversation remains unchanged. Other
-paid branches retain the host path. Remote routes and the
-four-player end-to-end scripted journey require actual Windows campaign
-testing; the source regressions are not gameplay acceptance.
+All six original directed guide routes now use this checkpoint boundary
+in the native guest source adapter. Pilot must already have been met, and
+his original information about available routes must already be known in
+the common campaign. The later route to Pripyat also requires the original
+complete evacuation information and the Pripyat guide meeting. The map
+flag, not a received price, selects the actual original terms:
+
+| Guide and route | Without maps (wallet / charge) | With maps (wallet / charge) |
+| --- | ---: | ---: |
+| Pilot, Zaton → Jupiter / Jupiter → Zaton | 3000 / 3000 | 1000 / 1000 |
+| Pilot, Zaton → Pripyat | 6000 / 6000 | 4000 / 4000 |
+| Garik, Jupiter → Pripyat | 5000 / 5000 | 5000 / 5000 |
+| Garik, Pripyat → Jupiter | free | free |
+| Garik, Pripyat → Zaton | 5000 / 3000 | 3000 / 1000 |
+
+The original Pripyat-to-Zaton wallet predicate's identifier misleadingly
+mentions 10000; the values above are the actual mounted script semantics,
+including the difference between eligibility and debit. Pilot's Pripyat
+terminal closes the dialogue *before* payment, unlike the other paid
+routes. The scoped native adapter preserves those authored action orders.
+Only an adequately funded requester is offered an executable paid route;
+no insufficient-funds reply grants a trip. A refusal does not save,
+charge or move anyone. If the maps or wallet change between confirmation,
+checkpoint and the same player's new admitted role, that old offer cannot
+be consumed. All paid routes conserve the requesting player's private
+wallet and the NPC's purse; actor0's inventory and cash remain unchanged.
+The original guide departure/arrival LTX and the native group route gate
+remain responsible for scene transition, postprocessing, and checkpoints.
+
+The original host conversation remains unchanged. The separate X8
+physical elevator paths and Zulus's full immediate-disable-UI branch need
+independent stock scripted object/cutscene lifecycle integration. All
+remote routes and the four-player end-to-end scripted journey require
+actual Windows campaign testing; the source regressions are not gameplay
+acceptance.

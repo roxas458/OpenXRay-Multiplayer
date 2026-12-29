@@ -782,14 +782,18 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(!rows||!guest_actor::scene_rows::normalize(*rows)||!persistent_.publish_scene_rows(*rows))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
         party_radar_=managed_party_radar::capture_checkpoint(*source_.socket,*own,*exact,level_.ObjectSpace.GetBoundingVolume());
-        if(movement_allowed()&&exact->body.sample){
+        if(exact->body.sample){
             const auto game=source_.socket->checkpoint_native_game_view(exact->grant.scope);
-            if(game&&game->sequence==exact->grant.scope.game_sequence)
-                (void)minimap_.prepare(level_,exact->body.sample->body,game->clock,party_radar_
+            if(game&&game->sequence==exact->grant.scope.game_sequence){
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+                journal_.prepare_native_map(level_,exact->body.sample->body,game->clock,party_radar_,campaign_level_id(live_offer_->target.adapter));
+#endif
+                if(movement_allowed())(void)minimap_.prepare(level_,exact->body.sample->body,game->clock,party_radar_
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MARKERS_PRESENT)
                     ,journal_.tracked_target(campaign_level_id(live_offer_->target.adapter))
 #endif
                     );
+            }
         }
 #endif
 #endif
@@ -1098,6 +1102,9 @@ public:
     void OnFrame()override{
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
         minimap_.disarm();
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+        journal_.disarm_native_map();
+#endif
         party_radar_.clear(); // never display a cached roster after a failed native frame
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)

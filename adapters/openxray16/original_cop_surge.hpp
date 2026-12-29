@@ -22,6 +22,9 @@ inline constexpr std::array<NamedPin,7> cover_inputs{{
     {"_g.script",{23059,{{0x84,0x0c,0x15,0xba,0x7d,0x40,0xdc,0xaf,0xbf,0x67,0x5b,0x59,0xc4,0xa1,0x0f,0xc0,0x36,0x07,0x70,0xdb}},UINT64_C(0x161d673d2305c7bd)}},
     {"story_objects.script",{3609,{{0x76,0xb0,0x60,0xd3,0xba,0x36,0x80,0x1c,0x98,0x97,0x6a,0xfe,0xb0,0x95,0x9d,0x89,0x33,0x01,0x85,0x57}},UINT64_C(0x75ec31ef93313512)}}
 }};
+inline constexpr Pin cover_utils{22087,{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,0x29,0x39,0x7e,0x33,0xbe,0x42,0xdd,0x3a,0x5c,0x03,0xe2}},UINT64_C(0xf91d80eac3ead2e9)};
+// Independent native plateau geometry; never a shared host-actor result.
+inline constexpr std::string_view plateau_cover="zat_surge_hide_b28", plateau_zone="zat_sr_plateu";
 // Only reviewed shared world latch recipes; a personal access pass,
 // relation to bandits, item loss or actor-specific geometric test has no
 // general group meaning and remains unknown. The real original host
@@ -115,10 +118,23 @@ local function oxrmp_world_info_cover(list, recipe)
     end
     return true
 end
+-- This exact stock condition refers to the current actor's point in the
+-- plateau restrictor, rather than a global story latch or a shared result.
+local function oxrmp_plateau_cover(name, list)
+    if name~='zat_surge_hide_b28' or math.floor(oxrmp_cover_pinned/16)%2~=1 then return false end
+    if not oxrmp_cover_shape(list,{[1]=true,[2]=true}) or not oxrmp_cover_row(list[1],'true') or
+       not oxrmp_cover_row(list[2],'false') or not oxrmp_empty(list[2].infop_check) then return false end
+    local checks=list[1].infop_check
+    if not oxrmp_cover_shape(checks,{[1]=true}) then return false end
+    local check=checks[1]
+    return oxrmp_cover_shape(check,{func=true,expected=true,params=true}) and check.func=='actor_in_zone' and
+        check.expected==true and oxrmp_cover_shape(check.params,{[1]=true}) and check.params[1]=='zat_sr_plateu'
+end
 local function oxrmp_shared_cover(candidate, value)
     if oxrmp_cover_pinned==0 or (value~='true' and value~='false') then return nil end
     local name=candidate:name()
     local list=candidate.condlist
+    if oxrmp_plateau_cover(name,list) then return value=='true' and 7 or 6 end
     local world_info=oxrmp_world_info_covers[name]
     local literal=oxrmp_literal_covers[name]
     if world_info then
@@ -183,6 +199,7 @@ local function oxrmp_cop_roster(manager, candidates)
                 local recipe=oxrmp_world_info_covers[zone:name()]
                 if recipe and oxrmp_world_info_cover(zone.condlist,recipe) then bit=4 end
             end
+            if bit==0 and oxrmp_plateau_cover(zone:name(),zone.condlist) then bit=5 end
             if by[id]~=nil and (by[id]~=bit or not rawequal(objects[id],zone)) then return nil end
             if by[id]==nil then
                 if #ids>=64 then return nil end
@@ -270,12 +287,12 @@ inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch the
 )LUA";
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
-constexpr int phase_native_line=455;
-constexpr int native_line=261,update_line=394,final_line=714;
-constexpr int loaded_ready_line=243,loaded_lookup_line=713,loaded_end_line=557;
+constexpr int phase_native_line=469;
+constexpr int native_line=275,update_line=408,final_line=728;
+constexpr int loaded_ready_line=257,loaded_lookup_line=727,loaded_end_line=571;
 // Exact appended stock task wrappers, validated against the installed
 // vanilla manager. They are read-only and never enter a surge damage lane.
-constexpr int task_native_line=970,task_descr_line=974,task_target_line=979;
+constexpr int task_native_line=984,task_descr_line=988,task_target_line=993;
 inline constexpr std::array<Insertion,20> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},
@@ -299,7 +316,7 @@ inline constexpr std::array<Insertion,20> additions{{
     {21996,UINT64_C(0xb57ae9e5362a7305),host_out},
 }};
 inline std::optional<std::string> adapt(std::string_view source,const Digest& digest,unsigned cover_sources=0){
-    if(!matches(manager,source,digest)||cover_sources>15)return {};
+    if(!matches(manager,source,digest)||cover_sources>31)return {};
     std::string out;out.reserve(source.size()+cop_observer.size()+wrappers.size()+1024);std::size_t last=0;
     for(const auto& i:additions){
         if(i.offset<last||i.offset<16||i.offset+16>source.size()||

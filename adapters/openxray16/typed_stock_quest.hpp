@@ -931,8 +931,10 @@ public:
                 if(d.have!=(materials?std::vector<std::string>{"jup_b200_tech_materials_started"}:std::vector<std::string>{})||
                    d.lacks!=(materials?std::vector<std::string>{}:std::vector<std::string>{"jup_b200_tech_materials_started"}))return false;
             }
+            if(rule->split_flags()&&(!d.have.empty()||!d.lacks.empty()))return false;
             // Keep the entire original authored terminal list exact even
-            // inside Gate; matching a topic ID cannot authorize other effects.
+            // inside Gate (or both authored gives, for the split hand-in);
+            // matching a topic ID cannot authorize other effects.
             std::vector<std::string> flags;for(const auto* raw:rule->gives)if(raw)flags.emplace_back(raw);
             if(flags.empty()||d.give_info!=flags.front()||d.story_additions.size()+1!=flags.size()||d.replacement||d.close_member_first||
                (flags.size()==1?d.kind!=Kind::story:d.kind!=Kind::story_sequence))return false;

@@ -1540,22 +1540,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         if(stock_route_autosave::remote_route(name.c_str())){
             const auto* terms=stock_route_autosave::fare(name.c_str(),known->count(std::string(stock_route_autosave::pilot_maps))!=0);
-            const bool pilot=stock_route_autosave::pilot_route(name.c_str()),paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic,zulus=std::string_view(name.c_str())==stock_route_autosave::zulus_topic;
+            const bool zulus=std::string_view(name.c_str())==stock_route_autosave::zulus_topic;
             // Dedicated genuine free departure: display original localized
             // lines only. The stock save + silent terminal helper are not
             // treated as a synthetic passive graph or generic info write.
             if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
-               (terms&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||*wallet<terms->price))||
+               (terms&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||!stock_route_autosave::funded(*terms,*wallet)))||
                (!(zulus&&zulus_resume)&&!stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet)))continue;
             sd::Graph graph{std::string(name.c_str()),"",0,{},{},{},{}};
             bool labels=true;std::set<std::string> eligible;
-            const std::vector<const char*> actual_ids=pilot?std::vector<const char*>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!zulus_resume?std::vector<const char*>{"0"}:paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
+            std::vector<const char*> actual_ids=terms?std::vector<const char*>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!zulus_resume?std::vector<const char*>{"0"}:std::vector<const char*>{"0","1","11","12"};
+            if(terms&&terms->decline_reply)actual_ids.push_back(terms->decline_reply);
             for(const auto* id:actual_ids){
                 auto key=graph.id+"_"+id;const auto text=StringTable().translate(key.c_str());
                 auto label=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
                 if(!text.c_str()||text==key.c_str()||!valid_dialogue_label(label)){labels=false;break;}
                 const std::string_view row=id;
-                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",pilot?(row=="0"?sd::Strings{terms->offer}:row==terms->offer?sd::Strings{terms->choose,terms->decline}:sd::Strings{}):row=="0"&&(!zulus||zulus_resume)?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
+                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",terms?sd::fare_edges(*terms,row):row=="0"&&(!zulus||zulus_resume)?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:sd::Strings{},false});
                 eligible.insert(id);
             }
             if(!labels)continue;
@@ -1786,6 +1787,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!n.conditions.empty())frame.reviewed.emplace(n.id,std::move(condition_shape));
             if(*pass)frame.eligible.insert(n.id);
             if(!*pass)continue;
+            const auto* shared_turnin=stock_shared_turnin::find(frame.graph.id);
+            const bool split_handoff=shared_turnin&&shared_turnin->split_flags()&&source_derived&&s->managed&&
+                sd::shared_turnin_shape(frame.graph);
+            if(split_handoff&&n.id=="0")continue; // do not offer the original first flag without the physical hand-in
             // Keep the original loaded Graph unchanged. For an original
             // action-only give_info_portion, derive its one canonical info ID
             // from the exact locally loaded prototype rather than inventing
@@ -1839,7 +1844,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     if(!valid_dialogue_label(effect_label)){unsupported=true;break;}
                 }
                 CGameTask* root=nullptr;
-                auto d=sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
+                auto d=split_handoff&&n.id==shared_turnin->terminal()?derive_story_sequence(frame.graph.id,n.id,
+                    frame.graph.get("0")->info,{n.info},n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root):
+                    sequence?((n.action.empty()||close_pair||(sequence_action&&n.disable.empty()))?derive_story_sequence(frame.graph.id,n.id,n.info,n.more_info,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view,root,n.disable):std::nullopt):
                     pair?((n.action.empty()||close_pair)?derive_story_pair(frame.graph.id,n.id,n.info,n.disable,n.label,n.text,raw,n.have,n.lacks,*g_actor,*view):std::nullopt):
                     derive_info(frame.graph.id,n.id,info,effect_label,n.text,source_caption,n.have,n.lacks,*g_actor,*view,root,disable);
                 if(!d||(sequence_action&&(!d->conjunction_source||d->kind!=Kind::finish)&&
@@ -3300,7 +3307,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             }
             if(step->stock_route_choice){
                 const auto money=inspected->frame.bags.guest.custody?inspected->frame.bags.guest.custody->money:std::nullopt;
-                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money,stock_route_autosave::fare(inspected->frame.graph.id,inspected->frame.graph.get("2")!=nullptr)))return {Status::stale,{},{},{},{}};
+                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money,sd::shown_route_fare(inspected->frame.graph)))return {Status::stale,{},{},{},{}};
                 // The genuine member speech is accepted, not a committed
                 // world effect. Old authority will retire on the deferred
                 // stock save; no invented completion receipt on old lease.

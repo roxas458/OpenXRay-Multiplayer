@@ -427,8 +427,11 @@ inline bool shared_turnin_shape(const Graph& g){
     if(!root||!reply||g.nodes.size()!=(r->bundle()?4u:2u)||!g.caption.empty()||g.priority||!g.topic_action.empty()||
        g.conditions!=std::vector<std::string>{r->condition}||g.have!=list(r->have)||g.lacks!=list(r->lacks)||
        !plain(*root)||root->next!=std::vector<std::string>{"1"}||root->action!=r->action||root->more_actions!=list(r->extra_actions)||
-       info_effect(*root)||!plain(*reply)||!reply->next.empty()||!reply->action.empty()||!reply->more_actions.empty()||gives.empty()||
-       reply->info!=gives.front()||reply->more_info!=std::vector<std::string>(gives.begin()+1,gives.end()))return false;
+       !plain(*reply)||!reply->next.empty()||!reply->action.empty()||!reply->more_actions.empty()||gives.empty())return false;
+    if(r->split_flags())return !r->bundle()&&gives.size()==2&&root->info==gives[0]&&root->more_info.empty()&&
+        reply->info==gives[1]&&reply->more_info.empty();
+    if(info_effect(*root)||reply->info!=gives.front()||
+       reply->more_info!=std::vector<std::string>(gives.begin()+1,gives.end()))return false;
     if(r->bundle()){
         const auto* one=g.get("1");const auto* two=g.get("2");
         if(!one||!two||!plain(*one)||!plain(*two)||info_effect(*one)||info_effect(*two)||!one->action.empty()||!two->action.empty()||
@@ -861,7 +864,8 @@ inline bool registry_source_topic(const Graph& g){
             (handin->blackbox()?handin->accepts_terminal(n.id):n.id=="0");
         if((n.finalizer&&!original_close&&!original_credit)||(!n.action.empty()&&!original_close&&!original_credit&&!shared_handoff)||!allowed(n.id,n.conditions)||
            (info_effect(n)&&!n.next.empty()&&
-            !(registry_stageable_node(g,n,parity->at(n.id))||(parity->at(n.id)&&pure_closing_replies(g,n)))))return false;
+            !(registry_stageable_node(g,n,parity->at(n.id))||(parity->at(n.id)&&pure_closing_replies(g,n))||
+               (shared_handoff&&handin->split_flags()&&n.id=="0"&&parity->at(n.id)))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
         active.erase(n.id);done.insert(n.id);return true;
     };
@@ -995,6 +999,19 @@ struct RegistryContactReads {
             read.shape=="original_sokolov_evacuation_note:"+expected_npc+":"+(read.passed?"1":"0");
     }
 };
+// Only the one exact two-speaker Cardan XML contributes a member flag
+// before the terminal NPC's flag. The single deferred receipt is associated
+// with that original NPC answer; neither flag may be replayed independently.
+inline bool split_handoff_effect(const Frame& f,const Node& terminal,const tq::Definition& d){
+    const auto* r=stock_shared_turnin::find(f.graph.id);
+    if(!r||!r->split_flags()||!shared_turnin_shape(f.graph)||!f.scope.managed||f.registry_source.empty()||
+       terminal.id!=r->terminal()||f.effects.count("0")||!f.eligible.count("0")||!f.eligible.count(terminal.id)||
+       d.dialogue!=f.graph.id||d.phrase!=terminal.id||d.kind!=tq::Kind::story_sequence||!tq::registry_source_effect(d)||
+       d.give_info!=r->gives[0]||d.story_additions.size()!=1||d.story_additions[0].flag!=r->gives[1]||
+       d.reward||d.item_payment||d.info_action||d.close_member_first||d.replacement||d.have!=terminal.have||d.lacks!=terminal.lacks)return false;
+    const auto absent=[&](const char* flag){const auto row=f.info_reads.find(flag);return row!=f.info_reads.end()&&!row->second;};
+    return absent(r->gives[0])&&absent(r->gives[1]);
+}
 inline bool registry_source_frame(const Frame& f){
     if(!f.scope.managed||f.scope.script==script_dialogue::Person::none||f.registry_source.empty()||
        !stock_registry_xml::source(f.registry_source)||!registry_source_topic(f.graph)||
@@ -1093,6 +1110,10 @@ inline bool registry_source_frame(const Frame& f){
         // when selected or spoken by the NPC, even if an unrelated branch
         // can be offered. Never authorize a receipt for the missing effect.
         if(effect==f.effects.end())continue;
+        if(const auto* shared=stock_shared_turnin::find(f.graph.id);shared&&shared->split_flags()){
+            if(!split_handoff_effect(f,n,effect->second))return false;
+            ++expected_effects;continue;
+        }
         if((!n.info.empty()&&!present(n.info,false))||
            (!n.disable.empty()&&!present(n.disable,true)))return false;
         const auto& d=effect->second;
@@ -1338,23 +1359,39 @@ inline bool stock_inquiry_frame(const Frame& f){
 // this is just its spoken 0 -> 1 -> (11 yes / 12 no) display projection.
 // The invisible effectful 111 is executed only by the route escrow after
 // a real save, never by the generic pure dialogue lane.
+// Resolve the price from the exact offered NPC row, not a received amount
+// or a generic infer-from-phrase convention. A contradictory graph fails.
+inline const stock_route_autosave::Fare* shown_route_fare(const Graph& g){
+    namespace r=stock_route_autosave;
+    const auto* normal=r::fare(g.id,false);const auto* discount=r::fare(g.id,true);
+    if(!normal||normal==discount)return normal;
+    const bool n=g.get(normal->offer),d=g.get(discount->offer);
+    return n==d?nullptr:n?normal:discount;
+}
+inline Strings fare_edges(const stock_route_autosave::Fare& t,std::string_view key){
+    return key=="0"?Strings{t.offer}:key==t.offer?Strings{t.choose,t.decline}:
+        t.decline_reply&&key==t.decline?Strings{t.decline_reply}:Strings{};
+}
 inline bool stock_remote_route_frame(const Frame& f){
     namespace r=stock_route_autosave;
-    const bool paid=f.graph.id==r::paid_topic,zulus=f.graph.id==r::zulus_topic,pilot=r::pilot_route(f.graph.id);
-    const auto* terms=r::fare(f.graph.id,f.graph.get("2")!=nullptr);
+    const bool zulus=f.graph.id==r::zulus_topic,pilot=r::pilot_route(f.graph.id);
+    const auto* terms=shown_route_fare(f.graph);
+    if(r::fare(f.graph.id,false)&&!terms)return false;
     if(f.zulus_after_save&&!zulus)return false;
-    const std::set<std::string> expected_ids=pilot?std::set<std::string>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!f.zulus_after_save?std::set<std::string>{"0"}:paid?std::set<std::string>{"0","1","11","12","121"}:std::set<std::string>{"0","1","11","12"};
+    std::set<std::string> expected_ids=terms?std::set<std::string>{"0",terms->offer,terms->choose,terms->decline}:
+        zulus&&!f.zulus_after_save?std::set<std::string>{"0"}:std::set<std::string>{"0","1","11","12"};
+    if(terms&&terms->decline_reply)expected_ids.emplace(terms->decline_reply);
     if(!f.stock_remote_route||!r::remote_route(f.graph.id)||!f.scope.managed||
        !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
        !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.graph.nodes.size()!=expected_ids.size()||f.graph.priority||!f.graph.caption.empty()||
        !f.graph.have.empty()||!f.graph.lacks.empty()||!f.graph.conditions.empty()||!f.graph.topic_action.empty()||f.graph.generic_npc_opening||
        !f.effects.empty()||!f.reviewed.empty()||!f.info_reads.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||
        f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[pilot?1:2]||f.eligible!=expected_ids)return false;
-    if(terms&&(!f.bags.guest.custody||!f.bags.guest.wallet_settlement||!f.bags.guest.custody->money||*f.bags.guest.custody->money<terms->price))return false;
+    if(terms&&(!f.bags.guest.custody||!f.bags.guest.wallet_settlement||!f.bags.guest.custody->money||!r::funded(*terms,*f.bags.guest.custody->money)))return false;
     for(const auto& key:expected_ids){
         const auto* n=f.graph.get(key);if(!n||n->text!=f.graph.id+"_"+key||!valid_dialogue_label(n->label)||
            !n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||info_effect(*n)||n->finalizer||!n->action.empty())return false;
-        const Strings expected=pilot?(key=="0"?Strings{terms->offer}:key==terms->offer?Strings{terms->choose,terms->decline}:Strings{}):key=="0"&&(!zulus||f.zulus_after_save)?Strings{"1"}:key=="1"?Strings{"11","12"}:paid&&key=="12"?Strings{"121"}:Strings{};
+        const Strings expected=terms?fare_edges(*terms,key):key=="0"&&(!zulus||f.zulus_after_save)?Strings{"1"}:key=="1"?Strings{"11","12"}:Strings{};
         if(n->next!=expected)return false;
     }
     return true;
@@ -1416,6 +1453,10 @@ inline bool valid(const Frame& f){
     for(const auto& read:f.info_reads)if(!tq::id(read.first))return false;
     for(const auto& [id,d]:f.effects){const auto* n=f.graph.get(id);if(!n||d.dialogue!=f.graph.id||
        d.phrase!=id||!tq::compatible(d,f.journal)||!tq::projected_bags(d,f.scope,f.bags))return false;
+        if(const auto* r=stock_shared_turnin::find(f.graph.id);r&&r->split_flags()){
+            if(!split_handoff_effect(f,*n,d))return false;
+            continue;
+        }
         if(verified_closing_replies(f.graph,*n)&&(!f.scope.managed||d.kind!=tq::Kind::story||!stageable(d)))return false;
         if(!n->next.empty()&&(parity->at(id)?(pure_staged_replies(f.graph,*n)||reactive_member_reply(f.graph,*n)):(pure_staged_npc(f.graph,*n)||money_staged_npc_close(f.graph,*n)))&&
            (!f.scope.managed||!stageable_effect(f.graph,*n,d)))return false;
@@ -1809,7 +1850,7 @@ public:
                     if(chosen!="0"){clear();return {};}
                     result.stock_route_choice=true;clear();return result; // original choice requests NPC save, not departure
                 }
-                const auto* terms=stock_route_autosave::fare(f.graph.id,f.graph.get("2")!=nullptr);
+                const auto* terms=shown_route_fare(f.graph);
                 const std::string yes=terms?terms->choose:"11",no=terms?terms->decline:"12";
                 if(chosen=="0"){
                     result.npc_reply=f.graph.get(terms?terms->offer:"1")->label;result.next=choices(f,{yes,no});
@@ -1818,7 +1859,7 @@ public:
                 }
                 if(chosen==yes||chosen==no){
                     result.stock_route_choice=chosen==yes;
-                    if(chosen=="12"&&f.graph.id==stock_route_autosave::paid_topic)result.npc_reply=f.graph.get("121")->label;
+                    if(chosen==no&&terms&&terms->decline_reply)result.npc_reply=f.graph.get(terms->decline_reply)->label;
                     clear();return result;
                 }
                 clear();return {};

@@ -60,31 +60,56 @@ inline constexpr std::uint32_t paid_fee=5000;
 inline constexpr std::string_view pilot_start="zat_b215_stalker_guide_start",pilot_met="zat_b215_first_meet";
 inline constexpr std::string_view pilot_maps="zat_b215_gave_maps",pilot_known="zat_b215_asked_about_locations";
 inline constexpr std::string_view to_jupiter="zat_b215_stalker_guide_to_jupiter",to_zaton="zat_b215_stalker_guide_to_zaton";
-inline constexpr bool pilot_route(std::string_view topic)noexcept{return topic==to_jupiter||topic==to_zaton;}
-inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic||topic==zulus_topic||pilot_route(topic);}
-// Host-owned closed terms, never accepted from the network. The original
-// maps flag selects the displayed NPC line, fee, confirmation and refusal.
+inline constexpr std::string_view to_pripyat="zat_b215_stalker_guide_to_pripyat",return_zaton="jup_b43_stalker_assistant_guide_to_zaton";
+inline constexpr bool pilot_route(std::string_view topic)noexcept{return topic==to_jupiter||topic==to_zaton||topic==to_pripyat;}
+inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic||topic==return_zaton||topic==zulus_topic||pilot_route(topic);}
+// All paid guide terms are closed host-owned constants. Some original
+// names/labels misstate the real charge: preserve the *actual* Lua values,
+// including the Pripyat assistant's higher wallet eligibility threshold.
 struct Fare {
     std::string_view topic;const char *section,*flag,*enough,*poor,*callback,*offer,*choose,*decline,*finish;
-    std::uint32_t price;
+    std::uint32_t price,threshold;
+    const char* decline_reply{};bool close_first{};
 };
 inline constexpr Fare garik_fare{paid_topic,"jup_b43_stalker_assistant",paid_flag.data(),
-    "dialogs_jupiter.jup_b43_actor_has_5000_money","dialogs_jupiter.jup_b43_actor_do_not_has_5000_money",paid_callback.data(),"1","11","12","111",paid_fee};
+    "dialogs_jupiter.jup_b43_actor_has_5000_money","dialogs_jupiter.jup_b43_actor_do_not_has_5000_money",paid_callback.data(),"1","11","12","111",paid_fee,paid_fee,"121"};
 inline constexpr Fare pilot_fare(std::string_view topic,const char* section,const char* flag,bool maps)noexcept{
+    const auto price=maps?1000u:3000u;
     return {topic,section,flag,maps?"dialogs_zaton.zat_b215_actor_has_money_poor":"dialogs_zaton.zat_b215_actor_has_money_rich",
         maps?"dialogs_zaton.zat_b215_actor_has_no_money_poor":"dialogs_zaton.zat_b215_actor_has_no_money_rich",
         maps?"dialogs_zaton.zat_b215_relocate_money_poor":"dialogs_zaton.zat_b215_relocate_money_rich",
-        maps?"2":"1",maps?"21":"11",maps?"23":"13",maps?"211":"111",maps?1000u:3000u};
+        maps?"2":"1",maps?"21":"11",maps?"23":"13",maps?"211":"111",price,price};
 }
-inline constexpr std::array<Fare,4> pilot_fares{{
+inline constexpr Fare pilot_pripyat(bool maps)noexcept{
+    const auto price=maps?4000u:6000u;
+    // Both stock insufficient-funds rows call the *poor* Pripyat predicate.
+    return {to_pripyat,"zat_b215_stalker_guide_zaton","zat_b215_guide_to_pripyat",
+        maps?"dialogs_zaton.zat_b215_actor_has_money_poor_pripyat":"dialogs_zaton.zat_b215_actor_has_money_rich_pripyat",
+        "dialogs_zaton.zat_b215_actor_has_no_money_poor_pripyat",
+        maps?"dialogs_zaton.zat_b215_relocate_money_poor_pripyat":"dialogs_zaton.zat_b215_relocate_money_rich_pripyat",
+        maps?"5":"4",maps?"51":"41",maps?"53":"43",maps?"511":"411",price,price,nullptr,true};
+}
+inline constexpr Fare garik_zaton(bool maps)noexcept{
+    return {return_zaton,"jup_b43_stalker_assistant_pri","jup_b43_teleport_actor_from_pripyat_to_zaton",
+        "dialogs_pripyat.jup_b43_actor_has_10000_money","dialogs_pripyat.jup_b43_actor_do_not_has_10000_money",
+        "dialogs_pripyat.pay_cost_to_guide_to_zaton",maps?"3":"2","21","22","211",maps?1000u:3000u,maps?3000u:5000u,"221"};
+}
+inline constexpr std::array<Fare,8> pilot_fares{{
     pilot_fare(to_jupiter,"zat_b215_stalker_guide_zaton","zat_b215_guide_to_jupiter",false),
     pilot_fare(to_jupiter,"zat_b215_stalker_guide_zaton","zat_b215_guide_to_jupiter",true),
     pilot_fare(to_zaton,"zat_b215_stalker_guide_jupiter","zat_b215_guide_to_zaton",false),
-    pilot_fare(to_zaton,"zat_b215_stalker_guide_jupiter","zat_b215_guide_to_zaton",true)
+    pilot_fare(to_zaton,"zat_b215_stalker_guide_jupiter","zat_b215_guide_to_zaton",true),
+    pilot_pripyat(false),pilot_pripyat(true),garik_zaton(false),garik_zaton(true)
 }};
 inline constexpr const Fare* fare(std::string_view topic,bool maps)noexcept{
-    return topic==paid_topic?&garik_fare:topic==to_jupiter?&pilot_fares[maps?1:0]:topic==to_zaton?&pilot_fares[maps?3:2]:nullptr;
+    return topic==paid_topic?&garik_fare:topic==to_jupiter?&pilot_fares[maps?1:0]:topic==to_zaton?&pilot_fares[maps?3:2]:
+        topic==to_pripyat?&pilot_fares[maps?5:4]:topic==return_zaton?&pilot_fares[maps?7:6]:nullptr;
 }
+inline constexpr bool funded(const Fare& t,std::uint32_t money)noexcept{return t.price<=t.threshold&&money>=t.threshold;}
+// Exact authored action order differs by destination. Do not waive the
+// native close or permit repeated/early payment for a close-first term.
+inline constexpr bool fee_turn(const Fare& t,bool claimed,bool paid,bool closed)noexcept{return !claimed&&!paid&&closed==t.close_first;}
+inline constexpr bool close_turn(const Fare& t,bool claimed,bool paid,bool closed)noexcept{return !closed&&(t.close_first?(!claimed&&!paid):(claimed&&paid));}
 
 // Native owner-only. No network receiver supplies topic, callbacks, flags,
 // save name or route destination. The ordinary original stock UI remains.

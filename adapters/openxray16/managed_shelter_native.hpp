@@ -20,6 +20,7 @@
 #include "host_agent_source.hpp"
 #include "stock_alife_info_binding_native.hpp"
 #include "alife_registry_container.h"
+#include "script_game_object.h"
 #include "alife_registry_wrappers.h"
 #include "checkpoint_hooks.hpp"
 #include "private_route_hooks.hpp"
@@ -255,6 +256,79 @@ bool owned(CSpaceRestrictor& target){
        (entity->m_story_id==INVALID_STORY_ID||host->sim.story_objects().object(entity->m_story_id,true)==entity)&&campaign_native::host_world_row(entity,&host->local,
        host->sim.objects().object(target.ID(),true),host->graph,target.ID(),target.cNameSect().c_str(),target.story_id(),Level().name().c_str())&&real_shape(*entity,target);
 }
+// A plateau cover is not a shared boolean. Preserve the actual stock
+// per-character predicate: inside both the shelter shape AND the authored
+// plateau shape. Verify the untouched callback and the actual live db
+// mapping, including actor0, without invoking either Lua function.
+struct PlateauProof{
+    u16 cover{},zone{};std::uintptr_t body{},entity{};u32 spawned{};bool host_inside{};
+    bool operator==(const PlateauProof& b)const noexcept{return cover==b.cover&&zone==b.zone&&body==b.body&&entity==b.entity&&spawned==b.spawned&&host_inside==b.host_inside;}
+};
+bool plateau_wrapper(lua_State* vm,int at,const CScriptGameObject* actual){
+    using namespace luabind::detail;
+    if(!actual||lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return false;
+    const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
+    return cls&&cls->get_class_type()==class_rep::cpp_class&&cls->name()&&!std::strcmp(cls->name(),"game_object")&&
+        obj->get_instance(registered_class<CScriptGameObject>::id).first==actual;
+}
+std::optional<PlateauProof> cop_plateau_proof(const original_surge_shelter::Roster& roster)noexcept{
+    try{
+        namespace cop=original_surge_task::cop;
+        using original_surge_task::cop_resource;
+        const original_surge_shelter::Entry* candidate=nullptr;
+        for(std::size_t n=0;n<roster.count;++n)if(roster.rows[n].plateau){if(candidate)return {};candidate=&roster.rows[n];}
+        if(!candidate||!g_pGameLevel||!g_actor||g_actor->ID()!=0||!Level().name().c_str()||std::string_view(Level().name().c_str())!="zaton"||
+           !cop_resource("$game_config$","misc\\surge_manager.ltx",cop::config)||
+           !cop_resource("$game_scripts$","xr_logic.script",cop::cover_inputs[0].pin)||
+           !cop_resource("$game_scripts$","xr_conditions.script",cop::cover_inputs[1].pin)||!cop_resource("$game_scripts$","utils.script",cop::cover_utils)||
+           !cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678)||
+           !cop_cover_callback("xr_conditions","actor_in_zone","xr_conditions.script",190,193)||
+           !cop_cover_callback("utils","npc_in_zone","utils.script",566,568))return {};
+        auto* cover=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(candidate->id));
+        if(!cover||!cover->cName().c_str()||std::string_view(cover->cName().c_str())!=cop::plateau_cover||!owned(*cover)||Level().Objects.o_count()>8192)return {};
+        CSpaceRestrictor* zone=nullptr;
+        for(u32 n=0;n<Level().Objects.o_count();++n){
+            auto* obj=smart_cast<CGameObject*>(Level().Objects.o_get_by_iterator(n));
+            if(!obj||!obj->cName().c_str()||std::string_view(obj->cName().c_str())!=cop::plateau_zone)continue;
+            if(zone)return {};zone=dynamic_cast<CSpaceRestrictor*>(obj);if(!zone)return {};
+        }
+        if(!zone||zone==cover||!owned(*zone)||!_valid(g_actor->Position()))return {};
+        const auto* entity=Level().Server->ID_to_entity(zone->ID());if(!entity)return {};
+        auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||!lua_checkstack(vm,48))return {};
+        struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+        using stock_alife_condition::binding::raw;
+        lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+        if(!raw(vm,globals,"xr_conditions")||!raw(vm,lua_gettop(vm),"actor_in_zone")||!lua_isfunction(vm,-1))return {};
+        lua_getfenv(vm,-1);const int conditions=lua_gettop(vm);
+        const auto bound=[&](const char* name){
+            const int top=lua_gettop(vm);
+            if(!raw(vm,globals,name))return false;const int expected=lua_gettop(vm);
+            if(!lua_istable(vm,expected)||!raw(vm,conditions,name))return false;
+            if(lua_isnil(vm,-1)){
+                lua_pop(vm,1);if(!lua_getmetatable(vm,conditions)||!raw(vm,lua_gettop(vm),"__index")||!lua_rawequal(vm,-1,globals))return false;
+            }else if(!lua_rawequal(vm,expected,-1))return false;
+            lua_settop(vm,top);return true;
+        };
+        if(!bound("db")||!bound("utils")||!raw(vm,globals,"db"))return {};const int db=lua_gettop(vm);
+        if(!raw(vm,db,"actor")||!plateau_wrapper(vm,lua_gettop(vm),g_actor->OXRMP_ExistingLuaGameObject())||
+           !raw(vm,db,"zone_by_name")||!raw(vm,lua_gettop(vm),"zat_sr_plateu")||!plateau_wrapper(vm,lua_gettop(vm),zone->OXRMP_ExistingLuaGameObject()))return {};
+        // Independently confirm the stock actor0 result if the legacy
+        // table.remove traversal actually observed the row. A skipped row
+        // is only a shape witness, never implicitly denied or allowed.
+        Fsphere point;point.P=g_actor->Position();point.R=EPS_L;const bool host_inside=zone->inside(point);
+        if((candidate->plateau==6&&host_inside)||(candidate->plateau==7&&!host_inside)||!owned(*zone)||!owned(*cover))return {};
+        return PlateauProof{candidate->id,zone->ID(),reinterpret_cast<std::uintptr_t>(zone),reinterpret_cast<std::uintptr_t>(entity),zone->spawn_time(),host_inside};
+    }catch(...){return {};}
+}
+std::optional<bool> cop_plateau_point(const std::optional<PlateauProof>& proof,const Fsphere& point){
+    if(!proof||!_valid(point.P))return {};
+    auto* zone=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(proof->zone));const auto* entity=Level().Server->ID_to_entity(proof->zone);
+    if(!zone||!entity||reinterpret_cast<std::uintptr_t>(zone)!=proof->body||reinterpret_cast<std::uintptr_t>(entity)!=proof->entity||zone->spawn_time()!=proof->spawned||!owned(*zone))return {};
+    return zone->inside(point);
+}
+bool cop_plateau_current(const original_surge_shelter::Roster& roster,const std::optional<PlateauProof>& proof){
+    if(!proof)return true;const auto current=cop_plateau_proof(roster);return current&&*current==*proof;
+}
 #endif
 }
 // Local Lua modding query. The script provides one ordinary host restrictor
@@ -447,6 +521,7 @@ inline int observe_cop_task_party(const char* manifest,double nearest)noexcept{
         auto roster=sr::parse(std::string_view(manifest,bytes),true);const auto host_cover=static_cast<u16>(nearest);
         if(!roster||!roster->contains(host_cover))return unavailable;
         cop_shared_cover_roster(*roster);
+        const auto plateau=cop_plateau_proof(*roster);
         const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
         const auto epoch=native::connection_epoch(),level=native::campaign_level();const auto generation=native::ground_generation();
         const auto scene_birth=private_route_native::scene_serial(scene),load=managed_scripted_emission::native_load_serial();
@@ -487,10 +562,10 @@ inline int observe_cop_task_party(const char* manifest,double nearest)noexcept{
         };
         struct GuestProof{
             observer_control::Lease lease;native_guest_actor::Observation pose;u64 step{};Fsphere point;
-            std::array<bool,sr::max_rows> inside{};sr::Guest status=sr::Guest::unavailable;
+            std::array<bool,sr::max_rows> inside{};sr::Guest status=sr::Guest::unavailable;std::optional<bool> plateau_inside;
         };
         std::vector<GuestProof> proofs;bool malformed=false;
-        const bool current=native_guest_host_runtime::visit_managed_sensory_party([&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
+        const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
             const observer_control::Lease& lease,const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
             if(!source_current()||proofs.size()>=sr::party_limit||!lease.alive()||&guest==story||!guest.g_Alive()||guest.getDestroy()||
                guest.ID()!=pose.id||entity.ID!=pose.id||!solved.step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||guest.spatial.node_ptr){malformed=true;return;}
@@ -498,18 +573,29 @@ inline int observe_cop_task_party(const char* manifest,double nearest)noexcept{
             if(!point||*point!=pose.body.position){malformed=true;return;}
             GuestProof proof{lease,pose,solved.step,{},{},sr::Guest::unavailable};
             proof.point.P=guest.Position();proof.point.R=EPS_L;
+            proof.plateau_inside=cop_plateau_point(plateau,proof.point);if(plateau&&!proof.plateau_inside){malformed=true;return;}
             bool inside_unconditional=false,inside_conditional=false;
             for(std::size_t i=0;i<roster->count;++i){
                 auto* exact=cover_at(i,false);if(!exact){malformed=true;return;}
                 const bool inside=exact->inside(proof.point);if(cover_at(i,false)!=exact){malformed=true;return;}
                 proof.inside[i]=inside;
-                if(inside){const auto& row=roster->rows[i];if(row.sheltered())inside_unconditional=true;else if(row.unknown())inside_conditional=true;}
+                if(inside){const auto& row=roster->rows[i];if(row.sheltered(proof.plateau_inside))inside_unconditional=true;else if(row.unknown(proof.plateau_inside))inside_conditional=true;}
             }
             if(!source_current()||!same_vec(guest.Position(),proof.point.P)){malformed=true;return;}
             proof.status=sr::classify(inside_unconditional,inside_conditional);
             proofs.push_back(std::move(proof));
-        });
-        if(!current||malformed||proofs.empty()||!host_still()||!cop_shared_cover_current(*roster))return unavailable;
+        };
+        bool current=false;
+#if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+        if(native_guest_host_runtime::remote_manual_load_required()){
+            if(!native_guest_host_runtime::runtime().idle())return unavailable;
+            current=native_guest_host_runtime::remote_pending::native_owner().visit_zone_party(
+                [&](native_guest::Registry&,const CActor& guest,const CSE_ALifeCreatureActor& entity,const observer_control::Lease& lease,
+                    const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved){inspect(guest,entity,lease,pose,solved,true);});
+        }else
+#endif
+        current=native_guest_host_runtime::visit_managed_sensory_party(inspect);
+        if(!current||malformed||proofs.empty()||!host_still()||!cop_shared_cover_current(*roster)||!cop_plateau_current(*roster,plateau))return unavailable;
         // Re-read the complete cover geometry at every independently
         // observed guest point after the Registry's full cohort recheck.
         // Never reinterpret conditional cover as outside or sheltered.
@@ -518,7 +604,7 @@ inline int observe_cop_task_party(const char* manifest,double nearest)noexcept{
         for(std::size_t i=0;i<roster->count;++i)if(!cover_at(i,true))return unavailable;
         sr::PartyCoverage states;states.fill(sr::Guest::unavailable);
         for(std::size_t n=0;n<proofs.size();++n){
-            const auto& proof=proofs[n];if(!proof.lease.alive())return unavailable;
+            const auto& proof=proofs[n];if(!proof.lease.alive()||cop_plateau_point(plateau,proof.point)!=proof.plateau_inside)return unavailable;
             for(std::size_t i=0;i<roster->count;++i){
                 auto* exact=cover_at(i,false);if(!exact||exact->inside(proof.point)!=proof.inside[i]||cover_at(i,false)!=exact)return unavailable;
             }
@@ -607,6 +693,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
         if(bytes>sr::max_text)return unavailable;
         auto roster=sr::parse(std::string_view(manifest,bytes),true);if(!roster)return unavailable;
         cop_shared_cover_roster(*roster);
+        const auto plateau=cop_plateau_proof(*roster);
         const auto* scene=g_pGameLevel;auto* story=g_actor;const auto* server=Level().Server;auto& env=g_pGamePersistent->Environment();
         if(restored?!cop_loaded_weather_current(env):(std::string_view(env.CurrentWeatherName.c_str())!="fx_surge_day_3"))return unavailable;
         const auto* weather=env.CurrentWeather;const auto* first=env.Current[0];const auto* second=env.Current[1];
@@ -634,7 +721,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
         struct CoverSample{std::uintptr_t body{},cse{};u32 spawned{};bool inside{};};
         struct Target{
             observer_control::Lease lease;native_guest_actor::Observation pose;u64 step{};bool sheltered{};
-            Fsphere point;std::array<CoverSample,sr::max_rows> cover{};
+            Fsphere point;std::array<CoverSample,sr::max_rows> cover{};std::optional<bool> plateau_inside;
         };
         std::vector<Target> targets;bool malformed=false;
         const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& entity,
@@ -646,6 +733,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
             if(!checked||*checked!=pose.body.position){malformed=true;return;}
             Target target{lease,pose,solved.step,false,{},{}};
             target.point.P=guest.Position();target.point.R=EPS_L;
+            target.plateau_inside=cop_plateau_point(plateau,target.point);if(plateau&&!target.plateau_inside){malformed=true;return;}
             bool inside_unconditional=false,inside_conditional=false;
             for(std::size_t i=0;i<roster->count;++i){
                 const auto row=roster->rows[i];auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));
@@ -654,7 +742,7 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
                 const bool inside=exact->inside(target.point);
                 if(Level().Objects.net_Find(row.id)!=exact||Level().Server->ID_to_entity(row.id)!=cse||!owned(*exact)){malformed=true;return;}
                 target.cover[i]={reinterpret_cast<std::uintptr_t>(exact),reinterpret_cast<std::uintptr_t>(cse),exact->spawn_time(),inside};
-                if(inside){if(row.sheltered())inside_unconditional=true;else if(row.unknown())inside_conditional=true;}
+                if(inside){if(row.sheltered(target.plateau_inside))inside_unconditional=true;else if(row.unknown(target.plateau_inside))inside_conditional=true;}
             }
             const auto status=sr::classify(inside_unconditional,inside_conditional);
             if(status!=sr::Guest::outside&&status!=sr::Guest::unconditional){malformed=true;return;}
@@ -667,9 +755,9 @@ inline int observe_cop_surge_party(const char* manifest,const managed_scripted_e
             std::sort(targets.begin(),targets.end(),[](const auto& a,const auto& b){return a.pose.member<b.pose.member;});return true;
         };
         const auto roster_current=[&]{
-            if(!source_current()||!cop_shared_cover_current(*roster))return false;
+            if(!source_current()||!cop_shared_cover_current(*roster)||!cop_plateau_current(*roster,plateau))return false;
             for(const auto& target:targets){
-                if(!target.lease.alive())return false;
+                if(!target.lease.alive()||cop_plateau_point(plateau,target.point)!=target.plateau_inside)return false;
                 for(std::size_t i=0;i<roster->count;++i){
                     const auto row=roster->rows[i];const auto& witness=target.cover[i];
                     if(!source_current())return false;

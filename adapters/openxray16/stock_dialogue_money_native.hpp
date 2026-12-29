@@ -12,7 +12,7 @@ namespace oxrmp::stock_dialogue_money {
 namespace detail {
 namespace original=ground_native::cop_supply;
 using original::Bytes;using original::Pin;
-inline constexpr const char* modules[]{"dialogs_zaton","dialogs_jupiter"};
+inline constexpr const char* modules[]{"dialogs_zaton","dialogs_jupiter","dialogs_pripyat"};
 inline constexpr Pin stats_pin{"game_stats.script",5231,UINT64_C(0xa900303b0de4028e),
     {{0x2c,0x20,0x82,0x3d,0x97,0x84,0x97,0xee,0xf9,0x6b,0xeb,0xc9,0x5e,0x6b,0x4f,0x90,0xd0,0xfb,0x28,0x29}}};
 inline constexpr Pin news_pin{"news_manager.script",9814,UINT64_C(0xb7b9a9f145471a35),
@@ -23,7 +23,7 @@ inline std::optional<Expected> installed(const Rule& rule)noexcept{
         if(rule.file>=std::size(modules)||!xr_FS||!FS.path_exist("$game_scripts$")||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return {};
         using stock_alife_condition::detail::mounted_slice;
         const auto& inputs=stock_alife_condition::detail::inputs;
-        const auto wrapper=mounted_slice(inputs[rule.file==0?2:1],rule.begin,rule.end);
+        const auto wrapper=mounted_slice(inputs[rule.file==0?2:rule.file==1?1:3],rule.begin,rule.end);
         const auto helper=rule.payment?mounted_slice(inputs[0],14794,15063):mounted_slice(inputs[0],14599,14722);
         const auto npc=mounted_slice(inputs[0],17223,17337);
         const auto stats=mounted_slice(stats_pin,4645,5171,768),news=mounted_slice(news_pin,8930,9814,1024);

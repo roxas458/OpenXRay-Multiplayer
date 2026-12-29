@@ -49,10 +49,19 @@ assert 'f.zulus_after_save' in (a/'stock_dialogue_graph.hpp').read_text()
 # selection, before save, and again after the new role on that same base.
 for token in ('route->fare!=offered','before->fare!=selected.fare','route->fare!=old.fare',
               'current.fare.topic!=topic','std::string_view(current.fare.finish)!=phrase',
-              'paying_contact->fare.section','pilot_payment(vm,*terms','pilot_logic()',
+              'paying_contact->fare.section','route_payment(vm,*terms','pilot_logic()',
               'const tq::MintReward fee{terms.callback,terms.price,false,true,false}'):
     assert token in n,token
 assert 'pilot_start&&sd::surge_condition_name(callback)' in typed
+for evidence in ('zaton_return_wallet(vm,*terms','stock_alife_condition::loaded(vm,mounted)','stock_alife_condition::loaded(vm,positive)',
+                 'inspect_return_wallet','lua_rawequal(vm,pos,-1)','fee_turn(current.fare','close_turn(current.fare',
+                 'actions[close_first?1:0]!=terms->callback','topic==to_pripyat&&(!known->count("zat_b107_evacuation_info_full")',
+                 '!funded(*old.fare,*amount)','!funded(*terms,*money)'):
+    assert evidence in n,evidence
+assert 'sd::shown_route_fare(inspected->frame.graph)' in typed
+assert '(!pilot||topic==to_pripyat)&&!original_surge_task::cop_resource' in n
+assert 'price<=t.threshold&&money>=t.threshold' in h
+assert 'closed==t.close_first' in h and '!closed&&(t.close_first?' in h
 if args.private_input:
     rules=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\w+)","(save_\w+)","(st_save_\w+)",(\d+),(\d+),(\d+)\}',h)
     assert len(rules)==11
@@ -106,6 +115,41 @@ if args.private_input:
                 assert seq(q[id+'11'],'give_info')==['zat_b215_guide_to_'+arrival] and not q[id+'11'].findtext('text')
                 assert zs[:begin].endswith(('function zat_b215_relocate_money_'+variant+'(first_speaker, second_speaker)').encode())
                 assert re.fullmatch(rb'\s*local (\w+) = '+str(cost).encode()+rb'\s+dialogs\.relocate_money_from_actor\(first_speaker, second_speaker, \1\)\s+end',zs[begin:end])
+        # Distinguish original conditional action order from attractive but
+        # incorrect dialogue identifiers: no guessed 10,000-ruble charge.
+        pri=zd.find('dialog[@id="zat_b215_stalker_guide_to_pripyat"]')
+        assert seq(pri,'has_info')==['zat_b215_asked_about_locations','zat_b107_evacuation_info_full','pri_a16_stalker_guide_met']
+        q={row.get('id'):row for row in pri.findall('phrase_list/phrase')}
+        for id,variant,cost,begin,end in [('4','rich',6000,46780,46908),('5','poor',4000,46372,46500)]:
+            assert seq(q[id],'precondition')==['dialogs.level_zaton','dialogs.is_surge_not_running']
+            assert seq(q[id],'has_info' if id=='5' else 'dont_has_info')==['zat_b215_gave_maps']
+            assert seq(q[id],'next')==[id+'1',id+'2',id+'3']
+            assert seq(q[id+'1'],'precondition')==['dialogs_zaton.zat_b215_actor_has_money_'+variant+'_pripyat']
+            assert seq(q[id+'2'],'precondition')==['dialogs_zaton.zat_b215_actor_has_no_money_poor_pripyat']
+            assert not seq(q[id+'3'],'next') and not seq(q[id+'3'],'action') and not seq(q[id+'3'],'give_info')
+            assert seq(q[id+'11'],'action')==['dialogs.break_dialog','dialogs_zaton.zat_b215_relocate_money_'+variant+'_pripyat']
+            assert seq(q[id+'11'],'give_info')==['zat_b215_guide_to_pripyat'] and not q[id+'11'].findtext('text')
+            assert zs[:begin].endswith(('function zat_b215_relocate_money_'+variant+'_pripyat(first_speaker, second_speaker)').encode())
+            assert re.fullmatch(rb'\s*local (\w+) = '+str(cost).encode()+rb'\s+dialogs\.relocate_money_from_actor\(first_speaker, second_speaker, \1\)\s+end',zs[begin:end])
+        ju=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251'))
+        dst=ju.find('dialog[@id="jup_b43_stalker_assistant_guide_to_zaton"]');assert seq(dst,'has_info')==['pri_a16_stalker_guide_met']
+        q={row.get('id'):row for row in dst.findall('phrase_list/phrase')}
+        for id in ('2','3'):
+            assert seq(q[id],'precondition')==['dialogs.level_pripyat','dialogs.is_surge_not_running']
+            assert seq(q[id],'has_info' if id=='3' else 'dont_has_info')==['zat_b215_gave_maps']
+            assert seq(q[id],'next')==['21','23','22']
+        assert seq(q['21'],'precondition')==seq(q['22'],'precondition')==['dialogs_pripyat.jup_b43_actor_has_10000_money']
+        assert seq(q['23'],'precondition')==['dialogs_pripyat.jup_b43_actor_do_not_has_10000_money']
+        assert seq(q['22'],'next')==['221'] and not seq(q['221'],'action') and not seq(q['221'],'give_info')
+        assert seq(q['211'],'action')==['dialogs_pripyat.pay_cost_to_guide_to_zaton','dialogs.break_dialog']
+        assert seq(q['211'],'give_info')==['jup_b43_teleport_actor_from_pripyat_to_zaton']
+        ps=sr.read('scripts/dialogs_pripyat.script')
+        assert ps[:1284].endswith(b'function pay_cost_to_guide_to_zaton(first_speaker, second_speaker)')
+        assert re.fullmatch(rb'\s*if has_alife_info\("zat_b215_gave_maps"\) then\s*dialogs\.relocate_money_from_actor\(first_speaker, second_speaker, 1000\)\s*else\s*dialogs\.relocate_money_from_actor\(first_speaker, second_speaker, 3000\)\s*end\s*end',ps[1284:1497])
+        assert ps[:1646].endswith(b'function jup_b43_actor_has_10000_money(first_speaker, second_speaker)')
+        assert re.fullmatch(rb'\s*if has_alife_info\("zat_b215_gave_maps"\) then\s*return db\.actor:money\(\) >= 3000\s*end\s*return db\.actor:money\(\) >= 5000\s*end',ps[1646:1773])
+        assert ps[:1853].endswith(b'function jup_b43_actor_do_not_has_10000_money(first_speaker, second_speaker)')
+        assert re.fullmatch(rb'\s*return not jup_b43_actor_has_10000_money\(first_speaker, second_speaker\)\s*end',ps[1853:1932])
         free=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_jupiter"]')
         assert [x.text for x in free.findall('precondition')]==['dialogs.level_pripyat']
         assert [x.text for x in free.findall('has_info')]==['pri_a16_stalker_guide_met']
@@ -119,6 +163,11 @@ if args.private_input:
         assert b'[jup_b43_stalker_assistant_pri]:jup_b43_stalker_assistant' in ar.read('configs/creatures/spawn_sections_jupiter.ltx')
         logic=ar.read('configs/scripts/jupiter/jup_b43_actor_teleport_restrictor.ltx')
         assert len(logic)==2173 and hashlib.sha1(logic).hexdigest()=='f154124a7faee1a5bc4cd6912a361dc8a77edec6'
+        assert b'=teleport_actor(pri_teleport_actor_from_pripyat_to_zaton_walk:pri_teleport_actor_from_pripyat_to_zaton_look) +jup_b43_zaton_out_base_teleport' in logic
+        assert b'{=actor_on_level(zaton) +jup_b43_zaton_out_base_teleport}' in logic
+        assert b'{=actor_on_level(pripyat) +jup_b43_pripyat_out_base_teleport}' in logic
+        departure=ar.read('configs/scripts/zaton/zat_b215_logic_zaton.ltx')
+        assert b'{+zat_b215_guide_to_pripyat} sr_idle@to_pri' in departure and b'=teleport_actor(zat_b215_pripyat_temp_walk:zat_b215_pripyat_temp_look)' in departure and b'+jup_b43_pripyat_out_base_teleport%' in departure
         assert b'{+jup_b43_teleport_actor_from_pripyat_to_jupiter} sr_idle@from_pripyat_to_jupiter' in logic
         assert b'=teleport_actor(pri_teleport_actor_from_pripyat_to_jupiter_walk:pri_teleport_actor_from_pripyat_to_jupiter_look)' in logic
         paid=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_pripyat"]')

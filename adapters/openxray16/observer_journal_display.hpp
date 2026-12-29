@@ -8,6 +8,7 @@
 #include "xrEngine/xr_level_controller.h"
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
 #include "remote_native_pda.hpp"
+#include "remote_native_pda_map.hpp"
 #endif
 #include "xrEngine/StringTable/StringTable.h"
 #include "xrUICore/ui_base.h"
@@ -21,6 +22,7 @@ class View {
     JournalPtr book_;Lines lines_;Paged paged_;bool ru_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     remote_native_pda::Frame pda_;
+    remote_native_pda_map::Map map_;bool map_mode_{},map_enabled_{};
 #endif
     native_quest_markers::View markers_;
     std::optional<native_guest_actor::View> position_;
@@ -29,11 +31,17 @@ class View {
 public:
     void clear(){
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        pda_.clear();
+        pda_.clear();map_.clear();map_mode_=map_enabled_=false;
 #endif
         book_.reset();markers_.reset();position_.reset();lines_.clear();paged_.clear();}
     bool visible()const noexcept{return paged_.visible();}
     bool key(int key){
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(paged_.visible()&&map_enabled_){
+            if(key==SDL_SCANCODE_M){map_mode_=!map_mode_;map_.reset();return true;}
+            if(map_mode_&&map_.key(key))return true;
+        }
+#endif
         using A=journal_view::Action;A action=A::none;
         if(open_key(key))action=A::toggle;else switch(key){
         case SDL_SCANCODE_ESCAPE:action=A::back;break;
@@ -45,7 +53,11 @@ public:
         case SDL_SCANCODE_END:action=A::last;break;
         case SDL_SCANCODE_RETURN:case SDL_SCANCODE_KP_ENTER:action=A::details;break;
         }
-        return paged_.press(action);
+        const bool consumed=paged_.press(action);
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+        if(!paged_.visible()){map_mode_=false;map_.reset();}
+#endif
+        return consumed;
     }
     void update(const Endpoint& peer,const bootstrap::Offer& verified){update(peer.dropin_journal_view(verified));}
     // Shared presentation for the same verified complete host edition over
@@ -71,6 +83,15 @@ public:
            !(role->scope.identity==native_guest_actor::game_identity(*position))||role->scope.actor_sequence>position->sequence)return;
         position_=position;
     }
+#if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
+    void disarm_native_map()noexcept{map_.disarm();pda_.disarm();map_enabled_=false;}
+    void prepare_native_map(CLevel& level,const companion_input::BodyPose& body,const native_guest_actor::GameClock& clock,
+            const managed_party_radar::Rows& rows,std::uint64_t level_id){
+        map_enabled_=true;if(!paged_.visible())return;
+        pda_.host_clock(clock);
+        if(map_mode_)(void)map_.prepare(level,body,rows,book_,position_?markers_:native_quest_markers::View{},level_id,paged_.selected());
+    }
+#endif
     std::optional<native_quest_markers::Row> tracked_target(std::uint64_t level)const{
         return position_?observer_journal_display::tracked_marker(book_,markers_,level):std::nullopt;
     }
@@ -86,6 +107,14 @@ public:
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
             if(const auto actual=pda_.draw()){
                 content_left=actual->x1;content_width=actual->width();y=actual->y1;content_bottom=actual->y2;
+                if(map_mode_&&map_.draw(*font,ru_)){font->SetAligment(align);font->SetColor(old);return y;}
+            }
+            if(map_enabled_){
+                // No stale map/stock marker fallback if the host view or
+                // mounted original current level is not available.
+                const auto hint=journal_view::fit(map_mode_?journal_view::tr(ru_,"Map unavailable | M: journal",u8"Карта недоступна | M: журнал"):
+                    journal_view::tr(ru_,"M: map of current location",u8"M: карта текущей локации"),content_width,width);
+                const auto bytes=journal_view::font_bytes(hint,multi,ru_);font->Out(content_left,y,"%s",bytes.c_str());y+=h;
             }
 #endif
             const auto slots=std::size_t(std::max(1.f,(content_bottom-y)/h));
