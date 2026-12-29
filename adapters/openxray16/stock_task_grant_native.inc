@@ -4,6 +4,7 @@
 #include "stock_task_grant.hpp"
 #include "stock_task_grant_index.hpp"
 #include "stock_task_grant_row.hpp"
+#include "stock_task_completion_source.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "cop_world_supply_script.hpp"
 #include "private_route_hooks.hpp"
@@ -112,9 +113,9 @@ bool exact_script_root(const CGameTask& task){
        !task.OXRMP_TypedCompleteEffects().empty()||!task.OXRMP_TypedFailEffects().empty())return false;
     for(unsigned n=0;n<4;++n){
         const auto& names=task.OXRMP_PassiveScriptNames(n);
-        if(n<2){if(names.size()!=1||!names[0].c_str()||
+        if(n<2){if(names.size()!=1||task.OXRMP_PassiveFunctorCount(n)!=1||!names[0].c_str()||
            std::string_view(names[0].c_str())!=(n==0?"task_manager.task_complete":"task_manager.task_fail"))return false;}
-        else if(!names.empty())return false;
+        else if(!names.empty()||task.OXRMP_PassiveFunctorCount(n))return false;
     }
     return true;
 }
@@ -124,7 +125,8 @@ bool exact_script_root(const CGameTask& task){
 // Inspect the existing original task manager upvalue and raw members;
 // never invoke its allocating getter, a task condition or a scripted action.
 namespace orig=ground_native::cop_supply;
-struct BoundRoot{const Root* root{};bool valid{};};
+#include "stock_task_completion_shape.inc"
+struct BoundRoot{const Root* root{};bool valid{};const stock_task_completion::Recipe* completion{};};
 int inspect_bound(lua_State* vm){
     auto* out=static_cast<BoundRoot*>(lua_touserdata(vm,1));
     if(!out||!out->root||!lua_checkstack(vm,180)||!orig::module(vm,"task_manager"))return 0;
@@ -149,21 +151,28 @@ int inspect_bound(lua_State* vm){
     if(lua_type(vm,instance_index)!=LUA_TUSERDATA||lua_objlen(vm,instance_index)!=sizeof(luabind::detail::object_rep))return 0;
     const auto* instance=luabind::detail::get_instance(vm,instance_index);
     if(instance&&instance->get_instance(luabind::detail::registered_class<CGameTask>::id).first==wanted.native)
+        {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(out->completion&&!exact_completion_shape(vm,active,task,*out->completion))return 0;
+#endif
         out->valid=true;
+    }
     return 0;
 }
-bool manager_bound(const Root& root)noexcept{
+bool manager_bound_with_completion(const Root& root,const stock_task_completion::Recipe* recipe)noexcept{
     try{
         if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!sources_current())return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
-        lua_gc(vm,LUA_GCSTOP,0);BoundRoot out{&root};
+        lua_gc(vm,LUA_GCSTOP,0);BoundRoot out{&root,false,recipe};
         const auto rc=lua_cpcall(vm,inspect_bound,&out);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
         return !rc&&out.valid;
     }catch(...){return false;}
 }
+bool manager_bound(const Root& root)noexcept{return manager_bound_with_completion(root,nullptr);}
 Ledger& ledger(){static thread_local Ledger receipts;return receipts;}
 #include "stock_task_grant_guest.inc"
+#include "stock_task_completion_native.inc"
 }
 std::optional<Pass> begin(CGameTaskManager* manager,CGameTask* task,std::uint32_t time,bool check,std::uint32_t timer)noexcept{
     try{
@@ -204,6 +213,7 @@ void arm_guest_flag(GuestClaim guest,std::string_view flag,std::uint64_t receive
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     try{
         if(!guest.live()||!key_ok(flag)||!zone::owner_ready())return;
+        try{arm_completion(guest,flag,received);}catch(...){} // completion diagnostics never suppress grant observation
         const auto key=original_surge_task::fingerprint(flag);
         bool supported=false;for(const auto& r:index::rules)if(r.trigger==key){supported=true;break;}
         if(!supported)return;
@@ -222,8 +232,9 @@ void arm_guest_flag(GuestClaim guest,std::string_view flag,std::uint64_t receive
 void guest_receipts_tick()noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     try{
-        auto& rows=waiting();if(rows.empty())return;
+        auto& rows=waiting();if(rows.empty()&&completion_pending().empty())return;
         const auto scope=g_pGameLevel?current_scope(&Level().GameTaskManager()):std::nullopt;
+        prune_completion(scope);
         if(!scope||!zone::owner_ready()){rows.clear();return;}
         const auto now=Clock::now();
         for(auto it=rows.begin();it!=rows.end();){
@@ -241,6 +252,43 @@ void guest_receipts_tick()noexcept{
             it=rows.erase(it); // no extra task, payment or journal row
         }
     }catch(...){}
+#endif
+}
+
+std::uint64_t completion_begin(CGameTaskManager* manager,CGameTask* task,std::uint32_t objective)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        if(objective!=0||!task||completion_pending().empty()||!zone::owner_ready())return 0;
+        const auto matched=std::find_if(completion_pending().begin(),completion_pending().end(),
+            [&](const auto& p){return p.active.native==task;});
+        if(matched==completion_pending().end())return 0;
+        const auto actual=snapshot(manager);if(!actual||std::count(actual->roots.begin(),actual->roots.end(),matched->active)!=1||
+           !completion_live(*matched,actual->scope,Clock::now())||!conditions_live(*matched)||!exact_script_root(*task)||
+           !manager_bound_with_completion(matched->active,&matched->source))return 0;
+        return matched->serial;
+    }catch(...){return 0;}
+#else
+    (void)manager;(void)task;(void)objective;return 0;
+#endif
+}
+void completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool completed)noexcept{
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+    try{
+        if(!serial)return;
+        auto& pending=completion_pending();const auto one=std::find_if(pending.begin(),pending.end(),
+            [&](const auto& p){return p.serial==serial;});
+        if(one==pending.end())return;
+        auto p=std::move(*one);pending.erase(one); // a root edition cannot publish twice
+        if(!completed)return;
+        const auto actual=snapshot(manager);if(!actual||!completion_live(p,actual->scope,Clock::now()))return;
+        Root finished=p.active;finished.phase=QuestPhase::completed;
+        if(std::count(actual->roots.begin(),actual->roots.end(),finished)!=1)return;
+        stock_quest::events::owner().mark(manager); // canonical journal, not a synthetic local task
+        Msg("OXRMP: stock task %s completed for the party by peer %llu",finished.id.c_str(),
+            static_cast<unsigned long long>(p.guest.peer));
+    }catch(...){}
+#else
+    (void)serial;(void)manager;(void)completed;
 #endif
 }
 

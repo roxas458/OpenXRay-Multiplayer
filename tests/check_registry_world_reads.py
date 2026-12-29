@@ -14,7 +14,8 @@ native = source('typed_stock_native.inc')
 world = source('stock_registry_world_reads.hpp')
 topic = g.split('inline bool registry_source_topic(',1)[1].split('using InfoFlags=',1)[0]
 frame = g.split('inline bool registry_source_frame(',1)[1].split('// Only an actor-initiated',1)[0]
-assert topic.count('shared_world_condition_name') == 2 and 'pure_closing_replies(g,n)' in topic
+assert 'registry_condition_name(g,phrase,callback)' in topic and 'pure_closing_replies(g,n)' in topic
+assert 'if(shared_world_condition_name(callback)||actor_wallet_condition_name(callback))' in g
 for needle in ('reviewed_rows==f.reviewed.size()', 'row->second.size()!=callbacks.size()', 'conditions("",f.graph.conditions)',
                'conditions(n.id,n.conditions)', '*have&&*lacks&&*pass', 'stock_registry_world::matches', 'tq::registry_source_effect(d)'):
     assert needle in frame, needle

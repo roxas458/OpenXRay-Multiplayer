@@ -86,7 +86,7 @@ class Probe final {
     std::optional<cp::VerifiedImport> verified_;
     std::optional<lifetime::Owner> route_owner_;
     Clock::time_point route_deadline_{};
-    Clock::time_point rechecked_{};
+    Clock::time_point rechecked_{},credential_retry_at_{};
     bool mounted_current(bool force=false){
         if(!mounted_)return false;
         const auto now=Clock::now();
@@ -125,7 +125,7 @@ public:
         if(route_owner_)route_owner_->retire();
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
-        host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};
+        host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};credential_retry_at_={};
         resume_required_.reset();saved_picker_.clear();
     }
     bool poll(std::uint64_t owner){
@@ -202,8 +202,17 @@ public:
                     if(!world_||!resume_required_->candidate(selected.offer,world_->world()))return false;
                     // The actual earlier admitted stable member, not the
                     // first arbitrary entry in a multi-profile local vault.
+                    const auto now=Clock::now();
+                    if(now<credential_retry_at_)return {};
+                    credential_retry_at_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);
                     credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,resume_required_->member.player(),true);
-                    if(!credential_||!observer_action::same(credential_->binding(),resume_required_->member))return false;
+                    // The actual durable member lookup raced the prior
+                    // title preflight. No credential has been sent yet:
+                    // a protected read may recover inside Flow's original
+                    // selecting timeout. A mismatching key/identity or
+                    // rejected authenticated handshake still fails closed.
+                    if(!credential_)return {};
+                    if(!observer_action::same(credential_->binding(),resume_required_->member))return false;
                 }else{
                     // An explicit saved-profile check with more than one
                     // durable identity pauses before any credential can be

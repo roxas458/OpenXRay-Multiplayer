@@ -12,7 +12,7 @@ core=read('core/include/oxrmp/remote_native_scene_detail.hpp')
 ct=read('core/include/oxrmp/checkpoint_transfer.hpp')
 net=read('net/src/checkpoint_native_scene_detail_impl.inc')
 assert 'max_pages=(max_living+page_size-1)/page_size' in core
-assert 'detail_channels=5' in ct and 'channel_count=11' in ct and 'capability=0x4f435049u' in ct
+assert 'detail_channels=6' in ct and 'channel_count=12' in ct and 'capability=0x4f43504au' in ct
 ordered(core,'static_assert(max_pages==checkpoint_transfer::detail_channels','std::size_t lane(', '(serial-1)%max_pages',
         'channel(Op op,std::uint64_t serial)','checkpoint_transfer::detail_channel+lane(serial)',
         'std::array<std::uint64_t,max_pages> lane_seen_', 'bool seen(std::uint64_t serial)',
@@ -30,7 +30,7 @@ ordered(net,'rd::channel(frame.op,frame.serial)','rd::channel(frame.op,frame.ser
         'event.channelID!=rd::channel(frame->op,frame->serial)','grant->verify(ra::Direction::host_to_guest',
         'local.detail_mirror.seen(frame->serial)','local.detail_mirror.receive')
 # Nearest page is always offered; a full queue remembers the next farther
-# unsent page. All five pages still belong to the same actual OY image.
+# unsent page. All six pages still belong to the same actual OY image.
 ordered(net,'page_count=','state.detail_next_page','for(std::size_t order=0;order<page_count;','page_rank(',
         'page_index*rd::page_size','std::uint64_t(state.detail_sequence)+1','std::uint32_t(scene.serial)',
         'if(!checkpoint_scene_detail_send','if(page_index&&!deferred)deferred=page_index',

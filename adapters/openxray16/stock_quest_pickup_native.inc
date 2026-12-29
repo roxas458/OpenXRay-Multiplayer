@@ -6,6 +6,7 @@
 #include "PDA.h"
 #include "game_cl_base.h"
 #include "GameTask.h"
+#include "alife_registry_wrappers.h"
 #include "GametaskManager.h"
 #include "map_manager.h"
 #include "map_location.h"
@@ -94,7 +95,7 @@ using Source=Offer;
 struct Pending {
     Source source;const void* level{};const void* server{};const void* registry{};
     std::uint64_t scene{},load{},epoch{};lifetime::Mark role;
-    Clock::time_point deadline;bool failed{},box_callback{};
+    Clock::time_point deadline;bool failed{},box_callback{},corpse_detached{},corpse_attached{};
 };
 std::optional<Pending>& active(){static thread_local std::optional<Pending> p;return p;}
 bool same_scene(const Pending& p){
@@ -105,7 +106,7 @@ bool same_scene(const Pending& p){
 // No object name supplied over the network and no section-specific quest
 // table. The *current* original task root must own the *same* live map
 // location and entity, not a location guessed from a marker coordinate.
-std::optional<std::pair<const CGameTask*,const CMapLocation*>> task_target(u16 id,const CSE_ALifeItemPDA& entity){
+std::optional<std::pair<const CGameTask*,const CMapLocation*>> task_target(u16 id,const CSE_ALifeDynamicObject& entity){
     auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
     const auto* rows=stock_quest::owner_rows(registry);
     if(!rows||rows!=Level().GameTaskManager().OXRMP_TaskRows()||rows->size()>journal_rows_max)return {};
@@ -393,6 +394,135 @@ std::optional<Source> box_aimed(CInventoryBox& box,CSE_ALifeCreatureActor& host,
     return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(item),&host,server,task,nullptr,id,item->spawn_time(),section,
         task->m_ID.c_str(),task->m_ReceiveTime,chosen->flagged,BoxSource{static_cast<CGameObject*>(&box),entity,box.ID(),box.spawn_time(),std::move(*current)}};
 }
+
+// Opening a vanilla human corpse is not just inventory UI: it also
+// transfers and clears any original known-info rows. This shared item-only
+// path must never bypass that effect. Consult the existing owner registry,
+// without initializing a wrapper, clearing a row or transferring a flag.
+bool corpse_info_empty(CAI_Stalker& npc){
+    const auto& registry=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
+    const auto& rows=registry.objects();const auto it=rows.find(npc.ID());
+    const auto* canonical=it==rows.end()?nullptr:&it->second;
+    if(canonical&&!canonical->empty())return false;
+    return npc.m_known_info_registry&&npc.m_known_info_registry->registry().objects_ptr()==canonical;
+}
+const CGameTask* exact_active_root(const char* id){
+    auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
+    const auto* rows=stock_quest::owner_rows(registry);
+    if(!rows||rows->size()>journal_rows_max||rows!=Level().GameTaskManager().OXRMP_TaskRows())return nullptr;
+    const CGameTask* result=nullptr;std::set<const CGameTask*> seen;
+    for(const auto& row:*rows){
+        if(!row.game_task||row.task_id!=row.game_task->m_ID||!seen.insert(row.game_task).second)return nullptr;
+        if(row.task_id.c_str()&&!std::strcmp(row.task_id.c_str(),id)&&row.game_task->GetTaskState()==eTaskStateInProgress){
+            if(result)return nullptr;result=row.game_task;
+        }
+    }
+    return result;
+}
+struct CorpseRule {
+    const char* level;const char* alias;const char* section;const char* task;const char* script;
+    original_surge_task::cop::Pin pin;
+    const char* acquired;const char* stage;const char* excluded;const char* ended;unsigned task_pin;
+};
+constexpr CorpseRule corpse_rules[]{
+    {"zaton","zat_b22_stalker_medic","zat_b22_medic_pda","zat_b38_disappearance_stalkers","scripts\zaton\zat_b22_stalker_medic.ltx",
+        {3326,{{0x88,0x49,0xea,0x4f,0x79,0x03,0xf5,0x4e,0xb3,0x05,0x8d,0xf4,0x25,0x83,0xe3,0xc7,0x5e,0x65,0x1b,0xa8}},UINT64_C(0x79eb93c66fd49d3f)},
+        "zat_b22_stalker_medic_death","zat_b22_find_proof","zat_b22_actor_has_proof","zat_b22_barmen_gave_reward",6},
+    {"jupiter","jup_b47_merc_01","jup_b47_merc_pda","jup_b47_jupiter_products","scripts\jupiter\jup_b47_merc.ltx",
+        {7233,{{0xb2,0xb8,0x93,0x35,0x05,0xc1,0xfd,0xf0,0x38,0x53,0x45,0x00,0x07,0x19,0xd4,0x85,0xca,0x70,0x68,0x40}},UINT64_C(0x1a39ac107adf4c5f)},
+        "jup_b47_merc_pda_spawned","jup_b47_jupiter_products_start","jup_b47_products_info_complite","jup_b47_products_info_complite",7}
+};
+bool pinned_quest_item_sources(){
+    namespace cop=original_surge_task::cop;
+    constexpr cop::NamedPin files[]{
+        {"misc\quest_items.ltx",{29903,{{0xdb,0x17,0x47,0x33,0xe7,0x28,0x24,0xc3,0x13,0x56,0xa0,0x2f,0xc1,0xb7,0xab,0x36,0xac,0xd0,0x4d,0x48}},UINT64_C(0xbce1fd27ec8fca7d)}},
+        {"misc\items.ltx",{19529,{{0xce,0x27,0x13,0xf0,0xbe,0xa1,0x44,0xc0,0xa0,0xc8,0xc9,0x8d,0xd1,0x0c,0x9f,0xf8,0x40,0xa2,0xfd,0x9a}},UINT64_C(0x9528362da0fd8854)}}
+    };
+    if(!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+    for(const auto& file:files)if(!original_surge_task::cop_resource("$game_config$",file.name,file.pin))return false;
+    return true;
+}
+const CGameTask* named_corpse_task(const CorpseRule& rule,CAI_Stalker& corpse){
+    namespace trace=stock_story_life_condition::contact_trace;
+    if(!Level().name().c_str()||std::strcmp(Level().name().c_str(),rule.level)||
+       !g_actor->HasInfo(rule.acquired)||!g_actor->HasInfo(rule.stage)||g_actor->HasInfo(rule.excluded)||g_actor->HasInfo(rule.ended)||
+       !GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||
+       trace::observe_registered_pair(GEnv.ScriptEngine->lua(),rule.alias,corpse.ID(),true)!=trace::Pair::matched)return nullptr;
+    const auto& task=stock_task_party::dependencies[rule.task_pin];
+    if(!original_surge_task::cop_resource("$game_config$",rule.script,rule.pin)||
+       !original_surge_task::cop_resource(task.alias,task.path,task.pin))return nullptr;
+    return exact_active_root(rule.task);
+}
+std::optional<Source> corpse_aimed(CAI_Stalker& npc,CSE_ALifeCreatureActor& host,const geom::Eye& eye){
+    namespace life=ground_native;
+    auto* entity=life::corpse_ruck_anchor(npc,true);
+    if(!entity||entity->owner!=host.owner||!life::corpse_ruck_write_available(npc,*entity)||
+       !life::host_ruck_write_available()||life::managed_corpse_locked(static_cast<CInventoryOwner*>(&npc))||
+       !geom::in_range(eye,npc.Position())||!corpse_info_empty(npc))return {};
+    auto full=life::corpse_ruck_roster(npc,*entity,0,nullptr,true,true);if(!full||full->remaining.empty())return {};
+    const auto& sim=ai().alife();auto& inv=g_actor->inventory();
+    if(inv.GetOwner()!=static_cast<CInventoryOwner*>(g_actor)||inv.m_all.size()>1024||!life::exact_stock_ruck_places(inv))return {};
+    // The target may be the dead NPC itself or the exact actual PDA held
+    // by that corpse. A different marked point or mere nearby body isn't
+    // evidence of a shared original target.
+    const auto marked_corpse=task_target(npc.ID(),*entity);
+    const auto& source_inv=npc.inventory();
+    for(const auto& child:full->remaining){
+        auto* item=smart_cast<CPda*>(Level().Objects.net_Find(child.id));if(!item||typeid(*item)!=typeid(CPda))continue;
+        const auto id=item->ID();const auto* section=item->cNameSect().c_str();const auto cls=item->GetClassId();
+        if(!section||!*section||std::strlen(section)>127||
+           (cls!=CLSID_DEVICE_PDA&&cls!=xray::make_clsid("S_PDA   "))||
+           !item->IsQuestItem()||item->CanTrade()||!item->CanTake()||item->GetDropManual()||item->is_helper_item()||
+           item->CanPlayScriptFunction()||!item->IsOff()||!item->Local()||!item->is_spawned()||!item->getReady()||
+           item->getDestroy()||item->object_removed()||item->getVisible()||item->getEnabled()||!item->Visual()||
+           item->H_Parent()!=&npc||item->m_pInventory!=&source_inv||item->CurrPlace()!=eItemPlaceRuck||
+           std::count(source_inv.m_ruck.begin(),source_inv.m_ruck.end(),item)!=1||npc.attached(item))continue;
+        if(!pSettings->section_exist(section)||!pSettings->line_exist(section,"quest_item")||!pSettings->r_bool(section,"quest_item")||
+           !pSettings->line_exist(section,"can_trade")||pSettings->r_bool(section,"can_trade")||
+           !pSettings->line_exist(section,"class")||pSettings->r_clsid(section,"class")!=cls)continue;
+#ifdef OXRMP_SCRIPT_PAIR_WITNESS_PRESENT
+        if(cls==xray::make_clsid("S_PDA   ")&&(!g_object_factory||
+           !g_object_factory->OXRMP_MatchesScriptPair(cls,"CPda","se_item.se_pda","obj_pda_s")))continue;
+#else
+        if(cls==xray::make_clsid("S_PDA   "))continue;
+#endif
+        auto* server=dynamic_cast<CSE_ALifeItemPDA*>(Level().Server->ID_to_entity(id));
+        if(!server||server!=child.entity||server->owner!=host.owner||server->ID_Parent!=npc.ID()||!server->attached()||
+           ((typeid(*server)==typeid(CSE_ALifeItemPDA))!=(cls==CLSID_DEVICE_PDA))||server->m_tClassID!=cls||
+           !server->s_name.c_str()||std::strcmp(server->s_name.c_str(),section)||!server->children.empty()||
+           server->m_alife_simulator!=&sim||server->m_story_id!=item->story_id()||server->m_original_owner!=item->GetOriginalOwnerID()||
+           !passive_ini(item->spawn_ini())||!passive_ini(server->m_ini_file)||sim.graph().level().object(id,true))continue;
+        const auto marked_item=task_target(id,*server);
+        if(marked_item&&marked_corpse&&marked_item->first!=marked_corpse->first)return {};
+        const auto selected=marked_item?marked_item:marked_corpse;
+        const CGameTask* task=selected?selected->first:nullptr;const CMapLocation* marker=selected?selected->second:nullptr;
+        // A small number of original NPC inventories are scripted
+        // explicitly, and the task target changes independently of the
+        // item transfer. Their original source and stage must agree even
+        // if a marker happens to point at that NPC.
+        const CorpseRule* named=nullptr;
+        for(const auto& rule:corpse_rules)if(!std::strcmp(rule.section,section)){named=&rule;break;}
+        if(named){
+            auto* exact=named_corpse_task(*named,npc);if(!exact||(task&&task!=exact))continue;
+            task=exact;
+        }
+        if(!task||!task->m_ID.c_str()||!pinned_quest_item_sources()||
+           !item->OXRMP_StockQuestPickupUseCallback()||!original_passive_pda(*item,*server))continue;
+        bool carried=false;for(const auto* local:inv.m_all){
+            if(!local||local->object().ID()==id||!local->object().cNameSect().c_str())return {};
+            if(!std::strcmp(local->object().cNameSect().c_str(),section))carried=true;
+        }
+        if(carried||!inv.CanTakeItem(item))continue;
+        const auto source=life::corpse_ruck_roster(npc,*entity,id,static_cast<CGameObject*>(item),false,true);
+        if(!source)return {};
+        auto expected=*full;const auto removed=std::find_if(expected.remaining.begin(),expected.remaining.end(),[&](const auto& row){return row.id==id;});
+        if(removed==expected.remaining.end())return {};expected.remaining.erase(removed);
+        if(!managed_supply::world_pickup::same_host_ruck(expected,*source))return {};
+        return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(item),&host,server,task,marker,id,item->spawn_time(),section,
+            task->m_ID.c_str(),task->m_ReceiveTime,true,std::nullopt,*source};
+    }
+    return {};
+}
 std::optional<Source> aimed(CActor& guest){
     auto* host=ground_native::host_ruck_anchor();
     if(!host||!g_actor||&guest==g_actor||!guest.g_Alive()||!g_actor->g_Alive()||g_actor->IsTalking()||g_actor->IsTrading()||
@@ -408,6 +538,7 @@ std::optional<Source> aimed(CActor& guest){
     if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&guest)||!direct.O||
        !std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f)return {};
     if(auto* box=smart_cast<CInventoryBox*>(direct.O))return box_aimed(*box,*host,eye);
+    if(auto* corpse=smart_cast<CAI_Stalker*>(direct.O))return corpse_aimed(*corpse,*host,eye);
     auto* obj=smart_cast<CPda*>(direct.O);
     if(!obj||typeid(*obj)!=typeid(CPda)||!geom::in_range(eye,obj->Position())||!obj->CanTake()||
        obj->is_helper_item()||obj->GetDropManual()||obj->CanPlayScriptFunction()||!obj->IsOff()||
@@ -507,6 +638,48 @@ void box_taken(CInventoryBox& box,CGameObject* item)noexcept{
         p->box_callback=true;
     }catch(...){p->failed=true;}
 }
+
+CAI_Stalker* pending_corpse(const Pending& p,CSE_ALifeHumanStalker*& entity){
+    if(!p.source.corpse||!same_scene(p))return nullptr;
+    const auto& expected=*p.source.corpse;
+    auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(expected.parent));
+    entity=npc?ground_native::corpse_ruck_anchor(*npc,true):nullptr;
+    if(!npc||!entity||static_cast<CGameObject*>(npc)!=expected.object||entity!=expected.entity||
+       npc->spawn_time()!=expected.spawned||!ground_native::corpse_stock_search_ready(*npc,*entity)||
+       entity->m_tGraphID!=expected.graph||!corpse_info_empty(*npc))return nullptr;
+    return npc;
+}
+bool corpse_locked(const CAI_Stalker* npc)noexcept{
+    try{const auto& p=active();return npc&&p&&p->source.corpse&&same_scene(*p)&&
+        static_cast<const CGameObject*>(npc)==p->source.corpse->object&&npc->ID()==p->source.corpse->parent&&
+        npc->spawn_time()==p->source.corpse->spawned;}
+    catch(...){return false;}
+}
+void corpse_parent_changing(CGameObject& obj,IGameObject* target,bool suppress_shell)noexcept{
+    auto& p=active();if(!p||!p->source.corpse||obj.ID()!=p->source.id)return;
+    try{
+        CSE_ALifeHumanStalker* entity=nullptr;auto* npc=pending_corpse(*p,entity);
+        auto* item=smart_cast<CInventoryItem*>(&obj);
+        if(p->failed||!npc||!item||static_cast<CGameObject*>(&obj)!=p->source.item||obj.spawn_time()!=p->source.spawn||
+           obj.getDestroy()||obj.object_removed()||item->m_pInventory||p->corpse_attached){p->failed=true;return;}
+        if(!p->corpse_detached){
+            // After original CInventory::DropItem removed the exact unit
+            // and returned from original OnItemDrop, the native UI sell
+            // detaches the existing object with suppressed physics shell.
+            const auto& inv=npc->inventory();
+            if(target||!suppress_shell||obj.H_Parent()!=npc||
+               std::count(inv.m_all.begin(),inv.m_all.end(),item)||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),item)){
+                p->failed=true;return;
+            }
+            p->corpse_detached=true;return;
+        }
+        // Exactly the second original stock edge, never a new guest copy.
+        if(!g_actor||target!=g_actor||static_cast<CGameObject*>(g_actor)!=p->source.actor||suppress_shell||obj.H_Parent()){
+            p->failed=true;return;
+        }
+        p->corpse_attached=true;
+    }catch(...){p->failed=true;}
+}
 bool begin(CActor& guest,const lifetime::Mark& role,const Offer& offered)noexcept{
     try{
         if(checkpoint_blocked()||!role.alive())return false;
@@ -520,13 +693,17 @@ bool begin(CActor& guest,const lifetime::Mark& role,const Offer& offered)noexcep
             if(!box||static_cast<CGameObject*>(box)!=source->box->object||box->in_use()){active().reset();return false;}
             box->set_in_use(true); // original box callback must run, like the stock loot UI
             ::move_item_from_to(source->box->id,g_actor->ID(),source->id);
+        }else if(source->corpse){
+            CSE_ALifeHumanStalker* native=nullptr;
+            if(!pending_corpse(*active(),native)){active().reset();return false;}
+            ::move_item_from_to(source->corpse->parent,g_actor->ID(),source->id);
         }else ::Game().SendPickUpEvent(g_actor->ID(),source->id);
         return true;
     }catch(...){if(active()&&active()->role.same(role)){active()->failed=true;return true;}return false;}
 }
 bool owns(const lifetime::Mark& role)noexcept{return active()&&active()->role.same(role);}
 void fault(const lifetime::Mark& role)noexcept{if(owns(role))active()->failed=true;}
-void destroying(CGameObject& obj)noexcept{auto& p=active();if(p&&(p->source.item==&obj||p->source.actor==&obj||(p->source.box&&p->source.box->object==&obj)))p->failed=true;}
+void destroying(CGameObject& obj)noexcept{auto& p=active();if(p&&(p->source.item==&obj||p->source.actor==&obj||(p->source.box&&p->source.box->object==&obj)||(p->source.corpse&&p->source.corpse->object==&obj)))p->failed=true;}
 Result observe(const lifetime::Mark& role)noexcept{
     auto& pending=active();if(!pending||!pending->role.same(role))return Result::fault;
     auto& p=*pending;const auto fail=[&]{p.failed=true;return Result::fault;};
@@ -553,6 +730,16 @@ Result observe(const lifetime::Mark& role)noexcept{
             if(!p.box_callback)return fail(); // never claim completion from CSE alone
             const auto remaining=child_roster(*box,*box_entity);
             if(!remaining||*remaining!=p.source.box->remaining)return fail();
+        }
+        if(p.source.corpse){
+            CSE_ALifeHumanStalker* native=nullptr;auto* npc=pending_corpse(p,native);
+            if(!npc||native->owner!=host->owner)return fail();
+            if(entity->ID_Parent!=p.source.corpse->parent&&entity->ID_Parent!=UINT16_MAX&&entity->ID_Parent!=g_actor->ID())return fail();
+            if(item->H_Parent()&&item->H_Parent()!=npc&&item->H_Parent()!=g_actor)return fail();
+            if(entity->ID_Parent!=g_actor->ID()||item->H_Parent()!=g_actor)return Result::pending;
+            if(!p.corpse_detached||!p.corpse_attached)return fail();
+            const auto remaining=ground_native::corpse_ruck_roster(*npc,*native,p.source.id,p.source.item,true,true);
+            if(!remaining||!managed_supply::world_pickup::same_host_ruck(*remaining,*p.source.corpse))return fail();
         }
         if(entity->ID_Parent==UINT16_MAX){
             if(item->H_Parent()||item->m_pInventory)return fail();return Result::pending;
@@ -586,6 +773,8 @@ Result observe(const lifetime::Mark&)noexcept{return Result::fault;}
 void fault(const lifetime::Mark&)noexcept{}
 void destroying(CGameObject&)noexcept{}
 bool box_locked(const CInventoryBox*)noexcept{return false;}
+bool corpse_locked(const CAI_Stalker*)noexcept{return false;}
+void corpse_parent_changing(CGameObject&,IGameObject*,bool)noexcept{}
 void box_taken(CInventoryBox&,CGameObject*)noexcept{}
 bool checkpoint_blocked()noexcept{return false;}
 }

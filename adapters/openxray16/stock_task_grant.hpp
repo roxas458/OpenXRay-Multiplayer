@@ -132,4 +132,10 @@ struct GuestClaim {
 void arm_guest_flag(GuestClaim,std::string_view,std::uint64_t)noexcept;
 void guest_receipts_tick()noexcept;
 
+// Called around the *existing* root objective UpdateState/SetTaskState.
+// A nonzero cookie is local and can only attest an actual canonical
+// completion; it cannot set a game task state or authorize a new reward.
+std::uint64_t completion_begin(CGameTaskManager*,CGameTask*,std::uint32_t)noexcept;
+void completion_finish(std::uint64_t,CGameTaskManager*,bool)noexcept;
+
 }

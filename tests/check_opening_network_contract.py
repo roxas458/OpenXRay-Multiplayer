@@ -16,8 +16,8 @@ def ordered(s,*tokens):
 
 cp=read("core/include/oxrmp/checkpoint_transfer.hpp")
 auth=read("core/src/remote_member_auth.cpp")
-assert "capability=0x4f435049u" in cp
-assert '"OXRMP-REMOTE-MEMBER-OCPI-v1"' in auth
+assert "capability=0x4f43504au" in cp
+assert '"OXRMP-REMOTE-MEMBER-OCPJ-v1"' in auth
 assert "domain(out,purpose)" in auth and 'domain(out,"application-frame")' in auth
 assert "e.data!=ct::capability" in read("net/src/checkpoint_transfer_impl.inc")
 assert "ct::capability,ct::channel_count" in read("net/src/checkpoint_transfer_endpoint.inc")
@@ -77,4 +77,4 @@ for mtu in range(576,4097):
     assert math.ceil(2048/per_fragment)<=min(24,32768//mtu)
     assert math.ceil(2172/per_fragment)<=32768//mtu
     assert 2048<12288<65536
-print("OPENING_NETWORK_CONTRACT_SOURCE_OK OCPI/NPSC/OV17 exact; 1755B max tagged, 1754B numeric, 2048/2172 opening-only caps, ordinary 1200/1324; unchanged budgets and private speech")
+print("OPENING_NETWORK_CONTRACT_SOURCE_OK OCPJ/NPSC/OV17 exact; 1755B max tagged, 1754B numeric, 2048/2172 opening-only caps, ordinary 1200/1324; unchanged budgets and private speech")

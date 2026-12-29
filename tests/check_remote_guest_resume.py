@@ -13,8 +13,8 @@ probe=(a/'remote_join_probe.hpp').read_text()
 order(probe,'resume_required_','void require_resume','bool begin_saved','auto resume=std::move(resume_required_)','stop();resume_required_=std::move(resume)','resume_required_->durable()','void stop()','resume_required_.reset()','bool poll(', 'world_job().start()', 'std::make_unique<Endpoint>()','connect_checkpoint_transfer','!resume_required_->candidate','content_matches','!resume_required_->candidate','authenticated(','if(resume_required_)','resume_required_->member.player()','observer_action::same(credential_->binding(),resume_required_->member)','authorize_checkpoint_transfer')
 order(probe,'poll_verified_scene','reservation->live()','ResumeOrigin origin','origin.matches','resume_required_->candidate','std::move(socket_)','std::move(*verified_)','stop();','queue_remote','std::move(origin)')
 scene=(a/'remote_checkpoint_scene_owner.inc').read_text();static=(a/'static_surface_native.inc').read_text()
-order(scene,'std::optional<remote_join_menu::ResumeOrigin> resume','persistent_.remote_acknowledged','source_.resume->matches','persist_checkpoint_transfer_member(true)','continuation_armed_=source_.resume->durable()','if(!motion_accepted_)','continuation_armed_{}','void close(bool authority_lost=false)','if(authority_lost&&!Engine.Event.Peek','arm_remote_rejoin(*source_.resume)','persistent_.retire()','install_.retire()','request_disconnect()','void leave()','cancel_remote_rejoin()','void OnFrame()','!source_.poll_link()){close(true)','close(accepted_||continuation_armed_||bool(source_.prior_retry))','else if(accepted_){close(true)')
-order(static,'class RemoteRejoinRunner final','optional<remote_join_menu::ResumeOrigin> origin_','remote_join_menu::Probe probe_','origin.begin_retry(now)','origin_->retry_live(now)','loading||disconnect_requested','g_pGameLevel||pending||remote_pending','poll_verified_scene(&*origin_)','SceneQueueStatus::queued','cancel();Msg','flow_.tick','reserve_verified_scene(true)','origin_->durable()','origin_->next_attempt(now)','probe_.require_resume(*origin_)','flow_.start({true,true,true,origin_->host,origin_->port,true}','void rejoin_tick()','remote_auto_rejoin().tick()','void cancel_rejoin()','cancel_remote_rejoin()')
+order(scene,'std::optional<remote_join_menu::ResumeOrigin> resume','persistent_.remote_acknowledged','source_.resume->matches','persist_checkpoint_transfer_member(true)','continuation_armed_=persisted&&source_.resume->durable()','if(!motion_accepted_)','continuation_armed_{}','void close(bool authority_lost=false)','if(authority_lost&&!Engine.Event.Peek','arm_remote_rejoin(*source_.resume)','persistent_.retire()','install_.retire()','request_disconnect()','void leave()','cancel_remote_rejoin()','void OnFrame()','!source_.poll_link()){close(true)','close(accepted_||continuation_armed_||bool(source_.prior_retry))','else if(accepted_){close(true)')
+order(static,'class RemoteRejoinRunner final','optional<remote_join_menu::ResumeOrigin> origin_','remote_join_menu::Probe probe_','origin.begin_retry(now)','origin_->retry_live(now)','loading||disconnect_requested','g_pGameLevel||pending||remote_pending','poll_verified_scene(&*origin_)','SceneQueueStatus::queued','cancel();Msg','flow_.tick','reserve_verified_scene(true)','origin_->durable()','origin_->next_attempt(now,member_available,route_available)','probe_.require_resume(*origin_)','flow_.start({true,true,true,origin_->host,origin_->port,true}','void rejoin_tick()','remote_auto_rejoin().tick()','void cancel_rejoin()','cancel_remote_rejoin()')
 assert 'resume&&!resume->matches(imported.offer(),imported.manifest().world,imported.member())' in static
 assert 'static_surface::cancel_rejoin(); // an explicit fresh guest selection' in (a/'coop_menu.hpp').read_text()
 print('REMOTE_GUEST_RESUME_SOURCE_OK exact durable prior admitted member, fresh signed token/world/profile/private import, actual old scene inverse, bounded cold title retry and explicit cancellation')
@@ -46,14 +46,14 @@ order(timing,'remote_probe_offset_ms(', 'if(used>=total_attempts)return guest_wa
       'return quick_span+(used-(quick_attempts-1))*spread/(total_attempts-quick_attempts);')
 order(origin,'bool waiting_probe_slot(', 'retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms)',
       'managed_rejoin_timing::remote_probe_offset_ms(retry_attempts)', 'bool next_attempt(', 'waiting_probe_slot(now)', '++retry_attempts')
-order(static,'void arm(remote_join_menu::ResumeOrigin origin)','origin.durable()',
+order(static,'void arm(remote_join_menu::ResumeOrigin origin)','origin.valid()',
       'checkpoint_ipv4_candidate(origin.host.c_str())','origin.begin_retry(now)','origin_.emplace')
 arm=static.split('void arm(remote_join_menu::ResumeOrigin origin)',1)[1].split('void cancel()',1)[0]
 assert 'probe_.valid_endpoint' not in arm  # a missing adapter does not cancel the retry timer
-order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_->durable()',
-      'origin_->retry_attempts>=managed_rejoin_timing::total_attempts','if(!probe_.valid_endpoint(origin_->host))',
+order(static,'if(now<next_||origin_->waiting_probe_slot(now))return;', 'origin_->retry_attempts>=managed_rejoin_timing::total_attempts',
+      'const bool member_available=origin_->durable()', 'const bool route_available=member_available&&probe_.valid_endpoint(origin_->host)', 'if(!member_available||!route_available)',
       'next_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);return;',
-      'origin_->next_attempt(now)', 'probe_.require_resume(*origin_)')
+      'origin_->next_attempt(now,member_available,route_available)', 'probe_.require_resume(*origin_)')
 host=(a/'remote_checkpoint_host.hpp').read_text()
 order(host,'void resume_tick()','Clock::now()>=resume_->deadline','next_resume_=now+std::chrono::milliseconds(500)',
       'host_local_package()','bootstrap::newer(actual->base,prior.base)',
@@ -89,3 +89,51 @@ for now in range(0,window,short):
     used+=1;dials.append(now);next_probe=now+short
 assert dials and dials[0]==route_returns and dials[-1]<window and used<=cap
 assert not any(t<route_returns for t in dials)
+
+# No transient local key read can consume a probe before the protected
+# exact member and route are available. No key is sent to a preflight
+# candidate while that read is absent, and the original deadline remains.
+assert 'if(!member_available||!route_available||!retry_live(now)' in origin
+order(probe,'resume_required_->candidate(selected.offer,world_->world())', 'if(now<credential_retry_at_)return {};',
+      'credential_retry_at_=now+', 'resume_required_->member.player()', 'if(!credential_)return {};',
+      'if(!observer_action::same(credential_->binding(),resume_required_->member))return false;', 'socket_->authorize_checkpoint_transfer')
+assert 'continuation_attempts_<3' not in scene
+order(scene,'const bool persisted=source_.socket->persist_checkpoint_transfer_member(true)',
+      'continuation_persisted_=persisted&&source_.resume->durable()',
+      'if(!continuation_persisted_)return true;', 'minimum_generation=late->minimum_generation()')
+order(scene,'bool continuation_due','continuation_attempts_<managed_rejoin_timing::credential_fast_attempts',
+      'credential_retry_delay_ms(continuation_attempts_)')
+order(host,'if(!checkpoint_host_ipv4(ip_.c_str())){if(resuming_)suspend();else close(HostState::refused);return;}',
+      'for(const auto& id:resume_->approved)','stop();state_=HostState::refused;return; // revoked owner remains revoked',
+      'if(!invitation){if(resuming_)suspend();else close(HostState::refused);return;}',
+      'if(!approved){if(resuming_)suspend();else close(HostState::refused);return;}',
+      'native::attach_remote_checkpoint_listener','if(!published)','if(resuming_)suspend();else close(HostState::refused);return;')
+print('REMOTE_REJOIN_CREDENTIAL_ROUTE_SOURCE_OK exact persisted key proof, independent bounded three-member prerequisites, resumed host bind retries only')
+
+# Independent real admission gates model three guests on one host. A busy
+# credential store or missing route consumes no probe attempts, including
+# while another guest has already resumed. No timer is ever extended.
+prerequisites=((11000,120000),(26000,4000),(90000,160000))
+attempts=[0]*3
+first=[None]*3
+for now in range(0,window,short):
+    for k,(vault,route) in enumerate(prerequisites):
+        eligible=now>=vault and now>=route
+        if attempts[k]>=cap or now<slots[attempts[k]] or not eligible:
+            if not eligible:assert first[k] is None
+            continue
+        if first[k] is None:first[k]=now
+        attempts[k]+=1
+assert first==[120000,26000,160000] and all(0<x<=cap for x in attempts)
+print('REMOTE_REJOIN_THREE_GUESTS_SOURCE_OK first actual eligible probes',first,'bounded attempts',attempts)
+
+# Confirmation of the exact key is from the actual authenticated receipt
+# and protected write/readback, not merely a matching display/member ID.
+auth=(r/'core/src/remote_member_auth.cpp').read_text()
+transport=(r/'net/src/checkpoint_transfer_endpoint.inc').read_text()
+order(auth,'bool persist_guest(', 'credential!=grant.credential_', 'grant.live()', 'VaultWriter roster',
+      'write_local(Role::guest,binding,Access::key(*credential))')
+order(auth,'bool write_local(', 'constant_equal(old,key)', 'return role==Role::guest&&same;',
+      'CredWriteW(&item,0)', 'read_local(role,binding,read)&&constant_equal(read,key)')
+order(transport,'bool Endpoint::persist_checkpoint_transfer_member', 'received_checkpoint_transfer()',
+      'completed->live()', 'checkpoint_guest_grant()', 'remote_member_auth::persist_guest')

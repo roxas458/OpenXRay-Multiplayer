@@ -18,26 +18,32 @@ bool corpse_stock_search_ready(CAI_Stalker& npc,const CSE_ALifeHumanStalker& nat
 bool corpse_ruck_write_available(CAI_Stalker& npc,const CSE_ALifeHumanStalker& native){
     if(!corpse_stock_search_ready(npc,native))return false;
     auto* menu=current_stock_ruck_menu();
-    return menu&&(menu->GetMenuMode()!=mmDeadBodySearch||menu->GetPartner()!=static_cast<CInventoryOwner*>(&npc));
+    return menu&&(menu->GetMenuMode()!=mmDeadBodySearch||menu->GetPartner()!=static_cast<CInventoryOwner*>(&npc))&&
+        !stock_quest_pickup::corpse_locked(&npc);
 }
-CSE_ALifeHumanStalker* corpse_ruck_anchor(CAI_Stalker& npc){
+// Shared quest pickup may use the same physical corpse identity proof,
+// but a different, source-qualified caller separately proves the task and
+// story/registry association. Ordinary private loot keeps its original
+// strict story exclusions.
+CSE_ALifeHumanStalker* corpse_ruck_anchor(CAI_Stalker& npc,bool shared_quest=false){
     if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel||!Level().Server||!g_actor||
        typeid(npc)!=typeid(CAI_Stalker)||!npc.ID()||npc.ID()==UINT16_MAX||npc.g_Alive()||!npc.Local()||!npc.is_spawned()||
        !npc.getReady()||npc.getDestroy()||npc.object_removed()||npc.H_Parent()||!npc.Visual()||!npc.Visual()->dcast_PKinematics()||!npc.character_physics_support()||!npc.GetCForm()||
-       npc.story_id()!=INVALID_STORY_ID||npc.IsTalking()||npc.IsTrading()||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
+       (!shared_quest&&npc.story_id()!=INVALID_STORY_ID)||npc.IsTalking()||npc.IsTrading()||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
        Level().Objects.net_Find(npc.ID())!=&npc||!g_ai_space||!g_ai_space->get_alife()||!ai().alife().initialized()||!ai().get_game_graph())return nullptr;
     auto& host=*Level().Server;auto* local=host.GetServerClient();auto* actor=dynamic_cast<CSE_ALifeHumanStalker*>(host.ID_to_entity(npc.ID()));
     const auto& sim=ai().alife();
     if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||local->ID.value()!=1||
        !actor||actor->g_Alive()||actor->m_alife_simulator!=&sim||!actor->m_bALifeControl||!actor->m_bOnline||
-       actor->m_story_id!=INVALID_STORY_ID||actor->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||
-       !campaign_native::host_world_row(actor,local,sim.objects().object(npc.ID(),true),ai().game_graph(),npc.ID(),npc.cNameSect().c_str(),INVALID_STORY_ID,Level().name().c_str())||
-       sim.graph().level().object(npc.ID(),true)!=actor||!cop_box::no_story_or_treasure(npc.ID()))return nullptr;
+       (!shared_quest&&(actor->m_story_id!=INVALID_STORY_ID||actor->m_spawn_story_id!=INVALID_SPAWN_STORY_ID))||
+       !campaign_native::host_world_row(actor,local,sim.objects().object(npc.ID(),true),ai().game_graph(),npc.ID(),npc.cNameSect().c_str(),npc.story_id(),Level().name().c_str())||
+       sim.graph().level().object(npc.ID(),true)!=actor||
+       (shared_quest?!cop_box::no_treasure(npc.ID()):!cop_box::no_story_or_treasure(npc.ID())))return nullptr;
     return actor;
 }
-std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHumanStalker& actor,u16 selected,const void* selected_object,bool server_removed){
+std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHumanStalker& actor,u16 selected,const void* selected_object,bool server_removed,bool shared_quest=false){
     const bool full=!selected&&!selected_object&&server_removed;
-    if((!full&&(!selected||selected==UINT16_MAX||!selected_object))||corpse_ruck_anchor(npc)!=&actor)return {};
+    if((!full&&(!selected||selected==UINT16_MAX||!selected_object))||corpse_ruck_anchor(npc,shared_quest)!=&actor)return {};
     auto& inv=npc.inventory();auto& list=Level().Objects;const auto& sim=ai().alife();
     if(inv.m_all.size()>1025||actor.children.size()>1025||!exact_stock_ruck_places(inv)||inv.GetOwner()!=static_cast<CInventoryOwner*>(&npc))return {};
     pickup::HostRuck roster{static_cast<const CGameObject*>(&npc),static_cast<const CSE_Abstract*>(&actor),npc.spawn_time(),npc.get_money(),actor.m_dwMoney,{},actor.ID,actor.m_tGraphID};

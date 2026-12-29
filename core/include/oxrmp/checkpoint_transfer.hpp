@@ -15,14 +15,17 @@ namespace oxrmp {class Endpoint;}
 namespace oxrmp::checkpoint_transfer {
 using Digest=checkpoint_digest::Digest;
 using Clock=std::chrono::steady_clock;
-// OCPI: compact expanded A-Life membership and stale authenticated actions; original terminal member choices without synthetic NPC speech; recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
+// OCPJ: six independent OD presentation lanes, compact expanded A-Life membership and stale authenticated actions; original terminal member choices without synthetic NPC speech; recover ordered journal and marker reads across legitimate ACK expiry; separate authenticated member and quest marker packet families; negotiate source-driven original quest state and registered NPC contacts, bounded signed journal row runs, tagged Lua contacts and OV17 NPC-first offers, and exact OG6/OY3 native appearance, not the ordinary 3-channel
 // session's wire version. ENet's fragmented unreliable sequence is per
 // channel; unrelated completed snapshots must not retire each other's partial
 // fragments. Wishes and party snapshots only share opposite directions.
-constexpr std::uint32_t capability=0x4f435049u;
-constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,detail_channels=5,
-    death_channel=8,props_channel=9,weather_channel=10,channel_count=11;
-static_assert(detail_channel+detail_channels==death_channel,"OD uses exactly the bounded presentation-page range");
+constexpr std::uint32_t capability=0x4f43504au;
+constexpr unsigned control_channel=0,scene_channel=1,party_channel=2,detail_channel=3,detail_channels=6,
+    death_channel=9,props_channel=10,weather_channel=11,channel_count=12;
+static_assert(control_channel==0&&scene_channel==control_channel+1&&party_channel==scene_channel+1&&
+    detail_channel==party_channel+1&&detail_channels>0&&detail_channel+detail_channels==death_channel&&
+    props_channel==death_channel+1&&weather_channel==props_channel+1&&channel_count==weather_channel+1,
+    "Every checkpoint presentation family has a distinct channel range");
 constexpr std::size_t chunk_bytes=4096,packet_limit=chunk_bytes+128;
 constexpr auto idle_timeout=std::chrono::seconds(15);
 constexpr std::uint64_t proof_ms=2500;

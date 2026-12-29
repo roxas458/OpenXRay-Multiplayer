@@ -44,7 +44,38 @@ ordered(source,'Result observe(', 'pending_box(p,box_entity)', 'entity->ID_Paren
 assert 'box==o.box' in offer and 'stock_quest_pickup::box_locked(box)' in read(A+'ground_loot_native.inc')
 patch=read('tools/patch_ground_loot.py')
 ordered(patch,'Actor()->callback(GameObject::eInvBoxItemTake)', 'oxrmp::stock_quest_pickup::box_taken(*this,GO)')
-assert source.count('::move_item_from_to(')==1
+assert source.count('::move_item_from_to(')==2 # mutually exclusive stock box/corpse lanes
+# Shared custody from an original corpse never simulates death, calls
+# trade to a living NPC, or bypasses the native corpse known-info transfer.
+ordered(source,'bool corpse_info_empty(CAI_Stalker&', 'CInfoPortionRegistry','registry.objects()', 'rows.find(npc.ID())',
+        'canonical&&!canonical->empty()', 'm_known_info_registry->registry().objects_ptr()==canonical')
+ordered(source,'exact_active_root(', 'stock_quest::owner_rows', 'OXRMP_TaskRows()', 'seen.insert(row.game_task)', 'GetTaskState()==eTaskStateInProgress')
+ordered(source,'constexpr CorpseRule corpse_rules[]', 'zat_b22_stalker_medic","zat_b22_medic_pda","zat_b38_disappearance_stalkers',
+        'zat_b22_stalker_medic_death','zat_b22_find_proof','zat_b22_actor_has_proof','jup_b47_merc_01","jup_b47_merc_pda","jup_b47_jupiter_products',
+        'jup_b47_merc_pda_spawned','jup_b47_jupiter_products_start','jup_b47_products_info_complite')
+ordered(source,'named_corpse_task(', 'rule.acquired','rule.stage','rule.excluded','rule.ended','observe_registered_pair','rule.alias,corpse.ID(),true',
+        'cop_resource("$game_config$",rule.script,rule.pin)','exact_active_root(rule.task)')
+ordered(source,'corpse_aimed(CAI_Stalker&', 'corpse_ruck_anchor(npc,true)', 'corpse_ruck_write_available(npc,*entity)',
+        'managed_corpse_locked','corpse_info_empty(npc)','corpse_ruck_roster(npc,*entity,0,nullptr,true,true)',
+        'task_target(npc.ID(),*entity)','IsQuestItem()', 'CanTrade()', 'CurrPlace()!=eItemPlaceRuck','npc.attached(item)',
+        'server->ID_Parent!=npc.ID()', 'sim.graph().level().object(id,true)', 'task_target(id,*server)', 'named_corpse_task(*named,npc)',
+        'pinned_quest_item_sources()', 'original_passive_pda(*item,*server)', 'inv.CanTakeItem(item)', 'corpse_ruck_roster(npc,*entity,id,static_cast<CGameObject*>(item),false,true)',
+        'same_host_ruck(expected,*source)')
+ordered(source,'pending_corpse(const Pending&', 'same_scene(p)','corpse_ruck_anchor(*npc,true)','corpse_stock_search_ready','corpse_info_empty(*npc)')
+ordered(source,'void corpse_parent_changing(', 'obj.ID()!=p->source.id', 'pending_corpse','obj.getDestroy()', 'item->m_pInventory','!p->corpse_detached',
+        'target||!suppress_shell||obj.H_Parent()!=npc','std::count(inv.m_all.begin()', 'p->corpse_detached=true',
+        'target!=g_actor','suppress_shell||obj.H_Parent()', 'p->corpse_attached=true')
+ordered(source,'bool begin(CActor& guest','else if(source->corpse)', 'pending_corpse(*active(),native)','::move_item_from_to(source->corpse->parent,g_actor->ID(),source->id)')
+ordered(source,'Result observe(', 'if(p.source.corpse)', 'pending_corpse(p,native)', 'entity->ID_Parent!=p.source.corpse->parent',
+        'Result::pending', '!p.corpse_detached||!p.corpse_attached','corpse_ruck_roster(*npc,*native,p.source.id,p.source.item,true,true)',
+        'same_host_ruck(*remaining,*p.source.corpse)','parents!=1','pending.reset();return Result::delivered;')
+corpse=read(A+'corpse_ruck_source.inc');ordered(corpse,'corpse_ruck_write_available(', 'stock_quest_pickup::corpse_locked(&npc)',
+        'corpse_ruck_anchor(CAI_Stalker& npc,bool shared_quest=false)','!shared_quest&&npc.story_id()!=INVALID_STORY_ID',
+        'shared_quest?!cop_box::no_treasure(npc.ID()):!cop_box::no_story_or_treasure(npc.ID())',
+        'corpse_ruck_roster(', 'bool shared_quest=false', 'corpse_ruck_anchor(npc,shared_quest)')
+ground=read(A+'ground_loot_native.inc')
+assert 'stock_quest_pickup::corpse_locked(npc)' in ground and 'stock_quest_pickup::corpse_parent_changing(obj,target,just_before_destroy)' in ground
+assert 'same_host_ruck(*corpse,*o.corpse)' in offer
 for forbidden in ['TransferInfo(', 'GiveItem(', 'GiveMoney(', 'spawn_object_in(', 'spawn_item(', 'set_closed(', 'set_can_take(', 'SetDropManual(']:
  if forbidden=='spawn_object_in(': continue # source provenance comment only
  assert forbidden not in source, forbidden
@@ -67,7 +98,10 @@ stock=a.engine/'src/xrGame'
 ordered((stock/'Actor_Feel.cpp').read_text(encoding='utf-8-sig'),'pNearestItem && m_bPickupMode','Game().SendPickUpEvent(ID(), pNearestItem->object().ID())')
 ordered((stock/'game_cl_base.cpp').read_text(encoding='utf-8-sig'),'void game_cl_GameState::SendPickUpEvent','GE_OWNERSHIP_TAKE','P.w_u16(ID_what)','u_EventSend(P)')
 ordered((stock/'Actor_Events.cpp').read_text(encoding='utf-8-sig'),'case GE_OWNERSHIP_TAKE','inventory().CanTakeItem','Obj->H_SetParent','inventory().Take')
-ordered((stock/'ui/UIActorMenuDeadBodySearch.cpp').read_text(encoding='utf-8-sig'),'void move_item_from_to','GE_TRADE_SELL','u_EventSend(P)','GE_TRADE_BUY','u_EventSend(P)')
+ordered((stock/'ui/UIActorMenuDeadBodySearch.cpp').read_text(encoding='utf-8-sig'),'void move_item_from_to','GE_TRADE_SELL','u_EventSend(P)','GE_TRADE_BUY','u_EventSend(P)',
+        'CInfoPortionWrapper known_info_registry','known_info_registry.registry().init','GE_INFO_TRANSFER','known_infos.clear()')
+ordered((stock/'Inventory.cpp').read_text(encoding='utf-8-sig'),'bool CInventory::DropItem','m_all.erase','m_pInventory = NULL','OnItemDrop','H_SetParent(0, dont_create_shell)')
+ordered((stock/'ai/stalker/ai_stalker_events.cpp').read_text(encoding='utf-8-sig'),'case GE_TRADE_SELL','dont_create_shell','on_ownership_reject(O, dont_create_shell)','inventory().DropItem')
 ordered((stock/'InventoryBox.cpp').read_text(encoding='utf-8-sig'),'case GE_TRADE_SELL:', 'm_items.erase(it)','H_SetParent(NULL', 'if (m_in_use)','eInvBoxItemTake')
 # Original metadata demonstrates this is a family, not a bespoke quest.
 if a.configs:
@@ -112,6 +146,21 @@ if a.configs:
   opened=re.search(r'(?ms)^\[ph_idle@open\][^\n]*\n(.*?)(?=^\[|\Z)',door)[1]
   assert fields(opened,'nonscript_usable')[1].strip()=='true' and not fields(opened,'on_use') and 'zat_b12_conteiner_open' in opened
   assert 'zat_b38_den_of_the_bloodsucker_inform_stalkers' in targets
+  corpse_pins=[
+    ('scripts/zaton/zat_b22_stalker_medic.ltx',3326,'8849ea4f7903f54eb3058df42583e3c75e651ba8','zat_b22_medic_pda','zat_b22_stalker_medic'),
+    ('scripts/jupiter/jup_b47_merc.ltx',7233,'b2b8933505c1fdf0385345000719d485ca706840','jup_b47_merc_pda','jup_b47_merc_01')
+  ]
+  for name,size,digest,item,npc in corpse_pins:
+   blob=z.read('configs/'+name)
+   assert len(blob)==size and hashlib.sha1(blob).hexdigest()==digest
+   assert 'spawn_object_in('+item+':'+npc+')' in blob.decode('cp1251')
+   base,meta=re.search(r'(?ms)^\['+item+r'\]:([^\r\n]+)\r?\n(.*?)(?=^\[|\Z)',quest).groups()
+   assert fields(meta,'quest_item')[1].strip()=='true' and fields(meta,'can_trade')[1].strip()=='false' and base=='device_pda'
+  medic_task=re.search(r'(?ms)^\[zat_b38_disappearance_stalkers\][^\n]*\n(.*?)(?=^\[|\Z)',targets)[1]
+  assert 'zat_b22_find_proof' in fields(medic_task,'target')[1] and 'zat_b22_stalker_medic' in fields(medic_task,'target')[1]
+  jupiter=z.read('configs/misc/tm_jupiter.ltx').decode('cp1251')
+  merc_task=re.search(r'(?ms)^\[jup_b47_jupiter_products\][^\n]*\n(.*?)(?=^\[|\Z)',jupiter)[1]
+  assert 'jup_b47_products_info_complite' in merc_task
 if a.scripts:
  with zipfile.ZipFile(a.scripts) as z:
   assert re.search(rb'cs_register\s*\(\s*object_factory\s*,\s*"CPda"\s*,\s*"se_item.se_pda"\s*,\s*"S_PDA"\s*,\s*"obj_pda_s"\s*\)',z.read('scripts/class_registrator.script'))

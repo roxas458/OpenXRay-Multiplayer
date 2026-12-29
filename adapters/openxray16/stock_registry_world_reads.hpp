@@ -12,6 +12,7 @@ namespace oxrmp::stock_registry_world {
 struct Snapshot {
     std::optional<std::string> level;
     std::optional<bool> surge_running;
+    std::optional<std::pair<std::string,std::string>> native_npc;
     std::map<unsigned,std::string> leaders;
 };
 inline bool symbol(std::string_view s) {
@@ -43,6 +44,15 @@ template<class Flag> bool matches(Snapshot& snap,const std::string& cb,const std
         const bool started=shape==prefix+"10";
         if((!started&&shape!=prefix+"01")||(snap.surge_running&&*snap.surge_running!=started)||passed!=(started==running))return false;
         snap.surge_running=started;return true;
+    }
+    if(cb=="dialogs.npc_stalker"||cb=="dialogs.npc_bandit"){
+        constexpr std::string_view prefix="stock_npc_community:";
+        if(shape.compare(0,prefix.size(),prefix)!=0)return false;
+        const auto rest=shape.substr(prefix.size());const auto split=rest.find(':');if(split==std::string::npos)return false;
+        const auto id=rest.substr(0,split),faction=rest.substr(split+1);
+        if(!object_id(id)||(!symbol(faction))||passed!=(faction==cb.substr(12)))return false;
+        const auto row=std::make_pair(id,faction);
+        if(snap.native_npc&&*snap.native_npc!=row)return false;snap.native_npc=row;return true;
     }
     if(const auto* rule=stock_alife_condition::find(cb)){
         if(shape!="stock_alife_info:"+cb)return false;

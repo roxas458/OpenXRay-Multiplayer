@@ -18,6 +18,9 @@
 #include <lua.hpp>
 #include "environment_native.hpp"
 #include "host_agent_source.hpp"
+#include "stock_alife_info_binding_native.hpp"
+#include "alife_registry_container.h"
+#include "alife_registry_wrappers.h"
 #include "checkpoint_hooks.hpp"
 #include "private_route_hooks.hpp"
 #include "xrEngine/xr_collide_form.h"
@@ -99,15 +102,74 @@ bool cop_cover_callback(const char* module,const char* function,const char* file
         return true;
     }catch(...){return false;}
 }
+// Verify that the exact original global helper still resolves from the
+// stock xr_logic closure environment to its genuine captured simulator.
+// No call to has_alife_info, alife(), Lua condition or updater is made.
+bool cop_cover_info_binding()noexcept{
+    try{
+        if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!g_ai_space||!ai().get_alife()||
+           !cop_cover_callback(nullptr,"has_alife_info","_g.script",191,196))return false;
+        auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm)||!lua_checkstack(vm,48))return false;
+        struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
+        using stock_alife_condition::binding::raw;
+        lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
+        if(!raw(vm,globals,"has_alife_info"))return false;const int helper=lua_gettop(vm);
+        if(!raw(vm,globals,"xr_logic")||!raw(vm,lua_gettop(vm),"pick_section_from_condlist")||!lua_isfunction(vm,-1))return false;
+        lua_getfenv(vm,-1);const int env=lua_gettop(vm);
+        if(!raw(vm,env,"has_alife_info"))return false;
+        if(lua_isnil(vm,-1)){
+            lua_pop(vm,1);
+            if(!lua_getmetatable(vm,env)||!raw(vm,lua_gettop(vm),"__index")||
+               !lua_rawequal(vm,-1,globals))return false;
+        }else if(!lua_rawequal(vm,-1,helper))return false;
+        lua_settop(vm,helper);const auto* up=lua_getupvalue(vm,helper,1);
+        return up&&!std::strcmp(up,"aa")&&stock_alife_condition::binding::exact_binding(vm,lua_gettop(vm),ai().get_alife())&&
+            !lua_getupvalue(vm,helper,2);
+    }catch(...){return false;}
+}
 bool cop_cover_runtime(original_surge_task::cop::SharedCoverKind kind)noexcept{
     using K=original_surge_task::cop::SharedCoverKind;
     if(kind==K::none||!cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678))return false;
     if(kind==K::literal)return true;
+    if(kind==K::world_info)return cop_cover_info_binding();
     if(kind==K::alarm)return cop_cover_callback("xr_conditions","check_smart_alarm_status","xr_conditions.script",599,616,true)&&
         cop_cover_callback("sim_board","get_sim_board","sim_board.script",427,432);
     return kind==K::squad&&cop_cover_callback("xr_conditions","squad_exist","xr_conditions.script",1016,1028)&&
         cop_cover_callback(nullptr,"get_story_squad","_g.script",835,838)&&cop_cover_callback(nullptr,"get_story_object_id","_g.script",806,808)&&
         cop_cover_callback("story_objects","get_story_objects_registry","story_objects.script",80,85);
+}
+// Independently re-evaluate only the reviewed pure information table
+// against the canonical stock actor-zero registry. The original host
+// result must agree; the independent personal guest bags/info registries
+// are deliberately not consulted for physical shared story access.
+std::optional<bool> cop_cover_info_result(const char* name)noexcept{
+    try{
+        namespace cop=original_surge_task::cop;
+        const auto* recipe=name?cop::world_info_cover(name):nullptr;
+        if(!recipe||!g_actor||g_actor->ID()!=0||!g_actor->m_known_info_registry)return {};
+        const auto source=campaign_native::HostAgentSource::bind(*g_actor);
+        if(!source)return {};
+        const auto* story=source->sim.graph().actor();auto& host=source->host;
+        if(!story||story->ID!=0||story->owner!=&source->local||story->owner->owner!=story||
+           host.ID_to_entity(0)!=story||source->sim.objects().object(0,true)!=story)return {};
+        const auto& registry=source->sim.registry(static_cast<CInfoPortionRegistry*>(nullptr));
+        const auto* canonical=registry.object(0,true);
+        const auto* installed=g_actor->m_known_info_registry->registry().objects_ptr();
+        if(canonical!=installed||!canonical||canonical->size()>65534)return {};
+        // Validate exact names and unique rows for each reviewed flag.
+        const auto read=[&](std::string_view flag)->std::optional<bool>{
+            if(flag.empty()||flag.size()>128)return {};
+            unsigned seen=0;
+            for(const auto& entry:*canonical){
+                if(!entry.info_id.c_str())return {};
+                if(std::string_view(entry.info_id.c_str())==flag&&++seen>1)return {};
+            }
+            const auto stable=std::string(flag);
+            const bool actual=g_actor->HasInfo(stable.c_str());
+            return actual==(seen==1)?std::optional<bool>(actual):std::nullopt;
+        };
+        return cop::evaluate_world_info(*recipe,read);
+    }catch(...){return {};}
 }
 bool cop_cover_name_current(const original_surge_shelter::Entry& row,const CSpaceRestrictor& exact)noexcept{
     if(!row.shared)return true;
@@ -117,16 +179,28 @@ bool cop_cover_name_current(const original_surge_shelter::Entry& row,const CSpac
     // Independently check the two constant stock recipes in the native
     // named row too. Alarm/squad remain actual existing world results.
     if(kind==SharedCoverKind::literal)return row.allowed==(std::string_view(name)=="zat_surge_hide_b100");
+    if(kind==SharedCoverKind::world_info){const auto actual=cop_cover_info_result(name);return actual&&row.allowed==*actual;}
     return true;
 }
 void cop_shared_cover_roster(original_surge_shelter::Roster& roster){
     using K=original_surge_task::cop::SharedCoverKind;
-    std::array<std::optional<bool>,4> ready{};
-    for(std::size_t n=0;n<roster.count;++n){auto& row=roster.rows[n];if(!row.shared)continue;
+    std::array<std::optional<bool>,5> ready{};
+    for(std::size_t n=0;n<roster.count;++n){auto& row=roster.rows[n];if(!row.shared&&!row.world_info_candidate)continue;
         const auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));
         const auto instance=exact?exact->cName():shared_str{};const auto* name=instance.c_str();
         const auto kind=name?original_surge_task::cop::shared_cover_kind(name):K::none;
         auto& current=ready[static_cast<std::size_t>(kind)];if(!current)current=cop_cover_runtime(kind);
+        // Original stock pairs(hides) may skip a row after table.remove.
+        // Bit 4 means only that the full original candidate's *parsed shape*
+        // was witnessed before that traversal, not that it was sheltered.
+        // If stock ever observed a conflicting/unavailable result, the Lua
+        // witness already overwrote 4 with unknown: do not reconstruct it.
+        const bool pending=row.world_info_candidate;
+        if(pending&&kind==K::world_info&&*current){
+            const auto actual=cop_cover_info_result(name);
+            if(actual){row.shared=true;row.allowed=*actual;}
+        }
+        row.world_info_candidate=false;
         // Missing optional provenance must remain UNKNOWN, never turn a
         // merely conditional contact into a false shelter or exposure.
         if(!exact||!cop_cover_name_current(row,*exact)||!*current){row.shared=false;row.allowed=false;}
@@ -137,7 +211,7 @@ void cop_shared_cover_roster(original_surge_shelter::Roster& roster){
 // evaluated a second time and no unavailable row becomes exposure.
 bool cop_shared_cover_current(const original_surge_shelter::Roster& roster)noexcept{
     using K=original_surge_task::cop::SharedCoverKind;
-    std::array<std::optional<bool>,4> ready{};
+    std::array<std::optional<bool>,5> ready{};
     for(std::size_t n=0;n<roster.count;++n){const auto& row=roster.rows[n];if(!row.shared)continue;
         const auto* exact=smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(row.id));
         if(!exact||!cop_cover_name_current(row,*exact))return false;

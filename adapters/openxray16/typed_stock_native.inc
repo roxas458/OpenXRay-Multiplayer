@@ -34,6 +34,7 @@ extern float cammera_into_collision_shift;
 #include "stock_alife_condition_native.hpp"
 #include "stock_story_life_native.hpp"
 #include "stock_registered_contact_native.hpp"
+#include "stock_simulation_contact_native.hpp"
 #include "host_agent_source.hpp"
 #include "stock_faction_dialogue_native.hpp"
 #include "stock_party_recruitment_native.hpp"
@@ -105,7 +106,7 @@ struct RemoteBagWindow{
     ~RemoteBagWindow(){remote_bag_read=previous;remote_wallet_read=previous_wallet;remote_handoff=previous_handoff;remote_dialogue_receipt=previous_receipt;}
 };
 
-struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};script_dialogue::Person script=script_dialogue::Person::none;std::uint64_t registry_identity{};};
+struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};script_dialogue::Person script=script_dialogue::Person::none;std::uint64_t registry_identity{};bool simulation{};};
 struct Inspection{Snapshot proof;CActor* story{};CGameTask* root{};std::optional<std::string> member_community{};
     // Only the synchronous generic registry pure-info lane can set this.
     // The chosen frame remains alive through execute; no pointer is stored
@@ -253,9 +254,14 @@ std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Sco
                 hit=Contact{npc,owner,agent,*person};continue;
             }
             const auto exact=stock_registered_contact::review(*npc,*owner,*ns);
-            if(!exact)continue;
+            if(exact){
+                if(hit)return {};
+                hit=Contact{npc,owner,agent,script_dialogue::Person::registered,*exact};continue;
+            }
+            const auto simulated=stock_simulation_contact::review(*npc,*owner,*ns);
+            if(!simulated)continue;
             if(hit)return {};
-            hit=Contact{npc,owner,agent,script_dialogue::Person::registered,*exact};continue;
+            hit=Contact{npc,owner,agent,script_dialogue::Person::registered,*simulated,true};continue;
         }
         unsigned matches=0;for(u32 i=0;i<count;++i){const auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));if(o&&o->getReady()&&!o->getDestroy()&&o->story_id()==npc->story_id())++matches;}
         if(matches!=1||hit)return {};
@@ -1166,6 +1172,17 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
         // Every peer is in the same admitted native level. The original
         // CoP level predicate observes that canonical stock level, not the
         // requesting guest's string or an invocation of a loaded callback.
+        if(callback=="dialogs.npc_stalker"||callback=="dialogs.npc_bandit"){
+            const bool stalker=callback=="dialogs.npc_stalker";
+            if(!g_actor||!canonical_contact||!stock_phrase.empty()||
+               stock_topic!=(stalker?"about_skadovsk_dialog_stalkers":"about_skadovsk_dialog_bandit"))return {};
+            auto* npc=dynamic_cast<CAI_Stalker*>(canonical_contact);
+            if(!npc||!stock_dynamic_hello::review(*g_actor,*npc))return {};
+            const auto group=npc->CharacterInfo().Community().id();
+            if(!group.c_str())return {};
+            identity="stock_npc_community:"+std::to_string(npc->ID())+":"+group.c_str();
+            return std::string_view(group.c_str())==(stalker?"stalker":"bandit");
+        }
         if(sd::world_condition_name(callback)){
             if(!g_pGameLevel||!Level().name().c_str())return {};
             const auto read=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,Level().name().c_str());
@@ -1465,6 +1482,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
+        if(contact_match->simulation&&!sd::simulation_skadovsk_topic(*graph))continue;
         bool source_derived=false;
         if(proof.script!=script_dialogue::Person::none){
             if(sd::registry_topic(proof.script,*graph)){
@@ -1616,14 +1634,25 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     };
                     if(!paid_flags||!tq::registry_source_effect(*d)||
                        !expected(d->give_info,d->kind==Kind::story_disable))continue;
-                    if(tq::registry_pure_effect(*d)){
-                        if(paid_flags->count(d->give_info)){
+                    // Preserve the full ordered original give-list. At most
+                    // one positive paid completion may be claimed. A removal
+                    // that participates in a payout, or a second positive paid
+                    // flag (even if no root currently exists), remains fenced.
+                    std::optional<std::string> paid;
+                    const auto positive_paid=[&](const std::string& flag){
+                        if(!paid_flags->count(flag))return true;
+                        if(paid)return false;paid=flag;return true;
+                    };
+                    if(d->kind==Kind::story_disable){if(paid_flags->count(d->give_info))continue;}
+                    else if(!positive_paid(d->give_info))continue;
+                    if(d->replacement&&(!expected(d->replacement->flag,true)||paid_flags->count(d->replacement->flag)))continue;
+                    if(std::any_of(d->story_additions.begin(),d->story_additions.end(),[&](const auto& addition){
+                        return !expected(addition.flag,false)||!positive_paid(addition.flag);
+                    }))continue;
+                    if(paid){
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
-                        // A paid stock completion is not an ordinary info
-                        // append. Admit only its exact original active root,
-                        // live source and independently available member wallet.
-                        const auto selected=stock_dynamic_reward::select(d->give_info,*view);
-                        if(selected.ambiguous||!selected.rule||!d->story_additions.empty()||!gb->custody||
+                        const auto selected=stock_dynamic_reward::select(*paid,*view);
+                        if((!tq::registry_pure_effect(*d)&&d->kind!=Kind::story_sequence)||selected.ambiguous||!selected.rule||!gb->custody||
                            !gb->wallet_settlement||!remote_wallet_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
                            !observer_action::same(remote_dialogue_receipt->member(),s->member)||
                            !stock_dynamic_reward::prepare(selected,*view,*s,proof)||
@@ -1632,16 +1661,6 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
 #else
                         continue;
 #endif
-                        }
-                    }else{
-                        // The whole ordered list and original optional
-                        // removal must be independently present/absent as
-                        // required and outside any paid completion predicate.
-                        if(paid_flags->count(d->give_info)||(d->replacement&&
-                           (!expected(d->replacement->flag,true)||paid_flags->count(d->replacement->flag))))continue;
-                        if(std::any_of(d->story_additions.begin(),d->story_additions.end(),[&](const auto& addition){
-                            return !expected(addition.flag,false)||paid_flags->count(addition.flag);
-                        }))continue;
                     }
                 }
                 if(direct_info){
@@ -1774,7 +1793,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto fresh_bag=bag(*actor,&check->scope);
     if(!fresh_bag||!(gb==fresh_bag)||member!=member_supplies(*actor,check->scope,*fresh_bag)||!(hb==bag(*g_actor)))return {};
     const auto fresh_contact=contact(*actor,view->context,*s,script_read_window(*s));
-    if(!fresh_contact||fresh_contact->script!=contact_match->script||fresh_contact->registry_identity!=contact_match->registry_identity||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
+    if(!fresh_contact||fresh_contact->script!=contact_match->script||fresh_contact->registry_identity!=contact_match->registry_identity||fresh_contact->simulation!=contact_match->simulation||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
        dialogue_view::label(fresh_contact->owner->Name(),dialogue_hud::russian(),dialogue_name_max)!=result->npc)return {};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(s->managed){
@@ -1925,16 +1944,24 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // These are actual original terminal flags, not a requester-provided
     // task ID. Do not lose the stock reward to actor zero when a guest
     // chooses the exact original pure flag which completes an active root.
-    const auto dynamic_selected=stock_dynamic_reward::select(d.give_info,v->proof.journal);
-    bool extra_reward_flag=false;
+    auto dynamic_selected=stock_dynamic_reward::select(d.give_info,v->proof.journal);
+    const bool registry_cash_group=registry_effect&&!registry_rule&&v->registry_frame&&d.kind==Kind::story_sequence&&registry_source_effect(d);
+    // Ambiguous primary selection stays denied even if a later
+    // ordered secondary flag happens to identify a unique paid root.
+    bool extra_reward_flag=dynamic_selected.ambiguous;
     const auto check_extra=[&](const std::string& flag){const auto choice=stock_dynamic_reward::select(flag,v->proof.journal);return choice.ambiguous||choice.rule;};
-    extra_reward_flag=check_extra(selected_signal(d));
-    for(const auto& addition:d.story_additions)extra_reward_flag=extra_reward_flag||check_extra(addition.flag);
+    extra_reward_flag=extra_reward_flag||check_extra(selected_signal(d));
+    for(const auto& addition:d.story_additions){
+        if(!registry_cash_group){extra_reward_flag=extra_reward_flag||check_extra(addition.flag);continue;}
+        const auto candidate=stock_dynamic_reward::select(addition.flag,v->proof.journal);
+        if(candidate.ambiguous||(candidate.rule&&dynamic_selected.rule)){extra_reward_flag=true;break;}
+        if(candidate.rule)dynamic_selected=candidate;
+    }
     for(const auto& addition:d.outcome_additions)extra_reward_flag=extra_reward_flag||check_extra(addition.flag);
     for(const auto& prefix:d.grant_prefix)extra_reward_flag=extra_reward_flag||check_extra(prefix.flag);
     if(extra_reward_flag||dynamic_selected.ambiguous){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
     if(dynamic_selected.rule){
-        if((registry_effect&&!tq::registry_pure_effect(d))||d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
+        if((!registry_cash_group&&((registry_effect&&!tq::registry_pure_effect(d))||d.kind!=Kind::story))||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
            !remote_dialogue_receipt||!remote_dialogue_receipt->live()||!v->proof.bags.guest.custody||!v->proof.bags.guest.wallet_settlement){
             gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
         const auto own=read_actor(ticket,witness);const MintReward payout{"task_manager.task_complete",dynamic_selected.rule->money,false,false};

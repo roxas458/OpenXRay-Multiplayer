@@ -1135,7 +1135,7 @@ std::optional<pickup::Key> begin_box_pickup(CActor&,lifetime::Mark,personal::Kin
 #endif
 bool managed_corpse_locked(const CInventoryOwner* owner) noexcept{
     const auto* npc=owner?smart_cast<const CAI_Stalker*>(owner):nullptr;
-    return npc&&g_pGameLevel&&pickup::journal().corpse_locked(g_pGameLevel,npc->ID(),static_cast<const CGameObject*>(npc));
+    return npc&&g_pGameLevel&&(stock_quest_pickup::corpse_locked(npc)||pickup::journal().corpse_locked(g_pGameLevel,npc->ID(),static_cast<const CGameObject*>(npc)));
 }
 bool managed_box_locked(const CInventoryBox* box) noexcept{
     return box&&g_pGameLevel&&(stock_quest_pickup::box_locked(box)||pickup::journal().box_locked(g_pGameLevel,box->ID(),static_cast<const CGameObject*>(box)));
@@ -1355,6 +1355,7 @@ void retire_pending_promotion(const CGameObject& obj){
     if(e)managed_supply::world_drop::journal().stock_transition(&registry,obj.ID(),static_cast<const CSE_Abstract*>(e));
 }
 void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before_destroy) noexcept {
+    stock_quest_pickup::corpse_parent_changing(obj,target,just_before_destroy);
     try{
         if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return;
         // A stock jacket pickup/drop can preserve native IDs and spawn_time.

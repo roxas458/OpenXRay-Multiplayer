@@ -46,6 +46,8 @@ inline constexpr Fn functions[]={
     {3,nullptr,"character_community",11095,11187,"return function(obj)",0},
     {3,nullptr,"get_clsid",7217,7280,"return function(npc)",0},
     {3,nullptr,"IsStalker",10455,10543,"local stalker_classes;return function(object,class_id)",1},
+    {1,"dialogs","npc_stalker",11197,11306,"return function(first_speaker,second_speaker)",0},
+    {1,"dialogs","npc_bandit",11359,11467,"return function(first_speaker,second_speaker)",0},
 };
 inline constexpr Fn initializers[]={
     {0,"dialog_manager","get_id",1020,1078,"local id_counter;return function()",1},

@@ -47,6 +47,7 @@ inline unsigned installed_cop_cover_sources()noexcept{
         const auto exact=[](std::size_t n){const auto& input=cop::cover_inputs[n];return cop_resource("$game_scripts$",input.name,input.pin);};
         if(!exact(0))return 0; // original literal/parser
         unsigned lanes=1;
+        if(exact(5))lanes|=8; // actual stock actor-zero info helper
         if(exact(1)){ // actual original global predicates
             if(exact(2)&&exact(3)&&exact(4))lanes|=2; // smart alarm
             if(exact(5)&&exact(6))lanes|=4; // canonical squad registry

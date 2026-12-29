@@ -26,7 +26,7 @@ for text in ['rule.completion_list','rule.completion_flag','rule.absent_flag','r
  assert text in n,text
 assert 'plan.earned_money,false,false' in t
 
-order=['const auto dynamic_selected=stock_dynamic_reward::select','dynamic_claim=stock_dynamic_reward::prepare','stock_dynamic_reward::arm']
+order=['auto dynamic_selected=stock_dynamic_reward::select','dynamic_claim=stock_dynamic_reward::prepare','stock_dynamic_reward::arm']
 assert [t.index(v) for v in order]==sorted(t.index(v) for v in order)
 assert 'if(dynamic_reward_pending())return false' in t
 start=t.index('if(const auto* earned=stock_dynamic_reward::earned');end=t.index('if(dynamic_reward_pending())return false',start);lane=t[start:end]
@@ -71,13 +71,14 @@ for token in ['current_recipe(const Rule& rule)','mounted_current(dep.alias,dep.
               'sole_completion(vm','actual_task_ini(vm,active,task,rule,recipe)','recipe.done_effects','recipe.world_effects',
               'g_actor->get_money()!=p.story_money','g_actor->get_money()==claim()->plan.story_money']:
  assert token in n,token
-assert 'stock_task_reward_source.hpp' in patch and 'if((registry_effect&&!tq::registry_pure_effect(d))||' in t
+assert 'stock_task_reward_source.hpp' in patch and 'if((!registry_cash_group&&((registry_effect&&!tq::registry_pure_effect(d))||' in t
 assert 'stock_dynamic_reward::prepare(selected,*view,*s,proof)' in t
+assert 'bool extra_reward_flag=dynamic_selected.ambiguous;' in t
 if args.private_input:
  import xml.etree.ElementTree as ET
  with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
   rows=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\d+)",\d+,0,\{\},RewardWorld::source_shared,\{\},\{\},0,([678])\}',a)
-  assert len(rows)==4
+  assert len(rows)==5
   simple=0
   for task,level,flag,money,dep in rows:
    path='configs/misc/tm_'+{'6':'zaton','7':'jupiter','8':'pripyat'}[dep]+'.ltx'
@@ -85,10 +86,14 @@ if args.private_input:
    section=re.split(r'^ *\[',text.split('['+task+']',1)[1],maxsplit=1,flags=re.M)[0]
    cfg={key.strip():re.sub(r'\s+','',value.partition(';')[0]) for key,value in re.findall(r'^\s*([^=\s]+)\s*=(.*)$',section,re.M)}
    assert cfg['storyline']=='false' and cfg['reward_money']==money and 'reward_item' not in cfg
-   assert cfg['condlist_0']=='{+'+flag+'}complete' and cfg['on_complete'].startswith('%') and cfg['on_complete'].endswith('%')
-   effects=cfg['on_complete'][1:-1]
+   prefix='{+'+flag+'}complete'
+   assert cfg['condlist_0'].startswith(prefix)
+   done=cfg['condlist_0'][len(prefix):]
+   complete=cfg.get('on_complete','')
+   assert all(not effect or effect.startswith('%') and effect.endswith('%') for effect in (done,complete))
+   effects=done[1:-1]+complete[1:-1]
    while effects:
-    m=re.match(r'(\+[A-Za-z0-9_]+|=(?:inc_faction_goodwill_to_actor|give_treasure|inc_counter)\([A-Za-z0-9_:]+\))',effects)
+    m=re.match(r'(\+[A-Za-z0-9_]+|=(?:inc_faction_goodwill_to_actor|give_treasure|inc_counter|set_squad_goodwill)\([A-Za-z0-9_:]+\))',effects)
     assert m,task
     effects=effects[len(m[0]):]
    paths=[p for p in archive.namelist() if '/gameplay/dialogs' in p and p.endswith('.xml')]

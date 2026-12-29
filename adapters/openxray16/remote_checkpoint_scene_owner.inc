@@ -487,8 +487,16 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                    late->digest()!=source_.imported.digest()||late->content_digest()!=source_.imported.content_digest()||
                    late->minimum_generation()<=source_.imported.offer().base.generation)return false;
                 if(!continuation_armed_){
-                    (void)source_.socket->persist_checkpoint_transfer_member(true);
-                    if(!source_.resume->durable())return true;
+                    if(!continuation_persisted_){
+                        if(!continuation_due(now))return true;
+                        // The native receipt verifies the exact current
+                        // credential key in the local vault. Same numeric
+                        // member identity alone cannot arm continuation.
+                        const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
+                        continuation_persisted_=persisted&&source_.resume->durable();
+                        if(!continuation_persisted_)return true;
+                    }
+                    if(!source_.resume->durable())return true; // do not acknowledge a revoked/unreadable profile
                     if(source_.prior_retry&&!source_.resume->inherit_retry(*source_.prior_retry,Clock::now()))return false;
                     if(!source_.socket->acknowledge_checkpoint_native_late_first(*own,*late))return true;
                     source_.resume->minimum_generation=late->minimum_generation();continuation_armed_=true;
@@ -678,11 +686,10 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // role and solver feedback, not merely a downloaded checkpoint.
         // Remember precisely this approved guest credential for the
         // requested persistent campaign/reconnect, never an old role.
-        if(!continuation_armed_&&continuation_attempts_<3&&now>=continuation_next_&&source_.resume&&
-           source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member())){
-            ++continuation_attempts_;continuation_next_=now+std::chrono::seconds(1);
-            (void)source_.socket->persist_checkpoint_transfer_member(true);
-            continuation_armed_=source_.resume->durable();
+        if(!continuation_armed_&&source_.resume&&
+           source_.resume->matches(source_.imported.offer(),source_.mounted.witness().world,approval->member())&&continuation_due(now)){
+            const bool persisted=source_.socket->persist_checkpoint_transfer_member(true);
+            continuation_armed_=persisted&&source_.resume->durable();
         }
         if(!motion_accepted_){
             motion_accepted_=true;
@@ -939,9 +946,17 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     }
 #endif
     bool acquired_{},registered_{},captured_{},closing_{},resuming_{},requested_{},accepted_{};
-    bool continuation_armed_{};
+    bool continuation_armed_{},continuation_persisted_{};
     unsigned continuation_attempts_{};
     std::chrono::steady_clock::time_point continuation_next_{};
+    bool continuation_due(Clock::time_point now)noexcept{
+        if(now<continuation_next_)return false;
+        // Saturate the fast-attempt counter: long ordinary sessions cannot
+        // overflow it or repeatedly hammer the protected credential store.
+        if(continuation_attempts_<managed_rejoin_timing::credential_fast_attempts)++continuation_attempts_;
+        continuation_next_=now+std::chrono::milliseconds(managed_rejoin_timing::credential_retry_delay_ms(continuation_attempts_));
+        return true;
+    }
     std::chrono::steady_clock::time_point deadline_{},assets_at_{};
     void close(bool authority_lost=false)noexcept{
         if(closing_)return;

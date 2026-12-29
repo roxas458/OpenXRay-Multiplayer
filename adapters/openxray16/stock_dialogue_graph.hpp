@@ -645,20 +645,49 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     }
     return parity;
 }
+// Allow only predicates for which graph_predicate() has already captured
+// an original host-owner read. Item/recruitment exceptions are bound to
+// their exact closed stock topic, phrase and topology, never a generic
+// callback or a peer-supplied story decision.
+inline bool registry_condition_name(const Graph& g,std::string_view phrase,std::string_view callback){
+    if(shared_world_condition_name(callback)||actor_wallet_condition_name(callback))return true;
+    if(const auto* rule=stock_campaign_custody::find(callback))
+        return rule->topic==g.id&&rule->node==phrase&&campaign_custody_shape(g);
+    if(stock_party_recruitment::allowed(callback,g.id,phrase))return recruitment_topic_shape(g);
+    return callback=="dialogs_jupiter.pri_a15_sokolov_actor_has_not_note"&&
+        g.id=="pri_a15_sokolov_evacuation_point"&&phrase.empty()&&sokolov_evacuation_shape(g);
+}
 // Generic registry lane: use the loaded, vanilla, actor-first source graph
 // itself. No topic name is a whitelist. A complete terminal original
 // XML give-list and its possible original removal are shape-checked.
-// Unsupported Lua, staged effects, random replies and hidden actions
-// are never silently converted to successful choices.
+inline bool simulation_skadovsk_topic(const Graph& g){
+    const char* callback=g.id=="about_skadovsk_dialog_stalkers"?"dialogs.npc_stalker":
+        (g.id=="about_skadovsk_dialog_bandit"?"dialogs.npc_bandit":nullptr);
+    if(!callback||g.generic_npc_opening||g.priority||!g.caption.empty()||!g.topic_action.empty()||
+       !g.have.empty()||g.lacks!=Strings{"about_skadovsk_dialog_done"}||g.conditions!=Strings{callback}||g.nodes.size()!=2)return false;
+    const auto* root=g.get("0");const auto* reply=g.get("1");
+    return root&&reply&&root->text==g.id+"_0"&&reply->text==g.id+"_1"&&root->next==Strings{"1"}&&reply->next.empty()&&
+        root->have.empty()&&root->lacks.empty()&&root->conditions.empty()&&!root->finalizer&&root->action.empty()&&!info_effect(*root)&&
+        reply->have.empty()&&reply->lacks.empty()&&reply->conditions.empty()&&!reply->finalizer&&reply->action.empty()&&
+        reply->info=="about_skadovsk_dialog_done"&&reply->disable.empty()&&reply->more_info.empty()&&bool(roles(g));
+}
+// The one original recruitment TOPIC action is inert in CPhraseDialog;
+// its exact shape/native guard are reviewed. No phrase action is admitted.
 inline bool registry_source_topic(const Graph& g){
-    if(g.generic_npc_opening||registry_start_id(g.id)||!g.topic_action.empty()||!std::all_of(g.conditions.begin(),g.conditions.end(),shared_world_condition_name)||has_silent_nodes(g))return false;
+    if(simulation_skadovsk_topic(g))return true; // exact NPC-community callback only in these two stock graphs
+    const auto allowed=[&](std::string_view phrase,const Strings& callbacks){
+        return std::all_of(callbacks.begin(),callbacks.end(),[&](const auto& callback){return registry_condition_name(g,phrase,callback);});
+    };
+    if(g.generic_npc_opening||registry_start_id(g.id)||
+       (!g.topic_action.empty()&&(!stock_party_recruitment::topic(g.id)||!recruitment_topic_shape(g)))||
+       !allowed("",g.conditions)||has_silent_nodes(g))return false;
     const auto parity=roles(g);if(!parity)return false;
     std::set<std::string> active,done;
     const auto visit=[&](auto&& self,const Node& n)->bool{
         if(active.count(n.id))return false;
         if(done.count(n.id))return true;
         active.insert(n.id);
-        if(n.finalizer||!n.action.empty()||!std::all_of(n.conditions.begin(),n.conditions.end(),shared_world_condition_name)||
+        if(n.finalizer||!n.action.empty()||!allowed(n.id,n.conditions)||
            (info_effect(n)&&!n.next.empty()&&(!parity->at(n.id)||!pure_closing_replies(g,n))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
         active.erase(n.id);done.insert(n.id);return true;
@@ -694,16 +723,71 @@ struct Frame{
     // the native provider's mounted-source hash check; never a wire field.
     std::string registry_source{};
 };
+// Exact scoped evidence produced by native graph_predicate(). Owner ID,
+// inventory child identity and correlated complementary reads must match
+// the same immutable host Frame. A malformed/missing row never means
+// "missing quest item" or "not enough money".
+struct RegistryContactReads {
+    std::map<std::string,std::optional<std::uint16_t>> custody;
+    bool matches(const Frame& f,const std::string& phrase,const std::string& callback,const PredicateRead& read){
+        if(!registry_condition_name(f.graph,phrase,callback)||read.shape.empty()||read.shape.size()>128)return false;
+        if(const auto* rule=stock_actor_wallet_condition::find(callback)){
+            if(read.shape!="stock_actor_wallet:"+callback||!f.bags.guest.read_only_custody||
+               !f.bags.guest.wallet_settlement||!tq::verified_supply_bag(f.bags.guest))return false;
+            const auto checked=stock_actor_wallet_condition::evaluate(*rule,[&](std::uint32_t threshold){
+                return tq::verified_money_at_least(f.bags.guest,f.bags.guest.money,threshold);
+            });
+            return checked&&*checked==read.passed;
+        }
+        const auto expected_npc=std::to_string(f.scope.npc);
+        if(const auto* rule=stock_campaign_custody::find(callback)){
+            const auto prefix="stock_campaign_custody:"+expected_npc+":";
+            if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
+            std::string_view row(read.shape);row.remove_prefix(prefix.size());
+            const auto checked=stock_campaign_custody::evaluate(*rule,[&](std::string_view section)->std::optional<bool>{
+                const auto end=row.find(':');if(end==std::string_view::npos)return {};
+                const auto raw=row.substr(0,end);row.remove_prefix(end+1);
+                std::optional<std::uint16_t> native;
+                if(raw!="none"){
+                    if(!stock_registry_world::object_id(raw))return {};
+                    unsigned id=0;for(char c:raw)id=id*10+unsigned(c-'0');
+                    if(id==f.scope.npc||id==f.scope.actor||std::none_of(f.bags.host.items.begin(),f.bags.host.items.end(),
+                        [&](const auto& item){return item.id==id&&item.object;}))return {};
+                    native=static_cast<std::uint16_t>(id);
+                }
+                const std::string key(section);
+                for(const auto& [other,id]:custody)if(other!=key&&native&&id==native)return {};
+                const auto prior=custody.emplace(key,native);
+                if(!prior.second&&prior.first->second!=native)return {};
+                return native.has_value();
+            });
+            return row.empty()&&checked&&*checked==read.passed;
+        }
+        if(stock_party_recruitment::allowed(callback,f.graph.id,phrase)){
+            const auto prefix="original_topic_disabled:"+expected_npc+":";
+            if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
+            const auto state=read.shape.substr(prefix.size());
+            if(state!="0:0"&&state!="0:1"&&state!="1:0"&&state!="1:1")return false;
+            return stock_party_recruitment::available(state[0]=='1',state[2]=='1')==read.passed;
+        }
+        // Exact original actor-zero Sokolov no-note read (not the delivery).
+        return callback=="dialogs_jupiter.pri_a15_sokolov_actor_has_not_note"&&
+            read.shape=="original_sokolov_evacuation_note:"+expected_npc+":"+(read.passed?"1":"0");
+    }
+};
 inline bool registry_source_frame(const Frame& f){
     if(!f.scope.managed||f.scope.script==script_dialogue::Person::none||f.registry_source.empty()||
        !stock_registry_xml::source(f.registry_source)||!registry_source_topic(f.graph)||!f.passive_closes.empty()||
        !f.resumed_gives.empty()||f.bags.counterparty)return false;
+    // The exact simulation inquiry belongs only to the base original
+    // dialogue XML, not an identically shaped topic in a regional file.
+    if(simulation_skadovsk_topic(f.graph)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[0])return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
         bool all=true;
         for(const auto& id:required){const auto it=f.info_reads.find(id);if(it==f.info_reads.end())return {};all=all&&(it->second==expected);}
         return all;
     };
-    stock_registry_world::Snapshot world;std::size_t reviewed_rows=0;
+    stock_registry_world::Snapshot world;RegistryContactReads contact;std::size_t reviewed_rows=0;
     const auto flag=[&](std::string_view id)->std::optional<bool>{
         const auto it=f.info_reads.find(std::string(id));if(it==f.info_reads.end())return {};return it->second;
     };
@@ -714,14 +798,18 @@ inline bool registry_source_frame(const Frame& f){
         ++reviewed_rows;bool all=true;
         for(std::size_t i=0;i<callbacks.size();++i){
             const auto& read=row->second[i];
-            if(!stock_registry_world::matches(world,callbacks[i],read.shape,read.passed,flag))return {};
+            if(shared_world_condition_name(callbacks[i])||(id.empty()&&simulation_skadovsk_topic(f.graph)&&
+               (callbacks[i]=="dialogs.npc_stalker"||callbacks[i]=="dialogs.npc_bandit"))){
+                if(!stock_registry_world::matches(world,callbacks[i],read.shape,read.passed,flag))return {};
+            }else if(!contact.matches(f,id,callbacks[i],read))return {};
             if(!read.passed)all=false;
         }
         return all;
     };
     const auto topic=conditions("",f.graph.conditions);
     const auto h=reads(f.graph.have,true),l=reads(f.graph.lacks,false);
-    if(!topic||!*topic||!h||!*h||!l||!*l)return false;
+    if(!topic||!*topic||!h||!*h||!l||!*l||
+       (world.native_npc&&(!simulation_skadovsk_topic(f.graph)||world.native_npc->first!=std::to_string(f.scope.npc))))return false;
     const auto parity=roles(f.graph);if(!parity)return false;
     std::size_t expected_effects=0;
     for(const auto& n:f.graph.nodes){
@@ -729,11 +817,12 @@ inline bool registry_source_frame(const Frame& f){
         const auto pass=conditions(n.id,n.conditions);
         if(!have||!lacks||!pass||bool(f.eligible.count(n.id))!=(*have&&*lacks&&*pass))return false;
         if(!f.eligible.count(n.id))continue;
-        // Multiple authored conditional answers are fine when the current
-        // canonical flags choose exactly one. Never replace a stock random
-        // or ambiguous choice with an invented deterministic outcome.
-        if(parity->at(n.id)&&!n.next.empty()&&std::count_if(n.next.begin(),n.next.end(),
-            [&](const auto& reply){return f.eligible.count(reply)!=0;})!=1)return false;
+        // All original predicates (including masked alternatives) remain
+        // exact. Session::viable()/npc_after() separately prove reachability
+        // of each offered ORIGINAL choice: zero eligible answers, different
+        // simultaneous alternatives and unavailable effects remove only that
+        // branch, not its unrelated supported siblings. Equivalent pure
+        // flavor replies retain existing source-order presentation.
         if(!info_effect(n))continue;
         const auto& primary=n.info.empty()?n.disable:n.info;
         const auto kind=n.info.empty()?tq::Kind::story_disable:(!n.disable.empty()?tq::Kind::story_replace:
@@ -742,7 +831,12 @@ inline bool registry_source_frame(const Frame& f){
             const auto row=f.info_reads.find(id);return row!=f.info_reads.end()&&row->second==expected;
         };
         const auto effect=f.effects.find(n.id);
-        if(effect==f.effects.end()||(!n.info.empty()&&!present(n.info,false))||
+        // Missing derivation is not a successful no-op. The source graph
+        // retains the actual give/disable list, so viability refuses it
+        // when selected or spoken by the NPC, even if an unrelated branch
+        // can be offered. Never authorize a receipt for the missing effect.
+        if(effect==f.effects.end())continue;
+        if((!n.info.empty()&&!present(n.info,false))||
            (!n.disable.empty()&&!present(n.disable,true)))return false;
         const auto& d=effect->second;
         if(!tq::registry_source_effect(d)||d.kind!=kind||d.dialogue!=f.graph.id||d.phrase!=n.id||

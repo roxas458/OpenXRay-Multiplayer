@@ -36,15 +36,28 @@ for kind,name in paths.items():
         token=token.split('::')[-1]
         return int(token.rstrip('u')) if token.rstrip('u').isdigit() else constants[token]
     channels[kind]=number(match.group(1));assert number(match.group(2))==0
-detail=set(range(channels['detail'],channels['detail']+5))
+scene=read('core/include/oxrmp/remote_native_scene.hpp')
+detail_core=read('core/include/oxrmp/remote_native_scene_detail.hpp')
+living=int(re.search(r'\bmax_living=(\d+)\b',scene)[1])
+page_size=int(re.search(r'\bpage_size=(\d+)\b',detail_core)[1])
+lanes=int(re.search(r'\bdetail_channels=(\d+)\b',core)[1])
+total=int(re.search(r'\bchannel_count=(\d+)\b',core)[1])
+assert lanes==(living+page_size-1)//page_size, (living,page_size,lanes)
+assert lanes>0 and living>0 and page_size>0
+detail=set(range(channels['detail'],channels['detail']+lanes))
 others={channels[k] for k in paths if k not in ('motion','detail')}
 assert len(others)==5 and not detail&others,channels
 assert channels['motion']==2 and channels['scene']==1 and channels['party']==2
 # Exact same-build connection contract: old 3-channel clients cannot enter
 # the new signed checkpoint lane and silently receive a wrong stream.
-assert 'capability=0x4f435049u' in core
-assert 'channel_count=11' in core
-assert max(others|detail)<11
+assert 'capability=0x4f43504au' in core
+assert channels['death']==channels['detail']+lanes
+assert channels['props']==channels['death']+1
+assert channels['weather']==channels['props']+1
+assert total==channels['weather']+1 and max(others|detail)<total
+assert others|detail|{0}==set(range(total)) and len(detail)==lanes
+for start in (1,lanes,lanes+1,1000):
+    assert set(channels['detail']+(serial-1)%lanes for serial in range(start,start+lanes))==detail
 transport=read('net/src/checkpoint_transfer_impl.inc')
 assert 'e.peer->channelCount!=ct::channel_count' in transport
 assert 'e.peer==remote&&e.peer->channelCount==ct::channel_count' in transport
@@ -60,4 +73,4 @@ for name in ('scene','scene_detail','scene_death','artifacts','weather','party')
     assert 'event.channelID!=' in source and 'grant->verify(' in source
     assert 'ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT' in source or 'ENET_PACKET_FLAG_UNSEQUENCED' in source
 assert 'ENET_PACKET_FLAG_RELIABLE' not in read('net/src/checkpoint_native_scene_impl.inc')
-print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPI and unchanged channel layout')
+print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPJ and six-page lane layout')

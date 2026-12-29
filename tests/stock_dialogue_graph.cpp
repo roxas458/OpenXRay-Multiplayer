@@ -1,4 +1,5 @@
 #include "stock_dialogue_graph.hpp"
+#include "stock_registered_contact.hpp"
 #include "stock_member_predicates.hpp"
 #include "stock_dialogue_final_receipt.hpp"
 #include "stock_dialogue_party.hpp"
@@ -46,6 +47,53 @@ int main(){
     auto ready=first->next;auto done=s.choose(f,ready->token,"2",now);
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
+    {
+        // Original simulation-contact inquiry: a real source-derived NPC
+        // reply gives one canonical once-flag. Exercise the fully integrated
+        // Frame, stock world witness and Session's actual ordinal/token lane.
+        for(bool stalker : {true,false}){
+            const std::string faction=stalker?"stalker":"bandit";
+            const std::string topic=stalker?"about_skadovsk_dialog_stalkers":"about_skadovsk_dialog_bandit";
+            const std::string callback="dialogs.npc_"+faction;
+            const std::string flag="about_skadovsk_dialog_done";
+            auto sim=f;sim.scope.managed=tq::ManagedVisit{1,2,3,&body};
+            sim.scope.script=script_dialogue::Person::registered;sim.scope.story=UINT32_MAX;
+            sim.scope.registry_identity=stock_registered_contact::stamp("sim_default_"+faction+"_0","simulation","profile","specific");
+            sim.registry_source="gameplay\\dialogs.xml";
+            sim.graph={topic,"",0,{},{flag},{callback},{
+                {"0",topic+"_0","Ask",{},{},{},"",{"1"},false},
+                {"1",topic+"_1","Answer",{},{},{},flag,{},false}
+            }};
+            int source_index=0,source_data=0;
+            tq::Definition effect{tq::Kind::story,topic,"1",flag,{},{},"Answer",{},{},{},
+                {"fixture","fixture","pure_original_info",flag,"0"}};
+            effect.story_info=tq::StoryInfo{&source_index,&source_data,{}};
+            effect.passive_roots=std::vector<tq::PassiveRoot>{};
+            sim.effects={{"1",effect}};sim.eligible={"0","1"};sim.info_reads={{flag,false}};
+            const auto shape="stock_npc_community:"+std::to_string(sim.scope.npc)+":"+faction;
+            sim.reviewed[""]={{shape,true}};
+            CHECK(sd::simulation_skadovsk_topic(sim.graph)&&sd::registry_source_topic(sim.graph)&&sd::registry_source_frame(sim)&&sd::valid(sim));
+            sd::Session conversation;
+            auto offered=conversation.begin_topics({sim},now);
+            CHECK(offered&&offered->options.size()==1&&offered->options.front().id==topic);
+            auto received=conversation.choose(sim,offered->token,topic,now);
+            CHECK(received&&received->selected=="Ask"&&received->npc_reply=="Answer"&&received->quest&&
+                  received->quest->give_info==flag&&received->quest->phrase=="1"&&!conversation.active());
+            CHECK(!conversation.choose(sim,offered->token,topic,now));
+            auto wrong=sim;wrong.reviewed[""][0].shape="stock_npc_community:11:"+faction;CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.reviewed[""][0].shape="stock_npc_community:10:"+std::string(stalker?"bandit":"stalker");CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.reviewed[""][0].passed=false;CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.reviewed.clear();CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.info_reads[flag]=true;CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.registry_source="gameplay\\dialogs_zaton.xml";CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.graph.nodes[1].info="other_flag";CHECK(!sd::registry_source_topic(wrong.graph));
+            wrong=sim;wrong.graph.nodes[0].conditions={callback};CHECK(!sd::registry_source_topic(wrong.graph));
+            wrong=sim;wrong.graph.nodes[1].action="unknown_action";CHECK(!sd::registry_source_topic(wrong.graph));
+            wrong=sim;wrong.effects.at("1").give_info="other_flag";CHECK(!sd::registry_source_frame(wrong));
+            wrong=sim;wrong.effects.clear();sd::Session unavailable;
+            CHECK(!unavailable.begin_topics({wrong},now)); // incomplete original effect is never a successful no-op
+        }
+    }
     {
         // Original NPC-terminal debt reports and quest leads. Prove the actual
         // catalogue->signed choice resolves the NPC's flag, not a member
@@ -140,6 +188,19 @@ int main(){
         conditioned.graph.nodes[4].conditions={"dialogs.not_level_pripyat","dialogs.is_surge_running"};
         conditioned.reviewed["4"]={{"stock_level_not=pripyat;current=jupiter",true},{"stock_surge_running:01",false}};
         CHECK(sd::registry_source_topic(conditioned.graph)&&sd::registry_source_frame(conditioned)&&sd::valid(conditioned));
+        // A registered dialogue's original personal-wallet predicate
+        // is not actor0's money. It needs the independent finite wallet
+        // owner proof; unknown never authorizes an insufficient branch.
+        auto wallet_view=conditioned;const std::string wallet_cb="dialogs_zaton.zat_b30_actor_has_200";
+        wallet_view.graph.conditions.push_back(wallet_cb);
+        wallet_view.reviewed[""].push_back({"stock_actor_wallet:"+wallet_cb,true});
+        wallet_view.bags.guest.custody=personal::State{};wallet_view.bags.guest.money=200;
+        wallet_view.bags.guest.custody->money=200;wallet_view.bags.guest.read_only_custody=true;
+        wallet_view.bags.guest.wallet_settlement=true;
+        CHECK(sd::valid(wallet_view));
+        auto wrong_wallet=wallet_view;wrong_wallet.bags.guest.money=199;wrong_wallet.bags.guest.custody->money=199;CHECK(!sd::valid(wrong_wallet));
+        wrong_wallet=wallet_view;wrong_wallet.bags.guest.wallet_settlement=false;CHECK(!sd::valid(wrong_wallet));
+        wrong_wallet=wallet_view;wrong_wallet.reviewed[""].back().shape="stock_actor_wallet:unknown";CHECK(!sd::valid(wrong_wallet));
         auto stale=conditioned;stale.info_reads.erase("jup_b6_task_fail");CHECK(!sd::valid(stale));
         stale=conditioned;stale.info_reads["jup_b6_task_fail"]=true;CHECK(!sd::valid(stale));
         stale=conditioned;stale.reviewed["4"][0].shape="stock_level_not=pripyat;current=zaton";CHECK(!sd::valid(stale));
@@ -167,7 +228,10 @@ int main(){
         wrong=generic;wrong.graph.nodes[3].action="unknown.lua";CHECK(!sd::valid(wrong));
         wrong=generic;wrong.info_reads["new_original_lead"]=true;CHECK(!sd::valid(wrong));
         wrong=generic;wrong.effects.at("3").story_info->unlocks={"hidden"};CHECK(!sd::valid(wrong));
-        wrong=generic;wrong.effects.clear();CHECK(!sd::valid(wrong));
+        wrong=generic;wrong.effects.clear();
+        // An unsupported source effect is retained in the real graph but
+        // is not a selectable path. No fabricated successful no-op.
+        CHECK(sd::valid(wrong)&&!sd::Session::reachable_topic_root(wrong));
         wrong=generic;wrong.info_reads["earned"]=false;CHECK(!sd::valid(wrong));
         wrong=generic;wrong.eligible.erase("3");CHECK(!sd::valid(wrong));
         wrong=generic;wrong.eligible.insert("4");CHECK(!sd::valid(wrong));
@@ -229,6 +293,45 @@ int main(){
         removal.story_info=tq::StoryInfo{&old_index,&old_data,{}};remove.effects["0"]=removal;
         CHECK(sd::valid(remove)&&sd::registry_terminal_member_effect(remove,removal,"Report"));
         CHECK(tq::progress_delta(removal,before_group,{"earned"})&&!tq::progress_before(removal,{"earned"}));
+        // A missing stock effect on one branch must not erase a separate
+        // original question with a real independently proved effect.
+        auto mixed_source=generic;mixed_source.graph.nodes[1].next.push_back("5");
+        mixed_source.graph.nodes.push_back({"5","Other question","Other question",{},{},{},"",{"6"},false});
+        mixed_source.graph.nodes.push_back({"6","Other answer","Other answer",{},{},{},"second_original_lead",{},false});
+        int extra_index=0,extra_data=0;
+        auto extra=effect;extra.phrase="6";extra.give_info="second_original_lead";
+        extra.label="Other answer";extra.have.clear();extra.source_identity[3]=extra.give_info;
+        extra.story_info=tq::StoryInfo{&extra_index,&extra_data,{}};
+        mixed_source.effects.clear();mixed_source.effects.emplace("6",extra);
+        mixed_source.info_reads.erase("new_original_lead");mixed_source.info_reads["second_original_lead"]=false;
+        mixed_source.eligible.insert("5");mixed_source.eligible.insert("6");
+        CHECK(sd::valid(mixed_source)&&sd::Session::reachable_topic_root(mixed_source));
+        sd::Session independent;auto mixed_offer=independent.begin_topics({mixed_source},now);CHECK(mixed_offer);
+        auto mixed_reply=independent.choose(mixed_source,mixed_offer->token,mixed_source.graph.id,now);
+        CHECK(mixed_reply&&mixed_reply->next&&mixed_reply->next->options.size()==1&&mixed_reply->next->options.front().id=="5");
+        CHECK(!independent.choose(mixed_source,mixed_reply->next->token,"2",now));
+        const auto selected_extra=independent.choose(mixed_source,mixed_reply->next->token,"5",now);
+        CHECK(selected_extra&&selected_extra->quest&&selected_extra->quest->give_info=="second_original_lead");
+        auto no_answer=mixed_source;no_answer.graph.nodes[4].lacks.clear();no_answer.graph.nodes[4].have={"other_unreceived"};
+        no_answer.info_reads["actual_outcome"]=false;no_answer.info_reads["other_unreceived"]=false;no_answer.eligible.erase("3");
+        CHECK(sd::valid(no_answer));mixed_offer=independent.begin_topics({no_answer},now);CHECK(mixed_offer);
+        mixed_reply=independent.choose(no_answer,mixed_offer->token,no_answer.graph.id,now);
+        CHECK(mixed_reply&&mixed_reply->next&&mixed_reply->next->options.size()==1&&mixed_reply->next->options.front().id=="5");
+        independent.clear();
+        auto two_answers=mixed_source;two_answers.graph.nodes[4].lacks.clear();two_answers.eligible.insert("4");
+        // Neither the missing grant nor a different simultaneous original
+        // reply may be chosen while that branch is ambiguous.
+        CHECK(sd::valid(two_answers));mixed_offer=independent.begin_topics({two_answers},now);CHECK(mixed_offer);
+        mixed_reply=independent.choose(two_answers,mixed_offer->token,two_answers.graph.id,now);
+        CHECK(mixed_reply&&mixed_reply->next&&mixed_reply->next->options.size()==1&&mixed_reply->next->options.front().id=="5");
+        independent.clear();
+        auto flavor=mixed_source;flavor.graph.nodes[2].next={"3","4"};
+        flavor.graph.nodes[3].info.clear();flavor.graph.nodes[3].have.clear();flavor.graph.nodes[4].info.clear();flavor.graph.nodes[4].lacks.clear();
+        flavor.eligible.insert("4");CHECK(sd::valid(flavor));mixed_offer=independent.begin_topics({flavor},now);CHECK(mixed_offer);
+        mixed_reply=independent.choose(flavor,mixed_offer->token,flavor.graph.id,now);
+        CHECK(mixed_reply&&mixed_reply->next&&mixed_reply->next->options.size()==2);
+        const auto flavor_reply=independent.choose(flavor,mixed_reply->next->token,"2",now);
+        CHECK(flavor_reply&&!flavor_reply->quest&&flavor_reply->npc_reply=="Reply");
         sd::Graph greeting{"unlisted_native_greeting","",0,{},{},{},{
             {"0","","",{},{},{},"",{"1"},false},
             {"1","","",{},{},{},"",{"2"},false},
@@ -758,6 +861,28 @@ int main(){
         CHECK(!s.choose(agree,offered->token,"0",now));
         auto not_paid=agree;not_paid.eligible={"0","2"};not_paid.effects.clear();offered=s.begin(not_paid,now);CHECK(offered);
         result=s.choose(not_paid,offered->token,"0",now);CHECK(result&&!result->quest&&result->npc_reply=="Not yet");
+        // The live Vano contact may have a script-registered story
+        // identity, not a numeric CSE story ID. Its real recruitment
+        // choice must still reach the exact source-owned GiveInfo gate.
+        auto registry_vano=agree;registry_vano.scope.story=UINT32_MAX;
+        registry_vano.scope.script=script_dialogue::Person::vano;
+        registry_vano.registry_source="gameplay\\dialogs_jupiter.xml";
+        registry_vano.reviewed[""]={{"original_topic_disabled:"+std::to_string(registry_vano.scope.npc)+":0:0",true}};
+        registry_vano.info_reads={{"jup_b218_pripyat_group_gathering",true},{"jup_b218_stalker_agreed",false},
+            {"jup_b218_gather_squad_complete",false},{"jup_a10_vano_give_task_end",true}};
+        registry_vano.effects["1"].have=registry_vano.graph.get("1")->have;
+        registry_vano.effects["1"].passive_roots=std::vector<tq::PassiveRoot>{};
+        CHECK(sd::registry_source_frame(registry_vano)&&sd::valid(registry_vano));
+        sd::Session registered_visit;const auto offered_vano=registered_visit.begin_topics({registry_vano},now);
+        CHECK(offered_vano);
+        const auto result_vano=registered_visit.choose(registry_vano,offered_vano->token,registry_vano.graph.id,now);
+        CHECK(result_vano&&result_vano->quest&&result_vano->quest->give_info=="jup_b218_stalker_agreed");
+        auto stale_recruit=registry_vano;stale_recruit.reviewed[""].front().shape="original_topic_disabled:10:0:1";
+        CHECK(!sd::valid(stale_recruit));
+        stale_recruit=registry_vano;stale_recruit.reviewed[""].front().shape="original_topic_disabled:42:0:0";CHECK(!sd::valid(stale_recruit));
+        auto waiting_vano=registry_vano;waiting_vano.info_reads["jup_a10_vano_give_task_end"]=false;
+        waiting_vano.eligible={"0","2"};waiting_vano.effects.clear();
+        CHECK(sd::valid(waiting_vano));
         auto monolith=agree;monolith.graph.id=std::string(rp::monolith);monolith.graph.topic_action=std::string(rp::inert_action);
         monolith.graph.lacks={"jup_b218_monolith_agreed","jup_b218_gather_squad_complete"};
         monolith.graph.nodes={
@@ -770,6 +895,20 @@ int main(){
         monolith.effects={{"2",actual_agreed}};monolith.eligible={"0","2"};
         CHECK(sd::valid(monolith));offered=s.begin(monolith,now);CHECK(offered);
         result=s.choose(monolith,offered->token,"0",now);CHECK(result&&result->quest&&result->quest->give_info=="jup_b218_monolith_agreed"&&!s.active());
+        auto registry_monolith=monolith;registry_monolith.scope.story=UINT32_MAX;
+        registry_monolith.scope.script=script_dialogue::Person::registered;registry_monolith.scope.registry_identity=27;
+        registry_monolith.registry_source="gameplay\\dialogs_jupiter.xml";
+        registry_monolith.reviewed[""]=registry_vano.reviewed[""];
+        registry_monolith.info_reads={{"jup_b218_pripyat_group_gathering",true},{"jup_b218_monolith_agreed",false},
+            {"jup_b218_gather_squad_complete",false},{"jup_b4_monolith_squad_on_base",true},
+            {"jup_b4_monolith_squad_in_freedom",true},{"jup_b4_monolith_squad_in_duty",false}};
+        registry_monolith.effects["2"].have=registry_monolith.graph.get("2")->have;
+        registry_monolith.effects["2"].passive_roots=std::vector<tq::PassiveRoot>{};
+        CHECK(sd::valid(registry_monolith)&&sd::registry_source_topic(registry_monolith.graph));
+        auto forged_monolith=registry_monolith;forged_monolith.graph.nodes[2].action=std::string(rp::inert_action);
+        CHECK(!sd::valid(forged_monolith));
+        forged_monolith=registry_monolith;forged_monolith.info_reads["jup_b4_monolith_squad_in_duty"]=true;
+        CHECK(!sd::valid(forged_monolith)); // ambiguous original faction cannot authorize a choice
         auto tampered=monolith;tampered.graph.topic_action.clear();CHECK(!sd::valid(tampered));
         tampered=monolith;tampered.graph.nodes[2].action=std::string(rp::inert_action);CHECK(!sd::valid(tampered)); // no real action bypass
         tampered=monolith;tampered.graph.nodes[2].info="jup_b218_monolith_hired";CHECK(!sd::valid(tampered)); // an agreement is not a hire
@@ -793,6 +932,19 @@ int main(){
         CHECK(!sd::valid(present)&&!s.choose(present,offered->token,"0",now)&&!s.active());
         offered=s.begin(inquiry,now);CHECK(offered);auto reply=s.choose(inquiry,offered->token,"0",now);
         CHECK(reply&&reply->quest&&reply->quest->give_info==actual.give_info&&reply->npc_reply=="Location");
+        auto registry_sokolov=inquiry;registry_sokolov.scope.story=UINT32_MAX;
+        registry_sokolov.scope.script=script_dialogue::Person::registered;registry_sokolov.scope.registry_identity=28;
+        registry_sokolov.registry_source="gameplay\\dialogs_pripyat.xml";
+        registry_sokolov.info_reads={{"pri_a15_sokolov_jupiter_told",true},{"pri_a15_sokolov_evacuation_point_told",false},{"pri_a15_sokolov_evacuation_note_told",false}};
+        registry_sokolov.reviewed[""]={{"original_sokolov_evacuation_note:"+std::to_string(registry_sokolov.scope.npc)+":1",true}};
+        registry_sokolov.effects["0"].passive_roots=std::vector<tq::PassiveRoot>{};
+        CHECK(sd::valid(registry_sokolov));
+        sd::Session registry_visit;const auto registry_offer=registry_visit.begin_topics({registry_sokolov},now);
+        CHECK(registry_offer);
+        const auto registry_choice=registry_visit.choose(registry_sokolov,registry_offer->token,registry_sokolov.graph.id,now);
+        CHECK(registry_choice&&registry_choice->quest&&registry_choice->npc_reply=="Location");
+        auto stale_note=registry_sokolov;stale_note.reviewed[""].front().shape="original_sokolov_evacuation_note:42:1";CHECK(!sd::valid(stale_note));
+        stale_note=registry_sokolov;stale_note.reviewed[""].front().passed=false;CHECK(!sd::valid(stale_note));
         auto tampered=inquiry;tampered.graph.nodes[1].action="dialogs_jupiter.pri_a15_sokolov_actor_give_note";
         CHECK(!sd::roles(tampered.graph));tampered=inquiry;tampered.graph.nodes[0].info="other_reward";CHECK(!sd::roles(tampered.graph));
     }
@@ -1183,6 +1335,26 @@ int main(){
             const auto read=std::string("stock_campaign_custody:42:")+(has?"24:":"none:");
             lair.reviewed={{"11",{{read,!has}}},{"13",{{read,has}}}};
             lair.eligible={"0","1","12","131"};lair.eligible.insert(has?"13":"11");
+            auto registered_lair=lair;registered_lair.scope.story=UINT32_MAX;
+            registered_lair.scope.script=script_dialogue::Person::beard;
+            registered_lair.registry_source="gameplay\\dialogs_zaton.xml";
+            registered_lair.info_reads={{"zat_b38_den_of_the_bloodsucker_inform_stalkers_give_task",true},
+                {c::lair_done,false},{c::gas_task,false},{"zat_b57_den_of_the_bloodsucker_tell_stalkers_about_destroy_lair_give",false}};
+            const auto proof="stock_campaign_custody:"+std::to_string(registered_lair.scope.npc)+":"+(has?"24:":"none:");
+            registered_lair.reviewed={{"11",{{proof,!has}}},{"13",{{proof,has}}}};
+            int gas_object=0;if(has)registered_lair.bags.host.items={{24,&gas_object,1.f}};
+            for(auto& [key,definition]:registered_lair.effects)definition.passive_roots=std::vector<tq::PassiveRoot>{};
+            CHECK(sd::registry_source_frame(registered_lair)&&sd::valid(registered_lair));
+            auto wrong_custody=registered_lair;wrong_custody.reviewed["13"].front().shape="stock_campaign_custody:42:none:";
+            CHECK(!sd::valid(wrong_custody));
+            wrong_custody=registered_lair;wrong_custody.reviewed["11"].front().shape=proof+"none:";CHECK(!sd::valid(wrong_custody));
+            if(has){wrong_custody=registered_lair;wrong_custody.bags.host.items.clear();CHECK(!sd::valid(wrong_custody));}
+            sd::Session actual_visit;const auto ro=actual_visit.begin_topics({registered_lair},now);
+            CHECK(ro);
+            const auto rv=actual_visit.choose(registered_lair,ro->token,registered_lair.graph.id,now);
+            CHECK(rv&&rv->next&&rv->next->options.size()==2);
+            const auto finished=actual_visit.choose(registered_lair,rv->next->token,has?"13":"11",now);
+            CHECK(finished&&finished->quest&&finished->quest->give_info==(has?c::gas_task:c::lair_done));
             CHECK(sd::valid(lair));auto op=s.begin(lair,now);CHECK(op);
             auto first=s.choose(lair,op->token,"0",now);CHECK(first&&first->next&&first->next->options.size()==2);
             auto stale=lair;stale.reviewed["13"][0].shape="stock_campaign_custody:42:999:";

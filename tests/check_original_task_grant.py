@@ -96,3 +96,47 @@ if len(sys.argv)>1:
         assert 'function give_task(actor, obj, p)' in lines[1607]
     print('PRIVATE_COP_GUEST_GRANT_INDEX_OK',stats[3],'candidate trigger families;',stats[4],'pinned original rows, not end-to-end quest coverage')
 print('GUEST_TASK_ACCEPTANCE_SOURCE_OK authentic flag -> executing native restrictor and authored row -> native active root and Lua owner')
+
+
+# The additional completion observer is bracketed around the untouched
+# stock task update and SetTaskState. It cannot grant tasks or rewards.
+order(patch,'completion_begin(this,t,i)','stock_task_party::Scope oxrmp_stock_task','return obj.UpdateState();',
+      'SetTaskState(t, state, i);','completion_finish(oxrmp_completion,this,state==eTaskStateCompleted)')
+completion_src=(a/'stock_task_completion_source.hpp').read_text()
+shape=(a/'stock_task_completion_shape.inc').read_text()
+complete=(a/'stock_task_completion_native.inc').read_text()
+for evidence in ['values.count("reward_item")','values.count("reward_money")','pure_flags(tail)','stock_story_zone::parse_flags','if(result)return {}']:
+    assert evidence in completion_src
+for evidence in ['"reward_money"','"reward_item"','"condlist"','++terminal!=1','"infop_check"','"infop_set"','"on_complete"',
+                 'registered_class<CScriptIniFile>','task_manager.ltx']:
+    assert evidence in shape,evidence
+order(complete,'completion_live(const PendingCompletion&','d.receive_time==p.received','conditions_live','mounted_task_table',
+      'crypto::xr_sha1::calculate','comp::recipe','comp::trigger','exact_script_root','manager_bound_with_completion','pending.push_back')
+order(n,'void arm_guest_flag','arm_completion(guest,flag,received)','std::uint64_t completion_begin','p.active.native==task',
+      'manager_bound_with_completion','return matched->serial','void completion_finish','pending.erase(one)','finished.phase=QuestPhase::completed',
+      'std::count(actual->roots.begin(),actual->roots.end(),finished)!=1','stock_quest::events::owner().mark(manager)')
+assert 'SetTaskState(' not in shape+complete+n and 'give_info_portion' not in complete
+if len(sys.argv)>1:
+    import collections
+    candidate_count=collections.Counter()
+    with zipfile.ZipFile(private/'configs.zip') as archive:
+        for location in ('zaton','jupiter','pripyat'):
+            rows=collections.defaultdict(dict); section=''
+            for line in archive.read('configs/misc/tm_'+location+'.ltx').decode('cp1251').splitlines():
+                line=line.partition(';')[0].strip()
+                if line.startswith('['):section=line.partition(']')[0][1:];continue
+                if '=' in line:
+                    k,v=line.split('=',1);rows[section][k.strip()]=re.sub(r'\s+','',v)
+            for quest,values in rows.items():
+                if 'reward_money' in values or 'reward_item' in values:continue
+                endings=[v for k,v in values.items() if k.startswith('condlist_') and '}complete' in v]
+                if len(endings)!=1:continue
+                m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(?:%((?:\+\w+)+)%)?',endings[0])
+                if not m or '+' not in m[1]:continue
+                if values.get('on_complete') and not re.fullmatch(r'%(?:\+\w+)+%',values['on_complete']):continue
+                candidate_count[location]+=1
+    assert sum(candidate_count.values())>=35
+    print('PRIVATE_COP_COMPLETION_SOURCE_OK',sum(candidate_count.values()),'no-personal-payout source candidates',dict(candidate_count))
+assert 'completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool completed)' in n
+assert 'completion_finish(oxrmp_completion,this,t,' not in patch
+print('GUEST_TASK_COMPLETION_SOURCE_OK real canonical UpdateState -> SetTaskState receipt, exact active Lua root; no artificial completion')

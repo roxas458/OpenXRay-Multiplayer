@@ -1,6 +1,7 @@
 #include "stock_task_grant.hpp"
 #include "stock_task_grant_row.hpp"
 #include "stock_task_reward_source.hpp"
+#include "stock_task_completion_source.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace g=stock_task_grant;
@@ -28,6 +29,18 @@ int main(){
     CHECK(!reward_src::effects("%=give_money(1000)%"));
     CHECK(!reward_src::effects("%=inc_faction_goodwill_to_actor(stalker:99999)%"));
     CHECK(!reward_src::effects("%=give_treasure(foo:)%"));
+    namespace task_finish=stock_task_completion;
+    const std::string completion="[demo]\ncondlist_0={+ready -blocked} complete %+completed%\non_complete=%+finished%\n";
+    const auto completion_row=task_finish::recipe(completion,"demo",6);
+    CHECK(completion_row&&completion_row->requirements.size()==2&&completion_row->completion_effects.size()==1&&completion_row->world_effects.size()==1);
+    CHECK(task_finish::trigger(*completion_row,"ready")&&!task_finish::trigger(*completion_row,"blocked"));
+    CHECK(!task_finish::recipe(completion+"reward_money=50", "demo",6));
+    CHECK(!task_finish::recipe(completion+"reward_item=food", "demo",6));
+    CHECK(!task_finish::recipe(completion+"condlist_1={+other} complete", "demo",6));
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={-absent}complete", "demo",6));
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={=opaque()}complete", "demo",6));
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=opaque()%", "demo",6));
+    CHECK(!task_finish::recipe(completion+"[demo]\ncondlist_0={+ready}complete", "demo",6));
     int actor{},manager{},registry{},old{},body{},other{};
     const g::Scope scope{{{{1,2},{3,4}},7,19,3,&actor,&registry},&manager,2,0};
     g::Snapshot before{scope,{{"finished_before",&old,10,QuestPhase::completed}}};

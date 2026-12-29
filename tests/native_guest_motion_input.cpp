@@ -438,8 +438,15 @@ int main(){
     later_detail.host_model=0;later_detail.identity->rows[0].id=2;later_detail.identity->rows[0].name="Second native NPC";
     later_detail.gear->rows.clear();later_detail.gear->source_age_ms.clear();later_detail.motion->rows.clear();
     CHECK(rd::channel(earlier_detail.op,earlier_detail.serial)!=rd::channel(later_detail.op,later_detail.serial));
-    for(std::size_t n=1;n<rd::max_pages;++n)
-        CHECK(rd::channel(rd::Op::snapshot,n)==rd::channel(rd::Op::snapshot,n+rd::max_pages));
+    static_assert(rd::max_pages==6&&checkpoint_transfer::detail_channels==6&&checkpoint_transfer::channel_count==12,
+        "48 living NPCs fit six independent detail pages");
+    for(std::size_t n=1;n<=rd::max_pages;++n){
+        const auto channel=rd::channel(rd::Op::snapshot,n);
+        CHECK(channel==checkpoint_transfer::detail_channel+n-1&&
+            channel==rd::channel(rd::Op::snapshot,n+rd::max_pages)&&channel<checkpoint_transfer::death_channel);
+        for(std::size_t j=n+1;j<=rd::max_pages;++j)CHECK(channel!=rd::channel(rd::Op::snapshot,j));
+    }
+    CHECK(rd::page_rank(0,5,6)==0&&rd::page_rank(1,5,6)==5&&rd::page_rank(2,5,6)==1&&rd::page_rank(5,5,6)==4);
     CHECK(rd::page_rank(0,4,5)==0&&rd::page_rank(1,4,5)==4&&rd::page_rank(2,4,5)==1&&rd::page_rank(4,4,5)==3);
     rd::Mirror reordered;
     CHECK(reordered.receive(later_detail,*initial,1,receive+milliseconds(100)));

@@ -16,12 +16,13 @@ p=read('stock_registry_xml_pins.hpp')
 assert 'return registry_source_effect(d);' in q
 assert 'registry_source_effect(d)' in g and 'd.kind!=kind' in g
 assert 'd.story_additions[i].flag!=n.more_info[i]' in g
-assert 'if(effect==f.effects.end()' in g.split('inline bool registry_source_frame(',1)[1].split('// A genuine final',1)[0]
+assert 'if(effect==f.effects.end())continue;' in g.split('inline bool registry_source_frame(',1)[1].split('// A genuine final',1)[0]
 assert 'registry_effect&&!registry_pure_effect(d)&&!registry_effect_current()' in n
 assert 'registry_expected_info=expected_sequence_info' in n and 'registry_expected_info=expected_removed_info' in n
 assert "paid_predicate_flags(source,'-')" in p
-assert 'paid_flags->count(addition.flag)' in n and 'paid_flags->count(d->replacement->flag)' in n
+assert '!positive_paid(addition.flag)' in n and 'paid_flags->count(d->replacement->flag)' in n
 assert 'accepted_flag(addition.flag)' in n
+assert 'if(paid)return false;paid=flag' in n and 'registry_cash_group' in n and 'candidate.rule&&dynamic_selected.rule' in n
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     world=set(re.findall(r'"((?:dialogs|dialogs_[a-z]+)\.[a-z_0-9]+)"',read('stock_alife_condition_rules.hpp')+read('stock_story_life_rules.hpp')))
@@ -68,5 +69,5 @@ if '--private-input' in sys.argv:
                 counts.update(kinds);counts['topics']+=1
                 paid_groups+=bool(written&paid)
     assert counts['topics']>=20 and counts['sequence']>=15 and counts['replace']>=4,counts
-    print(f"Private XML: {counts['topics']} additional terminal group topic shapes; {counts['sequence']} have ordered give lists, {counts['replace']} have a real replacement, {paid_groups} fenced by paid predicates")
+    print(f"Private XML: {counts['topics']} additional terminal group topic shapes; {counts['sequence']} have ordered give lists, {counts['replace']} have a real replacement, {paid_groups} intersect paid predicates")
 print('REGISTRY_GROUP_CAMPAIGN_SOURCE_OK exact original order, removal and unchanged root receipt; no runtime claim')

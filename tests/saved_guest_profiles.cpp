@@ -1,6 +1,7 @@
 #include "saved_guest_profiles.hpp"
 #include "remote_guest_resume.hpp"
 #include <iostream>
+#include <array>
 using namespace oxrmp;
 using remote_join_menu::SavedGuestProfiles;
 #define CHECK(b) do{if(!(b)){std::cerr<<"saved guest profiles line "<<__LINE__<<"\n";return 1;}}while(false)
@@ -43,14 +44,49 @@ int main(){
         for(unsigned used=0;used<timing::total_attempts;++used){
             const auto open=timing::remote_probe_offset_ms(used);
             if(used){
-                CHECK(rapid.waiting_probe_slot(start+Ms(open-1))&&!rapid.next_attempt(start+Ms(open-1)));
+                CHECK(rapid.waiting_probe_slot(start+Ms(open-1))&&!rapid.next_attempt(start+Ms(open-1),true,true));
                 CHECK(rapid.retry_attempts==used&&rapid.retry_deadline==start+Ms(timing::guest_wait_ms));
             }
-            CHECK(!rapid.waiting_probe_slot(start+Ms(open))&&rapid.next_attempt(start+Ms(open)));
+            CHECK(!rapid.waiting_probe_slot(start+Ms(open))&&rapid.next_attempt(start+Ms(open),true,true));
             if(open>=timing::native_load_ms+timing::host_export_ms&&open<first_after_ready)first_after_ready=open;
         }
         CHECK(first_after_ready<timing::native_load_ms+timing::host_export_ms+10000);
-        CHECK(!rapid.next_attempt(start+Ms(timing::guest_wait_ms-1))&&!rapid.retry_live(rapid.retry_deadline));
+        CHECK(!rapid.next_attempt(start+Ms(timing::guest_wait_ms-1),true,true)&&!rapid.retry_live(rapid.retry_deadline));
+    }
+    {
+        namespace timing=managed_rejoin_timing;using Ms=std::chrono::milliseconds;
+        const auto start=remote_join_menu::ResumeOrigin::Clock::time_point{}+Ms(1000);
+        const auto b2=personal::bind_guest(profile,campaign,second),b3=personal::bind_guest(profile,campaign,third);
+        CHECK(b2&&b3);
+        std::array<remote_join_menu::ResumeOrigin,3> pending{{origin,
+            {"192.168.1.5",29860,offer,world,*b2},{"192.168.1.5",29860,offer,world,*b3}}};
+        // Actual native admission of three guests may overlap protected
+        // credential store contention and network adapter recovery.
+        const std::uint64_t vault_ready[]{11000,26000,90000};
+        const std::uint64_t route_ready[]{120000,4000,160000};
+        std::array<unsigned,3> dials{};
+        std::array<std::uint64_t,3> first_dial{};
+        for(auto& peer:pending)CHECK(peer.begin_retry(start));
+        for(std::uint64_t elapsed=0;elapsed<timing::guest_wait_ms;elapsed+=timing::probe_retry_ms){
+            const auto stamp=start+Ms(elapsed);
+            for(unsigned k=0;k<pending.size();++k){
+                auto& peer=pending[k];const auto before=peer.retry_attempts;
+                const bool durable=elapsed>=vault_ready[k],route=elapsed>=route_ready[k];
+                if(peer.next_attempt(stamp,durable,route)){
+                    CHECK(durable&&route&&peer.retry_attempts==before+1);
+                    if(!dials[k])first_dial[k]=elapsed;
+                    ++dials[k];
+                }else if(!durable||!route)CHECK(peer.retry_attempts==before);
+                CHECK(peer.retry_deadline==start+Ms(timing::guest_wait_ms));
+            }
+        }
+        for(unsigned k=0;k<pending.size();++k){
+            CHECK(dials[k]>0&&dials[k]==pending[k].retry_attempts&&dials[k]<=timing::total_attempts);
+            CHECK(!pending[k].next_attempt(pending[k].retry_deadline,true,true));
+        }
+        CHECK(first_dial[0]==120000&&first_dial[1]==26000&&first_dial[2]==160000);
+        CHECK(timing::credential_retry_delay_ms(1)==1000&&timing::credential_retry_delay_ms(2)==1000&&
+            timing::credential_retry_delay_ms(3)==10000&&timing::credential_retry_delay_ms(UINT32_MAX)==10000);
     }
     auto next=offer;next.token.serial=5;
     CHECK(origin.candidate(next,world)&&!origin.candidate(offer,world));
@@ -67,7 +103,7 @@ int main(){
     CHECK(!origin.candidate(travelled,world));
     travelled.campaign=campaign;
     const auto now=remote_join_menu::ResumeOrigin::Clock::time_point{}+std::chrono::seconds(1);
-    CHECK(origin.begin_retry(now)&&origin.next_attempt(now));
+    CHECK(origin.begin_retry(now)&&origin.next_attempt(now,true,true));
     const auto original_deadline=origin.retry_deadline;
     auto stale=next;CHECK(origin.candidate(stale,world));
     CHECK(origin.note_candidate(travelled,world,*member,now));
@@ -76,11 +112,11 @@ int main(){
     CHECK(origin.candidate(newer,world));
     auto retry=origin;
     CHECK(retry.begin_retry(now+std::chrono::seconds(10))&&retry.retry_deadline==original_deadline&&retry.retry_attempts==1);
-    CHECK(retry.next_attempt(now+std::chrono::seconds(10))&&retry.retry_attempts==2&&retry.note_candidate(newer,world,*member,now+std::chrono::seconds(10)));
+    CHECK(retry.next_attempt(now+std::chrono::seconds(10),true,true)&&retry.retry_attempts==2&&retry.note_candidate(newer,world,*member,now+std::chrono::seconds(10)));
     CHECK(!retry.candidate(travelled,world));
     remote_join_menu::ResumeOrigin replacement{"192.168.1.5",29860,newer,world,*member};
     CHECK(replacement.inherit_retry(retry,now+std::chrono::seconds(11))&&replacement.retry_deadline==original_deadline&&replacement.retry_attempts==2);
-    CHECK(!replacement.begin_retry(original_deadline)&&!replacement.next_attempt(original_deadline));
+    CHECK(!replacement.begin_retry(original_deadline)&&!replacement.next_attempt(original_deadline,true,true));
     replacement.reset_retry();
     CHECK(replacement.begin_retry(original_deadline)&&replacement.retry_deadline>original_deadline&&replacement.retry_attempts==0);
 

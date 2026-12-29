@@ -116,6 +116,34 @@ ordered(native,'bool cop_cover_callback(', 'FS.m_Flags.test(CLocatorAPI::flNeedR
     'bool cop_cover_name_current','shared_cover_kind(name)','void cop_shared_cover_roster','row.shared=false;row.allowed=false','bool cop_shared_cover_current')
 assert 'cop_shared_cover_roster(*roster)' in p and 'cop_shared_cover_current(*roster)' in p
 assert 'row.sheltered()' in p and 'row.unknown()' in p and 'cop_cover_name_current(row,*exact)' in p
+# Eight pure world story shelters: exact ordered conditions, actual native
+# actor-zero info registry, and reborrowed stock result (not new Lua call).
+assert 'SharedCoverKind {none,literal,alarm,squad,world_info}' in adapter
+assert 'std::array<WorldInfoCover,8> world_info_covers' in adapter
+assert 'local oxrmp_world_info_covers' in adapter
+ordered(adapter,'local function oxrmp_world_info_cover','oxrmp_cover_row','infop_check','check.name','check.required',
+    'local function oxrmp_shared_cover','oxrmp_world_info_covers[name]','math.floor(oxrmp_cover_pinned/8)%2')
+assert 'if(exact(5))lanes|=8' in installed
+ordered(native,'bool cop_cover_info_binding(','has_alife_info','lua_getupvalue(vm,helper,1)','"aa"',
+    'stock_alife_condition::binding::exact_binding','bool cop_cover_runtime','if(kind==K::world_info)return cop_cover_info_binding()')
+ordered(native,'std::optional<bool> cop_cover_info_result(','source=campaign_native::HostAgentSource::bind(*g_actor)',
+    'source->sim.graph().actor()','source->sim.registry(static_cast<CInfoPortionRegistry*>(nullptr))',
+    'registry.object(0,true)','m_known_info_registry->registry().objects_ptr()','canonical!=installed',
+    'g_actor->HasInfo','cop::evaluate_world_info')
+assert 'row.allowed==*actual' in native
+assert 'std::array<std::optional<bool>,5> ready' in native
+# Stock pairs(hides) can skip a candidate after table.remove. The captured
+# untouched full list includes the exact shape-only proof, not a purported
+# outcome. Native resolves it only for the reviewed shared-info recipe.
+ordered(adapter,"local bit=zone.condlist==nil and 1 or 0","if bit==0 and math.floor(oxrmp_cover_pinned/8)%2==1 then",
+    "oxrmp_world_info_covers[zone:name()]","oxrmp_world_info_cover(zone.condlist,recipe) then bit=4 end")
+ordered(native,"if(!row.shared&&!row.world_info_candidate)continue;","const bool pending=row.world_info_candidate;",
+    "if(pending&&kind==K::world_info&&*current)", "const auto actual=cop_cover_info_result(name);",
+    "row.shared=true;row.allowed=*actual;", "row.world_info_candidate=false;",
+    "if(!exact||!cop_cover_name_current(row,*exact)||!*current)")
+assert "mode=='4'" in read(a+'original_surge_shelter_roster.hpp')
+
+assert 'cop_cover_info_result(name)' in native
 print('PINNED_COP_SHARED_SHELTER_SOURCE_OK exact original globally independent alarm/squad/literal callback result, optional mounted pins and live closure origin/upvalue, actual per-owner cover geometry')
 # Original task UI stays stock; only a complete actual native cohort
 # may keep its cover marker when someone is provably exposed.
@@ -215,6 +243,44 @@ if args.scripts or args.configs:
         cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M);assert cond and cond.group(1).split(';',1)[0].strip()==truth
     block=config.split('[zat_surge_hide_b40]',1)[1].split('[',1)[0]
     cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M);assert cond and re.sub(r'\s+','',cond.group(1).split(';',1)[0])=='{=squad_exist(zat_b40_merc_squad)}false,true'
+    # Match the complete signed conditions, branch order and outcomes in
+    # native and Lua policy metadata independently against mounted retail bytes.
+    expected_info={}
+    safe={'zat_surge_hide_b103','zat_surge_hide_a23','zat_b22_stalker_medic_identified','zat_surge_hide_b38_down',
+          'jup_surge_hide_b207','jup_surge_hide_a10','jup_surge_hide_b205','pri_surge_hide_b303'}
+    for shelter in safe:
+        block=config.split('['+shelter+']',1)[1].split('[',1)[0]
+        cond=re.search(r'^condlist\s*=([^\r\n]*)',block,re.M)
+        assert cond
+        expected_info[shelter]=[]
+        for branch in cond.group(1).split(','):
+            m=re.fullmatch(r'\s*(?:\{([^}]*)\}\s*)?(true|false)\s*',branch);assert m,branch
+            expected_info[shelter].append((' '.join((m[1] or '').split()),m[2]=='true'))
+    static=adapter.split('world_info_covers{{',1)[1].split('}};',1)[0]
+    lua=adapter.split('local oxrmp_world_info_covers = {',1)[1].split('\n}',1)[0]
+    assert set(re.findall(r'\{"(\w+)",\{\{',static))==safe
+    assert set(re.findall(r'^\s*(\w+)=',lua,re.M))==safe
+    for name,rows in expected_info.items():
+        cpp_line=next(x for x in static.splitlines() if '"'+name+'"' in x)
+        lua_line=next(x for x in lua.splitlines() if name+'=' in x)
+        assert re.findall(r'\{"([^"]*)",(true|false)\}',cpp_line)==[(flags,str(result).lower()) for flags,result in rows],name
+        assert re.findall(r"\{'([^']*)','(true|false)'\}",lua_line)==[(flags,str(result).lower()) for flags,result in rows],name
+    # Every safe flag is actually referenced by authored world logic,
+    # including real physical door/lift predicates, and no player-personal
+    # inventory/pass or enemy disposition condlist is added.
+    assert not {'jup_surge_hide_a12','jup_surge_hide_b202','zat_surge_hide_b100'} & expected_info.keys()
+    with zipfile.ZipFile(args.configs) as z:
+        all_logic=[z.read(f).decode('cp1251') for f in z.namelist() if f.startswith('configs/scripts/') and f.endswith('.ltx')]
+        for rows in expected_info.values():
+            for flags,_ in rows:
+                for flag in flags.split():assert any(re.search(r'(?<![A-Za-z0-9_])'+flag[1:]+r'(?![A-Za-z0-9_])',text) for text in all_logic),flag
+    for name,rows in expected_info.items():
+        flags=sorted({flag[1:] for cond,_ in rows for flag in cond.split()})
+        for mask in range(1<<len(flags)):
+            current={flag for i,flag in enumerate(flags) if mask&(1<<i)}
+            observed=next((result for cond,result in rows if all((part[1:] in current)==(part[0]=='+') for part in cond.split())),None)
+            assert observed is not None
+    print('PRIVATE_COP_WORLD_INFO_COVER_OK eight shared story zones, exact complete stock conditions and independent live source')
     print('PRIVATE_COP_SHARED_COVER_ORACLE_OK exact original config and globally actor-independent stock condition scripts; no body copied')
     src=private['manager']
     chunks=dict(re.findall(r'inline constexpr std::string_view (\w+)=R"LUA\((.*?)\)LUA";',adapter,re.S))
@@ -269,7 +335,7 @@ if args.scripts or args.configs:
     assert 'if(db.actor and db.actor:alive())' in lines[final_line]
     shared_observed=[i for i,line in enumerate(lines) if 'oxrmp_cop_cover_result(self,' in line]
     assert len(shared_observed)==3 and all('local sect = xr_logic.pick_section_from_condlist' in lines[i-1] for i in shared_observed)
-    assert len(lines)==len(new.replace(b'local oxrmp_cover_pinned = 0',b'local oxrmp_cover_pinned = 7').decode('cp1251').splitlines())
+    assert len(lines)==len(new.replace(b'local oxrmp_cover_pinned = 0',b'local oxrmp_cover_pinned = 15').decode('cp1251').splitlines())
     assert sum('local cover, oxrmp_cop_raw = oxrmp_cop_lookup(self, function() return self:get_nearest_cover() end)' in x for x in lines)==2
     # New game, late join to a running host, and a stock load differ: a
     # loaded active manager must resume, a saved-spent one must not repeat.

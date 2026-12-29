@@ -72,7 +72,9 @@ int main(){
     CHECK(!sr::parse("17:1,17:0")&&!sr::parse("23:1,17:1")&&!sr::parse("17:2")&&!sr::parse("17:1,")&&!sr::parse("17:1, 23:0"));
     // Only the exact vanilla shared-world source may carry an observed
     // allowed/denied result. Generic AtmosFear still rejects both digits.
-    CHECK(!sr::parse("17:3")&&!sr::parse("17:4",true));
+    CHECK(!sr::parse("17:3")&&!sr::parse("17:4")&&!sr::parse("17:5",true));
+    const auto candidate=sr::parse("17:4",true);
+    CHECK(candidate&&candidate->rows[0].world_info_candidate&&candidate->rows[0].unknown()&&!candidate->rows[0].sheltered());
     const auto shared_cover=sr::parse("17:3,23:2,24:0,25:1",true);
     CHECK(shared_cover&&shared_cover->rows[0].sheltered()&&!shared_cover->rows[0].unknown());
     CHECK(shared_cover->rows[1].shared&&!shared_cover->rows[1].sheltered()&&!shared_cover->rows[1].unknown());

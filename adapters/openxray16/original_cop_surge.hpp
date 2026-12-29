@@ -22,11 +22,48 @@ inline constexpr std::array<NamedPin,7> cover_inputs{{
     {"_g.script",{23059,{{0x84,0x0c,0x15,0xba,0x7d,0x40,0xdc,0xaf,0xbf,0x67,0x5b,0x59,0xc4,0xa1,0x0f,0xc0,0x36,0x07,0x70,0xdb}},UINT64_C(0x161d673d2305c7bd)}},
     {"story_objects.script",{3609,{{0x76,0xb0,0x60,0xd3,0xba,0x36,0x80,0x1c,0x98,0x97,0x6a,0xfe,0xb0,0x95,0x9d,0x89,0x33,0x01,0x85,0x57}},UINT64_C(0x75ec31ef93313512)}}
 }};
-enum class SharedCoverKind {none,literal,alarm,squad};
+// Only reviewed shared world latch recipes; a personal access pass,
+// relation to bandits, item loss or actor-specific geometric test has no
+// general group meaning and remains unknown. The real original host
+// condlist still runs once. This metadata only validates its result.
+struct WorldInfoBranch{std::string_view flags;bool allowed;};
+struct WorldInfoCover{std::string_view name;std::array<WorldInfoBranch,4> branches;unsigned count;};
+inline constexpr std::array<WorldInfoCover,8> world_info_covers{{
+    {"zat_surge_hide_b103",{{{"+zat_b103_merc_task_done",true},{"",false}}},2},
+    {"zat_surge_hide_a23",{{{"+zat_a23_actor_used_access_card",true},{"",false}}},2},
+    {"zat_b22_stalker_medic_identified",{{{"+zat_b22_can_go_in",true},{"",false}}},2},
+    {"zat_surge_hide_b38_down",{{{"+zat_b38_lift_opened",true},{"",false}}},2},
+    {"jup_surge_hide_b207",{{{"-jup_b207_morgan_gived_depot -jup_b207_freedom_knows_about_depot -jup_b207_duty_knows_about_depot",false},{"",true}}},2},
+    {"jup_surge_hide_a10",{{{"+jup_a10_fals",true},{"+jup_a10_vano_give_task_end",true},{"-jup_a10_vano_give_task",false},{"",true}}},4},
+    {"jup_surge_hide_b205",{{{"+jup_b205_pass_code_valide",true},{"",false}}},2},
+    {"pri_surge_hide_b303",{{{"+pri_b303_door_closed",true},{"",false}}},2}
+}};
+inline const WorldInfoCover* world_info_cover(std::string_view name)noexcept{
+    for(const auto& row:world_info_covers)if(row.name==name)return &row;
+    return nullptr;
+}
+template<class Read>std::optional<bool> evaluate_world_info(const WorldInfoCover& recipe,Read&& read){
+    if(!recipe.count||recipe.count>recipe.branches.size())return {};
+    for(unsigned n=0;n<recipe.count;++n){
+        const auto& row=recipe.branches[n];auto rest=row.flags;bool match=true;unsigned checks=0;
+        while(!rest.empty()){
+            const auto space=rest.find(' ');const auto flag=rest.substr(0,space);
+            if(flag.size()<2||++checks>4||(flag[0]!='+'&&flag[0]!='-'))return {};
+            const auto value=read(flag.substr(1));if(!value)return {};
+            if(*value!=(flag[0]=='+'))match=false;
+            if(space==std::string_view::npos)break;
+            rest.remove_prefix(space+1);
+        }
+        if(match)return row.allowed;
+    }
+    return {};
+}
+enum class SharedCoverKind {none,literal,alarm,squad,world_info};
 inline SharedCoverKind shared_cover_kind(std::string_view name)noexcept{
     if(name=="zat_surge_hide_b100"||name=="zat_b103_surge_hide_2")return SharedCoverKind::literal;
     if(name=="zat_surge_hide_a2"||name=="jup_surge_hide_a6"||name=="jup_surge_hide_b41"||name=="pri_surge_hide_a16")return SharedCoverKind::alarm;
     if(name=="zat_surge_hide_b40")return SharedCoverKind::squad;
+    if(world_info_cover(name))return SharedCoverKind::world_info;
     return SharedCoverKind::none;
 }
 inline bool matches(const Pin& pin,std::string_view bytes,const Digest& digest)noexcept{
@@ -36,7 +73,7 @@ inline constexpr std::string_view cop_observer=R"LUA(
 local oxrmp_surge_watch, oxrmp_episode
 local oxrmp_sequence = 0
 local oxrmp_cover_pinned = 0
--- Actor-local flags/positions, random or effects-bearing condlists remain
+-- Other actor-local flags/positions, random or effects-bearing condlists remain
 -- unknown. The following finite world recipes are independent of actor.
 local oxrmp_alarm_covers = {zat_surge_hide_a2='zat_stalker_base_smart',jup_surge_hide_a6='jup_a6',jup_surge_hide_b41='jup_b41',pri_surge_hide_a16='pri_a16'}
 local oxrmp_literal_covers = {zat_surge_hide_b100='true',zat_b103_surge_hide_2='false'}
@@ -50,12 +87,43 @@ local function oxrmp_empty(t) return type(t)=='table' and getmetatable(t)==nil a
 local function oxrmp_cover_row(t, section)
     return oxrmp_cover_shape(t,{section=true,infop_check=true,infop_set=true}) and t.section==section and oxrmp_empty(t.infop_set)
 end
+local oxrmp_world_info_covers = {
+    zat_surge_hide_b103={{'+zat_b103_merc_task_done','true'},{'','false'}},
+    zat_surge_hide_a23={{'+zat_a23_actor_used_access_card','true'},{'','false'}},
+    zat_b22_stalker_medic_identified={{'+zat_b22_can_go_in','true'},{'','false'}},
+    zat_surge_hide_b38_down={{'+zat_b38_lift_opened','true'},{'','false'}},
+    jup_surge_hide_b207={{'-jup_b207_morgan_gived_depot -jup_b207_freedom_knows_about_depot -jup_b207_duty_knows_about_depot','false'},{'','true'}},
+    jup_surge_hide_a10={{'+jup_a10_fals','true'},{'+jup_a10_vano_give_task_end','true'},{'-jup_a10_vano_give_task','false'},{'','true'}},
+    jup_surge_hide_b205={{'+jup_b205_pass_code_valide','true'},{'','false'}},
+    pri_surge_hide_b303={{'+pri_b303_door_closed','true'},{'','false'}}
+}
+local function oxrmp_world_info_cover(list, recipe)
+    local keys={}
+    for i=1,#recipe do keys[i]=true end
+    if not oxrmp_cover_shape(list,keys) then return false end
+    for i,want in ipairs(recipe) do
+        local row=list[i]
+        if not oxrmp_cover_row(row,want[2]) or type(row.infop_check)~='table' or getmetatable(row.infop_check)~=nil then return false end
+        local required, k={}, 0
+        for sign,name in string.gmatch(want[1],'([+-])([%w_]+)') do
+            k=k+1;required[k]=true
+            local check=row.infop_check and row.infop_check[k]
+            if not oxrmp_cover_shape(check,{name=true,required=true}) or check.name~=name or
+               check.required~=(sign=='+') then return false end
+        end
+        if not oxrmp_cover_shape(row.infop_check,required) then return false end
+    end
+    return true
+end
 local function oxrmp_shared_cover(candidate, value)
     if oxrmp_cover_pinned==0 or (value~='true' and value~='false') then return nil end
     local name=candidate:name()
     local list=candidate.condlist
+    local world_info=oxrmp_world_info_covers[name]
     local literal=oxrmp_literal_covers[name]
-    if literal then
+    if world_info then
+        if math.floor(oxrmp_cover_pinned/8)%2~=1 or not oxrmp_world_info_cover(list,world_info) then return nil end
+    elseif literal then
         if oxrmp_cover_pinned%2~=1 then return nil end
         if not oxrmp_cover_shape(list,{[1]=true}) or not oxrmp_cover_row(list[1],literal) or not oxrmp_empty(list[1].infop_check) or value~=literal then return nil end
     else
@@ -111,6 +179,10 @@ local function oxrmp_cop_roster(manager, candidates)
             local id=zone:id()
             if type(id)~='number' or id<1 or id>=65535 or math.floor(id)~=id then return nil end
             local bit=zone.condlist==nil and 1 or 0
+            if bit==0 and math.floor(oxrmp_cover_pinned/8)%2==1 then
+                local recipe=oxrmp_world_info_covers[zone:name()]
+                if recipe and oxrmp_world_info_cover(zone.condlist,recipe) then bit=4 end
+            end
             if by[id]~=nil and (by[id]~=bit or not rawequal(objects[id],zone)) then return nil end
             if by[id]==nil then
                 if #ids>=64 then return nil end
@@ -198,12 +270,12 @@ inline constexpr std::string_view host_in=R"LUA(        if oxrmp_surge_watch the
 )LUA";
 inline constexpr std::string_view host_out=R"LUA(        if oxrmp_surge_watch then oxrmp_surge_watch.host_covered=false; oxrmp_surge_watch.nearest=cover_id end
 )LUA";
-constexpr int phase_native_line=420;
-constexpr int native_line=226,update_line=359,final_line=679;
-constexpr int loaded_ready_line=208,loaded_lookup_line=678,loaded_end_line=522;
+constexpr int phase_native_line=455;
+constexpr int native_line=261,update_line=394,final_line=714;
+constexpr int loaded_ready_line=243,loaded_lookup_line=713,loaded_end_line=557;
 // Exact appended stock task wrappers, validated against the installed
 // vanilla manager. They are read-only and never enter a surge damage lane.
-constexpr int task_native_line=935,task_descr_line=939,task_target_line=944;
+constexpr int task_native_line=970,task_descr_line=974,task_target_line=979;
 inline constexpr std::array<Insertion,20> additions{{
     {2995,UINT64_C(0xab49e134ce061f30),cop_observer},
     {3154,UINT64_C(0x3138d3178999248),capture},
@@ -227,7 +299,7 @@ inline constexpr std::array<Insertion,20> additions{{
     {21996,UINT64_C(0xb57ae9e5362a7305),host_out},
 }};
 inline std::optional<std::string> adapt(std::string_view source,const Digest& digest,unsigned cover_sources=0){
-    if(!matches(manager,source,digest)||cover_sources>7)return {};
+    if(!matches(manager,source,digest)||cover_sources>15)return {};
     std::string out;out.reserve(source.size()+cop_observer.size()+wrappers.size()+1024);std::size_t last=0;
     for(const auto& i:additions){
         if(i.offset<last||i.offset<16||i.offset+16>source.size()||
@@ -238,7 +310,7 @@ inline std::optional<std::string> adapt(std::string_view source,const Digest& di
             // installed source pins can switch the optional observer on.
             std::string enabled(i.text);const auto label=std::string_view("local oxrmp_cover_pinned = ");
             const auto at=enabled.find(label);if(at==std::string::npos||enabled[at+label.size()]!='0')return {};
-            enabled[at+label.size()]=static_cast<char>('0'+cover_sources);out+=enabled;
+            enabled.replace(at+label.size(),1,std::to_string(cover_sources));out+=enabled;
         }else out.append(i.text.data(),i.text.size());
         last=i.offset;
     }

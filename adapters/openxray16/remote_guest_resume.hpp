@@ -72,8 +72,8 @@ struct ResumeOrigin final {
         const auto start=retry_deadline-std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);
         return now<start+std::chrono::milliseconds(managed_rejoin_timing::remote_probe_offset_ms(retry_attempts));
     }
-    bool next_attempt(Clock::time_point now)noexcept{
-        if(!retry_live(now)||retry_attempts>=managed_rejoin_timing::total_attempts||waiting_probe_slot(now))return false;
+    bool next_attempt(Clock::time_point now,bool member_available,bool route_available)noexcept{
+        if(!member_available||!route_available||!retry_live(now)||retry_attempts>=managed_rejoin_timing::total_attempts||waiting_probe_slot(now))return false;
         ++retry_attempts;return true;
     }
     bool same_retry(const ResumeOrigin& b)const noexcept{

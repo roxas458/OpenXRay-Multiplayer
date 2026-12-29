@@ -49,8 +49,15 @@ void CGameTaskManager::SetActiveTask(CGameTask* task)''')
     # party predicate can only be borrowed while this actual root is being
     # evaluated, never during the subsequent SetTaskState/reward callback.
     change('GametaskManager.cpp','                ETaskState const state = obj.UpdateState();',
-           '''                ETaskState const state = [&]() {
+           '''                const auto oxrmp_completion=oxrmp::stock_task_grant::completion_begin(this,t,i);
+                ETaskState const state = [&]() {
                     const oxrmp::stock_task_party::Scope oxrmp_stock_task(this,t,i);
                     return obj.UpdateState();
                 }();''')
+    change('GametaskManager.cpp','''                if ((state == eTaskStateFail) || (state == eTaskStateCompleted))
+                    SetTaskState(t, state, i);''','''                if ((state == eTaskStateFail) || (state == eTaskStateCompleted))
+                {
+                    SetTaskState(t, state, i);
+                    oxrmp::stock_task_grant::completion_finish(oxrmp_completion,this,state==eTaskStateCompleted);
+                }''')
     return files

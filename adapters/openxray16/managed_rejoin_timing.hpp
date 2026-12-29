@@ -9,6 +9,14 @@ inline constexpr std::uint64_t host_export_ms=120000;
 inline constexpr std::uint64_t guest_wait_ms=300000;
 inline constexpr std::uint64_t probe_retry_ms=2000;
 inline constexpr unsigned per_candidate_attempts=15,total_attempts=60;
+// The exact admitted role may outlive a temporarily busy Windows
+// Credential Manager writer. Three fast attempts are followed by a low
+// frequency retry while that same authenticated actual owner remains alive.
+// No credentials from a retired or merely downloaded checkpoint are saved.
+inline constexpr unsigned credential_fast_attempts=3;
+constexpr std::uint64_t credential_retry_delay_ms(unsigned attempted)noexcept{
+    return attempted<credential_fast_attempts?1000:10000;
+}
 // A refused or briefly unavailable remote host can fail a probe immediately.
 // Preserve four quick LAN reconnect opportunities, but don't spend all 60
 // attempts before the allowed stock map load plus new common writer finish.

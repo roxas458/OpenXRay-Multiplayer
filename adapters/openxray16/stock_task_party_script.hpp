@@ -62,7 +62,7 @@ struct RewardRule{
     std::string_view absent_flag{},absent_text{};std::uint32_t absent_money{};
     unsigned source_dependency{};
 };
-inline constexpr std::array<RewardRule,9> rewards{{
+inline constexpr std::array<RewardRule,10> rewards{{
     {"zat_b14_learn_about_strange_occurrence","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_one},
     {"zat_b14_learn_about_strange_occurrence_by_stalkers","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_two},
     {"jup_b6_employ_stalkers","jupiter","jup_b6_employed_stalker_reward_taken","3000",3000},
@@ -77,7 +77,8 @@ inline constexpr std::array<RewardRule,9> rewards{{
     {"zat_b38_disappearance_stalkers","zaton","zat_b22_barmen_gave_reward","10000",10000,0,{},RewardWorld::source_shared,{},{},0,6},
     {"zat_b38_den_of_the_bloodsucker_inform_stalkers","zaton","zat_b38_den_of_the_bloodsucker_complete","5000",5000,0,{},RewardWorld::source_shared,{},{},0,6},
     {"jup_b212_jupiter_chimera_hunt","jupiter","jup_b212_jupiter_chimera_hunt_done","10000",10000,0,{},RewardWorld::source_shared,{},{},0,7},
-    {"jup_b209_hypotheses","jupiter","jup_b209_hypotheses_end","3000",3000,0,{},RewardWorld::source_shared,{},{},0,7}
+    {"jup_b209_hypotheses","jupiter","jup_b209_hypotheses_end","3000",3000,0,{},RewardWorld::source_shared,{},{},0,7},
+    {"jup_b19_airing_to_kopatci","jupiter","jup_b19_complete","6000",6000,0,{},RewardWorld::source_shared,{},{},0,7}
 }};
 inline bool reward_flag(std::string_view id)noexcept{for(const auto& r:rewards)if(r.flag==id)return true;return false;}
 inline constexpr std::size_t reward_begin=9034,reward_end=9088; // original stock money invocation, line 249

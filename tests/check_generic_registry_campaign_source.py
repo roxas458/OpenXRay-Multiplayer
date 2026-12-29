@@ -37,9 +37,18 @@ assert 'd.replacement->source.unlocks.empty()' in group and 'addition.source.unl
 assert 'd.story_additions[i].flag!=n.more_info[i]' in g and 'd.replacement->flag!=n.disable' in g
 assert 'registry_effect&&!registry_pure_effect(d)&&!registry_effect_current()' in a
 assert 'registry_expected_info=expected_sequence_info' in a and 'registry_expected_info=expected_removed_info' in a
-assert 'paid_flags->count(addition.flag)' in a and 'paid_flags->count(d->replacement->flag)' in a
+assert '!positive_paid(addition.flag)' in a and 'paid_flags->count(d->replacement->flag)' in a
 assert 'stock_registry_xml::paid_removal_flags(*text)' in a
 assert "paid_predicate_flags(source,'-')" in p
+# Incomplete sibling effects remain actual original graph mutations;
+# only independently proved reachable choices can open/commit.
+frame=g.split('inline bool registry_source_frame(',1)[1].split('// A genuine final',1)[0]
+assert 'if(effect==f.effects.end())continue;' in frame and 'expected_effects==f.effects.size()' in frame
+viable=g.split('static bool viable(',1)[1].split('std::optional<Offer> choices(',1)[0]
+assert 'if(n.next.empty())ok=!info_effect(n)||f.effects.count(n.id);' in viable
+assert '(!info_effect(*npc)||f.effects.count(npc->id))' in viable
+assert 'if(reply&&!equivalent_npc_reply(*reply,*n))return nullptr;' in g
+assert 'n&&viable(f,*n,memo)' in g
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as archive:

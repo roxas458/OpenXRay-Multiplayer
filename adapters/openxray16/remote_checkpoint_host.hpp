@@ -222,6 +222,11 @@ public:
                    !mounted_->current(scene_)||mounted_->witness().world!=source_->world||!new_admission_current()){
                     close(HostState::refused);return;
                 }
+                // Route may have disappeared while immutable image and
+                // mounted-content verification ran. Do NOT generate fresh
+                // invitations or attempt wildcard binds to a changed route.
+                // Returning admissions keep their existing bounded plan.
+                if(!checkpoint_host_ipv4(ip_.c_str())){if(resuming_)suspend();else close(HostState::refused);return;}
                 // Explicit owner action preserves previous durable members
                 // and fills only empty slots. A failed batch revokes just the
                 // newly enrolled, unpublished rows, never returning members.
@@ -241,10 +246,10 @@ public:
                     const bool existing_member=n<admitted.size();
                     auto invitation=existing_member?remote_member_auth::recover_host_invitation(source_->target,source_->campaign,admitted[n],true):
                         remote_member_auth::enroll_host(source_->target,source_->campaign,true);
-                    if(!invitation){close(HostState::refused);return;}
+                    if(!invitation){if(resuming_)suspend();else close(HostState::refused);return;}
                     invites_[n].emplace(std::move(*invitation));fresh_[n]=!existing_member;
                     auto approved=remote_member_auth::load(remote_member_auth::Role::host,source_->target,source_->campaign,invites_[n]->member,true);
-                    if(!approved){close(HostState::refused);return;}
+                    if(!approved){if(resuming_)suspend();else close(HostState::refused);return;}
                     for(const auto& previous:approved_)
                         if(previous->binding().player()==approved->binding().player()){close(HostState::refused);return;}
                     approved_.push_back(std::move(approved));
@@ -258,7 +263,14 @@ public:
                         native::publish_remote_checkpoint_listener(connection_,listener_life_->mark(),source_->target,
                             source_->campaign,source_->base,mounted_->witness().digest,std::move(bytes),source_life_->mark());
                 }catch(...){published=false;}
-                if(!published){close(HostState::refused);return;}
+                if(!published){
+                    // Actual exact route/bind may fail after verification.
+                    // Retry ONLY the previously authorized returning
+                    // members/newer sealed writer, within their original
+                    // resume deadline. close() destroys partial attachment
+                    // and never preserves a native role or old socket.
+                    if(resuming_)suspend();else close(HostState::refused);return;
+                }
                 state_=HostState::offering;checked_=Clock::now();checking_deadline_={};remember_resume_plan();resuming_=false;
             }
             if(state_==HostState::offering){
