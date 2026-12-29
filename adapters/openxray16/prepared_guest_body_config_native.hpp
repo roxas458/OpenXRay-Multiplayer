@@ -38,7 +38,7 @@ inline std::optional<NativeConfig> capture_local(){
     // Retail CoP maps its actual actor config to CActor via the original
     // registered two-sided script factory. Only read the body recipe here;
     // the prepared guest object remains the internally owned native CActor.
-    original_cop=(configured=="S_ACTOR"||configured=="S_ACTOR ")&&cls==xray::make_clsid("S_ACTOR")&&
+    original_cop=(configured=="S_ACTOR"||configured=="S_ACTOR ")&&cls==xray::make_clsid("S_ACTOR ")&&
         g_object_factory&&g_object_factory->OXRMP_MatchesScriptPair(cls,"CActor","se_actor.se_actor","script_actor");
 #endif
     if(!native&&!original_cop)return {};

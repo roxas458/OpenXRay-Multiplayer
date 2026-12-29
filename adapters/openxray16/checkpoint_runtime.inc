@@ -6,6 +6,7 @@
 #include "GameTask.h"
 #include "GametaskManager.h"
 #include "xrServerEntities/clsid_game.h"
+#include "stock_story_actor_identity.hpp"
 #include "checkpoint_options.hpp"
 #include "checkpoint_transport.hpp"
 #include "oxrmp/checkpoint_state.hpp"
@@ -89,7 +90,7 @@ std::optional<native_arrival_writer::Live> arrival_live(){
        !Level().Server||!smart_cast<game_sv_Single*>(Level().Server->GetGameState())||g_actor->ID()!=0)return {};
     auto& host=*Level().Server;auto& sim=ai().alife();
     auto* story=sim.graph().actor();const auto* graph=ai().get_game_graph();const auto* local=host.GetServerClient();
-    if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!graph||!local||!local->flags.bLocal||!local->flags.bConnected||
+    if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||!graph||!local||!local->flags.bLocal||!local->flags.bConnected||
        host.ID_to_client(local->ID)!=local||!story->owner||story->owner!=local||story->owner->owner!=story||story->ID!=0||story->ID_Parent!=UINT16_MAX||story->ID_Phantom!=UINT16_MAX||
        story->m_holderID!=UINT16_MAX||!story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->s_flags.is(M_SPAWN_OBJECT_PHANTOM)||!story->can_save()||!story->g_Alive()||
        Level().Objects.net_Find(story->ID)!=g_actor||host.ID_to_entity(story->ID)!=story||sim.objects().object(story->ID,true)!=story||

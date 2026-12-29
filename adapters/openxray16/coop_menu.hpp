@@ -12,6 +12,7 @@
 #include "checkpoint_options.hpp"
 #include "menu_text.hpp"
 #include "peer_name_edit.hpp"
+#include "coop_menu_widgets.hpp"
 #include "peer_identity_native.hpp"
 #include "runtime_api.hpp"
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
@@ -47,6 +48,8 @@ class Dialog final: public CUIDialogWnd {
     CUIEditBox *ip_,*port_,*nick_;
     CUI3tButton *host_,*join_,*solo_,*back_,*shared_,*apply_,*mode_;
     CUIStatic *status_,*latency_,*help_,*map_assets_,*world_assets_,*title_,*keys_;
+    CUIStatic *frame_,*subtitle_,*ip_label_,*port_label_,*nick_label_,*nick_hint_;
+    CUI3tButton* lab_button_=nullptr; // optional explicit legacy probe surface
     bool probe_controls_=false,map_present_=false;
     std::uint64_t guid_job_=0;
     CUI3tButton* surface_=nullptr;
@@ -82,27 +85,82 @@ class Dialog final: public CUIDialogWnd {
     dropin_menu::Result shown_=dropin_menu::Result::off;
     std::chrono::steady_clock::time_point next_stats_{};
     CUIStatic* label(float x,float y,float w,float h,const char* text,u32 color,bool title=false) {
-        auto* s=xr_new<CUIStatic>("OXRMP label");
+        auto* s=xr_new<MenuLabel>(title);
         s->SetAutoDelete(true); AttachChild(s);
         s->SetWndPos({x,y}); s->SetWndSize({w,h}); s->TextureOff();
         s->SetFont(title?UI().Font().pFontGraffiti32Russian:UI().Font().pFontLetterica18Russian);
+        s->SetTextComplexMode(true); s->TextItemControl()->SetColoringMode(false);
         s->SetTextColor(color); s->SetVTextAlignment(valCenter); s->SetText(text); s->Enable(false);
         return s;
     }
     CUIEditBox* edit(float x,float y,float w,bool name=false) {
-        CUIEditBox* e=name?static_cast<CUIEditBox*>(xr_new<NameEdit>()):xr_new<CUIEditBox>(); e->SetAutoDelete(true); AttachChild(e);
+        CUIEditBox* e=name?static_cast<CUIEditBox*>(xr_new<MenuEdit<NameEdit>>()):static_cast<CUIEditBox*>(xr_new<MenuEdit<CUIEditBox>>()); e->SetAutoDelete(true); AttachChild(e);
         // Allow extra input so invalid suffixes are rejected, not silently truncated to a valid endpoint.
         e->Init(64); e->InitCustomEdit({x,y},{w,25});
         e->InitTexture("ui_inGame2_edit_box_1",false);
-        e->SetTextOffset(6,0); e->SetFont(UI().Font().pFontLetterica18Russian); e->SetTextColor(0xffeee6ce);
+        e->SetTextOffset(6,0); e->SetFont(UI().Font().pFontLetterica18Russian); e->SetTextColor(0xffeee6ce);e->SetVTextAlignment(valCenter);
         return e;
     }
     CUI3tButton* button(float x,float y,float w,const char* text) {
-        auto* b=xr_new<CUI3tButton>(); b->SetAutoDelete(true); AttachChild(b);
+        auto* b=xr_new<MenuButton>(); b->SetAutoDelete(true); AttachChild(b);
         b->InitButton({x,y},{w,28}); b->InitTexture("ui_inGame2_Mp_bigbuttone",false);
         b->SetFont(UI().Font().pFontLetterica18Russian); b->SetTextAlignment(CGameFont::alCenter);
+        b->SetTextComplexMode(true); b->TextItemControl()->SetColoringMode(false);
         b->SetVTextAlignment(valCenter); b->SetText(text); b->SetTextColor(0xffe6ddc8);
         b->SetStateTextColor(0xffffd990,S_Highlighted); return b;
+    }
+    static void place(CUIWindow* w,layout::Rect r){if(w&&r.w){w->SetWndPos({r.x,r.y});w->SetWndSize({r.w,r.h});}}
+    static void place(CUI3tButton* w,layout::Rect r){if(w&&r.w){w->SetWndPos({r.x,r.y});w->SetWidth(r.w);w->SetHeight(r.h);}}
+    static void place(CUIEditBox* w,layout::Rect r){if(w&&r.w)w->InitCustomEdit({r.x,r.y},{r.w,r.h});}
+    void layout_controls(){
+        bool remote=false,admission=false;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        remote=remote_panel_==1||remote_panel_==2;
+        // Admission controls may be provided by the optional explicit host
+        // approval lane. Their own provider still owns visibility and input.
+#if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
+        admission=remote_panel_==2&&admission_label_&&admission_label_->IsShown();
+#endif
+        const bool show_join=!remote&&(entry_==Entry::join||entry_==Entry::continue_campaign);
+        join_->Show(show_join);join_->Enable(show_join);
+        const bool show_host=entry_==Entry::continue_campaign||(remote_panel_!=2&&entry_==Entry::create);
+        host_->Show(show_host);host_->Enable(show_host);
+#endif
+        const bool auxiliary=remote||(lab_button_&&lab_button_->IsShown());
+        const auto g=layout::geometry(float(Device.dwWidth),float(Device.dwHeight),entry_==Entry::settings,auxiliary,admission);
+        place(frame_,g.panel);place(title_,g.title);place(subtitle_,g.subtitle);place(shared_,g.shared);place(mode_,g.mode);
+        if(shared_->IsShown()&&!mode_->IsShown())place(shared_,{g.shared.x,g.shared.y,g.shared.w+g.gap+g.mode.w,g.shared.h});
+        place(ip_label_,g.ip_label);place(port_label_,g.port_label);place(ip_,g.ip);place(port_,g.port);
+        place(nick_label_,g.nick_label);place(nick_,g.nick);place(apply_,g.apply);place(nick_hint_,g.nick_hint);
+        place(world_assets_,g.world);place(map_assets_,g.map);place(help_,g.help);place(status_,g.status);
+#if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
+        // Transfer-progress labels belong to the cold guest. The live host
+        // has this distinct whole row for the optional connection policy.
+        const bool show_policy=remote_panel_==2&&admission_mode_&&admission_mode_->IsShown();
+        map_assets_->Show(!show_policy);map_assets_->Enable(false);
+        if(show_policy)place(admission_mode_,g.map);
+#endif
+        if(lab_button_&&lab_button_->IsShown()&&!remote)place(lab_button_,g.aux);
+        std::array<CUI3tButton*,3> primary{};unsigned actions=0;
+        for(auto* b:{host_,join_,solo_})if(b->IsShown())primary[actions++]=b;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        if(remote){
+            primary[actions++]=remote_button_;
+            if(!displayed_saved_members_.empty()){
+                const auto n=static_cast<unsigned>(displayed_saved_members_.size());
+                for(unsigned i=0;i<n&&i<saved_choice_buttons_.size();++i)place(saved_choice_buttons_[i],g.split(g.aux,i,n));
+            }else if(invite_button_->IsShown()&&saved_member_button_->IsShown()){
+                place(saved_member_button_,g.split(g.aux,0,2));place(invite_button_,g.split(g.aux,1,2));
+            }else if(invite_button_->IsShown())place(invite_button_,g.aux);
+            else if(saved_member_button_->IsShown())place(saved_member_button_,g.aux);
+#if defined(OXRMP_MENU_EXPLICIT_ADMISSION_CONTROLS)
+            if(admission){place(admission_label_,g.admission);place(admission_accept_,g.split(g.admission_buttons,0,2));place(admission_reject_,g.split(g.admission_buttons,1,2));}
+#endif
+        }
+#endif
+        primary[actions++]=back_;
+        for(unsigned n=0;n<actions;++n)place(primary[n],g.split(g.actions,n,actions));
+        place(latency_,g.latency);place(keys_,g.keys);
     }
     void release_edit() {
         if(auto* e=GetKeyboardCapturer()) {
@@ -534,31 +592,30 @@ public:
     Dialog():CUIDialogWnd("OXRMP cooperative setup") {
         m_bWorkInPause=true;
         SetWndPos({0,0}); SetWndSize({1024,768});
-        auto* bg=xr_new<CUIStatic>("OXRMP frame");
-        bg->SetAutoDelete(true); AttachChild(bg); bg->SetWndPos({182,148}); bg->SetWndSize({660,505});
-        bg->SetStretchTexture(true); bg->InitTexture("ui_inGame2_main_window_small",false); bg->Enable(false);
-        title_=label(226,184,570,40,menu_text::title(ru_),0xffeee3c5,true);
-        shared_=button(518,191,274,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
-        label(226,227,275,22,menu_text::subtitle(ru_),0xffb5aa90);
-        mode_=button(518,225,274,menu_text::mode(ru_,false));
-        label(226,264,285,23,menu_text::ip(ru_),0xffd5cdbb);
-        label(540,264,200,23,menu_text::port(ru_),0xffd5cdbb);
-        ip_=edit(226,290,285); port_=edit(540,290,190);
-        label(226,323,280,23,menu_text::nickname(ru_),0xffd5cdbb);
-        nick_=edit(226,348,285,true);apply_=button(540,347,190,menu_text::apply_name(ru_));
-        label(226,377,560,20,menu_text::nick_hint(ru_),0xffbeb49e);
-        world_assets_=label(226,405,575,24,menu_text::localhost(ru_),0xffe0d9c8);
-        map_assets_=label(226,430,575,24,menu_text::lan(ru_),0xffe0d9c8);
-        help_=label(226,455,575,24,menu_text::world(ru_),0xffe0d9c8);
-        status_=label(226,490,580,30,"",0xffe9cf95);
-        host_=button(225,532,178,menu_text::host(ru_)); join_=button(420,532,178,menu_text::client(ru_));
-        solo_=button(615,532,178,menu_text::solo(ru_)); back_=button(615,569,178,menu_text::back(ru_));
-        latency_=label(226,570,370,23,"",0xffbeb49e);
-        keys_=label(226,609,580,20,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
+        frame_=xr_new<MenuFrame>();frame_->SetAutoDelete(true);AttachChild(frame_);
+        frame_->SetStretchTexture(true);frame_->InitTexture("ui_inGame2_main_window_small",false);frame_->Enable(false);
+        title_=label(0,0,1,1,menu_text::title(ru_),0xffeee3c5,true);title_->SetTextAlignment(CGameFont::alCenter);
+        shared_=button(0,0,1,checkpoint_options::shared()?menu_text::checkpoints_on(ru_):menu_text::checkpoints_off(ru_));
+        subtitle_=label(0,0,1,1,menu_text::subtitle(ru_),0xffb5aa90);subtitle_->SetTextAlignment(CGameFont::alCenter);
+        mode_=button(0,0,1,menu_text::mode(ru_,false));
+        ip_label_=label(0,0,1,1,menu_text::ip(ru_),0xffd5cdbb);
+        port_label_=label(0,0,1,1,menu_text::port(ru_),0xffd5cdbb);
+        ip_=edit(0,0,1);port_=edit(0,0,1);
+        nick_label_=label(0,0,1,1,menu_text::nickname(ru_),0xffd5cdbb);
+        nick_=edit(0,0,1,true);apply_=button(0,0,1,menu_text::apply_name(ru_));
+        nick_hint_=label(0,0,1,1,menu_text::nick_hint(ru_),0xffbeb49e);
+        world_assets_=label(0,0,1,1,menu_text::localhost(ru_),0xffe0d9c8);
+        map_assets_=label(0,0,1,1,menu_text::lan(ru_),0xffe0d9c8);
+        help_=label(0,0,1,1,menu_text::world(ru_),0xffe0d9c8);
+        status_=label(0,0,1,1,"",0xffe9cf95);
+        host_=button(0,0,1,menu_text::host(ru_));join_=button(0,0,1,menu_text::client(ru_));
+        solo_=button(0,0,1,menu_text::solo(ru_));back_=button(0,0,1,menu_text::back(ru_));
+        latency_=label(0,0,1,1,"",0xffbeb49e);
+        keys_=label(0,0,1,1,dropin_menu::opted_in()?dropin_menu::probe_keys(ru_):menu_text::keys(ru_),0xffbeb49e);
         if(dropin_menu::opted_in()){
             latency_->Show(false);map_assets_->SetText("");world_assets_->SetText("");
             probe_controls_=true;join_->SetText(dropin_menu::probe_label(ru_));
-            auto* unavailable=button(225,569,373,dropin_menu::load_label(ru_));
+            auto* unavailable=button(0,0,1,dropin_menu::load_label(ru_));lab_button_=unavailable;
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
             local_surface_button_=unavailable;
 #endif
@@ -578,12 +635,12 @@ public:
             }else help_->SetText(dropin_menu::disabled_reason(ru_));
         }
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-        remote_button_=button(225,569,373,remote_join_menu::check_label(ru_));
-        invite_button_=button(540,430,190,remote_join_menu::paste_label(ru_));
-        saved_member_button_=button(225,430,300,remote_join_menu::saved_label(ru_));
+        remote_button_=button(0,0,1,remote_join_menu::check_label(ru_));
+        invite_button_=button(0,0,1,remote_join_menu::paste_label(ru_));
+        saved_member_button_=button(0,0,1,remote_join_menu::saved_label(ru_));
         saved_member_button_->Show(false);saved_member_button_->Enable(false);
         for(unsigned n=0;n<saved_choice_buttons_.size();++n){
-            auto* row=button(225.f+175.f*n,430,165,"");
+            auto* row=button(0,0,1,"");
             row->Show(false);row->Enable(false);saved_choice_buttons_[n]=row;
         }
         remote_button_->Show(false);remote_button_->Enable(false);
@@ -640,14 +697,15 @@ public:
                     static_surface::spectator_requested()?
                     dropin_menu::spectator_result(static_surface::last()==static_surface::Outcome::spectator_closed,ru_):
                     dropin_menu::surface_result(static_surface::last()==static_surface::Outcome::loaded,ru_));
+            layout_controls();
         }
     }
     void Update() override { CUIDialogWnd::Update();
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
         tick_remote();
-        if(remote_panel_)return;
+        if(remote_panel_){layout_controls();return;}
 #endif
-        tick_probe();refresh();if(!probe_controls_)refresh_stats(); }
+        tick_probe();refresh();if(!probe_controls_)refresh_stats();layout_controls(); }
     void SendMessage(CUIWindow* from,s16 msg,void* data=nullptr) override {
         if(msg==BUTTON_CLICKED) {
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
@@ -748,17 +806,23 @@ public:
             switch(key) {
             case SDL_SCANCODE_ESCAPE: HideDialog(); return true;
             case SDL_SCANCODE_TAB: {
-                auto* next=GetKeyboardCapturer()==ip_?port_:(GetKeyboardCapturer()==port_?nick_:ip_);
-                release_edit(); next->CaptureFocus(true); return true;
+                const auto* current=GetKeyboardCapturer();const bool reverse=(SDL_GetModState()&KMOD_SHIFT)!=0;
+                auto* next=reverse?(current==nick_?port_:(current==port_?ip_:nick_)):
+                    (current==ip_?port_:(current==port_?nick_:ip_));
+                release_edit();next->CaptureFocus(true);return true;
             }
-            case SDL_SCANCODE_F1: submit(Role::host); return true;
-            case SDL_SCANCODE_F2: submit(Role::client); return true;
-            case SDL_SCANCODE_F3: submit(Role::solo); return true;
+            case SDL_SCANCODE_F1: if(host_->IsShown()&&host_->IsEnabled())SendMessage(host_,BUTTON_CLICKED);return true;
+            case SDL_SCANCODE_F2:
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+                if(remote_panel_==1){if(remote_button_->IsShown()&&remote_button_->IsEnabled())SendMessage(remote_button_,BUTTON_CLICKED);return true;}
+#endif
+                if(join_->IsShown()&&join_->IsEnabled())SendMessage(join_,BUTTON_CLICKED);return true;
+            case SDL_SCANCODE_F3: if(solo_->IsShown()&&solo_->IsEnabled())SendMessage(solo_,BUTTON_CLICKED);return true;
             case SDL_SCANCODE_F4:
 #if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
-                remote_controls();if(remote_panel_==1){start_remote_guest();return true;}
+                if(remote_panel_==1){if(remote_button_->IsShown()&&remote_button_->IsEnabled())SendMessage(remote_button_,BUTTON_CLICKED);return true;}
 #endif
-                if(probe_controls_){start_probe();return true;}break;
+                if(probe_controls_&&join_->IsShown()&&join_->IsEnabled())SendMessage(join_,BUTTON_CLICKED);return true;
             }
         }
         return CUIDialogWnd::OnKeyboardAction(key,event);
@@ -772,15 +836,17 @@ public:
 #include "menu_entry.hpp"
 #include "ui/UIMMShniaga.h"
 namespace oxrmp::coop_menu {
-namespace { Dialog* dialog=nullptr; CUIMMShniaga* underlying=nullptr; }
+namespace { Dialog* dialog=nullptr; CUIMMShniaga* underlying=nullptr; bool root_shown{},root_enabled{}; }
 const char* entry_text() { return menu_text::title(russian()); }
 const char* submenu_text(unsigned row) { return menu_text::coop_entry(russian(),row); }
 void open(CUIMMShniaga& menu,Entry entry) {
     if(!dialog) dialog=xr_new<Dialog>();
     if(dialog->IsShown()) return;
     dialog->set_entry(entry);
-    underlying=&menu; underlying->SetVisibleMagnifier(false);
+    underlying=&menu;root_shown=menu.IsShown();root_enabled=menu.IsEnabled();
+    underlying->SetVisibleMagnifier(false);underlying->Show(false);
     MainMenu()->StartDialog(dialog,false);
+    if(!dialog->IsShown())restore_root();
 }
 inline void finish_host_route(Dialog& d,Entry entry) {
     auto* menu=underlying;
@@ -792,7 +858,7 @@ inline void finish_host_route(Dialog& d,Entry entry) {
     else if(entry==Entry::create&&!g_pGameLevel)menu->ShowPage(CUIMMShniaga::epi_new_game);
 }
 inline void restore_root() {
-    if(underlying) { underlying->SetVisibleMagnifier(true); underlying=nullptr; }
+    if(underlying) { underlying->Show(root_shown);underlying->Enable(root_enabled);underlying->SetVisibleMagnifier(root_shown);underlying=nullptr; }
 }
 inline void clear_dialog() {
     if(dialog) { dialog->HideDialog(); restore_root(); xr_delete(dialog); }

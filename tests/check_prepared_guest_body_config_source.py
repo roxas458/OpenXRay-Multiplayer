@@ -41,6 +41,7 @@ def main():
     # the registered CActor server/client tuple, without constructing it.
     for key in ('#include "object_factory.h"','OXRMP_SCRIPT_PAIR_WITNESS_PRESENT','"S_ACTOR"','"CActor","se_actor.se_actor","script_actor"','OXRMP_MatchesScriptPair'):
         assert key in native,key
+    assert 'xray::make_clsid("S_ACTOR ")' in native and 'make_clsid(const char(&str)[9])' in stock("xrCore/clsid.h")
     if a.private_input:
         with zipfile.ZipFile(a.private_input/'configs.zip') as archive:
             ini=archive.read('configs/creatures/actor.ltx').decode('cp1251')

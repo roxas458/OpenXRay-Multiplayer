@@ -20,4 +20,13 @@ life=(r/'tools/patch_native_guest_lifecycle.py').read_text()
 order(life,'if sig == "void CALifeStorageManager::save(NET_Packet& net_packet)"','prepare_remote_host_save(net_packet)', 'finish_remote_host_save()', 'engine_before')
 runtime=(a/'runtime_impl.hpp').read_text()
 order(runtime,'remote_join_menu::host_transfer().visit_native_owner(', 'remote_pending::native_owner().update(', 'return owned;', 'try_deferred_stock_save()', 'try_remote_late_enrollment()')
+# Stage-specific diagnostic at original server packet, empty/live custody
+# handoff, first writer and exact common publication. Rate-limit repeated
+# owner-frame waiting logs; never manufacture local success feedback.
+for evidence in ('report_save_gate("packet/local actor sender")','report_save_gate("prepare/native custody")',
+                 'report_save_gate("first/actor identity or owner")','report_save_gate("complete/owner or image")',
+                 'report_save_gate("serialize/source facts")','report_save_gate("serialize/world witness")',
+                 'OXRMP shared checkpoint gate: %s'):
+    assert evidence in rb,evidence
+assert 'if(!stage||!menu_host_package_requested()' in rb
 print('REMOTE_STOCK_SAVE_RETRY_SOURCE_OK actual local sender and stock request, verified deferred UI, exact detached custody retry, distinct immutable packet writer edition')

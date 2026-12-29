@@ -250,7 +250,7 @@ std::optional<save_world_witness::Scope> menu_fresh_scope(){
        !party_rollback::impl::safe_save()||!native::companion_authority().open()||!Level().Server||!g_actor||g_actor->ID()!=0)return {};
     const auto scope=party_rollback::host_writer_scope();if(!scope.valid()||scope.actor!=0||scope.members.size()!=1)return {};
     auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
-    if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+    if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||!local||
        !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
        !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story)return {};
     return scope;

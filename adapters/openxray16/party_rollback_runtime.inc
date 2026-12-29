@@ -2,6 +2,7 @@
 #include "party_rollback_hooks.hpp"
 #include "stock_save_request.hpp"
 #include "stock_route_autosave.hpp"
+#include "stock_story_actor_identity.hpp"
 #include "remote_host_campaign.hpp"
 #include "host_epoch_owner.hpp"
 #include "menu_host_route.hpp"
@@ -247,6 +248,16 @@ std::uint32_t baseline_sequence=0; // process-local monotonic generation; never 
 std::uint32_t ticket_id=0;
 std::uint64_t now(){return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
     std::chrono::steady_clock::now().time_since_epoch()).count());}
+// A genuine first host save may fail before it ever receives a native
+// completion callback. Retain the exact local gate in xray_*.log without
+// exposing paths, profile credentials, packet content, or faking success.
+void report_save_gate(const char* stage)noexcept{
+    if(!stage||!menu_host_package_requested()||dropin_local::opt_in())return;
+    static thread_local const char* previous=nullptr;static thread_local std::uint64_t at=0;
+    const auto t=now();if(previous&&std::strcmp(previous,stage)==0&&t>=at&&t-at<2000)return;
+    previous=stage;at=t;Msg("! OXRMP shared checkpoint gate: %s",stage);
+}
+bool save_refused(const char* stage)noexcept{report_save_gate(stage);return false;}
 std::filesystem::path directory(){
     string_path local;FS.update_path(local,"$game_saves$","oxrmp.local");convert_path_separators(local);
     return std::filesystem::path(local).parent_path();
@@ -587,7 +598,7 @@ bool prepare_menu_host_epoch(const party_profile::World& world,const char* level
             // have completed the original marked load; not a guessed save
             // name or a received candidate. No credential lookup occurs.
             auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
-            if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||story->ID!=0||
+            if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||story->ID!=0||
                !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!local||!local->flags.bLocal||!local->flags.bConnected||
                host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
                Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story||Level().CurrentControlEntity()!=g_actor)return false;
@@ -633,7 +644,7 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travel
         const auto transfer=host_package_directory();
         if(!owner.valid()||!loaded||!g_pGameLevel||owner.actor!=0||owner.members.size()!=1||!dropin_local::io::separate(transfer,directory()))return {};
         auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
-        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||!local->flags.bLocal||
+        if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||!local||!local->flags.bLocal||
            !local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story)return {};
@@ -699,7 +710,7 @@ bool stock_local_actor_sender(std::uint32_t sender)noexcept{
            !engine()||!g_actor||g_actor->ID()!=0||!g_actor->g_Alive()||g_actor->GetfHealth()<=0.f||
            !Level().Server||!matching_host_actor())return false;
         auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
-        return story&&typeid(*story)==typeid(CSE_ALifeCreatureActor)&&story->m_tClassID==CLSID_OBJECT_ACTOR&&local&&
+        return story&&stock_story_actor_identity::exact(*g_actor,*story)&&local&&
             local->ID.value()==sender&&local->flags.bLocal&&local->flags.bConnected&&host.ID_to_client(local->ID)==local&&
             story->owner==local&&story->owner->owner==story&&story->ID==0&&story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
             Level().Objects.net_Find(0)==g_actor&&host.ID_to_entity(0)==story&&sim.objects().object(0,true)==story;
@@ -741,16 +752,18 @@ bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
     if(!menu_host_package_requested()||dropin_local::opt_in()||pristine_unbound_stock_save())return true; // original untouched stock/legacy mode
     stock_save_result.reset(); // every actual local packet gets its own observed completion
     try{
-        if(!native::is_host()||!native::shared_campaign()||!stock_local_actor_sender(sender)||packet.inistream)return false;
+        if(!native::is_host()||!native::shared_campaign())return save_refused("packet/host campaign not ready");
+        if(!stock_local_actor_sender(sender)){report_save_gate("packet/local actor sender");return false;}
+        if(packet.inistream)return save_refused("packet/not native binary save");
         const auto start=packet.r_tell(),n=packet.r_elapsed();
-        if(start>packet.B.count||n>packet.B.count-start)return false;
+        if(start>packet.B.count||n>packet.B.count-start)return save_refused("packet/bounds");
         const auto value=stock_save_request::decode(packet.B.data+start,n);
-        if(!value||!FS.path_exist("$game_saves$"))return false;
-        if(stock_route_autosave::remote_capture_required()&&!stock_route_autosave::owns_slot(value->slot))return false;
+        if(!value||!FS.path_exist("$game_saves$"))return save_refused("packet/slot or save directory");
+        if(stock_route_autosave::remote_capture_required()&&!stock_route_autosave::owns_slot(value->slot))return save_refused("packet/route slot mismatch");
         const auto* path=FS.get_path("$game_saves$")->m_Path;
-        if(!path||std::strlen(path)+value->slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return false;
+        if(!path||std::strlen(path)+value->slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return save_refused("packet/local save path bounds");
         const auto history=native_reader_world();const auto world=campaign_world::capture();const auto t=now();
-        if(!history.scene||!history.load||!world.valid()||stock_save_serial==UINT64_MAX)return false;
+        if(!history.scene||!history.load||!world.valid()||stock_save_serial==UINT64_MAX)return save_refused("packet/scene, reader or world identity");
         if(stock_route_autosave::physical_replay_active()){
             // Exactly this original physical on_use's duplicate stock save
             // packet may acknowledge its already verified pre-use writer.
@@ -772,7 +785,7 @@ bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
             if(local_stock_save->request.value.slot!=value->slot)queue_stock_save(std::move(request));
             return false;
         }
-        if(r.managed_frozen||recovery_required()||checkpoints::travel_active()||native::ordinary_host_pending())return false;
+        if(r.managed_frozen||recovery_required()||checkpoints::travel_active()||native::ordinary_host_pending())return save_refused("packet/recovery or route busy");
         local_stock_save.emplace(LocalStockSave{&packet,std::move(request)});
         stock_route_autosave::observe_packet(local_stock_save->request.value.slot,local_stock_save->request.serial);
         return true;
@@ -809,11 +822,12 @@ bool prepare_remote_host_save_now() noexcept{
         // not an admission/readiness grant; actual typed effects remain gated.
         r.remote_packet_owner=true;
         struct EndPreparation{bool keep{};~EndPreparation(){if(!keep)finish_remote_host_save();}} end;
-        if(native_checkpoint_inputs_blocked(false,true)||!native_custody_clear()||pending_inventory::managed_requested()||
-           pending_inventory::route_enabled()||!native::session_ready()||!native::sync_members().empty())return false;
+        if(native_checkpoint_inputs_blocked(false,true))return save_refused("prepare/native action interlock");
+        if(!native_custody_clear()){report_save_gate("prepare/native custody");return false;}
+        if(pending_inventory::managed_requested()||pending_inventory::route_enabled()||!native::session_ready()||!native::sync_members().empty())return save_refused("prepare/wrong host ownership lane");
         const auto transfer=host_package_directory();
         const auto owner=host_writer_scope();const auto history=native_reader_world();
-        if(!owner.valid()||owner.members.size()!=1||owner.actor!=0||!history.scene||!history.load)return false;
+        if(!owner.valid()||owner.members.size()!=1||owner.actor!=0||!history.scene||!history.load)return save_refused("prepare/owner or reader scope");
         if(stock_route_autosave::remote_capture_required()&&(!r.package||remote_save_retry))return false;
         if(!r.package){
             if(remote_save_retry){
@@ -823,12 +837,12 @@ bool prepare_remote_host_save_now() noexcept{
             }
             // New unmarked host or actual completed dormant reader. Let the
             // existing exclusive loaded-group provider verify at stock write.
-            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return false;
+            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return save_refused("prepare/empty host native owner not retired");
             end.keep=true;return true;
         }
         if(transfer.empty())return false;
         if(menu_host_route::no_private_members(transfer)){
-            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return false;
+            if(!private_owner_retired()||native_guest_host_runtime::remote_manual_load_required())return save_refused("prepare/empty host native owner not retired");
             end.keep=true;return true; // new pristine host only
         }
         const auto both=host_live_package_proof();if(!both)return false;
@@ -1127,7 +1141,7 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
             const auto world=campaign_world::capture();const auto* label=menu_session::launch_value("OXRMP_MANIFEST");
             if(!label||!party_profile::label_ok(label)||native::campaign_manifest()!=party_profile::manifest(world,label))return {};
             const auto allocated=remote_host_campaign::create(directory(),world,label);
-            if(!allocated)return {};
+            if(!allocated){report_save_gate("lineage/private Windows campaign directory");return {};}
             // The marker becomes the current native lineage only when
             // BOTH the actual fresh private namespace claim AND its exact
             // running first host epoch have committed. A failed provisional
@@ -1140,7 +1154,7 @@ std::optional<dropin_lineage::Payload> local_lineage_for_write(bool may_enroll) 
                    !native::witness_initial_host_connection_epoch(native::connection_epoch()))return false;
                 return true;
             });
-            if(!id)return {}; // no active lineage was changed; provisional unpublished namespace may remain inert
+            if(!id){report_save_gate("lineage/private claim or durable epoch");return {};} // no active lineage was changed; provisional unpublished namespace may remain inert
             // Keep the issued exclusive owner immediately after successful
             // binding; any subsequent stock write failure can retry the same
             // actual marked world instead of requiring a nonexistent reader.
@@ -1349,7 +1363,7 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
         auto destination=package.target;destination.adapter="openxray16:"+target;
         if(!bootstrap::compatible_world(destination,package.target)||campaign_level_id(destination.adapter)==owner.level)return {};
         const auto* story=ai().alife().graph().actor();auto& host=*Level().Server;const auto* local=host.GetServerClient();
-        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+        if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||!local||
            !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||ai().alife().objects().object(0,true)!=story)return {};
@@ -1702,6 +1716,10 @@ void saved_bytes(const char* local_slot,bool exclusive,const std::uint32_t* head
     try{
         if(!bind())return;
         if(!exclusive&&native::is_host())r.baseline.clear(); // never fall back to an older save as "current"
+        if(!exclusive&&native::is_host()&&host_package_requested()){
+            if(!baseline)report_save_gate("serialize/source facts");
+            else if(!baseline->world_sample)report_save_gate("serialize/world witness");
+        }
         if(manual.held||checkpoints::travel_active())return;
         if((!exclusive&&native::is_host()&&!r.busy)||(exclusive&&!r.writing.empty()&&r.writing==local_slot))
             r.incoming=party_disk::capture(header,compressed,count);
@@ -1849,10 +1867,10 @@ void host_save_completed(){
     // including the existing typed-story/save/recovery fault branches.
     struct RetireMenuCapture{~RetireMenuCapture(){r.menu_loaded_group.reset();}} retire_menu_capture;
     if(native_write_blocked()||!native_custody_clear()){
-        r.incoming.reset();personal_checkpoint_native::finish(false);fence_local();r.baseline.clear();return;
+        report_save_gate("complete/native action interlock or custody");r.incoming.reset();personal_checkpoint_native::finish(false);fence_local();r.baseline.clear();return;
     }
-    if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}
-    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!host_context().valid()){personal_checkpoint_native::finish(false);return;}
+    if(r.managed_frozen||typed_story_unsafe()){report_save_gate("complete/story recovery required");r.incoming.reset();personal_checkpoint_native::finish(false);return;}
+    if(!bind()||!native::is_host()||!r.incoming||manual.held||r.busy||!host_context().valid()){report_save_gate("complete/owner or image");personal_checkpoint_native::finish(false);return;}
     if(host_package_requested()&&r.recorded_lineage==party_profile::Guid{}){
         notify("No local join snapshot: check the private campaign folder and load its marked host save, or start with a new empty folder.",
                u8"Снимок входа не опубликован: проверьте папку кампании и загрузите её помеченное сохранение либо выберите новую пустую папку.");
@@ -2237,15 +2255,15 @@ void menu_first_export(std::uint64_t t){
            r.busy||r.committed||r.ticket||manual.held||r.managed_frozen||!native::sync_members().empty()||
            pending_inventory::managed_requested()||pending_inventory::route_enabled()||!private_owner_retired()||
            !native::companion_authority().open()||!matching_host_actor()){
-            pending.stable.reset();pending.since=0;return;
+            report_save_gate("first/host frame or custody not ready");pending.stable.reset();pending.since=0;return;
         }
         const auto owner=host_writer_scope();
-        if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0){pending.stable.reset();return;}
+        if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0){report_save_gate("first/owner scope");pending.stable.reset();return;}
         auto& server=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=server.GetServerClient();
-        if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
+        if(!story||!stock_story_actor_identity::exact(*g_actor,*story)||!local||
            !local->flags.bLocal||!local->flags.bConnected||server.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
-           Level().Objects.net_Find(0)!=g_actor||server.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story){pending.stable.reset();return;}
+           Level().Objects.net_Find(0)!=g_actor||server.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story){report_save_gate("first/actor identity or owner");pending.stable.reset();return;}
         if(!pending.stable||!(*pending.stable==owner)||pending.actor!=g_actor||pending.story!=story||pending.server!=&server){
             pending.stable=owner;pending.actor=g_actor;pending.story=story;pending.server=&server;pending.since=t;return;
         }

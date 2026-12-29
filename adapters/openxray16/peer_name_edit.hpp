@@ -6,7 +6,7 @@
 namespace oxrmp::coop_menu {
 // SDL supplies UTF-8. Feed the original cursor/undo/selection code one
 // deterministic byte per glyph, independent of the OS's current ANSI page.
-class NameEdit final: public CUIEditBox {
+class NameEdit: public CUIEditBox {
     bool bound_=false;
     std::string staged_;
     void insert_staged() {
