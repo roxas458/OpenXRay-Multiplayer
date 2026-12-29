@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <utility>
+#include <optional>
 #include <cstdint>
 
 namespace oxrmp::managed_alife_proximity {
@@ -78,6 +79,16 @@ public:
 };
 inline bool current(const Scope& scope)noexcept{
     return active&&active->era!=UINT64_MAX&&active->era==era().load(std::memory_order_acquire)&&active->fresh(scope,Clock::now());
+}
+// Exact stock squared distance, only for a complete current native cohort.
+inline std::optional<float> nearest_distance2(const Scope& scope,const Fvector& object)noexcept{
+    if(!current(scope)||!_valid(object))return {};
+    std::optional<float> nearest;
+    for(std::size_t n=0;n<active->count;++n){const auto d=active->positions[n].distance_to_sqr(object);
+        if(!std::isfinite(d)||d<0.f)return {};
+        if(!nearest||d<*nearest)nearest=d;
+    }
+    return current(scope)?nearest:std::nullopt;
 }
 inline bool distance(const Scope& scope,const Fvector& object,float limit)noexcept{
     if(!current(scope)||!_valid(object)||!std::isfinite(limit)||limit<0.f)return false;

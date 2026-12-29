@@ -9,11 +9,11 @@ def ordered(s,*tokens):
   i=s.find(t,p);assert i>=0,t;p=i+len(t)
 A="adapters/openxray16/"
 proof=read(A+"corpse_ruck_source.inc")
-ordered(proof,"corpse_ruck_anchor","typeid(npc)!=typeid(CAI_Stalker)","npc.g_Alive()","npc.story_id()!=INVALID_STORY_ID","npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)","dynamic_cast<CSE_ALifeHumanStalker*>","actor->g_Alive()","actor->m_story_id!=INVALID_STORY_ID","actor->m_spawn_story_id!=INVALID_SPAWN_STORY_ID","host_world_row","sim.graph().level().object","no_story_or_treasure(npc.ID())","corpse_ruck_roster","inv.m_all","entity->ID_Parent!=actor.ID","parent_ids.count(id)","CurrPlace()","condition_word(entity->m_fCondition)","alife_children!=ids","local_children!=ids","valid_host_ruck","corpse_ruck_supply","private_recipe(kind)","GetRemainingUses()!=1","GetMaxUses()!=1","npc.OXRMP_NoBoundCallback","CurrPlace()!=eItemPlaceRuck","npc.attached(&item)","ordinary_metadata","server_custody(*e,*actor.owner","cop_supply::ordinary","cop_box::no_treasure","corpse_ruck_after_server","pickup_server_absent(k)","corpse_ruck_roster(*npc,*native,k.id,k.object,true)","same_host_ruck","corpse_loot_offer","corpse_ruck_roster(npc,entity,0,nullptr,true)","npc.inventory().m_ruck","supply_recipes","corpse_ruck_supply","std::move(children),*roster","begin_corpse_loot","corpse_ruck_supply(*npc,*supply,*native,chosen.kind)","corpse_ruck_roster(*npc,*native,item.ID(),&item,false)","expected.remaining.erase(row)","same_host_ruck(expected,*before)","source.host_ruck","begin_corpse_ruck","item.DestroyObject()","server_returned(*key,corpse_ruck_after_server")
+ordered(proof,"corpse_ruck_anchor","typeid(npc)!=typeid(CAI_Stalker)","npc.g_Alive()","npc.story_id()!=INVALID_STORY_ID","npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)","dynamic_cast<CSE_ALifeHumanStalker*>","actor->g_Alive()","actor->m_story_id!=INVALID_STORY_ID","actor->m_spawn_story_id!=INVALID_SPAWN_STORY_ID","host_world_row","sim.graph().level().object","no_story_or_treasure(npc.ID())","corpse_ruck_roster","inv.m_all","entity->ID_Parent!=actor.ID","parent_ids.count(id)","CurrPlace()","condition_word(entity->m_fCondition)","alife_children!=ids","local_children!=ids","valid_host_ruck","corpse_ruck_supply","private_recipe(kind)","GetRemainingUses()!=1","GetMaxUses()!=1","npc.OXRMP_NoBoundCallback","!corpse_passive_loot_place(inv,item)","npc.attached(&item)","ordinary_metadata","server_custody(*e,*actor.owner","cop_supply::ordinary","cop_box::no_treasure","corpse_ruck_after_server","pickup_server_absent(k)","corpse_ruck_roster(*npc,*native,k.id,k.object,true)","same_host_ruck","corpse_loot_offer","corpse_ruck_roster(npc,entity,0,nullptr,true)","corpse_stock_available(npc)","for(auto* item:*available)","supply_recipes","corpse_ruck_supply","std::move(children),*roster","begin_corpse_loot","corpse_ruck_supply(*npc,*supply,*native,chosen.kind)","corpse_ruck_roster(*npc,*native,item.ID(),&item,false)","expected.remaining.erase(row)","same_host_ruck(expected,*before)","source.host_ruck","begin_corpse_ruck","item.DestroyObject()","server_returned(*key,corpse_ruck_after_server")
 for t in ("u_EventGen(","Process_spawn(","m_all.erase(","F_entity_Create(","H_SetParent("):assert t not in proof,t
 script=read(A+"cop_box_script.hpp");ordered(script,"story_required{}","if(out->story_required)","story_absent(vm,out->id","treasure_absent(vm,out->id","no_story_or_treasure(u16 id)","query(id,nullptr,nullptr,true)")
 ledger=read(A+"managed_world_drop.hpp");ordered(ledger,"struct HostRuck","parent{}","same_host_ruck","a.parent==b.parent","a.graph==b.graph","valid_host_ruck","begin_host_ruck","k.host_ruck->parent||","begin_corpse_ruck","!k.host_ruck->parent","k.id==k.host_ruck->parent","corpse_locked","key_.host_ruck->parent==id","removing","key_.host_ruck->parent==id","destroying","key_.host_ruck->parent==id","host_detached_","parent_changing","key_.host_ruck->parent==id")
-native=read(A+"ground_loot_native.inc");ordered(native,"box_offer(CActor& actor,bool include_corpses)","if(include_corpses)","corpse_ruck_anchor(*npc)","geom::visible","corpse_loot_offer","if(corpse||selected)return {}","if(corpse)return corpse","begin_box_pickup(CActor& actor","box_offer(actor,prior!=nullptr)","offer->same(*prior)","offer->corpse?offer->corpse->parent:offer->box.id","begin_corpse_loot","managed_corpse_locked","corpse_locked","poll_pickup","corpse_ruck_after_server(k)","host_detached(k)","expected_parent=source","stock_parent_changing","corpse_ruck_after_server(*k)","obj.H_Parent()==source","!item->m_pInventory","owner->inventory().m_all","owner->inventory().m_ruck","host_detach(*k")
+native=read(A+"ground_loot_native.inc");ordered(native,"box_offer(CActor& actor,bool include_corpses)","if(include_corpses)","corpse_ruck_anchor(*npc)","geom::visible","corpse_loot_offer","if(corpse||selected)return {}","if(corpse)return corpse","begin_box_pickup(CActor& actor","box_offer(actor,prior!=nullptr)","offer->same(*prior)","offer->corpse?offer->corpse->parent:offer->box.id","begin_corpse_loot","managed_corpse_locked","corpse_locked","poll_pickup","corpse_ruck_after_server(k)","host_detached(k)","expected_parent=source","stock_parent_changing","corpse_ruck_after_server(*k)","obj.H_Parent()==source","!item->m_pInventory","owner->inventory().m_all","owner->inventory().m_ruck","owner->inventory().m_belt","host_detach(*k")
 patch=read("tools/patch_ground_loot.py");ordered(patch,"StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner)","managed_corpse_locked(pOtherOwner)")
 reg=read(A+"remote_inventory_registry.inc");ordered(reg,"box_offer(*r.participant->actor_,true)","begin_box_pickup(*r.participant->actor_,mark,kind,&*offered)","bool(key->host_ruck&&key->host_ruck->parent)","host_menu=key.host_ruck&&!key.host_ruck->parent","if(key.box||(key.host_ruck&&key.host_ruck->parent))","native_box_before")
 print("REMOTE_NATIVE_CORPSE_LOOT_SOURCE_OK exact dead ordinary canonical NPC owner, protected mixed retained roster, original stock drop/net_Destroy before private credit, host native corpse UI lock")
@@ -77,3 +77,40 @@ def ready_age(now,death):
 assert not ready_age(7000,4000) and ready_age(7001,4000)
 assert not ready_age(100,200) and ready_age(3000,0xfffffff0)
 print("CORPSE_STOCK_ACCESS_EDGE_SOURCE_OK closed and newly dying NPCs not offered or debited; canonical stock parent transitions protect source custody")
+
+# Use the actual source-authoritative dead-body menu policy, not an
+# arbitrary m_all scan or a live trade callback. Never move an active or
+# selected/queued slot weapon. Original hidden passive typed/item proof
+# and full old postimage still determine physical ownership.
+ordered(native_read("ui/UIActorMenuDeadBodySearch.cpp"),"void CUIActorMenu::InitDeadBodySearchMode",
+    "m_pPartnerInvOwner->inventory().AddAvailableItems(items_list, false, m_pPartnerInvOwner->is_alive())")
+available_src=native_read("Inventory.cpp").split("void CInventory::AddAvailableItems(",1)[1].split("bool CInventory::isBeautifulForActiveSlot",1)[0]
+ordered(available_src,"m_ruck.cbegin()","if (!for_trade || pIItem->CanTrade())","if (bOverride)",
+    "m_bBeltUseful","m_belt.cbegin()","m_bSlotsUseful","ItemFromSlot(I)","!SlotIsPersistent(I)")
+header=native_read("Inventory.h")
+for marker in ("bool IsSlotsUseful() const","bool IsBeltUseful() const","SlotIsPersistent(u16 slot_id) const",
+    "GetActiveSlot() const","GetNextActiveSlot() const","GetPrevActiveSlot() const",
+    "AddAvailableItems(TIItemContainer& items_container, bool for_trade, bool bOverride = false) const"):
+    assert marker in header,marker
+item_header=native_read("inventory_item.h")
+assert "u16 CurrSlot() const" in item_header and "u16 CurrPlace() const" in item_header
+drop=native_read("Inventory.cpp").split("bool CInventory::DropItem(",1)[1].split("bool CInventory::Slot(",1)[0]
+ordered(drop,"case eItemPlaceBelt","m_belt.erase(temp_iter)","case eItemPlaceRuck","case eItemPlaceSlot",
+    "m_iActiveSlot == pIItem->CurrSlot()","Activate(NO_ACTIVE_SLOT","m_slots[pIItem->CurrSlot()].m_pIItem = NULL",
+    "m_all.erase","m_pInventory = NULL","OnItemDrop","H_SetParent(0, dont_create_shell)")
+ordered(proof,"bool corpse_passive_loot_place","item.m_pInventory!=&inv","eItemPlaceRuck","inv.m_ruck",
+    "eItemPlaceBelt","inv.IsBeltUseful()","inv.m_belt","eItemPlaceSlot","inv.IsSlotsUseful()",
+    "slot>=inv.FirstSlot()&&slot<=inv.LastSlot()&&!inv.SlotIsPersistent(slot)","inv.ItemFromSlot(slot)==&item",
+    "slot!=inv.GetActiveSlot()&&slot!=inv.GetNextActiveSlot()&&slot!=inv.GetPrevActiveSlot()",
+    "corpse_stock_available","npc.g_Alive()","exact_stock_ruck_places(inv)","inv.AddAvailableItems(items,false,false)","seen.insert(item).second",
+    "corpse_ruck_supply","corpse_passive_loot_place(inv,item)","corpse_ruck_typed","corpse_passive_loot_place(inv,item)",
+    "corpse_loot_offer","corpse_stock_available(npc)","begin_corpse_loot","corpse_stock_available(*npc)",
+    "std::count(available->begin(),available->end(),supply)!=1","corpse_ruck_roster(*npc,*native,item.ID()")
+ordered(parents,"pending_host_ruck","corpse_ruck_after_server(*k)","bool no_slot=false","inv.ItemFromSlot(static_cast<u16>(n))==item",
+    "source&&owner&&item&&no_slot","owner->inventory().m_belt","host_detach(*k")
+fixture=read("tests/managed_world_pickup.cpp")
+ordered(fixture,"Original loot availability preserves all retained placements",
+    "retained_placement.remaining.front().place=2","!p::same_host_ruck(retained_slot,retained_placement)",
+    "retained_placement.remaining.front().slot","!p::same_host_ruck(retained_slot,retained_placement)",
+    "!j.host_detach(forged_placement,true,now)")
+print("CORPSE_ORIGINAL_PASSIVE_SLOT_SOURCE_OK stock available-items excludes persistent slots, only inactive native children qualify; exact detach now proves no retained belt/slot membership")

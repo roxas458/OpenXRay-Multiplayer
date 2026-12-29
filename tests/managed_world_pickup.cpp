@@ -315,6 +315,25 @@ int main(){
     auto corpse=host;corpse.parent=103;corpse.graph=19;
     auto corpse_source=host_source;corpse_source.host_ruck=std::make_shared<const p::HostRuck>(corpse);
     CHECK(!j.begin_host_ruck(corpse_source,now)&&!j.begin_corpse_ruck(host_source,now)&&!j.begin_box(corpse_source,now));
+    // Original loot availability preserves all retained placements.
+    // The host-side source census also retains other actual belt/slot
+    // children. A changed placement cannot acknowledge another removal.
+    {
+        auto retained_slot=corpse;
+        retained_slot.remaining.front().place=1;retained_slot.remaining.front().slot=2;
+        auto retained_placement=retained_slot;
+        retained_placement.remaining.front().place=2; // useful belt instead
+        CHECK(!p::same_host_ruck(retained_slot,retained_placement));
+        retained_placement=retained_slot;retained_placement.remaining.front().slot=3;
+        CHECK(!p::same_host_ruck(retained_slot,retained_placement));
+        auto selected=corpse_source;selected.host_ruck=std::make_shared<const p::HostRuck>(retained_slot);
+        const auto key=j.begin_corpse_ruck(selected,now);CHECK(key);
+        j.removing(&registry,73);CHECK(j.server_returned(*key,true,now));
+        auto forged_placement=*key;forged_placement.host_ruck=std::make_shared<const p::HostRuck>(retained_placement);
+        CHECK(!j.host_detach(forged_placement,true,now));
+        CHECK(j.host_detach(*key,true,now));j.destroying(&scene,73,&object);
+        CHECK(j.complete_removal(*key,true,now)&&j.claim(*key,bag.mark(),now)&&j.credited(*key,now)&&!j.credited(*key,now));
+    }
     auto corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key&&j.corpse_locked(&scene,103,&host_go));
     CHECK(!j.corpse_locked(&scene,104,&host_go)&&!j.corpse_locked(&scene,103,&object));
     // A formerly unknown native child entering or leaving this canonical

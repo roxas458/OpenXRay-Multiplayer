@@ -13,6 +13,7 @@
 #include "xrServerEntities/xrServer_Space.h"
 #include "host_ground_source.hpp"
 #include "InventoryBox.h"
+#include "Inventory.h" // original const available-items and slot witnesses
 #include "resident_medkit.hpp"
 #include "cop_world_supply_script.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -1545,10 +1546,17 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
             IGameObject* source=k->host_ruck->parent?static_cast<IGameObject*>(corpse_ruck_after_server(*k)):
                 (host_ruck_after_server(*k)?static_cast<IGameObject*>(g_actor):nullptr);
             auto* owner=source?smart_cast<CInventoryOwner*>(source):nullptr;
-            const bool exact=source&&owner&&item&&k->object==&obj&&obj.H_Parent()==source&&!target&&just_before_destroy&&obj.object_removed()&&
+            bool no_slot=false;
+            if(owner&&item){
+                const auto& inv=owner->inventory();no_slot=true;
+                for(u32 n=inv.FirstSlot();n<=inv.LastSlot();++n)
+                    if(inv.ItemFromSlot(static_cast<u16>(n))==item){no_slot=false;break;}
+            }
+            const bool exact=source&&owner&&item&&no_slot&&k->object==&obj&&obj.H_Parent()==source&&!target&&just_before_destroy&&obj.object_removed()&&
                 Level().Objects.net_Find(obj.ID())==&obj&&!item->m_pInventory&&
                 std::count(owner->inventory().m_all.begin(),owner->inventory().m_all.end(),item)==0&&
-                std::count(owner->inventory().m_ruck.begin(),owner->inventory().m_ruck.end(),item)==0;
+                std::count(owner->inventory().m_ruck.begin(),owner->inventory().m_ruck.end(),item)==0&&
+                std::count(owner->inventory().m_belt.begin(),owner->inventory().m_belt.end(),item)==0;
             pickup::journal().host_detach(*k,exact,pickup::Clock::now());
         }else
 #endif

@@ -90,6 +90,41 @@ std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHum
     std::sort(roster.remaining.begin(),roster.remaining.end(),[](const auto& a,const auto& b){return a.id<b.id;});
     return pickup::valid_host_ruck(roster)?std::optional<pickup::HostRuck>{std::move(roster)}:std::nullopt;
 }
+// The actual original dead-body menu calls AddAvailableItems with
+// for_trade=false and bOverride=false. It includes a useful belt and
+// nonpersistent slots, not just m_ruck. Do not execute live trader Lua
+// policy, open the host menu, or mutate the source inventory to list it.
+// A selected passive native child may be removed from those other original
+// placements only if it cannot affect a currently selected/queued slot.
+bool corpse_passive_loot_place(const CInventory& inv,const CInventoryItem& item){
+    if(item.m_pInventory!=&inv||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1)return false;
+    switch(item.CurrPlace()){
+    case eItemPlaceRuck:
+        return std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)==1;
+    case eItemPlaceBelt:
+        return inv.IsBeltUseful()&&std::count(inv.m_belt.begin(),inv.m_belt.end(),&item)==1;
+    case eItemPlaceSlot:{
+        const auto slot=item.CurrSlot();
+        return inv.IsSlotsUseful()&&slot>=inv.FirstSlot()&&slot<=inv.LastSlot()&&!inv.SlotIsPersistent(slot)&&
+            inv.ItemFromSlot(slot)==&item&&slot!=inv.GetActiveSlot()&&slot!=inv.GetNextActiveSlot()&&slot!=inv.GetPrevActiveSlot();
+    }
+    default:return false;
+    }
+}
+std::optional<TIItemContainer> corpse_stock_available(CAI_Stalker& npc){
+    if(npc.g_Alive())return {};
+    const auto& inv=npc.inventory();
+    if(!exact_stock_ruck_places(inv))return {};
+    TIItemContainer items;
+    // The pinned stock AddAvailableItems only invokes the Lua override
+    // when its third parameter is true. Dead stock inventory uses false.
+    inv.AddAvailableItems(items,false,false);
+    if(items.size()>inv.m_all.size())return {};
+    std::set<const CInventoryItem*> seen;
+    for(const auto* item:items)if(!item||!seen.insert(item).second||
+        std::count(inv.m_all.begin(),inv.m_all.end(),item)!=1)return {};
+    return items;
+}
 CSE_ALifeItem* corpse_ruck_supply(CAI_Stalker& npc,CInventoryItem& item,CSE_ALifeHumanStalker& actor,personal::Kind kind){
     const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);auto* eat=item.cast_eatable_item();
     if(!managed_supply::world_drop::supported(kind)||!recipe||!eat||eat->GetRemainingUses()!=1||eat->GetMaxUses()!=1||
@@ -97,8 +132,7 @@ CSE_ALifeItem* corpse_ruck_supply(CAI_Stalker& npc,CInventoryItem& item,CSE_ALif
     auto& obj=item.object();auto& inv=npc.inventory();const auto id=obj.ID();
     if(!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=&npc||
        !obj.cNameSect().c_str()||std::strcmp(obj.cNameSect().c_str(),recipe->section)||
-       item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||
-       std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||item.GetDropManual()||npc.attached(&item)||
+       !corpse_passive_loot_place(inv,item)||item.GetDropManual()||npc.attached(&item)||
        ordinary_metadata(obj,item)!=section_id(recipe->section)||
        obj.GetClassId()!=recipe->cls||Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return nullptr;
     const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
@@ -241,8 +275,7 @@ CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
 std::optional<HostTypedSource> corpse_ruck_typed(CAI_Stalker& npc,CInventoryItem& item,CSE_ALifeHumanStalker& actor){
     auto& inv=npc.inventory();
     if(npc.g_Alive()||actor.g_Alive()||npc.ID()!=actor.ID||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
-       item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||
-       std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||npc.attached(&item))return {};
+       !corpse_passive_loot_place(inv,item)||npc.attached(&item))return {};
     return parented_loot_typed(item,npc,actor);
 }
 std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker& entity){
@@ -250,9 +283,9 @@ std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker
     const auto roster=corpse_ruck_roster(npc,entity,0,nullptr,true);if(!roster)return {};
     // The complete owner roster above is already bounded and verified independently
     // of guest capacity. A dead NPC with many supplies can still yield one unit.
-    if(npc.inventory().m_ruck.size()>roster->remaining.size())return {};
-    std::vector<pickup::BoxChild> children;children.reserve(npc.inventory().m_ruck.size());
-    for(auto* item:npc.inventory().m_ruck){
+    const auto available=corpse_stock_available(npc);if(!available||available->size()>roster->remaining.size())return {};
+    std::vector<pickup::BoxChild> children;children.reserve(available->size());
+    for(auto* item:*available){
         if(!item) return {};
         auto& obj=item->object();const auto* section=obj.cNameSect().c_str();if(!section)continue;
         if(!std::strcmp(section,managed_supply::echo_recipe::section)){
@@ -299,6 +332,8 @@ std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup:
        !pickup::valid_typed_child(chosen)||
        (!pickup::box_typed_supported(chosen.kind)&&
        (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):chosen.kind==personal::Kind::medusa?corpse_ruck_medusa(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity))return {};
+    const auto available=corpse_stock_available(*npc);
+    if(!available||std::count(available->begin(),available->end(),supply)!=1)return {};
     if(pickup::box_typed_supported(chosen.kind)){
         const auto typed=corpse_ruck_typed(*npc,*supply,*native);
         if(!typed||typed->entity!=&entity||typed->item.kind!=chosen.kind||typed->alias!=chosen.native_alias||

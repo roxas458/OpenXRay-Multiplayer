@@ -7,6 +7,8 @@
 #include "xrServerEntities/script_ini_file.h"
 #include "ai/stalker/ai_stalker.h"
 #include "smart_zone.h"
+#include "xrServerEntities/xrServer_Objects_ALife.h"
+#include "managed_alife_switch_native.hpp"
 #include "managed_weapon_visual_native.hpp"
 #include "managed_zone_stock_native.hpp"
 #include "ai/monsters/tushkano/tushkano.h"
@@ -741,6 +743,7 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
 #include "stock_story_anomaly_native.inc"
 #include "stock_story_relocation_native.inc"
 #include "stock_base_alarm_native.inc"
+#include "stock_smart_proximity_native.inc"
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor,bool exit=false)noexcept{

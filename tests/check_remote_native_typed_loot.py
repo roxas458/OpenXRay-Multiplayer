@@ -38,7 +38,7 @@ ordered(ground,'begin_box_pickup(CActor& actor','!prior||!typed_choice||!typed_p
         'selected->native_item','source.weapon=kind==personal::Kind::weapon','source.ammo=kind==personal::Kind::ammo',
         'source.box->remaining.push_back','pickup::journal().begin_box','item->DestroyObject()','server_returned(*key,box_after_server')
 corpse=read(A+'corpse_ruck_source.inc')
-ordered(corpse,'corpse_ruck_roster','retain_loot_stock_counts(retained,obj,*entity)','corpse_ruck_typed','npc.g_Alive()','item.m_pInventory!=&inv','eItemPlaceRuck','npc.attached(&item)',
+ordered(corpse,'corpse_ruck_roster','retain_loot_stock_counts(retained,obj,*entity)','corpse_ruck_typed','npc.g_Alive()','!corpse_passive_loot_place(inv,item)','npc.attached(&item)',
         'parented_loot_typed(item,npc,actor)','corpse_loot_offer','corpse_ruck_roster','corpse_ruck_typed(npc,*item,entity)','typed->item.weapon?typed->item.weapon:typed->item.ammo','begin_corpse_loot',
         'corpse_ruck_write_available','valid_typed_child(chosen)','corpse_ruck_typed(*npc,*supply,*native)','chosen.native_item','corpse_ruck_roster(*npc,*native,item.ID()',
         'same_host_ruck(expected,*before)','source.weapon=chosen.kind','source.ammo=chosen.kind','journal().begin_corpse_ruck','item.DestroyObject()')
