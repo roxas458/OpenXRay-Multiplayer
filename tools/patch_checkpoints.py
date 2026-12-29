@@ -11,7 +11,7 @@ def checkpoint_edits(engine):
     h='alife_storage_manager.h'; c='alife_storage_manager.cpp'; u='alife_update_manager.cpp'
     change(h,'    void prepare_objects_for_save();','    bool oxrmp_write(LPCSTR name, bool update, bool verify, bool exclusive);\n    void prepare_objects_for_save();')
     change(h,'    void save(NET_Packet& net_packet);','    void save(NET_Packet& net_packet);\n    bool oxrmp_checkpoint(LPCSTR slot, bool prepare);')
-    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
+    change(c,'#include "autosave_manager.h"','#include "autosave_manager.h"\n#include "checkpoint_hooks.hpp"\n#include "checkpoint_file.hpp"\n#include "stock_save_file.hpp"\n#include "party_rollback_hooks.hpp"\n#include "private_route_hooks.hpp"\n#include "arrival_writer_hooks.hpp"\n#include "handoff_save_chunks.hpp"')
     change(c,'void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)\n{','''void CALifeStorageManager::save(LPCSTR name, bool update)
 {
     oxrmp_write(name,update,false,false);
@@ -36,6 +36,24 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         !std::strncmp(save_name_no_check,"oxrmp_cp_154_",13)) && !rejoin) return false;''')
     change(c,'    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;', '    if (exclusive && xr_strcmp(save_name,save_name_no_check)) return false;\n    string_path oxrmp_prior_last; xr_strcpy(oxrmp_prior_last,g_last_saved_game);\n    xr_strcpy(g_last_saved_game, save_name);\n\n    string_path saveBackup;')
     change(c,'            Log("There is no file name specified!");\n            return;', '            Log("There is no file name specified!");\n            return false;')
+    change(c,'''    string_path oxrmp_prior_last; xr_strcpy(oxrmp_prior_last,g_last_saved_game);
+    xr_strcpy(g_last_saved_game, save_name);
+
+    string_path saveBackup;
+    xr_strcpy(saveBackup, m_save_name);''','''    string_path oxrmp_prior_last; xr_strcpy(oxrmp_prior_last,g_last_saved_game);
+    xr_strcpy(g_last_saved_game, save_name);
+
+    string_path saveBackup;
+    xr_strcpy(saveBackup, m_save_name);
+    // Any failed verified writer (including update=true and early script or
+    // lineage refusal) must keep the actual previous stock Continue target.
+    struct VerifiedSaveNames
+    {
+        string_path& name; string_path& last;
+        const string_path& old_name; const string_path& old_last;
+        bool guarded; bool committed=false;
+        ~VerifiedSaveNames(){ if(guarded&&!committed){xr_strcpy(name,old_name);xr_strcpy(last,old_last);} }
+    } oxrmp_names{m_save_name,g_last_saved_game,saveBackup,oxrmp_prior_last,verify};''')
     change(c,'    u32 source_count;', '''    static_assert(ALIFE_VERSION == 7 && ALIFE_CHUNK_DATA == 0 && SPAWN_CHUNK_DATA == 1 &&
         OBJECT_CHUNK_DATA == 2 && GAME_TIME_CHUNK_DATA == 5 && REGISTRY_CHUNK_DATA == 9,
         "Re-audit the host baseline layout before changing the pinned CoP serializer");
@@ -91,6 +109,14 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         published=oxrmp::checkpoint_file::publish(directory,save_name,headerBytes,dest_data,dest_count);
         if (published) FS.rescan_path(game_saves_path,false);
     }
+    else if (verify && oxrmp::party_rollback::menu_host_package_requested() && !oxrmp::dropin_local::opt_in())
+    {
+        // Actual stock VFS path (including localized basename). No direct
+        // truncation before verification and no intermediate published save.
+        string_path normalized; xr_strcpy(normalized,temp); convert_path_separators(normalized);
+        published=oxrmp::stock_save_file::publish(std::filesystem::path(normalized),headerBytes,dest_data,dest_count);
+        if (published) FS.rescan_path(game_saves_path,false);
+    }
     else
     {
     IWriter* writer = FS.w_open(temp);''')
@@ -120,7 +146,7 @@ bool CALifeStorageManager::oxrmp_write(LPCSTR save_name_no_check, bool update_na
         if (!update_name) xr_strcpy(m_save_name, saveBackup);
         return false;
     }''')
-    change(c,'    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n}', '    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n    return true;\n}')
+    change(c,'    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n}', '    if (!update_name)\n        xr_strcpy(m_save_name, saveBackup);\n    oxrmp_names.committed=true;\n    return true;\n}')
     # Tagged QuickLoad and the one exact accepted private arrival each use
     # their own verified immutable stock reader. The arrival is NOT tagged
     # rollback. Unrelated ordinary loads still use the original locator.

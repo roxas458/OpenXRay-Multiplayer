@@ -92,7 +92,20 @@ bool prepare_menu_host(const std::string& target,std::uint64_t nonce,std::uint64
     try{
         if(run||follow||menu_run||menu_group||remote_group||expected_departure||!party_rollback::menu_host_marked())return false;
         const auto transfer=party_rollback::host_package_directory();
-        if(menu_host_route::no_private_members(transfer))return party_rollback::impl::private_owner_retired()&&!party_rollback::native_write_blocked();
+        if(menu_host_route::no_private_members(transfer)){
+            if(!party_rollback::impl::private_owner_retired()||party_rollback::native_write_blocked()||!party_rollback::native_custody_clear())return false;
+            // A claimed marker can survive a failed initial stock writer.
+            // That is not proof of a shared campaign checkpoint, even when
+            // nobody has enrolled. Require an actual completed source
+            // export on disk, OR the exact completed marked native reader.
+            if(party_rollback::impl::r.package){
+                const auto source=party_rollback::host_live_package_proof();const auto disk=dropin_local::discover(transfer);
+                return source&&disk&&dropin_local::same(*disk,source->package)&&
+                    bool(dropin_local::detail::load_image(transfer,source->package));
+            }
+            const auto loaded=party_rollback::impl::menu_loaded_group_scope(true);
+            return loaded&&loaded->transfer==transfer;
+        }
         // A valid vertex in the host's graph does not mean that our
         // managed guest can enter that level. Reject before capture retires
         // the live cohort. A never-enrolled host retains the stock path above.

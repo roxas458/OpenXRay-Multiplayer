@@ -2018,7 +2018,7 @@ int main(){
         // owners/locations. Check the original give speaker and full guards,
         // actual canonical host object identity, and no cross-topic lookup.
         unsigned lead_count=0;int lead_object=0;
-        for(const auto& r:c::rules)if(!r.grant.empty()){
+        for(const auto& r:c::rules)if(!r.grant.empty()&&!r.terminal_close){
             ++lead_count;const std::string topic(r.topic),give(r.grant),speaker=r.member_gives?"0":"1";
             CHECK(c::find(r.callback,r.topic,"")==&r&&!c::find(r.callback,r.topic,"1"));
             CHECK(!c::find(r.callback)); // this callback has other exact owners
@@ -2028,7 +2028,9 @@ int main(){
             std::vector<std::string> have,lacks;
             if(!r.required.empty())have.emplace_back(r.required);
             if(!r.excluded.empty())lacks.emplace_back(r.excluded);
+            if(!r.extra_excluded.empty())lacks.emplace_back(r.extra_excluded);
             lacks.push_back(give);
+            if(r.profile==script_dialogue::beard_key){lead.scope.script=script_dialogue::Person::beard;lead.scope.registry_identity=0;}
             lead.graph={topic,"",0,have,lacks,{std::string(r.callback)}, {
                 {"0",topic+"_0","Question",{},{},{},r.member_gives?give:"",{"1"},false},
                 {"1",topic+"_1","Answer",{},{},{},r.member_gives?"":give,{},false}}};
@@ -2039,6 +2041,7 @@ int main(){
             lead.eligible={"0","1"};lead.info_reads={{give,false}};
             if(!r.required.empty())lead.info_reads[std::string(r.required)]=true;
             if(!r.excluded.empty())lead.info_reads[std::string(r.excluded)]=false;
+            if(!r.extra_excluded.empty())lead.info_reads[std::string(r.extra_excluded)]=false;
             lead.reviewed={{"",{{"stock_campaign_custody:"+std::to_string(lead.scope.npc)+":24:",true}}}};
             CHECK(sd::registry_source_topic(lead.graph)&&sd::registry_source_frame(lead)&&sd::valid(lead));
             sd::Session visit;const auto initial=visit.begin_topics({lead},now);CHECK(initial);
@@ -2051,9 +2054,35 @@ int main(){
             bad=lead;bad.registry_source=r.level=="zaton"?"gameplay\\dialogs_jupiter.xml":"gameplay\\dialogs_zaton.xml";CHECK(!sd::valid(bad));
             bad=lead;std::swap(bad.graph.nodes[0].info,bad.graph.nodes[1].info);CHECK(!sd::roles(bad.graph));
             if(!r.excluded.empty()){bad=lead;bad.info_reads[std::string(r.excluded)]=true;CHECK(!sd::valid(bad));}
+            if(!r.extra_excluded.empty()){bad=lead;bad.info_reads[std::string(r.extra_excluded)]=true;CHECK(!sd::valid(bad));}
             if(!r.required.empty()){bad=lead;bad.info_reads[std::string(r.required)]=false;CHECK(!sd::valid(bad));}
         }
-        CHECK(lead_count==7);
+        CHECK(lead_count==11);
+        // Cardan's exact original Product 62 display is a story flag on
+        // the final MEMBER phrase and a stock close; no hand-in or reward.
+        const auto* show=c::lead("zat_b3_stalker_tech_produce_62_show");CHECK(show&&show->shared_speaker&&show->terminal_close);
+        auto show_frame=narrative_frame;show_frame.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        show_frame.scope.story=UINT32_MAX;show_frame.scope.script=script_dialogue::Person::registered;show_frame.scope.registry_identity=47;
+        show_frame.registry_source="gameplay\\dialogs_zaton.xml";
+        const std::string topic(show->topic),give(show->grant);
+        show_frame.graph={topic,"",0,{},{give},{std::string(show->callback)}, {
+            {"0",topic+"_0","Show",{},{},{},"",{"1"},false},
+            {"1",topic+"_1","Reply",{},{},{},"",{"2"},false},
+            {"2",topic+"_2","Finish",{},{},{},give,{},true,"dialogs.break_dialog"}}};
+        auto close=flag;close.dialogue=topic;close.phrase="2";close.give_info=give;close.label="Finish";
+        close.source_identity={topic+"_2",topic+"_2","pure_original_info",give,"0"};
+        close.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};close.passive_roots=std::vector<tq::PassiveRoot>{};close.close_member_first=true;
+        show_frame.effects={{"2",close}};show_frame.bags.host.items={{24,&lead_object,1.f}};
+        show_frame.eligible={"0","1","2"};show_frame.info_reads={{give,false}};
+        show_frame.reviewed={{"",{{"stock_campaign_custody:"+std::to_string(show_frame.scope.npc)+":24:",true}}}};
+        CHECK(sd::registry_source_topic(show_frame.graph)&&sd::registry_source_frame(show_frame)&&sd::valid(show_frame));
+        sd::Session show_visit;auto menu=show_visit.begin_topics({show_frame},now);CHECK(menu);
+        auto answer=show_visit.choose(show_frame,menu->token,topic,now);CHECK(answer&&answer->next&&!answer->quest);
+        auto final=show_visit.choose(show_frame,answer->next->token,"2",now);
+        CHECK(final&&final->quest&&final->quest->give_info==give&&final->quest->close_member_first==true&&!show_visit.active());
+        auto wrong=show_frame;wrong.bags.host.items.clear();CHECK(!sd::valid(wrong));
+        wrong=show_frame;wrong.graph.nodes.back().action="dialogs_zaton.give_actor_zat_a23_access_card";CHECK(!sd::registry_source_topic(wrong.graph));
+        wrong=show_frame;wrong.info_reads[give]=true;CHECK(!sd::valid(wrong));
         auto bad=lair;bad.graph.nodes.back().action="mod.fake";CHECK(!sd::roles(bad.graph));
         bad=lair;bad.graph.nodes[3].info=c::gas_task;CHECK(!sd::roles(bad.graph));
     }

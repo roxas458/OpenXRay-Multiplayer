@@ -1,5 +1,7 @@
 #include "stock_save_request.hpp"
 #include "stock_route_autosave.hpp"
+#include "stock_save_file.hpp"
+#include <chrono>
 #include <iostream>
 #include <vector>
 namespace sr=oxrmp::stock_save_request;
@@ -17,6 +19,33 @@ int main(){
     auto missing=packet("real",1);missing.pop_back();CHECK(!sr::decode(missing.data(),missing.size()));
     const auto long_name=packet(std::string(sr::max_basename,'x'),1),too_long=packet(std::string(sr::max_basename+1,'x'),1);
     CHECK(sr::decode(long_name.data(),long_name.size())&&!sr::decode(too_long.data(),too_long.size()));
+    // Actual stock basename publication on a temporary local directory:
+    // overwrite only after the staging pass, preserve the old slot when
+    // input validation or path custody fails. No original save is involved.
+    {
+        namespace fs=std::filesystem;
+        namespace sf=oxrmp::stock_save_file;
+        namespace cf=oxrmp::checkpoint_file;
+        const auto dir=fs::temp_directory_path()/("oxrmp-stock-save-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        CHECK(fs::create_directory(dir));
+        struct Clean{fs::path d;~Clean(){std::error_code e;fs::remove_all(d,e);}} clean{dir};
+        const auto slot=dir/"my shared save.scop",other=dir/"other.scop";
+        const cf::Header header{UINT32_MAX,7,128};const unsigned char old[]{1,2,3,4},fresh[]{5,6,7},unrelated[]{8,9};
+        CHECK(sf::publish(slot,header,old,sizeof(old))&&cf::verify(slot,header,old,sizeof(old)));
+        CHECK(sf::publish(other,header,unrelated,sizeof(unrelated))&&cf::verify(other,header,unrelated,sizeof(unrelated)));
+        auto invalid=header;invalid[1]=0;
+        CHECK(!sf::publish(slot,invalid,fresh,sizeof(fresh))&&cf::verify(slot,header,old,sizeof(old)));
+        CHECK(!sf::publish(slot,header,nullptr,sizeof(fresh))&&cf::verify(slot,header,old,sizeof(old)));
+        CHECK(!sf::publish(dir/"oxrmp_cp_154_1_2_3.scop",header,fresh,sizeof(fresh)));
+        CHECK(!sf::publish(dir/"another.sav",header,fresh,sizeof(fresh)));
+        const auto alias=dir/"alias.scop";std::error_code ec;
+        fs::create_hard_link(slot,alias,ec);
+        if(!ec){CHECK(!sf::publish(slot,header,fresh,sizeof(fresh))&&cf::verify(alias,header,old,sizeof(old)));CHECK(fs::remove(alias));}
+        CHECK(sf::publish(slot,header,fresh,sizeof(fresh))&&cf::verify(slot,header,fresh,sizeof(fresh)));
+        CHECK(cf::verify(other,header,unrelated,sizeof(unrelated)));
+        unsigned files=0;for(const auto& item:fs::directory_iterator(dir)){CHECK(item.is_regular_file());++files;}
+        CHECK(files==2); // no leftover stage on every ordinary exit
+    }
     namespace ra=oxrmp::stock_route_autosave;
     CHECK(ra::rules.size()==11&&ra::find("jup_b15_zulus_go_to_pripyat","1")&&
           ra::find("jup_b15_zulus_go_to_pripyat","2")&&!ra::find("jup_b15_zulus_go_to_pripyat","3"));

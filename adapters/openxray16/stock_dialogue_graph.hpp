@@ -459,9 +459,19 @@ inline bool campaign_custody_shape(const Graph& g){
         std::vector<std::string> have,lacks;
         if(!lead->required.empty())have.emplace_back(lead->required);
         if(!lead->excluded.empty())lacks.emplace_back(lead->excluded);
+        if(!lead->extra_excluded.empty())lacks.emplace_back(lead->extra_excluded);
         lacks.emplace_back(lead->grant);
-        return g.nodes.size()==2&&g.conditions==std::vector<std::string>{std::string(lead->callback)}&&
-            g.have==have&&g.lacks==lacks&&line("0",{"1"},lead->member_gives?std::string(lead->grant):std::string{})&&
+        if(g.conditions!=std::vector<std::string>{std::string(lead->callback)}||g.have!=have||g.lacks!=lacks)return false;
+        if(lead->terminal_close){
+            // Actual Cardan exchange of information, NOT the later stock
+            // physical Product 62/access-card transaction. Preserve the
+            // member's last spoken line and the original dialog close.
+            const auto* n=g.get("2");
+            return g.nodes.size()==3&&line("0",{"1"})&&line("1",{"2"})&&n&&n->text==g.id+"_2"&&
+                n->next.empty()&&n->info==lead->grant&&n->more_info.empty()&&n->conditions.empty()&&
+                n->have.empty()&&n->lacks.empty()&&n->disable.empty()&&n->more_actions.empty()&&n->action=="dialogs.break_dialog"&&n->finalizer;
+        }
+        return g.nodes.size()==2&&line("0",{"1"},lead->member_gives?std::string(lead->grant):std::string{})&&
             line("1",{},lead->member_gives?std::string{}:std::string(lead->grant));
     }
     if(g.nodes.size()!=2||!line("0",{"1"}))return false;

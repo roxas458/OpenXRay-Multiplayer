@@ -1,4 +1,5 @@
 #include "oxrmp/checkpoint_state.hpp"
+#include "oxrmp/cop_campaign_maps.hpp"
 #include <optional>
 #include <array>
 #include <string>
@@ -36,10 +37,14 @@ namespace native {
     void sync_expect_arrival(std::uint64_t){}
 }
 namespace menu_session {bool wanted=true;bool wants_campaign(){return wanted;}}
+namespace dropin_local {bool opted=false;bool opt_in(){return opted;}}
 namespace party_rollback {
-    bool safe=true,typed_transaction=false,custody_verified=true;
+    bool safe=true,typed_transaction=false,custody_verified=true,menu_host=false,marked=false;
+    bool menu_host_package_requested(){return menu_host;}
+    bool menu_host_marked(){return menu_host&&marked;}
     bool blocks_travel(){return false;}
-    bool begin_travel(){return safe;}
+    bool begin_travel(bool=false){return safe;}
+    bool native_travel_preflight_blocked(){return typed_transaction;}
     bool native_write_blocked(){return typed_transaction;}
     bool native_custody_clear(){return !native::is_host()||!native::shared_campaign()||custody_verified;}
 }
@@ -49,7 +54,10 @@ namespace private_route_native {
     Preparation disposition=Preparation::unused;unsigned prepares=0,cancels=0,departures=0;bool last_success=false;
     Preparation prepare(const std::string&,std::uint32_t,std::uint32_t,const std::array<float,3>&,const std::array<float,3>&,
                         std::uint64_t,std::uint64_t,std::uint32_t){++prepares;return disposition;}
-    void cancel_before_writer(){++cancels;}
+    bool menu_ok=false;unsigned menu_prepares=0;
+    bool prepare_menu_host(const std::string&,std::uint64_t,std::uint64_t,std::uint32_t){++menu_prepares;return menu_ok;}
+    bool remote_menu_carry(){return false;}
+    void cancel_before_writer(bool=false){++cancels;}
     void departed(bool ok){++departures;last_success=ok;}
 }
 template<class T>const char* tr(const char* en,const T*){return en;}
@@ -71,6 +79,13 @@ int main(){
     valid.proposed=x;changed.proposed=x;changed.proposed->key++;
     // No frozen roster or stock call for an invalid exit, even with no guests.
     CHECK(gate_exit(unsupported)&&!native::frozen&&!travel_slot());
+    // Actual menu host cannot use an unmarked arrival or a marker-only
+    // source. Neither failure freezes the transport or enters stock travel.
+    party_rollback::menu_host=true;
+    CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&!private_route_native::menu_prepares);
+    party_rollback::marked=true;
+    CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot()&&private_route_native::menu_prepares==1);
+    party_rollback::menu_host=false;party_rollback::marked=false;
     native::can_freeze=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());native::can_freeze=true;
     party_rollback::safe=false;CHECK(gate_exit(valid)&&!native::frozen&&!travel_slot());party_rollback::safe=true;
     CHECK(!gate_exit(valid)&&native::frozen&&s.unaccompanied&&travel_slot());

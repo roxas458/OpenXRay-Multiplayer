@@ -742,9 +742,10 @@ void consume_stock_save(const DeferredStockSave& value)noexcept{
 }
 bool stock_party_route_sender(std::uint32_t sender) noexcept{
     // Do not change solo or local legacy routing. Only the canonical stock
-    // actor drives the original level changer on a marked native menu host.
+    // actor drives the original level changer on a native menu host, also
+    // before its initial common checkpoint. No unmarked sender bypass.
     // Test this before gate_exit can capture, retire or freeze the party.
-    if(!menu_host_marked()||dropin_local::opt_in())return true;
+    if(!menu_host_package_requested()||dropin_local::opt_in())return true;
     return native::is_host()&&native::shared_campaign()&&impl::stock_local_actor_sender(sender);
 }
 bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{

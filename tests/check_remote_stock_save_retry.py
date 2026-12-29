@@ -16,6 +16,12 @@ order(rb,'packet_writer_marker()', 'r.remote_packet_owner', 'r.remote_save->late
 order(rb,'void local_lineage_new_game()', 'remote_save_retry.reset()', 'deferred_stock_saves.clear()','bool recovery_image(', 'remote_save_retry.reset()', 'deferred_stock_saves.clear()')
 patch=(r/'tools/patch_checkpoints.py').read_text()
 order(patch,'packet_writer_marker()', 'writeOXRMPChunk(oxrmp::party_rollback::packet_writer_chunk','begin_remote_stock_save(net_packet,sender.value())', 'end_remote_stock_save(packet)', 'alife().save(net_packet)', 'stock_save_feedback(S)', 'AddCustomStatic("game_saved"')
+# The actual verified menu-host write uses a same-directory staging
+# transaction, never the ordinary truncating stock writer branch. Early
+# failure restores both native name buffers, even for update=true.
+atomic=(a/'stock_save_file.hpp').read_text()
+order(atomic,'target_stamp(const fs::path& target)', 'fs::symlink_status(target,ec)', 'fs::hard_link_count(target)!=1', 'bool sync_staged', 'FlushFileBuffers(file)', 'bool publish', 'header[1]!=7', 'target.extension()!=".scop"', 'valid_slot(target.stem().string())', 'io::safe_dir(dir)', 'before=target_stamp(target)', 'io::make_private_leaf(candidate)', 'std::ofstream out(payload', 'out.flush();out.close()', 'checkpoint_file::verify(payload', 'sync_staged(payload)', 'current=target_stamp(target)', '*current==*before', 'MoveFileExW(payload.c_str(),target.c_str()', 'MOVEFILE_REPLACE_EXISTING', 'checkpoint_file::verify(target')
+order(patch,'VerifiedSaveNames', 'guarded&&!committed', 'xr_strcpy(name,old_name)', 'xr_strcpy(last,old_last)', 'oxrmp_names{m_save_name,g_last_saved_game,saveBackup,oxrmp_prior_last,verify}', 'else if (verify && oxrmp::party_rollback::menu_host_package_requested() && !oxrmp::dropin_local::opt_in())', 'stock_save_file::publish(std::filesystem::path(normalized)', 'FS.rescan_path(game_saves_path,false)', 'IWriter* writer = FS.w_open(temp)', 'if (published && verify)', 'party_rollback::saved_bytes', 'if (!published)', 'oxrmp_names.committed=true')
 life=(r/'tools/patch_native_guest_lifecycle.py').read_text()
 order(life,'if sig == "void CALifeStorageManager::save(NET_Packet& net_packet)"','prepare_remote_host_save(net_packet)', 'finish_remote_host_save()', 'engine_before')
 runtime=(a/'runtime_impl.hpp').read_text()

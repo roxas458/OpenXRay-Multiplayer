@@ -22,6 +22,10 @@ leads=[
     ('zaton','zat_a2_stalker_barmen_b30_about_halfart_jup_b1','zat_a2_stalker_barmen','stalker','if_actor_has_jup_b1_art','zat_a2_stalker_barmen_b30_about_halfart_jup_b1_dialog_done','0',[],[]),
     ('jupiter','jup_b6_scientist_tech_b33_about_snags_container','jup_b6_scientist_tech','ecolog','zat_b33_aractor_has_habar','jup_b6_scientist_tech_b33_about_snags_container','1',[],[]),
     ('jupiter','jup_b217_stalker_tech_b33_open_package_dialog','jup_b217_stalker_tech','stalker','zat_b33_aractor_has_habar','jup_b217_stalker_tech_b33_open_package_dialog','0',['zat_b33_find_package'],['zat_b33_package_returned']),
+    ('zaton','zat_a2_stalker_barmen_oasis_art_sell','zat_a2_stalker_barmen','stalker','if_actor_has_jup_b16_oasis_artifact','zat_a2_stalker_barmen_oasis_art_sell','1',[],[]),
+    ('jupiter','jup_a6_barmen_oasis_art_sell','jup_a6_stalker_barmen','stalker','if_actor_has_jup_b16_oasis_artifact','jup_a6_barmen_oasis_art_sell','1',[],[]),
+    ('zaton','zat_a2_linker_b14_quest_strange_item','zat_a2_stalker_barmen','stalker','actor_has_artefact','zat_a2_linker_b14_quest_strange_item_told','0',['zat_b14_take_item'],['zat_b14_quest_sell_artefact','zat_b14_recon_place']),
+    ('jupiter','jup_a6_stalker_barmen_about_halfartefact_zat_b14','jup_a6_stalker_barmen','stalker','actor_has_artefact','jup_a6_stalker_barmen_about_halfartefact_zat_b14_asked','1',[],[]),
 ]
 for level,topic,profile,faction,callback,grant,speaker,required,absent in leads:
     assert topic in rules and grant in rules and callback in rules
@@ -34,8 +38,21 @@ expected={
     'jup_b47_actor_has_hauss_rifle_docs':(1,45375,45440,'zat_a23_gauss_rifle_docs'),
     'jup_b207_actor_has_dealers_pda':(1,21316,21381,'device_pda_zat_b5_dealer'),
     'if_actor_has_jup_b1_art':(1,23121,23182,'jup_b1_half_artifact'),
-    'zat_b33_aractor_has_habar':(2,16474,16537,'zat_b33_safe_container')}
+    'zat_b33_aractor_has_habar':(2,16474,16537,'zat_b33_safe_container'),
+    'if_actor_has_jup_b16_oasis_artifact':(1,13096,13156,'af_oasis_heart'),
+    'actor_has_artefact':(2,8803,8869,'af_quest_b14_twisted'),
+    'if_actor_has_gauss_rifle':(2,44680,44745,'pri_a17_gauss_rifle')}
 for name,(f,begin,end,term) in expected.items():assert re.search(r'\.'+name+r'".*?,'+str(f)+','+str(begin)+','+str(end)+',',rules)
+# The original first-speaker read is adapted only for protected shared
+# quest items. Every real native item/canonical owner witness is checked.
+assert 'if(r.shared_speaker)' in native and 'binding::exact_object' in native and 'detail::protected_story_item(rule,actor,*exact)' in native
+assert all(x in native for x in ('item.IsQuestItem()', 'entity->ID_Parent!=0', 'stock->base()!=entity', 'sim.objects().object(entity->ID,true)!=dynamic', 'copies!=1||parents!=1', 'trace::observe_registered_pair', 'zat_b3_tech_drunk_control.ltx'))
+assert 'give_info_portion' not in native.split('inline bool protected_story_item',1)[1].split('inline bool actual',1)[0]
+engine_source=(args.engine/'src/xrGame/script_game_object3.cpp').read_text(encoding='utf-8-sig',errors='replace')
+method=engine_source.split('CScriptGameObject* CScriptGameObject::GetObjectByName',1)[1].split('CScriptGameObject* CScriptGameObject::GetObjectByIndex',1)[0]
+assert 'inventory().GetItemFromInventory(caObjectName)' in method
+assert 'virtual const CSE_Abstract* base() const = 0;' in (args.engine/'src/xrServerEntities/xrServer_Objects_ALife_Items.h').read_text()
+assert 'BOOL IsQuestItem() const' in (args.engine/'src/xrGame/inventory_item.h').read_text()
 if args.private_input:
     with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
         files={1:archive.read('scripts/dialogs_jupiter.script'),2:archive.read('scripts/dialogs_zaton.script')}
@@ -44,6 +61,8 @@ if args.private_input:
         for name,(f,begin,end,term) in expected.items():
             raw=files[f];leaf=raw[begin:end];assert raw[:begin].endswith(('function '+name+'(first_speaker, second_speaker)').encode()) and term.encode() in leaf and leaf.endswith(b'end')
             assert len(leaf)<=512 and b'transfer_item' not in leaf and b':give_info_portion' not in leaf
+            if name in ('if_actor_has_jup_b16_oasis_artifact','actor_has_artefact','if_actor_has_gauss_rifle'):
+                assert leaf.strip()==('return first_speaker:object("'+term+'") ~= nil\r\nend').encode()
     with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
         tree=ET.fromstring(archive.read('configs/gameplay/dialogs_zaton.xml').decode('cp1251'))
         profile=archive.read('configs/gameplay/character_desc_zaton.xml').decode('cp1251')
@@ -94,5 +113,23 @@ if args.private_input:
             for id,node in nodes.items():
                 assert node.findtext('text')==topic+'_'+id and not node.findall('action')
                 assert [v.text for v in node.findall('give_info')]==([grant] if id==speaker else [])
-        print('PRIVATE_COP_CUSTODY_LEADS_OK',len(leads),'exact source speaker/section/flag routes')
+        cardan=tree.find('dialog[@id="zat_b3_stalker_tech_produce_62_show"]')
+        assert cardan.findtext('precondition')=='dialogs_zaton.if_actor_has_gauss_rifle' and cardan.findtext('dont_has_info')=='zat_b3_tech_see_produce_62'
+        rows={r.get('id'):r for r in cardan.findall('phrase_list/phrase')}
+        assert set(rows)=={'0','1','2'} and rows['0'].findtext('next')=='1' and rows['1'].findtext('next')=='2'
+        assert rows['2'].findtext('give_info')=='zat_b3_tech_see_produce_62' and rows['2'].findtext('action')=='dialogs.break_dialog' and rows['2'].findtext('is_final')=='1'
+        for path,sha,section in [('configs/misc/artefacts.ltx','22a256fff72e02e535092e249e3098bde97b5f14','af_oasis_heart'),('configs/misc/artefacts.ltx','22a256fff72e02e535092e249e3098bde97b5f14','af_quest_b14_twisted'),('configs/weapons/w_gauss.ltx','493d18de925ae235bcce8623f8668592ad56d889','pri_a17_gauss_rifle')]:
+            data=archive.read(path);assert hashlib.sha1(data).hexdigest()==sha
+            name='product62' if path.endswith('w_gauss.ltx') else 'quest_artefacts'
+            pin=re.search(r'\b'+name+r'\{(\d+),\{\{([^}]+)\}\},UINT64_C\((0x[0-9a-f]+)\)\}',native); assert pin
+            assert int(pin[1])==len(data) and bytes(int(c,16) for c in pin[2].split(','))==hashlib.sha1(data).digest()
+            stamp=0xcbf29ce484222325
+            for b in data:stamp=((stamp^b)*1099511628211)&0xffffffffffffffff
+            assert stamp==int(pin[3],16)
+            row=re.search(rb'(?m)^\['+section.encode()+rb'\].*?(?=^\[|\Z)',data,re.S|re.M);assert row
+            assert re.search(rb'quest_item\s*=\s*true',row[0])
+        mechanic=archive.read('configs/scripts/zaton/zat_a2_stalker_mechanic.ltx');control=archive.read('configs/scripts/zaton/zat_b3_tech_drunk_control.ltx')
+        assert hashlib.sha1(mechanic).hexdigest()=='a46374ac627de49eba6f28978a8c7993c0b401b0' and hashlib.sha1(control).hexdigest()=='b6cd8b52a4a69f4ebfe77dd1a4641e55242ed53b'
+        assert b'{+zat_b3_tech_see_produce_62 -zat_b3_tech_has_awaken' in mechanic and b'7200' in control and b'+zat_b3_tech_has_awaken' in control
+        print('PRIVATE_COP_CUSTODY_LEADS_OK',len(leads)+1,'exact source speaker/section/flag routes, Cardan original shock/sleep transition')
 print('PASS: exact stock actor-zero custody, contextual predicates, and original flag routes (source only).')

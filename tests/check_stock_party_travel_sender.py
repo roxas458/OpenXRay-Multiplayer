@@ -14,7 +14,7 @@ patch=read("tools/patch_checkpoints.py")
 ordered(patch, "return !oxrmp::checkpoints::requires_shared_world();", "stock_party_route_sender(sender.value())", "checkpoints::gate_exit(net_packet)", "alife().change_level(net_packet);")
 runtime=read("adapters/openxray16/party_rollback_runtime.inc")
 ordered(runtime, "bool stock_local_actor_sender(", "owner_epoch!=native::connection_epoch()", "g_actor->ID()!=0", "!matching_host_actor()", "stock_story_actor_identity::exact(*g_actor,*story)", "local->ID.value()==sender", "local->flags.bLocal&&local->flags.bConnected", "host.ID_to_client(local->ID)==local", "story->owner==local&&story->owner->owner==story", "host.ID_to_entity(0)==story", "sim.objects().object(0,true)==story")
-ordered(runtime, "bool stock_party_route_sender(", "if(!menu_host_marked()||dropin_local::opt_in())return true", "return native::is_host()&&native::shared_campaign()&&impl::stock_local_actor_sender(sender)")
+ordered(runtime, "bool stock_party_route_sender(", "if(!menu_host_package_requested()||dropin_local::opt_in())return true", "return native::is_host()&&native::shared_campaign()&&impl::stock_local_actor_sender(sender)")
 # Original CoP uses actor class S_ACTOR (script factory pair), not
 # necessarily a direct CSE_ALifeCreatureActor/O_ACTOR instance. Every
 # native writer, dormant recovery and first host export must use the same

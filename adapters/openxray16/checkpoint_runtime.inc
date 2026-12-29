@@ -214,6 +214,14 @@ bool gate_exit(NET_Packet& p) {
     if(native::is_host()&&peers.empty()&&s.host.phase==checkpoint::Phase::idle){
         if(!native::shared_campaign())return false;
         if(!x||sequence==UINT32_MAX){notice("Unsupported co-op route; leave the party to use this transition alone.");return true;}
+        // The launcherless host must own the first actual common checkpoint
+        // before any stock route can retire this source. An unmarked
+        // exclusive arrival is not a shared-world snapshot and cannot
+        // bootstrap the destination's original campaign or guest invites.
+        if(party_rollback::menu_host_package_requested()&&!dropin_local::opt_in()&&!party_rollback::menu_host_marked()){
+            notice(tr("Save the common campaign before travelling.",u8"Сначала сохраните общую кампанию, затем переходите на другую локацию."));
+            return true;
+        }
         // A marked launcherless host must preserve the exact campaign
         // namespace across a verified native arrival, even with no guests.
         const bool menu_carry=party_rollback::menu_host_marked();
