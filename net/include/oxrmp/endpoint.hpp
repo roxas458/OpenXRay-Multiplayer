@@ -60,6 +60,12 @@
 namespace oxrmp {
 // Single owner thread only. Experimental private LAN transport; no Internet exposure.
 bool local_ipv4(const char* address);
+// Only the dedicated authenticated checkpoint campaign supports a verified
+// Windows VPN overlay. General relay/Free Play keeps local_ipv4 unchanged.
+// Syntax for editable menu drafts only; not a transport authorization.
+bool checkpoint_ipv4_candidate(const char* address);
+bool checkpoint_host_ipv4(const char* address);
+bool checkpoint_guest_ipv4(const char* address);
 class Endpoint {
 public:
     Endpoint();
@@ -638,8 +644,8 @@ private:
     bool publish_checkpoint_transfer_impl(const Profile&,party_profile::Guid,const bootstrap::BaselineId&,
         const checkpoint_transfer::Digest&,std::shared_ptr<const Bytes>,lifetime::Mark,const lifetime::Mark*);
     bool configure_observer_actions(const personal::Binding* expected,std::size_t count);
-    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay,unsigned channels=wire_channels);
-    bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t,unsigned channels=wire_channels);
+    bool listen_impl(std::uint16_t,const Profile&,const char*,bool relay,unsigned channels=wire_channels,bool checkpoint=false);
+    bool connect_with_data(std::uint16_t,const Profile&,const char*,std::uint32_t,unsigned channels=wire_channels,bool checkpoint=false);
     bool control_alive(const companion::Evidence&)const;
     void release_transport() noexcept;
     struct Impl;

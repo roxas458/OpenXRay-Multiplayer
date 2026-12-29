@@ -8,11 +8,16 @@ Settings cold_previous{};
 bool cold_staged=false,cold_previous_explicit=false,cold_previous_quarantine=false;
 Link current_link=Link::waiting;
 }
-Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept {
+namespace {
+enum class AddressKind{ordinary,checkpoint_draft,checkpoint_verified};
+Input parse_endpoint(Role role,const char* ip,const char* raw,Settings& out,AddressKind kind) noexcept {
     Settings result;
     result.role=role;
     if(role!=Role::solo) {
-        if(!local_ipv4(ip)) return Input::bad_address;
+        const bool valid=kind==AddressKind::ordinary?local_ipv4(ip):
+            kind==AddressKind::checkpoint_draft?checkpoint_ipv4_candidate(ip):
+            role==Role::host?checkpoint_host_ipv4(ip):checkpoint_guest_ipv4(ip);
+        if(!valid) return Input::bad_address;
         if(!raw || !*raw || *raw=='0') return Input::bad_port;
         unsigned n=0;
         for(const char* p=raw;*p;++p) {
@@ -25,6 +30,16 @@ Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept {
     }
     out=result;
     return Input::ok;
+}
+}
+Input parse(Role role,const char* ip,const char* raw,Settings& out) noexcept{
+    return parse_endpoint(role,ip,raw,out,AddressKind::ordinary);
+}
+Input parse_checkpoint_draft(Role role,const char* ip,const char* raw,Settings& out) noexcept{
+    return role==Role::solo?Input::bad_address:parse_endpoint(role,ip,raw,out,AddressKind::checkpoint_draft);
+}
+Input parse_checkpoint(Role role,const char* ip,const char* raw,Settings& out) noexcept{
+    return role==Role::solo?Input::bad_address:parse_endpoint(role,ip,raw,out,AddressKind::checkpoint_verified);
 }
 const char* launch_value(const char* key) noexcept {
     if(!explicitly_selected) return std::getenv(key);

@@ -179,7 +179,7 @@ public:
         try{
             if(state_==HostState::checking||state_==HostState::offering||state_==HostState::waiting_resume||
                !g_pGameLevel||!port||ip.empty()||ip.size()>15||ip.find('\0')!=std::string_view::npos||
-               !local_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127.")return false;
+               !checkpoint_host_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127.")return false;
             const auto actual=party_rollback::host_local_package();
             if(!actual)return false;
             resume_.reset();next_resume_={};

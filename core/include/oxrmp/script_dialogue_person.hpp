@@ -12,6 +12,11 @@ inline constexpr char vano_topic[]="jup_a10_vano_back_4";
 inline constexpr char beard_key[]="zat_a2_stalker_barmen";
 inline constexpr char beard_start[]="zat_a2_stalker_barmen_start_dialog";
 inline constexpr char beard_topic[]="zat_a2_stalker_barmen_actor_info";
+// Exact original evacuation inquiry, a single canonical authored info flag.
+inline constexpr char evacuation_topic[]="zat_a2_stalker_barmen_army";
+inline constexpr char evacuation_asked[]="zat_a2_stalker_barmen_evacuation_asked";
+inline constexpr char evacuation_task[]="zat_b107_evacuation_zaton";
+inline constexpr bool permits_commit(Person p)noexcept{return p==Person::beard;}
 struct Rule{Person person;const char *key,*level,*faction,*start,*topic;};
 inline constexpr Rule rules[]={
     {Person::kovalsky,colonel,"pripyat","army",greeting,sentry},

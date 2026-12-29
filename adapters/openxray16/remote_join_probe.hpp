@@ -100,7 +100,7 @@ public:
     ~Probe(){stop();}
     bool valid_endpoint(std::string_view host)const{
         if(host.empty()||host.size()>15||host.find('\0')!=std::string_view::npos)return false;
-        return local_ipv4(std::string(host).c_str());
+        return checkpoint_guest_ipv4(std::string(host).c_str());
     }
     bool begin(std::string_view host,std::uint16_t port,std::string_view code,std::uint64_t owner){
         stop();

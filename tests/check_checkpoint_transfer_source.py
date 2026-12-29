@@ -13,7 +13,7 @@ host=read("net/src/endpoint.cpp")
 ordered(core,"constexpr std::size_t chunk_bytes=4096","fingerprint(","valid_header(","offer_ok(","Basis::checkpoint_bound","verify_image(","image.size()==o.base.byte_count","valid_header(image)","fingerprint(image.data()","sha256(image.data()","auth_content(","s.digest.data()","s.content.data()","class Completed","friend class ::oxrmp::Endpoint","bool live()")
 ordered(digest,"class Sha256","void block(","bool update(","Digest finish()","Digest sha256(")
 ordered(endpoint,"bool Endpoint::listen_checkpoint_transfer(","credential->role()!=ra::Role::host","!credential->durable()","listen_impl(","checkpoint_only=true","self=0","session.reset()",
-        "bool Endpoint::connect_checkpoint_transfer(","connect_with_data(port,internal,ip,ct::capability,ct::channel_count)","checkpoint_only=true",
+        "bool Endpoint::connect_checkpoint_transfer(","connect_with_data(port,internal,ip,ct::capability,ct::channel_count,true)","checkpoint_only=true",
         "checkpoint_transfer_selection(","checkpoint_client_current","authorize_checkpoint_transfer(","ct::same(selected,*p_->checkpoint_selected)",
         "observed!=selected.content","checkpoint_binding(credential->binding()","make_unique<ra::Guest>","auth->hello(")
 ordered(endpoint,"bool Endpoint::publish_checkpoint_transfer(","checkpoint_revoke()","native_source.alive()","valid_base(target,base)","ct::valid_header(*image)","ct::fingerprint(","checkpoint_digest::sha256(","checkpoint_source.emplace")

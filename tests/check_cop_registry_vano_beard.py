@@ -21,7 +21,7 @@ for x in ('const auto person=registered_story_person(*npc,*owner)', 'npc->GetSta
           'metadata::loaded_graph(actual,*graph)', 'sd::info_predicate(*known,reads,flag,true)',
           'sd::info_predicate(*known,reads,flag,false)', 'stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule->level)',
           'if(next)return {};next=graph->get(id)', 'sd::info_effect(*chosen)||!chosen->action.empty()',
-          'if(simple_opening()!=registry_opening)return {}', 'proof.script!=script_dialogue::Person::none&&!sd::registry_read_only_topic(proof.script,*graph)'):
+          'if(simple_opening()!=registry_opening)return {}', '!sd::registry_topic(proof.script,*graph)'):
     assert x in a,x
 assert 'person&&a->kind==AgentKind::stalker&&a->section==section_id(person->key)' in read('net/src/native_guest_dialogue_impl.inc')
 # Parse the actual closed C++ metadata in the production admission branch. No

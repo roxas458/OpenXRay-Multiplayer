@@ -2,6 +2,24 @@
 // dispatch, Ready, gameplay authority, filename or native load command.
 bool checkpoint_only=false;
 ENetHost* checkpoint_listener=nullptr;
+std::optional<checkpoint_vpn::Binding> checkpoint_vpn_scope;
+Clock::time_point checkpoint_vpn_checked{};
+bool checkpoint_vpn_current(Clock::time_point now)noexcept{
+    try{
+    if(!checkpoint_vpn_scope)return true;
+    if(checkpoint_vpn_checked!=Clock::time_point{}&&now>=checkpoint_vpn_checked&&
+       now-checkpoint_vpn_checked<std::chrono::seconds(1))return true;
+    if(!checkpoint_vpn::current(*checkpoint_vpn_scope))return false;
+    if(server){
+        // Losing one guest's route must not remove the other owners.
+        for(auto it=checkpoint_peers.begin();it!=checkpoint_peers.end();){
+            auto* peer=it++->first;
+            if(!checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host))checkpoint_drop(peer);
+        }
+    }else if(!remote||!checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,remote->address.host))return false;
+    checkpoint_vpn_checked=now;return true;
+    }catch(...){return false;}
+}
 struct CheckpointAttachment{
     lifetime::Mark owner;Profile target;bootstrap::BaselineId base;party_profile::Guid campaign;std::uint32_t generation{};
     std::thread::id thread;
@@ -305,7 +323,7 @@ void checkpoint_revoke()noexcept{
 void checkpoint_stop_attached()noexcept{
     if(!checkpoint_listener)return;
     checkpoint_revoke();enet_host_destroy(checkpoint_listener);checkpoint_listener=nullptr;
-    checkpoint_attachment.reset();checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_session=checkpoint_serial=0;
+    checkpoint_attachment.reset();checkpoint_vpn_scope.reset();checkpoint_vpn_checked={};checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_session=checkpoint_serial=0;
 }
 void checkpoint_drop(ENetPeer* peer){
     checkpoint_peers.erase(peer);enet_peer_disconnect_now(peer,0);checkpoint_load_vote_refresh(Clock::now());checkpoint_sleep_refresh(Clock::now());
@@ -727,9 +745,11 @@ bool service_checkpoint_motion(const ENetEvent& event,const std::uint8_t* d,std:
     }
     return event.peer==remote&&checkpoint_motion_guest_frame(*frame,Clock::now());
 }
-static bool checkpoint_peer_address(const ENetPeer* peer){
+bool checkpoint_peer_address(const ENetPeer* peer)const{
+    if(!peer)return false;
+    if(checkpoint_vpn_scope)return checkpoint_vpn::current(*checkpoint_vpn_scope)&&checkpoint_vpn::peer_allowed(*checkpoint_vpn_scope,peer->address.host);
     char address[16]{};
-    return peer&&enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&local_ipv4(address);
+    return enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&local_ipv4(address);
 }
 // Enqueue the very same canonical bytes that were signed. Nothing advances
 // if admission, signing, or ENet enqueue fails.
@@ -1492,6 +1512,7 @@ void poll_attached_checkpoint_transfer()noexcept{
     if(!checkpoint_listener)return;
     if(!checkpoint_attached_current()){checkpoint_stop_attached();return;}
     try{
+        if(!checkpoint_vpn_current(Clock::now())){checkpoint_stop_attached();return;}
         checkpoint_reap_expired_host_rows(Clock::now());
         ENetEvent event{};
         for(unsigned budget=0;budget<32;++budget){

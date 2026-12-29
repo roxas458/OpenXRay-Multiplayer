@@ -113,7 +113,10 @@ class Dialog final: public CUIDialogWnd {
     }
     void save_settings(){
         menu_session::Settings candidate;
-        const auto result=menu_session::parse(Role::client,ip_->GetText(),port_->GetText(),candidate);
+        // This preference is just a draft; Create/Join revalidates the
+        // actual local/remote adapter for its chosen role.
+        const auto result=campaign_?menu_session::parse_checkpoint_draft(Role::client,ip_->GetText(),port_->GetText(),candidate):
+            menu_session::parse(Role::client,ip_->GetText(),port_->GetText(),candidate);
         if(result!=menu_session::Input::ok){
             error_=true;status_->SetTextColor(0xffffa281);
             status_->SetText(result==menu_session::Input::bad_address?menu_text::bad_ip(ru_):menu_text::bad_port(ru_));return;
@@ -138,7 +141,9 @@ class Dialog final: public CUIDialogWnd {
     }
     void remote_status(const char* line){status_->SetTextColor(0xffe9cf95);status_->SetText(line);}
     bool remote_endpoint(menu_session::Settings& cfg) const {
-        return menu_session::parse(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
+        // Draft check runs every frame. No GetAdaptersAddresses or route
+        // enumeration here; explicit Start and the socket prove the path.
+        return menu_session::parse_checkpoint_draft(Role::client,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
             std::string_view(cfg.address).substr(0,4)!="127.";
     }
     void remote_controls(){
@@ -250,6 +255,7 @@ class Dialog final: public CUIDialogWnd {
         if(remote_load_wait_||remote_flow_.busy()){stop_remote_guest();world_assets_->SetText(remote_join_menu::invite_empty(ru_));remote_status(remote_join_menu::text(remote_join_menu::Result::idle,ru_));return;}
         menu_session::Settings cfg;
         if(!remote_endpoint(cfg)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
+        if(!checkpoint_guest_ipv4(cfg.address)){remote_status(remote_join_menu::text(remote_join_menu::Result::invalid_endpoint,ru_));return;}
         if(remote_flow_.verified_only()){
             if(!static_surface::remote_map_available()){
                 remote_status(remote_join_menu::map_renderer_needed(ru_));return;
@@ -289,7 +295,8 @@ class Dialog final: public CUIDialogWnd {
         }
         if(state==remote_join_menu::HostState::checking||state==remote_join_menu::HostState::waiting_resume){host.stop();remote_controls();return;}
         menu_session::Settings cfg;
-        const bool endpoint=remote_endpoint(cfg);
+        const bool endpoint=menu_session::parse_checkpoint(Role::host,ip_->GetText(),port_->GetText(),cfg)==menu_session::Input::ok&&
+            std::string_view(cfg.address).substr(0,4)!="127.";
         if(endpoint&&!save_name(false))return;
         if(!endpoint||!host.start(cfg.address,cfg.port)){
             remote_status(remote_join_menu::text(remote_join_menu::HostState::refused,ru_));host_shown_=remote_join_menu::HostState::refused;return;
@@ -457,7 +464,14 @@ class Dialog final: public CUIDialogWnd {
         if(role==Role::client&&probe_controls_){start_probe();return;} // do not downgrade to ordinary Join in the opt-in lab
         stop_probe();
         menu_session::Settings next;
+#if defined(OXRMP_MENU_REMOTE_PREFLIGHT)
+        const auto* legacy=std::getenv("OXRMP_LOCAL_DROPIN");
+        const bool native_host=role==Role::host&&campaign_&&!g_pGameLevel&&(!legacy||!*legacy);
+        const auto validation=native_host?menu_session::parse_checkpoint(Role::host,ip_->GetText(),port_->GetText(),next):
+            menu_session::parse(role,ip_->GetText(),port_->GetText(),next);
+#else
         const auto validation=menu_session::parse(role,ip_->GetText(),port_->GetText(),next);
+#endif
         if(validation!=menu_session::Input::ok) {
             error_=true; status_->SetTextColor(0xffffa281);
             status_->SetText(validation==menu_session::Input::bad_address?menu_text::bad_ip(ru_):menu_text::bad_port(ru_));

@@ -31,7 +31,7 @@ OXRMP_REMOTE_TEXT(invite_empty,"Вставь код приглашения от 
 OXRMP_REMOTE_TEXT(invite_valid,"Код принят локально.","Invitation entered locally.")
 OXRMP_REMOTE_TEXT(invite_bad,"Нужно 96 символов кода приглашения.","Expected the 96-character invitation.")
 OXRMP_REMOTE_TEXT(guest_hint,"Проверяем мир и ресурсы перед входом.","Verifying the world and resources before joining.")
-OXRMP_REMOTE_TEXT(host_hint,"Укажи LAN IPv4 своего ПК и свободный UDP-порт.","Enter this host's LAN IPv4 and a free UDP port.")
+OXRMP_REMOTE_TEXT(host_hint,"Укажи LAN/VPN IPv4 своего ПК и свободный UDP-порт.","Enter this host's LAN/VPN IPv4 and a free UDP port.")
 OXRMP_REMOTE_TEXT(maps_waiting,"Карты: ","Maps: ")
 OXRMP_REMOTE_TEXT(profiles_prepared,"; профили: ","; profiles: ")
 OXRMP_REMOTE_TEXT(host_save_required,"Ожидаем общую точку. При необходимости сохрани игру.","Waiting for a shared checkpoint. Save the game if needed.")
@@ -49,7 +49,7 @@ inline const char* text(Result r,bool ru){
     switch(r){
     OXRMP_REMOTE_LINE(idle,"Ожидание приглашения.","Waiting for an invitation.")
     OXRMP_REMOTE_LINE(off,"Проверка только в главном меню.","Preflight requires the cold title menu.")
-    OXRMP_REMOTE_LINE(invalid_endpoint,"Нужен LAN IPv4 хоста, не 127.0.0.1, и корректный порт.","Enter the host LAN IPv4 (not 127.0.0.1) and a valid port.")
+    OXRMP_REMOTE_LINE(invalid_endpoint,"Нужен LAN или проверенный VPN IPv4 хоста и корректный порт.","Enter the host LAN or verified VPN IPv4 and a valid port.")
     OXRMP_REMOTE_LINE(invalid_invite,"Код приглашения неверный.","Invalid invitation.")
     OXRMP_REMOTE_LINE(connecting,"Проверяем локальный мир и связь...","Checking local world and connection...")
     OXRMP_REMOTE_LINE(authenticating,"Проверяем приглашение и подлинность хоста...","Authenticating the invitation and host...")

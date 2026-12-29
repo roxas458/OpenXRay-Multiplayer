@@ -13,6 +13,10 @@ struct Settings {
     std::uint16_t port=29860;
 };
 Input parse(Role, const char* ip, const char* port, Settings&) noexcept;
+// Editable draft may name a VPN; only the role-specific checkpoint parser
+// may authorize the subsequent protected campaign setup.
+Input parse_checkpoint_draft(Role,const char* ip,const char* port,Settings&) noexcept;
+Input parse_checkpoint(Role,const char* ip,const char* port,Settings&) noexcept;
 Settings effective() noexcept;
 bool wants_campaign() noexcept;
 // An explicit stock menu Host/Shared selection, not inherited launch flags.

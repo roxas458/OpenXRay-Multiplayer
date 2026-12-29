@@ -47,7 +47,17 @@ int main(){
         speech.status=nd::Status::spoken;speech.token=77;speech.options={"Next"};speech.wallet=nd::WalletDelta{10,false};
         CHECK(!nd::valid(speech));
         nd::Event event{ack,9,3,scripted,"Ask","Reply",false};
-        CHECK(nd::valid(event));event.committed=true;CHECK(!nd::valid(event));event.committed=false;event.speaker=1;CHECK(!nd::valid(event));
+        CHECK(nd::valid(event));event.committed=true;CHECK(!nd::valid(event));
+        event.contact.script=script_dialogue::Person::vano;CHECK(!nd::valid(event));
+        event.contact.script=script_dialogue::Person::beard;CHECK(nd::valid(event));event.speaker=1;CHECK(!nd::valid(event));
+        event.speaker=3;event.npc_reply.clear();CHECK(!nd::valid(event));
+        speech.wallet.reset();speech.status=nd::Status::committed;speech.token=0;speech.options.clear();
+        speech.contact.script=script_dialogue::Person::beard;CHECK(nd::valid(speech));
+        CHECK(!nd::wire::encode(nd::Reply{ack,8,11,speech}).empty());
+        auto forbidden= speech;forbidden.wallet=nd::WalletDelta{10,false};CHECK(!nd::valid(forbidden));
+        forbidden=speech;forbidden.npc_reply.clear();CHECK(!nd::valid(forbidden));
+        forbidden=speech;forbidden.contact.script=script_dialogue::Person::vano;CHECK(!nd::valid(forbidden));
+        event.committed=false;event.speaker=1;CHECK(!nd::valid(event));
     }
     nd::Outcome action{nd::Status::spoken,npc,123,{"Yes","No"},"Ask","Can you help?"};
     nd::Reply reply{ack,8,11,action};data=nd::wire::encode(reply);CHECK(!data.empty());

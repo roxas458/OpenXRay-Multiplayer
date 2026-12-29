@@ -42,15 +42,15 @@ assert len(others)==5 and not detail&others,channels
 assert channels['motion']==2 and channels['scene']==1 and channels['party']==2
 # Exact same-build connection contract: old 3-channel clients cannot enter
 # the new signed checkpoint lane and silently receive a wrong stream.
-assert 'capability=0x4f435041u' in core
+assert 'capability=0x4f435042u' in core
 assert 'channel_count=11' in core
 assert max(others|detail)<11
 transport=read('net/src/checkpoint_transfer_impl.inc')
 assert 'e.peer->channelCount!=ct::channel_count' in transport
 assert 'e.peer==remote&&e.peer->channelCount==ct::channel_count' in transport
 endpoint=read('net/src/checkpoint_transfer_endpoint.inc')
-assert 'listen_impl(port,profile,ip,false,ct::channel_count)' in endpoint
-assert 'connect_with_data(port,internal,ip,ct::capability,ct::channel_count)' in endpoint
+assert 'listen_impl(port,profile,ip,false,ct::channel_count,true)' in endpoint
+assert 'connect_with_data(port,internal,ip,ct::capability,ct::channel_count,true)' in endpoint
 assert 'enet_host_create(&address,bootstrap::max_managed_guests,ct::channel_count,0,0)' in endpoint
 assert 'wire_channels=3' in read('core/include/oxrmp/protocol.hpp')
 # Each stream still validates its own signed/authenticated type, role and
@@ -60,4 +60,4 @@ for name in ('scene','scene_detail','scene_death','artifacts','weather','party')
     assert 'event.channelID!=' in source and 'grant->verify(' in source
     assert 'ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT' in source or 'ENET_PACKET_FLAG_UNSEQUENCED' in source
 assert 'ENET_PACKET_FLAG_RELIABLE' not in read('net/src/checkpoint_native_scene_impl.inc')
-print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPA and unchanged channel layout')
+print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPB and unchanged channel layout')

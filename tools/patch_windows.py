@@ -25,7 +25,7 @@ def fragment(text,includes,libs=(),defines=(),fixture=False):
     inc=xml.escape(";".join(map(str,includes)))
     pre=f"      <PreprocessorDefinitions>{';'.join(defines)};%(PreprocessorDefinitions)</PreprocessorDefinitions>\n" if defines else ""
     link=f'''    <Link>
-      <AdditionalDependencies>{xml.escape(';'.join(map(str,libs)))};ws2_32.lib;winmm.lib;bcrypt.lib;advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>{xml.escape(';'.join(map(str,libs)))};ws2_32.lib;winmm.lib;bcrypt.lib;advapi32.lib;iphlpapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
 ''' if libs else ""
     block=f'''  <!-- OXRMP native integration: Release x64 only ({marker}) -->

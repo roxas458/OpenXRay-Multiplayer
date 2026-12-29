@@ -1260,6 +1260,18 @@ bool stock_close_idle(CActor& actor,const Contact& c){
         !g_actor->IsTalking()&&!g_actor->GetTalkPartner()&&!actor.IsTalking()&&!actor.GetTalkPartner()&&
         !c.owner->IsTalking()&&!c.owner->GetTalkPartner();
 }
+// The exact original task-manager source and mounted tm_zaton row are
+// part of this single quest report. Existing retail pins verify the
+// complete dependencies (including the no-payment evacuation task row).
+bool registry_evacuation_installed()noexcept{
+    try{
+        if(!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||
+           !original_surge_task::cop_resource("$game_scripts$","task_objects.script",stock_task_party::objects_pin))return false;
+        for(const auto& dep:stock_task_party::dependencies)
+            if(!original_surge_task::cop_resource(dep.alias,dep.path,dep.pin))return false;
+        return true;
+    }catch(...){return false;}
+}
 std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,ActorReader read_actor,const std::string* topic=nullptr,std::vector<sd::Frame>* other_topics=nullptr,
     const sd::Graph* resume_graph=nullptr,const std::set<std::string>* resumed_gives=nullptr){
     // Only the already-owned, exact active original topic may be resumed.
@@ -1377,7 +1389,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
-        if(proof.script!=script_dialogue::Person::none&&!sd::registry_read_only_topic(proof.script,*graph))continue;
+        if(proof.script!=script_dialogue::Person::none&&
+           (!sd::registry_topic(proof.script,*graph)||(sd::registry_evacuation_topic(proof.script,*graph)&&!registry_evacuation_installed())))continue;
         if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id||evacuation_greeting_complete))continue;
         if(graph->id==stock_pripyat_start::evacuation_ready&&!evacuation_greeting_complete)continue;
         if(const auto* rule=sd::flag_closing_rule(graph->id)){
@@ -1739,6 +1752,27 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
 #endif
 
     const auto& d=v->proof.definition;auto* story=v->story;
+    const bool registry_effect=v->proof.scope.script!=script_dialogue::Person::none;
+    const auto registry_effect_current=[&]{
+        if(!registry_effect)return true;
+        if(!tq::valid(v->proof)||!tq::registry_flag_effect(v->proof.scope.script,d)||!registry_evacuation_installed()||!exclusive.clean())return false;
+        const auto own=read_actor(ticket,witness);if(!own||!script_read_window(own->scope))return false;
+        auto* member=current_actor(*own,v->proof.scope.context);
+        if(!member||member!=v->proof.scope.actor_object)return false;
+        const auto live=contact(*member,v->proof.scope.context,own->scope,true);if(!live)return false;
+        const auto& s=own->scope;
+        const tq::Scope exact{v->proof.scope.context,s.peer,s.native_actor,s.native_client,live->object->ID(),
+            live->object->story_id(),live->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
+            live->object,s.actor,s.native_owner,visit_identity(s),live->script};
+        if(!same_scope(exact,v->proof.scope)||g_actor!=story||!stock_story_queue_idle(*story)||!exclusive.clean())return false;
+        const auto current=canonical();const auto flags=canonical_info(*story);
+        return current&&flags&&current->context==v->proof.journal.context&&current->roots==v->proof.journal.roots&&
+            current->book.rows==v->proof.journal.book.rows&&story_roots_unchanged(d,*current,*story)&&
+            flags->count("zat_b28_heli_3_searched")&&!flags->count(script_dialogue::evacuation_asked)&&
+            !flags->count("jup_b9_blackbox_decrypted")&&exclusive.clean();
+    };
+    if(!registry_effect_current()){gate().deny_unstarted(receipt);return Status::stale;}
+
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     std::optional<stock_dynamic_reward::Plan> dynamic_claim;
     // These are actual original terminal flags, not a requester-provided
@@ -1753,7 +1787,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     for(const auto& prefix:d.grant_prefix)extra_reward_flag=extra_reward_flag||check_extra(prefix.flag);
     if(extra_reward_flag||dynamic_selected.ambiguous){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
     if(dynamic_selected.rule){
-        if(d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
+        if(registry_effect||d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
            !remote_dialogue_receipt||!remote_dialogue_receipt->live()||!v->proof.bags.guest.custody||!v->proof.bags.guest.wallet_settlement){
             gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
         const auto own=read_actor(ticket,witness);const MintReward payout{"task_manager.task_complete",dynamic_selected.rule->money,false,false};
@@ -1886,7 +1920,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // Reconfirm the actual local InfoPortion and every dormant native root,
     // with an unchanged map registry proof before/after the stock write.
     std::optional<StoryMarkers> before_story_markers;const vGameTasks* before_story_tasks=nullptr;
-    std::optional<metadata::InfoRows> expected_removed_info,before_pair_info,before_passive_info;
+    std::optional<metadata::InfoRows> expected_removed_info,before_pair_info,before_passive_info,registry_expected_info;
     std::optional<metadata::InfoRows> before_sequence_info,expected_sequence_info;
     std::optional<metadata::InfoRows> before_grant_prefix_info,expected_grant_prefix_info,expected_grant_info;
     std::optional<metadata::InfoRows> before_outcome_info,first_outcome_info,expected_outcome_info;
@@ -2119,7 +2153,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }else if((d.passive_roots||story_money_helper(d))&&d.kind==Kind::story){
         // Same actual original actor override, no duplicate local GE_INFO
         // echo and no early native task-state or opaque script invocation.
-        if(!safe_callbacks()||!stock_story_queue_idle(*story)||canonical_info_rows(*story)!=before_passive_info||!exclusive.clean()){
+        if(!registry_effect_current()||!safe_callbacks()||!stock_story_queue_idle(*story)||canonical_info_rows(*story)!=before_passive_info||!exclusive.clean()){
             gate().deny_unstarted(receipt);return Status::stale;
         }
         story->OnReceiveInfo(d.give_info.c_str());
@@ -2130,6 +2164,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         if(!now_info||!metadata::exact_info_append(*before_passive_info,*now_info,d.give_info,primary_time,primary_end)||!safe_callbacks()){
             quarantine(receipt);return Status::requires_recovery;
         }
+        if(registry_effect)registry_expected_info=*now_info;
     }
     if(prefix_started){
         expected_grant_info=canonical_info_rows(*story);
@@ -2243,9 +2278,9 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
           !task_marker::exact_marker_added(*d.map_grant,granted_marker->proof,d.task,*before_markers,granted_marker->roster)||
           !granted_map_appearance(*d.map_grant,granted_marker->proof))))){
         quarantine(receipt);return Status::requires_recovery;}
-    const auto contact_match=contact(*guest,after->context,*scope);
-    if(!contact_match||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
-    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,contact_match->object,scope->actor,scope->native_owner,visit_identity(*scope)};
+    const auto contact_match=contact(*guest,after->context,*scope,registry_effect);
+    if(!contact_match||contact_match->script!=v->proof.scope.script||contact_match->object!=v->proof.scope.contact||contact_match->agent!=v->proof.scope.agent||contact_match->object->story_id()!=v->proof.scope.story){quarantine(receipt);return Status::requires_recovery;}
+    const typed_stock_quest::Scope fresh{after->context,scope->peer,scope->native_actor,scope->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,scope->member.player(),scope->lease_life,scope->actor_life,scope->scene_life,scope->owner_life,contact_match->object,scope->actor,scope->native_owner,visit_identity(*scope),contact_match->script};
     auto gb=bag(*guest,scope),hb=bag(*story);if(!gb||!hb){quarantine(receipt);return Status::requires_recovery;}
     std::optional<NpcBalance> npc_cash;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
@@ -2361,6 +2396,10 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.outcome_source&&(!expected_outcome_info||!(canonical_info_rows(*story)==expected_outcome_info)||
        !current_outcome_sources(d,*story,true))){quarantine(receipt);return Status::requires_recovery;}
+    if(registry_effect&&(!registry_expected_info||canonical_info_rows(*story)!=registry_expected_info||
+       !registry_evacuation_installed()||!safe_callbacks()||!stock_story_queue_idle(*story)||!exclusive.clean())){
+        quarantine(receipt);return Status::requires_recovery;
+    }
     if((d.map&&(!before_markers||(d.kind==Kind::progress?!retained_progress_marker():!exact_task_marker_removed(*d.map,d.task,*before_markers))))||!gate().finish(receipt,fresh,*after,{*gb,*hb,npc_cash})){
         quarantine(receipt);return Status::requires_recovery;}
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
@@ -2609,7 +2648,14 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
         const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
-        if(bound.script!=script_dialogue::Person::none&&(step->quest||step->passive_close||step->resume)){visit.clear();return {Status::stale,{},{},{},{}};}
+        if(bound.script!=script_dialogue::Person::none){
+            if(step->passive_close||step->resume||
+               (step->quest&&(!tq::registry_flag_effect(bound.script,*step->quest)||step->next||step->npc_reply.empty()||
+                !managed_visit||!original_request||!original_request->live(native_guest_motion::millis())||
+                !original_request->lease().body_lifetime().same(bound.lease)||!registry_evacuation_installed()))){
+                visit.clear();return {Status::stale,{},{},{},{}};
+            }
+        }
         if(step->passive_close){
             if(step->quest||step->next||!managed_visit||!original_request)return {Status::stale,{},{},{},{}};
             const auto closed=execute_passive_close(*inspected,*step->passive_close,ticket,witness,exclusive,read_actor);

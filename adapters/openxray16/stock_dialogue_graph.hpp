@@ -554,6 +554,16 @@ inline bool registry_read_only_topic(script_dialogue::Person p,const Graph& g){
     }
     return false;
 }
+inline bool registry_evacuation_topic(script_dialogue::Person p,const Graph& g){
+    namespace r=script_dialogue;
+    return r::permits_commit(p)&&g.id==r::evacuation_topic&&g.nodes.size()==2&&
+        g.have==Strings{"zat_b28_heli_3_searched"}&&g.lacks==Strings{r::evacuation_asked,"jup_b9_blackbox_decrypted"}&&
+        g.conditions.empty()&&g.topic_action.empty()&&
+        registry_start_node(g,"0",true,{"1"},{},{},{},r::evacuation_asked)&&registry_start_node(g,"1",true,{});
+}
+inline bool registry_topic(script_dialogue::Person p,const Graph& g){
+    return registry_read_only_topic(p,g)||registry_evacuation_topic(p,g);
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
@@ -750,7 +760,13 @@ inline bool flag_closing_frame(const Frame& f){
 }
 inline bool valid(const Frame& f){
     if(registry_start_id(f.graph.id))return false; // never a member option
-    if(f.scope.script!=script_dialogue::Person::none&&(!registry_read_only_topic(f.scope.script,f.graph)||!f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty))return false;
+    if(f.scope.script!=script_dialogue::Person::none){
+        if(!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty)return false;
+        if(registry_evacuation_topic(f.scope.script,f.graph)){
+            const auto effect=f.effects.find("0");
+            if(f.effects.size()!=1||effect==f.effects.end()||!tq::registry_flag_effect(f.scope.script,effect->second))return false;
+        }else if(!registry_read_only_topic(f.scope.script,f.graph)||!f.effects.empty())return false;
+    }
     const auto parity=roles(f.graph);
     if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&!f.scope.managed)return false;
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f)||!flag_closing_frame(f))return false;

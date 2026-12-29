@@ -11,6 +11,7 @@
 #include <cstring>
 #include "oxrmp/party_profile.hpp"
 #include <enet/enet.h>
+#include "checkpoint_vpn.hpp"
 #include "probe_reliable_budget.hpp"
 #include "checkpoint_disposable_budget.hpp"
 #include "probe_scene_schedule.hpp"
@@ -137,6 +138,13 @@ bool local_ipv4(const char* address) {
     return parts[0]==127 || parts[0]==10 || (parts[0]==192 && parts[1]==168)
         || (parts[0]==172 && parts[1]>=16 && parts[1]<=31);
 }
+bool checkpoint_ipv4_candidate(const char* address){
+    if(local_ipv4(address))return true;
+    const auto value=checkpoint_vpn::canonical(address);
+    return value&&checkpoint_vpn::provider(*value)!=checkpoint_vpn::Provider::none;
+}
+bool checkpoint_host_ipv4(const char* address){return local_ipv4(address)||bool(checkpoint_vpn::local(address));}
+bool checkpoint_guest_ipv4(const char* address){return local_ipv4(address)||bool(checkpoint_vpn::peer(address));}
 struct Endpoint::Impl {
     // Unique per-peer dirty queues. Replacing a moving entity does not append
     // another entry or move it past later entities; replay and live updates use
@@ -489,8 +497,9 @@ std::size_t Endpoint::relay_peer_count() const noexcept{
         return member.second.id>1&&member.second.ready&&member.first->state==ENET_PEER_STATE_CONNECTED;
     }));
 }
-bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay,unsigned channels) {
-    if(active() || !port || !local_ipv4(ip) || (relay&&std::strcmp(ip,"127.0.0.1")) || encode({Kind::hello,0,profile}).empty()) return false;
+bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char* ip,bool relay,unsigned channels,bool checkpoint) {
+    const auto vpn=checkpoint&&!local_ipv4(ip)?checkpoint_vpn::local(ip):std::optional<checkpoint_vpn::Binding>{};
+    if(active() || !port || (!local_ipv4(ip)&&!vpn) || (relay&&std::strcmp(ip,"127.0.0.1")) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     p_->campaign=CampaignState(campaign_level_id(profile.adapter));
@@ -498,7 +507,8 @@ bool Endpoint::listen_impl(std::uint16_t port,const Profile& profile,const char*
     address.port=port;
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
     p_->host=enet_host_create(&address,relay?8:7,channels,0,0);
-    if(!p_->host) { close(); return false; }
+    if(!p_->host||(vpn&&!checkpoint_vpn::bind(p_->host,*vpn))) { close(); return false; }
+    p_->checkpoint_vpn_scope=vpn;
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->local_control_address=std::strcmp(ip,"127.0.0.1")==0;
@@ -515,16 +525,20 @@ bool Endpoint::connect(std::uint16_t port,const Profile& profile,const char* ip)
     }
     return true;
 }
-bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data,unsigned channels) {
-    if(active() || !port || !local_ipv4(ip) || encode({Kind::hello,0,profile}).empty()) return false;
+bool Endpoint::connect_with_data(std::uint16_t port,const Profile& profile,const char* ip,std::uint32_t connect_data,unsigned channels,bool checkpoint) {
+    const auto vpn=checkpoint&&!local_ipv4(ip)?checkpoint_vpn::peer(ip):std::optional<checkpoint_vpn::Binding>{};
+    if(active() || !port || (!local_ipv4(ip)&&!vpn) || encode({Kind::hello,0,profile}).empty()) return false;
     if(!acquire()) return false;
     p_->acquired=true;
     p_->campaign=CampaignState(campaign_level_id(profile.adapter));
     ENetAddress address{};
     address.port=port;
     if(enet_address_set_host_ip(&address,ip)!=0) { close(); return false; }
-    p_->host=enet_host_create(nullptr,1,channels,0,0);
-    if(!p_->host) { close(); return false; }
+    ENetAddress local{};
+    if(vpn)local.host=ENET_HOST_TO_NET_32(vpn->local); // explicit source, ephemeral port
+    p_->host=enet_host_create(vpn?&local:nullptr,1,channels,0,0);
+    if(!p_->host||(vpn&&(!checkpoint_vpn::bind(p_->host,*vpn)||!checkpoint_vpn::peer_allowed(*vpn,address.host)))) { close(); return false; }
+    p_->checkpoint_vpn_scope=vpn;
     p_->host->maximumPacketSize=max_offer_packet;
     p_->host->maximumWaitingData=64*1024;
     p_->remote=enet_host_connect(p_->host,&address,channels,connect_data);
@@ -910,6 +924,7 @@ std::vector<Message> Endpoint::poll() {
     // A resumed menu must not make queued, pre-pause traffic fresh again.
     const auto poll_at=Clock::now();
     if(p_->checkpoint_only){
+        if(!p_->checkpoint_vpn_current(poll_at)){close();return {};}
         if(!p_->server&&!p_->checkpoint_client_current(poll_at)){close();return {};}
         if(p_->server)p_->checkpoint_reap_expired_host_rows(poll_at);
         ENetEvent checkpoint_event{};

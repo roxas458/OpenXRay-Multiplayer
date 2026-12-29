@@ -86,5 +86,5 @@ assert 'checking_deadline_={}' in host and 'host_job().cancel(content_id_)' in h
 # private IPv4; no automatic public/Internet listener or localhost-only
 # shortcut for the signed remote checkpoint route.
 assert 'std::string_view(cfg.address).substr(0,4)!="127."' in menu
-assert 'local_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127."' in host
+assert 'checkpoint_host_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127."' in host
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')

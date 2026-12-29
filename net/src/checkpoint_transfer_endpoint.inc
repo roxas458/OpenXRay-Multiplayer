@@ -3,7 +3,7 @@ bool Endpoint::listen_checkpoint_transfer(std::uint16_t port,const Profile& prof
     namespace ra=remote_member_auth;namespace ct=checkpoint_transfer;const bool already_active=active();
     try{
         if(!consent||!session||approved.empty()||approved.size()>bootstrap::max_managed_guests||
-           !bootstrap::campaign_profile(profile)||!local_ipv4(ip)||active())return false;
+           !bootstrap::campaign_profile(profile)||!checkpoint_host_ipv4(ip)||active())return false;
         for(std::size_t n=0;n<approved.size();++n){
             const auto& credential=approved[n];
             if(!credential||credential->role()!=ra::Role::host||!credential->durable()||
@@ -13,7 +13,7 @@ bool Endpoint::listen_checkpoint_transfer(std::uint16_t port,const Profile& prof
         }
         // This is a separate exact-address listener; never enable native
         // observer or ordinary Session membership on the remote socket.
-        if(!listen_impl(port,profile,ip,false,ct::channel_count))return false;
+        if(!listen_impl(port,profile,ip,false,ct::channel_count,true))return false;
         p_->checkpoint_only=true;p_->dropin=true;p_->self=0;p_->session.reset();
         p_->checkpoint_session=session;p_->checkpoint_approved=approved;
         p_->host->maximumPacketSize=checkpoint_transfer::packet_limit;return true;
@@ -22,11 +22,11 @@ bool Endpoint::listen_checkpoint_transfer(std::uint16_t port,const Profile& prof
 bool Endpoint::connect_checkpoint_transfer(std::uint16_t port,const char* ip,const party_profile::World& world,bool consent){
     namespace ct=checkpoint_transfer;const bool already_active=active();
     try{
-        if(!consent||!world.valid()||!local_ipv4(ip)||active())return false;
+        if(!consent||!world.valid()||!checkpoint_guest_ipv4(ip)||active())return false;
         // The title has no host map or campaign label yet. This internal
         // profile is only for ENet setup; the typed Hello contains world GUIDs.
         const Profile internal{Game::call_of_pripyat,"openxray16:checkpoint",party_profile::manifest(world,"remote-preflight"),wire_version};
-        if(!connect_with_data(port,internal,ip,ct::capability,ct::channel_count))return false;
+        if(!connect_with_data(port,internal,ip,ct::capability,ct::channel_count,true))return false;
         p_->checkpoint_only=true;p_->dropin=true;p_->checkpoint_local={world};p_->checkpoint_link.emplace();
         p_->checkpoint_activity=Clock::now();p_->host->maximumPacketSize=ct::packet_limit;return true;
     }catch(...){if(!already_active&&active())close();return false;}
@@ -38,7 +38,7 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
     try{
         if(!consent||!active()||!p_->server||p_->relay||p_->checkpoint_only||p_->checkpoint_listener||
            !p_->local_control_address||!is_ready()||id()!=1||!p_->session||!p_->ground_open()||p_->travel_frozen||p_->dialogue_blocked||
-           !owner.alive()||!port||!session||!local_ipv4(ip)||!bootstrap::campaign_profile(target)||
+           !owner.alive()||!port||!session||!checkpoint_host_ipv4(ip)||!bootstrap::campaign_profile(target)||
            !Impl::checkpoint_same_profile(target,p_->profile)||!bootstrap::valid_base(target,base)||campaign==party_profile::Guid{}||
            approved.empty()||approved.size()>bootstrap::max_managed_guests)return false;
         if(p_->dropin){
@@ -60,15 +60,18 @@ bool Endpoint::attach_checkpoint_transfer_listener(std::uint16_t port,const Prof
         std::sort(roster.begin(),roster.end(),[](const auto& a,const auto& b){
             return a->binding().player()<b->binding().player();
         });
+        const auto vpn=local_ipv4(ip)?std::optional<checkpoint_vpn::Binding>{}:checkpoint_vpn::local(ip);
+        if(!local_ipv4(ip)&&!vpn)return false;
         ENetAddress address{};address.port=port;
         if(enet_address_set_host_ip(&address,ip)!=0)return false;
         std::unique_ptr<ENetHost,decltype(&enet_host_destroy)> listener(
             enet_host_create(&address,bootstrap::max_managed_guests,ct::channel_count,0,0),&enet_host_destroy);
-        if(!listener)return false;
+        if(!listener||(vpn&&!checkpoint_vpn::bind(listener.get(),*vpn)))return false;
         listener->maximumPacketSize=ct::packet_limit;listener->maximumWaitingData=64*1024;
         if(!owner.alive()||!p_->ground_open()||attached.generation!=p_->ground_generation)return false;
         p_->checkpoint_attachment.emplace(std::move(attached));p_->checkpoint_approved=std::move(roster);
         p_->checkpoint_session=session;p_->checkpoint_serial=0;p_->checkpoint_last_base.reset();
+        p_->checkpoint_vpn_scope=vpn;p_->checkpoint_vpn_checked={};
         p_->checkpoint_listener=listener.release();
         if(!p_->checkpoint_attached_current()){p_->checkpoint_stop_attached();return false;}
         return true;
