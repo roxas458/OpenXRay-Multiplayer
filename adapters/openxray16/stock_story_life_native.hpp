@@ -103,11 +103,12 @@ inline int inspect(lua_State* vm){
     out->stalker=stalker;out->alive=stalker->g_Alive();out->ok=true;return 0;
 }
 }
-// Host-local diagnostic only. This pair does not establish a unique story
-// owner and must never be substituted for an authorized contact or money proof.
+// A diagnostic two-key observation alone cannot authorize an interaction.
+// The separately requested uniqueness scan only proves the registry component;
+// the caller still needs the exact host-owned entity, profile, contact and receipt.
 namespace contact_trace {
 enum class Pair { unknown, mismatch, matched };
-struct Probe {const detail::original::Expected* source;const char* alias;u16 object;Pair pair;};
+struct Probe {const detail::original::Expected* source;const char* alias;u16 object;Pair pair;bool unique{};};
 inline int read_pair(lua_State* vm){
     namespace original=detail::original;
     auto* p=static_cast<Probe*>(lua_touserdata(vm,1));
@@ -123,18 +124,37 @@ inline int read_pair(lua_State* vm){
        !original::exact_instance(vm,lua_gettop(vm),cls,"story_objects_registry")||lua_getupvalue(vm,getter,2))return 0;
     lua_getfenv(vm,lua_gettop(vm));const int fields=lua_gettop(vm);
     if(!original::raw_member(vm,fields,"id_by_story_id")||!original::plain(vm,lua_gettop(vm)))return 0;
+    const int by_story=lua_gettop(vm);
     if(!original::raw_member(vm,lua_gettop(vm),p->alias))return 0;
     const auto forward=detail::id(vm,-1);
     if(!original::raw_member(vm,fields,"story_id_by_id")||!original::plain(vm,lua_gettop(vm)))return 0;
-    lua_pushinteger(vm,p->object);lua_rawget(vm,-2);
-    p->pair=forward&&*forward==p->object&&detail::text(vm,-1,p->alias)?Pair::matched:Pair::mismatch;
+    const int by_id=lua_gettop(vm);lua_pushinteger(vm,p->object);lua_rawget(vm,by_id);
+    if(!forward||*forward!=p->object||!detail::text(vm,-1,p->alias)){p->pair=Pair::mismatch;return 0;}
+    if(p->unique){
+        // Bidirectional equality alone misses another alias sharing the same live
+        // native object, or a stale different object still claiming this alias.
+        for(int pass=0;pass!=2;++pass){
+            unsigned seen=0,matches=0;const int table=pass?by_id:by_story;
+            lua_pushnil(vm);
+            while(lua_next(vm,table)){
+                const auto n=detail::id(vm,pass?-2:-1);const int name=pass?-1:-2;
+                if(++seen>65534||!n||lua_type(vm,name)!=LUA_TSTRING)return 0;
+                const bool named=detail::text(vm,name,p->alias),same=(*n==p->object);
+                if(named!=same)return 0;
+                if(named)++matches;
+                lua_pop(vm,1);
+            }
+            if(matches!=1)return 0;
+        }
+    }
+    p->pair=Pair::matched;
     return 0;
 }
-inline Pair observe_registered_pair(lua_State* vm,const char* alias,u16 object)noexcept{
+inline Pair observe_registered_pair(lua_State* vm,const char* alias,u16 object,bool require_unique=false)noexcept{
     try{
         if(!vm||lua_gethook(vm)||!alias||!*alias||!object||object==UINT16_MAX)return Pair::unknown;
         const auto source=detail::original::installed();if(!source)return Pair::unknown;
-        Probe probe{&*source,alias,object,Pair::unknown};const int top=lua_gettop(vm);
+        Probe probe{&*source,alias,object,Pair::unknown,require_unique};const int top=lua_gettop(vm);
         const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;lua_gc(vm,LUA_GCSTOP,0);
         const auto error=lua_cpcall(vm,read_pair,&probe);lua_settop(vm,top);
         if(running)lua_gc(vm,LUA_GCRESTART,0);

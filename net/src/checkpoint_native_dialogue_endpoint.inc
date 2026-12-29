@@ -57,6 +57,7 @@ bool Endpoint::handle_checkpoint_native_dialogue(const checkpoint_transfer::Nati
                !(exact.current==exact.inflight->before))return false;
             exact.deferred=true;exact.deferred_deadline=at+rd::deferred_owner_ttl;return true;
         }
+        if(nd::script_only(result.contact)&&!p_->dialogue_contact(result.contact,at))result={nd::Status::stale};
         if(!nd::follows_request(request,exact.inflight->before,result))result={nd::Status::recovery};
         exact.recovery=exact.recovery||result.status==nd::Status::recovery;
         exact.response=Impl::CheckpointDialoguePeer::Completed{std::move(*exact.inflight),std::move(result),at};exact.inflight.reset();

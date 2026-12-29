@@ -1,5 +1,6 @@
 #pragma once
 #include "stock_quest_witness.hpp"
+#include "oxrmp/script_dialogue_person.hpp"
 #include "stock_dialogue_money_rules.hpp"
 #include "managed_sleep_story.hpp"
 #include "managed_supply_debit.hpp"
@@ -629,9 +630,9 @@ inline bool transition(const Definition& d,const stock_quest::View& before,const
 }
 struct ManagedVisit{std::uint64_t birth{},grant{},role{};const void* row{};
     bool operator==(const ManagedVisit& v)const{return std::tie(birth,grant,role,row)==std::tie(v.birth,v.grant,v.role,v.row);}};
-struct Scope{stock_quest::Context context;std::uint64_t peer{};std::uint16_t actor{};std::uint32_t client{};std::uint16_t npc{};std::uint32_t story{};std::uint64_t agent{};personal::Guid member{};lifetime::Mark lease,actor_life,scene_life,owner_life;const void* contact{};const void* actor_object{};const void* native_owner{};std::optional<ManagedVisit> managed{};};
-inline bool valid(const Scope& s){return (!s.managed||(s.managed->birth&&s.managed->grant&&s.managed->role&&s.managed->row))&&s.context.valid()&&s.peer>1&&s.actor&&s.actor!=UINT16_MAX&&s.client&&s.npc&&s.npc!=UINT16_MAX&&s.npc!=s.actor&&s.story!=UINT32_MAX&&s.agent&&s.member!=personal::Guid{}&&s.lease.alive()&&s.actor_life.alive()&&s.scene_life.alive()&&s.owner_life.alive()&&s.contact&&s.actor_object&&s.native_owner&&s.contact!=s.actor_object&&s.actor_object!=s.context.actor&&s.native_owner!=s.actor_object&&s.native_owner!=s.context.actor&&!s.lease.same(s.actor_life)&&!s.lease.same(s.scene_life)&&!s.lease.same(s.owner_life)&&!s.actor_life.same(s.scene_life)&&!s.actor_life.same(s.owner_life)&&!s.scene_life.same(s.owner_life);}
-inline bool same_scope(const Scope& a,const Scope& b){return valid(a)&&valid(b)&&a.context==b.context&&a.managed==b.managed&&std::tie(a.peer,a.actor,a.client,a.npc,a.story,a.agent,a.member,a.contact,a.actor_object,a.native_owner)==std::tie(b.peer,b.actor,b.client,b.npc,b.story,b.agent,b.member,b.contact,b.actor_object,b.native_owner)&&a.lease.same(b.lease)&&a.actor_life.same(b.actor_life)&&a.scene_life.same(b.scene_life)&&a.owner_life.same(b.owner_life);}
+struct Scope{stock_quest::Context context;std::uint64_t peer{};std::uint16_t actor{};std::uint32_t client{};std::uint16_t npc{};std::uint32_t story{};std::uint64_t agent{};personal::Guid member{};lifetime::Mark lease,actor_life,scene_life,owner_life;const void* contact{};const void* actor_object{};const void* native_owner{};std::optional<ManagedVisit> managed{};script_dialogue::Person script=script_dialogue::Person::none;};
+inline bool valid(const Scope& s){return (!s.managed||(s.managed->birth&&s.managed->grant&&s.managed->role&&s.managed->row))&&s.context.valid()&&s.peer>1&&s.actor&&s.actor!=UINT16_MAX&&s.client&&s.npc&&s.npc!=UINT16_MAX&&s.npc!=s.actor&&script_dialogue::valid(s.story,s.script)&&(s.script==script_dialogue::Person::none||s.managed)&&s.agent&&s.member!=personal::Guid{}&&s.lease.alive()&&s.actor_life.alive()&&s.scene_life.alive()&&s.owner_life.alive()&&s.contact&&s.actor_object&&s.native_owner&&s.contact!=s.actor_object&&s.actor_object!=s.context.actor&&s.native_owner!=s.actor_object&&s.native_owner!=s.context.actor&&!s.lease.same(s.actor_life)&&!s.lease.same(s.scene_life)&&!s.lease.same(s.owner_life)&&!s.actor_life.same(s.scene_life)&&!s.actor_life.same(s.owner_life)&&!s.scene_life.same(s.owner_life);}
+inline bool same_scope(const Scope& a,const Scope& b){return valid(a)&&valid(b)&&a.context==b.context&&a.managed==b.managed&&a.script==b.script&&std::tie(a.peer,a.actor,a.client,a.npc,a.story,a.agent,a.member,a.contact,a.actor_object,a.native_owner)==std::tie(b.peer,b.actor,b.client,b.npc,b.story,b.agent,b.member,b.contact,b.actor_object,b.native_owner)&&a.lease.same(b.lease)&&a.actor_life.same(b.actor_life)&&a.scene_life.same(b.scene_life)&&a.owner_life.same(b.owner_life);}
 struct Item{std::uint16_t id{};const void* object{};float condition{};bool operator==(const Item& o)const{return std::tie(id,object,condition)==std::tie(o.id,o.object,o.condition);}};
 struct Bag{
     const void* inventory{};std::uint16_t actor{};std::uint32_t money{},modify_frame{};std::vector<Item> items;
@@ -799,7 +800,7 @@ inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& be
     return same_visit_bags(*expected,current,s);
 }
 struct Snapshot{Scope scope;Definition definition;stock_quest::View journal;BagStamp bags;};
-inline bool valid(const Snapshot& s){return valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
+inline bool valid(const Snapshot& s){return s.scope.script==script_dialogue::Person::none&&valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
 inline bool same_snapshot(const Snapshot& a,const Snapshot& b){return valid(a)&&valid(b)&&same_scope(a.scope,b.scope)&&same_definition(a.definition,b.definition)&&a.journal.roots==b.journal.roots&&a.journal.book.rows==b.journal.book.rows&&a.bags==b.bags;}
 using Clock=std::chrono::steady_clock;
 inline constexpr auto handoff_timeout=std::chrono::seconds(12); // stock appearance (8s) + exact NPC take

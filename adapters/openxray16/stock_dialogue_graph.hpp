@@ -459,6 +459,26 @@ inline bool pripyat_start_shape(const Graph& g){
         node("4",{"41"},{},{has,p::told})&&node("41",{"411"})&&node("411",{"4111"},p::got_gauss)&&node("4111",{})&&
         node("5",{"51"},{},{},{has})&&node("51",{"511"})&&node("511",{},{},{},{},"dialogs.break_dialog");
 }
+// Two original installed graphs, not replacement dialogue. The one-line
+// NPC greeting is never a clickable option. All conditions on the question
+// are canonical, non-mutating story flags; no script action is evaluated.
+inline bool colonel_plain_line(const Graph& g,const Node& n){
+    return n.text==g.id+"_"+n.id&&!n.finalizer&&n.have.empty()&&n.lacks.empty()&&n.conditions.empty()&&
+        n.info.empty()&&n.more_info.empty()&&n.disable.empty()&&n.action.empty();
+}
+inline bool colonel_plain_greeting(const Graph& g){
+    const auto* n=g.get("0");
+    return g.id==script_dialogue::greeting&&g.nodes.size()==1&&n&&n->next.empty()&&colonel_plain_line(g,*n)&&
+        g.have.empty()&&g.lacks.empty()&&g.conditions.empty()&&g.topic_action.empty();
+}
+inline bool colonel_read_only_topic(const Graph& g){
+    if(g.id!=script_dialogue::sentry||g.nodes.size()!=3||!g.conditions.empty()||!g.topic_action.empty()||
+       g.have!=std::vector<std::string>{"pri_a21_colonel_give_sentry_task"}||
+       g.lacks!=std::vector<std::string>{"pri_a21_sentry_task_done"})return false;
+    const auto* a=g.get("0"),*b=g.get("1"),*c=g.get("11");
+    return a&&b&&c&&a->next==std::vector<std::string>{"1"}&&b->next==std::vector<std::string>{"11"}&&
+        c->next.empty()&&colonel_plain_line(g,*a)&&colonel_plain_line(g,*b)&&colonel_plain_line(g,*c);
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
@@ -478,6 +498,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(g.id==stock_zulus_counter::topic&&(!g.get("0")||!count_closing_replies(g,*g.get("0"))))return {};
     if(flag_closing_rule(g.id)&&(!g.get("0")||!flag_closing_replies(g,*g.get("0"))))return {};
     if(has_silent_nodes(g)&&g.id!=stock_pripyat_start::evacuation)return pure_hub_roles(g);
+    if(colonel_plain_greeting(g))return std::map<std::string,bool>{{"0",false}}; // NPC-only, read/verify outside the topic catalogue
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
@@ -649,6 +670,8 @@ inline bool flag_closing_frame(const Frame& f){
         effect->second.give_info==give&&stageable(effect->second);
 }
 inline bool valid(const Frame& f){
+    if(f.graph.id==script_dialogue::greeting)return false; // never a member option
+    if(f.scope.script!=script_dialogue::Person::none&&(!colonel_read_only_topic(f.graph)||!f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty))return false;
     const auto parity=roles(f.graph);
     if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&!f.scope.managed)return false;
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f)||!flag_closing_frame(f))return false;

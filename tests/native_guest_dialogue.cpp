@@ -23,6 +23,25 @@ int main(){
     for(std::size_t n=0;n<data.size();++n)CHECK(!nd::wire::request(data.data(),n));
     auto bad=req;bad.row=8;CHECK(nd::wire::encode(bad).empty());bad=req;bad.token=0;CHECK(nd::wire::encode(bad).empty());
     nd::Contact npc{51,61,71,"Guide"};
+    {
+        const nd::Contact scripted{51,UINT32_MAX,71,"Colonel",script_dialogue::Person::kovalsky};
+        auto missing=scripted;missing.script=script_dialogue::Person::none;
+        auto mixed=scripted;mixed.story=61;
+        CHECK(nd::valid(scripted)&&!nd::valid(missing)&&!nd::valid(mixed));
+        nd::Outcome first{nd::Status::offered,scripted,55,{"Ask"}, {}, "Greeting"};
+        const auto packet=nd::wire::encode(nd::Reply{ack,8,11,first});
+        const auto decoded=nd::wire::reply(packet.data(),packet.size());
+        CHECK(decoded&&decoded->value==first&&packet.size()>nd::wire::header+17+14);
+        auto wrong=packet;wrong[nd::wire::header+17+14]=0xff;
+        CHECK(!nd::wire::reply(wrong.data(),wrong.size()));
+        for(std::size_t end=0;end<packet.size();++end)CHECK(!nd::wire::reply(packet.data(),end));
+        nd::Outcome speech{nd::Status::closed,scripted,0,{},"Ask","Reply"};
+        CHECK(nd::valid(speech));speech.status=nd::Status::committed;CHECK(!nd::valid(speech));
+        speech.status=nd::Status::spoken;speech.token=77;speech.options={"Next"};speech.wallet=nd::WalletDelta{10,false};
+        CHECK(!nd::valid(speech));
+        nd::Event event{ack,9,3,scripted,"Ask","Reply",false};
+        CHECK(nd::valid(event));event.committed=true;CHECK(!nd::valid(event));event.committed=false;event.speaker=1;CHECK(!nd::valid(event));
+    }
     nd::Outcome action{nd::Status::spoken,npc,123,{"Yes","No"},"Ask","Can you help?"};
     nd::Reply reply{ack,8,11,action};data=nd::wire::encode(reply);CHECK(!data.empty());
     const auto decoded=nd::wire::reply(data.data(),data.size());CHECK(decoded&&decoded->value==action&&decoded->request==11);

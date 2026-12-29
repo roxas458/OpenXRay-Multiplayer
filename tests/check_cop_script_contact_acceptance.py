@@ -38,4 +38,4 @@ if '--private-input' in sys.argv:
         registry=z.read('scripts/story_objects.script').decode('cp1251')
         assert 'story_objects.check_spawn_ini_for_story_id(self)' in stalker
         assert 'self.id_by_story_id[story_obj_id]' in registry and 'self.story_id_by_id[obj_id]' in registry
-print('COP_SCRIPT_CONTACT_ACCEPTANCE_OK: opt-in denial-only trace; native and Lua identities distinguished, no identity grant')
+print('COP_SCRIPT_CONTACT_ACCEPTANCE_OK: optional denial trace stays diagnostic; no identity grant from a diagnostic row')

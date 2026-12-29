@@ -41,7 +41,8 @@ std::optional<native_guest_role::Frame> dialogue_guest_ack(Clock::time_point now
 }
 bool dialogue_contact(const native_guest_dialogue::Contact& contact,Clock::time_point now)const{
     const auto a=campaign.agent(contact.agent);
-    return a&&live_npc(contact.agent)&&a->story==contact.story&&a->level==level()&&a->life==AgentLife::alive&&
+    return a&&live_npc(contact.agent)&&a->story==contact.story&&
+        (!native_guest_dialogue::script_only(contact)||(contact.script==script_dialogue::Person::kovalsky&&a->kind==AgentKind::stalker&&a->section==section_id(script_dialogue::colonel)))&&a->level==level()&&a->life==AgentLife::alive&&
         agent_roster_sampled!=Clock::time_point{}&&now-agent_roster_sampled<std::chrono::seconds(3)&&agent_roster_host.complete;
 }
 void dialogue_expire(Probe& p,Clock::time_point now){
@@ -106,6 +107,7 @@ void publish_completed_dialogue_speech(const observer_control::Lease& lease,cons
 // request, replayed callback, native UI or quest mutation is introduced.
 void publish_native_host_dialogue_speech(const native_guest_dialogue::Contact& contact,const std::string& line,Clock::time_point now)noexcept{
     namespace nd=native_guest_dialogue;
+    if(nd::script_only(contact))return; // observations from the local UI keep their original native-story contract
     publish_checkpoint_native_host_dialogue_speech(contact,line,now); // same successful original UI observation, separate signed OL lane
     if(!native_guest_dialogue_enabled||native_guest_dialogue_host_seq==UINT32_MAX||!nd::valid(contact)||!valid_dialogue_label(line,dialogue_observed_text_max))return;
     try{
@@ -164,7 +166,7 @@ bool finish_native_guest_dialogue(ENetPeer* peer,Probe& p,const observer_control
     // the actual current census. An exact native committed receipt is never
     // rewritten to a misleading no-effect denial.
     const bool historical_commit=result.status==nd::Status::committed;
-    if(!nd::follows_request(request,before,result)||
+    if(!nd::follows_request(request,before,result)||nd::script_only(result.contact)||
        (!historical_commit&&(nd::has_offer(result.status)||nd::accepted(result.status))&&!dialogue_contact(result.contact,now)))
         // A provider claiming a commit with inconsistent exact proof may
         // already have changed native state; only recovery is truthful.

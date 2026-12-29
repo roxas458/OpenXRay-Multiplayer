@@ -155,6 +155,7 @@ void checkpoint_dialogue_speech(const observer_control::Lease& lease,const nativ
 // host speech from a guest request. Existing canonical contact gate retained.
 void publish_checkpoint_native_host_dialogue_speech(const native_guest_dialogue::Contact& contact,const std::string& line,Clock::time_point now)noexcept{
     namespace nd=native_guest_dialogue;namespace rd=remote_native_dialogue;
+    if(nd::script_only(contact))return; // local UI observation is not a guest acquisition
     if(!checkpoint_attached_current()||!nd::valid(contact)||!valid_dialogue_label(line,dialogue_observed_text_max)||
        checkpoint_dialogue_event_sequence==UINT32_MAX)return;
     try{

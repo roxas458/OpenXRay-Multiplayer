@@ -16,8 +16,8 @@ def ordered(s,*tokens):
 
 cp=read("core/include/oxrmp/checkpoint_transfer.hpp")
 auth=read("core/src/remote_member_auth.cpp")
-assert "capability=0x4f435038u" in cp
-assert '"OXRMP-REMOTE-MEMBER-OCP8-v1"' in auth
+assert "capability=0x4f435039u" in cp
+assert '"OXRMP-REMOTE-MEMBER-OCP9-v1"' in auth
 assert "domain(out,purpose)" in auth and 'domain(out,"application-frame")' in auth
 assert "e.data!=ct::capability" in read("net/src/checkpoint_transfer_impl.inc")
 assert "ct::capability,ct::channel_count" in read("net/src/checkpoint_transfer_endpoint.inc")
@@ -69,7 +69,7 @@ assert "if(!nd::accepted(result.status)" in read("net/src/native_guest_dialogue_
 # Independent packet-size arithmetic for all legal ENet MTUs.
 actual_inner=4+106+17+15+64+1+1+2+768+8*(1+96)
 envelope=4+32+32+8+8+8+32
-assert actual_inner==1754 and actual_inner<2048
+assert actual_inner==1754 and actual_inner+1==1755 and actual_inner+1<2048 # one explicit registry tag when numeric story is absent
 assert envelope+2048==2172 and envelope+1200==1324
 assert 2172<=4224<65536 and 2048<=42+64+64*(9+96)
 for mtu in range(576,4097):
@@ -77,4 +77,4 @@ for mtu in range(576,4097):
     assert math.ceil(2048/per_fragment)<=min(24,32768//mtu)
     assert math.ceil(2172/per_fragment)<=32768//mtu
     assert 2048<12288<65536
-print("OPENING_NETWORK_CONTRACT_SOURCE_OK OCP8/NPSC/OV17 exact; 1754B max actual, 2048/2172 opening-only caps, ordinary 1200/1324; unchanged budgets and private speech")
+print("OPENING_NETWORK_CONTRACT_SOURCE_OK OCP9/NPSC/OV17 exact; 1755B max tagged, 1754B numeric, 2048/2172 opening-only caps, ordinary 1200/1324; unchanged budgets and private speech")

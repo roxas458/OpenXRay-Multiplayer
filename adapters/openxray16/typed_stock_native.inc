@@ -102,7 +102,7 @@ struct RemoteBagWindow{
     ~RemoteBagWindow(){remote_bag_read=previous;remote_wallet_read=previous_wallet;remote_handoff=previous_handoff;remote_dialogue_receipt=previous_receipt;}
 };
 
-struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};};
+struct Contact{CGameObject* object{};CInventoryOwner* owner{};std::uint64_t agent{};script_dialogue::Person script=script_dialogue::Person::none;};
 struct Inspection{Snapshot proof;CActor* story{};CGameTask* root{};std::optional<std::string> member_community{};};
 struct RestoreXmlRoot{CUIXml& xml;XML_NODE saved;~RestoreXmlRoot(){xml.SetLocalRoot(saved);}};
 std::optional<stock_quest::View> canonical(){
@@ -155,7 +155,24 @@ std::optional<std::string> managed_member_community(const gs::HostActorView& hos
 bool community_matches(const std::optional<std::string>& expected,const std::optional<gs::HostActorView>& current){
     return !expected||(current&&managed_member_community(*current)==expected);
 }
-std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Scope& s){
+bool script_read_window(const Scope& s){
+    return s.managed&&s.role==guest_story::Role::managed_host_participant&&remote_bag_read&&remote_dialogue_receipt&&
+        remote_dialogue_receipt->live()&&remote_dialogue_receipt->side()==checkpoint_transfer::NativeSide::host&&
+        observer_action::same(remote_dialogue_receipt->member(),s.member);
+}
+bool registered_colonel(CGameObject& npc,CInventoryOwner& owner){
+    if(typeid(npc)!=typeid(CAI_Stalker)||!g_pGameLevel||!Level().name().c_str()||Level().name()!="pripyat"||
+       !pSettings||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+    const auto profile=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=owner.CharacterInfo().Community().id();
+    const auto key=script_dialogue::colonel;
+    if(!profile.c_str()||profile!=key||!faction.c_str()||faction!="army"||npc.cNameSect()!=key||
+       !pSettings->line_exist(key,"story_id")||!pSettings->line_exist(key,"character_profile"))return false;
+    const auto* id=pSettings->r_string(key,"story_id"),*character=pSettings->r_string(key,"character_profile");
+    namespace registry=stock_story_life_condition::contact_trace;
+    return id&&character&&!std::strcmp(id,key)&&!std::strcmp(character,key)&&
+        registry::observe_registered_pair(GEnv.ScriptEngine->lua(),key,npc.ID(),true)==registry::Pair::matched;
+}
+std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Scope& s,bool allow_registry=false){
     if(!oxrmp::native::agent_scan_verified()||!g_pGamePersistent||!Level().Server||!g_ai_space||!ai().get_alife()||a.IsTalking())return {};
     auto& host=*Level().Server;auto& sim=ai().alife();auto* local=host.GetServerClient();auto& objects=Level().Objects;
     const auto count=objects.o_count();const auto& state=campaign_native::state();
@@ -186,12 +203,12 @@ std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Sco
     for(u32 j=0;j<count;++j){
         auto* npc=smart_cast<CGameObject*>(objects.o_get_by_iterator(j));
         if(!npc||npc==&a||npc==g_actor||!npc->getReady()||npc->getDestroy()||!npc->getEnabled()||npc->H_Parent()||
-           !npc->cast_stalker()||!npc->cast_entity_alive()||!npc->cast_entity_alive()->g_Alive()||npc->story_id()==INVALID_STORY_ID||
+           !npc->cast_stalker()||!npc->cast_entity_alive()||!npc->cast_entity_alive()->g_Alive()||(npc->story_id()==INVALID_STORY_ID&&!allow_registry)||
            npc->ID()==UINT16_MAX||objects.net_Find(npc->ID())!=npc||!geom::in_range(eye,npc->Position())||!resident::dynamic_walk::stock_blocker(*npc))continue;
         auto* owner=smart_cast<CInventoryOwner*>(npc);if(!owner||!owner->IsTalkEnabled()||owner->IsTalking())continue;
         const auto* ns=dynamic_cast<const CSE_ALifeHumanStalker*>(host.ID_to_entity(npc->ID()));
         if(!ns||ns->ID!=npc->ID()||ns->owner!=local||!ns->m_bOnline||!ns->m_bALifeControl||ns->ID_Parent!=UINT16_MAX||ns->ID_Phantom!=UINT16_MAX||
-           !ns->g_Alive()||ns->m_story_id!=npc->story_id()||sim.objects().object(ns->ID,true)!=ns||sim.story_objects().object(ns->m_story_id,true)!=ns||
+           !ns->g_Alive()||ns->m_story_id!=npc->story_id()||sim.objects().object(ns->ID,true)!=ns||(ns->m_story_id!=INVALID_STORY_ID&&sim.story_objects().object(ns->m_story_id,true)!=ns)||
            !ns->s_name.c_str()||!npc->cNameSect().c_str()||std::strcmp(ns->s_name.c_str(),npc->cNameSect().c_str())||
            !resident::dynamic_walk::bounded_point(ns->o_Position)||ns->o_Position.distance_to_sqr(npc->Position())>1.f)continue;
         const auto slot=state.agents.slots.find(npc->ID());const auto agent=runtime::talk_agent(npc->ID());
@@ -207,6 +224,14 @@ std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Sco
         Fvector center;npc->Center(center);
         if(!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,npc->Position(),center,
            [&](ISpatial& row){auto* obj=row.dcast_GameObject();return obj!=npc&&obj!=&a&&resident::dynamic_walk::stock_blocker(row);}))continue;
+        if(ns->m_story_id==INVALID_STORY_ID){
+            if(!allow_registry||!script_read_window(s)||a.Position().distance_to_sqr(npc->Position())>4.f)continue;
+            collide::rq_result ray{};
+            if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,ray,&a)||
+               ray.O!=npc||!std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f||!registered_colonel(*npc,*owner))continue;
+            if(hit)return {};
+            hit=Contact{npc,owner,agent,script_dialogue::Person::kovalsky};continue;
+        }
         unsigned matches=0;for(u32 i=0;i<count;++i){const auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));if(o&&o->getReady()&&!o->getDestroy()&&o->story_id()==npc->story_id())++matches;}
         if(matches!=1||hit)return {};
         hit=Contact{npc,owner,agent};
@@ -1234,7 +1259,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     if(bool(resume_graph)!=bool(resumed_gives)||(resume_graph&&(!topic||*topic!=resume_graph->id||resumed_gives->empty()||!sd::stageable_topic(*resume_graph))))return {};
     const auto host=read_actor(ticket,witness);const auto* s=host?&host->scope:nullptr;auto view=canonical();if(!s||!view||!g_actor||!story_callbacks_readable(*g_actor))return {};
     auto* actor=current_actor(*host,view->context);if(!actor)return {};
-    const auto contact_match=contact(*actor,view->context,*s);if(!contact_match)return {};
+    const auto contact_match=contact(*actor,view->context,*s,script_read_window(*s));if(!contact_match)return {};
     const auto npc_label=dialogue_view::label(contact_match->owner->Name(),dialogue_hud::russian(),dialogue_name_max);if(npc_label.empty())return {};
     const auto known=canonical_info(*g_actor);if(!known)return {};
     auto names=available_topics(*g_actor,*contact_match->owner);if(!names)return {};
@@ -1252,6 +1277,24 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!actual.c_str()||!stock_pripyat_start::topic(actual.c_str()))return {};
         return std::string(actual.c_str());
     };
+    // A remote guest must not skip the stock AI-selected introduction. In
+    // this first registry lane only the ordinary original greeting is safe:
+    // any override, dynamic scene, mandatory quest start or effect refuses.
+    const auto simple_opening=[&]()->std::optional<std::string>{
+        if(contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
+        auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
+        if(!npc||npc->GetStartDialog()!=script_dialogue::greeting)return {};
+        const auto* source=unique<CPhraseDialog>(script_dialogue::greeting);if(!source||!source->_xml)return {};
+        auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
+        const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),script_dialogue::greeting);
+        if(!graph||!sd::colonel_plain_greeting(*graph))return {};
+        CPhraseDialog actual;actual.Load(script_dialogue::greeting);if(!metadata::loaded_graph(actual,*graph))return {};
+        const auto translated=StringTable().translate(graph->get("0")->text.c_str());
+        const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
+        return valid_dialogue_label(line,native_guest_dialogue::opening_text_max)?std::optional<std::string>(line):std::nullopt;
+    };
+    const auto registry_opening=simple_opening();
+    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening)return {};
     const auto start=start_dialog();
     bool evacuation_greeting_complete=false;
     std::string passive_opening;
@@ -1282,11 +1325,11 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     const auto member=member_supplies(*actor,*s,*gb);
     const auto community=managed_member_community(*host);
     const tq::Scope proof{view->context,s->peer,s->native_actor,s->native_client,contact_match->object->ID(),contact_match->object->story_id(),contact_match->agent,s->member.player(),
-        s->lease_life,s->actor_life,s->scene_life,s->owner_life,contact_match->object,s->actor,s->native_owner,visit_identity(*s)};
+        s->lease_life,s->actor_life,s->scene_life,s->owner_life,contact_match->object,s->actor,s->native_owner,visit_identity(*s),contact_match->script};
     std::optional<NpcBalance> npc_cash;std::optional<std::uint32_t> wallet;
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(s->managed){
-        npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*s,proof);
+        if(proof.script==script_dialogue::Person::none)npc_cash=personal_currency::native::managed_npc_balance(ticket,witness,*s,proof);
         if(gb->custody)wallet=read_managed_wallet(ticket,witness,*s,*gb->custody);
     }
 #endif
@@ -1299,6 +1342,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
+        if(proof.script!=script_dialogue::Person::none&&!sd::colonel_read_only_topic(*graph))continue;
         if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id||evacuation_greeting_complete))continue;
         if(graph->id==stock_pripyat_start::evacuation_ready&&!evacuation_greeting_complete)continue;
         if(const auto* rule=sd::flag_closing_rule(graph->id)){
@@ -1551,12 +1595,12 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
        community!=managed_member_community(*check))return {};
     const auto fresh_bag=bag(*actor,&check->scope);
     if(!fresh_bag||!(gb==fresh_bag)||member!=member_supplies(*actor,check->scope,*fresh_bag)||!(hb==bag(*g_actor)))return {};
-    const auto fresh_contact=contact(*actor,view->context,*s);
-    if(!fresh_contact||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
+    const auto fresh_contact=contact(*actor,view->context,*s,script_read_window(*s));
+    if(!fresh_contact||fresh_contact->script!=contact_match->script||fresh_contact->object!=contact_match->object||fresh_contact->agent!=contact_match->agent||
        dialogue_view::label(fresh_contact->owner->Name(),dialogue_hud::russian(),dialogue_name_max)!=result->npc)return {};
 #if defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
     if(s->managed){
-        if(!(npc_cash==personal_currency::native::managed_npc_balance(ticket,witness,check->scope,proof)))return {};
+        if(proof.script==script_dialogue::Person::none&&!(npc_cash==personal_currency::native::managed_npc_balance(ticket,witness,check->scope,proof)))return {};
         const auto fresh_wallet=fresh_bag->custody?read_managed_wallet(ticket,witness,check->scope,*fresh_bag->custody):std::nullopt;
         if(wallet!=fresh_wallet)return {};
     }
@@ -1569,7 +1613,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // The only opening image originates in a verified current stock
     // NPC-start graph, after both actual contact/owner and canonical info
     // rechecks. Ordinary actor menu topics have no injected introduction.
-    if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
+    if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=*registry_opening;}
+    else if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
     else if(start){
         const auto key=sd::opening_text_key(result->frame);if(!key)return {};
         const auto translation=StringTable().translate(key->c_str());
@@ -2493,7 +2538,7 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
         candidates.push_back(std::move(inspected->frame));
         auto offer=visit.begin_topics(std::move(candidates),Clock::now());if(offer)gate().cancel_pending();
         if(!offer)return {automatically_committed?Status::stale:Status::unavailable,{},{},{},{}};
-        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
+        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
         if(!opening.empty()){
             native_guest_dialogue::Outcome preview{native_guest_dialogue::Status::offered,exact,offer->token,{}, {},opening};
             for(const auto& choice:offer->options)preview.options.push_back(choice.label);
@@ -2528,7 +2573,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
         auto step=visit.choose(inspected->frame,token,options->options[row].id,Clock::now());
         if(!step)return {Status::stale,{},{},{},{}};
         const auto& bound=inspected->frame.scope;
-        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc};
+        const native_guest_dialogue::Contact exact{bound.npc,bound.story,bound.agent,inspected->npc,bound.script};
+        if(bound.script!=script_dialogue::Person::none&&(step->quest||step->passive_close||step->resume)){visit.clear();return {Status::stale,{},{},{},{}};}
         if(step->passive_close){
             if(step->quest||step->next||!managed_visit||!original_request)return {Status::stale,{},{},{},{}};
             const auto closed=execute_passive_close(*inspected,*step->passive_close,ticket,witness,exclusive,read_actor);

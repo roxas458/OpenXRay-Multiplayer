@@ -3,6 +3,7 @@
 #include "oxrmp/dialogue.hpp"
 #include "oxrmp/dialogue_observation.hpp"
 #include "oxrmp/observer_control.hpp"
+#include "oxrmp/script_dialogue_person.hpp"
 #include <tuple>
 #include <type_traits>
 namespace oxrmp::native_guest_dialogue {
@@ -36,10 +37,11 @@ inline bool valid(const Request& r){
 }
 inline bool same_request(const Request& a,const Request& b){return valid(a)&&valid(b)&&same_ack(a.ack,b.ack)&&
     a.verb==b.verb&&a.ordinal==b.ordinal&&a.token==b.token&&a.row==b.row;}
-struct Contact{std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};std::string npc;
-    bool operator==(const Contact& c)const{return std::tie(native_id,story,agent,npc)==std::tie(c.native_id,c.story,c.agent,c.npc);}};
-inline bool valid(const Contact& c){return c.native_id&&c.native_id!=UINT16_MAX&&c.story!=UINT32_MAX&&c.agent&&valid_dialogue_label(c.npc,dialogue_name_max);}
-inline bool empty(const Contact& c){return !c.native_id&&!c.story&&!c.agent&&c.npc.empty();}
+struct Contact{std::uint16_t native_id{};std::uint32_t story{};std::uint64_t agent{};std::string npc;script_dialogue::Person script=script_dialogue::Person::none;
+    bool operator==(const Contact& c)const{return std::tie(native_id,story,agent,npc,script)==std::tie(c.native_id,c.story,c.agent,c.npc,c.script);}};
+inline bool script_only(const Contact& c){return c.script!=script_dialogue::Person::none;}
+inline bool valid(const Contact& c){return c.native_id&&c.native_id!=UINT16_MAX&&script_dialogue::valid(c.story,c.script)&&c.agent&&valid_dialogue_label(c.npc,dialogue_name_max);}
+inline bool empty(const Contact& c){return !c.native_id&&!c.story&&!c.agent&&c.npc.empty()&&!script_only(c);}
 struct WalletDelta{std::uint32_t amount{};bool paid{};bool operator==(const WalletDelta& other)const{return amount==other.amount&&paid==other.paid;}};
 inline bool valid(const WalletDelta& delta){return delta.amount&&delta.amount<=20000u;}
 struct Outcome{
@@ -56,10 +58,12 @@ inline bool opening_fits(const Outcome& o){
     // option text prefixes and the two speech fields. Reject before an
     // opening could create an oversized undeliverable signed offer.
     std::size_t size=4+nr::wire::size+17+15+o.contact.npc.size()+1+1+2+o.npc_reply.size();
+    if(script_only(o.contact))++size;
     for(const auto& option:o.options)size+=1+option.size();
     return size<=opening_reply_limit;
 }
 inline bool valid(const Outcome& o){
+    if(script_only(o.contact)&&(o.wallet||o.status==Status::committed))return false;
     if(o.status<Status::idle||o.status>Status::recovery||o.options.size()>max_options)return false;
     // The existing private receipt can also acknowledge a fully committed
     // original NPC credit before an authored member close. Fresh spoken
@@ -119,7 +123,7 @@ inline bool valid(const Reply& r){return r.ack.op==nr::Op::acknowledge&&nr::vali
 struct Event{
     nr::Frame ack;std::uint32_t sequence{};std::uint64_t speaker{};Contact contact;std::string selected,npc_reply;bool committed{};
 };
-inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&
+inline bool valid(const Event& e){return e.ack.op==nr::Op::acknowledge&&nr::valid(e.ack)&&e.sequence&&e.speaker&&valid(e.contact)&&(!script_only(e.contact)||(!e.committed&&e.speaker!=1))&&
     (e.speaker==1?(!e.committed&&e.npc_reply.empty()):true)&&valid_dialogue_label(e.selected,e.speaker==1?dialogue_observed_text_max:dialogue_label_max)&&(e.npc_reply.empty()||valid_dialogue_label(e.npc_reply));}
 class Accepted final {
     friend class ::oxrmp::Endpoint;
@@ -163,10 +167,10 @@ inline bool get_opening(c::Reader& r,std::string& s){
     s.assign(reinterpret_cast<const char*>(r.d),static_cast<std::size_t>(n));r.d+=n;r.n-=n;
     return s.empty()||valid_dialogue_label(s,opening_text_max);
 }
-inline void put_contact(Bytes& b,const Contact& c0){c::put(b,c0.native_id,2);c::put(b,c0.story,4);c::put(b,c0.agent,8);put_text(b,c0.npc);}
+inline void put_contact(Bytes& b,const Contact& c0){c::put(b,c0.native_id,2);c::put(b,c0.story,4);c::put(b,c0.agent,8);if(script_only(c0))c::put(b,std::uint8_t(c0.script),1);put_text(b,c0.npc);}
 inline bool get_contact(c::Reader& r,Contact& out){
     if(r.n<15)return false;
-    out.native_id=std::uint16_t(r.get(2));out.story=std::uint32_t(r.get(4));out.agent=r.get(8);return get_text(r,out.npc,dialogue_name_max);
+    out.native_id=std::uint16_t(r.get(2));out.story=std::uint32_t(r.get(4));out.agent=r.get(8);if(out.story==UINT32_MAX){if(!r.n)return false;out.script=script_dialogue::Person(r.get(1));if(!script_dialogue::valid(out.story,out.script))return false;}return get_text(r,out.npc,dialogue_name_max);
 }
 inline Bytes encode(const Request& r){
     if(!valid(r))return {};
