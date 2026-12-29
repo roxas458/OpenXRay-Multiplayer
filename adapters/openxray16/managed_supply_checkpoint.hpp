@@ -625,13 +625,13 @@ public:
     bool note_weapon_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
         if(!owns(owner)||!base_||key.kind!=personal::Kind::weapon||!key.weapon||!key.serial||!key.bag.alive()||
            !snapshot_live(*base_,owner,before))return false;
-        const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
+        const auto next=world_pickup::project_ruck_pickup(before,key);if(!next||!(*next==audited)||!gift_condition_continuity(audited))return false;
         captured_=audited;return true;
     }
     bool note_ammo_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
         if(!owns(owner)||!base_||key.kind!=personal::Kind::ammo||!key.ammo||!key.serial||!key.bag.alive()||
            !snapshot_live(*base_,owner,before))return false;
-        const auto next=world_pickup::project(before,key);if(!next||!(*next==audited))return false;
+        const auto next=world_pickup::project_ruck_pickup(before,key);if(!next||!(*next==audited)||!gift_condition_continuity(audited))return false;
         captured_=audited;return true;
     }
     // Only the actual native repair transaction may increase a protected

@@ -51,3 +51,32 @@ ordered(host,'subscribe_checkpoint_native_inventory','if(inv.pending)return true
 print('REMOTE_NATIVE_INVENTORY_REFRESH_SOURCE_OK authenticated read-only observation after external actual gift and prior mutation, ordinal unchanged, no stale action caps')
 
 assert 'inv.received_at==Clock::time_point{}' in host.split('bool Endpoint::submit_checkpoint_native_inventory',1)[1]
+
+# Exact native worn ruck credit uses the same original physical source
+# journal, with immutable gear fingerprint/slots and no passive-mode
+# downgrade. Worn drops, repair and special artifact paths remain gated.
+ledger=read("adapters/openxray16/managed_world_drop.hpp")
+ordered(ledger,"closed_ruck_pickup","world_drop::supported(kind)||box_typed_supported(kind)",
+    "project_ruck_pickup","managed_worn_checkpoint_state(before)","passive=before","project(passive,kind,weapon,outfit,ammo)",
+    "result=before;result.items=std::move(projected->items)","managed_worn_checkpoint_state(result)")
+ordered(reg,"remote_ruck_pickup_ready","remote_inventory_mutation_ready(r,state,step)","committed_jacket()","exact_worn_jacket",
+    "exact_active_medusa_belt","remote_typed_loot_choice","project_ruck_pickup",
+    "remote_box_readiness","remote_ruck_pickup_ready(r,actual,step)","project_ruck_pickup(actual,kind)",
+    "const bool ruck_pickup=remote_ruck_pickup_ready","!worn&&managed_drop_site(r).has_value()","project_ruck_pickup(actual,kind)",
+    "value.weapon_pickup_available=ruck_pickup","value.ammo_pickup_available=ruck_pickup",
+    "remote_host_transfer_target","closed_ruck_pickup(kind)","project_ruck_pickup(*state,kind,weapon,outfit,ammo)",
+    "remote_inventory_pickup_begin","before.native_worn&&(!wp::closed_ruck_pickup(kind)","gift_condition_continuity(*projected)",
+    "ground_native::begin_pickup","remote_inventory_pickup_step","same_rig","current->belt!=before.belt","project_ruck_pickup(*current,key)",
+    "ground_native::poll_pickup","bag.grant_removed_supply","complete_supply_scene(r)||!same_rig()")
+codec=read("core/include/oxrmp/native_guest_action.hpp")
+ordered(codec,"if((o.jacket_active&&","pickup_medkit_cap|pickup_bandage_cap|pickup_extended_cap|take_box_medkit_cap|take_box_bandage_cap",
+    "o.box_mask&~15u","extended_drop(extended_from_code(o.native_extended_code))")
+fixture=read("tests/managed_world_pickup.cpp")
+ordered(fixture,"A distinct native ruck pickup","project_ruck_pickup(source,kind)","copy.items=source.items;CHECK(copy==source)",
+    "project_ruck_pickup(source,personal::Kind::ammo","project_ruck_pickup(source,personal::Kind::weapon",
+    "!p::project_ruck_pickup(source,personal::Kind::jacket","!p::project_ruck_pickup(absent,personal::Kind::medkit)")
+wire_fixture=read("tests/native_guest_action.cpp")
+ordered(wire_fixture,"Actual typed-box receipt while wearing","medusa_belt_active=true","signed_worn_box","remote_native_inventory::follows(box_ammo_request",
+    "changed.value.medusa_belt_active=false","!remote_native_inventory::follows","drop_medkit_cap",
+    "Exact worn ordinary pickup","ri::follows(take,one,ready)","!ri::follows(take,bad,ready)","drop_extended_cap")
+print("EQUIPPED_STOCK_RUCK_PICKUP_SOURCE_OK ordinary and closed typed original source removal with exact equipped owner/rig, no wear/slot reset or scripted item permission")

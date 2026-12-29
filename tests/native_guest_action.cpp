@@ -927,6 +927,28 @@ int main(){
     CHECK(box_ammo_read&&remote_native_inventory::follows(box_ammo_request,*box_ammo_read,box_ammo_before));
     CHECK(!na::matches_verb(na::Verb::pickup_ammo,box_ammo_reply.value)&&
           !remote_native_inventory::follows(box_ammo_request,ammo_reply,box_ammo_before));
+    // Actual typed-box receipt while wearing independently verified gear:
+    // same active outfit, belt and hand facts, new whole reserve only.
+    {
+        auto worn_box=box_ammo_before;auto worn_reply=box_ammo_reply;
+        for(auto* o:{&worn_box,&worn_reply.value}){
+            o->jacket_known=o->jacket_carried=o->jacket_active=true;o->jacket_activation_available=false;
+            o->jacket_pickup_available=o->jacket_drop_available=o->echo_activation_available=o->echo_pickup_available=o->echo_drop_available=o->medusa_pickup_available=false;
+            o->echo_active=false;o->box_mask=0;o->extended_mask=0;
+            o->capabilities=na::refresh_weapon_cap;
+            o->medusa_known=o->medusa_carried=o->medusa_belt_active=true;
+            o->weapon_mode_available=o->weapon_cycle_available=false;
+        }
+        CHECK(na::valid(worn_box)&&na::valid(worn_reply));
+        const auto signed_worn_box=na::wire::encode(worn_reply);CHECK(!signed_worn_box.empty());
+        const auto read_worn_box=na::wire::receipt(signed_worn_box.data(),signed_worn_box.size());
+        CHECK(read_worn_box&&remote_native_inventory::follows(box_ammo_request,*read_worn_box,worn_box));
+        auto changed=worn_reply;changed.value.medusa_belt_active=false;
+        CHECK(!remote_native_inventory::follows(box_ammo_request,changed,worn_box));
+        auto illicit=worn_box;illicit.capabilities|=na::drop_medkit_cap;
+        CHECK(!na::valid(illicit));
+        illicit=worn_box;illicit.box_mask=na::corpse_echo_bit;CHECK(!na::valid(illicit));
+    }
     auto wrong_box_count=box_ammo_before;wrong_box_count.box_ammo_count=14;
     CHECK(!remote_native_inventory::follows(box_ammo_request,box_ammo_reply,wrong_box_count));
     auto duplicate_box_ammo=box_ammo_before;duplicate_box_ammo.weapon.reserves[1]=1;
@@ -1313,8 +1335,8 @@ int main(){
     CHECK(!ri::follows(consume_request,forged_food,*remote_food_before));
     auto unavailable_food=*remote_food_before;unavailable_food.consume_mask=0;
     CHECK(!ri::follows(consume_request,remote_food_receipt,unavailable_food));
-    // Actual worn readiness has no ordinary supply drop/pickup mask.
-    // The mask and its direction capabilities must be cleared together.
+    // A worn treatment fixture starts with no independent pickup readiness.
+    // The mask and its direction capabilities must agree.
     auto worn_food_before=*remote_food_before;worn_food_before.jacket_known=worn_food_before.jacket_carried=worn_food_before.jacket_active=true;
     worn_food_before.jacket_pickup_available=worn_food_before.echo_active=worn_food_before.echo_activation_available=worn_food_before.echo_pickup_available=false;
     worn_food_before.medusa_pickup_available=false;worn_food_before.box_mask=0;worn_food_before.capabilities=0;
@@ -1336,6 +1358,20 @@ int main(){
     const auto worn_food_wire=na::wire::encode(worn_food_receipt);
     const auto worn_food_read=na::wire::receipt(worn_food_wire.data(),worn_food_wire.size());
     CHECK(worn_food_read&&ri::follows(consume_request,*worn_food_read,worn_food_before));
+    // Exact worn ordinary pickup is independent of a native treatment;
+    // authorization covers only the signed count increment, not a drop,
+    // a second item, or a relaxed equipment condition.
+    {
+        auto ready=worn_food_before;ready.consume_mask=0;ready.capabilities=na::pickup_medkit_cap|na::take_box_medkit_cap|na::pickup_extended_cap;ready.extended_mask=1;
+        CHECK(na::valid(ready)&&ri::available(na::Verb::pickup_medkit,ready));
+        auto paid=ready;paid.status=na::Status::applied;++paid.medkits;
+        const na::Request take{ack,na::Verb::pickup_medkit,421};
+        auto one=ri::receipt(ack,take.ordinal,paid);
+        CHECK(ri::follows(take,one,ready));
+        auto bad=one;++bad.value.medkits;CHECK(!ri::follows(take,bad,ready));
+        bad=one;bad.value.jacket_active=false;CHECK(!ri::follows(take,bad,ready));
+        auto denied=ready;denied.capabilities|=na::drop_extended_cap;CHECK(!na::valid(denied));
+    }
     auto forged_worn_food=worn_food_before;forged_worn_food.extended_mask=15;
     CHECK(!na::valid(forged_worn_food)&&!ri::available(consume_request.verb,forged_worn_food));
     auto invalid_worn_receipt=worn_food_receipt;invalid_worn_receipt.value.extended_mask=15;

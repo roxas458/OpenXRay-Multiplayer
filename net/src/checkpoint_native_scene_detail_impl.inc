@@ -5,12 +5,14 @@ bool checkpoint_scene_detail_send(ENetPeer* peer,const remote_member_auth::Grant
     if(!peer||rd::channel(frame.op,frame.serial)>=peer->channelCount)return false;
     const auto payload=rd::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rd::Op::snapshot;
-    if(display?!checkpoint_disposable_budget::room(peer,payload.size()+32,24):!bulk_room(peer,payload.size()+32))return false;
+    std::optional<enet_uint32> flags;
+    if(display){flags=checkpoint_disposable_budget::display_flags(peer,rd::channel(frame.op,frame.serial),payload.size()+32,24);if(!flags)return false;}
+    else if(!bulk_room(peer,payload.size()+32))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rd::wire::encode(frame);if(bytes.empty())return false;
     if(!display)return send_bytes(peer,bytes,rd::channel(frame.op,frame.serial));
-    auto* packet=enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+    auto* packet=enet_packet_create(bytes.data(),bytes.size(),*flags);
     if(!packet)return false;
     if(enet_peer_send(peer,static_cast<enet_uint8>(rd::channel(frame.op,frame.serial)),packet)!=0){enet_packet_destroy(packet);return false;}
     return true;

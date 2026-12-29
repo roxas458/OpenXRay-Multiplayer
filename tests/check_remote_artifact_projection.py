@@ -15,7 +15,7 @@ ordered(core,"max_rows=3","bool valid","nr::Op::grant","Op::subscribe","!f.compl
         "class Mirror","frame.serial<=serial_","follows_grant(*last_,frame.role)","view_.reset()",
         "frame.complete","fresh","follows_grant(*last_,current)","now-received_<ttl")
 host=read("net/src/checkpoint_native_artifacts_impl.inc")
-ordered(host,"checkpoint_artifact_send","display?enet_list_size","grant.sign","ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT",
+ordered(host,"checkpoint_artifact_send","checkpoint_disposable_budget::display_flags(peer,rs::channel(frame.op),payload.size()+32,16)","grant.sign","enet_packet_create(bytes.data(),bytes.size(),*flags)",
         "publish_checkpoint_artifacts","checkpoint_attached_current","checkpoint_source_current",
         "valid_visible_ids","artifact_subscription","checkpoint_scene_host_open","follows_grant","lane->sample.body.position",
         "ap::nearest(actual,center)","checkpoint_artifact_send","service_checkpoint_artifacts","frame->op!=rs::Op::subscribe",

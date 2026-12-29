@@ -41,6 +41,7 @@ bool stock_task_party_zone(CGameTask*,const char*,const CScriptGameObject*) noex
 bool stock_story_party_inside(const CScriptGameObject*,const CScriptGameObject*) noexcept;
 bool stock_story_party_exit(const CScriptGameObject*,const CScriptGameObject*) noexcept;
 double stock_smart_party_distance(double) noexcept;
+bool stock_squad_spawn_near(double,double,double,double) noexcept;
 int stock_story_party_finale(const CScriptGameObject*,const CScriptGameObject*) noexcept;
 int stock_task_money_due(CGameTask*,const char*,double,bool) noexcept;
 // Exact original AtmosFear task-roster compatibility; read-only.

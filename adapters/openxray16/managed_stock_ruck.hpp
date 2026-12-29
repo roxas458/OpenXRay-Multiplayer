@@ -1544,7 +1544,7 @@ public:
     bool can_pickup(const personal::State& expected,const Exact& exact,personal::Kind kind=personal::Kind::medkit,const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={},const std::optional<personal::Item>& ammo={})const{
         const bool jacket=kind==personal::Kind::jacket,echo=kind==personal::Kind::echo,medusa=kind==personal::Kind::medusa;const auto* recipe=resident_inventory::recipe(kind);
         if(!world_pickup::supported(kind)||(!jacket&&!echo&&!medusa&&!weapon&&!ammo&&!recipe))return false;
-        auto now=capture(exact);const auto projected=world_pickup::project(expected,kind,weapon,outfit,ammo);
+        auto now=capture(exact);const auto projected=world_pickup::project_ruck_pickup(expected,kind,weapon,outfit,ammo);
         if(!now||!(*now==expected)||!projected)return false;
         float weight{};
         if(weapon){
@@ -1624,7 +1624,7 @@ public:
     lifetime::Mark pickup_bag()const noexcept{return identity_.mark();}
     bool grant_removed_supply(const world_pickup::Key& key,const personal::State& expected,const Exact& exact,const Assign& assign,const Remove& remove){
         if(!assign||!remove||!key.bag.same(identity_.mark())||!can_pickup(expected,exact,key.kind,key.weapon,key.outfit,key.ammo))return false;
-        const auto result=world_pickup::project(expected,key);if(!result)return false;
+        const auto result=world_pickup::project_ruck_pickup(expected,key);if(!result)return false;
         u16 logical=0;
         if(key.weapon){const auto* row=world_pickup::acquired_weapon(expected,*result);if(row)logical=row->id;}
         else if(key.ammo){const auto* row=world_pickup::acquired_ammo(expected,*result);if(row)logical=row->id;}

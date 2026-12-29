@@ -293,7 +293,10 @@ inline bool valid(Outcome o){
          o.native_echo_activate||o.native_echo_deactivate||o.native_jacket_pickup||o.native_jacket_drop||(o.native_box_code&&o.native_box_code!=corpse_medusa_code)||
          o.native_extended_code||o.native_consumed_code||o.native_discharge||o.native_bandage_before)))return false;
     if((o.jacket_active&&(!o.jacket_known||!o.jacket_carried||o.echo_active||o.jacket_drop_available||o.native_jacket_pickup||
-           (o.capabilities&~(refresh_weapon_cap|equip_pm_cap|holster_pm_cap|use_medkit_cap|use_bandage_cap))||o.extended_mask||o.box_mask||o.echo_activation_available||o.echo_drop_available||
+           (o.capabilities&~(refresh_weapon_cap|equip_pm_cap|holster_pm_cap|use_medkit_cap|use_bandage_cap|
+               pickup_medkit_cap|pickup_bandage_cap|pickup_extended_cap|take_box_medkit_cap|take_box_bandage_cap))||
+           (o.box_mask&~15u)||(o.native_extended_code&&extended_drop(extended_from_code(o.native_extended_code)))||
+           o.echo_activation_available||o.echo_drop_available||
            o.echo_pickup_available||o.medusa_pickup_available))||
        (o.jacket_activation_available&&(!o.jacket_known||!o.jacket_carried||o.weapon.hand||o.echo_active))||
        (o.native_jacket_activate&&o.native_jacket_deactivate)||
@@ -330,12 +333,12 @@ inline bool valid(Outcome o){
            o.native_box_before>=personal::capacity||unsigned(o.extended.counts[expanded_box_index(verb)])!=unsigned(o.native_box_before)+1u)return false;
     }else if(o.native_box_before)return false;
     if(o.native_bandage_before&&!(o.status==Status::applied&&o.inventory_known&&o.bandages_known&&o.weapon.known&&!o.native_discharge&&unsigned(o.bandages)+1u==o.native_bandage_before&&unsigned(o.medkits)+o.native_bandage_before<=personal::capacity))return false;
-    if((o.weapon_pickup_available||o.box_weapon_available)&&(!o.inventory_known||!o.weapon.known||weapon_count(o.weapon)>=native_weapon::max_private_sidearms||o.jacket_active||o.echo_active||extended_units(o)>=personal::capacity))return false;
+    if((o.weapon_pickup_available||o.box_weapon_available)&&(!o.inventory_known||!o.weapon.known||weapon_count(o.weapon)>=native_weapon::max_private_sidearms||o.echo_active||extended_units(o)>=personal::capacity))return false;
     if(o.native_weapon_pickup&&(o.status!=Status::applied||!o.inventory_known||!o.weapon.known||!o.weapon.present||(!o.weapon.owned&&(o.weapon.hand||o.weapon.section==native_weapon::Section::none))||o.native_weapon_cycle||o.native_discharge||o.native_bandage_before||o.native_extended_code||o.native_consumed_code||(o.native_box_code&&o.native_box_code!=box_weapon_code)||
        o.native_jacket_pickup||o.native_jacket_drop||o.native_jacket_activate||o.native_jacket_deactivate||o.native_echo_pickup||o.native_echo_drop||o.native_echo_activate||o.native_echo_deactivate||o.native_medusa_pickup))return false;
     if(o.weapon_cycle_available&&(!o.inventory_known||!o.weapon.owned||!o.weapon.hand||o.jacket_active||o.echo_active))return false;
     if(o.native_weapon_cycle&&(o.status!=Status::applied||!o.inventory_known||!o.weapon.owned||!o.weapon.hand||o.native_weapon_pickup||o.native_discharge||o.native_bandage_before||o.native_extended_code||o.native_consumed_code||o.native_box_code||o.native_jacket_pickup||o.native_jacket_drop||o.native_jacket_activate||o.native_jacket_deactivate||o.native_echo_pickup||o.native_echo_drop||o.native_echo_activate||o.native_echo_deactivate||o.native_medusa_pickup))return false;
-    if((o.ammo_pickup_available||o.box_ammo_available)&&(!o.inventory_known||!o.weapon.reserves_known||reserve_boxes(o.weapon)>=native_weapon::private_cartridges.size()||o.jacket_active||o.echo_active||extended_units(o)>=personal::capacity))return false;
+    if((o.ammo_pickup_available||o.box_ammo_available)&&(!o.inventory_known||!o.weapon.reserves_known||reserve_boxes(o.weapon)>=native_weapon::private_cartridges.size()||o.echo_active||extended_units(o)>=personal::capacity))return false;
     if(o.native_ammo_pickup!=native_weapon::Ammo::none){
         const auto channel=native_weapon::private_cartridge_index(o.native_ammo_pickup);
         if(!channel||o.status!=Status::applied||!o.inventory_known||!o.weapon.reserves_known||!o.native_ammo_count||

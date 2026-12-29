@@ -49,9 +49,9 @@ for file,maximum in [('checkpoint_native_scene_impl.inc',16),
                      ('checkpoint_native_scene_death_impl.inc',24),
                      ('checkpoint_native_scene_detail_impl.inc',24)]:
     source=read('net/src/'+file)
-    assert 'checkpoint_disposable_budget::room(peer,payload.size()+32,'+str(maximum)+')' in source,file
-    assert ':!bulk_room(peer,payload.size()+32)' in source,file
-    assert 'ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT' in source,file
+    assert 'checkpoint_disposable_budget::display_flags(peer,' in source and 'payload.size()+32,'+str(maximum)+')' in source,file
+    assert 'else if(!bulk_room(peer,payload.size()+32))return false;' in source,file
+    assert 'enet_packet_create(bytes.data(),bytes.size(),*flags)' in source,file
 # This pinned ENet function queues one ENetOutgoingCommand per fragment.
 enet=read('third_party/enet/peer.c')
 ordered(enet,'fragmentLength = peer -> mtu','if (packet -> dataLength > fragmentLength)',

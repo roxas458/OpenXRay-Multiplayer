@@ -47,7 +47,7 @@ ordered(ledger,'box_typed_supported','BoxChildState','stock_counts==b.stock_coun
         'valid(const Box&','valid_typed_child(c)','begin_box(Key k','valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})','retained(*k.box,k.id)',
         'begin_host_ruck','begin_corpse_ruck','valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})','retained(*k.host_ruck,k.id)')
 reg=read(A+'remote_inventory_registry.inc')
-ordered(reg,'remote_typed_loot_choice','row.kind==kind&&row.native_item','wp::valid_typed_child(row)','wp::project(state,kind','remote_box_readiness','active.box_offer->same(*observed)',
+ordered(reg,'remote_typed_loot_choice','row.kind==kind&&row.native_item','wp::valid_typed_child(row)','wp::project_ruck_pickup(state,kind','remote_box_readiness','active.box_offer->same(*observed)',
         '++active.box_edition','value.box_weapon_section=chosen->native_item->native_weapon->section','value.box_ammo_type=*chosen->native_item->native_ammo','value.box_ammo_count=chosen->native_item->count',
         'remote_inventory_pickup_begin','offered->same(*owner.box_offer)','bag.can_pickup(before','remote_typed_loot_choice(*offered,before,kind)','denied.box_weapon_section','denied.box_ammo_type',
         'ground_native::begin_box_pickup(*r.participant->actor_,mark,kind,&*offered,chosen->id,typed_preflight)','bool(key->ammo)!=ammo',

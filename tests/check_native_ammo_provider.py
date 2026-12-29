@@ -39,7 +39,7 @@ ordered(ruck,'reload_carried_pm','personal::ammo_kind(u.kind)&&u.logical==plan->
 h=read(a+'managed_supply_checkpoint.hpp')
 ordered(h,'before_rounds{},after_rounds{},loaded_from_reserve{}','private_cartridge_index(pm_recipe::loaded_ammo(*at))','loaded_from_reserve[*channel]',
         'personal::ammo_type(row)==native_weapon::private_cartridges[channel]','box->native_ammo!=old_box->native_ammo','loaded_from_reserve[channel]>old_reserve-new_reserve',
-        'note_ammo_pickup','snapshot_live(*base_,owner,before)','world_pickup::project(before,key)','captured_=audited')
+        'note_ammo_pickup','snapshot_live(*base_,owner,before)','world_pickup::project_ruck_pickup(before,key)','captured_=audited')
 reg=read(a+'remote_inventory_registry.inc')
 ordered(reg,'value.weapon.reserves=na::reserve_counts','value.ammo_pickup_available','remote_inventory_pickup_begin','na::Verb::pickup_ammo','bag.can_pickup',
         'ground_native::begin_pickup','bool(key->ammo)!=ammo','inventory_pickup.emplace','remote_inventory_pickup_step','ground_native::poll_pickup',

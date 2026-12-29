@@ -454,6 +454,29 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     }return {};
 }
 inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon,key.outfit,key.ammo);}
+// A separate exact native ruck-acquisition lane can preserve the equipped
+// outfit and belt. Only ordinary stock supplies or one closed typed
+// weapon/box may enter that ruck. The old passive projection, worn outfit,
+// detector/artefact, drop and script ownership paths remain untouched.
+inline bool closed_ruck_pickup(personal::Kind kind)noexcept{
+    return world_drop::supported(kind)||box_typed_supported(kind);
+}
+inline std::optional<personal::State> project_ruck_pickup(const personal::State& before,personal::Kind kind,
+        const std::optional<personal::Item>& weapon={},std::optional<personal::OutfitSection> outfit={},const std::optional<personal::Item>& ammo={}){
+    if(!before.native_worn)return project(before,kind,weapon,outfit,ammo);
+    if(!closed_ruck_pickup(kind)||outfit||!pending_inventory::managed_worn_checkpoint_state(before))return {};
+    // The existing recipe/limit projection sees an unchanging value-only
+    // bag. Copy ONLY its new item list back into the exact equipped state;
+    // no disposition, physiology, money or native worn witness is reset.
+    auto passive=before;passive.outfit=0;passive.native_worn.reset();passive.belt=0;
+    auto projected=project(passive,kind,weapon,outfit,ammo);if(!projected)return {};
+    auto result=before;result.items=std::move(projected->items);
+    return pending_inventory::managed_worn_checkpoint_state(result)?std::optional<personal::State>{std::move(result)}:std::nullopt;
+}
+inline std::optional<personal::State> project_ruck_pickup(const personal::State& before,const Key& key){
+    return project_ruck_pickup(before,key.kind,key.weapon,key.outfit,key.ammo);
+}
+
 // Private stock gifts transfer ONE complete physical child, including
 // the exact entire remaining contents of a reserve box. A destination
 // uses a fresh logical row (never a stack/replacement or native NETID).

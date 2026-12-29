@@ -18,8 +18,8 @@ ordered(core,'subscribe=1,snapshot=2','f.checkpoint==f.role.scope.token','f.role
     'class Mirror','f.sky->level!=level','f.serial<=latest_->serial','f.sky->revision<=latest_->sky->revision',
     'rs::follows_grant(latest_->role,f.role)','now-received_','latest_->source_age','dt>=ttl.count()',
     's.remaining_ms>sky?s.remaining_ms-sky:0')
-ordered(transport,'checkpoint_weather_send','rs::wire::payload','enet_list_size','grant.sign','Direction::host_to_guest',
-    'ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT','publish_checkpoint_native_weather','checkpoint_attached_current()',
+ordered(transport,'checkpoint_weather_send','rs::wire::payload','checkpoint_disposable_budget::display_flags(peer,rs::channel(frame.op),payload.size()+32,16)','grant.sign','Direction::host_to_guest',
+    'enet_packet_create(bytes.data(),bytes.size(),*flags)','publish_checkpoint_native_weather','checkpoint_attached_current()',
     'checkpoint_source_current()','sky_at!=sampled','actual.level!=level()','checkpoint_scene_host_open(row,now)',
     'state.weather_revision','state.lane->acknowledged->frame','checkpoint_host_grant(row)','checkpoint_weather_send',
     'service_checkpoint_native_weather','rs::wire::decode','frame->op!=rs::Op::subscribe',

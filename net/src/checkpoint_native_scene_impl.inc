@@ -38,14 +38,16 @@ bool checkpoint_scene_send(ENetPeer* peer,const remote_member_auth::Grant& grant
     if(!peer||rs::channel(frame.op)>=peer->channelCount)return false;
     const auto payload=rs::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rs::Op::snapshot;
-    if(display?!checkpoint_disposable_budget::room(peer,payload.size()+32,16):!bulk_room(peer,payload.size()+32))return false;
+    std::optional<enet_uint32> flags;
+    if(display){flags=checkpoint_disposable_budget::display_flags(peer,rs::channel(frame.op),payload.size()+32,16);if(!flags)return false;}
+    else if(!bulk_room(peer,payload.size()+32))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rs::wire::encode(frame);if(bytes.empty())return false;
     if(!display)return send_bytes(peer,bytes,rs::channel(frame.op));
     // A complete dense roster plus poses is one disposable ENet packet.
     // Fragment loss cannot publish a roster-only prefix or block channel 0.
-    auto* packet=enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+    auto* packet=enet_packet_create(bytes.data(),bytes.size(),*flags);
     if(!packet)return false;
     if(enet_peer_send(peer,static_cast<enet_uint8>(rs::channel(frame.op)),packet)!=0){enet_packet_destroy(packet);return false;}
     return true;

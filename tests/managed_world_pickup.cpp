@@ -562,6 +562,25 @@ int main(){
         auto forged=jacket;forged.native_ammo=native_weapon::private_cartridges.front();CHECK(!p::project_gift(echo,forged));
         // Existing generic public pickup does not inherit this separate
         // private gift permission, including an otherwise valid worn bag.
+        // A distinct native ruck pickup may preserve exact worn gear.
+        for(const auto kind:{personal::Kind::medkit,personal::Kind::bandage,personal::Kind::antirad,
+            personal::Kind::bread,personal::Kind::sausage,personal::Kind::tin}){
+            const auto one=p::project_ruck_pickup(source,kind);CHECK(one);
+            auto copy=*one;copy.items=source.items;CHECK(copy==source);
+            CHECK(managed_supply::world_drop::count_kind(*one,kind)==managed_supply::world_drop::count_kind(source,kind)+1);
+        }
+        const auto worn_ammo=p::project_ruck_pickup(source,personal::Kind::ammo,{},{},box);CHECK(worn_ammo);
+        const auto* acquired_box=p::acquired_ammo(source,*worn_ammo);CHECK(acquired_box&&acquired_box->count==box.count&&acquired_box->native_ammo==box.native_ammo);
+        CHECK(!p::project_ruck_pickup(*worn_ammo,personal::Kind::ammo,{},{},box));
+        const auto& spec=native_weapon::private_specs[0];
+        personal::Item ordinary_carrier{63,personal::Kind::weapon,1,1000,1};
+        ordinary_carrier.native_weapon=native_weapon::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+        CHECK(personal::exact_pm_condition(ordinary_carrier,.8f));
+        const auto worn_carrier=p::project_ruck_pickup(source,personal::Kind::weapon,ordinary_carrier);CHECK(worn_carrier);
+        auto preserved=*worn_carrier;preserved.items=source.items;CHECK(preserved==source);
+        CHECK(!p::project_ruck_pickup(source,personal::Kind::jacket,{},personal::OutfitSection::sunrise));
+        CHECK(!p::project_ruck_pickup(source,personal::Kind::echo)&&!p::project_ruck_pickup(source,personal::Kind::medusa));
+        CHECK(!p::project_ruck_pickup(absent,personal::Kind::medkit));
         CHECK(!p::project(source,personal::Kind::medkit));
     }
     CHECK(!p::project(starter,personal::Kind::pm));

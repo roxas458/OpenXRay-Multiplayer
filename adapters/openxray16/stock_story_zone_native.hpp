@@ -1,6 +1,7 @@
 #pragma once
 #include "stock_story_zone_script.hpp"
 #include "stock_base_alarm_script.hpp"
+#include "stock_squad_spawn_script.hpp"
 #include "stock_task_party_native.hpp"
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -9,6 +10,7 @@
 #include "smart_zone.h"
 #include "xrServerEntities/xrServer_Objects_ALife.h"
 #include "managed_alife_switch_native.hpp"
+#include "xrAICore/Navigation/level_graph.h"
 #include "managed_weapon_visual_native.hpp"
 #include "managed_zone_stock_native.hpp"
 #include "ai/monsters/tushkano/tushkano.h"
@@ -744,6 +746,7 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
 #include "stock_story_relocation_native.inc"
 #include "stock_base_alarm_native.inc"
 #include "stock_smart_proximity_native.inc"
+#include "stock_squad_spawn_native.inc"
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor,bool exit=false)noexcept{

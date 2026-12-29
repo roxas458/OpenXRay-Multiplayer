@@ -8,16 +8,9 @@ bool checkpoint_party_send(ENetPeer* peer,const remote_member_auth::Grant& grant
     const auto payload=rp::wire::payload(frame);if(payload.empty())return false;
     const bool display=frame.op==rp::Op::snapshot;
     const auto encoded=payload.size()+32;
-    const bool fragmented=display&&encoded>peer->mtu-64;
-    if(display){
-        if(!checkpoint_disposable_budget::room(peer,encoded,24))return false;
-        // Pinned ENet advances its 16-bit unreliable sequence with one
-        // acknowledged packet on wrap. Reserve that exceptional burst too;
-        // refusing it forever would wedge OG after an extended low-MTU game.
-        if(fragmented&&peer->channels[rp::channel(frame.op)].outgoingUnreliableSequenceNumber==UINT16_MAX&&
-           (!bulk_room(peer,encoded)||!checkpoint_disposable_budget::fits(
-               enet_list_size(&peer->outgoingSendReliableCommands),24,encoded,peer->mtu)))return false;
-    }else if(!bulk_room(peer,encoded))return false;
+    std::optional<enet_uint32> flags;
+    if(display){flags=checkpoint_disposable_budget::display_flags(peer,rp::channel(frame.op),encoded,24,true);if(!flags)return false;}
+    else if(!bulk_room(peer,encoded))return false;
     const auto tag=grant.sign(display?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());if(!tag)return false;frame.tag=*tag;
     auto bytes=rp::wire::encode(frame);if(bytes.empty())return false;
@@ -25,8 +18,7 @@ bool checkpoint_party_send(ENetPeer* peer,const remote_member_auth::Grant& grant
     // Keep the normal single-datagram fast path. For a smaller negotiated
     // MTU the entire latest OG either reassembles or is never dispatched;
     // no partial remote player or fabricated empty equipment snapshot.
-    const auto flags=fragmented?ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT:ENET_PACKET_FLAG_UNSEQUENCED;
-    auto* packet=enet_packet_create(bytes.data(),bytes.size(),flags);
+    auto* packet=enet_packet_create(bytes.data(),bytes.size(),*flags);
     if(!packet)return false;
     if(enet_peer_send(peer,static_cast<enet_uint8>(rp::channel(frame.op)),packet)!=0){enet_packet_destroy(packet);return false;}
     return true;

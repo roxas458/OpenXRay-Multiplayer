@@ -1,6 +1,9 @@
 #include "probe_reliable_budget.hpp"
 #include "probe_scene_schedule.hpp"
 #include "checkpoint_read_schedule.hpp"
+#include "checkpoint_disposable_budget.hpp"
+#include <array>
+#include <utility>
 #include <chrono>
 #include <cstdint>
 #include <iostream>
@@ -18,21 +21,25 @@ int main()try{
     struct Cleanup{~Cleanup(){enet_deinitialize();}} cleanup;
     using Host=std::unique_ptr<ENetHost,decltype(&enet_host_destroy)>;
     ENetAddress ip{};CHECK(enet_address_set_host_ip(&ip,"127.0.0.1")==0);
-    Host sender(enet_host_create(&ip,1,1,0,0),enet_host_destroy),receiver(enet_host_create(nullptr,1,1,0,0),enet_host_destroy);
+    Host sender(enet_host_create(&ip,1,4,0,0),enet_host_destroy),receiver(enet_host_create(nullptr,1,4,0,0),enet_host_destroy);
     CHECK(sender&&receiver&&enet_socket_get_address(sender->socket,&ip)==0&&ip.port);
     // Both endpoints are this fixture's own local sockets. No external host.
     sender->maximumWaitingData=receiver->maximumWaitingData=64*1024;
-    auto* out=enet_host_connect(receiver.get(),&ip,1,0);CHECK(out);
+    auto* out=enet_host_connect(receiver.get(),&ip,4,0);CHECK(out);
     ENetPeer* peer=nullptr;bool connected=false;
     std::vector<std::uint8_t> expected,received;
+    using Images=std::vector<std::vector<std::uint8_t>>;
+    std::array<Images,3> scene_expected,scene_received;
     auto pump=[&](ENetHost* host){
         ENetEvent e{};
         for(unsigned n=0;n<128;++n){
             const auto code=enet_host_service(host,&e,0);CHECK(code>=0);if(!code)break;
             if(e.type==ENET_EVENT_TYPE_CONNECT){if(host==sender.get())peer=e.peer;else connected=true;}
             if(e.type==ENET_EVENT_TYPE_RECEIVE){
-                CHECK(host==receiver.get()&&e.channelID==0&&e.packet&&e.packet->dataLength>0);
-                received.push_back(e.packet->data[0]);enet_packet_destroy(e.packet);
+                CHECK(host==receiver.get()&&e.channelID<4&&e.packet&&e.packet->dataLength>0);
+                if(!e.channelID)received.push_back(e.packet->data[0]);
+                else scene_received[e.channelID-1].emplace_back(e.packet->data,e.packet->data+e.packet->dataLength);
+                enet_packet_destroy(e.packet);
             }
             CHECK(e.type!=ENET_EVENT_TYPE_DISCONNECT);
         }
@@ -147,6 +154,66 @@ int main()try{
     enet_host_flush(sender.get());wait([&]{return received.size()==expected.size()&&pb::inspect(peer).span==0;});
     CHECK(received==expected);
     CHECK(!read_round.run([](cr::Stream){return cr::Step::error;}));
+    // Force just the actual ENet 16-bit boundary on our own independent
+    // presentation lanes; no artificial authenticated role or packet
+    // injection. Small packets remain unsequenced, a large wrap gets
+    // acknowledged only when a peer-wide reliable payload allowance exists.
+    namespace db=checkpoint_disposable_budget;
+    expected.clear();received.clear();
+    CHECK(peer->channelCount==4&&out->channelCount==4);
+    constexpr std::size_t large=3072,small=64;
+    auto queue_scene=[&](unsigned channel,std::size_t n,std::uint8_t value){
+        const auto flags=db::display_flags(peer,channel,n,24);CHECK(flags);
+        std::vector<std::uint8_t> bytes(n,value);
+        auto* packet=enet_packet_create(bytes.data(),bytes.size(),*flags);CHECK(packet);
+        if(enet_peer_send(peer,static_cast<enet_uint8>(channel),packet)){
+            enet_packet_destroy(packet);throw std::runtime_error("scene queue");
+        }
+        scene_expected[channel-1].push_back(std::move(bytes));
+    };
+    peer->channels[1].outgoingUnreliableSequenceNumber=UINT16_MAX;
+    auto before_wrap=peer->channels[1].outgoingReliableSequenceNumber;
+    while(probe_scene_room(peer,1200))queue(1200);
+    CHECK(!db::display_flags(peer,1,large,24)); // channel 0 is saturated, no extra reliable wrap
+    CHECK(peer->channels[1].outgoingUnreliableSequenceNumber==UINT16_MAX&&peer->channels[1].outgoingReliableSequenceNumber==before_wrap);
+    CHECK(db::display_flags(peer,1,small,24)==ENET_PACKET_FLAG_UNSEQUENCED);
+    queue_scene(1,small,90);
+    CHECK(peer->channels[1].outgoingReliableSequenceNumber==before_wrap&&peer->channels[1].outgoingUnreliableSequenceNumber==UINT16_MAX);
+    // This local classification fixture deliberately verifies delivery
+    // of the chosen single datagram; do not let synthetic ENet throttle
+    // after our artificial ACK holds turn it into probabilistic omission.
+    peer->packetThrottle=ENET_PEER_PACKET_THROTTLE_SCALE;
+    enet_host_flush(sender.get());
+    wait([&]{return received==expected&&scene_received==scene_expected&&pb::inspect(peer).span==0;});
+    for(unsigned channel=2;channel<=3;++channel)peer->channels[channel].outgoingUnreliableSequenceNumber=UINT16_MAX;
+    CHECK(db::display_flags(peer,1,large,24)==ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+    queue_scene(1,large,91);
+    CHECK(peer->channels[1].outgoingReliableSequenceNumber!=before_wrap&&peer->channels[1].outgoingUnreliableSequenceNumber==0);
+    queue_scene(2,large,92);
+    // Two actual independent wrap packets are pending reliable commands,
+    // even though channel-zero span is empty and unreliable queue has room.
+    CHECK(enet_list_size(&peer->outgoingSendReliableCommands)>0&&pb::inspect(peer).span==0);
+    CHECK(!db::display_flags(peer,3,large,24)); // 6,144 + 3,072 > 8,192
+    CHECK(peer->channels[3].outgoingUnreliableSequenceNumber==UINT16_MAX);
+    CHECK(probe_control_room(peer,128));queue(128);
+    enet_host_flush(sender.get());
+    CHECK(peer->reliableDataInTransit>0&&!db::display_flags(peer,3,large,24));
+    std::this_thread::sleep_for(milliseconds(100));pump(receiver.get());
+    std::this_thread::sleep_for(milliseconds(100));
+    wait([&]{return received==expected&&scene_received==scene_expected&&
+        pb::inspect(peer).span==0&&peer->reliableDataInTransit==0;});
+    CHECK(db::display_flags(peer,3,large,24)==ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+    queue_scene(3,large,93);enet_host_flush(sender.get());
+    wait([&]{return scene_received==scene_expected&&peer->reliableDataInTransit==0;});
+    CHECK(peer->channels[3].outgoingUnreliableSequenceNumber==0);
+    const auto after_wrap=peer->channels[3].outgoingReliableSequenceNumber;
+    // After actual reliable wrap completes, subsequent large scene data
+    // resumes the ordinary disposable fragment lane; not permanently reliable.
+    queue_scene(3,large,94);
+    CHECK(peer->channels[3].outgoingReliableSequenceNumber==after_wrap&&peer->channels[3].outgoingUnreliableSequenceNumber>0);
+    peer->packetThrottle=ENET_PEER_PACKET_THROTTLE_SCALE;
+    enet_host_flush(sender.get());wait([&]{return scene_received==scene_expected;});
+    CHECK(scene_received==scene_expected);
     std::cout<<"PROBE_RELIABLE_PRIORITY_OK real ENet queued scenes, reserved pose/control, 200 ms ACK hold, ordered receipts and fair per-peer scene resumption\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}

@@ -305,6 +305,7 @@ CHECKS = (
     ("check_native_host_story_identity.py", "positional"),
     ("check_managed_alife_proximity_source.py", "positional"),
     ("check_stock_smart_proximity_source.py", "positional"),
+    ("check_stock_squad_spawn_source.py", "positional"),
     ("check_managed_npc_schedule.py", "positional"),
     ("check_managed_zone_damage.py", "positional"),
     ("check_remote_native_zone_source.py", ""),

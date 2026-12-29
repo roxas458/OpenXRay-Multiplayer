@@ -71,6 +71,6 @@ assert 'wire_channels=3' in read('core/include/oxrmp/protocol.hpp')
 for name in ('scene','scene_detail','scene_death','artifacts','weather','party'):
     source=read('net/src/checkpoint_native_'+name+'_impl.inc')
     assert 'event.channelID!=' in source and 'grant->verify(' in source
-    assert 'ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT' in source or 'ENET_PACKET_FLAG_UNSEQUENCED' in source
+    assert 'checkpoint_disposable_budget::display_flags(' in source and 'enet_packet_create(bytes.data(),bytes.size(),*flags)' in source
 assert 'ENET_PACKET_FLAG_RELIABLE' not in read('net/src/checkpoint_native_scene_impl.inc')
 print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPU and six-page lane layout')

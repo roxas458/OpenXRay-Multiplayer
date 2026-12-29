@@ -193,7 +193,7 @@ private:
         bool approval_sent{};
         struct InventoryMedication{native_guest_action::Accepted accepted;native_guest_action::Outcome before;u64 step;};
         std::optional<InventoryMedication> inventory_medkit;
-        struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;bool russian=false;};
+        struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;bool russian=false;const void* visual{};const void* form{};};
         struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;personal::Kind kind{};std::uint8_t slot{};std::optional<personal::OutfitSection> outfit{};std::optional<personal::Item> weapon{},ammo{};};
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;

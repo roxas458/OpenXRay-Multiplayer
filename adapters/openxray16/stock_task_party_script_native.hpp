@@ -3,6 +3,7 @@
 #include "stock_story_zone_script.hpp"
 #include "stock_base_alarm_script.hpp"
 #include "stock_smart_proximity_script.hpp"
+#include "stock_squad_spawn_script.hpp"
 #include "original_surge_task_adapter_native.hpp"
 
 namespace oxrmp::stock_task_party {
@@ -26,6 +27,11 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
             for(const auto& file:stock_story_zone::monster_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             for(const auto& file:stock_story_zone::stalker_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             return stock_story_zone::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),installed);
+        }
+        if(path&&name&&bytes&&!std::strcmp(name,"sim_squad_scripted")&&size==stock_story_zone::relocate_squad_script.size&&xr_FS&&FS.path_exist("$game_scripts$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+            string_path effective{};if(!FS.update_path(effective,"$game_scripts$","sim_squad_scripted.script",false)||std::strcmp(path,effective))return {};
+            const std::string_view source(bytes,size);
+            return stock_squad_spawn::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),stock_squad_spawn::dependencies(original_surge_task::cop_resource));
         }
         if(path&&name&&bytes&&!std::strcmp(name,"smart_terrain")&&size==original_surge_task::cop::cover_inputs[3].pin.size&&xr_FS&&FS.path_exist("$game_scripts$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
             string_path effective{};if(!FS.update_path(effective,"$game_scripts$","smart_terrain.script",false)||std::strcmp(path,effective))return {};

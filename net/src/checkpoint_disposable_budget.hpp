@@ -1,6 +1,9 @@
 #pragma once
 #include <enet/enet.h>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
+#include "probe_reliable_budget.hpp"
 
 namespace oxrmp::checkpoint_disposable_budget {
 // A queued logical scene packet can expand into several ENet commands.
@@ -26,5 +29,46 @@ static_assert(!next_death_first(true,true,false)&&next_death_first(false,false,t
 static_assert(!next_death_first(true,false,false)&&next_death_first(false,true,true));
 inline bool room(ENetPeer* peer,std::size_t encoded,std::size_t limit)noexcept{
     return peer&&fits(enet_list_size(&peer->outgoingCommands),limit,encoded,peer->mtu);
+}
+// ENet promotes a disposable packet to ACKed reliable data when that
+// channel's 16-bit unreliable counter is exhausted. For a large packet
+// reserve its exceptional reliable fragments against the real peer-wide
+// pending/sent payload budget, NOT just outgoingCommands or channel zero.
+// The latter still needs its ordered span reserve for native proofs.
+inline bool rollover_room(const ENetPeer* peer,std::size_t encoded)noexcept{
+    if(!probe_scene_room(peer,encoded))return false;
+    constexpr std::size_t byte_limit=8192,command_limit=24;
+    std::size_t bytes=peer->reliableDataInTransit,commands=0;
+    if(bytes>byte_limit)return false;
+    const auto account=[&](const ENetList& list,bool queued){
+        for(auto at=enet_list_begin(&list);at!=enet_list_end(&list);at=enet_list_next(at)){
+            const auto* c=reinterpret_cast<const ENetOutgoingCommand*>(at);
+            if(!c->packet||!(c->command.header.command&ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE))continue;
+            if(++commands>command_limit)return false;
+            if(queued){
+                if(c->fragmentLength>byte_limit-bytes)return false;
+                bytes+=c->fragmentLength;
+            }
+        }
+        return true;
+    };
+    return account(peer->sentReliableCommands,false)&& // already counted in reliableDataInTransit
+        account(peer->outgoingSendReliableCommands,true)&&account(peer->outgoingCommands,true)&&
+        encoded<=byte_limit-bytes&&fits(commands,command_limit,encoded,peer->mtu);
+}
+// Small snapshots can stay truly disposable even at the wrap point:
+// signed per-family/per-lane ordinals already reject replay/reordering.
+// Only use UNSEQUENCED if definitely one datagram. ENet's fragmented case
+// can otherwise turn even an unsequenced packet into acknowledged traffic.
+// A denied budget never consumes the native snapshot sequence or prevents
+// the next actual owner-frame retry. Normal ordered presentation and OG's
+// existing single-datagram fast path remain unchanged.
+inline std::optional<enet_uint32> display_flags(ENetPeer* peer,unsigned channel,
+        std::size_t encoded,std::size_t limit,bool fast_unsequenced=false)noexcept{
+    if(!peer||!peer->channels||channel>=peer->channelCount||!room(peer,encoded,limit))return {};
+    const bool wrapped=peer->channels[channel].outgoingUnreliableSequenceNumber==UINT16_MAX;
+    if(encoded<=peer->mtu-64u&&(fast_unsequenced||wrapped))return ENET_PACKET_FLAG_UNSEQUENCED;
+    if(wrapped&&!rollover_room(peer,encoded))return {};
+    return ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT;
 }
 }

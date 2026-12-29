@@ -25,6 +25,6 @@ ordered(codec,'owned{};std::uint16_t selected{}','weapon_count(WeaponState w)','
 remote=read('core/include/oxrmp/remote_native_inventory.hpp')
 ordered(remote,'a.weapon.owned==b.weapon.owned','a.weapon.selected==b.weapon.selected','na::weapon_count(reply.value.weapon)!=na::weapon_count(before.weapon)+1u','before.weapon.hand','reply.value.weapon.rounds!=before.weapon.rounds','projected.weapon=reply.value.weapon','req.verb==na::Verb::cycle_weapon','na::weapon_follows','return same_bag')
 registry=read(a+'remote_inventory_registry.inc')
-ordered(registry,'value.weapon_pickup_available=!worn&&na::weapon_count(value.weapon)<native_weapon::max_private_sidearms','value.weapon_cycle_available','remote_inventory_gear','remote_inventory_peers','gear::journal().begin(role)','stock.cycle_carried_weapon','same_independent_equipment_peers','reply.native_weapon_cycle=true','na::weapon_follows')
+ordered(registry,'value.weapon_pickup_available=ruck_pickup&&na::weapon_count(value.weapon)<native_weapon::max_private_sidearms','value.weapon_cycle_available','remote_inventory_gear','remote_inventory_peers','gear::journal().begin(role)','stock.cycle_carried_weapon','same_independent_equipment_peers','reply.native_weapon_cycle=true','na::weapon_follows')
 assert 'weapon_cycle_key(down)' in read(a+'remote_checkpoint_scene_owner.inc')
 print('NATIVE_WEAPON_BANK_SOURCE_OK bounded independent native PM/Fort rows with legacy starter, one actual slot, targetless cycle and two-part inverse, exact conserved ammo/wear and authenticated bank publication; no unsupported class grant')

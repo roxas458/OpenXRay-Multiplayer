@@ -106,3 +106,30 @@ partial one. Record actual complete-scene arrival counters and bytes
 before/after. The existing native motion codec fixture now includes the
 dense, sparse fallback, maximum-token, mixed-life, malformed and lost
 whole-scene cases; it has not been compiled or run for this change.
+
+### Long-running ENet presentation sequence rollover
+
+Pinned ENet automatically promotes disposable fragments to acknowledged
+reliable data when a channel's 16-bit unreliable sequence is exhausted.
+It does the same for an ordinary small sequenced packet. All six native
+read-only snapshot families now reserve the actual peer-wide queued and
+in-flight reliable payload before that exceptional fragmented send,
+including the reserve for the ordered control channel. The cap for those
+optional fallback sends is 8 KiB and 24 reliable commands including
+already pending/in-flight payload; it is not an increase to any existing
+control or action budget. A definitely single-datagram packet remains
+unsequenced on rollover, and an unavailable wrap allowance defers only
+that optional snapshot. After ENet's actual acknowledged wrap restores
+ordinary sequencing, fragmented presentation resumes its normal
+unreliable lane. Signing, ordinals, scene scopes and authoritative
+native lifecycle checks are unchanged.
+
+The registered loopback `probe_reliable_priority` fixture now forces
+the actual pinned ENet counter boundary on three presentation channels,
+fills the real control queue, verifies the aggregate queued/in-flight
+allowance, holds acknowledgments for 200 ms, and checks delivery and
+normal disposable resumption. It has not been compiled or run for
+this change. Repeat with four Windows participants in a long campaign,
+RTT 150–200 ms and intermittent loss; record actual queue/receipt latency
+and check that save/role requests and complete NPC snapshots still
+progress independently across the three guests.
