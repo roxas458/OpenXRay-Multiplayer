@@ -110,7 +110,8 @@ inline bool import_child(const fs::path& file){
 // A crash inside io::write_staged can leave its private leaf and a
 // partially written payload. This is *usage*, never permission to trust,
 // finish or erase an old session. Only the five real Attempt destinations
-// can have a stage. Its ACL inherits the protected session directory.
+// can have a stage. Require its verified owner and private ACL, whether
+// explicitly protected or inherited from an older protected session.
 inline std::optional<std::uintmax_t> interrupted_import_bytes(const fs::path& stage){
     if(stage.extension()!=".writing"||!cache_detail::private_directory(stage,false))return {};
     const auto base=stage.stem();std::uintmax_t cap{};
@@ -177,7 +178,7 @@ public:
             !((ext==".scop"||ext==".baseline")&&dropin_local::owned_stem(file.stem().string())))||
            count_==files_.size()||bytes.empty())return false;
         File exact{generated,bytes.size(),checkpoint_file::fingerprint(bytes.data(),bytes.size())};
-        if(!exact.receipt||!io::write(directory_,generated,bytes))return false;
+        if(!exact.receipt||!io::write_staged(directory_,generated,directory_/(generated+".writing"),bytes,false,cache_detail::make_private_directory))return false;
         files_[count_++].emplace(std::move(exact));return true;
     }
     void keep()noexcept{keep_=true;}

@@ -238,17 +238,28 @@ inline std::optional<std::vector<personal::CheckpointMember>> prepare(const pers
            (ec&&ec!=std::errc::no_such_file_or_directory)||!witness()||!authenticated_current())return {};
     }
     Members proposed;
-    for(const auto& key_member:party){
+    personal::CheckpointResult sealed{personal::Status::invalid};
+    if(authenticated_cohort){
+        // The individual armed enrollment API must refuse a second first
+        // issuance in ANY existing namespace. Reserve the pristine cohort
+        // once, rather than accidentally rejecting the second joined guest.
+        const auto current=[&]{return witness()&&authenticated_current();};
+        sealed=store.create_first_armed_group(profile,campaign,key,party,current);
+        if(sealed.status!=personal::Status::created||sealed.members.size()!=party.size())return {};
+        for(const auto& binding:party)proposed.push_back({binding,1,personal::managed_armed_starter()});
+    }else{
+        for(const auto& key_member:party){
+            if(!witness()||!authenticated_current())return {};
+            const auto created=store.join(key_member,personal::Arrival::first,managed?kit:personal::StarterKit::standard);
+            // A prefix can exist after interruption; it grants no world entry.
+            // Never reconstruct a missing group from such standalone rows.
+            if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
+               medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness()||!authenticated_current())return {};
+            proposed.push_back({key_member,created.record->revision,created.record->state});
+        }
         if(!witness()||!authenticated_current())return {};
-        const auto created=store.join(key_member,personal::Arrival::first,managed?kit:personal::StarterKit::standard);
-        // A prefix can exist after interruption; it grants no world entry.
-        // Never reconstruct a missing group from such standalone rows.
-        if(created.status!=personal::Status::created||!created.record||!personal::valid(created.record->state)||
-           medkit_count(created.record->state)!=1||(managed&&!(created.record->state==personal::managed_recipe(kit)))||!witness()||!authenticated_current())return {};
-        proposed.push_back({key_member,created.record->revision,created.record->state});
+        sealed=store.seal_checkpoint(profile,campaign,key,proposed);
     }
-    if(!witness()||!authenticated_current())return {};
-    const auto sealed=store.seal_checkpoint(profile,campaign,key,proposed);
     if((sealed.status!=personal::Status::created&&sealed.status!=personal::Status::restored)||!witness()||!authenticated_current())return {};
     group=store.load_checkpoint(profile,campaign,key);
     if(!exact_group(group,party,managed)||!same_members(group.members,proposed)||!witness()||!authenticated_current())return {};

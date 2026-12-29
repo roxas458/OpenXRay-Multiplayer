@@ -238,10 +238,11 @@ inline bool equal_bytes(const fs::path& p,const Bytes& data){
     }
     return in.peek()==std::char_traits<char>::eof()&&!in.bad();
 }
-inline bool write_staged(const fs::path& dir,const std::string& generated,const fs::path& tmpdir,const Bytes& data,bool replace){
+inline bool write_staged(const fs::path& dir,const std::string& generated,const fs::path& tmpdir,const Bytes& data,bool replace,
+        bool (*create_leaf)(const fs::path&)=make_private_leaf){
     if(!private_dir(dir)||data.empty()||tmpdir.parent_path()!=dir)return false;
     const auto dst=dir/generated;
-    if((!replace&&fs::exists(fs::symlink_status(dst)))||!make_private_leaf(tmpdir))return false;
+    if((!replace&&fs::exists(fs::symlink_status(dst)))||!create_leaf||!create_leaf(tmpdir))return false;
     const auto temp=tmpdir/"payload";
     struct Cleanup{fs::path t,d;~Cleanup(){std::error_code e;fs::remove(t,e);fs::remove(d,e);}} cleanup{temp,tmpdir};
     std::ofstream out(temp,std::ios::binary);out.write(reinterpret_cast<const char*>(data.data()),static_cast<std::streamsize>(data.size()));

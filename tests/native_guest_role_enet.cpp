@@ -124,11 +124,28 @@ int main(int argc,char** argv)try{
     wait("OV11 initial owner receipt",[&]{tick();(void)guest.subscribe_native_guest_action(o,member,grant,local);return host.handle_native_guest_action(*lease,[&](const na::Accepted& req){
         CHECK(na::subscription(req.request().verb)&&req.request().ordinal==0);return na::Outcome{na::Status::idle,1,true,na::weapon_caps,2,true,{true,true,false,0,8}};});});
     wait("OV11 first-armed readback",[&]{tick();auto a=weapon_view();return a&&a->status==na::Status::idle&&a->weapon.known&&a->weapon.reserve==8;});
+    // A connected legacy observer cannot establish the single-owner mutation
+    // fence. Its presence still permits the exact read-only inventory above.
+    const auto read_only=weapon_view();CHECK(read_only&&!(read_only->capabilities&na::reload_pm_cap)&&
+          !guest.submit_native_guest_action(o,member,grant,local,na::Verb::reload_pm));
+    legacy.close();
+    wait("sole owner of native R",[&]{tick();return host.native_guest_only_party_member(*lease);});
+    // Wait for the next actual subscription response issued in this cohort,
+    // not the cached, correctly read-only two-peer receipt.
+    wait("single-owner R capability",[&]{tick();(void)guest.subscribe_native_guest_action(o,member,grant,local);
+        const auto v=weapon_view();return v&&(v->capabilities&na::reload_pm_cap);});
     wait("send native R before dialogue",[&]{tick();return guest.submit_native_guest_action(o,member,grant,local,na::Verb::reload_pm);});
     CHECK(!guest.submit_native_guest_dialogue(o,member,grant,local,nd::Verb::begin,0,0)); // R still in flight, no stale E
     wait("R owner fixture effect",[&]{tick();return host.handle_native_guest_action(*lease,[&](const na::Accepted& req){
         CHECK(req.request().verb==na::Verb::reload_pm);return na::Outcome{na::Status::applied,1,true,0,2,true,{true,true,false,8,0}};});});
     wait("R definitive receipt permits dialogue",[&]{tick();auto a=weapon_view();return a&&a->status==na::Status::applied&&a->weapon.rounds==8&&a->weapon.reserve==0;});
+    // Rejoin a real separate legacy observer for the negative dialogue feed
+    // assertion below; never exercise that check on a disconnected endpoint.
+    CHECK(legacy.connect_dropin(port,profile,"127.0.0.1",true,true,true));
+    wait("legacy spectator snapshot",[&]{tick();return legacy.dropin_snapshot_complete();});
+    const auto spectator=*legacy.dropin_offer();CHECK(legacy.request_observer_control(spectator));
+    wait("legacy spectator body",[&]{tick();return bool(legacy.observer_control_view(spectator));});
+    CHECK(!host.native_guest_only_party_member(*lease));
     unsigned handled=0;nd::Contact contact{41,npc.story,npc.id,"Guide"};
     if(!transit){
         // The following deliberately withheld owner poll must start with
@@ -173,7 +190,7 @@ int main(int argc,char** argv)try{
     std::vector<nd::Event> guest_events;
     wait("guest accepted event", [&]{tick();auto rows=guest.take_native_guest_dialogue_events(o,member,grant,local);guest_events.insert(guest_events.end(),rows.begin(),rows.end());return !guest_events.empty();});
     CHECK(guest_events.size()==1&&guest_events[0].selected=="Ask about work"&&guest_events[0].npc_reply=="Can you help?");
-    CHECK(!legacy.native_guest_dialogue_view(lo,member,grant,local)&&legacy.take_native_guest_dialogue_events(lo,member,grant,local).empty());
+    CHECK(legacy.active()&&!legacy.native_guest_dialogue_view(spectator,member,grant,local)&&legacy.take_native_guest_dialogue_events(spectator,member,grant,local).empty());
     // The local two-player area query is unavailable as long as any other
     // probe (even a legacy observer, not a Ready member) could be omitted.
     legacy.close();

@@ -18,14 +18,18 @@ out=patch.edits(engine,{})
 game=engine/'src/xrGame'
 assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_animation_manager.h',game/'stalker_animation_callbacks.cpp',game/'stalker_animation_torso.cpp',game/'stalker_alife_actions.cpp',game/'stalker_alife_task_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/melee_checker.h',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp',game/'ai/monsters/control_threaten.h',game/'ai/monsters/control_threaten.cpp',game/'ai/monsters/control_manager_custom.cpp',game/'ai/monsters/pseudogigant/pseudo_gigant.h',game/'ai/monsters/pseudogigant/pseudo_gigant.cpp',game/'ai/monsters/bloodsucker/bloodsucker.cpp'}
 source=out[path]
+# Check the stock line boundary using the checkout's actual convention;
+# do not normalize bytes here and hide a patch introducing mixed newlines.
+nl=b'\r\n' if b'\r\n' in before else b'\n'
+assert nl==b'\n' or b'\n' not in source.replace(nl,b'')
 assert path.read_bytes()==before
 assert source.count(b'oxrmp::managed_ai_attention_native::sight_look(object(), oxrmp_point)')==1
-old=b'    else\n        object().sight().SetLessCoverLook(m_object->ai_location().level_vertex(), m_path);'
+old=b'    else'+nl+b'        object().sight().SetLessCoverLook(m_object->ai_location().level_vertex(), m_path);'
 section=source.split(b'void CSightAction::execute_cover()')[1].split(b'void CSightAction::execute_search()')[0]
 assert section.index(old)<section.index(b'managed_ai_attention_native::sight_look')<section.index(b'#ifdef SIGHT_TEST')
 assert b'if (m_sight_type == SightManager::eSightTypeCover && !m_torso_look && m_path)' in section
 assert b'SetPointLookAngles(oxrmp_point' in section and b'SetFirePointLookAngles' not in section
-new=(root/'adapters/openxray16/managed_ai_attention_native.hpp').read_text()
+new=(root/'adapters/openxray16/managed_ai_attention_native.hpp').read_text(encoding='utf-8-sig')
 for inc in ['stalker_movement_manager_smart_cover.h','stalker_alife_actions.h','stalker_alife_planner.h','stalker_planner.h','visual_memory_manager.h','relation_registry.h']:
     assert '#include "'+inc+'"' in new and (engine/'src/xrGame'/inc).exists()
 assert 'CStalkerActionNoALife' in new and 'eWorldOperatorALifeEmulation' in new
@@ -33,7 +37,7 @@ assert 'tfGetRelationType(&guest)' in new and 'form->_RayQuery' in new and 'Obje
 assert 'GetCommunityRelation(npc.Community(),guest.Community())' in new
 assert 'thread_local std::vector<Frame> sensory_hints;' in new and 'thread_local std::optional<Frame> hint;' not in new
 assert all(word not in new for word in ('force_enemy','set_enemy','net_Relcase','spatial_register'))
-assert 'refresh_owner_frame();' in (root/'adapters/openxray16/runtime_impl.hpp').read_text()
+assert 'refresh_owner_frame();' in (root/'adapters/openxray16/runtime_impl.hpp').read_text(encoding='utf-8-sig')
 action=out[game/'stalker_alife_actions.cpp']
 assert b'eObjectActionFire1:eObjectActionAimReady1,oxrmp_item,1,1,300,300' in action
 assert action.index(b'OXRMP_ManagedWeaponThreat(true)')<action.index(b'eObjectActionFire1:eObjectActionAimReady1')
@@ -58,11 +62,11 @@ for fact in ('managed_npc_fire_stock::weapon_source(npc,*weapon,*source)','manag
              'if(!npc.OXRMP_ManagedWeaponThreat())return true;','if(!owned_threat(npc))return false;', 'if(!permit.active())return true;'):
     assert fact in new, fact
 assert 'FireTrace(' not in new and 'u_EventSend(' not in new and 'AddBullet(' not in new
-factory=(engine/'src/xrServerEntities/object_factory_register.cpp').read_text()
+factory=(engine/'src/xrServerEntities/object_factory_register.cpp').read_text(encoding='utf-8-sig')
 for gun in ('PM','FORT','HPSA'):
     assert 'ADD(CWeapon'+gun+', CSE_ALifeItemWeaponMagazined, CLSID_OBJECT_W_'+gun in factory
 pistol=game/'WeaponCustomPistol.cpp'
-assert 'm_bFireSingleShot = true;' in pistol.read_text()
+assert 'm_bFireSingleShot = true;' in pistol.read_text(encoding='utf-8-sig')
 # Genuine point-only native mutant movement uses the original stock action,
 # path, direction and sound control, without private enemy registration.
 mutant=out[game/'ai/monsters/basemonster/base_monster_think.cpp']
@@ -96,12 +100,12 @@ for fact in ('distance>EPS_L&&(distance<range||(focus&&previous.active()&&distan
              'monster.XFORM().transform_dir(direction,params.impulse_dir)','registry.record_managed_melee(guest,pose,solved.step,++melee_serial'):
     assert fact in new, fact
 assert '->Hit(' not in new and '->Die(' not in new and 'Actor()->' not in new
-native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text()
+native=(root/'adapters/openxray16/managed_projectile_registry.inc').read_text(encoding='utf-8-sig')
 assert 'r->managed->wound_known||!r->managed->melee.ready()' in native and 'r->participant->prepare_melee_damage()' in native
 assert 'key.role!=r->managed->exact.managed->role' in native and 'mutant->OXRMP_MeleeIntent().same(intent)' in native
 assert 'managed_melee_species_native::source_incarnation(*mutant,key.species,*source,key.epoch,native::campaign_level())!=key.incarnation' in native and 'bone!=rig->LL_GetBoneRoot()' in native and 'r->managed->melee.push(hit,step)' in native
 # Additional exact stock stationary attack classes and source-owned behavior.
-closed=(root/'adapters/openxray16/managed_melee_species_native.hpp').read_text()
+closed=(root/'adapters/openxray16/managed_melee_species_native.hpp').read_text(encoding='utf-8-sig')
 assert 'typeid(monster)==typeid(CAI_Boar)&&host_contact_class(OXRMPHostContactKind::boar).matches(cls)' in closed
 assert 'typeid(monster)==typeid(CAI_Dog)&&host_contact_class(OXRMPHostContactKind::blind_dog).matches(cls)' in closed
 assert 'typeid(monster)==typeid(CZombie)&&host_contact_class(OXRMPHostContactKind::zombie).matches(cls)' in closed
@@ -125,11 +129,11 @@ assert 'if (fis_zero(fMinProbability0))\n        return (0);' in stock_danger
 assert b'set_action(zombie?ACT_WALK_FWD:ACT_RUN)' in mutant and b'path().set_target_point(oxrmp_threat.foot,oxrmp_threat.vertex)' in mutant
 assert b'path().set_rebuild_time(100+u32((zombie?50.f:dog?25.f:20.f)*oxrmp_threat.distance))' in mutant
 assert b'path().set_distance_to_end(zombie?2.5f:1.f)' in mutant
-assert 'm_distance_to_path_end = 1.f;' in (game/'ai/monsters/control_path_builder_base_set.cpp').read_text()
-assert 'set_rebuild_time(100 + u32(50.f * dist))' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text()
-assert 'set_distance_to_end(2.5f)' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text()
-assert 'return 100 + u32(25 * dist);' in (game/'ai/monsters/dog/dog.cpp').read_text()
-assert 'return (100 + u32(20.f * dist));' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text()
+assert 'm_distance_to_path_end = 1.f;' in (game/'ai/monsters/control_path_builder_base_set.cpp').read_text(encoding='utf-8-sig')
+assert 'set_rebuild_time(100 + u32(50.f * dist))' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text(encoding='utf-8-sig')
+assert 'set_distance_to_end(2.5f)' in (game/'ai/monsters/zombie/zombie_state_attack_run_inline.h').read_text(encoding='utf-8-sig')
+assert 'return 100 + u32(25 * dist);' in (game/'ai/monsters/dog/dog.cpp').read_text(encoding='utf-8-sig')
+assert 'return (100 + u32(20.f * dist));' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text(encoding='utf-8-sig')
 # Exact next original classes admit only the common stationary attack when
 # the *actual* zero danger threshold makes stock eWeak independent of EF.
 for directory,cls,factory_id,kind in (
@@ -149,10 +153,10 @@ assert 'monster.m_controlled&&monster.m_controlled->is_under_control()' in close
 assert 'monster.com_man().is_jumping()||monster.can_attack_on_move()||!monster.Home' in closed
 assert 'threshold<=1.f&&fis_zero(threshold)' in closed and '!monster.Morale.is_despondent()' in closed
 assert 'monster.at_home()&&monster.Home->at_home()&&monster.Home->at_home(actual_target)' in closed
-assert 'CLSID_AI_DOG_PSY' not in closed and 'eControlTripleAnimation' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text()
+assert 'CLSID_AI_DOG_PSY' not in closed and 'eControlTripleAnimation' in (game/'ai/monsters/basemonster/base_monster.cpp').read_text(encoding='utf-8-sig')
 assert '(kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex)' in new
 assert 'if (fis_zero(fMinProbability0))\n        return (0);' in stock_danger
-guard=(game/'ai/monsters/monster_enemy_manager.cpp').read_text()
+guard=(game/'ai/monsters/monster_enemy_manager.cpp').read_text(encoding='utf-8-sig')
 assert 'case 0: danger_type = eWeak;' in guard
 
 
@@ -171,7 +175,7 @@ weather=stock_custom.split('void CCustomMonster::update_range_fov(')[1].split('v
 assert 'GamePersistent().Environment().CurrentEnv.fog_density' in weather and 'GamePersistent().Environment().CurrentEnv.far_plane' in weather
 stock_vision=(game/'visual_memory_manager.cpp').read_text(encoding='utf-8-sig')
 assert 'float distance = (1.f - alpha / fov) * (max_view_distance - min_view_distance) + min_view_distance;' in stock_vision
-policy=(root/'core/include/oxrmp/managed_ai_attention.hpp').read_text()
+policy=(root/'core/include/oxrmp/managed_ai_attention.hpp').read_text(encoding='utf-8-sig')
 assert 'allowed=(1.-angle/half_fov)*(v.range-*v.edge_range)+*v.edge_range;' in policy
 assert 'allowed=(std::min)(allowed,(std::min)(v.cap,24.));' in policy
 identity=new.split('std::uint64_t canonical_incarnation(')[1].split('CStalkerActionNoALife* idle_action(')[0]
@@ -201,17 +205,17 @@ for forbidden in ('ACT_ATTACK','set_target_point','record_managed_melee','set_ac
 turn=b'if(oxrmp::managed_ai_attention_native::monster_notice(*this,oxrmp_guest_point))dir().face_target(oxrmp_guest_point);'
 assert mutant.count(turn)==1 and mutant.index(b'StateMan->update();')<mutant.index(turn)<mutant.index(b'TranslateActionToPathParams();')
 assert mutant.index(b'else if(m_oxrmp_managed_threat_path)')<mutant.index(turn)
-stock_look=(game/'ai/monsters/states/state_look_point_inline.h').read_text()
-stock_turn=(game/'ai/monsters/control_direction_base.cpp').read_text()
+stock_look=(game/'ai/monsters/states/state_look_point_inline.h').read_text(encoding='utf-8-sig')
+stock_turn=(game/'ai/monsters/control_direction_base.cpp').read_text(encoding='utf-8-sig')
 assert 'dir().face_target(data.point, data.face_delay)' in stock_look
 assert 'void CControlDirectionBase::face_target(const Fvector& position' in stock_turn and 'm_heading.target = yaw;' in stock_turn
 
-species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text()
+species=(root/'adapters/openxray16/managed_relation_native.hpp').read_text(encoding='utf-8-sig')
 assert 'NO_MONSTER_COMMUNITY_INDEX' in species and 'MONSTER_COMMUNITY::OXRMP_IndexCount()' in species
 assert 'a.id_Team=seed->team;a.id_Squad=seed->squad;a.id_Group=seed->group;' in species
 assert 'a.monster_community->set(seed->species)' in species
-assert 'managed_relation::prepare_monster(*actor_,*e)' in (root/'adapters/openxray16/native_host_participant.inc').read_text()
-assert 'm_current_index = NO_MONSTER_COMMUNITY_INDEX' in (game/'monster_community.cpp').read_text()
-assert 'monster_community->set(pSettings->r_string(section, "species"))' in (game/'entity_alive.cpp').read_text()
-for name in ['patch_managed_ai_attention.py','patch_openxray.py']:ast.parse((root/'tools'/name).read_text())
+assert 'managed_relation::prepare_monster(*actor_,*e)' in (root/'adapters/openxray16/native_host_participant.inc').read_text(encoding='utf-8-sig')
+assert 'm_current_index = NO_MONSTER_COMMUNITY_INDEX' in (game/'monster_community.cpp').read_text(encoding='utf-8-sig')
+assert 'monster_community->set(pSettings->r_string(section, "species"))' in (game/'entity_alive.cpp').read_text(encoding='utf-8-sig')
+for name in ['patch_managed_ai_attention.py','patch_openxray.py']:ast.parse((root/'tools'/name).read_text(encoding='utf-8-sig'))
 print('PINNED_MANAGED_AI_NATIVE_WEAPON_SOURCE_OK (actual stock weather-range sight, canonical native birth, idle creature look, stock goal and exact marked single-shot guard, no retained target)')

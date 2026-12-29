@@ -438,14 +438,15 @@ int main(int argc,char** argv){
         const auto a=personal::bind_guest(profile,*remote_campaign,first->member),b=personal::bind_guest(profile,*remote_campaign,second->member);
         CHECK(a&&b&&a->player()!=b->player());
         personal::Store private_store(remote_root);
-        CHECK(private_store.join(*a,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::created);
-        CHECK(private_store.join(*b,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::created);
         auto state_a=personal::managed_armed_starter(),state_b=state_a;state_a.money=78;state_b.money=98;
         auto native_owner=owner;
         checkpoint_file::Header header{UINT32_MAX,7,128};const std::string bytes="exact remote native group fixture";
         const auto image=party_disk::capture(header.data(),bytes.data(),bytes.size());CHECK(image);
         const bootstrap::BaselineId base{native_owner.epoch,native_owner.level,image->receipt,image->bytes.size(),1};
         const auto manifest=dropin_local::describe(profile,world,*remote_campaign,base);CHECK(manifest);
+        auto first_key=hor::key(*manifest);first_key.receipt=first_key.receipt==1?2:1;
+        CHECK(private_store.create_first_armed_group(profile,*remote_campaign,first_key,{*a,*b},[]{return true;}).status==personal::Status::created);
+        CHECK(private_store.join(*b,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::conflict);
         auto world_sample=std::make_shared<save_world_witness::Sample>();world_sample->party={world,native_owner.epoch,native_owner.level,native_owner.actor_id,{1}};
         world_sample->objects.push_back({native_owner.actor_id,UINT16_MAX,UINT16_MAX,1});world_sample->journal={1,0,8,90};world_sample->object_digest=91;
         save_world_witness::Ledger remote_world;

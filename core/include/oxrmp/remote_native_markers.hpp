@@ -5,7 +5,7 @@
 namespace oxrmp::remote_native_markers {
 namespace qm=native_quest_markers;
 using Digest=checkpoint_transfer::Digest;
-// OM1 carries only the typed read-only canonical quest marker subscription
+// QM1 is distinct from OM1 member authentication. It carries only the typed read-only canonical quest marker subscription
 // or exact complete journal-edition marker snapshot. Never a waypoint,
 // untyped observer packet, local task action, position or target request.
 struct Frame {bootstrap::Token checkpoint,native;std::uint64_t request{},serial{};qm::Frame marker;Digest tag{};};
@@ -20,11 +20,11 @@ namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+32+8+8,limit=header+qm::wire::limit+32;
 static_assert(limit<=checkpoint_transfer::packet_limit);
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='M'&&d[2]==1;}
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='Q'&&d[1]=='M'&&d[2]==1;}
 inline Bytes payload(const Frame& f){
     if(!valid(f))return {};
     auto inner=qm::wire::encode(f.marker);if(inner.empty())return {};
-    Bytes b{'O','M',1,std::uint8_t(f.marker.op)};c::put_token(b,f.checkpoint);c::put_token(b,f.native);c::put(b,f.request,8);c::put(b,f.serial,8);
+    Bytes b{'Q','M',1,std::uint8_t(f.marker.op)};c::put_token(b,f.checkpoint);c::put_token(b,f.native);c::put(b,f.request,8);c::put(b,f.serial,8);
     b.insert(b.end(),inner.begin(),inner.end());return b.size()+32<=limit?std::move(b):Bytes{};
 }
 inline Bytes encode(const Frame& f){auto b=payload(f);if(b.empty()||!checkpoint_digest::valid(f.tag))return {};

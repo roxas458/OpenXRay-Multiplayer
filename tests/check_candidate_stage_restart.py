@@ -8,7 +8,7 @@ def order(s,*xs):
         s=s[at+len(x):]
 a="adapters/openxray16/"
 files=read(a+"dropin_local_files.hpp")
-order(files,"bool write_staged(","tmpdir.parent_path()!=dir","!make_private_leaf(tmpdir)",
+order(files,"bool write_staged(","tmpdir.parent_path()!=dir","!create_leaf(tmpdir)",
       "struct Cleanup","fs::remove(t,e)","std::ofstream out(temp","equal_bytes(temp,data)","MoveFileExW")
 order(files,"bool write(const fs::path& dir,","write_staged(dir,generated,dir/(generated+\".writing\"),data,replace)")
 order(files,"interrupted_stage_bytes(","private_dir(stage)","directory_iterator(stage)","++entries>1",

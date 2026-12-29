@@ -1,5 +1,6 @@
 #include "oxrmp/native_quest_markers.hpp"
 #include "oxrmp/remote_native_markers.hpp"
+#include "oxrmp/remote_member_auth.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace qm=native_quest_markers;namespace nr=native_guest_role;
@@ -31,6 +32,15 @@ int main(){
     const auto signed_bytes=rm::wire::encode(packet);const auto signed_frame=rm::wire::decode(signed_bytes.data(),signed_bytes.size());
     CHECK(signed_frame&&signed_frame->marker.source==source&&signed_frame->checkpoint==packet.checkpoint&&signed_frame->request==9);
     CHECK(!rm::wire::decode(signed_bytes.data(),signed_bytes.size()-1));
+    // The feature-lane prefix runs BEFORE member authentication on the
+    // checkpoint socket. No real handshake op may be diverted as a marker.
+    std::array<std::uint8_t,remote_member_auth::wire::frame_bytes> handshake{{'O','M',1,0}};
+    for(const auto op:{remote_member_auth::Op::hello,remote_member_auth::Op::challenge,
+                       remote_member_auth::Op::response,remote_member_auth::Op::finish}){
+        handshake[3]=std::uint8_t(op);
+        CHECK(!rm::wire::prefix(handshake.data(),handshake.size()));
+    }
+    CHECK(rm::wire::prefix(signed_bytes.data(),signed_bytes.size())&&signed_bytes[0]=='Q'&&signed_bytes[1]=='M');
     auto wrong_outer=packet;wrong_outer.native=wrong_outer.checkpoint;CHECK(!rm::valid(wrong_outer));
     wrong_outer=packet;++wrong_outer.serial;CHECK(!rm::valid(wrong_outer));
     wrong_outer=packet;wrong_outer.marker.op=qm::Op::subscribe;CHECK(!rm::valid(wrong_outer));

@@ -358,6 +358,43 @@ CheckpointResult Store::seal_checkpoint(const Profile& profile,Guid campaign,Che
         return publish_group(final,profile,campaign,key,members)?CheckpointResult{Status::created,std::move(members)}:CheckpointResult{Status::unavailable};
     }catch(...){return {Status::unavailable};}
 }
+CheckpointResult Store::create_first_armed_group(const Profile& profile,Guid campaign,CheckpointKey key,
+        const std::vector<Binding>& roster,const std::function<bool()>& current) const noexcept{
+    try{
+        if(!checkpoint_key(profile,campaign,key)||roster.empty()||roster.size()>3||!current)return {Status::invalid};
+        const auto starter_state=managed_armed_starter();
+        std::vector<CheckpointMember> members;
+        for(const auto& binding:roster){
+            if(binding.player()==campaign)return {Status::invalid};
+            members.push_back({binding,1,starter_state});
+        }
+        if(!canonical_members(profile,campaign,members)||!current())return {Status::invalid};
+        if(!root_.is_absolute()||!plain(root_,true))return {Status::unavailable};
+        const auto root=root_/folder;
+        // Reserve the entire namespace only once. Never recognize an orphan
+        // profile, even a byte-identical starter, as a second first issuance.
+        if(!fs::create_directory(root))return {Status::conflict};
+        if(!plain(root,true))return {Status::unavailable};
+        Guard lock(root/"store.lock");if(!lock)return {Status::unavailable};
+        for(const auto& e:fs::directory_iterator(root))if(e.path().filename()!="store.lock")return {Status::conflict};
+        const auto final=checkpoint_file(profile,campaign,key),dir=final.parent_path();
+        if(!fs::create_directory(dir)||!plain(dir,true))return {Status::unavailable};
+        for(const auto& member:members){
+            if(!current())return {Status::conflict};
+            const Record first{1,starter_state};
+            if(!publish(file_for(member.key),member.key,first,false))return {Status::unavailable};
+            const auto back=read(file_for(member.key),member.key);
+            if(!back||back->revision!=1||!(back->state==starter_state))return {Status::unavailable};
+        }
+        // Only this final no-clobber group is visible to the native reader.
+        // On interruption the existing prefix is preserved, never reissued.
+        if(!current()||fs::exists(fs::symlink_status(final)))return {Status::conflict};
+        if(!publish_group(final,profile,campaign,key,members))return {Status::unavailable};
+        auto verified=read_group(final,profile,campaign,key);
+        if(!verified||!same_set(*verified,members)||!current())return {Status::unavailable};
+        return {Status::created,std::move(*verified)};
+    }catch(...){return {Status::unavailable};}
+}
 CheckpointResult Store::load_checkpoint(const Profile& profile,Guid campaign,CheckpointKey key) const noexcept{
     try{
         if(!checkpoint_key(profile,campaign,key))return {Status::invalid};

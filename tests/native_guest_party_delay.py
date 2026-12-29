@@ -10,11 +10,11 @@ ordinary fresh permits on the same connection.
 """
 import heapq
 import pathlib
-import select
 import subprocess
 import sys
 import time
 from agent_baseline_process import IP, udp
+from relay_datagrams import ready_datagrams
 
 
 def main():
@@ -50,8 +50,7 @@ def main():
             while queue and queue[0][0] <= now:
                 _, _, s, data, dst = heapq.heappop(queue)
                 s.sendto(data, dst)
-            for s in select.select(fronts + backs, [], [], .002)[0]:
-                data, src = s.recvfrom(65535)
+            for s, data, src in ready_datagrams(fronts + backs, .002):
                 if src[0] != IP:
                     continue
                 if s in backs:

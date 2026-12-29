@@ -20,7 +20,7 @@ assert '!script_dialogue::permits_commit(o.contact.script)||o.npc_reply.empty()'
 assert 'if(out.story==UINT32_MAX)' in w and 'if(script_only(o.contact))++size;' in w
 assert 'if(!nd::follows_request(request,before,result)||nd::script_only(result.contact)||' in read('net/src/native_guest_dialogue_impl.inc')
 assert 'nd::script_only(result.contact)&&result.status!=nd::Status::committed&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f435045u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f435046u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

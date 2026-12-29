@@ -44,3 +44,15 @@ assert 'remote_prepared->first' not in active+n, 'a provisional row may not own 
 # complete historical proof and before the independent bank move.
 issued=n[n.index('const auto group=pending_inventory::prepare'):n.index('if(!first_bank.remember_cohort')]
 assert '!current()' not in issued
+
+# All three armed profile writes share exactly one fresh namespace claim,
+# not a sequence of mutually exclusive standalone first-kit claims.
+storage=(r/'core/src/personal_profile_store.cpp').read_text()
+cohort_storage=storage.split('CheckpointResult Store::create_first_armed_group(',1)[1].split('CheckpointResult Store::load_checkpoint(',1)[0]
+order(cohort_storage,'roster.size()>3','canonical_members(profile,campaign,members)','fs::create_directory(root)',
+      'Guard lock(', 'fs::directory_iterator(root)', 'for(const auto& member:members)', '!current()',
+      'publish(file_for(member.key),member.key,first,false)','read(file_for(member.key)',
+      'if(!current()','publish_group(final,profile,campaign,key,members)','read_group(final,profile,campaign,key)')
+order(activation,'if(authenticated_cohort){','witness()&&authenticated_current()','store.create_first_armed_group(profile,campaign,key,party,current)',
+      'sealed.status!=personal::Status::created','group=store.load_checkpoint(profile,campaign,key)',
+      'same_members(group.members,proposed)','initial->emplace(FirstEnrollment(')

@@ -74,6 +74,17 @@ if(OXRMP_TESTS)
   target_include_directories(oxrmp_stock_dialogue_graph PRIVATE adapters/openxray16)
   target_link_libraries(oxrmp_stock_dialogue_graph PRIVATE oxrmp_core Threads::Threads)
   add_test(NAME stock_dialogue_graph_contract COMMAND oxrmp_stock_dialogue_graph)
+  # These two offline stress fixtures deliberately retain many independent
+  # pre/post snapshots through the end of one test function. In MSVC Debug
+  # even a disengaged optional<Pending> embeds a full Snapshot (two per
+  # Gate); dialogue Step return temporaries embed a full Definition as well.
+  # Reserve (do not pre-commit) stack for these test processes only. Do not
+  # change the engine, native link settings, or other tests' stack limits.
+  if(MSVC)
+    foreach(_quest_fixture IN ITEMS oxrmp_typed_stock_quest oxrmp_stock_dialogue_graph)
+      target_link_options(${_quest_fixture} PRIVATE "/STACK:16777216")
+    endforeach()
+  endif()
   if(TARGET oxrmp_net)
     add_executable(oxrmp_private_dialogue_enet tests/private_dialogue_enet.cpp)
     target_link_libraries(oxrmp_private_dialogue_enet PRIVATE oxrmp_net)

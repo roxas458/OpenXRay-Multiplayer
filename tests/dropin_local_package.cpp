@@ -311,7 +311,10 @@ int main(){
     auto foreign_scope=old_scope;foreign_scope.campaign=*id;CHECK(!host_epoch::Owner::acquire(foreign_scope));
     CHECK(io::write(epoch_root,host_epoch::name(*after_interrupted+1),Bytes{1,2,3}));
     CHECK(!host_epoch::Owner::acquire(old_scope)); // no lower inferred floor after a malformed committed file
-    CHECK(io::write(*archive_dir,archive::name(absent_edit.image),Bytes{1,2,3}));
+    // Every normal stage for edited_leaf was intentionally occupied above.
+    // Inject the malformed committed fixture without reusing any of them.
+    CHECK(io::write_staged(*archive_dir,edited_leaf,*archive_dir/"fixture-malformed.writing",Bytes{1,2,3},false));
+    CHECK(fs::is_empty(archive::receipt_stage(*archive_dir,edited_leaf,0)));
     const auto broken=archive::inspect_selected(archive_transfer,*archive_manifest,edited);
     CHECK(!cold_receipt(absent_edit.image,&archived_group));
     CHECK(!broken.absent&&!broken.receipt); // present malformed receipt cannot use hot cache legacy path

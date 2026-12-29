@@ -74,8 +74,11 @@ int main(){
     const auto crashed=area/r::detail::new_session_name();
     CHECK(r::cache_detail::make_private_directory(crashed));
     const auto stage=crashed/(manifest->slot+".scop.writing");
-    CHECK(r::io::make_private_leaf(stage));
-    CHECK(r::detail::interrupted_import_bytes(stage)==0&&r::detail::room(area,image.size()));
+    // Use the very same owner/protected DACL as the native import writer.
+    CHECK(r::cache_detail::make_private_directory(stage));
+    CHECK(r::cache_detail::private_directory(stage,true));
+    CHECK(r::detail::interrupted_import_bytes(stage)==0);
+    CHECK(r::detail::room(area,image.size()));
     const r::Bytes partial{1,2,3};
     {std::ofstream f(stage/"payload",std::ios::binary);f.write(reinterpret_cast<const char*>(partial.data()),partial.size());}
     CHECK(r::detail::interrupted_import_bytes(stage)==partial.size()&&r::detail::room(area,image.size()));

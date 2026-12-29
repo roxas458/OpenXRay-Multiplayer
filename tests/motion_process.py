@@ -2,7 +2,8 @@
 Apply reproducible loss/delay to genuine datagrams in both directions. The caller
 provides only the fixture executable, never a network destination.
 """
-import heapq, pathlib, select, socket, subprocess, sys, tempfile, time
+import heapq, pathlib, socket, subprocess, sys, tempfile, time
+from relay_datagrams import ready_datagrams
 IP="127.0.0.1"
 def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
@@ -34,8 +35,7 @@ def main():
                     _,_,s,data,dst,key,ordinal=heapq.heappop(pending);s.sendto(data,dst)
                     if ordinal<last_delivery.get(key,0):reordered+=1
                     last_delivery[key]=max(last_delivery.get(key,0),ordinal)
-                for s in select.select(fronts+backs,[],[],.002)[0]:
-                    data,source=s.recvfrom(65535)
+                for s, data, source in ready_datagrams(fronts+backs, .002):
                     if source[0]!=IP:continue
                     down=s in backs;i=backs.index(s) if down else fronts.index(s)
                     if down:

@@ -168,7 +168,9 @@ int main(){
     const std::array<std::uint32_t,6> pose{sw::float_bits(4.f),sw::float_bits(5.f),sw::float_bits(-6.f),
         sw::float_bits(0.f),sw::float_bits(1.f),sw::float_bits(2.f)};
     const auto named=make(12,UINT16_MAX,"stalker","zaton_named_stalker",pose);
-    CHECK(sample(named,scope)&&sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
+    const auto named_world=sample(named,scope);
+    CHECK(named_world&&named_world->objects.size()==2&&named_world->objects[1].transform==pose);
+    CHECK(sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
     kit.alias="zaton_other_stalker";
     CHECK(!sample(named,scope)&&!sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
     kit.alias="zaton_named_stalker";kit.o_Position.z=-7.f;

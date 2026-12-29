@@ -2,7 +2,8 @@
 legitimate movement datagram and duplicates one legitimate USE datagram for
 each guest. No bytes are synthesized, modified, rerouted to others or exported.
 """
-import heapq, pathlib, select, socket, subprocess, sys, tempfile, time
+import heapq, pathlib, socket, subprocess, sys, tempfile, time
+from relay_datagrams import ready_datagrams
 IP="127.0.0.1"
 def udp():
     s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.bind((IP,0));return s
@@ -30,8 +31,7 @@ def main():
                 if any(p.poll() not in (0,None) for p in peers):break
                 while scheduled and scheduled[0][0]<=time.monotonic():
                     _,_,out,data,dst=heapq.heappop(scheduled);out.sendto(data,dst)
-                for s in select.select(fronts+backs,[],[],.002)[0]:
-                    data,source=s.recvfrom(65535)
+                for s, data, source in ready_datagrams(fronts+backs, .002):
                     if source[0]!=IP:continue
                     down=s in backs;i=backs.index(s) if down else fronts.index(s)
                     if down:

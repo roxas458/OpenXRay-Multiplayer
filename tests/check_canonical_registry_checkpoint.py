@@ -40,7 +40,11 @@ print('CANONICAL_REGISTRY_CHECKPOINT_SOURCE_OK all persistent native object iden
 # UPDATE_Read, so a generic item transform cannot be compared at load time.
 ordered(h,'struct Object','alias','transform','check_transform','same_identity','a.alias==b.alias','same_object','a.check_transform==b.check_transform','matches_packet','!native.check_transform||saved.transform==native.transform')
 ordered(h,'registry_object','entity->name_replace()','checkpoint_file::fingerprint(alias,alias_size)','entity->cast_creature_abstract()','entity->o_Position','entity->o_Angle','float_bits(position.x)','float_bits(angle.x)')
-ordered(h,'string0(s,255,false,&row.alias)','s.skip(2)','row.transform','s.le(4)','s.skip(2)','row.id')
+# View::le peeks without consuming. Each position/angle component must
+# advance its own four bytes before the fixed u16 entity fields are read.
+pose=h.split('for(auto& part:row.transform)',1)[1].split('}',1)[0]
+ordered(pose,'{','s.le(4)','s.skip(4);')
+ordered(h,'string0(s,255,false,&row.alias)','s.skip(2)','row.transform','s.le(4)','s.skip(4);','s.skip(2)','row.id')
 ordered(h,'verify_loaded_registry','registry_object(it->second,saved.id)','matches_packet(saved,*native)','same_packet_objects(f->objects,expected_)')
 
 # Confirm the pinned real packet and native type-query contracts. Do not

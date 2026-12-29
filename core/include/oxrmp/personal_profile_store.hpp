@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/personal_profile.hpp"
 #include <filesystem>
+#include <functional>
 
 namespace oxrmp::personal {
 // Only a future trusted enrollment decision may select first. An absent,
@@ -25,6 +26,11 @@ public:
     std::filesystem::path file_for(const Binding&) const;
     std::filesystem::path checkpoint_file(const Profile&,Guid,CheckpointKey) const;
     CheckpointResult seal_checkpoint(const Profile&,Guid,CheckpointKey,const std::vector<CheckpointMember>&) const noexcept;
+    // Durable initial publication only: native admission must independently
+    // prove the complete, live, authenticated cohort on this same thread.
+    // A previous or partially written namespace is never resumed here.
+    CheckpointResult create_first_armed_group(const Profile&,Guid,CheckpointKey,const std::vector<Binding>&,
+        const std::function<bool()>& current) const noexcept;
     CheckpointResult load_checkpoint(const Profile&,Guid,CheckpointKey) const noexcept;
     // Per-campaign private root only. Verify the ENTIRE already existing
     // independent profile roster (no omitted/extra/corrupt record), and exact

@@ -1,4 +1,4 @@
-// Signed read-only OM1 lane, exact attached OR receipt plus the same
+// Signed read-only QM1 lane, exact attached OR receipt plus the same
 // complete ordered canonical OK edition. Existing OV14 source/mirror reused.
 bool checkpoint_markers_send(ENetPeer* peer,const remote_member_auth::Grant& grant,remote_native_markers::Frame frame,bool& sent){
     namespace rm=remote_native_markers;namespace ra=remote_member_auth;sent=false;

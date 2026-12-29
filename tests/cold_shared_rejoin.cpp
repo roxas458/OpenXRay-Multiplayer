@@ -103,7 +103,10 @@ int main(){
     wrong=input();foreign=fact;foreign.actor=3;CHECK(wrong&&!wrong->loaded(slot,profile,foreign,42,110));
     wrong=input();auto bad_profile=profile;bad_profile.adapter="openxray16:jupiter";CHECK(wrong&&!wrong->loaded(slot,bad_profile,fact,42,110));
     wrong=completed();CHECK(wrong&&!wrong->adopt(live,fact,41,120,771));
-    wrong=completed();CHECK(wrong&&!wrong->adopt(live,fact,42,90100,772));
+    constexpr auto load_deadline=100+managed_rejoin_timing::native_load_ms;
+    wrong=completed();CHECK(wrong&&wrong->adopt(live,fact,42,load_deadline-1,772));
+    wrong=completed();CHECK(wrong&&!wrong->adopt(live,fact,42,load_deadline,772));
+    wrong=completed();CHECK(wrong&&!wrong->adopt(live,fact,42,99,772)); // clock rolled back
     wrong=completed();auto mixed=live;mixed.owner.ready_guests=1;CHECK(wrong&&!wrong->adopt(mixed,fact,42,120,773));
     wrong=completed();foreign=fact;foreign.key=new_key;CHECK(wrong&&!wrong->adopt(live,foreign,42,120,774)); // newest group not actual input
     wrong=completed();mixed=live;mixed.owner.world_epoch=0;CHECK(wrong&&!wrong->adopt(mixed,fact,42,120,775));

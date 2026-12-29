@@ -170,7 +170,13 @@ int main(){
     // These are durable contract values supplied by the fixture; actual
     // protected CActor/stock factories are independently required in-game.
     const auto c=p::bind_guest(from,campaign,{25,26});CHECK(c);
-    const auto initial=store.join(*c,p::Arrival::first,p::StarterKit::managed_armed);
+    // This scenario starts a new managed campaign, not an extra first kit
+    // issued into the previously populated legacy route's store.
+    CHECK(store.join(*c,p::Arrival::first,p::StarterKit::managed_armed).status==p::Status::conflict);
+    const auto managed_profiles=root/"managed-private";
+    CHECK(dropin_local::io::make_private_leaf(managed_profiles));
+    p::Store managed_store(managed_profiles);
+    const auto initial=managed_store.join(*c,p::Arrival::first,p::StarterKit::managed_armed);
     CHECK(initial.status==p::Status::created&&initial.record);
     auto previous_managed=initial.record->state;previous_managed.money=100;previous_managed.health=725;
     previous_managed.items[0].rounds=2;previous_managed.items[1].count=6;
@@ -184,8 +190,8 @@ int main(){
     previous_managed.survival=managed_survival::Snapshot{11000u,{},4u};
     CHECK(previous_managed.metabolism&&pending_inventory::managed_state(previous_managed));
     const p::CheckpointKey old_managed{old.level,12,510};
-    CHECK(store.seal_checkpoint(from,campaign,old_managed,{{*c,initial.record->revision,previous_managed}}).status==p::Status::created);
-    auto origin_group=store.load_checkpoint(from,campaign,old_managed);
+    CHECK(managed_store.seal_checkpoint(from,campaign,old_managed,{{*c,initial.record->revision,previous_managed}}).status==p::Status::created);
+    auto origin_group=managed_store.load_checkpoint(from,campaign,old_managed);
     CHECK(pending_inventory::exact_group(origin_group,*c,true));
     const managed_supply::Source previous_custody{from,campaign,old_managed,origin_group.members.front()};
     managed_supply::Handoff custody; lifetime::Owner actual_owner;
@@ -218,7 +224,7 @@ int main(){
     echo->id=42;CHECK(!custody.snapshot_live(previous_custody,actual_owner.mark(),replaced_echo));
     const auto exact_current=custody.snapshot_live(previous_custody,actual_owner.mark(),current);
     CHECK(exact_current&&exact_current->members.size()==1&&exact_current->members.front().state==current);
-    const rr::Source frozen_managed{*exact_current,source,old_managed,profiles};
+    const rr::Source frozen_managed{*exact_current,source,old_managed,managed_profiles};
     auto managed_witness=[&](const rr::Source& got){return rr::same_source(frozen_managed,got);};
     // The actual travel boundary retires the protected body AFTER the
     // freeze. A merely valid but differing final native HP/physiology must
@@ -242,8 +248,8 @@ int main(){
     const auto stale_arrival=proof(15);
     CHECK(publish(stale_arrival));
     CHECK(!stale_route.seal(stale_arrival,[&](const auto& got){return rr::same_source(frozen_managed,got)&&rr::same_capture(got.capture,*final_drift);}));
-    CHECK(store.load_checkpoint(to,campaign,key(stale_arrival)).status==p::Status::missing);
-    CHECK(store.load_checkpoint(from,campaign,old_managed).members.front().state==previous_managed);
+    CHECK(managed_store.load_checkpoint(to,campaign,key(stale_arrival)).status==p::Status::missing);
+    CHECK(managed_store.load_checkpoint(from,campaign,old_managed).members.front().state==previous_managed);
     CHECK(custody.retire(actual_owner.mark(),current)&&final_witness(frozen_managed));
     rr::Run managed_route;CHECK(managed_route.prepare(frozen_managed,target,61,51,13,saves,managed_witness));
     const auto managed_arrival=proof(13);const auto managed_key=key(managed_arrival);
@@ -258,18 +264,18 @@ int main(){
     CHECK(managed_writer->enter(managed_writer->slot().c_str(),fresh,managed_key));
     const auto actual_writer_image=image(14);
     const p::CheckpointKey new_managed{managed_key.level,actual_writer_image->receipt,actual_writer_image->bytes.size()};
-    CHECK(store.seal_checkpoint(to,campaign,new_managed,actual_capture->members).status==p::Status::created);
-    const auto restored=store.load_checkpoint(to,campaign,new_managed);
+    CHECK(managed_store.seal_checkpoint(to,campaign,new_managed,actual_capture->members).status==p::Status::created);
+    const auto restored=managed_store.load_checkpoint(to,campaign,new_managed);
     CHECK(pending_inventory::exact_group(restored,*c,true)&&restored.members.front().state==current);
     managed_supply::Handoff returning,rollback; lifetime::Owner new_owner,rollback_owner;
     const managed_supply::Source actual_source{to,campaign,new_managed,restored.members.front()};
     CHECK(returning.acquire(actual_source,new_owner.mark())==current);
     CHECK(returning.retire(new_owner.mark(),current));
     CHECK(!returning.acquire(previous_custody,rollback_owner.mark())); // never reinterpret a live same-baseline rejoin as rollback
-    const auto prior_managed=store.load_checkpoint(from,campaign,old_managed);
+    const auto prior_managed=managed_store.load_checkpoint(from,campaign,old_managed);
     CHECK(pending_inventory::exact_group(prior_managed,*c,true)&&prior_managed.members.front().state==previous_managed);
     CHECK(rollback.acquire(previous_custody,rollback_owner.mark())==previous_managed); // actual separate loaded-world owner
-    CHECK(store.join(*c,p::Arrival::returning).record->state==initial.record->state); // no starter/profile rewriting
+    CHECK(managed_store.join(*c,p::Arrival::returning).record->state==initial.record->state); // no starter/profile rewriting
     std::cout<<"PRIVATE_ROUTE_MANAGED_V8_OK whole exact retired private Echo, worn jacket, active PM, physiology and survival flags through arrival and historical rollback\n";
     std::cout<<"PRIVATE_ROUTE_RUN_OK exact source freeze to stock proof seal, one loaded-route writer; failed/rollback route never reuses ticket\n";
     std::cout<<"PRIVATE_ROUTE_FOLLOW_EXPORT_OK exact arrival bytes, fresh owner, one capture/one exclusive writer and unchanged personal groups\n";

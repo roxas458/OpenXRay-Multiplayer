@@ -132,13 +132,44 @@ int main(){
             personal::StarterKit::managed_supplies,{},roster));
         CHECK(interrupted.load_checkpoint(profile,campaign,checkpoint).status==personal::Status::missing);
     }
+    // Storage only, not a proof of native admission: the live caller owns
+    // authentication. One namespace/lock serves the entire authenticated
+    // party; a separate per-guest first call is never a substitute.
+    {
+        const auto fresh_root=dir/"armed-cohort",orphan_root=dir/"armed-interrupted";
+        CHECK(fs::create_directory(fresh_root)&&fs::create_directory(orphan_root));
+        auto third=personal::bind_guest(profile,campaign,{31,32});CHECK(third);
+        pi::Roster cohort{*third,*key,*absent};
+        personal::Store fresh(fresh_root),orphan(orphan_root);
+        CHECK(fresh.create_first_armed_group(profile,campaign,checkpoint,{*key,*key},proof).status==personal::Status::invalid);
+        CHECK(!fs::exists(fresh.file_for(*key).parent_path()));
+        auto created=fresh.create_first_armed_group(profile,campaign,checkpoint,cohort,proof);
+        CHECK(created.status==personal::Status::created&&created.members.size()==3);
+        CHECK(pi::exact_group(fresh.load_checkpoint(profile,campaign,checkpoint),cohort,true));
+        for(const auto& m:cohort){
+            const auto back=fresh.join(m,personal::Arrival::returning);
+            CHECK(back.record&&back.status==personal::Status::restored&&back.record->state==personal::managed_armed_starter());
+            CHECK(fresh.join(m,personal::Arrival::first,personal::StarterKit::managed_armed).status==personal::Status::conflict);
+        }
+        CHECK(fresh.create_first_armed_group(profile,campaign,missing,cohort,proof).status==personal::Status::conflict);
+        auto closed=[&]{return !fs::exists(orphan.file_for(*key));}; // key sorts first
+        CHECK(orphan.create_first_armed_group(profile,campaign,checkpoint,cohort,closed).status==personal::Status::conflict);
+        CHECK(fs::exists(orphan.file_for(*key))&&!fs::exists(orphan.file_for(*absent)));
+        CHECK(orphan.load_checkpoint(profile,campaign,checkpoint).status==personal::Status::missing);
+        CHECK(orphan.create_first_armed_group(profile,campaign,checkpoint,cohort,proof).status==personal::Status::conflict);
+    }
     CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::returning,proof));
     witness=false;CHECK(!pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof));witness=true;
     CHECK(store.join(*key,personal::Arrival::returning).status==personal::Status::missing);
     auto group=pi::prepare(store,profile,campaign,checkpoint,*key,pi::Approval::first,proof);CHECK(group&&group->size()==1&&pi::medkit_count(group->front().state)==1);
     CHECK(!pi::prepare(store,profile,campaign,missing,*key,pi::Approval::first,proof));
     CHECK(!pi::prepare(store,profile,campaign,checkpoint,*absent,pi::Approval::first,proof));
-    unsigned checks=0;CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,[&]{return ++checks<3;}));
+    // Interrupt exactly after the first durable profile arrives, not after a
+    // fragile count of witness calls (additional pre-write checks are valid).
+    CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,
+        [&]{return !fs::exists(store.file_for(*absent));}));
+    CHECK(store.join(*absent,personal::Arrival::returning).status==personal::Status::restored);
+    CHECK(store.load_checkpoint(profile,campaign,missing).status==personal::Status::missing);
     CHECK(!pi::prepare(store,profile,campaign,missing,*absent,pi::Approval::first,proof));
     {
         const auto managed=personal::bind_guest(profile,campaign,{21,22});CHECK(managed);

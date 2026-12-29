@@ -49,7 +49,10 @@ int main(){
     wrong=request();CHECK(wrong&&!wrong->input("manual mission",77,level,&scene,&server,true,true,101));
     wrong=request();CHECK(wrong&&!wrong->input("manual mission",78,level,&scene,&server,true,false,101));
     wrong=request();CHECK(wrong&&!wrong->input("manual mission",77,level,&scene,&server,false,false,101));
-    wrong=request();CHECK(wrong&&!wrong->input("manual mission",77,level,&scene,&server,true,false,60100));
+    constexpr auto load_deadline=100+managed_rejoin_timing::native_load_ms;
+    wrong=request();CHECK(wrong&&wrong->input("manual mission",77,level,&scene,&server,true,false,load_deadline-1));
+    wrong=request();CHECK(wrong&&!wrong->input("manual mission",77,level,&scene,&server,true,false,load_deadline));
+    wrong=request();CHECK(wrong&&!wrong->input("manual mission",77,level,&scene,&server,true,false,99)); // clock rolled back
     wrong=request();CHECK(wrong&&input(*wrong));auto foreign=fact;foreign.campaign[0]^=1;CHECK(!wrong->loaded(foreign));
     wrong=request();CHECK(wrong&&input(*wrong));foreign=fact;foreign.key.level++;CHECK(!wrong->loaded(foreign));
     wrong=request();CHECK(wrong&&input(*wrong));foreign=fact;foreign.key.receipt++;CHECK(!wrong->loaded(foreign));

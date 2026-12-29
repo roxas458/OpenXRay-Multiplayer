@@ -191,7 +191,10 @@ inline bool objects(View body,std::uint32_t expected,Sample& out){
     for(std::uint32_t i=0;i<expected;++i){
         View s{},update{};Object row{}; // actual generic CSE_Abstract::Spawn_Write prefix at pinned v128
         if(!packet(body,1,s)||!packet(body,0,update)||!string0(s,63,true,&row.section)||!string0(s,255,false,&row.alias)||s.n<46)return false;
-        s.skip(2);for(auto& part:row.transform)part=static_cast<std::uint32_t>(s.le(4));
+        s.skip(2); // the two stock u8 fields before o_Position
+        for(auto& part:row.transform){
+            part=static_cast<std::uint32_t>(s.le(4));s.skip(4);
+        }
         s.skip(2);row.id=static_cast<std::uint16_t>(s.le(2));s.skip(2);
         row.parent=static_cast<std::uint16_t>(s.le(2));s.skip(4); // parent + phantom
         if((s.le(2)&33)!=33)return false; // M_SPAWN_VERSION | M_SPAWN_OBJECT_LOCAL

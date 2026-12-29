@@ -612,7 +612,14 @@ int main(){
     auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.native_jacket_deactivate=true;CHECK(!na::valid(armor17_bad_jacket));
-    armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.capabilities=na::use_medkit_cap;CHECK(!na::valid(armor17_bad_jacket));
+    // A worn jacket no longer forbids medicine. The capability is a
+    // prospective action on the resulting loadout, not a second mutation.
+    auto armor17_treatment=armor17_jacket_reply;armor17_treatment.value.capabilities=na::use_medkit_cap;
+    CHECK(na::valid(armor17_treatment)&&na::jacket_active_receipt_follows(armor17_jacket_on,armor17_treatment,armor17_jacket_before));
+    // Cargo drops remain disallowed while the jacket is active. Reject
+    // the whole advertisement even when a supported bit is also present.
+    armor17_bad_jacket=armor17_treatment;armor17_bad_jacket.value.capabilities|=na::drop_medkit_cap;
+    CHECK(!na::valid(armor17_bad_jacket)&&na::wire::encode(armor17_bad_jacket).empty());
     armor17_bad_jacket=armor17_jacket_reply;++armor17_bad_jacket.ack.scope.identity.birth;CHECK(!na::jacket_active_receipt_follows(armor17_jacket_on,armor17_bad_jacket,armor17_jacket_before));
     const na::Request armor17_jacket_off{ack,na::Verb::deactivate_jacket,106};auto armor17_jacket_removed=armor17_jacket_reply;armor17_jacket_removed.ordinal=106;
     armor17_jacket_removed.value.jacket_active=armor17_jacket_removed.value.native_jacket_activate=false;armor17_jacket_removed.value.native_jacket_deactivate=true;
