@@ -48,9 +48,11 @@ inline bool sync_staged(const fs::path& payload){
 inline bool publish(const fs::path& target,const checkpoint_file::Header& header,const void* compressed,std::size_t n)noexcept{
     try{
         const auto dir=target.parent_path();
+        const auto basename=target.stem().u8string();
+        const std::string_view basename_bytes(reinterpret_cast<const char*>(basename.data()),basename.size());
         if(!compressed||!n||n>checkpoint_size::compressed_max||header[0]!=UINT32_MAX||header[1]!=7||!header[2]||
            header[2]>512u*1024u*1024u||target!=target.lexically_normal()||target.extension()!=".scop"||
-           !stock_save_request::valid_slot(target.stem().u8string())||!io::safe_dir(dir))return false;
+           !stock_save_request::valid_slot(basename_bytes)||!io::safe_dir(dir))return false;
         const auto before=target_stamp(target);
         if(!before||fs::space(dir).available<n+sizeof(header))return false;
         // An exclusive, unrelated staging basename: never borrow/remove
