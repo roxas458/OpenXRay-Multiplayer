@@ -14,6 +14,9 @@ ordered(page,'take_local()','local_intent_.reset()','remote_bag_action::allowed'
 scene=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
 ordered(scene,'bag_page_.update(source_.socket->checkpoint_native_bag_view','bag_page_.inventory(inventory)','checkpoint_native_bag_action_status','bag_page_.take_local()','submit_checkpoint_native_bag_action','inventory_actions_.focus(inventory_focus)')
 core=read('core/include/oxrmp/remote_bag_action.hpp')
+# OI does not expose a wallet field; only the full OH image carries money.
+assert 'actual.money' not in core
+assert 'Currency belongs to the independently signed OH Image' in core
 ordered(core,'valid(image)','std::find_if','std::count_if','row->count==','remote_native_inventory::available','Choice','choice.edition==view.edition','choice.logical')
 net=read('net/src/checkpoint_native_bag_endpoint.inc')
 ordered(net,'Endpoint::submit_checkpoint_native_bag_action','checkpoint_native_bag_view(owner)','checkpoint_native_inventory_view(owner)','mirror.matches(choice.serial,choice.edition','remote_bag_action::allowed','submit_checkpoint_native_inventory(owner,choice.verb)','inventory.ordinal')

@@ -13,7 +13,9 @@ using Verb=na::Verb;using Kind=personal::Kind;
 inline std::vector<Verb> choices(const rb::Image& image,const na::Outcome& actual,std::uint16_t logical){
     std::vector<Verb> result;
     if(!logical||!rb::valid(image)||!na::valid(actual)||!actual.inventory_known||actual.status==na::Status::waiting||
-       actual.status==na::Status::recovery||actual.status==na::Status::stale||(actual.money&&*actual.money!=image.money))return result;
+       actual.status==na::Status::recovery||actual.status==na::Status::stale)return result;
+    // Currency belongs to the independently signed OH Image, not OI Outcome.
+    // These existing consume/drop/equip operations never authorize a payment.
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(row==image.rows.end())return result;
     const auto unique=std::count_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.kind==row->kind;})==1;
