@@ -579,10 +579,10 @@ class Scene final {
     std::string aimed_name_;std::uint64_t aimed_community_{};std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};PlayerRole aimed_player_=PlayerRole::none;u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
     native_world_props::Pool world_props_;
-    template<class Perception,class PlayerName>
+    template<class Perception,class PlayerName,class PlayerCommunity>
     void choose_npc_name(const native_npc_identity::View& names,const npc_scene::View& poses,
             const std::optional<npc_scene::HostImage>& host_view,const std::optional<observer_scene::Frame>& companion_view,
-            Perception&& perception_for,PlayerName&& player_name){
+            Perception&& perception_for,PlayerName&& player_name,PlayerCommunity&& player_community){
         aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
         const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
@@ -619,7 +619,7 @@ class Scene final {
         if(player_role!=PlayerRole::none){
             // Optional exact native role-bound player name. No ordinary
             // player-ID lookup or guessed nickname for a companion serial.
-            aimed_name_=player_name(player_visual,player_model);
+            aimed_name_=player_name(player_visual,player_model);aimed_community_=player_community(player_visual,player_model);
             aimed_player_=player_role;aimed_frame_=Device.dwFrame;return;
         }
         if(const auto perception=perception_for(aimed->id,aimed->model))if(const auto* row=native_npc_perception::match(perception,aimed->id,aimed->model))
@@ -632,7 +632,7 @@ class Scene final {
             peer.observer_scene_view(verified),[&](std::uint64_t,std::uint64_t){return peer.native_npc_perception_view(verified);},
             [&](std::uint64_t player_visual,std::uint64_t player_model){
                 return peer.native_player_name(verified,player_visual,player_model);
-            });
+            },[](std::uint64_t,std::uint64_t){return std::uint64_t{};});
     }
 
 #endif
@@ -1115,9 +1115,9 @@ public:
         else if(aimed_player_==PlayerRole::companion)player_role_name=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
         if(!name.empty()&&!player_role_name.empty())role_line=player_role_name;
         else if(name.empty())name=player_role_name;
-        if(aimed_community_&&!aimed_item_section_&&aimed_player_==PlayerRole::none){
-            role_line=npc_community_native::label(aimed_community_,ru);community_shown=!role_line.empty();
-            if(name.empty()){name=role_line;role_line.clear();}
+        if(aimed_community_&&!aimed_item_section_){
+            const auto faction=npc_community_native::label(aimed_community_,ru);community_shown=!faction.empty();
+            if(community_shown){role_line=faction;if(name.empty()){name=role_line;role_line.clear();}}
         }
         if(aimed_item_section_){
             const auto* section=ground_loot::local_section(aimed_item_section_);if(!section)return;
@@ -1448,8 +1448,11 @@ private:
         }
         for(std::size_t i=0;i<present.size();++i)if(!present[i])paid_audio_[i].sound.silence();
     }
+    static std::uint64_t remote_party_community(const remote_live_scene::PartyProjection& p,std::uint64_t visual,std::uint64_t model){
+        const auto* row=native_player_names::match(p.names,visual,model);return row?row->community:0;
+    }
     static std::string remote_party_name(const remote_live_scene::PartyProjection& p,std::uint64_t visual,std::uint64_t model){
-        if(const auto* name=native_player_names::match(p.names,visual,model))return name->nickname;
+        if(const auto* name=native_player_names::match(p.names,visual,model))if(!name->nickname.empty())return name->nickname;
         // Generic stable display slot is not a fabricated nickname or a
         // native engine identity. It survives the same approved member's
         // reconnect without borrowing an old body's name.
@@ -1519,7 +1522,8 @@ private:
         const auto companion_view=remote_party_->poses?std::optional<observer_scene::Frame>(remote_party_->poses->frame):std::nullopt;
         choose_npc_name({}, {}, {}, companion_view,
             [](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},
-            [&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);});
+            [&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);},
+            [&](std::uint64_t id,std::uint64_t model){return remote_party_community(*remote_party_,id,model);});
         remote_rows_frame_=Device.dwFrame;
     }
     bool party_only_rows(const std::vector<const ISpatial*>& rows)const{
@@ -1583,9 +1587,11 @@ public:
         refresh_remote_party(peer,owner,installed.grant,now);
         const auto companion_view=remote_party_->poses?std::optional<observer_scene::Frame>(remote_party_->poses->frame):std::nullopt;
         const auto player_name=[&](std::uint64_t id,std::uint64_t model){return remote_party_name(*remote_party_,id,model);};
+        const auto player_community=[&](std::uint64_t id,std::uint64_t model){return remote_party_community(*remote_party_,id,model);};
 #else
         const std::optional<observer_scene::Frame> companion_view;
         const auto player_name=[](std::uint64_t,std::uint64_t){return std::string{};};
+        const auto player_community=[](std::uint64_t,std::uint64_t){return std::uint64_t{};};
 #endif
         aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
@@ -1648,9 +1654,9 @@ public:
         choose_npc_name(remote_detail_->names,image->living,image->host,companion_view,[&](std::uint64_t id,std::uint64_t model){
             const auto i=remote_detail_->cycles.find(id);
             return i!=remote_detail_->cycles.end()&&native_npc_perception::match(i->second.view,id,model)?i->second.view:native_npc_perception::View{};
-        },player_name);
+        },player_name,player_community);
 #else
-        choose_npc_name({},image->living,image->host,companion_view,[](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},player_name);
+        choose_npc_name({},image->living,image->host,companion_view,[](std::uint64_t,std::uint64_t){return native_npc_perception::View{};},player_name,player_community);
 #endif
         remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=remote_sequence_floor_=image->roster->sequence;
         return true;

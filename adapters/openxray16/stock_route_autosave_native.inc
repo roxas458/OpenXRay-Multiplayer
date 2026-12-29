@@ -11,6 +11,10 @@
 #include "xrEngine/StringTable/StringTable.h"
 #include "ai/stalker/ai_stalker.h"
 #include "CustomOutfit.h"
+#include "Torch.h"
+#include "UIGameCustom.h"
+#include "xrEngine/CustomHUD.h"
+extern bool g_bDisableAllInput;
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
 #include "stock_registry_xml_pins.hpp"
@@ -231,7 +235,7 @@ struct RemotePending {
     std::uint16_t guide_id{};std::uint32_t actor_birth{},guide_birth{},guest_birth{};
     std::uint64_t scene_serial{},load{},guide_agent{};
     bool paid{};std::optional<std::uint32_t> money;
-    bool zulus{};std::string zulus_counter;const void* zulus_task{};const Fare* fare{};
+    bool zulus{},zulus_full_crew{};std::string zulus_counter;const void* zulus_task{};const Fare* fare{};
 };
 std::optional<RemotePending> pending_remote;
 struct PaidPending {RemotePending request;bootstrap::BaselineId saved;std::uint64_t deadline{};};
@@ -282,6 +286,76 @@ bool exact_remote_close(const CActor& actor,const CAI_Stalker& guide){
     lua_gc(vm,LUA_GCSTOP,0);RemoteCloseRead read{actor.OXRMP_ExistingLuaGameObject(),guide.OXRMP_ExistingLuaGameObject(),guide.ID()};
     const int rc=lua_cpcall(vm,inspect_remote_close,&read);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
     return !rc&&read.exact&&actor.OXRMP_ExistingLuaGameObject()==read.actor&&guide.OXRMP_ExistingLuaGameObject()==read.guide;
+}
+// The actual full-crew terminal runs the original UI callback only after
+// every active member's pre-cutscene checkpoint has retired. Its original
+// closures capture three small restoration variables; require idle values
+// and rooted native UI/game bindings instead of a generic Lua action grant.
+struct ZulusUiFunction {const char* module;const char* name;const char* args;const char* capture;const Pin* pin;unsigned begin,end;};
+constexpr ZulusUiFunction zulus_ui_sources[]{
+    {"dialogs","disable_ui","first_speaker,second_speaker",nullptr,&stock_alife_condition::detail::inputs[0],20538,20598},
+    {"xr_effects","disable_ui","actor,npc,p","ui_active_slot",&effects_pin,1481,1938},
+    {"xr_effects","disable_actor_nightvision","actor,npc","actor_nightvision",&effects_pin,84103,84283},
+    {"xr_effects","disable_actor_torch","actor,npc","actor_torch",&effects_pin,84582,84724}};
+struct ZulusUiRead {const CScriptGameObject* actor;const std::array<Bytes,4>* source;bool exact{};};
+int zulus_ui_lua(lua_State* vm){
+    auto* out=static_cast<ZulusUiRead*>(lua_touserdata(vm,1));
+    if(!out||!out->actor||!out->source||!lua_checkstack(vm,180))return 0;
+    int functions[4]{};
+    for(unsigned n=0;n<4;++n){
+        const auto& rule=zulus_ui_sources[n];
+        if(!orig::module(vm,rule.module)||!orig::raw_member(vm,lua_gettop(vm),rule.name))return 0;
+        const int fn=lua_gettop(vm);functions[n]=fn;
+        const auto bytes=orig::code(vm,fn,rule.capture?1:0);
+        if(!bytes||!(*bytes==(*out->source)[n])||!orig::environment(vm,fn,rule.module))return 0;
+        if(rule.capture){
+            const auto* name=lua_getupvalue(vm,fn,1);if(!name||std::strcmp(name,rule.capture)||
+               (n==1?(lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=0):(lua_type(vm,-1)!=LUA_TBOOLEAN||lua_toboolean(vm,-1))))return 0;
+            lua_pop(vm,1);
+        }
+        if(lua_getupvalue(vm,fn,rule.capture?2:1))return 0;
+    }
+    if(!orig::resolve(vm,functions[0],"xr_effects")||!orig::raw_member(vm,lua_gettop(vm),"disable_ui")||!lua_rawequal(vm,functions[1],-1)||
+       !orig::resolve(vm,functions[1],"disable_actor_nightvision")||!lua_rawequal(vm,functions[2],-1)||
+       !orig::resolve(vm,functions[1],"disable_actor_torch")||!lua_rawequal(vm,functions[3],-1)||
+       !orig::resolve(vm,functions[1],"level")||!cutscene_binding::exact(vm,1,0,lua_gettop(vm))||
+       !orig::resolve(vm,functions[1],"get_hud")||!cutscene_binding::exact(vm,3,0,lua_gettop(vm))||!cutscene_binding::exact(vm,2))return 0;
+    if(!orig::module(vm,"db"))return 0;const int db=lua_gettop(vm);
+    for(unsigned n=1;n<4;++n)if(!orig::resolve(vm,functions[n],"db")||!lua_rawequal(vm,db,-1))return 0;
+    if(!orig::raw_member(vm,db,"actor"))return 0;const int actor=lua_gettop(vm);
+    if(!stock_actor_wallet_condition::binding::exact_object(vm,actor,out->actor)||!cutscene_binding::exact(vm,0,actor))return 0;
+    out->exact=true;return 0;
+}
+CTorch* zulus_torch(CActor& actor){
+    auto* item=actor.inventory().GetItemFromInventory("device_torch");auto* torch=smart_cast<CTorch*>(item);
+    if(!torch||!Level().Server||!item||item->m_pInventory!=&actor.inventory()||torch->H_Parent()!=&actor||torch->getDestroy()||
+       Level().Objects.net_Find(torch->ID())!=torch)return nullptr;
+    const auto* entity=dynamic_cast<const CSE_ALifeInventoryItem*>(Level().Server->ID_to_entity(torch->ID()));
+    return entity&&entity->base()&&entity->base()->ID_Parent==actor.ID()&&entity->base()->owner==Level().Server->GetServerClient()&&entity->base()->s_name=="device_torch"?torch:nullptr;
+}
+bool zulus_full_ui(CActor& actor){
+    if(!g_pGameLevel||&actor!=g_actor||Level().CurrentEntity()!=&actor||Level().CurrentControlEntity()!=&actor||
+       !actor.g_Alive()||actor.Holder()||actor.input_external_handler_installed()||g_bDisableAllInput||Device.Paused()||Device.dwPrecacheFrame||
+       psActorFlags.test(AF_GODMODE)||!CurrentGameUI()||CurrentGameUI()->TopInputReceiver()||!CurrentGameUI()->GameIndicatorsShown()||!zulus_torch(actor))return false;
+    auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
+    if(!vm||GEnv.ScriptEngine->current_thread()||lua_gethook(vm)||!actor.OXRMP_ExistingLuaGameObject())return false;
+    struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+    if(!scratch.vm)return false;std::array<Bytes,4> prototypes;
+    for(unsigned n=0;n<4;++n){
+        const auto& row=zulus_ui_sources[n];const auto body=stock_alife_condition::detail::mounted_slice(*row.pin,row.begin,row.end);if(!body)return false;
+        const auto prefix=row.capture?std::string("local ")+row.capture+"; ":std::string{};
+        const auto chunk=prefix+"return function("+row.args+")"+*body;lua_settop(scratch.vm,0);
+        if(luaL_loadbuffer(scratch.vm,chunk.data(),chunk.size(),"=oxrmp_zulus_cutscene")||lua_pcall(scratch.vm,0,1,0))return false;
+        const auto code=orig::code(scratch.vm,1,row.capture?1:0);if(!code)return false;prototypes[n]=*code;
+    }
+    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);ZulusUiRead read{actor.OXRMP_ExistingLuaGameObject(),&prototypes};const auto rc=lua_cpcall(vm,zulus_ui_lua,&read);
+    lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    return !rc&&read.exact&&actor.OXRMP_ExistingLuaGameObject()==read.actor;
+}
+bool zulus_ui_settled(CActor& actor){
+    auto* torch=zulus_torch(actor);return torch&&!torch->torch_active()&&!torch->GetNightVisionStatus()&&g_bDisableAllInput&&
+        psActorFlags.test(AF_GODMODE_RT)&&!psHUD_Flags.test(HUD_WEAPON_RT2)&&CurrentGameUI()&&!CurrentGameUI()->GameIndicatorsShown()&&!actor.IsTalking();
 }
 struct NativeRoute {
     std::unique_ptr<CPhraseDialog> dialog;
@@ -402,7 +476,7 @@ bool zulus_suit(CActor& actor){
     const auto* stock=dynamic_cast<const CSE_ALifeInventoryItem*>(Level().Server->ID_to_entity(outfit->object().ID()));
     return stock&&stock->base()&&stock->base()->ID_Parent==0&&stock->base()->owner==Level().Server->GetServerClient()&&stock->base()->s_name=="scientific_outfit";
 }
-struct ZulusRoute {NativeRoute native;std::string counter;const void* task{};};
+struct ZulusRoute {NativeRoute native;std::string counter;const void* task{};bool full_crew{};};
 std::optional<ZulusRoute> inspect_zulus(const CGameObject& proposed){
     const auto* rule=find(zulus_topic,"1");
     if(!rule||!shared_native_host()||!psActorFlags.test(AF_IMPORTANT_SAVE)||!g_pGameLevel||!g_actor||!g_actor->g_Alive()||
@@ -432,12 +506,16 @@ std::optional<ZulusRoute> inspect_zulus(const CGameObject& proposed){
     const auto not3=stock_zulus_counter::review(vm,"dialogs_jupiter.jup_b218_counter_not_3",zulus_topic,"1",*g_actor,*guide);
     const auto full=stock_zulus_counter::review(vm,"dialogs_jupiter.jup_b218_counter_equal_3",zulus_topic,"2",*g_actor,*guide);
     const auto running=stock_surge_condition::review(vm,"dialogs.is_surge_running"),clear=stock_surge_condition::review(vm,"dialogs.is_surge_not_running");
-    // The full-three branch has a separate immediate disable_ui action.
-    // Until its own exact bindings are reviewed, leave it to the original
-    // host dialogue (now fixed). Never substitute the partial branch.
-    if(!count||!count->passed||!not3||!not3->passed||!full||full->passed||count->identity!=not3->identity||count->identity!=full->identity||
+    // Both genuine complementary counters and the original shared task
+    // gate determine which NPC response exists. A mismatch is never a
+    // fallback to the other departure, nor a synthetic all-three crew.
+    if(!count||!count->passed||!not3||!full||full->passed==not3->passed||count->identity!=not3->identity||count->identity!=full->identity||
        !running||running->passed||!clear||!clear->passed||!zulus_suit(*g_actor)||
-       !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide)||!loaded_script(*rule,*g_actor))return {};
+       !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide))return {};
+    const bool all_three=full->passed;
+    const auto save_id=all_three?"2":"1";const auto finish_id=all_three?"21":"11";
+    rule=find(zulus_topic,save_id);
+    if(!rule||!loaded_script(*rule,*g_actor)||(all_three&&!zulus_full_ui(*g_actor)))return {};
     const auto* row=tq_native::unique<CPhraseDialog>(zulus_topic.data());
     if(!row||!row->_xml||stock_registry_xml::source(row->_xml->m_xml_file_name)!=&stock_registry_xml::sources[rule->xml]||
        !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[rule->xml].path,stock_registry_xml::sources[rule->xml].pin))return {};
@@ -447,21 +525,22 @@ std::optional<ZulusRoute> inspect_zulus(const CGameObject& proposed){
     if(!original_surge_task::cop_resource("$game_config$","scripts\\jupiter\\jup_b219_sr_control.ltx",logic))return {};
     auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(zulus_topic.data());
     const auto* data=dialog->get_sd();if(!data||!data->IsLoaded())return {};
-    const auto* saved=data->m_PhraseGraph.vertex("1");const auto* confirm=data->m_PhraseGraph.vertex("11");const auto* refuse=data->m_PhraseGraph.vertex("12");
+    const auto* saved=data->m_PhraseGraph.vertex(save_id);const auto* confirm=data->m_PhraseGraph.vertex(finish_id);const auto* refuse=data->m_PhraseGraph.vertex("12");
     if(!saved||!confirm||!refuse||!saved->data()||!confirm->data()||!refuse->data())return {};
     const auto* save=saved->data()->GetScriptHelper();const auto* finish=confirm->data()->GetScriptHelper();const auto* decline=refuse->data()->GetScriptHelper();
-    if(!save||!finish||!decline||!exact_xml(*rule,*dialog,*save)||finish->Actions().size()!=1||finish->Actions().front()!="dialogs.break_dialog"||
-       finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=zulus_flag.data()||!finish->OXRMP_DisableInfos().empty()||
+    if(!save||!finish||!decline||!exact_xml(*rule,*dialog,*save)||finish->Actions().size()!=(all_three?2u:1u)||
+       finish->Actions().back()!="dialogs.break_dialog"||(all_three&&finish->Actions().front()!="dialogs.disable_ui")||
+       confirm->data()->IsFinalizer()!=all_three||finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=zulus_flag.data()||!finish->OXRMP_DisableInfos().empty()||
        decline->OXRMP_ContextFlags()!=0u||!confirm->edges().empty()||!refuse->edges().empty())return {};
-    return ZulusRoute{NativeRoute{std::move(dialog),save,finish,guide},count->identity,exact_task};
+    return ZulusRoute{NativeRoute{std::move(dialog),save,finish,guide},count->identity,exact_task,all_three};
 }
 bool zulus_current(const RemotePending& old,const ZulusRoute& actual){
-    return old.zulus&&old.zulus_counter==actual.counter&&old.zulus_task==actual.task&&remote_binding_current(old,false);
+    return old.zulus&&old.zulus_full_crew==actual.full_crew&&old.zulus_counter==actual.counter&&old.zulus_task==actual.task&&remote_binding_current(old,false);
 }
 bool new_zulus_role(const PaidPending& pending,const guest_story::Scope& scope,const checkpoint_transfer::NativeReceipt& receipt){
     const auto& old=pending.request;
     const auto saved=party_rollback::host_live_package_proof();
-    return native_guest_motion::millis()<pending.deadline&&remote_binding_current(old,false)&&saved&&saved->package.base==pending.saved&&
+    return !old.zulus_full_crew&&native_guest_motion::millis()<pending.deadline&&remote_binding_current(old,false)&&saved&&saved->package.base==pending.saved&&
         receipt.live()&&receipt.side()==checkpoint_transfer::NativeSide::host&&receipt.offer().base==pending.saved&&
         pending_inventory::same(receipt.member(),scope.member)&&pending_inventory::same(scope.member,old.scope.member)&&guest_story::valid(scope)&&scope.managed&&old.scope.managed&&
         !old.scope.lease_life.alive()&&!old.scope.actor_life.alive()&&!old.scope.owner_life.alive()&&
@@ -478,8 +557,18 @@ bool remote_available(const CGameObject& guide,std::string_view topic,std::optio
     (void)guide;(void)topic;(void)money;return false;
 #endif
 }
+std::optional<bool> zulus_branch(const CGameObject& guide)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{if(pending_remote||pending_paid||pending_zulus||remote_execution||active)return {};
+        const auto route=inspect_zulus(guide);if(route)return route->full_crew;
+    }catch(...){}
+#else
+    (void)guide;
+#endif
+    return {};
+}
 bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide,std::string_view topic,
-                  std::optional<std::uint32_t> money,const Fare* offered)noexcept{
+                  std::optional<std::uint32_t> money,const Fare* offered,bool zulus_full_crew)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     try{
         if(pending_remote||pending_paid||pending_zulus||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
@@ -487,16 +576,16 @@ bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_st
            !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer)return false;
         const auto zulus=topic==zulus_topic?inspect_zulus(guide):std::nullopt;
         const auto route=topic==zulus_topic?std::nullopt:inspect_remote(guide,topic,money);
-        if(topic==zulus_topic?(!zulus||offered):(!route||route->fare!=offered))return false;
+        if(topic==zulus_topic?(!zulus||offered||zulus->full_crew!=zulus_full_crew):(!route||route->fare!=offered||zulus_full_crew))return false;
         auto* body=smart_cast<CActor*>(Level().Objects.net_Find(scope.native_actor));
         if(!body||body!=scope.actor)return false;
         RemotePending next{accepted,scope,g_actor,&guide,g_pGameLevel,guide.ID(),g_actor->spawn_time(),guide.spawn_time(),body->spawn_time(),
-            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),offered!=nullptr,money,topic==zulus_topic,zulus?zulus->counter:std::string{},zulus?zulus->task:nullptr,offered};
+            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),offered!=nullptr,money,topic==zulus_topic,zulus_full_crew,zulus?zulus->counter:std::string{},zulus?zulus->task:nullptr,offered};
         if(!next.scene_serial||!next.load||!next.guide_agent||!remote_binding_current(next,true))return false;
         pending_remote=std::move(next);return true;
     }catch(...){return false;}
 #else
-    (void)accepted;(void)scope;(void)guide;(void)topic;(void)money;(void)offered;return false;
+    (void)accepted;(void)scope;(void)guide;(void)topic;(void)money;(void)offered;(void)zulus_full_crew;return false;
 #endif
 }
 bool remote_capture_required()noexcept{
@@ -563,7 +652,7 @@ void tick_remote()noexcept{
         if(selected.zulus&&(!zulus||!zulus_current(selected,*zulus))){refused();return;}
         auto before=selected.zulus?std::optional<NativeRoute>(std::move(zulus->native)):inspect_remote(*guide,topic,selected.money);
         if(!before||before->fare!=selected.fare){refused();return;}
-        const auto* rule=find(topic,selected.zulus?"1":selected.fare?selected.fare->choose:"11");const auto translation=StringTable().translate(rule->translation.data());
+        const auto* rule=find(topic,selected.zulus?(selected.zulus_full_crew?"2":"1"):selected.fare?selected.fare->choose:"11");const auto translation=StringTable().translate(rule->translation.data());
         if(!translation.c_str()||rule->translation==translation.c_str()){refused();return;}
         const std::string slot=std::string(Core.UserName)+" - "+translation.c_str();
         if(!stock_save_request::valid_slot(slot)){refused();return;}
@@ -588,6 +677,25 @@ void tick_remote()noexcept{
             if((selected.paid&&(!execution.wallet||execution.wallet!=selected.money))||!saved||saved->package.campaign!=selected.scope.member.campaign()||
                !bootstrap::newer(saved->package.base,selected.accepted.lease().offer().base)||
                saved->package.base.level!=selected.accepted.lease().offer().base.level){refused();return;}
+            if(selected.zulus_full_crew){
+                // No second member choice exists in the authored all-three
+                // graph. The original finalizer must run now, with actor0
+                // and the surviving story NPC, never an old guest pointer.
+                guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
+                const auto after=guide?inspect_zulus(*guide):std::nullopt;
+                if(!after||after->native.dialog->get_sd()!=before->dialog->get_sd()||!zulus_current(selected,*after)||!zulus_full_ui(*g_actor)){refused();return;}
+                const auto rows=tq_native::canonical_info_rows(*g_actor);if(!rows){refused();return;}
+                const auto earliest=Level().GetGameTime();began_reply=true;
+                tq_native::EffectWindow effect;
+                after->native.reply->Action(g_actor,after->native.guide,zulus_topic.data(),"21");
+                const auto written=tq_native::canonical_info_rows(*g_actor);
+                if(!remote_binding_current(selected,false)||!g_actor->HasInfo(zulus_flag.data())||!zulus_ui_settled(*g_actor)||!written||
+                   !typed_stock_quest::metadata::exact_info_append(*rows,*written,zulus_flag,earliest,Level().GetGameTime()))
+                    throw std::runtime_error("stock full Zulus cutscene continuation");
+                if(!stock_quest::refresh_canonical_journal())native::invalidate_journal_observation();
+                tq_native::managed_conversations().invalidate_after_write();
+                Msg("OXRMP: original full crew Zulus departure started after verified common save");return;
+            }
             // No call to the original fee/helper on an expired actor. Retain
             // only the exact old choice and newly published pre-fee base;
             // the same member's newly admitted native role must rebind.

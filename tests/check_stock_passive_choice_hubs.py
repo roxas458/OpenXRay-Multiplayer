@@ -18,7 +18,7 @@ for fence in ('info_effect(*n)', '!n->action.empty()', '!n->conditions.empty()',
               'id!=auto_member->id&&!acyclic(*g.get(id))', '!g.conditions.empty()'):
     assert fence in hub, fence
 assert 'result.next=choices(f,*successors)' in model and 'successors=&silent_reply->next' in model
-assert 'if(!current(f,now)){clear();return {};}' in model and 'if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation&&(!f.effects.empty()' in model
+assert 'if(!current(f,now)){clear();return {};}' in model and 'if(has_silent_nodes(f.graph)&&f.graph.id!=stock_pripyat_start::evacuation&&!automatic_intro&&(!f.effects.empty()' in model
 md = (root / 'adapters/openxray16/typed_stock_metadata.hpp').read_text()
 assert 'p->IsDummy()!=n.text.empty()' in md and 'p->OXRMP_HasDynamicText()' in md
 native = (root / 'adapters/openxray16/typed_stock_native.inc').read_text()

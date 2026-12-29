@@ -6,12 +6,13 @@
 #include "visual_proxy.hpp"
 #include "character_community.h"
 #include "character_info.h"
+#include "npc_community_native.hpp"
 
 namespace oxrmp::peer_label {
 using Clock=std::chrono::steady_clock;
 // id is a frame-local pick index, never a native grant or ordinary player ID.
 struct Row {std::uint64_t id{};ActorBounds bounds{};std::string nick,role;std::optional<observer_control::Lease> lease;lifetime::Mark native_role;};
-struct ManagedLabel{observer_control::Lease lease;lifetime::Mark role;ActorBounds bounds;std::string nick;};
+struct ManagedLabel{observer_control::Lease lease;lifetime::Mark role;ActorBounds bounds;std::string nick;std::uint64_t community{};};
 inline bool live(const Row& row){return !row.lease||(row.lease->alive()&&row.native_role.alive());}
 struct Frame {std::vector<Row> rows;std::uint64_t epoch{};Clock::time_point at{};bool ru=false;};
 struct Pick{std::uint64_t id{},epoch{};std::shared_ptr<const Frame> source;};
@@ -58,8 +59,10 @@ inline void capture(CActor& actor,const std::vector<ManagedLabel>& managed={}){
     // identities. Caller proves same current step and rendered mesh first.
     for(const auto& actual:managed){
         if(!actual.lease.alive()||!actual.role.alive()||!actual.bounds.valid())continue;
-        Row row{f->rows.size()+1,actual.bounds,actual.nick,ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion",actual.lease,actual.role};
-        if(row.nick.empty()){row.nick=row.role;row.role.clear();}
+        const std::string companion=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
+        const auto faction=npc_community_native::label(actual.community,ru);
+        Row row{f->rows.size()+1,actual.bounds,actual.nick,faction.empty()?companion:faction,actual.lease,actual.role};
+        if(row.nick.empty()){row.nick=companion;if(faction.empty())row.role.clear();}
         f->rows.push_back(std::move(row));
     }
     frame().store(std::move(f));

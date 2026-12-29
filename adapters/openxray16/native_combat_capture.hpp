@@ -2,6 +2,7 @@
 #include "oxrmp/native_combat.hpp"
 #include "visual_overlay_native.hpp"
 #include "host_checkpoint_map.hpp"
+#include "npc_community_native.hpp"
 #include "native_guest_host_runtime.hpp"
 #include "pending_resident_actor.hpp"
 #include "bridge.hpp"
@@ -51,12 +52,15 @@ inline std::optional<native_combat::ManagedSample> observe(const CActor& actor,c
 #if defined(OXRMP_REMOTE_NATIVE_ACTIVE_ROLE_PRESENT) && defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
 inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std::string& nickname)noexcept{
     namespace rp=remote_live_scene::party;namespace nc=native_combat;namespace vo=visual_overlay;
+    npc_community_native::clear_party();
     try{
         const bool broadcast=endpoint.capture_checkpoint_native_party();
         const bool map_host=g_pGameLevel && &host==g_actor&&Level().CurrentEntity()==&host&&
             host.getReady()&&!host.getDestroy()&&host.g_Alive();
         if(!broadcast&&!map_host)return;
         host_checkpoint_map::Frame marks;bool map_ok=map_host;
+        const auto community_catalogue=npc_community_native::installed_catalogue();
+        std::vector<npc_community_native::PartyCommunity> party_communities;
         const auto actual_model=[&](const shared_str& name){
             const auto path=npc_scene::host_model(name.c_str()?name.c_str():"");string_path file;
             return !path.empty()&&FS.path_exist("$game_meshes$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)&&
@@ -65,6 +69,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
         std::uint64_t host_model=0;
         if(broadcast && &host==g_actor&&host.getReady()&&!host.getDestroy()&&host.g_Alive()&&host.Visual())
             host_model=actual_model(host.inventory().ItemFromSlot(OUTFIT_SLOT)?host.cNameVisual():host.GetDefaultVisualOutfit());
+        const auto host_community=host_model&&community_catalogue?npc_community_native::capture_actor(host,*community_catalogue):0;
         std::vector<rp::Source> rows;
         const bool current=native_guest_host_runtime::remote_pending::native_owner().visit_visuals(
             [&](const CActor& actor,const observer_control::Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
@@ -74,6 +79,8 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                 // Real installed stock visual only. No fallback to the
                 // original host's outfit or a peer's model declaration.
                 if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
+                const auto community=community_catalogue?npc_community_native::capture_actor(actor,*community_catalogue):0;
+                if(community)party_communities.emplace_back(lease,role,solved.step,community);
                 // The host can see admitted CActors on its map even if no guest
                 // has subscribed to gear/animation visuals, or a mesh is
                 // unavailable. This draft cannot escape a failed final visit.
@@ -128,17 +135,18 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                                     held?std::optional<stock_weapon_animation::State>(actual->held->state):std::nullopt);
                     }
                 rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),remote_live_scene::Clock::now(),cue,gait,torso};
-                source.reload_phase=std::move(reload_phase);
+                source.reload_phase=std::move(reload_phase);source.community=community;
                 if(source.gear&&!source.gear->held&&party_gadget::detector(detector))source.detector=detector;
                 if(rp::valid(source))rows.push_back(std::move(source));
             });
         if(!current)rows.clear();
+        else npc_community_native::publish_party(std::move(party_communities));
         if(current&&map_ok){
             const auto level_name=Level().name();
             if(level_name.c_str())host_checkpoint_map::publish(std::move(marks),level_name.c_str(),Device.dwFrame);
         }
-        if(broadcast)endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname);
-    }catch(...){try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
+        if(broadcast)endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname,host_community);
+    }catch(...){npc_community_native::clear_party();try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
 }
 #endif
 inline void update()noexcept{

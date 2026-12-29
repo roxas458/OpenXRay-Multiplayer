@@ -16,7 +16,7 @@ assert "admitted.push_back(i)" in session and "topics_.push_back(std::move(frame
 inspect = native.split("std::optional<GraphInspection> inspect_graph(", 1)[1].split("void quarantine(", 1)[0]
 admission = inspect.index("!sd::Session::reachable_topic_root(frame)")
 assert inspect.index("if(resume_graph){") < admission < inspect.index("if(frame.effects.empty()){")
-assert "other_topics&&!topic&&!stock_pripyat_start::topic(frame.graph.id)" in inspect
+assert "other_topics&&!topic&&!intro_start&&!stock_pripyat_start::topic(frame.graph.id)" in inspect
 assert inspect.index("!sd::valid(frame)") < admission < inspect.index("other_topics->size()>=sd::topic_offer_limit-1")
 assert "remember_passive(passive_hubs,hub_labels)" in inspect and "remember_passive(story_inquiries,inquiry_labels)" in inspect
 assert "labels.insert(frame.graph.get(\"0\")->label).second" in inspect

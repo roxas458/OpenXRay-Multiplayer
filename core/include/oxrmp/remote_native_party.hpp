@@ -19,6 +19,7 @@ struct Source {
     party_gait::Gait gait=party_gait::Gait::unknown;
     party_gait::Torso torso{};party_gadget::Mount detector{};
     std::optional<visual_overlay::ReloadPhase> reload_phase{};
+    std::uint64_t community{}; // exact current native actor CharacterInfo, never a submitted nickname
 };
 inline bool valid(const Source& s){
     if(!s.lease.alive()||!s.role.alive()||!native_guest_actor::valid(s.actor)||!nr::valid(s.acknowledged)||
@@ -70,7 +71,7 @@ inline bool valid(const Frame& f){
     if(f.op==Op::subscribe)return f.names->op==pn::Op::subscribe&&!f.source_age_ms&&!f.complete&&!f.poses&&!f.gear&&f.stamps.empty()&&!f.own_action.serial;
     if(f.op!=Op::snapshot||f.serial>UINT32_MAX||f.source_age_ms>=source_ttl_ms||
        !f.poses||!os::valid(*f.poses)||!f.gear||!nc::valid(*f.gear)||f.gear->op!=nc::Op::timed_snapshot||
-       f.names->op!=pn::Op::snapshot||f.names->sequence!=f.serial||f.poses->sequence!=f.serial||f.gear->sequence!=f.serial||
+       (f.names->op!=pn::Op::snapshot&&f.names->op!=pn::Op::snapshot_community)||f.names->sequence!=f.serial||f.poses->sequence!=f.serial||f.gear->sequence!=f.serial||
        !(f.poses->token==f.role.scope.token)||f.poses->grant!=f.role.scope.grant||
        !native_npc_identity::same_owner(f.gear->scope,scope(f.role.scope))||f.gear->scope.actor_sequence!=f.role.scope.actor_sequence||
        f.poses->rows.size()>max_others||f.stamps.size()!=f.poses->rows.size()||
@@ -122,7 +123,7 @@ namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t cue_width=20,typed_cue_width=cue_width+2,stamp_width=25+cue_width,limit=1199;
 constexpr std::size_t reload_phase_width=7; // one presence byte and original compact values
-static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::row_header+pn::name_limit)+
+static_assert(header+32+3+6+pn::wire::header+pn::name_limit+(max_others+1)*(pn::wire::community_row_header+pn::name_limit)+
     os::wire::header+max_others*os::wire::row_size+nc::wire::header+max_others*(nc::wire::width+2)+max_others*(stamp_width+4+party_gadget::wire::mount_width+reload_phase_width)+typed_cue_width<=limit,
     "Whole companion view must remain within the bounded OG wire image");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='G'&&(d[2]==2||d[2]==3||d[2]==4||d[2]==5||d[2]==6||d[2]==7);}

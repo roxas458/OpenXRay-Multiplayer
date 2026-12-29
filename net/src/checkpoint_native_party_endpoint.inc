@@ -39,7 +39,7 @@ std::string Endpoint::checkpoint_native_member_nickname(const observer_control::
     }catch(...){return {};}
 }
 void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>& actual,
-        std::uint64_t actual_host_model,const std::string& actual_host_name){
+        std::uint64_t actual_host_model,const std::string& actual_host_name,std::uint64_t actual_host_community){
     namespace rp=remote_live_scene::party;namespace rs=remote_live_scene;
     namespace os=observer_scene;namespace nc=native_combat;namespace pn=native_player_names;
     try{
@@ -59,7 +59,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
            !valid_nickname(actual_host_name))complete=false;
         struct Row {
             observer_control::Lease lease;os::Row pose;rp::Stamp stamp;
-            std::optional<nc::Row> gear;std::string nickname;std::uint16_t age{};
+            std::optional<nc::Row> gear;std::string nickname;std::uint16_t age{};std::uint64_t community{};
         };
         std::vector<Row> rows;
         if(complete)for(const auto& source:actual){
@@ -77,6 +77,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
             Row visual{source.lease,os::Row{proof.scope.grant,source.model,source.actor.body.position,source.actor.body.yaw,
                 source.solved.sample.moving,source.direction},rp::Stamp{*slot,source.actor.birth,source.solved.solved.role,source.solved.solved.step,source.action,source.gait,source.torso,source.detector,source.reload_phase},
                 {},{},std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-source.at).count())};
+            visual.community=source.community; // same exact solved native owner, not the name proposal
             // Each other member's name was supplied on their own exact
             // authenticated OR role, never by the viewing guest.
             if(row->control.party_subscription){
@@ -114,9 +115,9 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
             const auto serial=std::uint32_t(frame.serial);
             frame.complete=complete;frame.poses=os::Frame{proof.scope.token,proof.scope.grant,serial,{}};
             frame.gear=nc::Frame{nc::Op::timed_snapshot,rs::scope(proof.scope),serial,{},{}};
-            frame.names=pn::Frame{acknowledged,pn::Op::snapshot,state.party_subscription->proposal,serial,state.party_subscription->nickname,{}};
-            if(actual_host_model&&!actual_host_name.empty()&&valid_nickname(actual_host_name))
-                frame.names->rows.push_back({0,actual_host_model,actual_host_name});
+            frame.names=pn::Frame{acknowledged,pn::Op::snapshot_community,state.party_subscription->proposal,serial,state.party_subscription->nickname,{}};
+            if(actual_host_model&&(!actual_host_name.empty()||actual_host_community)&&valid_nickname(actual_host_name))
+                frame.names->rows.push_back({0,actual_host_model,actual_host_name,actual_host_community});
             std::vector<std::pair<std::uint64_t,std::uint64_t>> membership;
             for(const auto& visual:rows){
                 if(visual.lease.same_lifetime(lane.lease)){frame.own_action=visual.stamp.action;continue;} // never render own guest as another player
@@ -124,7 +125,7 @@ void Endpoint::publish_checkpoint_native_party(bool complete,const std::vector<r
                 membership.emplace_back(visual.pose.visual,visual.pose.model);
                 frame.source_age_ms=(std::max)(frame.source_age_ms,visual.age);
                 if(visual.gear){frame.gear->rows.push_back(*visual.gear);frame.gear->source_age_ms.push_back(visual.age);}
-                if(!visual.nickname.empty())frame.names->rows.push_back({visual.pose.visual,visual.pose.model,visual.nickname});
+                if(!visual.nickname.empty()||visual.community)frame.names->rows.push_back({visual.pose.visual,visual.pose.model,visual.nickname,visual.community});
             }
             // Death, group rollback, role removal or outfit replacement
             // bypasses the normal pacing. An old body may not linger as a

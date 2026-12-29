@@ -265,7 +265,7 @@ public:
     std::string checkpoint_native_member_nickname(const observer_control::Lease&,const personal::Binding&)const;
 
     void publish_checkpoint_native_party(bool complete,const std::vector<remote_live_scene::party::Source>&,
-        std::uint64_t actual_host_model,const std::string& actual_host_name);
+        std::uint64_t actual_host_model,const std::string& actual_host_name,std::uint64_t actual_host_community=0);
     bool request_checkpoint_native_party(const native_guest_role::LocalSource&,const std::string& nickname);
     // Separately signed complete actual native party projection, never
     // conditional on unrelated NPC scene packet delivery.

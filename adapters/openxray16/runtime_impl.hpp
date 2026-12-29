@@ -551,8 +551,8 @@ void frame(CActor* actor,const char* level) {
         }
         try {
             std::vector<peer_label::ManagedLabel> managed_labels;
-            resident::pending_residents().visit_managed_labels([&](const auto& lease,const auto& role,const auto& bounds){
-                managed_labels.push_back({lease,role,bounds,native::native_managed_player_name(lease)});
+            resident::pending_residents().visit_managed_labels([&](const auto& lease,const auto& role,const auto step,const auto& bounds){
+                managed_labels.push_back({lease,role,bounds,native::native_managed_player_name(lease),npc_community_native::party_community(lease,role,step)});
             });
             peer_label::capture(*actor,managed_labels);
         }catch(...){ peer_label::clear(); }

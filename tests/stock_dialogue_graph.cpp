@@ -236,6 +236,19 @@ int main(){
         refused=visit.choose(resumed,answer->token,"12",now);CHECK(refused&&!refused->stock_route_choice&&!refused->quest);
         wrong=resumed;wrong.zulus_after_save=false;CHECK(!sd::valid(wrong));
         wrong=zulus;wrong.zulus_after_save=true;CHECK(!sd::valid(wrong));
+        // Full recruited crew is a distinct immutable original branch.
+        // Same initial guest utterance, but no second member confirmation;
+        // a counter change invalidates a previously offered visit.
+        auto full=zulus;full.zulus_full_crew=true;
+        CHECK(sd::valid(full)&&!sd::same(zulus,full));
+        topic=visit.begin_topics({zulus},now);CHECK(topic);
+        CHECK(!visit.choose(full,topic->token,zulus.graph.id,now));visit.clear();
+        topic=visit.begin_topics({full},now);CHECK(topic);
+        const auto all=visit.choose(full,topic->token,full.graph.id,now);
+        CHECK(all&&all->stock_route_choice&&!all->next&&!all->quest);
+        CHECK(!visit.choose(full,topic->token,full.graph.id,now));
+        wrong=resumed;wrong.zulus_full_crew=true;CHECK(!sd::valid(wrong));
+        wrong=r;wrong.zulus_full_crew=true;CHECK(!sd::valid(wrong));
     }
     {
         namespace qi=stock_quest_inquiry;

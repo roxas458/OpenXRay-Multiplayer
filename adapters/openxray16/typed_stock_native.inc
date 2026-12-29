@@ -1610,8 +1610,9 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             // lines only. The stock save + silent terminal helper are not
             // treated as a synthetic passive graph or generic info write.
             if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
-               (terms&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||!stock_route_autosave::funded(*terms,*wallet)))||
-               (!(zulus&&zulus_resume)&&!stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet)))continue;
+               (terms&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||!stock_route_autosave::funded(*terms,*wallet))))continue;
+            const auto zulus_branch=zulus&&!zulus_resume?stock_route_autosave::zulus_branch(*contact_match->object):std::optional<bool>{};
+            if(zulus?(!zulus_resume&&!zulus_branch):!stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet))continue;
             sd::Graph graph{std::string(name.c_str()),"",0,{},{},{},{}};
             bool labels=true;std::set<std::string> eligible;
             std::vector<const char*> actual_ids=terms?std::vector<const char*>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!zulus_resume?std::vector<const char*>{"0"}:std::vector<const char*>{"0","1","11","12"};
@@ -1626,7 +1627,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             }
             if(!labels)continue;
             sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},std::move(eligible),{},{},npc_label};
-            frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;frame.zulus_after_save=zulus&&zulus_resume;
+            frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;frame.zulus_after_save=zulus&&zulus_resume;frame.zulus_full_crew=zulus_branch.value_or(false);
             if(sd::valid(frame)&&(other_topics||topic))departure_routes.push_back({std::move(frame),g_actor,{},npc_label,community});
             continue;
         }
@@ -3426,7 +3427,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             }
             if(step->stock_route_choice){
                 const auto money=inspected->frame.bags.guest.custody?inspected->frame.bags.guest.custody->money:std::nullopt;
-                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money,sd::shown_route_fare(inspected->frame.graph)))return {Status::stale,{},{},{},{}};
+                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money,sd::shown_route_fare(inspected->frame.graph),inspected->frame.zulus_full_crew))return {Status::stale,{},{},{},{}};
                 // The genuine member speech is accepted, not a committed
                 // world effect. Old authority will retire on the deferred
                 // stock save; no invented completion receipt on old lease.

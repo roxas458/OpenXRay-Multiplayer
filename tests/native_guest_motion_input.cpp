@@ -701,6 +701,15 @@ int main(){
     CHECK(party_bytes.size()>576u-64u&&party_bytes.size()<=rp::wire::limit);
     CHECK(parsed_party&&parsed_party->poses->rows==party_frame.poses->rows&&parsed_party->stamps==party_frame.stamps&&
         parsed_party->gear->rows==party_frame.gear->rows&&parsed_party->names->rows==party_frame.names->rows&&rp::channel(party_frame.op)==2);
+    auto community_party=party_frame;community_party.names->op=pn::Op::snapshot_community;
+    community_party.names->rows[0].community=section_id("stalker");community_party.names->rows[1].community=section_id("freedom");
+    // Host and one guest are known; the other guest must not inherit their faction.
+    const auto community_bytes=rp::wire::encode(community_party);
+    CHECK(community_bytes.size()==party_bytes.size()+8*community_party.names->rows.size());
+    const auto community_read=rp::wire::decode(community_bytes.data(),community_bytes.size());
+    CHECK(community_read&&community_read->names->rows==community_party.names->rows);
+    community_party.names->rows[1].nickname.clear();CHECK(rp::valid(community_party));
+    community_party.names->op=pn::Op::snapshot;CHECK(!rp::valid(community_party));
     // Genuine already paid PM presentation, bound to actual subject
     // held model and own current recipient. No self mesh or remote hit.
     namespace pa=native_pm_presentation;
@@ -822,11 +831,12 @@ int main(){
         phased.gear->rows[0].stock.clip=vo::clip_id("cr_torso_1_reload_0",vo::Kind::reload);
         phased.stamps[0].reload_phase=vo::ReloadPhase{150,2200,1000,2};
         std::string max_name;for(unsigned i=0;i<24;++i)max_name+="\xd0\x90";
-        phased.names->nickname=max_name;for(auto& row:phased.names->rows)row.nickname=max_name;
+        phased.names->op=pn::Op::snapshot_community;phased.names->nickname=max_name;
+        for(auto& row:phased.names->rows){row.nickname=max_name;row.community=section_id("stalker");}
         CHECK(rp::valid(phased));
         const auto phase_bytes=rp::wire::encode(phased);CHECK(!phase_bytes.empty()&&phase_bytes.size()<=rp::wire::limit&&phase_bytes[2]==7);
         const auto phase_read=rp::wire::decode(phase_bytes.data(),phase_bytes.size());
-        CHECK(phase_read&&phase_read->stamps==phased.stamps&&!phase_read->gear->rows[0].stock.reload_phase);
+        CHECK(phase_read&&phase_read->stamps==phased.stamps&&!phase_read->gear->rows[0].stock.reload_phase&&phase_read->names->rows==phased.names->rows);
         auto legacy=phased.gear->rows[0];legacy.stock.reload_phase=phased.stamps[0].reload_phase;CHECK(!nc::valid(legacy));
         auto wrong=phased;wrong.stamps[0].action={};CHECK(!rp::valid(wrong));
         wrong=phased;wrong.stamps[0].reload_phase->part=5;CHECK(!rp::valid(wrong));

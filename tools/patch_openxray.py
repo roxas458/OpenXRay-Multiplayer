@@ -579,7 +579,7 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
     lua_source=lua_source.replace(include,include+nl+b'#include "runtime_api.hpp"'+nl+b'#include "GameTask.h"'+nl+b'#include "managed_clock_change_native.hpp"'+nl+b'#include "xrEngine/GameFont.h"',1)
     save_binding=nl.join((b'        def("IsImportantSave", &IsImportantSave)',b'    ];'))
     if lua_source.count(save_binding)!=1:raise SystemExit("Unexpected original important-save binding")
-    lua_source=lua_source.replace(save_binding,save_binding+nl+b'    oxrmp::stock_route_autosave::binding::capture(luaState);',1)
+    lua_source=lua_source.replace(save_binding,save_binding+nl+b'    oxrmp::stock_route_autosave::binding::capture(luaState);'+nl+b'    oxrmp::stock_route_autosave::cutscene_binding::capture_level(luaState);',1)
     lua_source=lua_source.replace(include,include+nl+b'#include "stock_route_autosave_binding.hpp"',1)
     stock_clock=nl.join((b'        u32 value = days * 86400 + hours * 3600 + mins * 60;',
         b'        float fValue = static_cast<float>(value);',

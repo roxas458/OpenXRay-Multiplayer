@@ -1009,6 +1009,7 @@ struct Frame{
     std::optional<stock_quest_inquiry::Read> inquiry{};
     bool stock_remote_route{}; // actual native route, never generic synthetic flag
     bool zulus_after_save{}; // exact newly admitted member's original NPC answer already saved
+    bool zulus_full_crew{}; // exact full three NPCs; stock one-shot finalizer, no resumed choices
 };
 // Exact scoped evidence produced by native graph_predicate(). Owner ID,
 // inventory child identity and correlated complementary reads must match
@@ -1482,7 +1483,8 @@ inline bool stock_remote_route_frame(const Frame& f){
     const bool zulus=f.graph.id==r::zulus_topic,pilot=r::pilot_route(f.graph.id);
     const auto* terms=shown_route_fare(f.graph);
     if(r::fare(f.graph.id,false)&&!terms)return false;
-    if(f.zulus_after_save&&!zulus)return false;
+    if((f.zulus_after_save||f.zulus_full_crew)&&!zulus)return false;
+    if(f.zulus_after_save&&f.zulus_full_crew)return false;
     std::set<std::string> expected_ids=terms?std::set<std::string>{"0",terms->offer,terms->choose,terms->decline}:
         zulus&&!f.zulus_after_save?std::set<std::string>{"0"}:std::set<std::string>{"0","1","11","12"};
     if(terms&&terms->decline_reply)expected_ids.emplace(terms->decline_reply);
@@ -1503,7 +1505,7 @@ inline bool stock_remote_route_frame(const Frame& f){
 }
 inline bool valid(const Frame& f){
     if(f.stock_remote_route)return stock_remote_route_frame(f);
-    if(stock_route_autosave::remote_route(f.graph.id)||f.zulus_after_save)return false;
+    if(stock_route_autosave::remote_route(f.graph.id)||f.zulus_after_save||f.zulus_full_crew)return false;
     if(f.inquiry)return stock_inquiry_frame(f);
     if(stock_quest_inquiry::find(f.graph.id))return false;
     if(f.universal)return stock_universal_frame(f);
@@ -1513,7 +1515,9 @@ inline bool valid(const Frame& f){
         const auto* terminal=intro_terminal(f.graph,f.eligible);
         if(!terminal||f.registry_source.empty()||!f.resumed_gives.empty()||!f.passive_closes.empty()||f.effects.size()!=1)return false;
         const auto effect=f.effects.find(terminal->id);
-        if(effect==f.effects.end()||effect->second.give_info!=terminal->info||!tq::registry_pure_effect(effect->second))return false;
+        if(effect==f.effects.end()||effect->second.give_info!=terminal->info||!tq::registry_pure_effect(effect->second)||
+           effect->second.label!=terminal->label||effect->second.source_identity.size()<2||
+           effect->second.source_identity[0]!=terminal->text||effect->second.source_identity[1]!=terminal->text)return false;
     }
     if(f.farewell){if(!stock_farewell_frame(f))return false;}
     else if(!f.registry_source.empty()){
@@ -1661,7 +1665,7 @@ inline std::optional<std::string> opening_text_key(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||!(a.inquiry==b.inquiry)||a.stock_remote_route!=b.stock_remote_route||a.zulus_after_save!=b.zulus_after_save||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||!(a.inquiry==b.inquiry)||a.stock_remote_route!=b.stock_remote_route||a.zulus_after_save!=b.zulus_after_save||a.zulus_full_crew!=b.zulus_full_crew||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }

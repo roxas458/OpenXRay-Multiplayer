@@ -72,7 +72,7 @@ protected:''')
     change('GameTask.cpp','#include "map_manager.h"','#include "map_manager.h"\n#include "stock_task_marker_lookup.hpp"')
     change('GameTask.cpp','            const ALife::_STORY_ID _sid = story_id(object_story_id);','''            const auto verified_story = oxrmp::typed_stock_quest::marker::GrantLookup::resolve(id.c_str(), object_story_id);
             const ALife::_STORY_ID _sid = verified_story ? *verified_story : story_id(object_story_id);''')
-    change('script_game_object_script.cpp','#include "script_game_object.h"','#include "script_game_object.h"\n#include "stock_actor_wallet_binding_native.hpp"\n#include "stock_actor_info_binding_native.hpp"\n#include "stock_faction_dialogue_binding_native.hpp"')
+    change('script_game_object_script.cpp','#include "script_game_object.h"','#include "script_game_object.h"\n#include "stock_actor_wallet_binding_native.hpp"\n#include "stock_actor_info_binding_native.hpp"\n#include "stock_faction_dialogue_binding_native.hpp"\n#include "stock_route_autosave_binding.hpp"')
     change('script_game_object_script.cpp','''        def("show_condition", &::show_condition)
     ];
 }''','''        def("show_condition", &::show_condition)
@@ -80,6 +80,14 @@ protected:''')
     oxrmp::stock_actor_wallet_condition::capture_registered_actor_money(luaState);
     oxrmp::stock_actor_info_callback::capture_registered_actor_name(luaState);
     oxrmp::stock_faction_dialogue::capture_registered_story_relation(luaState);
+    oxrmp::stock_route_autosave::cutscene_binding::capture_game(luaState);
+}''')
+    change('UIGameCustom_script.cpp','#include "UIGameCustom.h"','#include "UIGameCustom.h"\n#include "stock_route_autosave_binding.hpp"')
+    change('UIGameCustom_script.cpp','''        def("get_hud", +[]() -> CUIGameCustom* { return CurrentGameUI(); })
+    ];
+}''','''        def("get_hud", +[]() -> CUIGameCustom* { return CurrentGameUI(); })
+    ];
+    oxrmp::stock_route_autosave::cutscene_binding::capture_hud(luaState);
 }''')
     change('alife_simulator_script.cpp','#include "alife_simulator.h"','#include "alife_simulator.h"\n#include "stock_task_marker_enum_native.hpp"\n#include "stock_alife_info_binding_native.hpp"')
     change('alife_simulator_script.cpp','''    class CALifeSimulatorExporter1''','''    oxrmp::stock_alife_condition::capture_registered_alife_info(luaState);

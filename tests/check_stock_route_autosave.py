@@ -44,6 +44,21 @@ for evidence in ('zulus_suit(*g_actor)','stock_zulus_counter::review','zulus_cur
     assert evidence in n,evidence
 assert 'stock_route_autosave::zulus_resume_ready' in typed and 'stock_route_autosave::finish_zulus' in typed
 assert 'f.zulus_after_save' in (a/'stock_dialogue_graph.hpp').read_text()
+# The full crew branch must invoke stock row 2 (save), then exact member
+# row 21 only after common capture/retirement/verified named writer. Never
+# treat it as the partial 11/12 branch or add a second confirmation.
+assert 'zulus_full_crew' in typed and 'zulus_branch' in typed
+for evidence in ('const bool all_three=full->passed','full->passed==not3->passed',
+                 'const auto save_id=all_three?"2":"1"','const auto finish_id=all_three?"21":"11"',
+                 'zulus_full_ui(*g_actor)','old.zulus_full_crew==actual.full_crew',
+                 'if(selected.zulus_full_crew)','after->native.reply->Action(g_actor,after->native.guide,zulus_topic.data(),"21")',
+                 'zulus_ui_settled(*g_actor)','!old.scope.lease_life.alive()'):
+    assert evidence in n,evidence
+assert n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('if(selected.zulus_full_crew)')<n.index('after->native.reply->Action(g_actor,after->native.guide,zulus_topic.data(),"21")')
+assert 'stock_route_autosave::cutscene_binding::capture_level(luaState)' in (t/'patch_openxray.py').read_text()
+assert 'stock_route_autosave::cutscene_binding::capture_game(luaState)' in (t/'patch_typed_stock_metadata.py').read_text()
+assert 'stock_route_autosave::cutscene_binding::capture_hud(luaState)' in (t/'patch_typed_stock_metadata.py').read_text()
+
 
 # Every paid continuation is bound to the exact host-derived offer at
 # selection, before save, and again after the new role on that same base.
@@ -224,6 +239,18 @@ if args.private_input:
         assert [x.text for x in rows['11'].findall('action')]==['dialogs.break_dialog'] and rows['11'].findtext('give_info')=='jup_b218_gather_squad_complete'
         assert not rows['12'].findall('give_info') and not rows['12'].findall('action')
         assert [x.text for x in rows['21'].findall('action')]==['dialogs.disable_ui','dialogs.break_dialog']
+        assert rows['21'].findtext('is_final')=='1' and rows['21'].findtext('give_info')=='jup_b218_gather_squad_complete' and not rows['21'].findall('next')
+        assert [x.text for x in rows['2'].findall('precondition')]==['dialogs_jupiter.jup_b218_counter_equal_3','dialogs.is_surge_not_running','dialogs_jupiter.jup_b15_actor_sci_outfit']
+        # Loaded prototype slices and exact native binding roots, including
+        # the original local captured restoration values, not copied Lua.
+        assert wrappers[:20538].endswith(b'function disable_ui(first_speaker, second_speaker)') and wrappers[20538:20598].endswith(b'end')
+        assert effects[:1481].endswith(b'function disable_ui(actor, npc, p)') and effects[1481:1938].endswith(b'end')
+        assert effects[:84103].endswith(b'function disable_actor_nightvision(actor, npc)') and effects[84103:84283].endswith(b'end')
+        assert effects[:84582].endswith(b'function disable_actor_torch(actor, npc)') and effects[84582:84724].endswith(b'end')
+        assert b'local ui_active_slot = 0' in effects[:1481] and b'local actor_nightvision = false' in effects[:84103] and b'local actor_torch\t\t= false' in effects[:84582]
+        assert b'db.actor:object("device_torch")' in effects[84103:84283] and b'db.actor:object("device_torch")' in effects[84582:84724]
+        assert b'level.disable_input()' in effects[1481:1938] and b'level.hide_indicators_safe()' in effects[1481:1938]
+
         assert b'object("scientific_outfit") ~= nil' in jupiter[48762:48822] and b'object("scientific_outfit") == nil' in jupiter[48893:48953]
         cutscene=ar.read('configs/scripts/jupiter/jup_b219_sr_control.ltx')
         assert hashlib.sha1(cutscene).hexdigest()=='92fc24bcb2a3d79b530d152e689e0ef9c1d3efd3' and b'{+jup_b218_gather_squad_complete} sr_idle@destroy' in cutscene

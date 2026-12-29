@@ -298,7 +298,7 @@ public:
             const auto body=managed_.solved(active_scope_,lease,preparation_time(Clock::now()));
             if(!body||!body->role.alive()||!body->solved.rig||!body->solved.seed.body.health)return;
             const auto bounds=mesh.managed_label_bounds(lease,body->role,body->solved.step);
-            if(bounds)visit(lease,body->role,*bounds);
+            if(bounds)visit(lease,body->role,body->solved.step,*bounds);
         });
 #else
         (void)visit;

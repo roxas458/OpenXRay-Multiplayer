@@ -116,7 +116,8 @@ inline constexpr bool close_turn(const Fare& t,bool claimed,bool paid,bool close
 // save name or route destination. The ordinary original stock UI remains.
 bool remote_available(const CGameObject&,std::string_view topic=remote_topic,std::optional<std::uint32_t> money={})noexcept;
 bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,std::string_view topic,
-                  std::optional<std::uint32_t> money,const Fare* offered)noexcept;
+                  std::optional<std::uint32_t> money,const Fare* offered,bool zulus_full_crew=false)noexcept;
+std::optional<bool> zulus_branch(const CGameObject&)noexcept;
 bool paid_wallet_contact(const guest_story::Scope&,const CGameObject&)noexcept;
 bool zulus_finished_opening(const CGameObject&)noexcept;
 bool zulus_resume_ready(const guest_story::Scope&,const CGameObject&,const checkpoint_transfer::NativeReceipt&)noexcept;

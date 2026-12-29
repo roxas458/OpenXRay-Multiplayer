@@ -1,4 +1,5 @@
 #include "oxrmp/native_player_names.hpp"
+#include "oxrmp/equipment.hpp"
 #include <iostream>
 using namespace oxrmp;namespace np=native_player_names;namespace nr=native_guest_role;namespace ng=native_guest_actor;
 using namespace std::chrono;
@@ -13,6 +14,7 @@ int main(){
     np::Frame request{ack,np::Op::subscribe,1,0,"Лис",{}};
     np::Frame snapshot{ack,np::Op::snapshot,1,1,"Лис",{{0,100,"Хост"},{17,200,"Ворон"}}};
     auto bytes=np::wire::encode(snapshot);CHECK(!bytes.empty()&&bytes.size()<=np::wire::limit);
+    CHECK(bytes.size()==np::wire::header+snapshot.nickname.size()+2*np::wire::row_header+snapshot.rows[0].nickname.size()+snapshot.rows[1].nickname.size());
     const auto decoded=np::wire::decode(bytes.data(),bytes.size());
     CHECK(decoded&&decoded->rows==snapshot.rows&&decoded->nickname==request.nickname);
     for(std::size_t n=0;n<bytes.size();++n)CHECK(!np::wire::decode(bytes.data(),n));
@@ -23,6 +25,17 @@ int main(){
     invalid=request;invalid.rows=snapshot.rows;CHECK(!np::valid(invalid)); // client never specifies other body/id
     invalid=request;invalid.nickname=std::string(49,'X');CHECK(!np::valid(invalid));
     const auto time=np::Clock::time_point{}+seconds(10);np::Mirror mirror;
+    auto modern=snapshot;modern.op=np::Op::snapshot_community;
+    modern.rows[0].community=section_id("stalker");modern.rows[1].community=section_id("freedom");modern.rows[1].nickname.clear();
+    CHECK(np::valid(modern));const auto modern_bytes=np::wire::encode(modern);
+    CHECK(modern_bytes.size()==bytes.size()+2*8-snapshot.rows[1].nickname.size());
+    const auto modern_view=np::wire::decode(modern_bytes.data(),modern_bytes.size());
+    CHECK(modern_view&&modern_view->op==np::Op::snapshot_community&&modern_view->rows==modern.rows);
+    for(std::size_t n=0;n<modern_bytes.size();++n)CHECK(!np::wire::decode(modern_bytes.data(),n));
+    CHECK(!mirror.apply(request,ack,modern,time)); // never accept checkpoint-only metadata from unsigned legacy OV15
+    auto invalid_modern=modern;invalid_modern.op=np::Op::snapshot;CHECK(!np::valid(invalid_modern));
+    invalid_modern=modern;invalid_modern.rows[1].community=0;CHECK(!np::valid(invalid_modern));
+    invalid_modern=request;invalid_modern.rows=modern.rows;CHECK(!np::valid(invalid_modern));
     auto wrong=snapshot;++wrong.ack.scope.identity.birth;
     CHECK(!mirror.apply(request,ack,wrong,time)&&!mirror.confirmed(request));
     CHECK(mirror.apply(request,ack,snapshot,time)&&mirror.confirmed(request));

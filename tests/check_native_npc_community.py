@@ -15,7 +15,8 @@ assert 'r.community&&r.kind!=AgentKind::stalker' in codec and 'x.community=r.get
 assert 'p.op==Op::snapshot_community' in codec and 'p.op==Op::snapshot&&r.community' in codec
 assert 'p.op==Op::snapshot_community||!matches' in codec
 source=read('adapters/openxray16/npc_community_native.hpp')
-ordered(source,'installed_catalogue(','pSettings->section_exist("game_relations")','pSettings->r_string("game_relations","communities")','parse_communities','capture(','obj.cast_stalker()','smart_cast<CInventoryOwner*>','CharacterInfo().Community().index()','CHARACTER_COMMUNITY::GetByIndex(index,true)','native->index!=index','local.id!=native->id.c_str()','return local.token')
+ordered(source,'installed_catalogue(','pSettings->section_exist("game_relations")','pSettings->r_string("game_relations","communities")','parse_communities','capture_owner(','CharacterInfo().Community().index()','CHARACTER_COMMUNITY::GetByIndex(index,true)','native->index!=index','local.id!=native->id.c_str()','return local.token')
+ordered(source,'capture(','obj.cast_stalker()','smart_cast<CInventoryOwner*>','capture_owner(*owner,catalogue)')
 ordered(source,'label(','installed_catalogue()','row.token==token','StringTable().translate','dialogue_view::label')
 for forbidden in ('SetCommunity(', 'SetRelation', 'SetActor', 'net_Spawn', 'IdToIndex('):assert forbidden not in source,forbidden
 capture=read('adapters/openxray16/campaign_native.hpp')
