@@ -540,8 +540,23 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         coop_files[weapon_modes]=merged_modes
         coop_files.update(projectile_files)
         zone_files=managed_zone.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files})
-        if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files):
+        # Two server entity files now also own the actual retail actor RTTI
+        # query, emitted earlier by the factory-pair patch. Preserve BOTH
+        # independently verified witnesses exactly once; reject every other
+        # previously unexpected overlap.
+        actor_zone_header=ENGINE/'src/xrServerEntities/xrServer_Objects_ALife_Monsters.h'
+        actor_zone_tu=ENGINE/'src/xrServerEntities/xrServer_Objects_ALife_Monsters_script3.cpp'
+        expected_zone={actor_zone_header,actor_zone_tu}
+        if set(zone_files)&set().union(checkpoint_files,marker_files,talk_files,coop_files)!=expected_zone or not expected_zone.issubset(marker_files):
             raise SystemExit("Unexpected overlapping managed zone patch writer")
+        if (zone_files[actor_zone_header].count(b"bool OXRMP_RetailActorScriptWrapper(")!=1 or
+            zone_files[actor_zone_header].count(b"bool OXRMP_ManagedAnomalyScriptWrapper(")!=1 or
+            zone_files[actor_zone_header].count(b"bool OXRMP_ManagedVisualZoneScriptWrapper(")!=1 or
+            zone_files[actor_zone_tu].count(b"bool OXRMP_RetailActorScriptWrapper(")!=1 or
+            zone_files[actor_zone_tu].count(b"bool OXRMP_ManagedVisualZoneScriptWrapper(")!=1 or
+            zone_files[actor_zone_tu].count(b"#include <typeinfo>")!=1):
+            raise SystemExit("Lost actual retail actor or original zone wrapper proof")
+        for file in expected_zone:marker_files[file]=zone_files.pop(file)
         coop_files.update(zone_files)
         mutant_files=mutant_condition.edits(ENGINE,{**checkpoint_files,**marker_files,**talk_files,**coop_files,game_object:go})
         expected_mutant={ENGINE/'src/xrGame'/name for name in ('GameObject.h','GameObject.cpp','EntityCondition.h','EntityCondition.cpp','CharacterPhysicsSupport.h','CharacterPhysicsSupport.cpp','ai/monsters/control_animation_base.h','ai/monsters/control_animation_base.cpp','ai/monsters/basemonster/base_monster.h','ai/monsters/basemonster/base_monster.cpp','Entity.h','Entity.cpp','entity_alive.h','entity_alive.cpp','CustomMonster.h','CustomMonster.cpp','ai/monsters/ai_monster_squad.h','ai/monsters/ai_monster_squad.cpp','ai/monsters/ai_monster_squad_manager.h','ai/monsters/ai_monster_squad_manager.cpp')}

@@ -16,6 +16,10 @@ namespace {
 void wipe(void* p,std::size_t n)noexcept{
     auto* out=static_cast<volatile std::uint8_t*>(p);while(n--)*out++=0;
 }
+struct WipedDigest {
+    Digest value{};
+    ~WipedDigest(){wipe(value.data(),value.size());}
+};
 struct Wiped {
     Bytes value;
     ~Wiped(){wipe(value.data(),value.size());}
@@ -78,7 +82,7 @@ Digest read_digest(codec::Reader& in){Digest out{};std::copy_n(in.d,out.size(),o
 void domain(Bytes& out,std::string_view purpose){
     // Bind the entire mutual proof and application lane to the current
     // checkpoint build contract. Durable invitation/vault identity is unchanged.
-    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-OCPW-v1";
+    constexpr std::string_view name="OXRMP-REMOTE-MEMBER-OCPX-v1";
     out.insert(out.end(),name.begin(),name.end());out.push_back(0);
     out.insert(out.end(),purpose.begin(),purpose.end());out.push_back(0);
 }
@@ -356,6 +360,197 @@ std::optional<Frame> decode(const std::uint8_t* d,std::size_t n)noexcept{
         codec::Reader in{d+4,n-4};Frame f;f.op=static_cast<Op>(d[3]);f.token=in.token();f.member={in.get(8),in.get(8)};
         f.guest_nonce=read_digest(in);f.host_nonce=read_digest(in);f.tag=read_digest(in);
         const auto encoded=encode(f);return !in.n&&encoded.size()==n&&std::equal(encoded.begin(),encoded.end(),d)?std::optional<Frame>(f):std::nullopt;
+    }catch(...){return {};}
+}
+}
+namespace pairing {
+namespace {
+template<class A> bool present(const A& a)noexcept{return std::any_of(a.begin(),a.end(),[](auto n){return n!=0;});}
+template<class A> void append(Bytes& b,const A& a){b.insert(b.end(),a.begin(),a.end());}
+template<class A> void take(codec::Reader& r,A& a){std::copy_n(r.d,a.size(),a.begin());r.d+=a.size();r.n-=a.size();}
+bool shape(const Frame& f)noexcept{
+    if(!codec::token_ok(f.token)||!present(f.guest_nonce)||!present(f.guest_key))return false;
+    const bool host=present(f.host_nonce)&&present(f.host_key);
+    const bool no_member=f.member==personal::Guid{},no_proof=!present(f.proof),no_secret=!present(f.encrypted)&&!present(f.tag);
+    switch(f.op){
+        case Op::request:return !present(f.host_nonce)&&!present(f.host_key)&&no_member&&no_proof&&no_secret;
+        case Op::challenge:return host&&no_member&&no_proof&&no_secret;
+        case Op::ready:return host&&no_member&&!no_proof&&no_secret;
+        case Op::approve:return host&&!no_member&&no_proof&&present(f.encrypted)&&present(f.tag);
+    }
+    return false;
+}
+bool same_pair(const Frame& a,const Frame& b)noexcept{
+    return a.token==b.token&&a.guest_nonce==b.guest_nonce&&a.host_nonce==b.host_nonce&&a.guest_key==b.guest_key&&a.host_key==b.host_key;
+}
+Bytes pair_transcript(const Scope& scope,const Digest& image,const Frame& f,std::string_view purpose){
+    if(!valid(scope)||!nonzero(image)||!(scope.offer.token==f.token))return {};
+    const auto offer=bootstrap::wire::pack(bootstrap::wire::Frame{scope.offer});if(offer.empty())return {};
+    Bytes out;domain(out,"explicit-ip-pair-v1");domain(out,purpose);
+    codec::put(out,offer.size(),4);append(out,offer);append(out,scope.content);append(out,image);
+    append(out,f.guest_nonce);append(out,f.host_nonce);append(out,f.guest_key);append(out,f.host_key);
+    guid(out,f.member);return out;
+}
+#if defined(_WIN32)
+struct Ecdh {
+    BCRYPT_ALG_HANDLE alg{};BCRYPT_KEY_HANDLE key{};
+    ~Ecdh(){if(key)BCryptDestroyKey(key);if(alg)BCryptCloseAlgorithmProvider(alg,0);}
+    bool generate(PublicKey& out)noexcept{
+        if(key||BCryptOpenAlgorithmProvider(&alg,BCRYPT_ECDH_P256_ALGORITHM,nullptr,0)<0||
+           BCryptGenerateKeyPair(alg,&key,256,0)<0||BCryptFinalizeKeyPair(key,0)<0)return false;
+        std::array<std::uint8_t,sizeof(BCRYPT_ECCKEY_BLOB)+64> blob{};ULONG n{};
+        if(BCryptExportKey(key,nullptr,BCRYPT_ECCPUBLIC_BLOB,blob.data(),static_cast<ULONG>(blob.size()),&n,0)<0||n!=blob.size())return false;
+        BCRYPT_ECCKEY_BLOB header{};std::memcpy(&header,blob.data(),sizeof(header));
+        if(header.dwMagic!=BCRYPT_ECDH_PUBLIC_P256_MAGIC||header.cbKey!=32)return false;
+        std::copy(blob.begin()+sizeof(header),blob.end(),out.begin());return present(out);
+    }
+    bool derive(const PublicKey& other,Digest& result)noexcept{
+        if(!alg||!key||!present(other))return false;
+        std::array<std::uint8_t,sizeof(BCRYPT_ECCKEY_BLOB)+64> blob{};
+        const BCRYPT_ECCKEY_BLOB header{BCRYPT_ECDH_PUBLIC_P256_MAGIC,32};
+        std::memcpy(blob.data(),&header,sizeof(header));std::copy(other.begin(),other.end(),blob.begin()+sizeof(header));
+        BCRYPT_KEY_HANDLE peer{};
+        if(BCryptImportKeyPair(alg,nullptr,BCRYPT_ECCPUBLIC_BLOB,&peer,blob.data(),static_cast<ULONG>(blob.size()),0)<0)return false;
+        struct Peer{BCRYPT_KEY_HANDLE k;~Peer(){BCryptDestroyKey(k);}} pk{peer};
+        BCRYPT_SECRET_HANDLE shared{};
+        if(BCryptSecretAgreement(key,peer,&shared,0)<0)return false;
+        struct Shared{BCRYPT_SECRET_HANDLE h;~Shared(){BCryptDestroySecret(h);}} ss{shared};
+        BCryptBuffer param{sizeof(BCRYPT_SHA256_ALGORITHM),KDF_HASH_ALGORITHM,const_cast<wchar_t*>(BCRYPT_SHA256_ALGORITHM)};
+        BCryptBufferDesc params{BCRYPTBUFFER_VERSION,1,&param};ULONG got{};
+        return BCryptDeriveKey(shared,BCRYPT_KDF_HASH,&params,result.data(),static_cast<ULONG>(result.size()),&got,0)>=0&&got==result.size()&&nonzero(result);
+    }
+};
+bool aead(bool seal,const Digest& key,const Bytes& aad,Digest& input,Digest& output,AeadTag& tag,const Digest& iv)noexcept{
+    try{
+        if(!nonzero(key)||aad.empty()||!nonzero(iv))return false;
+        BCRYPT_ALG_HANDLE alg{};
+        if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_AES_ALGORITHM,nullptr,0)<0)return false;
+        struct Alg{BCRYPT_ALG_HANDLE h;~Alg(){BCryptCloseAlgorithmProvider(h,0);}} close{alg};
+        if(BCryptSetProperty(alg,BCRYPT_CHAINING_MODE,reinterpret_cast<PUCHAR>(const_cast<wchar_t*>(BCRYPT_CHAIN_MODE_GCM)),sizeof(BCRYPT_CHAIN_MODE_GCM),0)<0)return false;
+        ULONG object_size{},read{};
+        if(BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&object_size),sizeof(object_size),&read,0)<0||
+           read!=sizeof(object_size)||!object_size||object_size>65536)return false;
+        Wiped object;object.value.resize(object_size);BCRYPT_KEY_HANDLE cipher{};
+        if(BCryptGenerateSymmetricKey(alg,&cipher,object.value.data(),object_size,const_cast<PUCHAR>(key.data()),static_cast<ULONG>(key.size()),0)<0)return false;
+        struct Key{BCRYPT_KEY_HANDLE h;~Key(){BCryptDestroyKey(h);}} finish{cipher};
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;BCRYPT_INIT_AUTH_MODE_INFO(info);
+        // One encryption per fresh transcript/key. Its fixed, domain-
+        // separated 96-bit nonce never travels as a caller-chosen IV.
+        std::array<std::uint8_t,12> nonce{};std::copy_n(iv.begin(),nonce.size(),nonce.begin());
+        info.pbNonce=nonce.data();info.cbNonce=static_cast<ULONG>(nonce.size());
+        info.pbAuthData=const_cast<PUCHAR>(aad.data());info.cbAuthData=static_cast<ULONG>(aad.size());
+        info.pbTag=tag.data();info.cbTag=static_cast<ULONG>(tag.size());
+        ULONG done{};
+        const auto rc=seal?BCryptEncrypt(cipher,input.data(),static_cast<ULONG>(input.size()),&info,nullptr,0,output.data(),static_cast<ULONG>(output.size()),&done,0):
+            BCryptDecrypt(cipher,input.data(),static_cast<ULONG>(input.size()),&info,nullptr,0,output.data(),static_cast<ULONG>(output.size()),&done,0);
+        if(rc<0||done!=output.size()){wipe(output.data(),output.size());return false;}
+        return true;
+    }catch(...){return false;}
+}
+#else
+struct Ecdh{bool generate(PublicKey&)noexcept{return false;}bool derive(const PublicKey&,Digest&)noexcept{return false;}};
+bool aead(bool,const Digest&,const Bytes&,Digest&,Digest&,AeadTag&,const Digest&)noexcept{return false;}
+#endif
+}
+namespace wire {
+bool prefix(const std::uint8_t* d,std::size_t n)noexcept{return d&&n==frame_bytes&&d[0]=='O'&&d[1]=='E'&&d[2]==2;}
+Bytes encode(const Frame& f){
+    if(!shape(f))return {};
+    Bytes out{'O','E',2,std::uint8_t(f.op)};codec::put_token(out,f.token);append(out,f.guest_nonce);append(out,f.host_nonce);
+    append(out,f.guest_key);append(out,f.host_key);guid(out,f.member);append(out,f.proof);append(out,f.encrypted);append(out,f.tag);return out;
+}
+std::optional<Frame> decode(const std::uint8_t* d,std::size_t n)noexcept{
+    try{
+        if(!prefix(d,n))return {};
+        codec::Reader r{d+4,n-4};Frame f;f.op=Op(d[3]);f.token=r.token();
+        take(r,f.guest_nonce);take(r,f.host_nonce);take(r,f.guest_key);take(r,f.host_key);
+        f.member={r.get(8),r.get(8)};take(r,f.proof);take(r,f.encrypted);take(r,f.tag);
+        return !r.n&&shape(f)?std::optional<Frame>(f):std::nullopt;
+    }catch(...){return {};}
+}
+}
+struct Exchange::State {
+    Role role;Scope scope;Digest image;lifetime::Mark link;std::thread::id thread=std::this_thread::get_id();
+    std::uint64_t started{};unsigned stage=1;Frame held;Ecdh ecdh;Secret key;
+    State(Role r,Scope s,Digest i,lifetime::Mark l,std::uint64_t now):role(r),scope(std::move(s)),image(i),link(std::move(l)),started(now){}
+    bool live(std::uint64_t now)const noexcept{return stage&&thread==std::this_thread::get_id()&&link.alive()&&now>=started&&now-started<window_ms&&valid(scope)&&nonzero(image);}
+    bool derive(){
+        WipedDigest shared,derived;
+        const auto& pub=role==Role::host?held.guest_key:held.host_key;
+        const auto transcript=pair_transcript(scope,image,held,"key");
+        if(!ecdh.derive(pub,shared.value)||!hmac_into(shared.value,transcript,derived.value))return false;
+        key=Access::secret(std::move(derived.value));return true;
+    }
+    std::optional<Digest> proof(const Frame& f,std::string_view purpose)const{
+        return hmac(Access::key(key),pair_transcript(scope,image,f,purpose));
+    }
+    bool crypt(Frame& f,Digest& plain,bool seal){
+        const auto aad=pair_transcript(scope,image,f,"credential-aead");
+        WipedDigest cipher_key,iv;const auto& shared=Access::key(key);
+        const bool ok=hmac_into(shared,pair_transcript(scope,image,f,"credential-key"),cipher_key.value)&&
+            hmac_into(shared,pair_transcript(scope,image,f,"credential-iv"),iv.value)&&
+            (seal?aead(true,cipher_key.value,aad,plain,f.encrypted,f.tag,iv.value):aead(false,cipher_key.value,aad,f.encrypted,plain,f.tag,iv.value));
+        return ok;
+    }
+};
+Exchange::Exchange(Role role,Scope scope,Digest image,lifetime::Mark link,std::uint64_t now):
+    state_(std::make_unique<State>(role,std::move(scope),image,std::move(link),now)){}
+Exchange::~Exchange()=default;
+bool Exchange::live(std::uint64_t now)const noexcept{return state_&&state_->live(now);}
+std::optional<Frame> Exchange::request(std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!live(now)||s.role!=Role::guest||s.stage!=1)return {};
+        s.stage=0;s.held.op=Op::request;s.held.token=s.scope.offer.token;
+        if(!random(s.held.guest_nonce)||!s.ecdh.generate(s.held.guest_key))return {};
+        s.stage=2;return s.held;
+    }catch(...){return {};}
+}
+std::optional<Frame> Exchange::challenge(const Frame& f,std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!live(now)||s.role!=Role::host||s.stage!=1||f.op!=Op::request||!shape(f)||!(f.token==s.scope.offer.token))return {};
+        s.stage=0;s.held=f;s.held.op=Op::challenge;
+        if(!random(s.held.host_nonce)||!s.ecdh.generate(s.held.host_key)||!s.derive())return {};
+        s.stage=2;return s.held;
+    }catch(...){return {};}
+}
+std::optional<Frame> Exchange::ready(const Frame& f,std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!live(now)||s.role!=Role::guest||s.stage!=2||f.op!=Op::challenge||!shape(f)||
+        !(f.token==s.held.token)||f.guest_nonce!=s.held.guest_nonce||f.guest_key!=s.held.guest_key)return {};
+        s.stage=0;s.held=f;if(!s.derive())return {};
+        Frame reply=f;reply.op=Op::ready;const auto proof=s.proof(reply,"guest-ready");if(!proof)return {};
+        reply.proof=*proof;s.stage=3;return reply;
+    }catch(...){return {};}
+}
+bool Exchange::accept_ready(const Frame& f,std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!live(now)||s.role!=Role::host||s.stage!=2||f.op!=Op::ready||!shape(f)||!same_pair(f,s.held))return false;
+        s.stage=0;const auto proof=s.proof(f,"guest-ready");
+        if(!proof||!constant_equal(*proof,f.proof))return false;
+        s.stage=3;return true;
+    }catch(...){return false;}
+}
+std::string Exchange::comparison(std::uint64_t now)const{
+    if(!live(now)||state_->stage!=3)return {};
+    const auto proof=state_->proof(state_->held,"compare");if(!proof)return {};
+    std::string out;out.reserve(16);constexpr char digits[]="0123456789ABCDEF";
+    for(unsigned n=0;n<8;++n){out.push_back(digits[(*proof)[n]>>4]);out.push_back(digits[(*proof)[n]&15]);}
+    return out;
+}
+std::optional<Frame> Exchange::approve(const CredentialPtr& cred,bool consent,std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!consent||!live(now)||s.role!=Role::host||s.stage!=3||!cred||cred->role()!=Role::host||
+        !cred->durable()||!credential_current(cred)||!scope_member(s.scope,cred->binding()))return {};
+        s.stage=0;Frame reply=s.held;reply.op=Op::approve;reply.member=cred->binding().player();
+        WipedDigest plain;plain.value=Access::key(*cred);const bool sealed=s.crypt(reply,plain.value,true);
+        s.key=Secret{};
+        if(!sealed||!shape(reply))return {};
+        return reply;
+    }catch(...){return {};}
+}
+CredentialPtr Exchange::accepted(const Frame& f,std::uint64_t now)noexcept{
+    try{auto& s=*state_;if(!live(now)||s.role!=Role::guest||s.stage!=3||f.op!=Op::approve||!shape(f)||!same_pair(f,s.held))return {};
+        s.stage=0;auto bound=personal::bind_guest(s.scope.offer.target,s.scope.offer.campaign,f.member);
+        if(!bound||!scope_member(s.scope,*bound))return {};
+        auto frame=f;WipedDigest plain;
+        const bool opened=s.crypt(frame,plain.value,false);auto secret=Access::secret(std::move(plain.value));
+        s.key=Secret{};if(!opened||!nonzero(Access::key(secret)))return {};
+        return Access::credential(std::move(*bound),Role::guest,false,std::move(secret));
     }catch(...){return {};}
 }
 }

@@ -189,7 +189,7 @@ def main():
     assert 'if(menu_session::wants_campaign()&&typed_stock_quest::native::poisoned())return true;' in runtime
     rollback=text('adapters/openxray16/party_rollback_runtime.inc')
     assert 'return !impl::r.managed_frozen&&!impl::typed_story_unsafe()&&native::shared_campaign()&&native::is_host();' in rollback
-    assert 'if(r.managed_frozen||typed_story_unsafe()){r.incoming.reset();personal_checkpoint_native::finish(false);return;}' in rollback
+    assert 'if(r.managed_frozen||typed_story_unsafe()){report_save_gate("complete/story recovery required");r.incoming.reset();personal_checkpoint_native::finish(false);return;}' in rollback
     assert '(!exclusive&&native::is_host()&&(r.managed_frozen||typed_story_unsafe()))' in rollback
     assert '(typed_story_unsafe()||native::ordinary_host_pending()' in rollback
     assert '#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)\n#include "typed_stock_native.inc"' in runtime

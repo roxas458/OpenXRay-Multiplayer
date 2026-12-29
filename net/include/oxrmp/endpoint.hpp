@@ -103,7 +103,7 @@ public:
     // Does not renew an offer, rotate a credential, touch a live role or
     // alter a Session. The current native writer/attached listener own it.
     bool append_attached_checkpoint_member(const lifetime::Mark& host_owner,const lifetime::Mark& native_source,
-        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept;
+        const remote_member_auth::CredentialPtr& approved,bool consent,std::uint64_t pending_pair=0)noexcept;
 
     bool pump_attached_checkpoint_transfer_listener(const lifetime::Mark& host_owner)noexcept; // secondary only; safe same-thread paused menu
     std::size_t attached_checkpoint_transfer_peer_count(const lifetime::Mark& host_owner)const noexcept; // authenticated readers, not players
@@ -117,6 +117,15 @@ public:
     std::optional<checkpoint_transfer::Selection> checkpoint_transfer_selection()const;
     bool authorize_checkpoint_transfer(const checkpoint_transfer::Selection&,
         const checkpoint_transfer::Digest& independently_observed_local_content,const remote_member_auth::CredentialPtr&,bool consent);
+    // Explicit no-entry-code pairing. Read-only negotiation is never a
+    // checkpoint Grant; approval provisions one existing unexported host
+    // credential to the exact compared peer, then normal OM auth runs.
+    bool begin_checkpoint_ip_pairing(const checkpoint_transfer::Selection&,const checkpoint_transfer::Digest&,bool consent);
+    std::string checkpoint_ip_pairing_code()const;
+    remote_member_auth::CredentialPtr checkpoint_ip_pairing_credential()const;
+    std::vector<remote_member_auth::PairingRequest> pending_checkpoint_ip_pairings(const lifetime::Mark&)const;
+    bool approve_checkpoint_ip_pairing(const lifetime::Mark&,std::uint64_t id,const remote_member_auth::CredentialPtr&,bool consent)noexcept;
+    bool decline_checkpoint_ip_pairing(const lifetime::Mark&,std::uint64_t id,bool consent)noexcept;
     bool publish_checkpoint_transfer(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId&,
         const checkpoint_transfer::Digest& mounted_content,std::shared_ptr<const Bytes> immutable_image,lifetime::Mark native_source);
     void fence_checkpoint_transfer();

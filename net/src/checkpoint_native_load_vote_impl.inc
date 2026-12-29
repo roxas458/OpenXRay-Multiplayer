@@ -1,4 +1,4 @@
-std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true)const{
+std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true,std::uint64_t pending_pair=0)const{
     namespace nr=native_guest_role;
     if(!checkpoint_attached_current()||!checkpoint_source_current()||!checkpoint_listener||!host||
        !members.empty()||!probes.empty()||checkpoint_peers.empty()||checkpoint_peers.size()>bootstrap::max_managed_guests)return {};
@@ -6,11 +6,26 @@ std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort
     // Session or pending/observer member can vanish from a vote roster.
     for(std::size_t n=0;n<host->peerCount;++n)if(host->peers[n].state!=ENET_PEER_STATE_DISCONNECTED)return {};
     std::vector<CheckpointLoadVoteMember> out;out.reserve(checkpoint_peers.size());
+    unsigned skipped=0;bool exact_pending=false;
     for(std::size_t n=0;n<checkpoint_listener->peerCount;++n){
         auto* peer=&checkpoint_listener->peers[n];if(peer->state==ENET_PEER_STATE_DISCONNECTED)continue;
         if(peer->state!=ENET_PEER_STATE_CONNECTED)return {};
         const auto found=checkpoint_peers.find(peer);if(found==checkpoint_peers.end())return {};
-        const auto& row=found->second;const auto ack=checkpoint_dialogue_host_ack(row,now,require_fresh);const auto* grant=checkpoint_host_grant(row);
+        const auto& row=found->second;
+        // Only the explicit admission append may exclude the exact pending
+        // key exchange. Actual voting/sleep calls keep the default zero and
+        // still reject every unready socket. The skipped socket has no
+        // member assignment, grant, custody, native role or actor.
+        if(pending_pair&&row.pairing_id&&!row.auth&&!row.pairing_member){
+            namespace ct=checkpoint_transfer;
+            if(!row.pairing||!row.selected||row.confirmed||row.pending_link||
+               row.control.lane||row.native.phase!=CheckpointNativePhase::idle||row.phase!=ct::Phase::selected||
+               !checkpoint_host_row_current(peer,row,now)||!checkpoint_same_pair_route(peer,row.pairing_route)||
+               row.pairing->comparison(ct::now_ms()).empty())return {};
+            ++skipped;if(row.pairing_id==pending_pair)exact_pending=true;
+            continue;
+        }
+        const auto ack=checkpoint_dialogue_host_ack(row,now,require_fresh);const auto* grant=checkpoint_host_grant(row);
         if(!ack||!grant||!row.selected||!row.control.lane||!row.pending_link||!row.pending_link->armed||
            row.native.phase!=CheckpointNativePhase::active||!row.native.current(now)||!row.confirmed||
            row.native.owner.same(checkpoint_source->native)||row.native.owner.same(checkpoint_attachment->owner))return {};
@@ -23,7 +38,7 @@ std::optional<std::vector<CheckpointLoadVoteMember>> checkpoint_load_vote_cohort
            native_guest_actor::same_party_actor(other.scope.identity,ack->scope.identity)||other.scope.grant==ack->scope.grant||other.role==ack->solved.role)return {};
         out.push_back({lane.lease,lane.member,*row.selected,ack->scope,ack->solved.role,row.native.request_serial,row.link.mark(),row.native.owner});
     }
-    if(out.size()!=checkpoint_peers.size())return {};
+    if(bool(pending_pair)!=exact_pending||out.size()+skipped!=checkpoint_peers.size())return {};
     std::sort(out.begin(),out.end(),[](const auto& a,const auto& b){return a.member.player()<b.member.player();});return out;
 }
 bool checkpoint_load_vote_roster_current(const CheckpointHostLoadVote& vote,Clock::time_point now,bool require_fresh=true)const{

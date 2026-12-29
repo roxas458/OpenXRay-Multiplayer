@@ -45,7 +45,7 @@ enum class Result {idle,off,invalid_endpoint,invalid_invite,connecting,authentic
 constexpr std::uint64_t idle_ms=60000;
 constexpr std::uint64_t absolute_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::hard_timeout).count();
 constexpr std::uint64_t selected_ms=std::chrono::duration_cast<std::chrono::milliseconds>(checkpoint_transfer::selected_timeout).count();
-struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};bool saved_member{};};
+struct Request {bool explicit_intent{},cold_title{},shared_campaign{};std::string_view host;std::uint16_t port{};bool saved_member{},ip_approval{};};
 struct Progress {std::uint64_t bytes{},total{};};
 template<class Client>class Flow final {
     using Offer=typename Client::Offer;
@@ -75,8 +75,10 @@ public:
         if(busy()){invite.clear();return;} // duplicate submit cannot replace the running owner
         cancel();
         if(!req.explicit_intent||!req.cold_title||!req.shared_campaign){invite.clear();result_=Result::off;return;}
-        if(!req.saved_member&&!invite.complete()){invite.clear();result_=Result::invalid_invite;return;}
-        if(req.saved_member)invite.clear();
+        if((req.saved_member&&req.ip_approval)||(!req.saved_member&&!req.ip_approval&&!invite.complete())){
+            invite.clear();result_=Result::invalid_invite;return;
+        }
+        if(req.saved_member||req.ip_approval)invite.clear();
         try{
             if(!req.port||!client_.valid_endpoint(req.host)){invite.clear();result_=Result::invalid_endpoint;return;}
             if(owner_==UINT64_MAX){invite.clear();result_=Result::offline;return;}
@@ -84,6 +86,7 @@ public:
             // begin() must take protected ephemeral credential custody
             // synchronously, not hold our view into the edit buffer.
             const bool began=req.saved_member?client_.begin_saved(req.host,req.port,owner_):
+                req.ip_approval?client_.begin_ip(req.host,req.port,owner_):
                 client_.begin(req.host,req.port,invite.view(),owner_);
             invite.clear();
             if(!began){finish(Result::offline);return;}

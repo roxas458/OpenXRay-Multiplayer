@@ -2,7 +2,10 @@
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/local_lifetime.hpp"
 #include "oxrmp/personal_profile.hpp"
+#include <array>
+#include <cstdint>
 #include <memory>
+#include <string>
 #include <thread>
 
 namespace oxrmp::remote_member_auth {
@@ -79,6 +82,42 @@ inline constexpr std::size_t frame_bytes=148;
 bool prefix(const std::uint8_t*,std::size_t)noexcept;
 Bytes encode(const Frame&);
 std::optional<Frame> decode(const std::uint8_t*,std::size_t)noexcept;
+}
+// Optional IP pairing: comparison fingerprint only, never a secret to
+// type or copy. Host consent must confirm the same fingerprint on the
+// intended guest's display. The selected checkpoint still needs ordinary OM.
+struct PairingRequest {std::uint64_t id{};std::string address,code;};
+namespace pairing {
+enum class Op:std::uint8_t {request=1,challenge,ready,approve};
+using PublicKey=std::array<std::uint8_t,64>;
+using AeadTag=std::array<std::uint8_t,16>;
+struct Frame {
+    Op op{};bootstrap::Token token{};
+    Digest guest_nonce{},host_nonce{};PublicKey guest_key{},host_key{};
+    personal::Guid member{};Digest proof{},encrypted{};AeadTag tag{};
+};
+namespace wire {
+inline constexpr std::size_t frame_bytes=4+32+64+128+16+32+32+16;
+bool prefix(const std::uint8_t*,std::size_t)noexcept;
+Bytes encode(const Frame&);
+std::optional<Frame> decode(const std::uint8_t*,std::size_t)noexcept;
+}
+inline constexpr std::uint64_t window_ms=90000;
+class Exchange final {
+    struct State;std::unique_ptr<State> state_;
+public:
+    Exchange(Role,Scope,Digest image,lifetime::Mark,std::uint64_t now);
+    ~Exchange();
+    Exchange(const Exchange&)=delete;Exchange& operator=(const Exchange&)=delete;
+    bool live(std::uint64_t now)const noexcept;
+    std::optional<Frame> request(std::uint64_t now)noexcept;
+    std::optional<Frame> challenge(const Frame&,std::uint64_t now)noexcept;
+    std::optional<Frame> ready(const Frame&,std::uint64_t now)noexcept;
+    bool accept_ready(const Frame&,std::uint64_t now)noexcept;
+    std::string comparison(std::uint64_t now)const;
+    std::optional<Frame> approve(const CredentialPtr&,bool consent,std::uint64_t now)noexcept;
+    CredentialPtr accepted(const Frame&,std::uint64_t now)noexcept;
+};
 }
 class Host;class Guest;
 class Grant final {

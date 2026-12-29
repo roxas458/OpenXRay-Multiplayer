@@ -142,4 +142,56 @@ inline bool bind(ENetHost*,const Binding&)noexcept{return false;}
 inline bool peer_allowed(const Binding& b,std::uint32_t network_ip)noexcept{
     return route(b,ENET_NET_TO_HOST_32(network_ip));
 }
+// Code-free admission additionally requires the actual direct private
+// LAN route. An RFC1918 string alone does not establish a local adapter.
+// Host uses its explicitly bound address; a wildcard guest resolves the
+// exact preferred local address on the same on-link adapter.
+inline bool private_lan(std::uint32_t ip)noexcept{
+    return (ip>>24)==10||(ip>>20)==0xac1u||(ip>>16)==0xc0a8u;
+}
+struct PairingRoute {
+    std::uint32_t local{},peer{},index{},prefix{};std::uint64_t luid{};
+    bool same(const PairingRoute& b)const noexcept{return local==b.local&&peer==b.peer&&index==b.index&&prefix==b.prefix&&luid==b.luid;}
+};
+inline std::optional<PairingRoute> pairing_route(std::uint32_t local_network,std::uint32_t peer_network)noexcept{
+    const auto local=ENET_NET_TO_HOST_32(local_network),remote=ENET_NET_TO_HOST_32(peer_network);
+    if(remote==0x7f000001u)return !local||local==remote?std::optional<PairingRoute>(PairingRoute{remote,remote,0,32,0}):std::nullopt;
+    // Explicit localhost only; never other 127/8 or wildcard peers.
+#if defined(_WIN32)
+    try{
+        if(!private_lan(remote)||(local&&(!private_lan(local)||local==remote)))return {};
+        SOCKADDR_INET from{},to{},best{};from.Ipv4.sin_family=to.Ipv4.sin_family=AF_INET;
+        from.Ipv4.sin_addr.s_addr=local_network;to.Ipv4.sin_addr.s_addr=peer_network;
+        MIB_IPFORWARD_ROW2 row{};
+        if(GetBestRoute2(nullptr,0,local?&from:nullptr,&to,0,&row,&best)!=NO_ERROR||
+           !row.InterfaceIndex||!row.InterfaceLuid.Value||best.si_family!=AF_INET||
+           row.NextHop.si_family!=AF_INET||row.NextHop.Ipv4.sin_addr.s_addr!=0||
+           row.DestinationPrefix.Prefix.si_family!=AF_INET||row.DestinationPrefix.PrefixLength<8||
+           row.DestinationPrefix.PrefixLength>32)return {};
+        const auto src=ntohl(best.Ipv4.sin_addr.s_addr);
+        if(!private_lan(src)||src==remote||(local&&src!=local))return {};
+        ULONG size=15*1024;
+        for(unsigned retry=0;retry<3&&size<=1024*1024;++retry){
+            std::vector<unsigned char> data(size);
+            auto* rows=reinterpret_cast<IP_ADAPTER_ADDRESSES*>(data.data());
+            const auto rc=GetAdaptersAddresses(AF_INET,GAA_FLAG_SKIP_ANYCAST|GAA_FLAG_SKIP_MULTICAST|GAA_FLAG_SKIP_DNS_SERVER,nullptr,rows,&size);
+            if(rc==ERROR_BUFFER_OVERFLOW)continue;
+            if(rc!=NO_ERROR)return {};
+            unsigned matches=0;std::uint32_t prefix=0;
+            for(auto* a=rows;a;a=a->Next)if(a->IfIndex==row.InterfaceIndex&&a->Luid.Value==row.InterfaceLuid.Value&&a->OperStatus==IfOperStatusUp)
+                for(auto* u=a->FirstUnicastAddress;u;u=u->Next){
+                    if(!u->Address.lpSockaddr||u->Address.iSockaddrLength<int(sizeof(sockaddr_in))||
+                       u->Address.lpSockaddr->sa_family!=AF_INET||u->DadState!=IpDadStatePreferred||
+                       u->OnLinkPrefixLength<8||u->OnLinkPrefixLength>31)continue;
+                    const auto assigned=ntohl(reinterpret_cast<const sockaddr_in*>(u->Address.lpSockaddr)->sin_addr.s_addr);
+                    const auto mask=UINT32_MAX<<(32-u->OnLinkPrefixLength);
+                    if(assigned==src&&(remote&mask)==(src&mask)&&
+                       (u->OnLinkPrefixLength==31||((remote&~mask)!=0&&(remote&~mask)!=~mask))){++matches;prefix=u->OnLinkPrefixLength;}
+                }
+            return matches==1?std::optional<PairingRoute>(PairingRoute{src,remote,row.InterfaceIndex,prefix,row.InterfaceLuid.Value}):std::nullopt;
+        }
+    }catch(...){return {};}
+#endif
+    return {};
+}
 }

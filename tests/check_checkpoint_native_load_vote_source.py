@@ -16,7 +16,7 @@ require(core,"d[1]=='U'","'O','U',1",'vote_ttl=std::chrono::seconds(30)','enum c
         'state_.phase!=Phase::unanimous||consumed_','consumed_=true','valid_answer','!s.accepted&&!s.required','canonical.size()!=n-32')
 require(state,'CheckpointHostLoadVote','std::vector<CheckpointLoadVoteMember> members','attachment,source,pin','CheckpointLoadVotePeer','CheckpointLoadVoteGuest','Choice submitted')
 require(impl,'checkpoint_load_vote_cohort','!members.empty()||!probes.empty()','host->peerCount','checkpoint_listener->peerCount',
-        'peer->state!=ENET_PEER_STATE_CONNECTED','out.size()!=checkpoint_peers.size()',
+        'peer->state!=ENET_PEER_STATE_CONNECTED','out.size()+skipped!=checkpoint_peers.size()',
         'checkpoint_dialogue_host_ack(row,now)','checkpoint_host_grant(row)','row.native.phase!=CheckpointNativePhase::active',
         'lane.lease.same_lifetime(*row.pending_link->armed)','lane.role.role_lifetime_matches(row.native.owner)',
         'same_party_actor','vote.pin.alive()','vote.attachment.same(checkpoint_attachment->owner)',
@@ -79,7 +79,7 @@ def ordered(s,*tokens):
     n=0
     for token in tokens:n=s.index(token,n)+len(token)
 require(core,'bool cohort_continuity(', 'return exact&&(!irreversible||all_fresh);')
-ordered(impl,'checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true)',
+ordered(impl,'checkpoint_load_vote_cohort(Clock::time_point now,bool require_fresh=true,std::uint64_t pending_pair=0)',
         'checkpoint_dialogue_host_ack(row,now,require_fresh)', 'checkpoint_load_vote_roster_current(', 'vote.pin.alive()',
         'checkpoint_dialogue_host_ack(row->second,now,require_fresh)','checkpoint_load_vote_member(row->second,vote)',
         'checkpoint_load_vote_refresh(', 'vote.ballot.expire(now)', 'checkpoint_load_vote_roster_current(vote,now,false)',

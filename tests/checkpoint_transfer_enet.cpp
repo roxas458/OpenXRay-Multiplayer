@@ -748,6 +748,47 @@ int main(int argc,char** argv){
           primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot);
     late_reader.close();
     CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
+    // A code-free third member enters through the SAME attached source.
+    // The existing active peer remains ready at its original slot, while the
+    // ungranted pairing cannot vote, read saves, or create a natural actor.
+    auto pair_invite=ra::enroll_host(profile,campaign,true);CHECK(pair_invite);
+    Cleanup cleanup_pair{profile,campaign,pair_invite->member};
+    const auto pair_host=ra::load(ra::Role::host,profile,campaign,pair_invite->member,true);CHECK(pair_host);
+    Endpoint pair_reader;
+    CHECK(pair_reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return pair_reader.checkpoint_transfer_selection().has_value();}));
+    const auto pair_offer=pair_reader.checkpoint_transfer_selection();CHECK(pair_offer);
+    CHECK(!pair_reader.begin_checkpoint_ip_pairing(*pair_offer,wrong,true)&&
+          !pair_reader.begin_checkpoint_ip_pairing(*pair_offer,content,false)&&
+          pair_reader.begin_checkpoint_ip_pairing(*pair_offer,content,true)&&
+          !pair_reader.begin_checkpoint_ip_pairing(*pair_offer,content,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return primary.pending_checkpoint_ip_pairings(attachment_owner.mark()).size()==1;}));
+    const auto pending_pair=primary.pending_checkpoint_ip_pairings(attachment_owner.mark()).front();
+    CHECK(pending_pair.id&&pending_pair.address=="127.0.0.1"&&pending_pair.code.size()==16&&
+          pending_pair.code==pair_reader.checkpoint_ip_pairing_code()&&!pair_reader.checkpoint_ip_pairing_credential()&&
+          !pair_reader.received_checkpoint_transfer()&&!pair_reader.is_ready());
+    const auto not_pending_id=pending_pair.id==UINT64_MAX?1:pending_pair.id+1;
+    CHECK(primary.pending_checkpoint_ip_pairings(wrong_owner.mark()).empty()&&
+          !primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),pair_host,true)&&
+          !primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),pair_host,true,not_pending_id)&&
+          !primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),pending_pair.id,pair_host,true)&&
+          !pair_reader.authorize_checkpoint_transfer(*pair_offer,content,other_guest_credential,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return
+        primary.append_attached_checkpoint_member(attachment_owner.mark(),attached_source.mark(),pair_host,true,pending_pair.id);}));
+    CHECK(!primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),pending_pair.id,pair_host,false)&&
+          !primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),not_pending_id,pair_host,true)&&
+          !primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),pending_pair.id,host_credential,true)&&
+          primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),pending_pair.id,pair_host,true)&&
+          !primary.approve_checkpoint_ip_pairing(attachment_owner.mark(),pending_pair.id,pair_host,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return bool(pair_reader.checkpoint_ip_pairing_credential());}));
+    const auto paired=pair_reader.checkpoint_ip_pairing_credential();CHECK(paired&&!paired->durable()&&
+          paired->binding().player()==pair_invite->member&&!pair_reader.received_checkpoint_transfer());
+    CHECK(pair_reader.authorize_checkpoint_transfer(*pair_offer,content,paired,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return pair_reader.received_checkpoint_transfer().has_value();}));
+    CHECK(pair_reader.received_checkpoint_transfer()->member().player()==pair_invite->member&&!pair_reader.is_ready()&&
+          primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot&&attached_receipt.live());
+    pair_reader.close();
+    CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
     CHECK(normal.connect(primary_port,profile)&&primary_wait([&]{dialogue_tick();return normal.is_ready()&&primary.sync_members().size()==1;}));
     const auto normal_after_vote=normal.id();
 

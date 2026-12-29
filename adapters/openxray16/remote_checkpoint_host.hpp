@@ -61,7 +61,8 @@ class HostTransfer final {
         std::optional<pending_inventory::ReaderWorld> same_reader;
     };
     std::optional<ResumePlan> resume_;
-    bool resuming_{};
+    bool resuming_{},auto_ip_approval_{};
+    Clock::time_point next_ip_approval_{};
     bool source_current()const noexcept{
         try{
             if(!source_||!scene_||g_pGameLevel!=scene_||!native::is_host()||!native::shared_campaign()||
@@ -100,6 +101,7 @@ class HostTransfer final {
             invites_[n].reset();
         }
         copied_.fill(false);fresh_.fill(false);next_invite_=offered_count_=0;resuming_=false;
+        auto_ip_approval_=false;next_ip_approval_={};
         if(content_id_)mounted_content::host_job().cancel(content_id_);
         content_id_=connection_=0;mounted_.reset();verified_image_.reset();source_.reset();root_.clear();scene_=nullptr;
         ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};next_admission_check_={};
@@ -349,6 +351,14 @@ public:
                    !native::pump_remote_checkpoint_listener(connection_,listener_life_->mark())){
                     suspend_listener_outage();return;
                 }
+                if(auto_ip_approval_&&now>=next_ip_approval_){
+                    next_ip_approval_=now+std::chrono::seconds(2);
+                    const auto requests=pending_ip_joins();
+                    // Explicit trusted-network policy only for this actual
+                    // listener. Never approve more than one exact request
+                    // per interval or bypass the private route/roster gate.
+                    if(!requests.empty())(void)approve_ip_join(requests.front().id,true);
+                }
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
                 // Independently prepare a bounded member-specific custody
                 // source once per authenticated request. A ready source
@@ -403,10 +413,12 @@ public:
             approved_.size()==offered_count_;
     }
     // Only the explicit host-side "New invitation" menu click enters here.
-    // No automatic approval on resume. Existing active/detached members and
+    // A verified pending IP exchange may also request one exact slot under
+    // explicit host approval (or its explicit listener-scoped auto policy).
+    // No implicit approval on resume. Existing active/detached members and
     // all local secrets stay untouched; the actual late-first stock trial
     // will independently establish and persist the new member's real bag.
-    bool add_invitation(bool consent)noexcept{
+    bool add_invitation(bool consent,std::uint64_t pending_pair=0)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
         try{
             namespace ra=remote_member_auth;
@@ -448,14 +460,52 @@ public:
             // listener. No stop/start, source change, old role or socket is
             // permitted. Move-only invitation and reserved vector have a
             // nonallocating commit after success.
-            if(!native::append_remote_checkpoint_member(connection_,listener_life_->mark(),source_life_->mark(),credential,true))return false;
+            if(!native::append_remote_checkpoint_member(connection_,listener_life_->mark(),source_life_->mark(),credential,true,pending_pair))return false;
             undo.keep=true;invites_[slot].emplace(std::move(*fresh));approved_.push_back(credential);
             fresh_[slot]=true;copied_[slot]=false;next_invite_=slot;++offered_count_;
             return true; // clipboard success separately authorizes export/continuation
         }catch(...){return false;}
 #else
-        (void)consent;return false;
+        (void)consent;(void)pending_pair;return false;
 #endif
+    }
+    bool ip_auto_approval()const noexcept{return auto_ip_approval_;}
+    bool set_ip_auto_approval(bool enabled,bool consent)noexcept{
+        if(!consent)return false;
+        if(!enabled){auto_ip_approval_=false;next_ip_approval_={};return true;}
+        if(state_!=HostState::offering||!listener_life_||!source_current())return false;
+        auto_ip_approval_=true;next_ip_approval_={};return true;
+    }
+    std::vector<remote_member_auth::PairingRequest> pending_ip_joins()const{
+        if(state_!=HostState::offering||!listener_life_||!source_current())return {};
+        return native::pending_remote_checkpoint_ip_pairings(connection_,listener_life_->mark());
+    }
+    bool approve_ip_join(std::uint64_t id,bool consent)noexcept{
+        try{
+            if(!consent||!id||!listener_life_||!new_admission_current()||!mounted_||!mounted_->current(scene_))return false;
+            const auto requests=pending_ip_joins();
+            if(std::none_of(requests.begin(),requests.end(),[&](const auto& request){return request.id==id;}))return false;
+            // Each fresh never-exported invitation is a unique random
+            // stable member. An explicitly compared peer alone gets its
+            // one-time encrypted delivery; returning/exported keys are
+            // never selected. Create another free slot only on approval.
+            unsigned slot=invitation_count;
+            for(unsigned n=0;n<offered_count_;++n)if(fresh_[n]&&!copied_[n]&&invites_[n]&&n<approved_.size()){slot=n;break;}
+            if(slot==invitation_count){
+                if(!add_invitation(true,id))return false;
+                slot=offered_count_-1;
+            }
+            if(slot>=approved_.size()||!invites_[slot]||!fresh_[slot]||copied_[slot]||
+               !native::approve_remote_checkpoint_ip_pairing(connection_,listener_life_->mark(),id,approved_[slot],true))return false;
+            copied_[slot]=true; // explicit export to exactly one paired peer
+            if(next_invite_==slot)next_invite_=(slot+1)%offered_count_;
+            try{remember_resume_plan();}catch(...){}
+            return true;
+        }catch(...){return false;}
+    }
+    bool decline_ip_join(std::uint64_t id,bool consent)noexcept{
+        return consent&&state_==HostState::offering&&listener_life_&&source_current()&&
+            native::decline_remote_checkpoint_ip_pairing(connection_,listener_life_->mark(),id,true);
     }
     unsigned invitation_index()const noexcept{return next_invite_;}
     unsigned offered_invites()const noexcept{return offered_count_;}

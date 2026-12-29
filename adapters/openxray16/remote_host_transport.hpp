@@ -12,11 +12,15 @@ bool attach_remote_checkpoint_listener(std::uint64_t epoch,std::uint16_t port,co
     const std::vector<remote_member_auth::CredentialPtr>& approved,const lifetime::Mark& listener,bool consent)noexcept;
 bool remote_checkpoint_listener_current(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 bool append_remote_checkpoint_member(std::uint64_t epoch,const lifetime::Mark& listener,const lifetime::Mark& writer_source,
-    const remote_member_auth::CredentialPtr& approved,bool consent)noexcept;
+    const remote_member_auth::CredentialPtr& approved,bool consent,std::uint64_t pending_pair=0)noexcept;
 
 bool publish_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener,const Profile& target,
     party_profile::Guid campaign,const bootstrap::BaselineId& base,const checkpoint_transfer::Digest& content,
     std::shared_ptr<const Bytes> image,const lifetime::Mark& source)noexcept;
+std::vector<remote_member_auth::PairingRequest> pending_remote_checkpoint_ip_pairings(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
+bool approve_remote_checkpoint_ip_pairing(std::uint64_t epoch,const lifetime::Mark& listener,std::uint64_t id,
+    const remote_member_auth::CredentialPtr&,bool consent)noexcept;
+bool decline_remote_checkpoint_ip_pairing(std::uint64_t epoch,const lifetime::Mark& listener,std::uint64_t id,bool consent)noexcept;
 bool pump_remote_checkpoint_listener(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 unsigned remote_checkpoint_native_waiting(std::uint64_t epoch,const lifetime::Mark& listener)noexcept;
 // Read-only, synchronous owner-frame visit of the exact current attached

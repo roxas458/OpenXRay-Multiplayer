@@ -80,7 +80,7 @@ class Probe final {
     std::optional<mc::WorldMatch> world_;
     std::optional<mc::Match> mounted_;
     ra::CredentialPtr credential_;
-    bool invited_{},saved_member_{};
+    bool invited_{},saved_member_{},ip_approval_{},ip_started_{};
     std::optional<ResumeOrigin> resume_required_;
     SavedGuestProfiles saved_picker_;
     std::optional<cp::VerifiedImport> verified_;
@@ -112,6 +112,13 @@ public:
         if(!owner||!port||g_pGameLevel||!valid_endpoint(host)||!invite_.append(code)||!invite_.complete())return false;
         host_.assign(host);port_=port;owner_=owner;return true;
     }
+    bool begin_ip(std::string_view host,std::uint16_t port,std::uint64_t owner){
+        stop();
+        if(!owner||!port||g_pGameLevel||!valid_endpoint(host))return false;
+        ip_approval_=true;host_.assign(host);port_=port;owner_=owner;return true;
+    }
+    bool waiting_ip_approval()const noexcept{return ip_approval_&&ip_started_&&!invited_;}
+    std::string pairing_code()const{return waiting_ip_approval()&&socket_?socket_->checkpoint_ip_pairing_code():std::string{};}
     void require_resume(ResumeOrigin origin){resume_required_=std::move(origin);}
     bool begin_saved(std::string_view host,std::uint16_t port,std::uint64_t owner){
         auto resume=std::move(resume_required_);stop();resume_required_=std::move(resume);
@@ -125,7 +132,7 @@ public:
         if(route_owner_)route_owner_->retire();
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
-        host_.clear();port_=0;invited_=saved_member_=false;rechecked_={};credential_retry_at_={};
+        host_.clear();port_=0;invited_=saved_member_=ip_approval_=ip_started_=false;rechecked_={};credential_retry_at_={};
         resume_required_.reset();saved_picker_.clear();
     }
     bool poll(std::uint64_t owner){
@@ -200,8 +207,21 @@ public:
                 if(Clock::now()<credential_retry_at_)
                     return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
             }
+            if(ip_approval_&&ip_started_){
+                if(!mounted_current())return false;
+                credential_=socket_->checkpoint_ip_pairing_credential();
+                if(!credential_)return {}; // same selected owner, still awaiting comparison + approval
+            }
             if(!mounted_current(true))return false;
-            if(saved_member_){
+            if(ip_approval_){
+                if(!ip_started_){
+                    if(!socket_->begin_checkpoint_ip_pairing(selected,mounted_->witness().digest,true))return false;
+                    ip_started_=true;return {};
+                }
+                // Opaque ephemeral provisioned credential. It NEVER skips
+                // the existing OM mutual proof or creates Completed here.
+                if(!credential_)return false;
+            }else if(saved_member_){
                 // Explicit saved-profile button: resolve only this mounted,
                 // exact offered campaign. Never silently choose between two
                 // identities or fall back from an invalid pasted invitation.

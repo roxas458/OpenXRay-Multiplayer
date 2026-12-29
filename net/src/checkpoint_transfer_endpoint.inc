@@ -90,7 +90,7 @@ bool Endpoint::attached_checkpoint_transfer_listener(const lifetime::Mark& owner
     return active()&&p_->checkpoint_attached_current()&&p_->checkpoint_attachment->owner.same(owner);
 }
 bool Endpoint::append_attached_checkpoint_member(const lifetime::Mark& owner,const lifetime::Mark& source,
-        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept{
+        const remote_member_auth::CredentialPtr& approved,bool consent,std::uint64_t pending_pair)noexcept{
     namespace ra=remote_member_auth;
     try{
         const auto now=Clock::now();
@@ -104,10 +104,13 @@ bool Endpoint::append_attached_checkpoint_member(const lifetime::Mark& owner,con
         // actual role; never alter approval during a pending trial, load,
         // rejoin, sleep, or another partially established member.
         if(!p_->checkpoint_peers.empty()){
-            const auto current=p_->checkpoint_load_vote_cohort(now);
-            if(!current||current->size()!=p_->checkpoint_peers.size())return false;
-        }else for(std::size_t i=0;i<p_->checkpoint_listener->peerCount;++i)
-            if(p_->checkpoint_listener->peers[i].state!=ENET_PEER_STATE_DISCONNECTED)return false;
+            const auto current=p_->checkpoint_load_vote_cohort(now,true,pending_pair);
+            if(!current||(!pending_pair&&current->size()!=p_->checkpoint_peers.size()))return false;
+        }else{
+            if(pending_pair)return false;
+            for(std::size_t i=0;i<p_->checkpoint_listener->peerCount;++i)
+                if(p_->checkpoint_listener->peers[i].state!=ENET_PEER_STATE_DISCONNECTED)return false;
+        }
         for(std::size_t i=0;i<p_->host->peerCount;++i)if(p_->host->peers[i].state!=ENET_PEER_STATE_DISCONNECTED)return false;
         const auto& binding=approved->binding();
         const auto& published=*p_->checkpoint_source;
@@ -164,12 +167,93 @@ bool Endpoint::authorize_checkpoint_transfer(const checkpoint_transfer::Selectio
         if(!consent||!active()||!p_->checkpoint_only||p_->server||p_->checkpoint_phase!=ct::Phase::selected||
            p_->checkpoint_guest_auth||!p_->checkpoint_selected||!ct::same(selected,*p_->checkpoint_selected)||
            !p_->checkpoint_client_current(Clock::now())||observed!=selected.content||!ct::world_matches(p_->checkpoint_local.world,selected.offer.target)||
-           !credential||credential->role()!=ra::Role::guest||!Impl::checkpoint_binding(credential->binding(),selected.offer))return false;
+           !credential||credential->role()!=ra::Role::guest||!Impl::checkpoint_binding(credential->binding(),selected.offer)||
+           (p_->checkpoint_guest_pairing&&(p_->checkpoint_pairing_credential!=credential||
+             !p_->checkpoint_same_pair_route(p_->remote,p_->checkpoint_guest_pair_route))))return false;
         auto auth=std::make_unique<ra::Guest>(credential,Impl::checkpoint_scope(selected),p_->checkpoint_link->mark(),true,ct::now_ms());
         const auto hello=auth->hello(ct::now_ms());
         if(!hello||!send_bytes(p_->remote,ra::wire::encode(*hello)))return false;
         p_->checkpoint_guest_credential=credential;p_->checkpoint_guest_auth=std::move(auth);
         p_->checkpoint_activity=Clock::now();enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
+bool Endpoint::begin_checkpoint_ip_pairing(const checkpoint_transfer::Selection& selected,
+        const checkpoint_transfer::Digest& observed,bool consent){
+    namespace ra=remote_member_auth;namespace ct=checkpoint_transfer;
+    try{
+        if(!consent||!active()||!p_->checkpoint_only||p_->server||p_->checkpoint_phase!=ct::Phase::selected||
+           p_->checkpoint_guest_auth||p_->checkpoint_guest_pairing||!p_->checkpoint_selected||!ct::same(selected,*p_->checkpoint_selected)||
+           !p_->checkpoint_client_current(Clock::now())||observed!=selected.content||!ct::world_matches(p_->checkpoint_local.world,selected.offer.target)||
+           !p_->checkpoint_link)return false;
+        const auto route=p_->checkpoint_pair_route(p_->remote);if(!route)return false;
+        auto pair=std::make_unique<ra::pairing::Exchange>(ra::Role::guest,Impl::checkpoint_scope(selected),selected.digest,p_->checkpoint_link->mark(),ct::now_ms());
+        const auto request=pair->request(ct::now_ms());
+        if(!request||!send_bytes(p_->remote,ra::pairing::wire::encode(*request)))return false;
+        p_->checkpoint_guest_pairing=std::move(pair);p_->checkpoint_guest_pair_route=route;enet_host_flush(p_->host);return true;
+    }catch(...){return false;}
+}
+std::string Endpoint::checkpoint_ip_pairing_code()const{
+    try{return active()&&p_->checkpoint_guest_pairing?
+        p_->checkpoint_guest_pairing->comparison(checkpoint_transfer::now_ms()):std::string{};}
+    catch(...){return {};}
+}
+remote_member_auth::CredentialPtr Endpoint::checkpoint_ip_pairing_credential()const{
+    return active()?p_->checkpoint_pairing_credential:remote_member_auth::CredentialPtr{};
+}
+std::vector<remote_member_auth::PairingRequest> Endpoint::pending_checkpoint_ip_pairings(const lifetime::Mark& host_owner)const{
+    try{
+        std::vector<remote_member_auth::PairingRequest> out;
+        if(!attached_checkpoint_transfer_listener(host_owner)||!p_->checkpoint_source_current())return out;
+        const auto now=Clock::now();const auto ticks=checkpoint_transfer::now_ms();
+        for(const auto& item:p_->checkpoint_peers){
+            const auto& row=item.second;
+            if(!row.pairing_id||!row.pairing||row.pairing_member||row.auth||!p_->checkpoint_host_row_current(item.first,row,now)||
+               !p_->checkpoint_same_pair_route(item.first,row.pairing_route))continue;
+            const auto code=row.pairing->comparison(ticks);if(code.empty())continue;
+            char address[16]{};if(enet_address_get_host_ip(&item.first->address,address,sizeof address)!=0)continue;
+            out.push_back({row.pairing_id,address,code});
+        }
+        return out;
+    }catch(...){return {};}
+}
+bool Endpoint::approve_checkpoint_ip_pairing(const lifetime::Mark& host_owner,std::uint64_t id,
+        const remote_member_auth::CredentialPtr& cred,bool consent)noexcept{
+    namespace ra=remote_member_auth;
+    try{
+        if(!consent||!id||!cred||cred->role()!=ra::Role::host||!cred->durable()||
+           !attached_checkpoint_transfer_listener(host_owner)||!p_->checkpoint_source_current())return false;
+        const auto member=cred->binding().player();
+        ra::CredentialPtr authoritative;
+        for(const auto& candidate:p_->checkpoint_approved)
+            if(candidate&&observer_action::same(candidate->binding(),cred->binding())){
+                if(authoritative)return false;
+                authoritative=candidate;
+            }
+        if(!authoritative)return false;
+        for(const auto& row:p_->checkpoint_peers){
+            if(row.second.pairing_member&&*row.second.pairing_member==member)return false;
+            const auto grant=p_->checkpoint_host_grant(row.second);if(grant&&grant->binding().player()==member)return false;
+        }
+        for(auto& item:p_->checkpoint_peers){
+            auto& row=item.second;
+            if(row.pairing_id!=id)continue;
+            if(!row.pairing||row.pairing_member||row.auth||!row.selected||
+               !p_->checkpoint_host_row_current(item.first,row,Clock::now())||!p_->checkpoint_same_pair_route(item.first,row.pairing_route)||
+               row.pairing->comparison(checkpoint_transfer::now_ms()).empty())return false;
+            const auto approved=row.pairing->approve(authoritative,true,checkpoint_transfer::now_ms());
+            if(!approved||!send_bytes(item.first,ra::pairing::wire::encode(*approved)))return false;
+            row.pairing_member=member;enet_host_flush(p_->checkpoint_listener);return true;
+        }
+        return false;
+    }catch(...){return false;}
+}
+bool Endpoint::decline_checkpoint_ip_pairing(const lifetime::Mark& host_owner,std::uint64_t id,bool consent)noexcept{
+    try{
+        if(!consent||!id||!attached_checkpoint_transfer_listener(host_owner))return false;
+        for(auto& item:p_->checkpoint_peers)if(item.second.pairing_id==id&&!item.second.pairing_member&&!item.second.auth){
+            p_->checkpoint_drop(item.first);return true; // exact pending socket only, no member changes
+        }
+        return false;
     }catch(...){return false;}
 }
 bool Endpoint::publish_checkpoint_transfer(const Profile& target,party_profile::Guid campaign,const bootstrap::BaselineId& base,

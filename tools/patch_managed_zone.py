@@ -166,7 +166,7 @@ bool OXRMP_ManagedAnomalyScriptWrapper(const CSE_ALifeAnomalousZone& entity) noe
 }
 }
 void CSE_ALifeAnomalousZone::script_register(lua_State* luaState)""")]),
-        visual_script:patch(visual_script,[(b'#include "xrServer_script_macroses.h"',b'#include "xrServer_script_macroses.h"\n#include <typeinfo>'),
+        visual_script:patch(visual_script,([] if b'#include <typeinfo>' in prior.get(visual_script,visual_script.read_bytes()) else [(b'#include "xrServer_script_macroses.h"',b'#include "xrServer_script_macroses.h"\n#include <typeinfo>')])+[
             (b'void CSE_ALifeZoneVisual::script_register(lua_State* luaState)',b"""namespace oxrmp::managed_zone_stock {
 bool OXRMP_ManagedVisualZoneScriptWrapper(const CSE_ALifeAnomalousZone& entity) noexcept
 {

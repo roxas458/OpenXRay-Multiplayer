@@ -11,13 +11,14 @@ struct Fake {
     std::optional<bool> auth,content,transfer,imported;
     Progress reading{};
     std::uint64_t owner{};
-    unsigned starts{},stops{},imports{};
+    unsigned starts{},stops{},imports{},ip_starts{};
     bool up=true;
     bool valid_endpoint(std::string_view h)const{return h=="192.168.1.5";}
     bool begin(std::string_view,std::uint16_t,std::string_view secret,std::uint64_t exact){
         if(secret.size()!=invite_chars)return false;owner=exact;++starts;return true;
     }
     bool begin_saved(std::string_view,std::uint16_t,std::uint64_t exact){owner=exact;++starts;return true;}
+    bool begin_ip(std::string_view,std::uint16_t,std::uint64_t exact){owner=exact;++starts;++ip_starts;return true;}
     void stop(){++stops;}
     bool poll(std::uint64_t exact){return up&&owner==exact;}
     auto offer(){return next;}
@@ -66,6 +67,18 @@ int main(){
     ui.start(req,invite,22+idle_ms);CHECK(ui.result()==R::invalid_invite);
     ui.start(saved,invite,23+idle_ms);CHECK(ui.result()==R::connecting&&invite.size()==0);
     ui.cancel();CHECK(ui.result()==R::idle); // explicit saved member, never fallback
+    // Joining by explicitly approved IP requires no typed invitation,
+    // but remains in the same authenticated preflight and never falls
+    // back to a saved member or sends a transfer before actual approval.
+    const Request ip{true,true,true,"192.168.1.5",29860,false,true};
+    f.content=true;f.auth.reset();f.transfer.reset();
+    ui.start(ip,invite,1);CHECK(ui.result()==R::connecting&&f.ip_starts==1&&invite.size()==0);
+    ui.tick(2);CHECK(ui.result()==R::authenticating&&ui.received()==0);
+    ui.tick(3);CHECK(ui.result()==R::authenticating&&f.imports==1);
+    ui.cancel();
+    auto invalid=ip;invalid.saved_member=true;ui.start(invalid,invite,4);
+    CHECK(ui.result()==R::invalid_invite&&f.ip_starts==1);
+    f.auth=true;
     f.transfer=true;f.imported.reset();f.reading={16,16};f.import_busy=true;
     ui.start(saved,invite,1);ui.tick(2);ui.tick(3);CHECK(ui.result()==R::transferring&&f.imports==1);
     f.import_busy=false;ui.tick(4);CHECK(ui.result()==R::staging&&f.imports==2);

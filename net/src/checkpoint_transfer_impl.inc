@@ -264,11 +264,18 @@ struct CheckpointPeer{
     checkpoint_transfer::Phase phase=checkpoint_transfer::Phase::waiting;
     std::optional<checkpoint_transfer::Selection> selected;
     std::unique_ptr<remote_member_auth::Host> auth;
+    std::unique_ptr<remote_member_auth::pairing::Exchange> pairing;
+    std::uint64_t pairing_id{};
+    std::optional<checkpoint_vpn::PairingRoute> pairing_route;
+    std::optional<personal::Guid> pairing_member;
     std::uint64_t serial{},offset{},received_serial{};bool confirmed{};
     CheckpointNativeOwner native;CheckpointLoadOwner load;CheckpointMotionPeer control;CheckpointInventoryPeer inventory;CheckpointBagPeer bag_edition;CheckpointGiftPeer gift;CheckpointDialoguePeer dialogue;CheckpointContextHold context_hold;
     std::optional<CheckpointPendingLink> pending_link;std::optional<CheckpointLateFirstHost> late_first;
 };
 std::map<ENetPeer*,CheckpointPeer> checkpoint_peers;
+// At most three new crypto attempts per source address and six per ten
+// seconds on this listener; three guests on one test PC may join together.
+std::deque<std::pair<std::uint32_t,Clock::time_point>> checkpoint_pair_attempts;
 std::optional<CheckpointHostSleep> checkpoint_sleep;std::uint64_t checkpoint_sleep_last_ticket{};
 std::optional<CheckpointHostLoadVote> checkpoint_load_vote;std::uint64_t checkpoint_load_vote_last_ticket{};
 std::uint32_t checkpoint_dialogue_event_sequence{};std::deque<native_guest_dialogue::Event> checkpoint_dialogue_host_events;
@@ -282,6 +289,9 @@ std::uint32_t checkpoint_scene_model_world{};Clock::time_point checkpoint_scene_
 checkpoint_transfer::ClientHello checkpoint_local;
 std::optional<checkpoint_transfer::Selection> checkpoint_selected;
 std::unique_ptr<remote_member_auth::Guest> checkpoint_guest_auth;
+std::unique_ptr<remote_member_auth::pairing::Exchange> checkpoint_guest_pairing;
+remote_member_auth::CredentialPtr checkpoint_pairing_credential;
+std::optional<checkpoint_vpn::PairingRoute> checkpoint_guest_pair_route;
 remote_member_auth::CredentialPtr checkpoint_guest_credential;
 std::optional<lifetime::Owner> checkpoint_link;
 checkpoint_transfer::Phase checkpoint_phase=checkpoint_transfer::Phase::waiting;
@@ -328,7 +338,7 @@ void checkpoint_revoke()noexcept{
 void checkpoint_stop_attached()noexcept{
     if(!checkpoint_listener)return;
     checkpoint_revoke();enet_host_destroy(checkpoint_listener);checkpoint_listener=nullptr;
-    checkpoint_attachment.reset();checkpoint_vpn_scope.reset();checkpoint_vpn_checked={};checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_session=checkpoint_serial=0;
+    checkpoint_attachment.reset();checkpoint_vpn_scope.reset();checkpoint_vpn_checked={};checkpoint_last_base.reset();checkpoint_approved.clear();checkpoint_pair_attempts.clear();checkpoint_session=checkpoint_serial=0;
 }
 void checkpoint_drop(ENetPeer* peer){
     checkpoint_peers.erase(peer);enet_peer_disconnect_now(peer,0);checkpoint_load_vote_refresh(Clock::now());checkpoint_sleep_refresh(Clock::now());
@@ -763,6 +773,27 @@ bool checkpoint_peer_address(const ENetPeer* peer)const{
     char address[16]{};
     return enet_address_get_host_ip(&peer->address,address,sizeof address)==0&&local_ipv4(address);
 }
+std::optional<checkpoint_vpn::PairingRoute> checkpoint_pair_route(const ENetPeer* peer)const noexcept{
+    if(!peer||peer->host!=checkpoint_socket()||peer->state!=ENET_PEER_STATE_CONNECTED)return {};
+    if(checkpoint_vpn_scope){
+        const auto& b=*checkpoint_vpn_scope;
+        if(!checkpoint_vpn::current(b)||!checkpoint_vpn::peer_allowed(b,peer->address.host))return {};
+        return checkpoint_vpn::PairingRoute{b.local,ENET_NET_TO_HOST_32(peer->address.host),b.index,8,b.luid};
+    }
+    return checkpoint_vpn::pairing_route(peer->host->address.host,peer->address.host);
+}
+bool checkpoint_same_pair_route(const ENetPeer* peer,const std::optional<checkpoint_vpn::PairingRoute>& before)const noexcept{
+    const auto actual=checkpoint_pair_route(peer);return actual&&before&&actual->same(*before);
+}
+bool checkpoint_allow_pair_attempt(const ENetPeer* peer,Clock::time_point now){
+    if(!peer)return false;
+    while(!checkpoint_pair_attempts.empty()&&now>=checkpoint_pair_attempts.front().second&&
+          now-checkpoint_pair_attempts.front().second>=std::chrono::seconds(10))checkpoint_pair_attempts.pop_front();
+    if(checkpoint_pair_attempts.size()>=6)return false;
+    unsigned count=0;for(const auto& row:checkpoint_pair_attempts)if(row.first==peer->address.host)++count;
+    if(count>=3)return false;
+    checkpoint_pair_attempts.emplace_back(peer->address.host,now);return true;
+}
 // Enqueue the very same canonical bytes that were signed. Nothing advances
 // if admission, signing, or ENet enqueue fails.
 bool checkpoint_send_ready(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
@@ -821,9 +852,31 @@ bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t
        !checkpoint_pending_link_open(row,Clock::now())||!checkpoint_actor_row_open(row,Clock::now()))return false;
     if(auto hello=ct::wire::hello(d,n))return checkpoint_select(peer,row,*hello);
     if(!row.selected)return false;
+    if(ra::pairing::wire::prefix(d,n)){
+        // Exactly one bounded attempt on this selected private socket.
+        // Peer messages neither select a stable member nor open any grant.
+        const auto packet=ra::pairing::wire::decode(d,n);const auto route=checkpoint_pair_route(peer);
+        if(!packet||!(packet->token==row.selected->offer.token)||row.phase!=ct::Phase::selected||
+           row.auth||row.pairing_member||!route||!checkpoint_attached_current())return false;
+        if(packet->op==ra::pairing::Op::request&&!row.pairing&&!row.pairing_id){
+            if(!checkpoint_allow_pair_attempt(peer,Clock::now()))return false;
+            const auto challenge=ra::fresh_challenge();if(!challenge)return false;
+            std::uint64_t id{};for(unsigned i=0;i<8;++i)id=(id<<8)|(*challenge)[i];
+            if(!id)return false;
+            for(const auto& current:checkpoint_peers)if(current.second.pairing_id==id)return false;
+            row.pairing=std::make_unique<ra::pairing::Exchange>(ra::Role::host,checkpoint_scope(*row.selected),row.selected->digest,row.link.mark(),now);
+            const auto response=row.pairing->challenge(*packet,now);
+            if(!response||!send_bytes(peer,ra::pairing::wire::encode(*response)))return false;
+            row.pairing_id=id;row.pairing_route=route;return true;
+        }
+        if(packet->op==ra::pairing::Op::ready&&row.pairing&&row.pairing_route&&route->same(*row.pairing_route))return row.pairing->accept_ready(*packet,now);
+        return false;
+    }
     if(ra::wire::prefix(d,n)){
         const auto frame=ra::wire::decode(d,n);if(!frame||!(frame->token==row.selected->offer.token))return false;
         if(frame->op==ra::Op::hello&&!row.auth&&row.phase==ct::Phase::selected){
+            if(row.pairing&&(!row.pairing_member||*row.pairing_member!=frame->member||
+               !checkpoint_same_pair_route(peer,row.pairing_route)))return false;
             ra::CredentialPtr chosen;
             for(const auto& local:checkpoint_approved)if(local&&local->binding().player()==frame->member&&
                checkpoint_binding(local->binding(),row.selected->offer)){
@@ -1048,7 +1101,22 @@ bool checkpoint_guest_frame(const std::uint8_t* d,std::size_t n){
         // selection before authorize_checkpoint_transfer may send a proof.
         checkpoint_selected=std::move(*selection);checkpoint_phase=ct::Phase::selected;checkpoint_activity=Clock::now();return true;
     }
-    if(!checkpoint_selected||!checkpoint_guest_auth)return false;
+    if(!checkpoint_selected)return false;
+    if(ra::pairing::wire::prefix(d,n)){
+        const auto packet=ra::pairing::wire::decode(d,n);
+        if(!packet||!checkpoint_guest_pairing||checkpoint_guest_auth||checkpoint_pairing_credential||
+           checkpoint_phase!=ct::Phase::selected||!checkpoint_same_pair_route(remote,checkpoint_guest_pair_route))return false;
+        if(packet->op==ra::pairing::Op::challenge){
+            const auto ready=checkpoint_guest_pairing->ready(*packet,now);
+            return ready&&send_bytes(remote,ra::pairing::wire::encode(*ready));
+        }
+        if(packet->op==ra::pairing::Op::approve){
+            checkpoint_pairing_credential=checkpoint_guest_pairing->accepted(*packet,now);
+            return bool(checkpoint_pairing_credential);
+        }
+        return false;
+    }
+    if(!checkpoint_guest_auth)return false;
     if(ra::wire::prefix(d,n)){
         const auto frame=ra::wire::decode(d,n);if(!frame||checkpoint_phase!=ct::Phase::selected)return false;
         if(frame->op==ra::Op::challenge){
@@ -1296,6 +1364,7 @@ bool checkpoint_host_row_current(const ENetPeer* peer,const CheckpointPeer& row,
        !row.context_hold.current(now,false)||!checkpoint_late_first_host_open(row,now)||
        !row.native.current(now)||!checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||
        !checkpoint_actor_row_open(row,now)||peer->state!=ENET_PEER_STATE_CONNECTED)return false;
+    if(row.pairing&&!row.pairing_member&&!row.pairing->live(ct::now_ms()))return false;
     return true;
 }
 // Release expired socket/member claims before ENet processes a fresh

@@ -39,7 +39,7 @@ ordered(fast,"ct::wire::chunk_view(d,n)","checkpoint_guest_grant()","ct::Phase::
         "checkpoint_received_bytes>=total","frame->size!=expected","grant->verify(ra::Direction::host_to_guest,frame->serial,d,n-frame->tag.size(),frame->tag)",
         "checkpoint_receive_hash.update","checkpoint_receive_receipt","checkpoint_receiving->insert","checkpoint_received_bytes+=expected","checkpoint_received_serial=frame->serial")
 assert all(s not in fast for s in ("wire::payload(","wire::decode(","ct::Data ",".assign("))
-ordered(wire,"bool checkpoint_guest_frame(","!checkpoint_selected||!checkpoint_guest_auth","Op::chunk","return checkpoint_guest_chunk(d,n)","ct::wire::decode(d,n)")
+ordered(wire,"bool checkpoint_guest_frame(","!checkpoint_selected","ra::pairing::wire::prefix(d,n)","!checkpoint_guest_auth","Op::chunk","return checkpoint_guest_chunk(d,n)","ct::wire::decode(d,n)")
 # Backpressure on a slow connection must not allocate/copy even one chunk
 # until its full reliable span is admissible. Commit offset/serial after ENet.
 chunk=wire[wire.index("bool checkpoint_signed_chunk("):wire.index("bool checkpoint_signed_receive(")]

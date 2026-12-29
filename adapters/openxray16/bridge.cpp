@@ -513,7 +513,7 @@ bool publish_remote_checkpoint_listener(std::uint64_t expected,const lifetime::M
 #endif
 }
 bool append_remote_checkpoint_member(std::uint64_t expected,const lifetime::Mark& listener,const lifetime::Mark& writer_source,
-        const remote_member_auth::CredentialPtr& approved,bool consent)noexcept{
+        const remote_member_auth::CredentialPtr& approved,bool consent,std::uint64_t pending_pair)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     try{
         if(!consent||!remote_checkpoint_listener_current(expected,listener)||!remote_checkpoint_source||
@@ -538,7 +538,7 @@ bool append_remote_checkpoint_member(std::uint64_t expected,const lifetime::Mark
         // This is the actual protected vault readback, route/source, absence
         // of a pending load/sleep/vote/trial and complete active role cohort
         // validation. No source owner is changed on rejection.
-        if(!endpoint->append_attached_checkpoint_member(listener,writer_source,approved,true))return false;
+        if(!endpoint->append_attached_checkpoint_member(listener,writer_source,approved,true,pending_pair))return false;
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
         // Only a successful exact Endpoint append commits our preallocated
         // value roster. No throw/second allocation, nominations/leases,
@@ -548,8 +548,21 @@ bool append_remote_checkpoint_member(std::uint64_t expected,const lifetime::Mark
         return true;
     }catch(...){return false;}
 #else
-    (void)expected;(void)listener;(void)writer_source;(void)approved;(void)consent;return false;
+    (void)expected;(void)listener;(void)writer_source;(void)approved;(void)consent;(void)pending_pair;return false;
 #endif
+}
+std::vector<remote_member_auth::PairingRequest> pending_remote_checkpoint_ip_pairings(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
+    try{return remote_checkpoint_listener_current(expected,listener)?endpoint->pending_checkpoint_ip_pairings(listener):
+        std::vector<remote_member_auth::PairingRequest>{};}catch(...){return {};}
+}
+bool approve_remote_checkpoint_ip_pairing(std::uint64_t expected,const lifetime::Mark& listener,std::uint64_t id,
+        const remote_member_auth::CredentialPtr& member,bool consent)noexcept{
+    try{return consent&&remote_checkpoint_listener_current(expected,listener)&&endpoint->approve_checkpoint_ip_pairing(listener,id,member,true);}
+    catch(...){return false;}
+}
+bool decline_remote_checkpoint_ip_pairing(std::uint64_t expected,const lifetime::Mark& listener,std::uint64_t id,bool consent)noexcept{
+    try{return consent&&remote_checkpoint_listener_current(expected,listener)&&endpoint->decline_checkpoint_ip_pairing(listener,id,true);}
+    catch(...){return false;}
 }
 bool pump_remote_checkpoint_listener(std::uint64_t expected,const lifetime::Mark& listener)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)

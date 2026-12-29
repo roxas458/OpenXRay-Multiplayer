@@ -21,7 +21,7 @@ assert 'host_epoch_owner.hpp' in (r/'tools/patch_openxray.py').read_text()
 # Neither an interrupted immutable-record write nor failed exclusive owner
 # acquisition may convert an unmarked playable world into an unusable
 # marked campaign with no actual native epoch or completed loaded reader.
-order(p,'remote_host_campaign::create','std::unique_ptr<host_epoch::Owner> provisional','dropin_lineage::bind(loaded_lineage,allocated->campaign,true','if(!dropin_local::claim','host_epoch::Owner::acquire','issue_initial','witness_initial_host_connection_epoch','return true;','if(!id)return {}','host_epoch_owner=std::move(provisional)','host_package_directory()!=allocated->transfer','dropin_lineage::encode(*id)')
+order(p,'remote_host_campaign::create','std::unique_ptr<host_epoch::Owner> provisional','dropin_lineage::bind(loaded_lineage,allocated->campaign,true','if(!dropin_local::claim','host_epoch::Owner::acquire','issue_initial','witness_initial_host_connection_epoch','return true;','if(!id){report_save_gate("lineage/private claim or durable epoch");return {};}','host_epoch_owner=std::move(provisional)','host_package_directory()!=allocated->transfer','dropin_lineage::encode(*id)')
 lineage=(a/'dropin_lineage.hpp').read_text()
 order(lineage,'template<class Claim>','!enroll||!claim())return {}','loaded={Kind::marked,configured}')
 # A cold host must accept every transfer directory still within the export

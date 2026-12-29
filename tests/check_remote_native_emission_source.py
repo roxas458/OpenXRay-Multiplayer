@@ -16,7 +16,7 @@ ep=read("net/src/checkpoint_native_load_vote_endpoint.inc")
 impl=read("net/src/checkpoint_native_load_vote_impl.inc")
 ordered(impl,"checkpoint_load_vote_cohort(","checkpoint_attached_current()","checkpoint_source_current()","host->peerCount",
         "checkpoint_listener->peerCount","checkpoint_dialogue_host_ack","CheckpointNativePhase::active","lane.body.role_lifetime_matches",
-        "out.size()!=checkpoint_peers.size()","std::sort(out.begin()")
+        "out.size()+skipped!=checkpoint_peers.size()","std::sort(out.begin()")
 ordered(ep,"Endpoint::checkpoint_native_condition_party()","checkpoint_native_load_vote_active()","checkpoint_load_vote_controls_clear(now)",
         "checkpoint_load_vote_cohort(now)","native_guest_role_current(row.lease)","native_guest_motion::exact_scope",
         "ack->solved.role!=row.role","rows.push_back")
