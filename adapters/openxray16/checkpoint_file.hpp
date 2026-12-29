@@ -45,8 +45,11 @@ inline bool publish(const fs::path& dir,const std::string& slot,const Header& h,
         fs::create_directories(dir);
         std::size_t count=0;std::uintmax_t used=0;
         for(const auto& e:fs::directory_iterator(dir)){
-            const auto leaf=e.path().filename().string();
-            if(e.path().extension()!=".scop"||leaf.compare(0,6,"oxrmp_"))continue;
+            // Compare native path characters; unrelated localized saves must not
+            // require conversion to the active narrow Windows code page.
+            const auto leaf=e.path().filename().native();
+            const auto prefix=fs::path("oxrmp_").native();
+            if(e.path().extension()!=".scop"||leaf.compare(0,prefix.size(),prefix))continue;
             if(++count>=128||!e.is_regular_file())return false;
             const auto len=e.file_size();if(len>cap-used)return false;used+=len;
         }
