@@ -51,7 +51,7 @@ ordered(stock,"host_ruck_roster","retained.stock_counts","stock->m_boxCurr,stock
     "host_ruck_after_server","current->remaining==source.remaining")
 ordered(ledger,"struct HostTransferItem","weapon==other.weapon&&ammo==other.ammo","valid_host_transfer_item",
     "bool(item.weapon)==(item.kind==personal::Kind::weapon)","bool(item.ammo)==(item.kind==personal::Kind::ammo)",
-    "struct HostChild","stock_counts==b.stock_counts","std::optional<Key> start","k.host_ruck&&k.host_ruck->parent",
+    "struct HostChild","stock_counts==b.stock_counts","std::optional<Key> start","bool(k.weapon)!=(k.kind==personal::Kind::weapon)",
     "begin_host_ruck","valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})","valid_host_ruck")
 ordered(registry,"stock_menu_transfer_targets","source->kind,source->weapon,source->outfit,source->ammo",
     "source->outfit,source->weapon,source->ammo","candidate.weapon==target.weapon","candidate.ammo==target.ammo",

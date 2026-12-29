@@ -14,7 +14,7 @@ ordered(transfer,'for (const auto& info_id : m_GiveInfo)','Actor()->TransferInfo
 metadata=read('adapters/openxray16/typed_stock_metadata.hpp')
 assert 'give->size()>story_give_limit' in metadata and 'give->size()>1&&!actions->empty()&&!edges->empty()' in metadata
 assert 'expected_give.insert(expected_give.end(),more_info.begin(),more_info.end())' in metadata and '*g==expected_give' in metadata
-assert 'n.info,n.action,n.disable,n.more_info)' in metadata
+assert 'n.info,n.action,n.disable,n.more_info,n.more_actions)' in metadata
 model=read('adapters/openxray16/typed_stock_quest.hpp')
 assert 'Kind::story_sequence' in model and 'story_give_limit=4' in model and 'd.story_additions' in model
 assert 'after.size()!=before.size()+1+d.story_additions.size()' in model

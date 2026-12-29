@@ -30,7 +30,7 @@ ordered(g,'ordinary_ammo_source(CGameObject&','handoff::generated_name','GetScri
 assert '{personal::Kind::ammo,"se_ammo","cse_alife_item_ammo",11330,11418}' in read(a+'cop_equipment_world_script.hpp')
 w=read(a+'managed_world_drop.hpp')
 ordered(w,'bool(ammo)!=(kind==personal::Kind::ammo)','personal::ammo_type(row)==personal::ammo_type(*ammo)','!weapon&&!ammo&&row.kind==kind',
-        'acquired_ammo','bool(k.ammo)!=(k.kind==personal::Kind::ammo)','k.ammo&&(k.box||(k.host_ruck&&k.host_ruck->parent)','begin_box','k.weapon||k.ammo')
+        'acquired_ammo','bool(k.ammo)!=(k.kind==personal::Kind::ammo)','k.ammo&&(k.ammo->kind!=k.kind','begin_box','valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})')
 ruck=read(a+'managed_stock_ruck.hpp')
 ordered(ruck,'reload_carried_pm','personal::ammo_kind(u.kind)&&u.logical==plan->ammo_before.id','recipe->loaded!=pm_recipe::loaded_ammo(pm_before)',
         'cartridges[n].Load(section,fmj_index)','box->Get(cartridges[n])','entity->a_elapsed=box->m_boxCurr','pm->set_rounds','!remove(*entity,*ammo.ticket)',
@@ -45,8 +45,8 @@ ordered(reg,'value.weapon.reserves=na::reserve_counts','value.ammo_pickup_availa
         'ground_native::begin_pickup','bool(key->ammo)!=ammo','inventory_pickup.emplace','remote_inventory_pickup_step','ground_native::poll_pickup',
         'grant_removed_supply','bag.capture','same_independent_equipment_peers','wp::journal().credited','note_ammo_pickup','native_ammo_pickup=personal::ammo_type(*key.ammo)')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
-ordered(wire,'pickup_weapon,cycle_weapon,pickup_ammo','reserves_known{}','reserve_counts','reserve_boxes','o.ammo_pickup_available&&','native_ammo_count',
-        'expected==reserve_counts(b)','start(sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(ammo){c::put','ack=read(d,n,21)','native_ammo?11:0','known_reserves>1||(!known_reserves&&!primary_extension)','out.value.native_ammo_count')
+ordered(wire,'pickup_weapon,cycle_weapon,pickup_ammo','reserves_known{}','reserve_counts','reserve_boxes','(o.ammo_pickup_available||o.box_ammo_available)&&','native_ammo_count',
+        'expected==reserve_counts(b)','start(typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(ammo){c::put','ack=read(d,n,21)','native_ammo?11:0','known_reserves>1||(!known_reserves&&!primary_extension)','out.value.native_ammo_count')
 ri=read('core/include/oxrmp/remote_native_inventory.hpp')
 ordered(ri,'op==na::Verb::pickup_ammo','deferred','op==na::Verb::pickup_ammo','na::same_reserves(a.weapon,b.weapon)','req.verb==na::Verb::pickup_ammo',
         'if(expected[*idx])return false','expected[*idx]=reply.value.native_ammo_count','expected!=na::reserve_counts(reply.value.weapon)','return same_bag')

@@ -2,19 +2,27 @@
 #include <array>
 #include <string_view>
 namespace oxrmp::stock_shared_turnin {
-// The two authored two-phrase task hand-ins which transfer a single
-// original shared quest PDA before the NPC's terminal info list. No
+// Authored shared quest PDA hand-ins before original terminal info lists.
+// The Azot main-story package is a single ordered three-document exchange. No
 // personal supply, arbitrary Lua selector or caller-provided item ID.
 struct Rule{
     const char* topic;const char* condition;const char* action;const char* item;const char* level;const char* profile;const char* faction;
-    const char* task;std::array<const char*,2> have,lacks,gives;
+    const char* task;std::array<const char*,4> have,lacks,gives;
     unsigned condition_first,condition_last,action_first,action_last;bool paid;
+    std::array<const char*,2> extra_actions{},extra_items{};
+    constexpr bool bundle()const noexcept{return extra_items[0]!=nullptr;}
+    constexpr unsigned item_count()const noexcept{return bundle()?3u:1u;}
+    constexpr const char* terminal()const noexcept{return bundle()?"3":"1";}
+
 };
-inline constexpr std::array<Rule,2> rules{{
+inline constexpr std::array<Rule,3> rules{{
     {"zat_b22_barmen_about_vampire_actor4","dialogs_zaton.zat_b22_actor_has_proof","dialogs_zaton.zat_b22_transfer_proof","zat_b22_medic_pda","zaton","zat_a2_stalker_barmen","stalker","zat_b38_disappearance_stalkers",
      {"zat_b38_disappearance_stalkers_tell_barmen_about_medic_give","zat_b22_actor_has_proof"},{"zat_b22_medic_story_talked","zat_b22_barmen_gave_reward"},{"zat_b22_barmen_gave_reward",nullptr},1592,1594,1596,1598,true},
     {"jup_b6_scientist_biochemist_anomalous_plant","dialogs_jupiter.actor_has_plant","dialogs_jupiter.actor_relocate_plant","jup_b206_plant","jupiter","jup_b6_scientist_biochemist","ecolog","jup_b206_anomalous_grove",
-     {nullptr,nullptr},{"jup_b6_scientist_biochemist_anomalous_plant_done",nullptr},{"jup_b206_anomalous_grove_done","jup_b6_scientist_biochemist_anomalous_plant_done"},246,248,250,252,false}
+     {nullptr,nullptr},{"jup_b6_scientist_biochemist_anomalous_plant_done",nullptr},{"jup_b206_anomalous_grove_done","jup_b6_scientist_biochemist_anomalous_plant_done"},246,248,250,252,false},
+    {"jup_b217_stalker_tech_main_info","dialogs_jupiter.jupiter_a9_actor_has_all_mail_items","dialogs_jupiter.actor_relocate_conservation_info","jup_a9_conservation_info","jupiter","jup_b217_stalker_tech","stalker","jup_a9_way_to_pripyat_tech",
+     {"zat_b107_evacuation_info_full",nullptr},{"jup_b217_stalker_tech_main_info_done",nullptr},{"jup_b217_stalker_tech_main_info_done","jup_a9_tech_way_info","jup_a9_tech_conservation_info","jup_b217_stalker_tech_minor_info_done"},
+     17,19,157,159,false,{"dialogs_jupiter.actor_relocate_power_info","dialogs_jupiter.actor_relocate_way_info"},{"jup_a9_power_info","jup_a9_way_info"}}
 }};
 inline const Rule* find(std::string_view topic){for(const auto& r:rules)if(topic==r.topic)return &r;return nullptr;}
 }

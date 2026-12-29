@@ -55,10 +55,10 @@ ordered(visual,'class IdleHeld final','ArmsAsset arms_assets[]','Arms::unarmored
         'bag::stock_family(stock->family)','*slot!=std::uint8_t(stock->slot)','na::magazine_capacity(item)',
         'equal(name,"hud",a->hud)','equal(arms->section,"visual",arms->model)','equal(arms->section,"ancor_0","lead_gun")',
         'equal(a->hud,"item_visual",a->model)','equal(a->hud,"anm_idle",a->idle)','item.rounds==0','"anm_idle_empty"',
-        'hands_position_16x9','item_position','if(aiming||transitioning)','nw::private_fixed_scope(section)','aim_recipe(*a,name,wide)','if(aiming)','if(!empty)','out.hands_cycle+="_aim"','equal(a->hud,"anm_idle_aim"','motion.moving&&motion.stance==native_solved_body::Stance::standing',
+        'hands_position_16x9','item_position','if(aiming||transitioning)','nw::private_fixed_scope(section)','aim_recipe(*a,name,wide)','if(aiming)','if(!empty)','out.hands_cycle+="_aim"','equal(a->hud,"anm_idle_aim"','hud::sprinting(motion)','section==S::svd||section==S::svu','anm_idle_sprint','anm_idle_sprint_empty','hud::moving(motion)&&motion.stance==native_solved_body::Stance::standing',
         'out.hands_cycle+= "_moving"','"anm_idle_moving"','*alias!=out.hands_cycle',
         '"anm_idle_moving_empty"','bag::trim(opened->substr(comma+1))!=a->opened','out.item_cycle=out.hands_cycle',
-        'motion.moving&&bag::installed_value(a->hud,"anm_idle_moving_crouch")',
+        'hud::moving(motion)&&bag::installed_value(a->hud,"anm_idle_moving_crouch")',
         'anim.LL_GetMotionDef(motion)','def->flags&esmStopAtEnd','anim.partitions().count()',
         'anim.PlayCycle(part,motion,mixing,nullptr,nullptr)','blend->Callback||blend->CallbackParam||blend->stop_at_end','FS.exist(file,"$game_meshes$",exact_file)','renderer_->model_Create(path)',
         'model.visual->dcast_PKinematicsAnimated()','LL_GetBoneVisible','LL_SetBoneVisible','LL_GetBoneVisible',
@@ -109,15 +109,14 @@ ordered(render,'class Root final:public IRenderable','data_.hud=true','data_.pRO
         'image.renderer->add_Visual(context_id,image.root,image.models[i],matrix)')
 scene=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
 ordered(scene,'remote_held_hud::IdleHeld held_hud_','const auto& motion_body=exact->body.sample',
-        'movement_allowed()&&input_.held_hud_presentation()','motion_body&&motion_body->grounded',
-        '!motion_body->jumping','motion_body->body.health','inventory->jacket_known&&inventory->jacket_active','subscribe_checkpoint_native_bag(*own)',
+        'remote_native_held_hud::has_native_motion(*motion_body)','movement_allowed()','input_.held_hud_presentation(signed_locomotion)','remote_native_held_hud::motion_current(*motion_body)','remote_native_held_hud::sprinting(*motion_body)','inventory->jacket_known&&inventory->jacket_active','subscribe_checkpoint_native_bag(*own)',
         'checkpoint_native_inventory_idle_hud_view(*own)','presented&&held_hud_.suppress_optic(*presented)',
-        'input_.precision_held()&&!leaving_optic','checkpoint_native_inventory_optic_view(*own)','installed_fov(*held,g_fov)',
-        'if(held_context&&presented)','input_.precision_held()&&!leaving_optic','!aiming&&!installed_optic',
+        'input_.precision_held()&&!leaving_optic&&!native_sprint','checkpoint_native_inventory_optic_view(*own)','installed_fov(*held,g_fov)',
+        'if(held_context&&presented)','input_.precision_held()&&!leaving_optic&&!native_sprint','!aiming&&!installed_optic',
         'aiming&&installed_optic&&!remote_native_optic::fixed_scope(presented->weapon)',
         'held_hud_.prepare(level_,*presented,*actual,*motion_body,aiming)',
         'void OnFrame()override','held_hud_.disarm()','void OnRender()override','render_frame_==Device.dwFrame',
-        'remote_held_hud::Scope held_graph(movement_allowed()&&input_.held_hud_presentation()?held_hud_.image()',
+        'remote_held_hud::Scope held_graph(movement_allowed()&&input_.held_hud_presentation(held_hud_.signed_locomotion())?held_hud_.image()',
         'GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();',
         'if(!renderer_.finish_render())','if(held_graph.armed())std::abort()','held_graph.drained()',
         'void clear()noexcept','renderer_.finish_render()','held_hud_.clear()','camera_scene_.clear()','renderer_.clear()')
@@ -125,10 +124,29 @@ view=read('adapters/openxray16/managed_view_input.hpp')
 ordinary=view.split('bool ordinary_hud_presentation()')[1].split('bool idle_presentation()')[0]
 assert '!pending_jump_' in ordinary and '!keys_[precision]' in ordinary and '!keys_[jump]' in ordinary and '!sprint_latched_' in ordinary
 assert 'keys_[forward]' not in ordinary and 'keys_[crouch_left]' not in ordinary
-assert 'ordinary_hud_presentation()' in read('tests/managed_view_input.cpp')
-held_gate=view.split('bool held_hud_presentation()')[1].split('bool ordinary_hud_presentation()')[0]
+assert 'ordinary_hud_presentation()' in read('tests/managed_view_input.cpp') and 'held_hud_presentation(true)' in read('tests/managed_view_input.cpp')
+held_gate=view.split('bool held_hud_presentation(bool solved_locomotion=false)')[1].split('bool ordinary_hud_presentation()')[0]
 assert '!pending_jump_' in held_gate and '!keys_[jump]' in held_gate and '!keys_[sprint]' in held_gate and '!sprint_latched_' in held_gate
-assert '!keys_[precision]' not in held_gate
+assert '!keys_[precision]' not in held_gate and 'solved_locomotion||' in held_gate
+solved=read('core/include/oxrmp/native_solved_body.hpp')
+ordered(solved,'enum class HudMotion:std::uint8_t {unknown,idle,moving,sprint}',
+        'HudMotion hud_motion=HudMotion::unknown','a.hud_motion==b.hud_motion','valid_hud_motion',
+        's.hud_motion==HudMotion::moving','return s.moving','s.hud_motion==HudMotion::sprint',
+        's.moving&&s.grounded&&!s.jumping&&!s.at_wall&&s.stance==Stance::standing','if(!valid_hud_motion(s))',
+        'std::uint8_t(s.hud_motion)<<5','flags>127','s.hud_motion=HudMotion((flags>>5)&3)')
+controller=read('adapters/openxray16/native_guest_motion_actor.inc').split('HostController::observe')[1]
+ordered(controller,'oxrmp_active_guest_body_facts','GetVelocity(velocity)','a.mstate_real=','a.mstate_real|=mcSprint',
+        'CEntity::SEntityState hud_state','a.g_State(hud_state)','hud_state.bSprint?H::sprint:a.AnyMove()?H::moving:H::idle',
+        'return SolvedBody{','facts.body_step,hud_motion')
+ordered(read('adapters/openxray16/native_guest_managed_frame.inc'),'solved_body_observation','active_sample_->step!=step',
+        'native_solved_body::Sample sample','sample.hud_motion=s.hud_motion')
+ordered(read('net/src/native_solved_body_endpoint.inc'),'ns::Frame frame','frame.sample->hud_motion=ns::HudMotion::unknown','ns::wire::encode(frame)')
+ordered(presentation,'has_native_motion','valid_hud_motion(s)','HudMotion::unknown','motion_current','s.body.health',
+        'has_native_motion(s)||(s.grounded&&!s.jumping)','sprinting','HudMotion::sprint','moving','HudMotion::moving:s.moving')
+stock_actor=stock('xrGame/Actor_Weapon.cpp')
+ordered(stock_actor,'BOOL CActor::g_State','state.bJump = !!(mstate_real & mcJump)','state.bCrouch = !!(mstate_real & mcCrouch)',
+        'state.bSprint = !!(mstate_real & mcSprint)')
+assert 'bool AnyMove() { return (mstate_real & mcAnyMove) != 0; }' in stock('xrGame/Actor.h')
 ordered(visual,'void update_aim','Device.dwFrame-aim_frame_>1','position.mul(aim_factor_)','rotation.mul(aim_factor_)',
         'offset.rotateX(rotation.x)','axis.rotateY(rotation.y)','offset.mulA_43(axis)','axis.rotateZ(rotation.z)',
         'offset.translate_over(position)','camera.mulB_43(offset)','Device.fTimeDelta/layout.aim->seconds',
@@ -179,6 +197,8 @@ hud=stock('xrGame/HudItem.cpp')
 ordered(hud,'bool CHudItem::TryPlayAnimIdle()','if (st.bSprint)','if (pActor->AnyMove())',
         'if (!st.bCrouch && isHUDAnimationExist("anm_idle_moving"))','PlayAnimIdleMoving()',
         'if (st.bCrouch && isHUDAnimationExist("anm_idle_moving_crouch"))','PlayAnimIdleMovingCrouch()','return false;')
+ordered(pistol,'void CWeaponPistol::PlayAnimIdleSprint()','if (iAmmoElapsed == 0)','"anm_idle_sprint_empty"','inherited::PlayAnimIdleSprint()')
+ordered(hud,'void CHudItem::PlayAnimIdleSprint()','WhichHUDAnimationExist("anm_idle_sprint"','PlayHUDMotion(anim_name','PlayHUDMotion("anm_idle"')
 assert 'CWeaponHPSA : public CWeaponPistol' in stock('xrGame/WeaponHPSA.h')
 import re
 assets_pattern=r'\{S::(\w+),"(\w+)",R"\(([^"]+)\)","(\w+)",(nullptr|"\w+"),(\d),(\d),(\d)\}'
@@ -196,7 +216,7 @@ ordered(provider,'control_inertion(const Reader& r,const char* s)','r.present(s,
 ordered(stock('xrCore/xr_ini.cpp'),'bool _parse(pstr dest, pcstr src)','if (isspace((u8)*src))','*dest++ = *src++','float CInifile::r_float','return float(atof(C));')
 ordered(stock('xrGame/CustomOutfit.cpp'),'player_hud_section','g_player_hud->load(pSettings->r_string(cNameSect(), "player_hud_section"))','g_player_hud->load_default()')
 assert 'load_default() { load("actor_hud_05"); }' in stock('xrGame/player_hud.h')
-print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn or independently proven worn grounded solved receipt, original separate stock hands/item/idle/movement/paid finite reload and discharge/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
+print('REMOTE_ORIGINAL_IDLE_HUD_SOURCE_OK exact own held unworn or independently proven worn signed native idle/moving/sprint/airborne solved receipt, original separate stock hands/item/idle/movement/sprint/paid finite reload and discharge/anchor, actual prepared main HUD pass and drained graph; no local gameplay')
 
 # Optional original user archive check; no game data is copied into the repo.
 if len(sys.argv)>2:
@@ -227,6 +247,9 @@ if len(sys.argv)>2:
         assert base['hud']==hud and h['item_visual']==model and h['anm_idle']==idle and h['attach_place_idx']=='0',section
         assert (scope,silencer,launcher)==tuple(base[k] for k in ('scope_status','silencer_status','grenade_launcher_status')),section
         assert h['anm_idle_moving']==idle+'_moving' and 'anm_idle_moving_crouch' not in h,section
+        sprint=idle+('_moving' if section in ('svd','svu') else '_sprint')
+        assert h['anm_idle_sprint']==sprint,section
+        assert 'anm_idle_jump' not in h and 'anm_idle_fall' not in h,section
         inertia=base.get('control_inertion_factor','1')
         suffixed+=inertia.endswith('f')
         assert re.fullmatch(r'[0-9]+(?:\.[0-9]+)?f?',inertia) and .01<=float(inertia[:-1] if inertia.endswith('f') else inertia)<=100
@@ -252,9 +275,10 @@ if len(sys.argv)>2:
             assert [v.strip() for v in h['anm_shot_l'].split(',')]==[stem+'_shoot',stem+'_open'],section
             assert [v.strip() for v in h['anm_idle_empty'].split(',')]==[idle,opened.strip('"')],section
             assert [v.strip() for v in h['anm_idle_moving_empty'].split(',')]==[idle+'_moving',opened.strip('"')],section
+            assert [v.strip() for v in h['anm_idle_sprint_empty'].split(',')]==[sprint,opened.strip('"')],section
         else: assert opened=='nullptr',section
         for key in ['hands_position','hands_orientation','hands_position_16x9','hands_orientation_16x9','item_position','item_orientation']:
             vec=[float(x) for x in h[key].split(',')]
             assert len(vec)==3 and (sum(v*v for v in vec)<=4 if 'position' in key else max(map(abs,vec))<=720),section
     assert suffixed==8
-    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 19 closed display sets, local transforms, addon status and class-specific idle/movement; no retail assets included')
+    print('PRIVATE_COP_IDLE_PRESENTATION_ORACLE_OK all 19 closed display sets, local transforms, addon status and class-specific idle/movement/sprint; no retail assets included')

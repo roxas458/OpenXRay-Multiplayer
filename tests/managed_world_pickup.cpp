@@ -195,6 +195,8 @@ int main(){
     CHECK(!p::same(*mixed_key,invalid_mixed));
     invalid_mixed=*mixed_key;invalid_mixed.box->remaining[1].state->local_upgrades.clear();
     CHECK(!p::same(*mixed_key,invalid_mixed));
+    invalid_mixed=*mixed_key;invalid_mixed.box->remaining[1].state->stock_counts=std::array<std::uint32_t,4>{{3,8,3,90}};
+    CHECK(!p::same(*mixed_key,invalid_mixed));
     j.removing(&registry,90);CHECK(j.state(*mixed_key,now)==p::Status::recovery);j.reset_world();
     mixed_key=j.begin_box(mixed,now);CHECK(mixed_key);
     j.removing(&registry,73);CHECK(j.server_returned(*mixed_key,true,now));
@@ -280,6 +282,33 @@ int main(){
         j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now)&&j.host_detach(*receipt,true,now));
         j.destroying(&scene,73,&object);CHECK(j.complete_removal(*receipt,true,now)&&!j.claim(stale,bag.mark(),now));
         CHECK(j.claim(*receipt,bag.mark(),now)&&j.credited(*receipt,now)&&!j.credited(*receipt,now));
+    }
+    // A real native container or dead inventory source is distinct from
+    // actor0 and loose public ground. Every closed admitted typed descriptor
+    // receives precisely one credit after actual roster removal and detach.
+    for(const auto& spec:native_weapon::private_specs){
+        personal::Item row{1,personal::Kind::weapon,1,1000,1};
+        row.native_weapon=native_weapon::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+        CHECK(personal::exact_pm_condition(row,.8f));
+        auto typed=box;typed.kind=row.kind;typed.weapon=row;typed.cop_gear_alias=true;
+        const auto key=j.begin_box(typed,now);CHECK(key&&key->weapon==typed.weapon);
+        auto wrong=*key;++wrong.weapon->rounds;
+        CHECK(!j.claim(*key,bag.mark(),now)&&!j.box_detach(wrong,true,now));
+        j.removing(&registry,73);CHECK(j.server_returned(*key,true,now)&&j.box_detach(*key,true,now));
+        j.destroying(&scene,73,&object);CHECK(j.complete_removal(*key,true,now));
+        CHECK(!j.claim(wrong,bag.mark(),now)&&j.claim(*key,bag.mark(),now)&&j.credited(*key,now)&&!j.credited(*key,now));
+    }
+    for(const auto type:native_weapon::private_cartridges){
+        personal::Item row{1,personal::Kind::ammo,3,1000,0};row.native_ammo=type;
+        auto typed=box;typed.kind=row.kind;typed.ammo=row;typed.cop_gear_alias=true;
+        auto dead=typed_host;dead.parent=103;dead.graph=19;
+        typed.box.reset();typed.host_ruck=std::make_shared<const p::HostRuck>(dead);
+        const auto key=j.begin_corpse_ruck(typed,now);CHECK(key&&key->ammo==typed.ammo);
+        auto wrong=*key;++wrong.ammo->count;
+        CHECK(!j.claim(*key,bag.mark(),now)&&!j.host_detach(wrong,true,now));
+        j.removing(&registry,73);CHECK(j.server_returned(*key,true,now)&&j.host_detach(*key,true,now));
+        j.destroying(&scene,73,&object);CHECK(j.complete_removal(*key,true,now));
+        CHECK(!j.claim(wrong,bag.mark(),now)&&j.claim(*key,bag.mark(),now)&&j.credited(*key,now)&&!j.credited(*key,now));
     }
     // Separate actual corpse owner identity, not actor0 and not an
     // inventory_box. Ordinary source cannot claim it as a different parent.

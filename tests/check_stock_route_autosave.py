@@ -20,6 +20,13 @@ assert 'M_CHANGE_LEVEL' not in n and 'OnReceiveInfo' not in n and 'TransferInfo(
 for token in ('RemoteEscrow','remote_capture_required','observe_remote_capture','confirm_remote_retirement','remote_capture_ready'):
     assert token in h and token in (save+n),token
 assert n.index('before->save->Action(')<n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('after->reply->Action(')
+assert n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('pending_paid.emplace(PaidPending{')<n.index('bool try_paid_member(')
+for token in ('receipt.offer().base==pending.saved','old.scope.lease_life.alive()','scope.lease_life.same_retirement_origin','amount!=old.money',
+              'currency::managed_observed_wallet_available','currency::managed_observed_wallet_reward','member_after.money=*amount-paid_fee',
+              'npc_after.money+=paid_fee','*host_after==*story_before','current.claimed=true','current.fee()||current.fault','paying_action=&payment'):
+    assert token in n,token
+assert 'stock_route_autosave::paid_action(action.c_str()' in patch and 'if (oxrmp_fee>0) continue' in patch
+assert 'stock_route_autosave::observe_remote_wallet(image.durable.member.key,member->state.money)' in save
 assert 'remote_binding_current(selected,true)' in n and 'remote_binding_current(selected,false)' in n and 'exact_info_append' in n
 assert 'cop_resource("$game_config$",guide_logic_path,guide_logic_pin)' in n
 assert 'exact_remote_close(*g_actor,*guide)' in n and n.count('binding::exact_stop_talk')==2
@@ -65,5 +72,16 @@ if args.private_input:
         assert len(logic)==2173 and hashlib.sha1(logic).hexdigest()=='f154124a7faee1a5bc4cd6912a361dc8a77edec6'
         assert b'{+jup_b43_teleport_actor_from_pripyat_to_jupiter} sr_idle@from_pripyat_to_jupiter' in logic
         assert b'=teleport_actor(pri_teleport_actor_from_pripyat_to_jupiter_walk:pri_teleport_actor_from_pripyat_to_jupiter_look)' in logic
-    print('PRIVATE_COP_TRAVEL_AUTOSAVE_OK',len(rules),'original choices, one exact free remote continuation, runtime untested')
+        paid=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_pripyat"]')
+        rows={q.get('id'):q for q in paid.findall('phrase_list/phrase')}
+        assert rows['11'].findtext('precondition')=='dialogs_jupiter.jup_b43_actor_has_5000_money' and rows['12'].findtext('precondition')==rows['11'].findtext('precondition')
+        assert rows['13'].findtext('precondition')=='dialogs_jupiter.jup_b43_actor_do_not_has_5000_money'
+        assert [x.text for x in rows['11'].findall('next')]==['111'] and [x.text for x in rows['12'].findall('next')]==['121']
+        assert [x.text for x in rows['111'].findall('action')]==['dialogs_jupiter.pay_cost_to_guide_to_pripyat','dialogs.break_dialog']
+        assert rows['111'].findtext('give_info')=='jup_b43_teleport_actor_from_jupiter_to_pripyat'
+        assert b'=teleport_actor(jup_teleport_actor_from_jupiter_to_pripyat_walk:jup_teleport_actor_from_jupiter_to_pripyat_look)' in logic
+        jupiter=sr.read('scripts/dialogs_jupiter.script')
+        assert b'dialogs.relocate_money_from_actor(first_speaker, second_speaker, 5000)' in jupiter[35589:35667]
+        assert b'actor:transfer_money(num, victim)' in wrappers[14794:15063]
+    print('PRIVATE_COP_TRAVEL_AUTOSAVE_OK',len(rules),'original choices, free and exact paid remote continuation, runtime untested')
 print('STOCK_ROUTE_AUTOSAVE_SOURCE_OK verified stock writer feedback precedes advancing original route dialogue')

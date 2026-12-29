@@ -77,6 +77,12 @@ bool CGameObject::OXRMP_StockInfoCallback()const noexcept{
     return oxrmp::stock_actor_info_callback::review(it->second.OXRMP_CallbackFunctor(),it->second.OXRMP_CallbackReceiver(),
         const_cast<CGameObject*>(this)->GetScriptBinderObject(),OXRMP_ExistingLuaGameObject());
 }
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+namespace oxrmp::stock_route_autosave {
+bool try_paid_member(const checkpoint_transfer::NativeReceipt&,const guest_story::Book::Ticket&,const guest_story::Book::Witness&,
+                     const guest_story::Scope&,const personal_currency::native::WalletRead&)noexcept;
+}
+#endif
 namespace oxrmp::typed_stock_quest::native {
 namespace {
 using guest_story::Scope;
@@ -1221,7 +1227,9 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             if(!stock_phrase.empty()||callback!=rule->condition||!g_actor||!canonical_contact||!stock_story_queue_idle(*g_actor))return {};
             const auto checked=stock_shared_turnin::inspect(*rule,*g_actor,*canonical_contact);
             if(!checked)return {};
-            identity="stock_shared_turnin:"+std::to_string(canonical_contact->ID())+":"+std::to_string(checked->item_id);return true;
+            identity="stock_shared_turnin:"+std::to_string(canonical_contact->ID());
+            for(const auto& unit:checked->units)identity+=":"+std::to_string(unit.item_id);
+            return true;
         }
 #endif
         if(const auto* stock=stock_campaign_custody::find(callback,stock_topic,stock_phrase)){
@@ -1506,23 +1514,27 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!name.c_str()||!seen.insert(name.c_str()).second||(topic&&*topic!=name.c_str()))continue;
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
-        if(std::string_view(name.c_str())==stock_route_autosave::remote_topic){
+        if(stock_route_autosave::remote_route(name.c_str())){
+            const bool paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic;
             // Dedicated genuine free departure: display original localized
             // lines only. The stock save + silent terminal helper are not
             // treated as a synthetic passive graph or generic info write.
             if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
-               !stock_route_autosave::remote_available(*contact_match->object))continue;
-            sd::Graph graph{std::string(stock_route_autosave::remote_topic),"",0,{},{},{},{}};
-            bool labels=true;
-            for(const auto* id:{"0","1","11","12"}){
+               (paid&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||*wallet<stock_route_autosave::paid_fee))||
+               !stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet))continue;
+            sd::Graph graph{std::string(name.c_str()),"",0,{},{},{},{}};
+            bool labels=true;std::set<std::string> eligible;
+            const std::vector<const char*> actual_ids=paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
+            for(const auto* id:actual_ids){
                 auto key=graph.id+"_"+id;const auto text=StringTable().translate(key.c_str());
                 auto label=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
                 if(!text.c_str()||text==key.c_str()||!valid_dialogue_label(label)){labels=false;break;}
                 const std::string_view row=id;
-                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:sd::Strings{},false});
+                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
+                eligible.insert(id);
             }
             if(!labels)continue;
-            sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},{"0","1","11","12"},{},{},npc_label};
+            sd::Frame frame{proof,std::move(graph),*view,{*gb,*hb,npc_cash},std::move(eligible),{},{},npc_label};
             frame.registry_source=xml.m_xml_file_name;frame.stock_remote_route=true;
             if(sd::valid(frame)&&(other_topics||topic))departure_routes.push_back({std::move(frame),g_actor,{},npc_label,community});
             continue;
@@ -2933,11 +2945,14 @@ bool recheck_handoff_source(const DeferredHandoff& p,const gs::HostActorView& ho
 }
 bool registered_wallet_contact(const guest_story::Scope& s,const typed_stock_quest::Scope& expected,CActor& member)noexcept{
     try{
-        if(expected.script!=script_dialogue::Person::vano||expected.story!=INVALID_STORY_ID||expected.registry_identity||
+        const bool vano=expected.script==script_dialogue::Person::vano&&!expected.registry_identity;
+        const bool paid_guide=script_dialogue::is_generic(expected.script)&&expected.registry_identity;
+        if((!vano&&!paid_guide)||expected.story!=INVALID_STORY_ID||
            !tq::valid(expected)||!guest_story::valid(s)||!script_read_window(s)||s.actor!=&member||member.ID()!=s.native_actor||
            expected.context.epoch!=s.session||expected.context.generation!=s.generation||!(expected.context.world==s.world))return false;
         const auto live=contact(member,expected.context,s,true);
-        if(!live||live->simulation||live->script!=expected.script||live->registry_identity!=expected.registry_identity)return false;
+        if(!live||live->simulation||live->script!=expected.script||live->registry_identity!=expected.registry_identity||
+           (paid_guide&&!stock_route_autosave::paid_wallet_contact(s,*live->object)))return false;
         const tq::Scope exact{expected.context,s.peer,s.native_actor,s.native_client,live->object->ID(),
             live->object->story_id(),live->agent,s.member.player(),s.lease_life,s.actor_life,s.scene_life,s.owner_life,
             live->object,s.actor,s.native_owner,visit_identity(s),live->script,live->registry_identity};
@@ -3226,7 +3241,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                 exclusive.clean()&&tq::valid(bound)&&g_actor==inspected->story&&Level().Objects.net_Find(bound.npc)==bound.contact;
             if(!accepted||step->quest||step->passive_close||step->resume||step->universal_choice||step->inquiry_choice){visit.clear();return {Status::stale,{},{},{},{}};}
             if(step->stock_route_choice){
-                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact)))return {Status::stale,{},{},{},{}};
+                const auto money=inspected->frame.bags.guest.custody?inspected->frame.bags.guest.custody->money:std::nullopt;
+                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money))return {Status::stale,{},{},{},{}};
                 // The genuine member speech is accepted, not a committed
                 // world effect. Old authority will retire on the deferred
                 // stock save; no invented completion receipt on old lease.
@@ -3338,7 +3354,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             if(!rule||!managed_visit||!remote_bag_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
                !original_request||!original_request->live(native_guest_motion::millis())||original_request->request().verb!=native_guest_dialogue::Verb::choose||
                !original_request->lease().body_lifetime().same(proof.scope.lease)||!admitted||!admitted->actor||!script_read_window(admitted->scope)||
-               admitted->scope.role!=guest_story::Role::managed_host_participant||handoff()||step->resume||proof.definition.phrase!="1"||
+               admitted->scope.role!=guest_story::Role::managed_host_participant||handoff()||step->resume||proof.definition.phrase!=rule->terminal()||
                !registry_task_sources_installed()||!g_actor||g_actor!=terminal.story||!stock_story_queue_idle(*g_actor)||!exclusive.clean()||
                (rule->paid&&(!remote_wallet_read||!proof.bags.guest.wallet_settlement))){
                 gate().deny_unstarted(*receipt);return {Status::personal_effect_unavailable,{},{},{},{}};
@@ -3348,10 +3364,14 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
                 stock_shared_turnin::inspect(*rule,*g_actor,*target->object):std::nullopt;
             const auto before=canonical_info_rows(*g_actor);
             if(!source||!before){gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};}
-            const Item expected{source->item_id,source->item,source->condition};
+            std::vector<Item> expected;
+            for(const auto& unit:source->units)expected.push_back({unit.item_id,unit.item,unit.condition});
             const auto* v=source->graph->m_PhraseGraph.vertex("0");
             const auto* action=v&&v->data()?v->data()->GetScriptHelper():nullptr;
-            if(!action||!exclusive.clean()){gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};}
+            CPhraseDialog actual;actual.Load(shared_str(topic.c_str()));
+            if(!action||!metadata::loaded_graph(actual,inspected->frame.graph)||actual.get_sd()!=source->graph||!exclusive.clean()){
+                gate().deny_unstarted(*receipt);return {Status::stale,{},{},{},{}};
+            }
             handoff().emplace(DeferredHandoff{terminal,std::move(inspected->frame),*receipt,original_request->lease(),original_request->request(),
                 exact,std::move(step->selected),std::move(step->npc_reply),Clock::now()+tq::handoff_timeout});
             handoff()->remote=true;handoff()->shared=std::move(source);handoff()->shared_before=before;
@@ -3706,6 +3726,8 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
             else if(handoff()->shared){
                 auto& p=*handoff();const auto& source=*p.shared;
                 const auto result=stock_shared_turnin::observe(source);
+                std::vector<Item> selected;
+                for(const auto& unit:source.units)selected.push_back({unit.item_id,unit.item,unit.condition});
                 if(result==stock_shared_turnin::Result::pending&&exclusive.clean())return;
                 const auto gb=bag(*actor,&host->scope);const auto hb=g_actor&&g_actor==p.terminal.story?bag(*g_actor):std::nullopt;
                 const auto& s=host->scope;
@@ -3719,7 +3741,7 @@ void poll_handoff(Endpoint& endpoint,const observer_control::Lease& lease,const 
                 }else if(!stock_story_queue_idle(*g_actor)){
                     return; // physical take receipt exists; wait for its original stock queue to drain
                 }else if(!gate().claim_shared_handoff(p.receipt,fresh,*journal,{*gb,*hb,old.bags.counterparty},
-                           Item{source.item_id,source.item,source.condition},Clock::now())){
+                           selected,Clock::now())){
                     fail_handoff();
                 }else{
                     p.terminal.proof.bags={*gb,*hb,old.bags.counterparty};
@@ -3964,6 +3986,10 @@ bool conversation_update_remote(Endpoint& endpoint,const checkpoint_transfer::Na
             conversation_cancel_managed(lease);return false;
         }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        // A selected paid guide route owns no old role after its verified
+        // pre-fee common save. Only this fresh exact admitted member scope
+        // and wallet reader can rebind and settle the original fee.
+        if(wallet&&stock_route_autosave::try_paid_member(receipt,ticket,exact_receipt,*scope,wallet))return true;
         // Actual native task manager earned this amount only after its
         // original successful condition and suppressed its actor-zero
         // currency relocation. Wait for the real canonical COMPLETED root,

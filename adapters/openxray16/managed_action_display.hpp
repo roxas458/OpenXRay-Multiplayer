@@ -1,7 +1,24 @@
 ﻿#pragma once
 #include "managed_action_panel.hpp"
 #include "observer_action_display.hpp"
+#include "xrEngine/xr_level_controller.h"
 namespace oxrmp::managed_action_display {
+// P is the original CoP active-jobs/PDA default. Preserve it and any
+// rebound stock action; use an unbound fallback for this explicit pickup.
+inline int native_weapon_pickup_key()noexcept{
+    for(int key:{SDL_SCANCODE_P,SDL_SCANCODE_HOME,SDL_SCANCODE_KP_MULTIPLY})
+        if(GetBindedAction(key)==kNOTBINDED)return key;
+    return -1;
+}
+inline const char* native_weapon_pickup_hint(bool ru){
+    switch(native_weapon_pickup_key()){
+    case SDL_SCANCODE_P:return journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");
+    case SDL_SCANCODE_HOME:return journal_view::tr(ru,"Home: pick up visible supported weapon",u8"Home: подобрать видимое оружие");
+    case SDL_SCANCODE_KP_MULTIPLY:return journal_view::tr(ru,"Num *: pick up visible supported weapon",u8"Num *: подобрать видимое оружие");
+    default:return journal_view::tr(ru,"Free P, Home or Num * binding for weapon pickup",u8"Освободите P, Home или Num * для подбора оружия");
+    }
+}
+
 // tr() supplies a non-owning C string. Append on the std::string itself;
 // a literal + tr() subexpression would be invalid pointer arithmetic.
 inline std::string& append_field(std::string& text,const char* value){
@@ -37,9 +54,9 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         text=journal_view::tr(ru,"Weapon switched (actual native slot)",u8"Оружие сменено (штатный слот)");
     else if(verb==na::Verb::cycle_weapon_mode&&view->status==na::Status::applied&&view->native_weapon_mode)
         text=journal_view::tr(ru,"Original weapon mode selected (host confirmed)",u8"Режим оружия выбран (подтверждён хостом)");
-    else if(verb==na::Verb::pickup_ammo&&view->status==na::Status::applied&&view->native_ammo_pickup!=native_weapon::Ammo::none)
+    else if((verb==na::Verb::pickup_ammo||verb==na::Verb::take_box_ammo)&&view->status==na::Status::applied&&view->native_ammo_pickup!=native_weapon::Ammo::none)
         text=journal_view::tr(ru,"Ammunition acquired",u8"Боеприпасы получены");
-    else if(verb==na::Verb::pickup_weapon&&view->status==na::Status::applied&&view->native_weapon_pickup)
+    else if((verb==na::Verb::pickup_weapon||verb==na::Verb::take_box_weapon)&&view->status==na::Status::applied&&view->native_weapon_pickup)
         text=journal_view::tr(ru,"Weapon picked up (actual private custody)",u8"Оружие подобрано (личный рюкзак подтверждён)");
     else if(verb==na::Verb::activate_jacket&&view->status==na::Status::applied&&view->native_jacket_activate)
         text=journal_view::tr(ru,"Novice outfit equipped",u8"Куртка новичка надета");
@@ -95,7 +112,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     if(view->shared_quest_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: take shared quest item",u8"F: подобрать общий квестовый предмет");}
     else if(view->capabilities&na::pickup_medkit_cap){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"F: pick up nearby medkit",u8"F: подобрать аптечку рядом");}
     if(view->ammo_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"G: pick up visible ammo box",u8"G: подобрать видимую коробку патронов");}
-    if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
+    if(view->weapon_pickup_available){if(!help.empty())help+=" | ";help+=remote_native?native_weapon_pickup_hint(ru):journal_view::tr(ru,"P: pick up visible supported weapon",u8"P: подобрать видимое оружие");}
     const auto spacing=std::max(14.f,font->CurrentHeight_()+3.f);
     if(!help.empty())line(std::move(help),top+spacing);
     std::string supplies;
@@ -106,7 +123,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
     std::string boxes;
     if(view->capabilities&na::take_box_medkit_cap)boxes=journal_view::tr(ru,"V: take nearby box medkit",u8"V: взять аптечку из ящика рядом");
     if(view->capabilities&na::take_box_bandage_cap){if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"M: take nearby box bandage",u8"M: взять бинт из ящика рядом");}
-    if(!boxes.empty()||view->box_mask){
+    if(!boxes.empty()||view->box_mask||view->box_weapon_available||view->box_ammo_available){
         if(!boxes.empty())boxes+=" | ";boxes+=journal_view::tr(ru,"Use: inspect container",u8"Действие: обыск контейнера");
         line(std::move(boxes),top+3.f*spacing);
     }

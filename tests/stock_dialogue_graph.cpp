@@ -67,6 +67,19 @@ int main(){
         wrong=r;wrong.graph.nodes.back().action="dialogs.break_dialog";CHECK(!sd::valid(wrong));
         wrong=r;wrong.graph.nodes.front().next={"11"};CHECK(!sd::valid(wrong));
         wrong=r;wrong.scope.managed.reset();CHECK(!sd::valid(wrong));
+        // The paid stock return has genuine affirmative/decline choices
+        // only with a proved personal finite wallet. Decline speaks 121;
+        // affirmative is a one-shot route request, not a pure flag/debit.
+        auto paid=r;paid.graph.id=std::string(route::paid_topic);paid.eligible.insert("121");
+        for(auto& node:paid.graph.nodes)node.text=paid.graph.id+"_"+node.id;
+        paid.graph.nodes.back().next={"121"};paid.graph.nodes.push_back({"121",paid.graph.id+"_121","Later",{},{},{},"",{},false});
+        paid.bags.guest.money=5000;paid.bags.guest.custody=personal::State{};paid.bags.guest.custody->money=5000;
+        paid.bags.guest.read_only_custody=true;paid.bags.guest.wallet_settlement=true;
+        CHECK(sd::valid(paid));topic=visit.begin_topics({paid},now);CHECK(topic);
+        question=visit.choose(paid,topic->token,paid.graph.id,now);CHECK(question&&question->next);
+        refused=visit.choose(paid,question->next->token,"12",now);CHECK(refused&&refused->npc_reply=="Later"&&!refused->stock_route_choice);
+        wrong=paid;wrong.bags.guest.money=4999;wrong.bags.guest.custody->money=4999;CHECK(!sd::valid(wrong));
+        wrong=paid;wrong.bags.guest.wallet_settlement=false;CHECK(!sd::valid(wrong));
     }
     {
         namespace qi=stock_quest_inquiry;

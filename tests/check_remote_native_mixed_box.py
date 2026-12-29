@@ -30,7 +30,7 @@ ordered(gear,'pickup::box_gear_supported(kind)','box_equipment_kind(section)!=ki
         'medusa_native::config()','OXRMP_PassiveLootOwner(&box','medusa_native::numeric_exact','cop_medusa::ordinary(id,&obj)','e->can_save()&&e->match_configuration()')
 assert '(obj.GetScriptBinderObject()&&!equipment)' in child and 'if(equipment==e)kind=gear_kind;' in child
 ordered(ledger,'native_box_supported(personal::Kind kind)','world_drop::box_supported(kind)||box_gear_supported(kind)','begin_box(Key k','!native_box_supported(k.kind)',
-        'k.weapon||k.ammo||k.host_ruck||k.anomaly','k.kind==personal::Kind::jacket?k.outfit!=personal::OutfitSection::sunrise',
+        'valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})||k.host_ruck||k.anomaly','k.kind==personal::Kind::jacket?k.outfit!=personal::OutfitSection::sunrise',
         'k.cop_gear_alias&&k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo','retained(*k.box,k.id)')
 handoff=read(A+'managed_supply_checkpoint.hpp')
 for name in ('sunrise','echo','medusa'):

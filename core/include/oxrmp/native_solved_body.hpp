@@ -9,6 +9,9 @@ namespace oxrmp::native_solved_body {
 // exact pending managed-role channel. It carries no input, role admission,
 // arbitrary section/asset, native packet, or client position claim.
 enum class Stance:std::uint8_t {standing,crouch,low};
+// Actual native CActor::g_State/AnyMove after the same stock solve. This
+// is a read-only HUD selection, neither an input wish nor movement authority.
+enum class HudMotion:std::uint8_t {unknown,idle,moving,sprint};
 struct Sample{
     companion_input::BodyPose body;std::int16_t pitch{};
     std::array<float,3> dimensions{};float wheel_radius{};std::array<float,3> velocity{};
@@ -16,11 +19,19 @@ struct Sample{
     bool jumping{},moving{},grounded{},at_wall{},support_contact{};
     std::optional<double> path_distance{}; // actual native cumulative foot path, negotiated OV8 extension
     std::optional<std::uint32_t> psy_health_bits{}; // current exact private V6 stock condition, never a peer claim
+    HudMotion hud_motion=HudMotion::unknown; // signed checkpoint-only observed native movement
 };
 inline bool operator==(const Sample& a,const Sample& b){return a.body==b.body&&a.pitch==b.pitch&&a.dimensions==b.dimensions&&a.wheel_radius==b.wheel_radius&&
     a.velocity==b.velocity&&a.body_step==b.body_step&&a.step_seconds==b.step_seconds&&a.elapsed_seconds==b.elapsed_seconds&&a.stance==b.stance&&a.jumping==b.jumping&&a.moving==b.moving&&
-    a.grounded==b.grounded&&a.at_wall==b.at_wall&&a.support_contact==b.support_contact&&a.path_distance==b.path_distance&&a.psy_health_bits==b.psy_health_bits;}
+    a.grounded==b.grounded&&a.at_wall==b.at_wall&&a.support_contact==b.support_contact&&a.path_distance==b.path_distance&&a.psy_health_bits==b.psy_health_bits&&a.hud_motion==b.hud_motion;}
+inline bool valid_hud_motion(const Sample& s)noexcept{
+    if(s.hud_motion>HudMotion::sprint)return false;
+    if(s.hud_motion==HudMotion::moving)return s.moving;
+    if(s.hud_motion==HudMotion::sprint)return s.moving&&s.grounded&&!s.jumping&&!s.at_wall&&s.stance==Stance::standing;
+    return true; // actual idle may coexist with a passive native displacement
+}
 inline bool valid(const Sample& s,std::uint64_t step){
+    if(!valid_hud_motion(s))return false;
     if((s.psy_health_bits&&!managed_metabolism::valid_psy(*s.psy_health_bits))||(s.path_distance&&(!std::isfinite(*s.path_distance)||*s.path_distance<0||*s.path_distance>1.e12))||!step||!s.body_step||s.body_step>step||s.stance>Stance::low||!companion_input::valid(s.body)||s.pitch<-8900||s.pitch>8900||
        !std::isfinite(s.step_seconds)||s.step_seconds<.0001f||s.step_seconds>.1f||!std::isfinite(s.elapsed_seconds)||s.elapsed_seconds<double(s.step_seconds)||s.elapsed_seconds>1.e12||!std::isfinite(s.wheel_radius)||s.wheel_radius<.05f||s.wheel_radius>1.f||
        (s.grounded&&s.at_wall)||(s.support_contact&&s.body_step!=step))return false;
@@ -59,7 +70,7 @@ inline Bytes encode(const Frame& f){
         for(auto x:s.dimensions)c::put(b,g::float_bits(x),4);
         c::put(b,g::float_bits(s.wheel_radius),4);for(auto x:s.velocity)c::put(b,g::float_bits(x),4);
         c::put(b,s.body_step,8);c::put(b,g::float_bits(s.step_seconds),4);c::put(b,double_bits(s.elapsed_seconds),8);b.push_back(std::uint8_t(s.stance));
-        b.push_back(std::uint8_t(s.jumping)|(s.moving?2:0)|(s.grounded?4:0)|(s.at_wall?8:0)|(s.support_contact?16:0));if(s.path_distance)c::put(b,double_bits(*s.path_distance),path_bytes);
+        b.push_back(std::uint8_t(s.jumping)|(s.moving?2:0)|(s.grounded?4:0)|(s.at_wall?8:0)|(s.support_contact?16:0)|(std::uint8_t(s.hud_motion)<<5));if(s.path_distance)c::put(b,double_bits(*s.path_distance),path_bytes);
         if(f.psyche_protocol){b.push_back(s.psy_health_bits?1u:0u);c::put(b,s.psy_health_bits.value_or(0),4);}}
 
     return b;
@@ -85,8 +96,8 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
             if(known)s.psy_health_bits=word;
             out.psyche_protocol=true; // explicit unknown clears the previous observed value
         }
-        if(r.n||stance>2||flags>31)return {};
-        s.stance=Stance(stance);s.jumping=flags&1;s.moving=flags&2;s.grounded=flags&4;s.at_wall=flags&8;s.support_contact=flags&16;out.sample=s;}
+        if(r.n||stance>2||flags>127)return {}; // bit 7 remains reserved
+        s.stance=Stance(stance);s.jumping=flags&1;s.moving=flags&2;s.grounded=flags&4;s.at_wall=flags&8;s.support_contact=flags&16;s.hud_motion=HudMotion((flags>>5)&3);out.sample=s;}
     return valid(out)?std::optional<Frame>(out):std::nullopt;
 }
 }

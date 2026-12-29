@@ -13,6 +13,33 @@ int main(){
     ns::Frame f{ns::Op::snapshot,own,1,{77,22},solved};CHECK(ns::valid(f)&&ns::matches(actor,game,f));
     auto bytes=ns::wire::encode(f);CHECK(bytes.size()==ns::wire::size&&ns::wire::decode(bytes.data(),bytes.size()));
     CHECK(!ns::wire::decode(bytes.data(),bytes.size()-1));bytes.push_back(0);CHECK(!ns::wire::decode(bytes.data(),bytes.size()));
+    // Two formerly reserved bits carry exactly the native HUD movement
+    // selector. Old OV8 bytes remain unknown and canonical.
+    const auto legacy=ns::wire::encode(f);const auto legacy_read=ns::wire::decode(legacy.data(),legacy.size());
+    CHECK((legacy.back()&0xe0)==0&&legacy_read&&legacy_read->sample->hud_motion==ns::HudMotion::unknown);
+    auto observed=f;observed.sample->hud_motion=ns::HudMotion::idle;
+    const auto idle=ns::wire::encode(observed);const auto idle_read=ns::wire::decode(idle.data(),idle.size());
+    CHECK(idle.size()==legacy.size()&&(idle.back()&0x60)==0x20&&idle_read&&idle_read->sample==observed.sample);
+    observed.sample->moving=true;observed.sample->velocity={3.f,0.f,0.f}; // drift, native AnyMove may remain false
+    const auto drifting=ns::wire::encode(observed);const auto drift_read=ns::wire::decode(drifting.data(),drifting.size());
+    CHECK(ns::valid(observed)&&drift_read&&drift_read->sample->hud_motion==ns::HudMotion::idle);
+    observed.sample->hud_motion=ns::HudMotion::moving;
+    const auto walking=ns::wire::encode(observed);const auto walk_read=ns::wire::decode(walking.data(),walking.size());
+    CHECK(walking.size()==legacy.size()&&(walking.back()&0x60)==0x40&&walk_read&&walk_read->sample==observed.sample);
+    auto airborne=observed;airborne.sample->grounded=false;airborne.sample->jumping=true;
+    const auto jump_bytes=ns::wire::encode(airborne);const auto jump_read=ns::wire::decode(jump_bytes.data(),jump_bytes.size());
+    CHECK(ns::valid(airborne)&&jump_read&&jump_read->sample->hud_motion==ns::HudMotion::moving);
+    observed.sample->hud_motion=ns::HudMotion::sprint;
+    const auto running=ns::wire::encode(observed);const auto run_read=ns::wire::decode(running.data(),running.size());
+    CHECK(running.size()==legacy.size()&&(running.back()&0x60)==0x60&&run_read&&run_read->sample==observed.sample);
+    auto bad_hud=observed;bad_hud.sample->grounded=false;CHECK(!ns::valid(bad_hud));
+    bad_hud=observed;bad_hud.sample->jumping=true;CHECK(!ns::valid(bad_hud));
+    bad_hud=observed;bad_hud.sample->stance=ns::Stance::crouch;CHECK(!ns::valid(bad_hud));
+    bad_hud=observed;bad_hud.sample->moving=false;CHECK(!ns::valid(bad_hud));
+    bad_hud=observed;bad_hud.sample->hud_motion=ns::HudMotion(4);CHECK(!ns::valid(bad_hud));
+    auto reserved=running;reserved.back()|=0x80;CHECK(!ns::wire::decode(reserved.data(),reserved.size()));
+    bad_hud=f;bad_hud.sample->hud_motion=ns::HudMotion::moving;CHECK(!ns::valid(bad_hud));
+
     auto extended=f;extended.sample->path_distance=7.25;
     auto measured=ns::wire::encode(extended);auto decoded=ns::wire::decode(measured.data(),measured.size());
     CHECK(decoded&&decoded->sample&&decoded->sample->path_distance==extended.sample->path_distance&&measured.size()==ns::wire::size+8);

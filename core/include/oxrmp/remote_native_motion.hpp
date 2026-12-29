@@ -10,6 +10,26 @@ using Digest=checkpoint_transfer::Digest;
 using Clock=std::chrono::steady_clock;
 constexpr auto source_ttl=std::chrono::milliseconds(750);
 constexpr auto feedback_period=std::chrono::milliseconds(250); // pending/setup OT publication unchanged
+constexpr std::size_t pending_context_receipts=16;
+// Before the one-shot role intent arrives, actual descriptors are emitted
+// at feedback_period. Retain every still-eligible actual issued intent
+// identity, including an old request held behind ENet retransmission.
+static_assert((pending_context_receipts-1)*feedback_period.count()>=checkpoint_transfer::proof_ms,
+    "pending context ring must cover the existing signed-link proof age");
+// Only a pending native role INTEREST can echo this older genuine issued
+// context. It has no solved role or gameplay permission. The host must
+// independently possess a fresh actual current descriptor of the SAME
+// pending body, and the original issued token/scope must still exist in its
+// per-peer ring. Subsequent role grants, solved ACKs, movement, inventory,
+// scene and sleep all continue to require source_ttl (750 ms).
+inline bool pending_role_interest(const nr::Frame& interest,const nr::Scope& issued,Clock::time_point issued_at,
+        const nr::Scope& current,Clock::time_point current_at,Clock::time_point now)noexcept{
+    const auto grace=std::chrono::milliseconds(checkpoint_transfer::proof_ms);
+    return nr::valid(interest)&&interest.op==nr::Op::request&&nr::valid(issued)&&nr::valid(current)&&
+        nm::exact_scope(interest.scope,issued)&&nr::follows(interest.scope,current)&&
+        issued_at!=Clock::time_point{}&&current_at>=issued_at&&now>=current_at&&
+        now-issued_at<grace&&now-current_at<source_ttl;
+}
 // The already admitted real native OR lane is independent of the slower
 // setup/role-grant stream. At 100 ms an actual solved sample is available
 // twice as often as 200 ms RTT, without increasing the authority lifetime.

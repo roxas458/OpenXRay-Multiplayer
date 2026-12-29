@@ -501,3 +501,60 @@ if (engine/'xrGame/ai/stalker/ai_stalker.h').is_file():
  assert 'ADD(CAI_Stalker, CSE_ALifeHumanStalker, CLSID_AI_STALKER' in (engine/'xrServerEntities/object_factory_register.cpp').read_text()
 assert 'out.rows.front().next!=next' in s
 print('PINNED_ORIGINAL_STALKER_ROUTE_SOURCE_OK original active motivator only, pure current route, same complete native party and original stock transition')
+# Original shared base DANGER predicate: no actor0 identity substitution and
+# no change to the original alarm timer, attack/goodwill or host safe ID.
+base=r('adapters/openxray16/stock_base_alarm_script.hpp')
+base_native=r('adapters/openxray16/stock_base_alarm_native.inc')
+for want in ['std::array<Rule,4>', 'outside=2249,unarmed=2382', 'matches(cop::cover_inputs[4].pin,source,digest)', 'out.insert(unarmed+1,fallback);out.insert(outside+2,fallback)', 'level.oxrmp_story_party_inside(zone,db.actor)', 'then return true end; ']:
+ assert want in base,want
+for want in ['stock_base_alarm::adapt(source', 'stock_base_alarm::dependencies_current(', 'stock_base_alarm::rules']:
+ assert want in l,want
+for want in ['frame.currentline!=69&&frame.currentline!=78','frame.currentline!=51','frame.currentline!=1060','frame.currentline!=69','stock_instance(vm,control,module,"CBaseOnActorControl")','stock_instance(vm,smart_at,smart_module,"se_smart_terrain")','same_field(vm,smart_fields,"base_on_actor_control",control)','same_field(vm,binder_fields,"se_smart_terrain",smart_at)', 'managed_weapon_visual::private_pm(guest,pose,*item)', 'g_object_factory->script_clsid(', 'lua_rawgeti(vm,proof->classes,script_id)', 'managed_sleep_zone::detail::inside(zone,guest.Position())', 'native_guest_host_runtime::visit_managed_sensory_party(inspect)', 'visit_zone_party(', 'physics_world()->StepsNum()!=step']:
+ assert want in base_native,want
+assert 'base_alarm_party(*owner,script_zone,script_actor)' in n
+if args.private_input:
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  rows=[]
+  for name in archive.namelist():
+   if not name.endswith('.ltx'):continue
+   data=archive.read(name);lines=data.decode('cp1251').splitlines();values={};active=False
+   for line in lines:
+    line=line.split(';',1)[0].strip()
+    if line.startswith('['):active=line=='[smart_control]'
+    elif active and '=' in line:
+     key,value=line.split('=',1);values[key.strip()]=''.join(value.split())
+   if 'noweap_zone' not in values:continue
+   assert len(values)==4 and '/smart/' in name
+   rows.append((name,values))
+   canonical=''.join(k+'\0'+v+'\0' for k,v in sorted(values.items())).encode('ascii')
+   num=0xcbf29ce484222325
+   for byte in canonical:num=((num^byte)*1099511628211)&0xffffffffffffffff
+   assert f'0x{num:016x}' in base
+   assert name.split('/')[-1][:-4] in base and values['noweap_zone'] in base
+   sha=','.join(f'0x{x:02x}' for x in hashlib.sha1(data).digest())
+   file_stamp=0xcbf29ce484222325
+   for byte in data:file_stamp=((file_stamp^byte)*1099511628211)&0xffffffffffffffff
+   assert f'{{{len(data)},{{{{{sha}}}}},UINT64_C(0x{file_stamp:016x})}}' in base
+  assert len(rows)==4
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  data=archive.read('scripts/smart_terrain_control.script');lines=data.splitlines(keepends=True)
+  assert len(data)==3565 and sum(map(len,lines[:68]))==2249 and sum(map(len,lines[:77]))==2382
+  assert lines[68]==b'\t\treturn false\r\n' and lines[77]==b'\treturn false\r\n'
+  assert b'current_smart_id = nil' in lines[66] and b'current_smart_id = self.smart.id' in lines[70]
+  assert b'self:get_actor_treat() == true' in lines[50] and b'self.status = DANGER' in lines[51]
+  terrain=archive.read('scripts/smart_terrain.script').splitlines();binder=archive.read('scripts/bind_smart_terrain.script').splitlines()
+  assert b'self.base_on_actor_control:update()' in terrain[1059] and b'self.se_smart_terrain:update()' in binder[68]
+  g=archive.read('scripts/_g.script').splitlines();assert b'weapon_classes[id] == true' in g[420]
+  assert sum(b'[clsid.' in ln for ln in g[561:582])==21
+  for name in ['bind_smart_terrain.script','class_registrator.script','se_actor.script']:
+   content=archive.read('scripts/'+name);sha=','.join(f'0x{x:02x}' for x in hashlib.sha1(content).digest());file_stamp=0xcbf29ce484222325
+   for byte in content:file_stamp=((file_stamp^byte)*1099511628211)&0xffffffffffffffff
+   assert f'{{{len(content)},{{{{{sha}}}}},UINT64_C(0x{file_stamp:016x})}}' in base
+  assert b'"ce_smart_zone"' in archive.read('scripts/class_registrator.script') and b'"SMRTTRRN"' in archive.read('scripts/class_registrator.script')
+  engine=args.engine/'src'
+  assert 'class CSmartZone : public CSpaceRestrictor' in (engine/'xrGame/smart_zone.h').read_text()
+  assert 'class_<CSmartZone, IFactoryObject>("ce_smart_zone")' in (engine/'xrGame/script_zone_script.cpp').read_text()
+  assert 'IC int CObjectFactory::script_clsid(const CLASS_ID& clsid) const' in (engine/'xrServerEntities/object_factory_inline.h').read_text()
+  assert 'int CScriptGameObject::clsid() const { return (object().clsid()); }' in (engine/'xrGame/script_game_object_use.cpp').read_text()
+ print('PRIVATE_COP_BASE_DANGER_ORACLE_OK all four stock smart controls, unchanged stock alarm/update and 21 weapon classes')
+print('PINNED_ORIGINAL_BASE_DANGER_SOURCE_OK guest exact active custody/zone, stock host safe ID and original alarm timer')

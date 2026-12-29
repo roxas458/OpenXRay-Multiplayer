@@ -1,6 +1,7 @@
 #include "stock_route_autosave.hpp"
 #include <set>
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 #include "stock_save_request.hpp"
 #include "stock_route_autosave_binding.hpp"
@@ -141,9 +142,16 @@ struct RemotePending {
     const void* actor;const void* guide;const void* scene;
     std::uint16_t guide_id{};std::uint32_t actor_birth{},guide_birth{},guest_birth{};
     std::uint64_t scene_serial{},load{},guide_agent{};
+    bool paid{};std::optional<std::uint32_t> money;
 };
 std::optional<RemotePending> pending_remote;
-struct RemoteExecution {const RemotePending& request;RemoteEscrow escrow;};
+struct PaidPending {RemotePending request;bootstrap::BaselineId saved;std::uint64_t deadline{};};
+std::optional<PaidPending> pending_paid;
+struct PaymentContact {const guest_story::Scope& scope;const CGameObject* guide;};
+const PaymentContact* paying_contact{};
+struct PaymentAction {const CGameObject* guide;const CGameObject* actor;const std::function<bool()>& fee;bool claimed{},paid{},closed{},fault{};};
+PaymentAction* paying_action{};
+struct RemoteExecution {const RemotePending& request;RemoteEscrow escrow;std::optional<std::uint32_t> wallet;};
 RemoteExecution* remote_execution{}; // actual owner thread, synchronous stock Action only
 bool remote_binding_current(const RemotePending& p,bool require_guest){
     if(!shared_native_host()||!g_pGameLevel||!g_actor||g_actor!=p.actor||g_pGameLevel!=p.scene||g_actor->spawn_time()!=p.actor_birth||
@@ -190,13 +198,15 @@ struct NativeRoute {
     const CDialogScriptHelper* save{};const CDialogScriptHelper* reply{};
     CAI_Stalker* guide{};
 };
-std::optional<NativeRoute> inspect_remote(const CGameObject& proposed){
-    const auto* rule=find(remote_topic,"11");
+std::optional<NativeRoute> inspect_remote(const CGameObject& proposed,std::string_view topic=remote_topic,std::optional<std::uint32_t> money={}){
+    const bool paid=topic==paid_topic;const auto flag=paid?paid_flag:remote_flag;
+    if(!remote_route(topic)||(paid&&(!money||*money<paid_fee)))return {};
+    const auto* rule=find(topic,"11");
     if(!rule||!shared_native_host()||!psActorFlags.test(AF_IMPORTANT_SAVE)||!g_pGameLevel||!g_actor||!g_actor->g_Alive()||
        !Level().Server||!g_ai_space||!ai().get_alife()||!Level().name().c_str()||rule->source_level!=Level().name().c_str()||
        !tq_native::story_callbacks_readable(*g_actor)||!tq_native::stock_story_queue_idle(*g_actor)||g_actor->GetTalkPartner())return {};
     auto* guide=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(proposed.ID()));
-    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!="jup_b43_stalker_assistant_pri"||
+    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!=(paid?"jup_b43_stalker_assistant":"jup_b43_stalker_assistant_pri")||
        !guide->g_Alive()||guide->getDestroy()||!guide->getReady()||
        !guide->IsTalkEnabled()||guide->IsTalking()||guide->GetTalkPartner())return {};
     const auto* local=Level().Server->GetServerClient();const auto profile=guide->CharacterInfo().OXRMP_SpecificCharacterId();
@@ -206,21 +216,27 @@ std::optional<NativeRoute> inspect_remote(const CGameObject& proposed){
        ai().alife().objects().object(entity->ID,true)!=entity)return {};
     if(guide->story_id()==INVALID_STORY_ID){if(!stock_registered_contact::review(*guide,*guide,*entity))return {};}
     else if(entity->m_story_id!=guide->story_id()||ai().alife().story_objects().object(entity->m_story_id,true)!=entity)return {};
-    const auto known=tq_native::canonical_info(*g_actor);if(!known||!known->count(std::string(remote_known))||known->count(std::string(remote_flag))||
-       !tq_native::current_story_source(std::string(remote_flag)))return {};
+    const auto known=tq_native::canonical_info(*g_actor);if(!known||!known->count(std::string(remote_known))||known->count(std::string(flag))||
+       !tq_native::current_story_source(std::string(flag)))return {};
     const auto topics=tq_native::available_topics(*g_actor,*guide);
-    if(!topics||std::count_if(topics->begin(),topics->end(),[&](const shared_str& topic){return topic.c_str()&&remote_topic==topic.c_str();})!=1)return {};
+    if(!topics||std::count_if(topics->begin(),topics->end(),[&](const shared_str& topic){return topic.c_str()&&rule->topic==topic.c_str();})!=1)return {};
     auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
-    const auto level=stock_level_condition::review(vm,"dialogs.level_pripyat","pripyat");
+    const auto level=stock_level_condition::review(vm,paid?"dialogs.level_jupiter":"dialogs.level_pripyat",rule->source_level);
     const auto running=stock_surge_condition::review(vm,"dialogs.is_surge_running");
     const auto clear=stock_surge_condition::review(vm,"dialogs.is_surge_not_running");
     if(!level||!level->passed||!running||running->passed||!clear||!clear->passed||
        !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide)||!loaded_script(*rule,*g_actor)||
        !original_surge_task::cop_resource("$game_config$",guide_logic_path,guide_logic_pin))return {};
-    const auto* row=tq_native::unique<CPhraseDialog>(remote_topic.data());
+    if(paid){
+        const auto enough=stock_actor_wallet_condition::review(vm,"dialogs_jupiter.jup_b43_actor_has_5000_money",g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
+        const auto poor=stock_actor_wallet_condition::review(vm,"dialogs_jupiter.jup_b43_actor_do_not_has_5000_money",g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
+        const auto* fee=stock_dialogue_money::review(vm,paid_callback,g_actor->OXRMP_ExistingLuaGameObject());
+        if(!enough||!*enough||!poor||*poor||!fee||fee->amount!=paid_fee||!fee->payment||fee->reversed)return {};
+    }
+    const auto* row=tq_native::unique<CPhraseDialog>(rule->topic.data());
     if(!row||!row->_xml||stock_registry_xml::source(row->_xml->m_xml_file_name)!=&stock_registry_xml::sources[rule->xml]||
        !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[rule->xml].path,stock_registry_xml::sources[rule->xml].pin))return {};
-    auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(remote_topic.data());
+    auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(rule->topic.data());
     const auto* data=dialog->get_sd();if(!data||!data->IsLoaded())return {};
     const auto* choice_vertex=data->m_PhraseGraph.vertex("11");const auto* reply_vertex=data->m_PhraseGraph.vertex(remote_reply.data());
     auto* choose=choice_vertex?choice_vertex->data():nullptr;auto* terminal=reply_vertex?reply_vertex->data():nullptr;
@@ -229,34 +245,36 @@ std::optional<NativeRoute> inspect_remote(const CGameObject& proposed){
     const auto* finish=terminal->GetScriptHelper();
     // The pinned original terminal is one silent authored flag and the
     // exact stock close only. No fee, scripted UI or synthetic effect.
-    if(finish->Actions().size()!=1||finish->Actions().front()!="dialogs.break_dialog"||finish->OXRMP_GiveInfos().size()!=1||
-       finish->OXRMP_GiveInfos().front()!=remote_flag.data()||!finish->OXRMP_DisableInfos().empty())return {};
+    const auto& actions=finish->Actions();
+    if(actions.size()!=(paid?2u:1u)||(paid&&actions.front()!=paid_callback.data())||actions.back()!="dialogs.break_dialog"||
+       finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=flag.data()||!finish->OXRMP_DisableInfos().empty())return {};
     return NativeRoute{std::move(dialog),choose->GetScriptHelper(),finish,guide};
 }
 #endif
 }
-bool remote_available(const CGameObject& guide)noexcept{
+bool remote_available(const CGameObject& guide,std::string_view topic,std::optional<std::uint32_t> money)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    try{return !pending_remote&&!remote_execution&&bool(inspect_remote(guide));}catch(...){return false;}
+    try{return !pending_remote&&!pending_paid&&!remote_execution&&bool(inspect_remote(guide,topic,money));}catch(...){return false;}
 #else
-    (void)guide;return false;
+    (void)guide;(void)topic;(void)money;return false;
 #endif
 }
-bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide)noexcept{
+bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide,std::string_view topic,
+                  std::optional<std::uint32_t> money)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     try{
-        if(pending_remote||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
+        if(pending_remote||pending_paid||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
            !scope.managed||accepted.request().verb!=native_guest_dialogue::Verb::choose||!accepted.live(native_guest_motion::millis())||
-           !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer||!inspect_remote(guide))return false;
+           !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer||!inspect_remote(guide,topic,money))return false;
         auto* body=smart_cast<CActor*>(Level().Objects.net_Find(scope.native_actor));
         if(!body||body!=scope.actor)return false;
         RemotePending next{accepted,scope,g_actor,&guide,g_pGameLevel,guide.ID(),g_actor->spawn_time(),guide.spawn_time(),body->spawn_time(),
-            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID())};
+            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),topic==paid_topic,money};
         if(!next.scene_serial||!next.load||!next.guide_agent||!remote_binding_current(next,true))return false;
         pending_remote=std::move(next);return true;
     }catch(...){return false;}
 #else
-    (void)accepted;(void)scope;(void)guide;return false;
+    (void)accepted;(void)scope;(void)guide;(void)topic;(void)money;return false;
 #endif
 }
 bool remote_capture_required()noexcept{
@@ -273,9 +291,18 @@ void observe_remote_capture(const personal::Binding& member)noexcept{
     (void)member;
 #endif
 }
+void observe_remote_wallet(const personal::Binding& member,std::optional<std::uint32_t> money)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{if(remote_execution&&remote_execution->request.paid&&pending_inventory::same(member,remote_execution->request.scope.member)&&
+           remote_binding_current(remote_execution->request,true)&&money==remote_execution->request.money)remote_execution->wallet=money;}catch(...){}
+#else
+    (void)member;(void)money;
+#endif
+}
 bool remote_capture_ready()noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
-    return remote_execution&&remote_execution->escrow.captured();
+    return remote_execution&&remote_execution->escrow.captured()&&(!remote_execution->request.paid||
+        (remote_execution->wallet&&remote_execution->wallet==remote_execution->request.money));
 #else
     return false;
 #endif
@@ -287,6 +314,13 @@ void confirm_remote_retirement()noexcept{
 }
 void tick_remote()noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    if(pending_paid){
+        try{
+            const auto current=party_rollback::host_live_package_proof();
+            if(native_guest_motion::millis()>=pending_paid->deadline||!remote_binding_current(pending_paid->request,false)||
+               (current&&!(current->package.base==pending_paid->saved))){pending_paid.reset();refused();}
+        }catch(...){pending_paid.reset();refused();}
+    }
     if(!pending_remote||remote_execution||active)return;
     // Called only AFTER the actual Registry/bridge visitor and exclusive
     // typed Window unwind. Consume the selected request exactly once.
@@ -296,8 +330,9 @@ void tick_remote()noexcept{
         if(!remote_binding_current(selected,true)){refused();return;}
         auto* guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
         if(!guide){refused();return;}
-        auto before=inspect_remote(*guide);if(!before){refused();return;}
-        const auto* rule=find(remote_topic,"11");const auto translation=StringTable().translate(rule->translation.data());
+        const auto topic=selected.paid?paid_topic:remote_topic;
+        auto before=inspect_remote(*guide,topic,selected.money);if(!before){refused();return;}
+        const auto* rule=find(topic,"11");const auto translation=StringTable().translate(rule->translation.data());
         if(!translation.c_str()||rule->translation==translation.c_str()){refused();return;}
         const std::string slot=std::string(Core.UserName)+" - "+translation.c_str();
         if(!stock_save_request::valid_slot(slot)){refused();return;}
@@ -311,6 +346,18 @@ void tick_remote()noexcept{
         const bool same_scene=remote_binding_current(selected,false);
         if(!execution.escrow.consume(attempt.settled(),same_scene)||!same_scene){refused();return;}
         remote_execution=nullptr;active=nullptr;
+        if(selected.paid){
+            const auto saved=party_rollback::host_live_package_proof();
+            if(!execution.wallet||execution.wallet!=selected.money||!saved||saved->package.campaign!=selected.scope.member.campaign()||
+               !bootstrap::newer(saved->package.base,selected.accepted.lease().offer().base)||
+               saved->package.base.level!=selected.accepted.lease().offer().base.level){refused();return;}
+            // No call to the original fee/helper on an expired actor. Retain
+            // only the exact old choice and newly published pre-fee base;
+            // the same member's newly admitted native role must rebind.
+            pending_paid.emplace(PaidPending{std::move(selected),saved->package.base,native_guest_motion::millis()+120000});
+            native::talk_local(journal_view::tr(dialogue_hud::russian(),"Guide: waiting for the requesting player to reconnect and approach again.",
+                u8"Проводник: ждём переподключения и возвращения игрока к проводнику."));return;
+        }
         // Old guest lifetime is retired. Refetch the actual surviving guide
         // and full original conditions on the new durable common checkpoint;
         // NEVER read or reuse old native member pointers after retirement.
@@ -335,6 +382,108 @@ void tick_remote()noexcept{
     }
 #endif
 }
+bool paid_wallet_contact(const guest_story::Scope& scope,const CGameObject& guide)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    try{return paying_contact&&paying_contact->guide==&guide&&guest_story::same_owner_scope(paying_contact->scope,scope)&&
+        guide.cNameSect()=="jup_b43_stalker_assistant";}catch(...){return false;}
+#else
+    (void)scope;(void)guide;return false;
+#endif
+}
+int paid_action(const char* action,const CGameObject* first,const CGameObject* second,const char* topic,const char* phrase)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
+    if(paying_action){
+        auto& current=*paying_action;
+        try{
+            if(current.fault||!action||!topic||!phrase||first!=current.guide||second!=current.actor||paid_topic!=topic||remote_reply!=phrase){current.fault=true;return -1;}
+            if(paid_callback==action&&!current.claimed&&!current.paid&&!current.closed){
+                current.claimed=true; // cannot reenter the same relocation
+                // The exact original helper calls db.actor:transfer_money.
+                // Adapt ONLY its proved amount/direction to the actual
+                // independent member and stock NPC, not the host wallet.
+                if(!current.fee()||current.fault){current.fault=true;return -1;}
+                current.paid=true;return 1;
+            }
+            if(std::string_view(action)=="dialogs.break_dialog"&&current.paid&&!current.closed){current.closed=true;return 0;}
+            current.fault=true;return -1;
+        }catch(...){current.fault=true;return -1;}
+    }
+#else
+    (void)action;(void)first;(void)second;(void)topic;(void)phrase;
+#endif
+    return 0;
+}
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+bool try_paid_member(const checkpoint_transfer::NativeReceipt& receipt,const guest_story::Book::Ticket& ticket,const guest_story::Book::Witness& witness,
+                     const guest_story::Scope& scope,const personal_currency::native::WalletRead& wallet)noexcept{
+    namespace currency=personal_currency::native;
+    namespace tq=typed_stock_quest;
+    if(!pending_paid||paying_contact||paying_action||!wallet)return false;
+    bool started=false;
+    try{
+        const auto& pending=*pending_paid;const auto& old=pending.request;
+        if(!pending_inventory::same(scope.member,old.scope.member))return false;
+        const auto saved=party_rollback::host_live_package_proof();
+        if(native_guest_motion::millis()>=pending.deadline||!remote_binding_current(old,false)||
+           (saved&&!(saved->package.base==pending.saved))){pending_paid.reset();refused();return true;}
+        if(!saved||!receipt.live()||receipt.side()!=checkpoint_transfer::NativeSide::host||
+           !pending_inventory::same(receipt.member(),scope.member)||!(receipt.offer().base==pending.saved)||
+           !guest_story::valid(scope)||!scope.managed||!old.scope.managed||
+           old.scope.lease_life.alive()||old.scope.actor_life.alive()||old.scope.owner_life.alive()||
+           scope.lease_life.same_retirement_origin(old.scope.lease_life)||scope.actor_life.same_retirement_origin(old.scope.actor_life)||
+           scope.owner_life.same_retirement_origin(old.scope.owner_life))return false;
+        const auto actual=guest_story::native::verified_managed_dialogue_contact(ticket,witness);const auto journal=tq_native::canonical();
+        if(!actual||!actual->actor||!guest_story::same_owner_scope(actual->scope,scope)||!journal)return false;
+        const auto live=tq_native::contact(*actual->actor,journal->context,scope,true);
+        if(!live||live->simulation||live->object!=old.guide||live->agent!=old.guide_agent||!tq_native::stock_close_idle(*actual->actor,*live))return false;
+        const auto expected=wallet(scope);
+        const auto amount=expected?currency::managed_wallet_observed(ticket,witness,scope,*expected,wallet):std::nullopt;
+        if(!expected||!amount||amount!=old.money||*amount<paid_fee){pending_paid.reset();refused();return true;}
+        auto route=inspect_remote(*live->object,paid_topic,amount);if(!route)return false;
+        const tq::Scope contact{journal->context,scope.peer,scope.native_actor,scope.native_client,live->object->ID(),
+            live->object->story_id(),live->agent,scope.member.player(),scope.lease_life,scope.actor_life,scope.scene_life,scope.owner_life,
+            live->object,scope.actor,scope.native_owner,tq_native::visit_identity(scope),live->script,live->registry_identity};
+        PaymentContact contact_scope{scope,live->object};
+        struct EndContact{~EndContact(){paying_contact=nullptr;paying_action=nullptr;}} end_contact;
+        paying_contact=&contact_scope;
+        stock_quest::Window exclusive(true);if(!exclusive.clean())return false;
+        const auto cash=currency::managed_npc_balance(ticket,witness,scope,contact);
+        const tq::MintReward fee{std::string(paid_callback),paid_fee,false,true,false};
+        const auto story_before=tq_native::bag(*g_actor);const auto info=tq_native::canonical_info_rows(*g_actor);
+        if(!cash||!story_before||!info||!currency::managed_observed_wallet_available(ticket,witness,scope,contact,*expected,cash,fee,wallet)||
+           !exclusive.clean()||!remote_binding_current(old,false))return false;
+        // Move the one selected route out BEFORE native actions. After
+        // this boundary a fault cannot re-run the debit or original flag.
+        auto selected=std::move(*pending_paid);pending_paid.reset();
+        const auto earliest=Level().GetGameTime();
+        const std::function<bool()> settle=[&]{return exclusive.clean()&&remote_binding_current(selected.request,false)&&
+            currency::managed_observed_wallet_reward(ticket,witness,scope,contact,*expected,cash,fee,wallet);};
+        PaymentAction payment{route->guide,g_actor,settle};paying_action=&payment;
+        tq_native::EffectWindow effect;started=true;
+        route->reply->Action(route->guide,g_actor,paid_topic.data(),remote_reply.data());
+        paying_action=nullptr;
+        if(payment.fault||!payment.paid||!payment.closed||!exclusive.clean()||!remote_binding_current(selected.request,false)||!g_actor->HasInfo(paid_flag.data()))
+            throw std::runtime_error("stock paid guide continuation");
+        auto member_after=*expected;member_after.money=*amount-paid_fee;
+        auto npc_after=*cash;npc_after.money+=paid_fee;
+        const auto verified=wallet(scope);const auto counter=currency::managed_npc_balance(ticket,witness,scope,contact);
+        const auto written=tq_native::canonical_info_rows(*g_actor);const auto host_after=tq_native::bag(*g_actor);
+        if(!verified||!(*verified==member_after)||!counter||!(*counter==npc_after)||!host_after||!(*host_after==*story_before)||!written||
+           !typed_stock_quest::metadata::exact_info_append(*info,*written,paid_flag,earliest,Level().GetGameTime()))
+            throw std::runtime_error("stock paid guide wallet readback");
+        if(!stock_quest::refresh_canonical_journal())native::invalidate_journal_observation();
+        tq_native::managed_conversations().invalidate_after_write();
+        Msg("OXRMP: original guest paid guide departure settled from verified new personal wallet after common save");return true;
+    }catch(...){
+        paying_contact=nullptr;paying_action=nullptr;
+        // The last common immutable save was BEFORE any fee or travel
+        // flag. If the stock terminal began, only real common rollback may
+        // recover a partial native effect; never guess a compensating fee.
+        if(started){pending_paid.reset();tq_native::corrupt.store(true);native::invalidate_journal_observation();native::fence_dropin_base();}
+        refused();return true;
+    }
+}
+#endif
 Guard::Guard(const char* topic,const char* phrase,const CGameObject* first,const CGameObject* second,
              const CPhraseDialog& dialogue,const CDialogScriptHelper& helper,bool offered)noexcept{
     try{

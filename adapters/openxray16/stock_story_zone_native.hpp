@@ -1,10 +1,13 @@
 #pragma once
 #include "stock_story_zone_script.hpp"
+#include "stock_base_alarm_script.hpp"
 #include "stock_task_party_native.hpp"
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 #include "xrServerEntities/script_ini_file.h"
 #include "ai/stalker/ai_stalker.h"
+#include "smart_zone.h"
+#include "managed_weapon_visual_native.hpp"
 #include "ai/monsters/tushkano/tushkano.h"
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/snork/snork.h"
@@ -672,6 +675,7 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
         (!target||monster_zone_wrapper(vm,*observed,*target))&&still()&&physics_world()->StepsNum()==step;
 }
 
+#include "stock_base_alarm_native.inc"
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor)noexcept{
@@ -684,6 +688,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
             return detail::scripted_monster_party(*monster,script_zone,script_actor);
         auto* owner=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
         if(!owner||owner->OXRMP_ExistingLuaGameObject()!=script_zone||!owner->cName().c_str())return false;
+        if(detail::base_alarm_party(*owner,script_zone,script_actor))return true;
         const std::string_view owner_name=owner->cName().c_str();
         bool candidate=false;for(const auto& r:rules)if(owner_name==r.owner){candidate=true;break;}
         if(!candidate||!detail::owner_ready()||!Level().name().c_str()||

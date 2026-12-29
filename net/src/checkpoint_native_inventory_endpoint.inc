@@ -101,6 +101,8 @@ std::optional<native_guest_action::Outcome> Endpoint::checkpoint_native_inventor
         // or former mutation marker may become a new action permission.
         auto value=inv.reply->value;value.status=na::Status::idle;value.capabilities=0;
         value.box_mask=value.native_box_code=value.native_box_before=0;
+        value.box_weapon_available=value.box_ammo_available=false;
+        value.box_weapon_section=value.native_box_weapon_section=native_weapon::Section::none;value.box_ammo_type=native_weapon::Ammo::none;value.box_ammo_count=0;
         value.consume_mask=value.native_consumed_code=value.native_consumed_before=0;
         value.extended_mask=value.native_extended_code=value.native_extended_before=0;
         value.native_bandage_before=0;

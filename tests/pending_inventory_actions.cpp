@@ -6,6 +6,7 @@
 #include "managed_supply_debit.hpp"
 #include "oxrmp/campaign.hpp"
 #include "oxrmp/inventory_cell_pack.hpp"
+#include "oxrmp/remote_bag_action.hpp"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -34,6 +35,23 @@ int main(){
             for(unsigned y=placed->y;y<placed->y+2;++y)for(unsigned x=placed->x;x<placed->x+3;++x){CHECK(!actual[placed->page][y*7+x]);actual[placed->page][y*7+x]=true;}}
         CHECK(grid.pages()==3);inventory_cell_pack::Pack whole;const auto first=whole.add(7,14),second=whole.add(7,14);
         CHECK(first&&second&&first->page==0&&second->page==1&&whole.pages()==2);
+    }
+
+    {
+        namespace ba=remote_bag_action;namespace na=native_guest_action;namespace rb=remote_native_bag;
+        rb::View view{7,{0,0,0,0,0,{{1,personal::Kind::medkit,2,1000,0}}},41};
+        na::Outcome actual{na::Status::idle};actual.inventory_known=true;actual.medkits=2;actual.capabilities=na::use_medkit_cap|na::drop_medkit_cap;
+        CHECK(rb::valid(view.image)&&na::valid(actual));
+        const ba::Choice use{41,7,1,na::Verb::use_medkit};CHECK(remote_bag_action::allowed(use,view,actual));
+        auto drop=use;drop.verb=na::Verb::drop_medkit;CHECK(ba::allowed(drop,view,actual));
+        auto bogus=use;bogus.verb=na::Verb::fire_pm_flight;CHECK(!ba::allowed(bogus,view,actual));
+        auto other=use;other.logical=2;CHECK(!ba::allowed(other,view,actual));
+        auto newer=view;++newer.edition;CHECK(!ba::allowed(use,newer,actual));
+        actual.medkits=1;CHECK(!ba::allowed(use,view,actual));actual.medkits=2;
+        actual.capabilities=0;CHECK(!ba::allowed(use,view,actual));actual.capabilities=na::use_medkit_cap;
+        auto duplicate=view;duplicate.image.rows.push_back({2,personal::Kind::medkit,1,1000,0});actual.medkits=3;
+        CHECK(rb::valid(duplicate.image)&&!ba::allowed(use,duplicate,actual));
+        actual.medkits=2;actual.status=na::Status::waiting;CHECK(!ba::allowed(use,view,actual));
     }
 
     using observer_action::Kind;using observer_action::Result;

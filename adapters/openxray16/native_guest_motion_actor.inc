@@ -406,6 +406,16 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
         if(actual_forward>std::abs(actual_side))a.mstate_real|=mcSprint;
     }
     if(!jumping&&environment==peInAir)a.mstate_real|=mcFall;
+    // Freeze the original CActor state selector at this completed solve.
+    // Later same-step publication must never reobserve a changing UI/game
+    // state, nor infer sprint from the requested wish or physical speed.
+    using H=native_solved_body::HudMotion;auto hud_motion=H::unknown;
+    CEntity::SEntityState hud_state{};
+    if(a.g_State(hud_state)&&bool(hud_state.bJump)==jumping&&bool(hud_state.bCrouch)==(*box!=Box::standing)){
+        hud_motion=hud_state.bSprint?H::sprint:a.AnyMove()?H::moving:H::idle;
+        if((hud_motion==H::moving&&!moving)||(hud_motion==H::sprint&&(!moving||jumping||
+           environment!=peOnGround||*box!=Box::standing)))hud_motion=H::unknown;
+    }
     companion_input::BodyPose pose{{std::int32_t(std::lround(foot.x*100.f)),std::int32_t(std::lround(foot.y*100.f)),
         std::int32_t(std::lround(foot.z*100.f))},look->axes.yaw,*hp};
     if(!companion_input::valid(pose))return {};
@@ -418,7 +428,7 @@ std::optional<SolvedBody> HostController::observe(const Ticket& ticket,const Wit
     if(facts.external_impulse&&!state_->melee_impulse_active)return {};
     if(state_->melee_impulse_active&&!facts.external_impulse)state_->melee_impulse_active=false;
     return SolvedBody{pose,look->axes.pitch,{velocity.x,velocity.y,velocity.z},{dimensions.x,dimensions.y,dimensions.z},facts.wheel_radius,facts.step_seconds,facts.elapsed_seconds,
-        *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step};
+        *box,jumping,moving,environment==peOnGround,environment==peAtWall,facts.support_contact,r->step,facts.body_step,hud_motion};
 }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 bool HostController::stamina(const Ticket& ticket,const Witness& witness,std::uint64_t step){

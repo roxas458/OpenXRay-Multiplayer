@@ -62,7 +62,7 @@ class IdleHeld final{
         std::string hands_cycle,item_cycle;std::optional<AimRecipe> aim{};};
     IRender* renderer_{};Root root_;Model hands_,item_;
     const Asset* loaded_{};const ArmsAsset* loaded_arms_{};bool opened_{};MotionID hands_clip_,item_clip_;
-    std::optional<Image> image_;std::optional<u16> anchor_;
+    std::optional<Image> image_;std::optional<u16> anchor_;bool signed_locomotion_{};
     unsigned width_{},height_{};bool wide_{};
     std::chrono::steady_clock::time_point retry_after_{};
     using Action=remote_native_held_hud::Action;
@@ -109,7 +109,8 @@ class IdleHeld final{
     }
     static std::optional<Layout> config(const remote_native_held_hud::Held& held,bool wide,
             const native_solved_body::Sample& motion,bool aiming,bool transitioning){
-        if(!motion.grounded||motion.jumping||!motion.body.health)return {};
+        namespace hud=remote_native_held_hud;
+        if(!hud::motion_current(motion)||(aiming&&hud::sprinting(motion)))return {};
         namespace na=native_guest_action;namespace nw=native_weapon;namespace bag=remote_bag_display;
         const auto& item=held.weapon;const auto* arms=find_arms(held.arms);
         if(!arms||!na::valid(item)||!item.known||!item.present||!item.hand)return {};
@@ -157,10 +158,24 @@ class IdleHeld final{
             }
             return out;
         }
-        // Actual CHudItem::TryPlayAnimIdle chooses the original moving
-        // alias for ordinary standing locomotion. Vanilla supported HUDs
-        // have no crouched-moving alias; stock falls back to regular idle.
-        if(motion.moving&&motion.stance==native_solved_body::Stance::standing){
+        // Original CHudItem::TryPlayAnimIdle prioritises the actual
+        // sprint state even before the ordinary moving alias. The two
+        // stock marksman models author the sprint alias as their moving
+        // clip; all other current models author a distinct sprint loop.
+        if(hud::sprinting(motion)){
+            out.hands_cycle+=(section==S::svd||section==S::svu)?"_moving":"_sprint";
+            if(!equal(a->hud,"anm_idle_sprint",out.hands_cycle.c_str()))return {};
+            if(empty){
+                const auto opened=bag::installed_value(a->hud,"anm_idle_sprint_empty");if(!opened)return {};
+                const auto comma=opened->find(',');
+                if(comma==std::string_view::npos||bag::trim(opened->substr(0,comma))!=out.hands_cycle||
+                   bag::trim(opened->substr(comma+1))!=a->opened)return {};
+            }else out.item_cycle=out.hands_cycle;
+            return out;
+        }
+        // Stock HUD has no separate hands jump/fall alias. Genuine airborne
+        // AnyMove uses the same ordinary movement/idle path, not fake recoil.
+        if(hud::moving(motion)&&motion.stance==native_solved_body::Stance::standing){
             out.hands_cycle+= "_moving";
             const auto alias=bag::installed_value(a->hud,"anm_idle_moving");
             if(!alias||*alias!=out.hands_cycle)return {};
@@ -170,7 +185,7 @@ class IdleHeld final{
                 if(comma==std::string_view::npos||bag::trim(opened->substr(0,comma))!=out.hands_cycle||
                    bag::trim(opened->substr(comma+1))!=a->opened)return {};
             }else out.item_cycle=out.hands_cycle;
-        }else if(motion.moving&&bag::installed_value(a->hud,"anm_idle_moving_crouch"))return {};
+        }else if(hud::moving(motion)&&bag::installed_value(a->hud,"anm_idle_moving_crouch"))return {};
         return out;
     }
     struct ActionClips{std::string hands,item;BOOL mixing;};
@@ -343,7 +358,8 @@ class IdleHeld final{
     }
 public:
     ~IdleHeld(){clear();}
-    void disarm()noexcept{image_.reset();}
+    void disarm()noexcept{image_.reset();signed_locomotion_=false;}
+    bool signed_locomotion()const noexcept{return bool(image_)&&signed_locomotion_;}
     bool suppress_optic(const remote_native_held_hud::Held& held)const{
         namespace hud=remote_native_held_hud;
         const auto& cue=held.action;
@@ -394,7 +410,8 @@ public:
         const auto& anchor=hands_.anim->dcast_PKinematics()->LL_GetTransform(*anchor_);
         weapon.mul(hands,anchor);weapon.mulB_43(layout->item);
         if(!finite(camera)||!finite(hands)||!finite(weapon))return false;
-        image_=Image{&level,level.pHUD,renderer_,&root_,{{hands_.visual,item_.visual}},{{hands,weapon}},Device.dwFrame};return true;
+        image_=Image{&level,level.pHUD,renderer_,&root_,{{hands_.visual,item_.visual}},{{hands,weapon}},Device.dwFrame};
+        signed_locomotion_=remote_native_held_hud::has_native_motion(motion);return true;
     }
     std::optional<Image> image()const noexcept{return image_;}
 };

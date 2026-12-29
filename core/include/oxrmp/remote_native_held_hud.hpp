@@ -2,11 +2,27 @@
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_bag.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
+#include "oxrmp/native_solved_body.hpp"
 
 // Detached first-eye presentation only. The caller must independently verify
 // the same authenticated owner, freshness and the post-mutation OH request.
 namespace oxrmp::remote_native_held_hud {
 namespace na=native_guest_action;namespace rb=remote_native_bag;
+// A known signed native locomotion state permits the ordinary stock HUD
+// through sprint/airborne movement. Legacy unknown keeps the previous
+// conservative grounded-only display. This never grants a gameplay action.
+inline bool has_native_motion(const native_solved_body::Sample& s)noexcept{
+    return native_solved_body::valid_hud_motion(s)&&s.hud_motion!=native_solved_body::HudMotion::unknown;
+}
+inline bool motion_current(const native_solved_body::Sample& s)noexcept{
+    return s.body.health&&native_solved_body::valid_hud_motion(s)&&(has_native_motion(s)||(s.grounded&&!s.jumping));
+}
+inline bool sprinting(const native_solved_body::Sample& s)noexcept{
+    return has_native_motion(s)&&s.hud_motion==native_solved_body::HudMotion::sprint;
+}
+inline bool moving(const native_solved_body::Sample& s)noexcept{
+    return has_native_motion(s)?s.hud_motion==native_solved_body::HudMotion::moving:s.moving;
+}
 enum class Arms { unarmored, novice, sunrise };
 enum class ActionKind { reload, discharge };
 using Clock=std::chrono::steady_clock;

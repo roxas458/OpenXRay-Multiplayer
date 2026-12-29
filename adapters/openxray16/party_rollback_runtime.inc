@@ -837,7 +837,11 @@ bool prepare_remote_host_save_now() noexcept{
         // Only the actual captured participant's current personal Handoff
         // image may survive this synchronous common save retirement.
         if(stock_route_autosave::remote_capture_required()){
-            for(const auto& image:*images)stock_route_autosave::observe_remote_capture(image.durable.member.key);
+            for(const auto& image:*images){
+                stock_route_autosave::observe_remote_capture(image.durable.member.key);
+                const auto* member=pending_inventory::select_member(image.capture.members,image.durable.member.key);
+                if(member)stock_route_autosave::observe_remote_wallet(image.durable.member.key,member->state.money);
+            }
             if(!stock_route_autosave::remote_capture_ready())return false;
         }
         auto capture=remote_live_group_save::Capture::begin(source,owner,transfer,*approved,std::move(*images));if(!capture)return false;

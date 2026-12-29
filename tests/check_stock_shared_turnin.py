@@ -17,11 +17,11 @@ native=(a/'stock_shared_turnin_native.hpp').read_text()
 graph=(a/'stock_dialogue_graph.hpp').read_text()
 gate=(a/'typed_stock_quest.hpp').read_text()
 runtime=(a/'typed_stock_native.inc').read_text()
-for snippet in ('root.Action(x->actor,x->npc,t.rule->topic,"0")','t.entered=true','parent(*x,true)','x.item_se->ID_Parent','copies==1&&parents==1','exact_active_root(r.task)','same_prototype(leaf)','binding::exact_object','original_passive_pda'):
+for snippet in ('root.Action(actor,npc,t.rule->topic,"0")','t.entered=true','parent(*x,true)','x.item_se->ID_Parent','copies==1&&parents==1','exact_active_root(r.task)','same_prototype(leaf)','binding::exact_object','original_passive_pda'):
     assert snippet in native,snippet
-for snippet in ('shared_turnin_shape','stock_shared_turnin:', 'f.effects.count("1")==1'):
+for snippet in ('shared_turnin_shape','stock_shared_turnin:', 'f.effects.count(rule->terminal())==1'):
     assert snippet in graph,snippet
-for snippet in ('begin_shared_handoff','claim_shared_handoff','items.erase(old)','shared_host_item','same_visit_bags(projected,current,scope)'):
+for snippet in ('begin_shared_handoff','claim_shared_handoff','items.erase(old)','shared_host_item','same_visit_bags(projected,current,scope)','selected.size()!=rule->item_count()'):
     assert snippet in gate,snippet
 for snippet in ('original_request->live','stock_shared_turnin::begin','stock_shared_turnin::observe','canonical_info_rows(*g_actor)!=p.shared_before','gate().claim_shared_handoff','gate().shared_handoff_ready','p.terminal.shared_handoff_current={}','shared_turnin_pending()'):
     assert snippet in runtime,snippet
@@ -63,4 +63,36 @@ if args.scripts:
         fn=helper.rsplit('function relocate_item_section_from_actor(',1)[1].split('function actor_has_item',1)[0]
         assert 'actor:transfer_item(actor:object(section), npc)' in fn
         assert 'news_manager.relocate_item' in fn
+# The additional mandatory original Azot story document package.
+for token in ('jup_b217_stalker_tech_main_info','jup_a9_conservation_info','jup_a9_power_info','jup_a9_way_info','jup_a9_way_to_pripyat_tech','jup_b217_stalker_tech_minor_info_done'):
+    assert token in rules,token
+for token in ('extra_actions','more_actions','shared_turnin_shape(g)','rule->bundle()&&n.id=="2"'):
+    assert token in graph,token
+for token in ('std::vector<Unit> units','stock_quest_pickup::exact_active_root(r.task)','trace::observe_registered_pair','weight+=x->item->Weight()','for(const auto& unit:t.units)','complete?Result::delivered:Result::pending'):
+    assert token in native,token
+metadata=(a/'typed_stock_metadata.hpp').read_text()
+assert 'expected_actions.insert(expected_actions.end(),more_actions.begin(),more_actions.end())' in metadata
+assert 'n.more_actions' in metadata
+assert 'for(const auto& unit:source.units)selected.push_back' in runtime
+assert 'for(const auto& item:selected)' in gate
+if args.configs:
+    with zipfile.ZipFile(args.configs) as z:
+        topic='jup_b217_stalker_tech_main_info'
+        raw=z.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')
+        node=ET.fromstring(re.search(r'<dialog id="'+topic+r'">.*?</dialog>',raw,re.S)[0])
+        ph={v.get('id'):v for v in node.findall('phrase_list/phrase')}
+        assert set(ph)=={'0','1','2','3'}
+        assert [x.text for x in ph['0'].findall('action')]==['dialogs_jupiter.actor_relocate_conservation_info','dialogs_jupiter.actor_relocate_power_info','dialogs_jupiter.actor_relocate_way_info']
+        assert all(ph[str(i)].findtext('next')==str(i+1) for i in range(3))
+        assert [x.text for x in ph['3'].findall('give_info')]==['jup_b217_stalker_tech_main_info_done','jup_a9_tech_way_info','jup_a9_tech_conservation_info','jup_b217_stalker_tech_minor_info_done']
+        ltx=z.read('configs/misc/tm_jupiter.ltx').decode('cp1251')
+        task=re.search(r'^\[jup_a9_way_to_pripyat_tech\][^\n]*\n(.*?)(?=^\[|\Z)',ltx,re.M|re.S)
+        assert task and 'condlist_0 = {+jup_a9_tech_way_info} complete' in task[1]
+        assert 'reward_money' not in task[1] and 'reward_item' not in task[1]
+if args.scripts:
+    with zipfile.ZipFile(args.scripts) as z:
+        original=z.read('scripts/dialogs_jupiter.script').decode('cp1251')
+        for item,fn in (('conservation','157'),('power','170'),('way','183')):
+            body=re.search(r'function actor_relocate_'+item+r'_info\([^\n]*\n(.*?)\nend',original,re.S)
+            assert body and 'dialogs.relocate_item_section_from_actor' in body[1] and 'jup_a9_'+item+'_info' in body[1]
 print('STOCK_SHARED_TURNIN_SOURCE_OK original Lua root action, actual NPC custody, once-only signed shared terminal and stock reward')

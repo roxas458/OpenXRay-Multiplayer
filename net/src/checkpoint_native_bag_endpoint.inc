@@ -37,3 +37,24 @@ std::optional<remote_native_bag::View> Endpoint::checkpoint_native_bag_view(cons
     if(!ack)return {};
     return p_->checkpoint_motion_guest->bag_edition.mirror.view(*ack,now);
 }
+
+std::optional<remote_bag_action::Ticket> Endpoint::submit_checkpoint_native_bag_action(const native_guest_role::LocalSource& owner,const remote_bag_action::Choice& choice){
+    try{
+        const auto view=checkpoint_native_bag_view(owner);const auto actual=checkpoint_native_inventory_view(owner);
+        if(!view||!actual||!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner))return {};
+        const auto now=Clock::now();const auto ack=p_->checkpoint_inventory_guest_ack(now);auto& source=*p_->checkpoint_motion_guest;
+        if(!ack||!source.bag_edition.mirror.matches(choice.serial,choice.edition,*ack,now)||!remote_bag_action::allowed(choice,*view,*actual))return {};
+        if(!submit_checkpoint_native_inventory(owner,choice.verb))return {};
+        return remote_bag_action::Ticket{source.inventory.ordinal,choice.verb};
+    }catch(...){return {};}
+}
+std::optional<native_guest_action::Status> Endpoint::checkpoint_native_bag_action_status(const native_guest_role::LocalSource& owner,const remote_bag_action::Ticket& ticket)const{
+    namespace na=native_guest_action;
+    if(!ticket.ordinal||!p_->checkpoint_motion_guest||!p_->checkpoint_motion_guest->owner.same(owner)||!checkpoint_native_guest_receipt())return {};
+    const auto now=Clock::now();if(!p_->checkpoint_inventory_guest_ack(now))return {};
+    const auto& inv=p_->checkpoint_motion_guest->inventory;if(inv.ordinal!=ticket.ordinal)return {};
+    if(inv.pending&&inv.pending->intent&&inv.pending->intent->ordinal==ticket.ordinal&&inv.pending->intent->verb==ticket.verb)
+        return now>=inv.sent_at&&now-inv.sent_at<std::chrono::seconds(na::world_verb(ticket.verb)||ticket.verb==na::Verb::pickup_weapon||ticket.verb==na::Verb::pickup_ammo?10:3)?na::Status::waiting:na::Status::recovery;
+    if(!inv.reply||inv.reply->ordinal!=ticket.ordinal||!native_guest_action::matches_verb(ticket.verb,inv.reply->value))return {};
+    return inv.reply->value.status;
+}

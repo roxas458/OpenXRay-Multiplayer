@@ -62,6 +62,9 @@ bool Endpoint::publish_native_solved_body(const native_solved_body::HostEvidence
         if(s.sent&&s.sent->sequence==UINT32_MAX){s.retired=true;return false;}
         if(!probe_control_room(x.first))return false;
         ns::Frame frame{ns::Op::snapshot,*current,s.sent?s.sent->sequence+1:1,sample->solved,sample->sample};
+        // Preserve the old unextended OV8 wire for legacy observer clients.
+        // The current authenticated checkpoint OR lane carries native HUD facts.
+        frame.sample->hud_motion=ns::HudMotion::unknown;
         if(!s.path_requested)frame.sample->path_distance.reset();
         frame.psyche_protocol=s.psy_requested&&frame.sample->path_distance.has_value();
         if(!frame.psyche_protocol)frame.sample->psy_health_bits.reset();

@@ -16,7 +16,7 @@ assert 'f.scope.script!=script_dialogue::Person::vano' in g and 'n.conditions==S
 assert 'registry_reactive_member(before.graph,*selected)!=reply' in g
 assert 'source_warm&&step->resume->reactive' in n
 provider=n.split('bool registered_wallet_contact(',1)[1].split('bool poisoned()',1)[0]
-for evidence in ('expected.script!=script_dialogue::Person::vano','!script_read_window(s)',
+for evidence in ('expected.script==script_dialogue::Person::vano','paid_guide&&!stock_route_autosave::paid_wallet_contact(s,*live->object)','!script_read_window(s)',
                  'contact(member,expected.context,s,true)','live->simulation','same_scope(exact,expected)'):
     assert evidence in provider,evidence
 assert 'if(contact.story==INVALID_STORY_ID)' in cash and 'registered_wallet_contact(s,contact,member)' in cash

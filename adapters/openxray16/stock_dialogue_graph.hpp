@@ -89,7 +89,8 @@ struct Node{
     bool finalizer{};std::string action{}; // actual stock action: this path is never executed
     std::string disable{}; // exactly one original XML disable_info; distinct pure give/disable pair or one removal
     std::vector<std::string> more_info{}; // remaining original ordered pure give_info list
-    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable,more_info)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable,n.more_info);}
+    std::vector<std::string> more_actions{}; // only the exact reviewed Azot original root package
+    bool operator==(const Node& n)const{return std::tie(id,text,label,have,lacks,conditions,info,next,finalizer,action,disable,more_info,more_actions)==std::tie(n.id,n.text,n.label,n.have,n.lacks,n.conditions,n.info,n.next,n.finalizer,n.action,n.disable,n.more_info,n.more_actions);}
 };
 struct Graph{
     std::string id,caption;int priority{};
@@ -404,13 +405,19 @@ inline bool kovalsky_shape(const Graph& g){
 inline bool shared_turnin_shape(const Graph& g){
     const auto* r=stock_shared_turnin::find(g.id);if(!r)return false;
     const auto list=[](const auto& a){std::vector<std::string> out;for(const auto* raw:a)if(raw)out.emplace_back(raw);return out;};
-    const auto gives=list(r->gives);const auto* root=g.get("0");const auto* reply=g.get("1");
-    return root&&reply&&g.nodes.size()==2&&g.caption.empty()&&!g.priority&&g.topic_action.empty()&&
-        g.conditions==std::vector<std::string>{r->condition}&&g.have==list(r->have)&&g.lacks==list(r->lacks)&&
-        root->text==g.id+"_0"&&root->next==std::vector<std::string>{"1"}&&root->action==r->action&&root->have.empty()&&root->lacks.empty()&&
-        root->conditions.empty()&&!root->finalizer&&!info_effect(*root)&&reply->text==g.id+"_1"&&reply->next.empty()&&reply->action.empty()&&
-        reply->have.empty()&&reply->lacks.empty()&&reply->conditions.empty()&&!reply->finalizer&&reply->disable.empty()&&!gives.empty()&&
-        reply->info==gives.front()&&reply->more_info==std::vector<std::string>(gives.begin()+1,gives.end());
+    const auto gives=list(r->gives);const auto* root=g.get("0");const auto* reply=g.get(r->terminal());
+    const auto plain=[&](const Node& n){return n.have.empty()&&n.lacks.empty()&&n.conditions.empty()&&!n.finalizer&&n.disable.empty()&&n.text==g.id+"_"+n.id;};
+    if(!root||!reply||g.nodes.size()!=(r->bundle()?4u:2u)||!g.caption.empty()||g.priority||!g.topic_action.empty()||
+       g.conditions!=std::vector<std::string>{r->condition}||g.have!=list(r->have)||g.lacks!=list(r->lacks)||
+       !plain(*root)||root->next!=std::vector<std::string>{"1"}||root->action!=r->action||root->more_actions!=list(r->extra_actions)||
+       info_effect(*root)||!plain(*reply)||!reply->next.empty()||!reply->action.empty()||!reply->more_actions.empty()||gives.empty()||
+       reply->info!=gives.front()||reply->more_info!=std::vector<std::string>(gives.begin()+1,gives.end()))return false;
+    if(r->bundle()){
+        const auto* one=g.get("1");const auto* two=g.get("2");
+        if(!one||!two||!plain(*one)||!plain(*two)||info_effect(*one)||info_effect(*two)||!one->action.empty()||!two->action.empty()||
+           !one->more_actions.empty()||!two->more_actions.empty()||one->next!=std::vector<std::string>{"2"}||two->next!=std::vector<std::string>{"3"})return false;
+    }
+    return true;
 }
 // Exact original actor0 inventory-dependent reads. The selected effects
 // remain original XML gives, with a separately verified literal credit
@@ -668,6 +675,7 @@ inline std::optional<std::map<std::string,bool>> inquiry_roles(const Graph& g){
     return rows.size()==g.nodes.size()?std::optional<std::map<std::string,bool>>(std::move(rows)):std::nullopt;
 }
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
+    for(const auto& n:g.nodes)if(!n.more_actions.empty()&&(!stock_shared_turnin::find(g.id)||n.id!="0"||!shared_turnin_shape(g)))return {};
     if(stock_quest_inquiry::find(g.id))return inquiry_roles(g);
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
@@ -898,9 +906,15 @@ struct RegistryContactReads {
         if(const auto* handin=stock_shared_turnin::find(f.graph.id)){
             if(!phrase.empty()||callback!=handin->condition||!shared_turnin_shape(f.graph)||!read.passed)return false;
             const auto prefix="stock_shared_turnin:"+expected_npc+":";if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
-            const auto raw=read.shape.substr(prefix.size());if(!stock_registry_world::object_id(raw))return false;
-            unsigned native=0;for(char c:raw)native=native*10+unsigned(c-'0');
-            return std::count_if(f.bags.host.items.begin(),f.bags.host.items.end(),[&](const auto& item){return item.id==native&&item.object;})==1;
+            std::string_view raw(read.shape);raw.remove_prefix(prefix.size());std::set<unsigned> ids;
+            for(unsigned index=0;index<handin->item_count();++index){
+                const auto sep=raw.find(':');if((index+1<handin->item_count())!=(sep!=std::string_view::npos))return false;
+                const auto id=raw.substr(0,sep);if(!stock_registry_world::object_id(id))return false;
+                unsigned native=0;for(char c:id)native=native*10+unsigned(c-'0');
+                if(!ids.insert(native).second||std::count_if(f.bags.host.items.begin(),f.bags.host.items.end(),[&](const auto& item){return item.id==native&&item.object;})!=1)return false;
+                if(sep!=std::string_view::npos)raw.remove_prefix(sep+1);
+            }
+            return true;
         }
         if(const auto* rule=stock_campaign_custody::find(callback,f.graph.id,phrase)){
             const auto prefix="stock_campaign_custody:"+expected_npc+":";
@@ -1281,24 +1295,26 @@ inline bool stock_inquiry_frame(const Frame& f){
 // a real save, never by the generic pure dialogue lane.
 inline bool stock_remote_route_frame(const Frame& f){
     namespace r=stock_route_autosave;
-    if(!f.stock_remote_route||f.graph.id!=r::remote_topic||!f.scope.managed||
+    const bool paid=f.graph.id==r::paid_topic;
+    const std::set<std::string> expected_ids=paid?std::set<std::string>{"0","1","11","12","121"}:std::set<std::string>{"0","1","11","12"};
+    if(!f.stock_remote_route||!r::remote_route(f.graph.id)||!f.scope.managed||
        !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
-       !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.graph.nodes.size()!=4||f.graph.priority||!f.graph.caption.empty()||
+       !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.graph.nodes.size()!=expected_ids.size()||f.graph.priority||!f.graph.caption.empty()||
        !f.graph.have.empty()||!f.graph.lacks.empty()||!f.graph.conditions.empty()||!f.graph.topic_action.empty()||f.graph.generic_npc_opening||
        !f.effects.empty()||!f.reviewed.empty()||!f.info_reads.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||
-       f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2]||f.eligible!=std::set<std::string>{"0","1","11","12"})return false;
-    for(const auto* key:{"0","1","11","12"}){
-        const auto* n=f.graph.get(key);if(!n||n->text!=std::string(r::remote_topic)+"_"+key||!valid_dialogue_label(n->label)||
+       f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2]||f.eligible!=expected_ids)return false;
+    if(paid&&(!f.bags.guest.custody||!f.bags.guest.wallet_settlement||!f.bags.guest.custody->money||*f.bags.guest.custody->money<r::paid_fee))return false;
+    for(const auto& key:expected_ids){
+        const auto* n=f.graph.get(key);if(!n||n->text!=f.graph.id+"_"+key||!valid_dialogue_label(n->label)||
            !n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||info_effect(*n)||n->finalizer||!n->action.empty())return false;
-        const std::string_view id=key;
-        const Strings expected=id=="0"?Strings{"1"}:id=="1"?Strings{"11","12"}:Strings{};
+        const Strings expected=key=="0"?Strings{"1"}:key=="1"?Strings{"11","12"}:paid&&key=="12"?Strings{"121"}:Strings{};
         if(n->next!=expected)return false;
     }
     return true;
 }
 inline bool valid(const Frame& f){
     if(f.stock_remote_route)return stock_remote_route_frame(f);
-    if(f.graph.id==stock_route_autosave::remote_topic)return false;
+    if(stock_route_autosave::remote_route(f.graph.id))return false;
     if(f.inquiry)return stock_inquiry_frame(f);
     if(stock_quest_inquiry::find(f.graph.id))return false;
     if(f.universal)return stock_universal_frame(f);
@@ -1497,8 +1513,10 @@ class Session final{
     static bool viable(const Frame& f,const Node& n,std::map<std::string,bool>& memo){
         if(f.graph.id==stock_kovalsky::topic)return kovalsky_viable(f,n,memo);
         if(shared_turnin_shape(f.graph)){
-            const auto* reply=f.graph.get("1");return n.id=="0"&&reply&&eligible(f,n)&&eligible(f,*reply)&&f.effects.count("1")==1&&
-                f.scope.managed&&!f.registry_source.empty();
+            const auto* rule=stock_shared_turnin::find(f.graph.id);const auto* reply=f.graph.get(rule->terminal());
+            return (n.id=="0"||(rule->bundle()&&n.id=="2"))&&reply&&eligible(f,n)&&eligible(f,*reply)&&
+                f.effects.count(rule->terminal())==1&&f.scope.managed&&!f.registry_source.empty()&&
+                (!rule->bundle()||(eligible(f,*f.graph.get("0"))&&eligible(f,*f.graph.get("1"))&&eligible(f,*f.graph.get("2"))));
         }
         if(f.graph.id==stock_pripyat_start::evacuation&&n.text.empty())return false; // original dummy is never a click
         // valid() has proved this entire passive menu has authored exits,
@@ -1730,7 +1748,11 @@ public:
                     if(!result.next){clear();return {};}
                     frame_=f;until_=now+std::chrono::seconds(20);return result;
                 }
-                if(chosen=="11"||chosen=="12"){result.stock_route_choice=chosen=="11";clear();return result;}
+                if(chosen=="11"||chosen=="12"){
+                    result.stock_route_choice=chosen=="11";
+                    if(chosen=="12"&&f.graph.id==stock_route_autosave::paid_topic)result.npc_reply=f.graph.get("121")->label;
+                    clear();return result;
+                }
                 clear();return {};
             }
             if(f.inquiry){

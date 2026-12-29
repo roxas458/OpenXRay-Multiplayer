@@ -39,9 +39,15 @@ int main(int argc,char** argv){
 #ifndef _WIN32
     return 0; // the authenticated preflight has no portable insecure fallback
 #else
+    const bool delayed_role=argc==4&&std::string_view(argv[1])=="--delayed-role-interest";
+    const auto fixed_secondary=delayed_role?std::stoul(argv[2]):0;
+    const auto relay_port=delayed_role?std::stoul(argv[3]):0;
+    CHECK(!delayed_role||(fixed_secondary>1024&&fixed_secondary<=65535&&relay_port>1024&&relay_port<=65535&&relay_port!=fixed_secondary));
     const party_profile::World world{{31,32},{33,34}};
     const Profile profile{Game::call_of_pripyat,"openxray16:zaton",party_profile::manifest(world,"transfer-fixture"),wire_version};
-    const personal::Guid campaign{90217,44411};
+    // The additional relay fixture may run alongside the original tests,
+    // but must never share their protected enrollment namespace.
+    const personal::Guid campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}:personal::Guid{90217,44411};
     // Explicit Windows fixture only. Auth enrollment has a fresh random
     // stable member and deletes only its exact created private test record.
     auto invitation=ra::enroll_host(profile,campaign,true);CHECK(invitation);
@@ -182,7 +188,7 @@ int main(int argc,char** argv){
     // an independent authenticated ENet listener on the SAME Endpoint.
     Endpoint primary,normal,reader,legacy_probe;
     lifetime::Owner attachment_owner,attached_source,wrong_owner,attached_install,attached_member;
-    std::uint16_t primary_port=47500,secondary_port=47550,probe_port=47600;
+    std::uint16_t primary_port=47500,secondary_port=delayed_role?static_cast<std::uint16_t>(fixed_secondary):47550,probe_port=47600;
     while(primary_port<47540&&!primary.listen(primary_port,profile))++primary_port;
     CHECK(primary_port<47540&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,901,
         "127.0.0.1",{host_credential},attachment_owner.mark(),true)&&primary.ready());
@@ -205,16 +211,22 @@ int main(int argc,char** argv){
     auto wrong_profile=profile;wrong_profile.adapter="openxray16:jupiter";
     CHECK(!primary.attach_checkpoint_transfer_listener(secondary_port,wrong_profile,campaign,base,905,"127.0.0.1",
           {host_credential},attachment_owner.mark(),true));
-    while(secondary_port<47590&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,906,
-          "127.0.0.1",{host_credential},attachment_owner.mark(),true))++secondary_port;
-    CHECK(secondary_port<47590&&primary.attached_checkpoint_transfer_listener(attachment_owner.mark())&&
+    if(delayed_role){
+        CHECK(primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,906,
+              "127.0.0.1",{host_credential},attachment_owner.mark(),true));
+    }else{
+        while(secondary_port<47590&&!primary.attach_checkpoint_transfer_listener(secondary_port,profile,campaign,base,906,
+              "127.0.0.1",{host_credential},attachment_owner.mark(),true))++secondary_port;
+    }
+    CHECK((delayed_role||secondary_port<47590)&&primary.attached_checkpoint_transfer_listener(attachment_owner.mark())&&
           !primary.attached_checkpoint_transfer_listener(wrong_owner.mark())&&
           !primary.stop_attached_checkpoint_transfer_listener(wrong_owner.mark())&&
           !primary.pump_attached_checkpoint_transfer_listener(wrong_owner.mark())&&
           !primary.publish_checkpoint_transfer(profile,campaign,base,content,immutable,attached_source.mark()));
     CHECK(primary.publish_attached_checkpoint_transfer(attachment_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark())&&
           !primary.publish_attached_checkpoint_transfer(wrong_owner.mark(),profile,campaign,base,content,immutable,attached_source.mark()));
-    CHECK(reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    if(delayed_role)CHECK(reader.connect_checkpoint_transfer(static_cast<std::uint16_t>(relay_port),"127.0.0.1",world,true));
+    else CHECK(reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
     // Menu-only pump has no call to the primary Session poll.
     auto attached_wait=[&](auto condition){const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(7);
         while(std::chrono::steady_clock::now()<end){
@@ -345,13 +357,25 @@ int main(int argc,char** argv){
     CHECK(attached_wait([&]{(void)publish_descriptor();return reader.checkpoint_native_pending_feedback_view()&&
         primary.checkpoint_native_pending_feedback_current(attached_request,*lease,attached_source.mark(),stationary,0)&&
         !primary.checkpoint_native_context_hold_current(*lease,attached_source.mark());}));
+    const auto interest_at=std::chrono::steady_clock::now();
+    const auto interest_actor=reader.checkpoint_native_actor_view();const auto interest_game=reader.checkpoint_native_game_view();
+    CHECK(interest_actor&&interest_game);
+    const auto issued_interest=native_guest_role::scope(*interest_actor,*interest_game);CHECK(issued_interest);
     CHECK(!primary.checkpoint_native_context_feedback_due(*lease,attached_source.mark())&&reader.request_checkpoint_native_role(source_local));
-    CHECK(attached_wait([&]{return primary.native_guest_role_request(*lease).has_value();}));
+    CHECK(attached_wait([&]{if(delayed_role)(void)publish_descriptor();return primary.native_guest_role_request(*lease).has_value();}));
     const auto role_request=primary.native_guest_role_request(*lease);
+    if(delayed_role){
+        CHECK(role_request&&native_guest_motion::exact_scope(*role_request,*issued_interest)&&
+            std::chrono::steady_clock::now()-interest_at>=remote_native_motion::source_ttl&&
+            !primary.native_guest_role_current(*lease)&&!reader.checkpoint_native_guest_receipt());
+        CHECK(attached_wait([&]{(void)publish_descriptor();const auto current=reader.checkpoint_native_actor_view();
+            return current&&current->sequence>role_request->actor_sequence;}));
+        std::cout<<"CHECKPOINT_DELAYED_ROLE_INTEREST_OK genuine old intent, fresh descriptor, no premature role\n";
+    }
     // Separate fixture variant: real same-link pending role intent + actual
     // local trial owner, signed notice/echo before any stock writer. This
     // fixture does not mint checkpoint bytes or enroll a real CoP member.
-    if(argc==2&&std::string_view(argv[1])=="--late-first"){
+    if(delayed_role||(argc==2&&std::string_view(argv[1])=="--late-first")){
         lifetime::Owner actual_trial;const auto minimum=base.generation+1;
         CHECK(role_request&&!primary.request_checkpoint_native_late_first(attached_request,*lease,*role_request,attached_source.mark(),minimum)&&
               !primary.request_checkpoint_native_late_first(attached_request,*lease,*role_request,actual_trial.mark(),base.generation)&&

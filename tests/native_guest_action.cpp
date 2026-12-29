@@ -671,6 +671,22 @@ int main(){
         CHECK(hud::action_receipt(shot,ri::receipt(ack,202,discharged),before,now));
         discharged.native_discharge=0;
         CHECK(!hud::action_receipt(shot,ri::receipt(ack,202,discharged),before,now));
+        // Original hands walking is distinct from physical drift.
+        namespace ns=native_solved_body;
+        ns::Sample motion;motion.body.health=750;motion.grounded=true;motion.moving=true;
+        CHECK(hud::motion_current(motion)&&!hud::has_native_motion(motion)&&hud::moving(motion));
+        motion.hud_motion=ns::HudMotion::idle;
+        CHECK(hud::has_native_motion(motion)&&hud::motion_current(motion)&&!hud::moving(motion));
+        motion.hud_motion=ns::HudMotion::sprint;
+        CHECK(hud::sprinting(motion)&&hud::motion_current(motion));
+        motion.grounded=false;motion.jumping=true;
+        CHECK(!hud::sprinting(motion)&&!hud::motion_current(motion));
+        motion.hud_motion=ns::HudMotion::moving;
+        CHECK(hud::motion_current(motion)&&hud::moving(motion)&&!hud::sprinting(motion));
+        motion.hud_motion=ns::HudMotion::unknown;
+        CHECK(!hud::motion_current(motion)); // old unknown airborne remains fenced
+        motion.hud_motion=ns::HudMotion::idle;motion.body.health=0;
+        CHECK(!hud::motion_current(motion));
     }
     auto armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.jacket_active=false;CHECK(!na::valid(armor17_bad_jacket));
     armor17_bad_jacket=armor17_jacket_reply;armor17_bad_jacket.value.jacket_carried=false;CHECK(!na::valid(armor17_bad_jacket));
@@ -715,6 +731,36 @@ int main(){
     CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_weapon,107},fake_pickup,pickup_ready.value));
     fake_pickup=pickup_done;fake_pickup.value.native_weapon_pickup=false;CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_weapon,107},fake_pickup,pickup_ready.value));
     auto invalid_flags=acquired;invalid_flags.back()=4;CHECK(!na::wire::receipt(invalid_flags.data(),invalid_flags.size()));
+    // OV27 distinguishes a contained item from the old loose-ground
+    // pickup. Older packets and reserved flags are unchanged.
+    auto box_weapon_before=pickup_ready;
+    box_weapon_before.value.box_weapon_available=true;box_weapon_before.value.box_weapon_section=nw::Section::fort;
+    const auto box_weapon_ready_bytes=na::wire::encode(box_weapon_before);
+    CHECK(!box_weapon_ready_bytes.empty()&&box_weapon_ready_bytes[3]==27&&box_weapon_ready_bytes.back()==1);
+    const auto box_weapon_ready_read=na::wire::receipt(box_weapon_ready_bytes.data(),box_weapon_ready_bytes.size());
+    CHECK(box_weapon_ready_read&&remote_native_inventory::source_ready(box_weapon_ready_read->value)&&
+          remote_native_inventory::available(na::Verb::take_box_weapon,box_weapon_ready_read->value));
+    const na::Request box_weapon_request{ack,na::Verb::take_box_weapon,107};
+    const auto box_weapon_request_bytes=na::wire::encode(box_weapon_request);
+    CHECK(na::wire::request(box_weapon_request_bytes.data(),box_weapon_request_bytes.size()));
+    auto box_weapon_after=pickup_done;
+    box_weapon_after.value.native_box_code=na::box_weapon_code;box_weapon_after.value.native_box_weapon_section=nw::Section::fort;
+    const auto box_weapon_bytes=na::wire::encode(box_weapon_after);
+    CHECK(!box_weapon_bytes.empty()&&box_weapon_bytes[3]==27);
+    const auto box_weapon_read=na::wire::receipt(box_weapon_bytes.data(),box_weapon_bytes.size());
+    CHECK(box_weapon_read&&remote_native_inventory::follows(box_weapon_request,*box_weapon_read,box_weapon_before.value));
+    CHECK(!na::matches_verb(na::Verb::pickup_weapon,box_weapon_after.value)&&
+          !remote_native_inventory::follows(box_weapon_request,pickup_done,box_weapon_before.value));
+    auto wrong_box_weapon=box_weapon_after;wrong_box_weapon.value.native_box_weapon_section=nw::Section::pm;
+    CHECK(!remote_native_inventory::follows(box_weapon_request,wrong_box_weapon,box_weapon_before.value));
+    auto forged_box_weapon=box_weapon_after;forged_box_weapon.value.native_box_code=na::box_ammo_code;
+    CHECK(na::wire::encode(forged_box_weapon).empty());
+    auto empty_box27=box_weapon_ready_bytes;empty_box27.back()=0;CHECK(!na::wire::receipt(empty_box27.data(),empty_box27.size()));
+    empty_box27.back()=4;CHECK(!na::wire::receipt(empty_box27.data(),empty_box27.size()));
+    CHECK(!na::wire::receipt(box_weapon_bytes.data(),box_weapon_bytes.size()-1));
+    panel.clear();panel.focus(true);panel.update(box_weapon_before.value,true);CHECK(panel.open_box());
+    panel.box_choose(9,true);CHECK(panel.take()==na::Verb::take_box_weapon);
+    panel.update(box_weapon_before.value,true);panel.box_choose(9,true);CHECK(!panel.take());panel.close_box();
     // Existing armed starter acquires a second genuine carried sidearm,
     // while the actual original hand and ammo remain unchanged. The later
     // targetless cycle changes only the owner-selected native slot summary.
@@ -871,6 +917,22 @@ int main(){
     ammo_reply.value.weapon.reserves[1]=15;ammo_reply.value.native_ammo_pickup=nw::Ammo::fmj9x19;ammo_reply.value.native_ammo_count=15;
     const auto ov21=na::wire::encode(ammo_reply);CHECK(!ov21.empty()&&ov21[3]==21);
     const auto ov21_read=na::wire::receipt(ov21.data(),ov21.size());CHECK(ov21_read&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},*ov21_read,ammo_before));
+    auto box_ammo_before=ammo_before;box_ammo_before.box_ammo_available=true;box_ammo_before.box_ammo_type=nw::Ammo::fmj9x19;box_ammo_before.box_ammo_count=15;
+    const auto box_ammo_hello=na::wire::encode(remote_native_inventory::receipt(ack,0,box_ammo_before));
+    CHECK(!box_ammo_hello.empty()&&box_ammo_hello[3]==27&&box_ammo_hello.back()==2);
+    auto box_ammo_reply=ammo_reply;box_ammo_reply.value.native_box_code=na::box_ammo_code;
+    const auto box_ammo_bytes=na::wire::encode(box_ammo_reply);CHECK(!box_ammo_bytes.empty()&&box_ammo_bytes[3]==27);
+    const auto box_ammo_read=na::wire::receipt(box_ammo_bytes.data(),box_ammo_bytes.size());
+    const na::Request box_ammo_request{ack,na::Verb::take_box_ammo,110};
+    CHECK(box_ammo_read&&remote_native_inventory::follows(box_ammo_request,*box_ammo_read,box_ammo_before));
+    CHECK(!na::matches_verb(na::Verb::pickup_ammo,box_ammo_reply.value)&&
+          !remote_native_inventory::follows(box_ammo_request,ammo_reply,box_ammo_before));
+    auto wrong_box_count=box_ammo_before;wrong_box_count.box_ammo_count=14;
+    CHECK(!remote_native_inventory::follows(box_ammo_request,box_ammo_reply,wrong_box_count));
+    auto duplicate_box_ammo=box_ammo_before;duplicate_box_ammo.weapon.reserves[1]=1;
+    CHECK(!remote_native_inventory::follows(box_ammo_request,box_ammo_reply,duplicate_box_ammo));
+    panel.clear();panel.focus(true);panel.update(box_ammo_before,true);CHECK(panel.open_box());
+    panel.box_choose(10,true);CHECK(panel.take()==na::Verb::take_box_ammo);panel.close_box();
     auto counterfeit_ammo=ammo_reply;counterfeit_ammo.value.weapon.reserves[2]=1;counterfeit_ammo.value.ammo_pickup_available=false;CHECK(!remote_native_inventory::follows({ack,na::Verb::pickup_ammo,110},counterfeit_ammo,ammo_before));
     auto fourth_reply=remote_native_inventory::receipt(ack,111,ammo_before);fourth_reply.value.status=na::Status::applied;
     fourth_reply.value.weapon.reserves[3]=18;fourth_reply.value.native_ammo_pickup=nw::Ammo::fmj545;fourth_reply.value.native_ammo_count=18;

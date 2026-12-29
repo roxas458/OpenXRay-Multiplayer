@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <cstdint>
 #include <string>
@@ -37,22 +38,34 @@ inline const Rule* find(std::string_view topic,std::string_view phrase)noexcept{
     for(const auto& r:rules)if(r.topic==topic&&r.phrase==phrase)return &r;
     return nullptr;
 }
-// The free Pripyat -> Jupiter guide has one deterministic original
-// terminal NPC response, no fee or guest-local inventory effect. All
-// paid branches and Zulus retain the host path until their own native
-// payment/cutscene settlement can cross owner retirement.
+// Exact original assistant guide branches. Free departure can continue
+// immediately; the paid return requires a new authenticated role on the
+// exact just-written pre-fee common checkpoint.
 inline constexpr std::string_view remote_topic="jup_b43_stalker_assistant_guide_to_jupiter";
 inline constexpr std::string_view remote_flag="jup_b43_teleport_actor_from_pripyat_to_jupiter";
 inline constexpr std::string_view remote_reply="111";
 inline constexpr std::string_view remote_known="pri_a16_stalker_guide_met";
 inline constexpr std::string_view route_profile="jup_b43_stalker_assistant";
+inline constexpr std::string_view paid_topic="jup_b43_stalker_assistant_guide_to_pripyat";
+inline constexpr std::string_view paid_flag="jup_b43_teleport_actor_from_jupiter_to_pripyat";
+inline constexpr std::string_view paid_callback="dialogs_jupiter.pay_cost_to_guide_to_pripyat";
+inline constexpr std::uint32_t paid_fee=5000;
+inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic;}
+
 // Native owner-only. No network receiver supplies topic, callbacks, flags,
 // save name or route destination. The ordinary original stock UI remains.
-bool remote_available(const CGameObject&)noexcept;
-bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&)noexcept;
+bool remote_available(const CGameObject&,std::string_view topic=remote_topic,std::optional<std::uint32_t> money={})noexcept;
+bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,std::string_view topic=remote_topic,
+                  std::optional<std::uint32_t> money={})noexcept;
+bool paid_wallet_contact(const guest_story::Scope&,const CGameObject&)noexcept;
+// Called by the actual two-speaker native helper. Zero leaves stock
+// unchanged. Positive consumes ONLY the original fee via conserved native
+// member/NPC transfer. Negative stops an uncertain original continuation.
+int paid_action(const char* action,const CGameObject* first,const CGameObject* second,const char* topic,const char* phrase)noexcept;
 void tick_remote()noexcept;
 bool remote_capture_required()noexcept;
 void observe_remote_capture(const personal::Binding&)noexcept;
+void observe_remote_wallet(const personal::Binding&,std::optional<std::uint32_t>)noexcept;
 bool remote_capture_ready()noexcept;
 void confirm_remote_retirement()noexcept;
 // Entire route is synchronous after the authenticated visitor unwinds.

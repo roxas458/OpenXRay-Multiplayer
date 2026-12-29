@@ -227,7 +227,21 @@ and that same writer’s verified new common save authorize the original silent
 NPC reply (its authored flag and stock close). The actual guide script,
 existing stock transition and group arrival writer remain responsible for
 travel; no network-triggered new level packet or synthetic quest flag.
-Paid guide departures and Zulus retain the host path because mixed individual
-fee/branch/cutscene settlement still needs its own native proof. The free
-remote path and four-player end-to-end scripted journey require actual Windows
-campaign testing; the source regressions are not gameplay acceptance.
+The assistant’s paid return (Jupiter → Pripyat) uses the same original
+pre-departure save but retains the actual chosen member's exact pre-fee wallet.
+The old role necessarily retires. Only a new authenticated role of the same
+member on that exact newly published checkpoint can resume the selected
+route, while the actual original guide, stock reader, current conditions and
+independent wallet still agree. The guest must approach the guide again within
+two minutes. During the original terminal helper, only the exact original
+5000-ruble `pay_cost_to_guide_to_pripyat` action is adapted to the conserved
+native member/NPC wallet transfer. The host actor0 wallet is untouched; the
+original info transfer and stock close retain their authored order, and the
+original restrictor remains responsible for time advance and travel. The
+stock diagnostic/news callback addressing `db.actor` is not replayed for a
+foreign player; actual personal balance is authoritative. A failed preflight
+performs no debit or travel effect. Any uncertain terminal mutation freezes
+the common campaign for verified rollback to the actual pre-fee common save.
+Other paid branches and Zulus retain the host path. Both remote paths and
+four-player end-to-end scripted journey require actual Windows campaign
+testing; the source regressions are not gameplay acceptance.

@@ -37,3 +37,89 @@ fixture=read("tests/checkpoint_transfer_enet.cpp")
 ordered(fixture,"native_guest::Registry actual_registry","restored.health=876","primary.publish_guest_actor(actual_registry.descriptor","reader.checkpoint_native_actor_view()->body.health==876","reader.request_checkpoint_native_role(source_local)","primary.native_guest_role_request(*lease)","primary.publish_native_solved_body","primary.publish_native_guest_role","reader.checkpoint_native_role_view","!primary.native_guest_role_current(*lease)","!primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true)","!reader.acknowledge_checkpoint_native_role(source_local,*initial_role,wrong_solved)","reader.acknowledge_checkpoint_native_role(source_local,*initial_role,*initial_solved)","primary.native_guest_role_current(*lease).has_value()","primary.approve_checkpoint_native_guest(attached_request,actual_registry.role_lifetime(),true)")
 ordered(fixture,"reader.bind_checkpoint_native_motion_guest(*approval,*live,source_local,initial_role->scope)","auto native_tick","primary.publish_guest_actor(actual_registry.descriptor","primary.publish_native_solved_body(actual_registry.solved","primary.publish_native_guest_role(actual_registry.role","reader.checkpoint_native_motion_view(source_local)","first_or->grant.sequence>initial_role->sequence","first_or->body.sequence>initial_solved->sequence","first_or->body.solved.step>initial_solved->solved.step","reader.acknowledge_checkpoint_native_motion","reader.submit_checkpoint_native_motion","primary.take_native_guest_motion(*lease)","accepted->lease().same_lifetime(*lease)")
 print("CHECKPOINT_NATIVE_ROLE_TRANSPORT_SOURCE_OK actual private actor/game and solved role signed exact installed ACK, no Ready/legacy fallback, OR sequence continuity")
+
+# Asymmetric reliable loss/retransmission before the first managed grant.
+# Verify the actual dispatch and actual ring; no other authority consumer
+# may use the relaxed (existing generic proof age) read-only intent helper.
+intent=wire.split('frame->op==ct::Op::native_role_interest',1)[1].split('frame->op==ct::Op::native_role_seen',1)[0]
+ordered(intent,"checkpoint_actor_eligible", "stage.requested||!stage.source", "checkpoint_actor_scope(row,at)",
+        "!stage.context", "nr::follows(interested->scope,*current)", "stage.contexts", "nm::exact_scope(*scope,interested->scope)",
+        "pending_role_interest(*interested,*scope,context->at,*current,stage.context->at,at)", "if(!issued)return false", "stage.requested=interested->scope")
+for forbidden in ('stage.context=', 'stage.verified_at=', 'stage.acknowledged=', 'stage.ack_at=', 'native.changed=', 'native.phase=', 'proof->at.store', 'confirm_ack('):
+    assert forbidden not in intent,forbidden
+rm=read("core/include/oxrmp/remote_native_motion.hpp")
+ordered(rm,"source_ttl=std::chrono::milliseconds(750)", "pending_context_receipts=16",
+        "(pending_context_receipts-1)*feedback_period.count()>=checkpoint_transfer::proof_ms",
+        "bool pending_role_interest(", "checkpoint_transfer::proof_ms", "interest.op==nr::Op::request",
+        "nm::exact_scope(interest.scope,issued)", "nr::follows(interest.scope,current)",
+        "issued_at!=Clock::time_point{}", "current_at>=issued_at", "now>=current_at", "now-issued_at<grace", "now-current_at<source_ttl")
+assert "remote_native_motion::pending_context_receipts> contexts" in wire and wire.count("pending_role_interest(")==1
+for path in ('checkpoint_native_motion_endpoint.inc','checkpoint_native_inventory_impl.inc','checkpoint_native_dialogue_impl.inc',
+             'checkpoint_native_journal_impl.inc','checkpoint_native_load_vote_impl.inc','checkpoint_native_sleep_impl.inc',
+             'checkpoint_native_scene_impl.inc'):
+    assert 'pending_role_interest(' not in read('net/src/'+path)
+unit=read('tests/native_guest_motion_input.cpp')
+for token in ('pending_role_interest(interest,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at)',
+              '!rm::ack_fresh(delayed_intent_at,crossed_at,delayed_intent_at)',
+              'intent_expiry)', '++foreign_intent.scope.identity.member[0]', '++foreign_intent.scope.identity.birth',
+              '++foreign_intent.scope.actor_sequence', '++other_owner.identity.native_client',
+              '!rm::pending_role_interest(grant,s,'):
+    assert token in unit,token
+
+# Isolated synthetic scheduling check of the actual retained ring's minimum
+# cadence. Both 180ms and 200ms RTT with upstream retransmissions beyond
+# 750ms preserve the exact old slot while actual descriptors keep advancing;
+# the same retained identity does NOT make the stale role ACK usable.
+for rtt in (180,200):
+    for delay in (0,450,900,1750,2500):
+        arrival=rtt+delay
+        issued=[i for i in range(0,arrival+1,250)]
+        retained=issued[-16:]
+        accepted=(0 in retained and 0<=arrival<2500 and arrival-issued[-1]<750)
+        assert accepted==(arrival<2500)
+        # No old intent advances the independent solver or confirmed ACK.
+        # An ACK of the original ordinal at this age would still be stale.
+        original_ack_fresh=(0 in retained and 0<=arrival<750)
+        if delay==900:
+            assert accepted and not original_ack_fresh
+        if delay==2500:
+            assert not accepted and not original_ack_fresh
+print("CHECKPOINT_NATIVE_DELAYED_ROLE_INTENT_SOURCE_OK exact originally issued read-only request under bounded existing proof age, fresh same-owner live descriptor, all role/input TTLs unchanged")
+
+# The future manual Windows test is a real signed OT relay, not a byte
+# injector. The existing actual checkpoint fixture must accept the old
+# exact role request, independently advance the actor/Game descriptor, and
+# still deny premature solver/role/Ready before its signed late-first ACK.
+relay=read("tests/checkpoint_pending_role_delay.py")
+ordered(fixture,'const bool delayed_role=argc==4', 'fixed_secondary', 'relay_port',
+        'campaign=delayed_role?personal::Guid{90218,std::uint64_t(fixed_secondary)}',
+        'if(delayed_role)CHECK(reader.connect_checkpoint_transfer(static_cast<std::uint16_t>(relay_port)',
+        'const auto interest_at=', 'issued_interest=native_guest_role::scope',
+        'reader.request_checkpoint_native_role(source_local)', 'if(delayed_role)(void)publish_descriptor()',
+        'primary.native_guest_role_request(*lease).has_value()', 'native_guest_motion::exact_scope(*role_request,*issued_interest)',
+        'now()-interest_at>=remote_native_motion::source_ttl', '!primary.native_guest_role_current(*lease)',
+        '!reader.checkpoint_native_guest_receipt()', 'current->sequence>role_request->actor_sequence',
+        'CHECKPOINT_DELAYED_ROLE_INTEREST_OK', 'if(delayed_role||(argc==2', 'request_checkpoint_native_late_first(',
+        'CHECKPOINT_NATIVE_LATE_FIRST_OK')
+ordered(relay,'transit = {"wan180": .090, "wan200": .100}', 'host = (IP, reserve.getsockname()[1])',
+        'front, back = udp(), udp()', 'subprocess.Popen(', 'back.sendto(withheld, host)',
+        'ready_datagrams([front, back], .002)', 'if src != host or guest is None',
+        'advancing.update(contexts(data))', 'enqueue(data, front, guest)', 'if src != guest:',
+        'role_frames(data)', 'original, withheld = found[0], data', 'release_at = time.monotonic() + .90 + transit',
+        'original != found[0]', 'retries += 1', 'enqueue(data, back, host)', 'CHECKPOINT_DELAYED_ROLE_INTEREST_OK',
+        'CHECKPOINT_NATIVE_LATE_FIRST_OK', 'retries < 1', 'len(advancing) < 2')
+build=read("tests/observer_control.cmake")
+ordered(build,'if(OXRMP_TESTS AND OXRMP_ENET AND WIN32)', 'checkpoint_transfer_enet_late_first',
+        'if(Python3_Interpreter_FOUND)', 'foreach(profile wan180 wan200)',
+        'checkpoint_native_pending_role_${profile}', 'checkpoint_pending_role_delay.py',
+        'TARGET_FILE:oxrmp_checkpoint_transfer_enet', 'PROPERTIES TIMEOUT 60')
+# Pure in-memory classifier unit inputs; do not start a relay or fixture here.
+import checkpoint_pending_role_delay as ot_relay
+body=b"OV\x04\x01"+bytes(ot_relay.ROLE_BYTES-4)
+frame=ot_relay.PREFIX+bytes((ot_relay.OPS["native_role_interest"],))+bytes(ot_relay.SIGNED_HEADER-6)+len(body).to_bytes(2,"little")+body+bytes(32)
+assert list(ot_relay.role_frames(b"header"+frame))==[frame]
+assert not list(ot_relay.role_frames(frame[:-1]))
+assert not list(ot_relay.role_frames(frame[:3]+b"\x00"+frame[4:]))
+assert not list(ot_relay.role_frames(frame[:ot_relay.SIGNED_HEADER+3]+b"\x02"+frame[ot_relay.SIGNED_HEADER+4:]))
+assert not list(ot_relay.role_frames(frame[:ot_relay.SIGNED_HEADER-2]+b"\x00\x00"+frame[ot_relay.SIGNED_HEADER:]))
+print("CHECKPOINT_NATIVE_PENDING_ROLE_RELAY_SOURCE_OK real fixed 180/200ms future fixtures, exact original delayed/retransmission count and advancing contexts; no stale role grant")

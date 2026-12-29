@@ -15,6 +15,20 @@ def dialogue_edits(engine):
     # the cutscene. Keep the original callback and original utterance order;
     # refuse to advance THIS choice if its required common writer failed.
     change('PhraseDialog.cpp','#include "PhraseDialog.h"','#include "PhraseDialog.h"\n#include "stock_route_autosave.hpp"')
+    # Only the actual two-speaker helper: its original TransferInfo and
+    # subsequent stock close stay in native order. The selected paid guest
+    # route may consume the exact original relocation via its native wallet.
+    change('PhraseScript.cpp','#include "PhraseScript.h"','#include "PhraseScript.h"\n#include "stock_route_autosave.hpp"')
+    change('PhraseScript.cpp','''    TransferInfo(smart_cast<const CInventoryOwner*>(pSpeakerGO1));
+
+    for (const auto& action : Actions())
+    {''','''    TransferInfo(smart_cast<const CInventoryOwner*>(pSpeakerGO1));
+
+    for (const auto& action : Actions())
+    {
+        const int oxrmp_fee=oxrmp::stock_route_autosave::paid_action(action.c_str(),pSpeakerGO1,pSpeakerGO2,dialog_id,phrase_id);
+        if (oxrmp_fee<0) return; // uncertain original continuation must not execute the host-global fee
+        if (oxrmp_fee>0) continue; // exact guest wallet and NPC already settled''')
     change('PhraseDialog.cpp','    phrase_dialog->m_SaidPhraseID = phrase_id;',
         '    const auto oxrmp_previous_phrase = phrase_dialog->m_SaidPhraseID;\n    phrase_dialog->m_SaidPhraseID = phrase_id;')
     change('PhraseDialog.cpp','    last_phrase->GetScriptHelper()->Action(pSpeakerGO1, pSpeakerGO2, phrase_dialog->m_DialogId.c_str(), phrase_id.c_str());',

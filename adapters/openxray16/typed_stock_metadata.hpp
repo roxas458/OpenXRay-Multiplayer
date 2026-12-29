@@ -71,7 +71,7 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
            xml.GetNodesNum(n,"text")!=1||xml.GetNodesNum(n,"goodwill")>1||xml.ReadInt(n,"goodwill",0,-10000)!=-10000||xml.GetNodesNum(n,"is_final")>1)return {};
         const auto* key=xml.ReadAttrib(n,"id",nullptr);const auto* text=xml.Read(n,"text",0,"");const auto finalizer=xml.ReadInt(n,"is_final",0,0);
         auto h=sequence(xml,n,"has_info"),l=sequence(xml,n,"dont_has_info"),p=sequence(xml,n,"precondition"),give=sequence(xml,n,"give_info"),edges=sequence(xml,n,"next"),actions=sequence(xml,n,"action"),disable=sequence(xml,n,"disable_info");
-        if(!key||!text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>1||
+        if(!key||!text||!h||!l||!p||!give||!edges||!actions||!disable||disable->size()>1||actions->size()>(out.id=="jup_b217_stalker_tech_main_info"&&std::string_view(key)=="0"?3u:1u)||
            p->size()>stock_dialogue::condition_limit||give->size()>story_give_limit||(give->size()>1&&!actions->empty()&&!edges->empty())||(finalizer!=0&&finalizer!=1))return {};
         // Only the original terminal stock close may accompany a checked
         // removal; the graph/provider still prove the actual Lua shape.
@@ -79,16 +79,19 @@ inline std::optional<stock_dialogue::Graph> dialogue_graph_xml(const CUIXml& xml
         if(!disable->empty()&&((!actions->empty()&&!terminal_close)||std::find(give->begin(),give->end(),disable->front())!=give->end()))return {};
         std::vector<std::string> more;if(give->size()>1)more.assign(give->begin()+1,give->end());
         out.nodes.push_back({key,text,*text?"?":"",std::move(*h),std::move(*l),std::move(*p),give->empty()?"":give->front(),std::move(*edges),finalizer==1,actions->empty()?"":actions->front(),disable->empty()?"":disable->front(),std::move(more)});
+        if(actions->size()>1)out.nodes.back().more_actions.assign(actions->begin()+1,actions->end());
     }
     stock_dialogue::strip_dormant_leaves(out); // stock root-recursive loader omits isolated empty XML dummy rows
     return stock_dialogue::roles(out)?std::optional<stock_dialogue::Graph>(std::move(out)):std::nullopt;
 }
-inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={},const std::vector<std::string>& more_info={}){
+inline bool helper_exact(const CDialogScriptHelper& helper,const std::vector<std::string>& have,const std::vector<std::string>& lacks,const std::vector<std::string>& pre,const std::string& info,const std::string& action={},const std::string& disable={},const std::vector<std::string>& more_info={},const std::vector<std::string>& more_actions={}){
     if(typeid(helper)!=typeid(CDialogScriptHelper)||(helper.OXRMP_ContextFlags()&~63u))return false;
     const auto h=strings(helper.OXRMP_HasInfos()),l=strings(helper.OXRMP_LacksInfos()),p=strings(helper.Preconditions()),g=strings(helper.OXRMP_GiveInfos()),a=strings(helper.Actions()),d=strings(helper.OXRMP_DisableInfos());
     auto expected_give=info.empty()?std::vector<std::string>{}:std::vector<std::string>{info};
     expected_give.insert(expected_give.end(),more_info.begin(),more_info.end());
-    return h&&l&&p&&g&&a&&d&&*a==(action.empty()?std::vector<std::string>{}:std::vector<std::string>{action})&&*h==have&&*l==lacks&&*p==pre&&
+    auto expected_actions=action.empty()?std::vector<std::string>{}:std::vector<std::string>{action};
+    expected_actions.insert(expected_actions.end(),more_actions.begin(),more_actions.end());
+    return h&&l&&p&&g&&a&&d&&*a==expected_actions&&*h==have&&*l==lacks&&*p==pre&&
            *g==expected_give&&*d==(disable.empty()?std::vector<std::string>{}:std::vector<std::string>{disable});
 }
 inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph& g){
@@ -100,7 +103,7 @@ inline bool loaded_graph(const CPhraseDialog& actual,const stock_dialogue::Graph
         const auto* v=data->m_PhraseGraph.vertex(n.id.c_str());if(!v)return false;
         auto* p=v->data();if(!p||typeid(*p)!=typeid(CPhrase)||p->IsDummy()!=n.text.empty()||p->OXRMP_HasDynamicText()||p->GetID()!=n.id.c_str()||
            !same_text(p->GetText(),n.text)||p->GoodwillLevel()!=-10000||p->IsFinalizer()!=n.finalizer||!p->GetScriptHelper()||
-           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable,n.more_info)||v->edges().size()!=n.next.size())return false;
+           !helper_exact(*p->GetScriptHelper(),n.have,n.lacks,n.conditions,n.info,n.action,n.disable,n.more_info,n.more_actions)||v->edges().size()!=n.next.size())return false;
         std::set<std::string> actual_edges;for(const auto& e:v->edges()){const auto* id=e.vertex_id().c_str();if(!id||!actual_edges.insert(id).second)return false;}
         if(actual_edges!=std::set<std::string>(n.next.begin(),n.next.end()))return false;
     }

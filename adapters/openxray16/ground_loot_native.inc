@@ -616,6 +616,67 @@ bool exact_cop_food(CGameObject& obj,CInventoryItem& supply,const CSE_ALifeItem&
     return cop_supply::ordinary(entity);
 }
 #include "host_ruck_transfer_source.inc"
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace {
+// The genuinely registered contained item is not a ground object. Parent
+// and actual inventory membership are separately verified by each caller;
+// this is the exact native value/stock script classification only.
+std::optional<HostTypedSource> parented_loot_typed(CInventoryItem& supply,CGameObject& owner,CSE_ALifeDynamicObject& parent){
+    using namespace managed_supply;
+    auto& obj=supply.object();const auto id=obj.ID();const auto* section=obj.cNameSect().c_str();
+    if(!dynamic_cast<CWeaponMagazined*>(&obj)&&!dynamic_cast<CWeaponAmmo*>(&obj))return {};
+    if(!parent.owner||parent.ID!=owner.ID()||!id||id==UINT16_MAX||!section||!*section||!pSettings||
+       !pSettings->section_exist(section)||pSettings->line_exist(section,"story_id")||
+       !obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||
+       obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=&owner||!obj.Visual()||!obj.cName().c_str()||
+       !handoff::generated_name(section,obj.cName().c_str(),id)||obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||
+       supply.IsQuestItem()||supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return {};
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+    if(!e||!server_custody(*e,*parent.owner,sim.objects().object(id,true),&parent,id,section,parent.ID)||
+       e->m_tClassID!=obj.GetClassId()||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||e->m_story_id!=INVALID_STORY_ID||
+       e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||e->RespawnTime||
+       !e->children.empty()||e->m_ini_string.size()||(e->m_ini_file&&!e->m_ini_file->sections().empty())||
+       !e->client_data.empty()||!e->m_upgrades.empty()||!e->name_replace()||!handoff::generated_name(section,e->name_replace(),id)||
+       sim.graph().level().object(id,true)||!cop_box::no_story_or_treasure(id))return {};
+    const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(id))return {};
+    HostTypedSource source;source.entity=e;
+    if(auto* stock=dynamic_cast<CWeaponMagazined*>(&obj)){
+        auto* native=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(e);
+        const auto* entry=native_weapon::find(section);const auto* spec=entry?native_weapon::private_spec(entry->section):nullptr;
+        if(!spec||!native||!supply.IsUsingCondition()||stock->GetState()!=CHUDState::eHidden||
+           stock->GetNextState()!=CHUDState::eHidden||native->wpn_state!=CHUDState::eHidden)return {};
+        const auto cls=pm_native::weapon_class(cartridge_recipe::Reader{},section,spec->family);
+        if(!cls||obj.GetClassId()!=*cls||!pm_native::class_exact(*stock,spec->family))return {};
+        source.alias=*cls!=pm_native::direct_class(spec->family);
+        if(!pm_native::entity_family(*native,spec->family,!source.alias)||
+           (source.alias&&(pm_native::entity_family(*native,spec->family,true)||!cop_equipment::ordinary(personal::Kind::weapon,*native,spec->family==native_weapon::Family::ak74))))return {};
+        const auto row=LocalPM::loose_record(*stock,*native);if(!row)return {};
+        source.item={personal::Kind::weapon,{},row,{}};
+    }else if(auto* stock=dynamic_cast<CWeaponAmmo*>(&obj)){
+        auto* native=dynamic_cast<CSE_ALifeItemAmmo*>(e);if(!native||supply.IsUsingCondition())return {};
+        const auto row=LocalAmmo::loose_record(*stock,*native);if(!row)return {};
+        const auto cfg=ammo_recipe::read(*row);if(!cfg||obj.GetClassId()!=cfg->class_id)return {};
+        source.alias=cfg->class_id!=CLSID_OBJECT_AMMO;
+        if(source.alias?(typeid(*native)==typeid(CSE_ALifeItemAmmo)||!cop_equipment::ordinary(personal::Kind::ammo,*native)):typeid(*native)!=typeid(CSE_ALifeItemAmmo))return {};
+        source.item={personal::Kind::ammo,{},{},row};
+    }else return {};
+    if((!source.alias&&e->m_ini_file)||!pickup::valid_host_transfer_item(source.item)||!e->can_save()||!e->match_configuration())return {};
+    return source;
+}
+template<class Child> bool retain_loot_stock_counts(Child& row,const CGameObject& obj,const CSE_ALifeItem& entity){
+    if(const auto* stock=dynamic_cast<const CWeaponAmmo*>(&obj)){
+        const auto* native=dynamic_cast<const CSE_ALifeItemAmmo*>(&entity);if(!native)return false;
+        row.stock_counts=std::array<u32,4>{{stock->m_boxCurr,stock->m_boxSize,native->a_elapsed,native->m_boxSize}};
+    }else if(const auto* stock=dynamic_cast<const CWeapon*>(&obj)){
+        const auto* native=dynamic_cast<const CSE_ALifeItemWeapon*>(&entity);
+        if(!native||stock->GetAmmoElapsed()<0||stock->GetAmmoMagSize()<0)return false;
+        row.stock_counts=std::array<u32,4>{{u32(stock->GetAmmoElapsed()),u32(stock->GetAmmoMagSize()),native->a_elapsed,native->a_current}};
+    }
+    return true;
+}
+}
+#endif
 #include "corpse_ruck_source.inc"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 // Exact original registration, not a private base CSE masquerading as
@@ -1052,14 +1113,21 @@ std::optional<pickup::BoxChild> box_child(CInventoryBox& box,CSE_ALifeInventoryB
     const auto upgrades=item->get_upgrades();if(upgrades.size()>32||e->m_upgrades.size()>32)return {};
     for(const auto& name:upgrades){const auto* raw=name.c_str();if(!raw||!*raw||std::strlen(raw)>127)return {};retained.local_upgrades.emplace_back(raw);}
     for(const auto& name:e->m_upgrades){const auto* raw=name.c_str();if(!raw||!*raw||std::strlen(raw)>127)return {};retained.server_upgrades.emplace_back(raw);}
-    personal::Kind kind{};
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(!retain_loot_stock_counts(retained,obj,*e))return {};
+    const auto typed=parented_loot_typed(*item,box,container);
+#endif
+    personal::Kind kind{};std::optional<personal::Item> native_item;bool native_alias=false;
     if(equipment==e)kind=gear_kind;
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    else if(typed&&typed->entity==e){kind=typed->item.kind;native_item=typed->item.weapon?typed->item.weapon:typed->item.ammo;native_alias=typed->alias;}
+#endif
     else for(const auto& candidate:resident_inventory::supply_recipes)if(!std::strcmp(section,candidate.section)){
         const auto recipe=resident_inventory::NativeSupply::private_recipe(candidate.kind);
         if(recipe&&managed_supply::world_drop::box_supported(recipe->kind)&&box_item(box,container,obj,*recipe)==e)kind=recipe->kind;
         break;
     }
-    return pickup::BoxChild{&obj,static_cast<const CSE_Abstract*>(e),id,obj.spawn_time(),kind,std::move(retained)};
+    return pickup::BoxChild{&obj,static_cast<const CSE_Abstract*>(e),id,obj.spawn_time(),kind,std::move(retained),native_item,native_alias};
 }
 bool box_roster_after(const pickup::Key& k,CInventoryBox& box,CSE_ALifeInventoryBox& container){
     if(!k.box||!pickup::valid(*k.box)||container.children.size()!=k.box->remaining.size())return false;
@@ -1182,12 +1250,15 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
             pickup::Box{static_cast<const CGameObject*>(selected),static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID,selected->spawn_time()},std::move(children)};
     }catch(...){return {};}
 }
-std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
+std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior,std::optional<u16> typed_choice,const std::function<bool(const personal::Item&)>& typed_preflight) noexcept{
     try{
-        if(!pickup::native_box_supported(kind)||!bag.alive()||(pickup::box_gear_supported(kind)&&!prior))return {};
+        if(!pickup::native_box_supported(kind)||!bag.alive()||
+           (pickup::box_gear_supported(kind)&&!prior)||
+           (pickup::box_typed_supported(kind)?(!prior||!typed_choice||!typed_preflight):bool(typed_choice)||bool(typed_preflight)))return {};
         const auto offer=box_offer(actor,prior!=nullptr);if(!offer||(prior&&!offer->same(*prior)))return {};
-        const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind](const auto& row){return row.kind==kind;});
-        if(selected==offer->children.end())return {};
+        const auto selected=std::find_if(offer->children.begin(),offer->children.end(),[kind,typed_choice](const auto& row){return row.kind==kind&&(!typed_choice||row.id==*typed_choice);});
+        if(selected==offer->children.end()||!pickup::valid_typed_child(*selected)||
+           (selected->native_item&&!typed_preflight(*selected->native_item)))return {};
         auto* item=smart_cast<CGameObject*>(Level().Objects.net_Find(selected->id));
         auto* entity=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(selected->id));
         if(!item||static_cast<CGameObject*>(item)!=selected->object||item->spawn_time()!=selected->spawned||!entity||
@@ -1201,13 +1272,27 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
         const auto recipe=resident_inventory::NativeSupply::private_recipe(kind);
         if(!box||!container||static_cast<CGameObject*>(box)!=offer->box.object||
            static_cast<const CSE_Abstract*>(container)!=offer->box.entity||
-           (pickup::box_gear_supported(kind)?box_equipment_item(*box,*container,*item,kind)!=entity:
-               (!recipe||box_item(*box,*container,*item,*recipe)!=entity)))return {};
+           (!pickup::box_typed_supported(kind)&&(pickup::box_gear_supported(kind)?box_equipment_item(*box,*container,*item,kind)!=entity:
+               (!recipe||box_item(*box,*container,*item,*recipe)!=entity))))return {};
+        if(pickup::box_typed_supported(kind)){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+            auto* supply=smart_cast<CInventoryItem*>(item);const auto typed=supply?parented_loot_typed(*supply,*box,*container):std::nullopt;
+            if(!typed||typed->entity!=entity||typed->item.kind!=kind||typed->alias!=selected->native_alias||
+               !((typed->item.weapon?typed->item.weapon:typed->item.ammo)==selected->native_item))return {};
+#else
+            return {};
+#endif
+        }
         pickup::Key source{offer->scene,offer->server,offer->registry,item,static_cast<const CSE_Abstract*>(entity),item->ID(),entity->m_tGraphID,bag,0,kind};
         source.box=offer->box;
         source.cop_gear_alias=(kind==personal::Kind::echo&&item->GetClassId()==xray::make_clsid("DET_SIMP"))||
             (kind==personal::Kind::jacket&&item->GetClassId()==xray::make_clsid("E_STLK  "));
         if(kind==personal::Kind::jacket)source.outfit=personal::OutfitSection::sunrise;
+        if(pickup::box_typed_supported(kind)){
+            source.cop_gear_alias=selected->native_alias;
+            source.weapon=kind==personal::Kind::weapon?selected->native_item:std::nullopt;
+            source.ammo=kind==personal::Kind::ammo?selected->native_item:std::nullopt;
+        }
         const auto& children=offer->children;
         if(children.empty()||children.size()>pickup::stock_box_capacity)return {};
         source.box->remaining.reserve(children.size()-1);
@@ -1222,7 +1307,7 @@ std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,per
 }
 #else
 std::optional<BoxOffer> box_offer(CActor&,bool) noexcept{return {};}
-std::optional<pickup::Key> begin_box_pickup(CActor&,lifetime::Mark,personal::Kind,const BoxOffer*) noexcept{return {};}
+std::optional<pickup::Key> begin_box_pickup(CActor&,lifetime::Mark,personal::Kind,const BoxOffer*,std::optional<u16>,const std::function<bool(const personal::Item&)>&) noexcept{return {};}
 #endif
 bool managed_corpse_locked(const CInventoryOwner* owner) noexcept{
     const auto* npc=owner?smart_cast<const CAI_Stalker*>(owner):nullptr;

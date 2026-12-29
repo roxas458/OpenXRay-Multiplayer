@@ -144,3 +144,35 @@ unchanged. This does not claim full AI target selection or player-driven
 story action support. Private source oracle and macro audit verify the
 bound metadata and API sites; Windows compilation and the actual
 four-player campaign routes are not yet tested by this change.
+
+## Original shared base weapon warning (DANGER)
+
+The four original `smart_control` configurations (Skadovsk, Yanov, the
+scientists' bunker and the Pripyat laundromat) are driven by a normal/
+danger/alarm state machine. Only the original story actor's active item
+previously contributed to the source `get_actor_treat()` predicate.
+
+The exact original online smart-terrain binder may now also return true
+when a currently acknowledged native guest's real solved body is inside
+the original no-weapon zone and their current active private weapon has
+its exact physical inventory slot, native item, CSE, owner and stock
+class readback. The original `isWeapon` class table is read from the
+actual running stock closure, not guessed from a network field. The
+current Lua controller, exact mounted dependencies and merged control
+section, canonical smart and restrictor identities, source call stack
+and complete current party are checked before permitting the fallback.
+The host's two original branches remain first; no new script runs, no
+actor identity or `current_smart_id` is replaced.
+
+The actual stock `CBaseOnActorControl:update` still assigns DANGER or
+NORMAL, maintains its original alarm/time and owns all subsequent world
+logic. Drawing or holstering a supported current native weapon, leaving
+the zone or disconnecting does not fabricate an attack or reset an
+existing alarm. The stock logic can leave/enter DANGER on its next native
+update as usual. This covers the actual base warning predicate, not all
+NPC attack/relationship and dialogue effects or every unimplemented
+inventory weapon. Unknown/modified config and non-binder calls retain
+original behavior. The private oracle and source checks cover four
+source configurations and all 21 original class definitions; Windows
+compilation, four-player base warnings and every downstream NPC/door
+reaction are still acceptance gates.

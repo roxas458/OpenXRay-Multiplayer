@@ -30,7 +30,7 @@ ordered(g,'remote_box_readiness','std::any_of(active.box_offer->children.begin()
 # New row is actual existing stock use-menu action, not reused ground Echo.
 panel=read(A+'managed_action_panel.hpp')
 ordered(panel,'box_slot(unsigned n)','Verb::take_corpse_echo','box_slot_available','open_box','box_choose')
-ui=read(A+'remote_private_bag_display.hpp');ordered(ui,'draw_box_menu','InventoryUtilities::GetEquipmentIconsShader','n<9','personal::Kind::echo','section(kind)')
+ui=read(A+'remote_private_bag_display.hpp');ordered(ui,'draw_box_menu','InventoryUtilities::GetEquipmentIconsShader','n<11','personal::Kind::echo','section(kind)')
 stock=(a.engine/'src/xrGame/CustomDetector.cpp').read_text(encoding='utf-8-sig')
 assert 'CCustomDetector::OnMoveToRuck' in stock
 print('REMOTE_NATIVE_CORPSE_ECHO_SOURCE_OK exact passive stock detector corpse debit, native private credit, distinct signed source receipt and original-use loot row')

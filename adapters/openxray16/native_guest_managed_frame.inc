@@ -429,6 +429,9 @@ std::optional<native_solved_body::NativeSample> solved_body_observation(const Ha
     if(!r->participant->body_native_exact(step)||step!=s.step||!r->participant->active_sample_||r->participant->active_sample_->step!=step)return {};
     native_solved_body::Sample sample{s.body,s.pitch,s.dimensions,s.wheel_radius,s.velocity,s.body_step,s.step_seconds,s.elapsed_seconds,
         static_cast<native_solved_body::Stance>(s.stance),s.jumping,s.moving,s.grounded,s.at_wall,s.support_contact,r->participant->active_sample_->path_distance};
+    // Immutable original movement observation from the controller's same
+    // completed stock body step, not a second potentially changed read.
+    sample.hud_motion=s.hud_motion;
     // The unacknowledged bootstrap body may still be observed for admission,
     // but no private condition is presented unless its real current role
     // and actual V6 native condition clock both already exist.

@@ -38,6 +38,7 @@
 #include "oxrmp/native_guest_action.hpp"
 #include "oxrmp/remote_native_inventory.hpp"
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_bag_action.hpp"
 #include "oxrmp/remote_native_held_hud.hpp"
 #include "oxrmp/remote_native_gift.hpp"
 #include "oxrmp/native_npc_identity.hpp"
@@ -228,6 +229,8 @@ public:
         const std::optional<remote_native_bag::Source>& actual);
     bool subscribe_checkpoint_native_bag(const native_guest_role::LocalSource&);
     std::optional<remote_native_bag::View> checkpoint_native_bag_view(const native_guest_role::LocalSource&)const;
+    std::optional<remote_bag_action::Ticket> submit_checkpoint_native_bag_action(const native_guest_role::LocalSource&,const remote_bag_action::Choice&);
+    std::optional<native_guest_action::Status> checkpoint_native_bag_action_status(const native_guest_role::LocalSource&,const remote_bag_action::Ticket&)const;
 #define OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT 1
     bool handle_checkpoint_native_gift(const checkpoint_transfer::NativeReceipt&,const observer_control::Lease&,
         const std::function<remote_native_gift::Status(const remote_native_gift::Accepted&)>&);

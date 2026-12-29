@@ -62,7 +62,9 @@ std::optional<pickup::HostRuck> corpse_ruck_roster(CAI_Stalker& npc,CSE_ALifeHum
         const auto place=item->CurrPlace();const auto slot=item->CurrSlot();
         const auto condition=personal::condition_word(item->GetCondition()),native_condition=personal::condition_word(entity->m_fCondition);
         if(!condition||!native_condition)return {};
-        roster.remaining.push_back({static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot});
+        pickup::HostChild retained{static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot};
+        if(!retain_loot_stock_counts(retained,obj,*entity))return {};
+        roster.remaining.push_back(std::move(retained));
     }
     if(!server_removed&&local_selected!=1)return {};
     const auto expect=server_removed?0:1;
@@ -236,6 +238,13 @@ CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
     const auto actual=corpse_ruck_roster(*npc,*native,k.id,k.object,true);
     return actual&&pickup::same_host_ruck(*actual,*k.host_ruck)?npc:nullptr;
 }
+std::optional<HostTypedSource> corpse_ruck_typed(CAI_Stalker& npc,CInventoryItem& item,CSE_ALifeHumanStalker& actor){
+    auto& inv=npc.inventory();
+    if(npc.g_Alive()||actor.g_Alive()||npc.ID()!=actor.ID||!npc.OXRMP_NoBoundCallback(GameObject::eOnItemDrop)||
+       item.m_pInventory!=&inv||item.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_all.begin(),inv.m_all.end(),&item)!=1||
+       std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&item)!=1||npc.attached(&item))return {};
+    return parented_loot_typed(item,npc,actor);
+}
 std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker& entity){
     if(!corpse_ruck_write_available(npc,entity))return {};
     const auto roster=corpse_ruck_roster(npc,entity,0,nullptr,true);if(!roster)return {};
@@ -264,6 +273,13 @@ std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker
             if(children.size()>roster->remaining.size())return {};
             continue;
         }
+        const auto typed=corpse_ruck_typed(npc,*item,entity);
+        if(typed){
+            children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(typed->entity),obj.ID(),obj.spawn_time(),
+                typed->item.kind,{},typed->item.weapon?typed->item.weapon:typed->item.ammo,typed->alias});
+            if(children.size()>roster->remaining.size())return {};
+            continue;
+        }
         for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
             auto* native=corpse_ruck_supply(npc,*item,entity,row.kind);if(!native)break;
             children.push_back({static_cast<CGameObject*>(&obj),static_cast<const CSE_Abstract*>(native),obj.ID(),obj.spawn_time(),row.kind});
@@ -280,7 +296,14 @@ std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup:
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer.corpse->parent));
     auto* native=npc?corpse_ruck_anchor(*npc):nullptr;auto* supply=smart_cast<CInventoryItem*>(&item);
     if(!npc||!native||!corpse_ruck_write_available(*npc,*native)||static_cast<CGameObject*>(npc)!=offer.corpse->object||static_cast<const CSE_Abstract*>(native)!=offer.corpse->entity||!supply||
-       (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):chosen.kind==personal::Kind::medusa?corpse_ruck_medusa(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity)return {};
+       !pickup::valid_typed_child(chosen)||
+       (!pickup::box_typed_supported(chosen.kind)&&
+       (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):chosen.kind==personal::Kind::medusa?corpse_ruck_medusa(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity))return {};
+    if(pickup::box_typed_supported(chosen.kind)){
+        const auto typed=corpse_ruck_typed(*npc,*supply,*native);
+        if(!typed||typed->entity!=&entity||typed->item.kind!=chosen.kind||typed->alias!=chosen.native_alias||
+           !((typed->item.weapon?typed->item.weapon:typed->item.ammo)==chosen.native_item))return {};
+    }
     auto before=corpse_ruck_roster(*npc,*native,item.ID(),&item,false);if(!before)return {};
     auto expected=*offer.corpse;
     const auto row=std::find_if(expected.remaining.begin(),expected.remaining.end(),[&](const auto& r){return r.id==item.ID();});
@@ -292,6 +315,11 @@ std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup:
     source.cop_gear_alias=(chosen.kind==personal::Kind::echo&&item.GetClassId()==xray::make_clsid("DET_SIMP"))||
         (chosen.kind==personal::Kind::jacket&&item.GetClassId()==xray::make_clsid("E_STLK  "));
     if(chosen.kind==personal::Kind::jacket)source.outfit=personal::OutfitSection::sunrise;
+    if(pickup::box_typed_supported(chosen.kind)){
+        source.cop_gear_alias=chosen.native_alias;
+        source.weapon=chosen.kind==personal::Kind::weapon?chosen.native_item:std::nullopt;
+        source.ammo=chosen.kind==personal::Kind::ammo?chosen.native_item:std::nullopt;
+    }
     const auto key=pickup::journal().begin_corpse_ruck(source,pickup::Clock::now());if(!key)return {};
     // Original stock server reject -> dead CAI_Stalker DropItem -> actual
     // planner/OnItemDrop -> local net_Destroy. Never copy a corpse CSE.

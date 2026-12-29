@@ -191,6 +191,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(key==SDL_SCANCODE_ESCAPE||IsBinded(kUSE,key)){
                 inventory_actions_.close_box();input_.focus(false);input_.focus(input_active_&&motion_accepted_&&!closing_);
             }else if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_9)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),true);
+            else if(key==SDL_SCANCODE_0)inventory_actions_.box_choose(9,true);
+            else if(key==SDL_SCANCODE_MINUS)inventory_actions_.box_choose(10,true);
             return true; // modal: no gameplay or dialogue keys
         }
         if(!IsBinded(kUSE,key)||closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt())return false;
@@ -640,6 +642,9 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             else{
                 (void)source_.socket->subscribe_checkpoint_native_bag(*own);
                 bag_page_.update(source_.socket->checkpoint_native_bag_view(*own));
+                bag_page_.inventory(inventory);
+                if(const auto ticket=bag_page_.local_ticket())bag_page_.local_response(source_.socket->checkpoint_native_bag_action_status(*own,*ticket));
+                if(const auto choice=bag_page_.take_local())bag_page_.local_submitted(source_.socket->submit_checkpoint_native_bag_action(*own,*choice));
 #if defined(OXRMP_CHECKPOINT_NATIVE_GIFT_PRESENT)
                 const auto scene=source_.socket->checkpoint_native_scene_view(*own);
                 if(!exact->body.sample)return false; // actual native own position, never a default gift target origin
@@ -711,15 +716,17 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         // on this acknowledged owner and no modal or unsettled action owns
         // the scene. The precision Wish and native stock host stay unchanged.
         const auto& motion_body=exact->body.sample;
-        const bool held_context=inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&movement_allowed()&&input_.held_hud_presentation()&&
-            motion_body&&motion_body->grounded&&!motion_body->jumping&&motion_body->body.health;
+        const bool signed_locomotion=motion_body&&remote_native_held_hud::has_native_motion(*motion_body);
+        const bool held_context=inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&movement_allowed()&&
+            input_.held_hud_presentation(signed_locomotion)&&motion_body&&remote_native_held_hud::motion_current(*motion_body);
+        const bool native_sprint=motion_body&&remote_native_held_hud::sprinting(*motion_body);
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(held_context&&inventory&&inventory->jacket_known&&inventory->jacket_active)
             (void)source_.socket->subscribe_checkpoint_native_bag(*own);
 #endif
         const auto presented=held_context?source_.socket->checkpoint_native_inventory_idle_hud_view(*own):std::nullopt;
         const bool leaving_optic=presented&&held_hud_.suppress_optic(*presented); // exact paid reload
-        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()&&!leaving_optic){
+        if(inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()&&!leaving_optic&&!native_sprint){
             const auto held=source_.socket->checkpoint_native_inventory_optic_view(*own);
             if(held){
                 installed_optic=remote_native_optic::installed_fov(*held,g_fov);
@@ -733,10 +740,10 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
            !renderer_.camera_ready(true))return false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         // Original detached first-eye poses use the same signed local
-        // source and native grounded sample. Precision selects only a local
+        // source and native movement sample. Precision selects only a local
         // mounted original aim offset paired with a validated local optic.
         if(held_context&&presented){
-            const bool aiming=input_.precision_held()&&!leaving_optic;
+            const bool aiming=input_.precision_held()&&!leaving_optic&&!native_sprint;
             if((!aiming&&!installed_optic)||(aiming&&installed_optic&&!remote_native_optic::fixed_scope(presented->weapon)))
                 (void)held_hud_.prepare(level_,*presented,*actual,*motion_body,aiming);
         }
@@ -953,7 +960,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_APOSTROPHE){inventory_actions_.jacket_active_key(down);return;}
         if(key==SDL_SCANCODE_0){inventory_actions_.jacket_key(down);return;}
         if(key==SDL_SCANCODE_F){inventory_actions_.shared_pickup_key(down);return;}
-        if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
+        if(key==managed_action_display::native_weapon_pickup_key()){inventory_actions_.weapon_pickup_key(down);return;}
         if(key==SDL_SCANCODE_G){inventory_actions_.ammo_pickup_key(down);return;}
         if(key==SDL_SCANCODE_F11){inventory_actions_.weapon_cycle_key(down);return;}
         if(key==SDL_SCANCODE_B){inventory_actions_.weapon_mode_key(down);return;}
@@ -1180,7 +1187,7 @@ public:
                 cop_surge_av::Display::RenderScope surge_render(remote_surge_av_);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-                remote_held_hud::Scope held_graph(movement_allowed()&&input_.held_hud_presentation()?held_hud_.image():std::optional<remote_held_hud::Image>{});
+                remote_held_hud::Scope held_graph(movement_allowed()&&input_.held_hud_presentation(held_hud_.signed_locomotion())?held_hud_.image():std::optional<remote_held_hud::Image>{});
 #endif
                 GEnv.Render->BeforeWorldRender();GEnv.Render->Calculate();GEnv.Render->Render();GEnv.Render->AfterWorldRender();
                 if(!renderer_.finish_render()){
@@ -1358,6 +1365,8 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(inventory_actions_.box_visible()){
             if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_9)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),false);
+            else if(key==SDL_SCANCODE_0)inventory_actions_.box_choose(9,false);
+            else if(key==SDL_SCANCODE_MINUS)inventory_actions_.box_choose(10,false);
             return;
         }
 #endif

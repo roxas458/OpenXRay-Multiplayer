@@ -122,6 +122,29 @@ int main(){
     // role ACK. Only the exact previously confirmed grant is valid; a
     // merely issued, expired, wrong-role or suspended old grant is not.
     const auto crossed_at=rm::Clock::time_point{}+std::chrono::seconds(5);
+    // An asymmetric retransmission may deliver a pending role intent
+    // after 750ms even while the actual host's actor/game owner advanced.
+    // It may be recognised as intent only, never as a role ACK or body.
+    const nr::Frame interest{nr::Op::request,s,0,{}};
+    auto current_intent=s;current_intent.actor_sequence+=4;current_intent.game_sequence+=4;
+    const auto fresh_intent_at=crossed_at+std::chrono::milliseconds(850);
+    const auto delayed_intent_at=crossed_at+std::chrono::milliseconds(1050);
+    CHECK(rm::pending_role_interest(interest,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at));
+    CHECK(!rm::ack_fresh(delayed_intent_at,crossed_at,delayed_intent_at));
+    const auto intent_expiry=crossed_at+std::chrono::milliseconds(checkpoint_transfer::proof_ms);
+    CHECK(!rm::pending_role_interest(interest,s,crossed_at,current_intent,intent_expiry-std::chrono::milliseconds(100),intent_expiry));
+    CHECK(!rm::pending_role_interest(interest,s,crossed_at,current_intent,crossed_at,delayed_intent_at));
+    CHECK(!rm::pending_role_interest(interest,s,crossed_at,current_intent,fresh_intent_at,fresh_intent_at-std::chrono::milliseconds(1)));
+    auto foreign_intent=interest;++foreign_intent.scope.identity.member[0];
+    CHECK(!rm::pending_role_interest(foreign_intent,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at));
+    foreign_intent=interest;++foreign_intent.scope.identity.birth;
+    CHECK(!rm::pending_role_interest(foreign_intent,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at));
+    foreign_intent=interest;++foreign_intent.scope.actor_sequence;
+    CHECK(!rm::pending_role_interest(foreign_intent,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at));
+    auto other_owner=current_intent;++other_owner.identity.native_client;
+    CHECK(!rm::pending_role_interest(interest,s,crossed_at,other_owner,fresh_intent_at,delayed_intent_at));
+    CHECK(!rm::pending_role_interest(grant,s,crossed_at,current_intent,fresh_intent_at,delayed_intent_at));
+    CHECK(!rm::pending_role_interest(interest,s,crossed_at,current_intent,crossed_at-std::chrono::milliseconds(1),delayed_intent_at));
     rm::ConfirmedAcks retained_ack{};
     auto old_wish=f;old_wish.ordinal=10;old_wish.wish=move;
     old_wish.wish.axes.forward=old_wish.wish.axes.side=0;

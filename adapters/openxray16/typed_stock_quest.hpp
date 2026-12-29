@@ -888,7 +888,7 @@ struct Offer{std::uint64_t token{};Kind kind{};std::string label;};
 class Gate final{
     struct Pending{std::uint64_t token;Clock::time_point expires;Snapshot before;bool reward_claimed{};
         bool handoff_started{};Clock::time_point handoff_deadline{};std::optional<BagStamp> delivered{};
-        std::optional<std::set<std::string>> progress_flags{};bool progress_confirmed{};std::optional<Item> shared_host_item{};
+        std::optional<std::set<std::string>> progress_flags{};bool progress_confirmed{};std::optional<std::vector<Item>> shared_host_item{};
     };
     const std::thread::id thread_=std::this_thread::get_id();std::optional<Pending> pending_,inflight_;std::uint64_t next_{};bool poisoned_=false;
     bool owner()const noexcept{return thread_==std::this_thread::get_id();}
@@ -920,26 +920,37 @@ public:
     // A shared original quest object remains in actor zero's physical bag
     // until the reviewed stock relocation helper makes the actual NPC take.
     // The guest never receives or spends this canonical object.
-    bool begin_shared_handoff(const Receipt& r,const Snapshot& exact,const Item& item,Clock::time_point now)noexcept{
+    bool begin_shared_handoff(const Receipt& r,const Snapshot& exact,const std::vector<Item>& selected,Clock::time_point now)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||inflight_->handoff_started)return false;
         try{
             const auto& d=inflight_->before.definition;const auto* rule=stock_shared_turnin::find(d.dialogue);
-            if(!rule||d.phrase!="1"||!registry_source_effect(d)||d.item_payment||d.reward||d.info_action||
-               !same_snapshot(inflight_->before,exact)||std::count(exact.bags.host.items.begin(),exact.bags.host.items.end(),item)!=1)return false;
-            inflight_->shared_host_item=item;inflight_->handoff_started=true;inflight_->handoff_deadline=now+handoff_timeout;return true;
+            if(!rule||d.phrase!=rule->terminal()||!registry_source_effect(d)||d.item_payment||d.reward||d.info_action||
+               !same_snapshot(inflight_->before,exact)||selected.size()!=rule->item_count())return false;
+            // Keep the entire original authored terminal list exact even
+            // inside Gate; matching a topic ID cannot authorize other effects.
+            std::vector<std::string> flags;for(const auto* raw:rule->gives)if(raw)flags.emplace_back(raw);
+            if(flags.empty()||d.give_info!=flags.front()||d.story_additions.size()+1!=flags.size()||d.replacement||d.close_member_first||
+               (flags.size()==1?d.kind!=Kind::story:d.kind!=Kind::story_sequence))return false;
+            for(std::size_t n=1;n<flags.size();++n)if(d.story_additions[n-1].flag!=flags[n])return false;
+            std::set<std::uint16_t> ids;
+            for(const auto& item:selected)if(!ids.insert(item.id).second||std::count(exact.bags.host.items.begin(),exact.bags.host.items.end(),item)!=1)return false;
+            inflight_->shared_host_item=selected;inflight_->handoff_started=true;inflight_->handoff_deadline=now+handoff_timeout;return true;
         }catch(...){return false;}
     }
     bool claim_shared_handoff(const Receipt& r,const Scope& scope,const stock_quest::View& unchanged,const BagStamp& current,
-                              const Item& item,Clock::time_point now)noexcept{
+                              const std::vector<Item>& selected,Clock::time_point now)noexcept{
         if(poisoned()||!inflight_||r.gate_!=this||r.token_!=inflight_->token||!inflight_->handoff_started||inflight_->delivered||
-           !inflight_->shared_host_item||!(*inflight_->shared_host_item==item)||now>=inflight_->handoff_deadline)return false;
+           !inflight_->shared_host_item||!(*inflight_->shared_host_item==selected)||now>=inflight_->handoff_deadline)return false;
         try{
             const auto& b=inflight_->before;
             if(!same_scope(b.scope,scope)||!(unchanged.context==b.journal.context)||unchanged.roots!=b.journal.roots||
                unchanged.book.rows!=b.journal.book.rows||!unchanged.valid()||!valid(current,scope))return false;
             auto projected=b.bags;auto& items=projected.host.items;
-            const auto old=std::find(items.begin(),items.end(),item);if(old==items.end())return false;
-            items.erase(old);projected.host.modify_frame=current.host.modify_frame;
+            for(const auto& item:selected){
+                const auto old=std::find(items.begin(),items.end(),item);if(old==items.end())return false;
+                items.erase(old);
+            }
+            projected.host.modify_frame=current.host.modify_frame;
             if(!same_visit_bags(projected,current,scope))return false;
             inflight_->delivered=current;return true;
         }catch(...){return false;}

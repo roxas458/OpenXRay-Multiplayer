@@ -216,7 +216,7 @@ struct CheckpointActorStage{
     std::optional<native_guest_actor::GameClock> clock;
     Clock::time_point verified_at{},sent_at{},solved_at{},role_at{},role_sent_at{},ack_at{},step_at{};
     std::optional<CheckpointTimedActorContext> context;
-    std::array<std::optional<CheckpointTimedActorContext>,16> contexts{};
+    std::array<std::optional<CheckpointTimedActorContext>,remote_native_motion::pending_context_receipts> contexts{};
     std::optional<native_guest_role::Scope> requested;
     std::optional<native_solved_body::HostSource> solved_source;
     std::optional<native_solved_body::NativeSample> solved_sample;
@@ -960,11 +960,19 @@ bool checkpoint_host_frame(ENetPeer* peer,CheckpointPeer& row,const std::uint8_t
                !checkpoint_actor_eligible(row,*row.pending_link->armed,nullptr,at))return false;
             auto& stage=row.pending_link->actor;
             if(stage.requested||!stage.source)return false;
-            const auto current=checkpoint_actor_scope(row,at);if(!current||!nr::follows(interested->scope,*current))return false;
+            const auto current=checkpoint_actor_scope(row,at);if(!current||!stage.context||!nr::follows(interested->scope,*current))return false;
             bool issued=false;
-            for(const auto& context:stage.contexts)if(context&&at>=context->at&&at-context->at<remote_native_motion::source_ttl){
+            // A genuine first read-only intent can be delayed by upstream
+            // reliable retransmission at 180--200ms RTT. Verify the exact
+            // originally issued scope under the existing generic proof age,
+            // AND the separately fresh live owner context. Never turn its
+            // old descriptor into a fresh solved sample, grant or role ACK.
+            for(const auto& context:stage.contexts)if(context){
                 const auto scope=checkpoint_native_role_wire::scope(context->frame);
-                if(scope&&nm::exact_scope(*scope,interested->scope)){issued=true;break;}
+                if(scope&&nm::exact_scope(*scope,interested->scope)&&
+                   remote_native_motion::pending_role_interest(*interested,*scope,context->at,*current,stage.context->at,at)){
+                    issued=true;break;
+                }
             }
             if(!issued)return false;
             stage.requested=interested->scope; // actual local request, not a role grant

@@ -1,5 +1,6 @@
 #pragma once
 #include "oxrmp/remote_native_bag.hpp"
+#include "oxrmp/remote_bag_action.hpp"
 #include "oxrmp/remote_native_gift.hpp"
 #include "oxrmp/remote_native_party.hpp"
 #include "xrEngine/xr_input.h"
@@ -133,9 +134,10 @@ class Page final{
     struct Painted{
         struct Item{Frect cell;std::uint16_t logical;};
         struct Option{Frect cell;remote_native_gift::Target target;};
-        std::vector<Item> items;std::vector<Option> options;
+        struct Local{Frect cell;remote_bag_action::Verb verb;};
+        std::vector<Item> items;std::vector<Option> options;std::vector<Local> actions;
         std::uint64_t edition{},serial{};std::uint16_t context{};std::size_t page{};u32 frame{},width{},height{};
-        void clear()noexcept{items.clear();options.clear();edition=serial=context=0;}
+        void clear()noexcept{items.clear();options.clear();actions.clear();edition=serial=context=0;}
         void stamp(const remote_native_bag::View& view,std::size_t p,std::uint16_t selected)noexcept{
             edition=view.edition;serial=view.serial;page=p;context=selected;frame=Device.dwFrame;width=Device.dwWidth;height=Device.dwHeight;
         }
@@ -145,6 +147,9 @@ class Page final{
         std::optional<remote_native_gift::Target> target_at(float x,float y)const{
             for(const auto& item:options)if(remote_inventory_grid::contains(item.cell,x,y))return item.target;return {};
         }
+        std::optional<remote_bag_action::Verb> local_at(float x,float y)const{
+            for(const auto& item:actions)if(remote_inventory_grid::contains(item.cell,x,y))return item.verb;return {};
+        }
     } painted_;
     remote_inventory_grid::Frame stock_;
     bool shown_{};
@@ -153,13 +158,19 @@ class Page final{
     static constexpr std::size_t page_size=8;
     std::vector<remote_native_gift::Target> targets_,offered_;
     std::optional<remote_native_gift::Choice> intent_;
+    std::optional<native_guest_action::Outcome> action_view_;
+    std::vector<remote_bag_action::Verb> local_options_;
+    std::optional<remote_bag_action::Choice> local_intent_;
+    std::optional<remote_bag_action::Ticket> local_ticket_;
+    std::optional<native_guest_action::Status> local_result_;
     std::uint64_t context_edition_{};
     std::uint16_t logical_{};
     float cursor_x_=220.f,cursor_y_=185.f;
     bool waiting_{},local_refused_{};
     remote_native_gift::Status result_{};
-    void clear_context()noexcept{offered_.clear();logical_=0;context_edition_=0;}
-    bool gift_blocked()const noexcept{return waiting_||result_==remote_native_gift::Status::recovery;}
+    void clear_context()noexcept{offered_.clear();local_options_.clear();logical_=0;context_edition_=0;}
+    bool gift_blocked()const noexcept{using S=native_guest_action::Status;return waiting_||result_==remote_native_gift::Status::recovery||local_ticket_||local_result_==S::recovery||
+        (action_view_&&(action_view_->status==S::waiting||action_view_->status==S::pending||action_view_->status==S::recovery));}
     bool painted_current()const noexcept{return shown_&&view_&&painted_.edition==view_->edition&&painted_.serial&&painted_.page==page_&&
         painted_.width==Device.dwWidth&&painted_.height==Device.dwHeight&&u32(Device.dwFrame-painted_.frame)<=1;}
     // Never turn a display cell into a native item pointer. Real OH logical
@@ -200,15 +211,15 @@ class Page final{
             if(sect&&pSettings->line_exist(sect,"inv_name")){const auto local=StringTable().translate(pSettings->r_string(sect,"inv_name"));if(local.c_str())font->Out(x*sx,150.f*sy,"%s",local.c_str());}
             if(hovered->condition_bits)font->Out(x*sx,183.f*sy,"%u%%",unsigned((hovered->condition+5u)/10u));
             if(const auto capacity=loaded_capacity(*hovered))font->Out(x*sx,212.f*sy,"%u/%u",unsigned(hovered->rounds),capacity);
-            const auto text=journal_view::font_bytes(journal_view::tr(ru,"Right-click to transfer",u8"ПКМ: передать"),font->IsMultibyte(),ru);
-            if(remote_native_gift::selectable(image,hovered->id))font->Out(x*sx,245.f*sy,"%s",text.c_str());
+            const auto text=journal_view::font_bytes(journal_view::tr(ru,"Right-click: actions",u8"ПКМ: действия"),font->IsMultibyte(),ru);
+            if(remote_native_gift::selectable(image,hovered->id)||(action_view_&&!remote_bag_action::choices(image,*action_view_,hovered->id).empty()))font->Out(x*sx,245.f*sy,"%s",text.c_str());
         }
         return true;
     }
 
 public:
     bool visible()const noexcept{return shown_;}
-    void close()noexcept{shown_=false;page_=0;page_count_=1;view_.reset();painted_.clear();stock_.clear();clear_context();targets_.clear();intent_.reset();waiting_=local_refused_=false;result_={};}
+    void close()noexcept{shown_=false;page_=0;page_count_=1;view_.reset();painted_.clear();stock_.clear();clear_context();targets_.clear();intent_.reset();action_view_.reset();local_intent_.reset();local_ticket_.reset();local_result_.reset();waiting_=local_refused_=false;result_={};}
     void suspend()noexcept{view_.reset();painted_.clear();} // retain page index across a normal fresh readback
     void update(std::optional<remote_native_bag::View> view){
         if(!shown_){view_.reset();painted_.clear();return;}
@@ -238,21 +249,43 @@ public:
         cursor_y_=std::clamp(cursor_y_+float(y)*UI_BASE_HEIGHT/Device.dwHeight,0.f,UI_BASE_HEIGHT-1.f);
     }
     void mouse(int key){
-        if(!shown_||!painted_current()||gift_blocked()||intent_)return;
+        if(!shown_||!painted_current()||gift_blocked()||intent_||local_intent_)return;
         if(key==MOUSE_2){
             clear_context();const auto selected=painted_.item_at(cursor_x_,cursor_y_);
-            if(!selected||targets_.empty()||!remote_native_gift::selectable(view_->image,*selected))return;
-            for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,*selected,target))offered_.push_back(target);
-            if(offered_.empty())return;logical_=*selected;context_edition_=painted_.edition;
+            if(!selected)return;
+            if(action_view_)local_options_=remote_bag_action::choices(view_->image,*action_view_,*selected);
+            if(remote_native_gift::selectable(view_->image,*selected))
+                for(const auto& target:targets_)if(remote_native_gift::selectable_for(view_->image,*selected,target))offered_.push_back(target);
+            if(offered_.empty()&&local_options_.empty())return;logical_=*selected;context_edition_=painted_.edition;
             // A second click must wait until the new options actually render.
-            painted_.options.clear();painted_.context=0;return;
+            painted_.options.clear();painted_.actions.clear();painted_.context=0;return;
         }
         if(key!=MOUSE_1||!logical_||!view_||painted_.context!=logical_||context_edition_!=painted_.edition)return;
-        const auto serial=painted_.serial;const auto target=painted_.target_at(cursor_x_,cursor_y_);
+        const auto serial=painted_.serial;
+        if(const auto verb=painted_.local_at(cursor_x_,cursor_y_)){
+            const remote_bag_action::Choice action{serial,context_edition_,logical_,*verb};
+            if(action_view_&&std::find(local_options_.begin(),local_options_.end(),*verb)!=local_options_.end()&&remote_bag_action::allowed(action,*view_,*action_view_))local_intent_=action;
+            clear_context();painted_.options.clear();painted_.actions.clear();return;
+        }
+        const auto target=painted_.target_at(cursor_x_,cursor_y_);
         if(!target||std::find(offered_.begin(),offered_.end(),*target)==offered_.end()||
            std::find(targets_.begin(),targets_.end(),*target)==targets_.end()||
            !remote_native_gift::selectable_for(view_->image,logical_,*target)){clear_context();return;}
-        intent_=remote_native_gift::Choice{serial,context_edition_,logical_,*target};clear_context();painted_.options.clear();
+        intent_=remote_native_gift::Choice{serial,context_edition_,logical_,*target};clear_context();painted_.options.clear();painted_.actions.clear();
+    }
+    void inventory(std::optional<native_guest_action::Outcome> current){action_view_=std::move(current);}
+    std::optional<remote_bag_action::Choice> take_local(){
+        auto one=local_intent_;local_intent_.reset();if(!one||gift_blocked()||intent_)return {};
+        if(!view_||!action_view_||!remote_bag_action::allowed(*one,*view_,*action_view_)){local_result_=native_guest_action::Status::denied;return {};}
+        return one;
+    }
+    void local_submitted(std::optional<remote_bag_action::Ticket> ticket)noexcept{
+        local_ticket_=ticket;result_={};local_refused_=false;if(ticket)local_result_.reset();else local_result_=native_guest_action::Status::denied;
+    }
+    std::optional<remote_bag_action::Ticket> local_ticket()const noexcept{return local_ticket_;}
+    void local_response(std::optional<native_guest_action::Status> result)noexcept{
+        using S=native_guest_action::Status;if(!local_ticket_||!result||*result==S::waiting||*result==S::pending)return;
+        local_result_=*result;local_ticket_.reset();clear_context();
     }
     std::optional<remote_native_gift::Choice> take(){
         auto one=intent_;intent_.reset();if(gift_blocked())return {};if(!one)return {};
@@ -266,7 +299,7 @@ public:
         // prove the prior reply in this exact owner, not invent a basis.
         return one;
     }
-    void submitted(bool sent)noexcept{waiting_=sent;local_refused_=!sent;result_={};}
+    void submitted(bool sent)noexcept{local_result_.reset();waiting_=sent;local_refused_=!sent;result_={};}
     void response(std::optional<remote_native_gift::Status> status)noexcept{
         using S=remote_native_gift::Status;
         if(!status)return;
@@ -302,11 +335,17 @@ public:
         line((layout?layout->info.x1+12.f:150.f)*sx,75.f*sy,journal_view::tr(ru,"Personal inventory (host readback)",u8"Личный инвентарь (данные хоста)"));
         auto receipt_line=[&](){
             using S=remote_native_gift::Status;
-            if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
+            if(local_ticket_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for item action receipt",u8"Ожидаем подтверждение действия с предметом"));
+            else if(local_result_==native_guest_action::Status::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item action confirmed",u8"Действие подтверждено"));
+            else if(local_result_==native_guest_action::Status::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item action unresolved. Restore shared checkpoint",u8"Действие не подтверждено. Восстановите общее сохранение"));
+            else if(local_result_==native_guest_action::Status::denied||local_result_==native_guest_action::Status::stale)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item action not confirmed",u8"Действие отклонено"));
+            else if(waiting_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for host transfer receipt",u8"Ожидаем подтверждение передачи от хоста"));
             else if(result_==S::applied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Item transferred",u8"Предмет передан"));
             else if(result_==S::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer unresolved. Restore shared checkpoint",u8"Передача не подтверждена. Восстановите общее сохранение"));
             else if(result_==S::denied)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer refused; item not moved",u8"Передача отклонена; предмет не перемещён"));
             else if(local_refused_)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Transfer not sent",u8"Запрос передачи не отправлен"));
+            else if(action_view_&&action_view_->status==native_guest_action::Status::recovery)line(150.f*sx,729.f*sy,journal_view::tr(ru,"Shared checkpoint recovery required",u8"Требуется восстановление общего сохранения"));
+            else if(action_view_&&(action_view_->status==native_guest_action::Status::waiting||action_view_->status==native_guest_action::Status::pending))line(150.f*sx,729.f*sy,journal_view::tr(ru,"Waiting for item action receipt",u8"Ожидаем подтверждение действия с предметом"));
             else if(!targets_.empty())line(150.f*sx,729.f*sy,journal_view::tr(ru,"Right-click a supported item to transfer",u8"ПКМ по доступному предмету: передать"));
         };
         if(!view_){line(150.f*sx,112.f*sy,journal_view::tr(ru,"Waiting for a complete inventory edition",u8"Ожидаем полный снимок инвентаря"));receipt_line();font->SetColor(old);return;}
@@ -372,6 +411,20 @@ public:
             const auto group=std::find_if(view_->image.rows.begin(),view_->image.rows.end(),[&](const auto& row){return row.id==logical_;});
             const bool box=group!=view_->image.rows.end()&&personal::ammo_kind(group->kind);
             const bool stacked=group!=view_->image.rows.end()&&!box&&group->count>1;
+            const float menu_x=stock_grid?layout->info.x1+10.f:675.f,menu_y=stock_grid?310.f:175.f,menu_w=stock_grid?layout->info.width()-20.f:325.f;
+            unsigned item_options=0;
+            if(action_view_)for(const auto verb:local_options_){
+                const remote_bag_action::Choice choice{view_->serial,view_->edition,logical_,verb};if(!remote_bag_action::allowed(choice,*view_,*action_view_))continue;
+                using V=native_guest_action::Verb;
+                const auto label=native_guest_action::consume_verb(verb)||verb==V::use_medkit||verb==V::use_bandage?journal_view::tr(ru,"Use one",u8"Использовать"):
+                    remote_native_inventory::drop_supply(verb)?journal_view::tr(ru,"Drop one",u8"Выбросить 1 шт."):
+                    verb==V::reload_pm?journal_view::tr(ru,"Reload",u8"Перезарядить"):
+                    verb==V::holster_pm?journal_view::tr(ru,"Holster",u8"Убрать"):
+                    verb==V::deactivate_jacket||verb==V::deactivate_echo||verb==V::unbelt_medusa?journal_view::tr(ru,"Unequip",u8"Снять"):
+                    journal_view::tr(ru,"Equip",u8"Экипировать");
+                const float y=menu_y+38.f*item_options++;line(menu_x*sx,y*sy,label);
+                painted_.actions.push_back({remote_inventory_grid::rect(menu_x,y,menu_w,38.f),verb});
+            }
             for(std::size_t n=0;n<offered_.size();++n){
                 if(std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end())continue;
                 const auto host_label=stacked?journal_view::tr(ru,"Transfer one to host",u8"Передать 1 шт. хосту"):journal_view::tr(ru,"Transfer to host",u8"Передать хосту");
@@ -379,8 +432,8 @@ public:
                     stacked?journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P"):journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P");
                 const auto label=offered_[n].slot==1?std::string(host_label):
                     std::string(peer_label)+std::to_string(offered_[n].slot);
-                const float x=stock_grid?layout->info.x1+10.f:675.f;const float y=(stock_grid?310.f:175.f)+38.f*n;
-                line(x*sx,y*sy,label);painted_.options.push_back({remote_inventory_grid::rect(x,y,stock_grid?layout->info.width()-20.f:325.f,38.f),offered_[n]});
+                const float x=menu_x;const float y=menu_y+38.f*(item_options+n);
+                line(x*sx,y*sy,label);painted_.options.push_back({remote_inventory_grid::rect(x,y,menu_w,38.f),offered_[n]});
             }
         }
         painted_.stamp(*view_,page_,logical_);
@@ -401,25 +454,38 @@ inline void draw_box_menu(const static_surface::ManagedActionPanel& panel,CGameF
     line(360.f,120.f,journal_view::tr(ru,"Nearby loot: available items",u8"Доступный лут рядом"));
     CUIStatic icon("OXRMP native loot icon");icon.SetShader(InventoryUtilities::GetEquipmentIconsShader());icon.SetStretchTexture(true);icon.TextureOn();
     unsigned shown=0;
-    for(unsigned n=0;n<9;++n){
+    for(unsigned n=0;n<11;++n){
         if(!panel.box_slot_available(n))continue;
-        const auto kind=n==0?personal::Kind::medkit:n==1?personal::Kind::bandage:n==6?personal::Kind::echo:n==7?personal::Kind::jacket:n==8?personal::Kind::medusa:na::extended_kinds[n-2];
-        const auto* sect=n==7?"stalker_outfit":section(kind);const auto rect=icon_rect(sect);const float y=170.f+48.f*shown++;
-        if(rect){const float scale=(std::min)(104.f/rect->width(),40.f/rect->height());
+        const float y=170.f+39.f*shown++;
+        // The signed provider names the exact original offered section,
+        // never a fabricated local item, inventory NETID, or quantity.
+        const char* sect=nullptr;
+        if(n==9){const auto* row=native_weapon::find(panel.view()->box_weapon_section);if(row)sect=row->name;}
+        else if(n==10)sect=native_weapon::ammo_section(panel.view()->box_ammo_type);
+        else{
+            const auto kind=n==0?personal::Kind::medkit:n==1?personal::Kind::bandage:n==6?personal::Kind::echo:n==7?personal::Kind::jacket:n==8?personal::Kind::medusa:na::extended_kinds[n-2];
+            sect=n==7?"stalker_outfit":section(kind);
+        }
+        const auto rect=icon_rect(sect);
+        if(rect){const float scale=(std::min)(104.f/rect->width(),34.f/rect->height());
             icon.SetTextureRect(*rect);icon.SetWndPos(Fvector2().set(360.f,y));icon.SetWndSize(Fvector2().set(rect->width()*scale,rect->height()*scale));icon.DrawTexture();}
-        font->Out(478.f*sx,(y+2.f)*sy,"%u.",n+1);
+        if(n<9)font->Out(478.f*sx,(y+2.f)*sy,"%u.",n+1);
+        else line(478.f,y+2.f,n==9?"0.":"-.");
         if(sect&&pSettings&&pSettings->section_exist(sect)&&pSettings->line_exist(sect,"inv_name")){
             const auto name=StringTable().translate(pSettings->r_string(sect,"inv_name"));
-            if(name.c_str())font->Out(510.f*sx,(y+2.f)*sy,"%s",name.c_str());
+            if(name.c_str()){
+                if(n==10)font->Out(510.f*sx,(y+2.f)*sy,"%s x%u",name.c_str(),unsigned(panel.view()->box_ammo_count));
+                else font->Out(510.f*sx,(y+2.f)*sy,"%s",name.c_str());
+            }
         }
     }
     if(!shown)line(360.f,175.f,journal_view::tr(ru,"Waiting for host / no supported item",u8"Ожидание хоста / нет доступного предмета"));
-    if(panel.view()&&panel.last()&&(na::box_verb(*panel.last())||na::expanded_box_verb(*panel.last())||na::corpse_gear_verb(*panel.last()))){
+    if(panel.view()&&panel.last()&&(na::box_verb(*panel.last())||na::expanded_box_verb(*panel.last())||na::corpse_gear_verb(*panel.last())||na::typed_box_verb(*panel.last()))){
         const auto status=panel.view()->status;
         if(status==na::Status::applied)line(360.f,606.f,journal_view::tr(ru,"Item taken (host confirmed)",u8"Предмет взят (хост подтвердил)"));
         else if(status==na::Status::denied||status==na::Status::stale)line(360.f,606.f,journal_view::tr(ru,"Item not taken / source changed",u8"Предмет не взят / источник изменился"));
     }
-    line(360.f,640.f,journal_view::tr(ru,"1-9: take one item | ESC: close",u8"1-9: взять один предмет | ESC: закрыть"));
+    line(360.f,640.f,journal_view::tr(ru,"1-9 / 0 / -: take one item | ESC: close",u8"1-9 / 0 / -: взять предмет | ESC: закрыть"));
     font->SetColor(old);
 }
 

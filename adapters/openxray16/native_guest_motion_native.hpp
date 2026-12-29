@@ -1,5 +1,6 @@
 #pragma once
 #include "native_guest_motion.hpp"
+#include "oxrmp/native_solved_body.hpp"
 #include "guest_story_native.hpp"
 #include <array>
 #include <memory>
@@ -18,6 +19,7 @@ struct SolvedBody {
     // Positive support_contact requires actual contact in this same processed
     // body step. A sleeping body can retain an earlier real body_step.
     std::uint64_t step{},body_step{};
+    native_solved_body::HudMotion hud_motion=native_solved_body::HudMotion::unknown;
 };
 // Only the exact managed native host participant owner is the caller.
 // This control owner never registers/adopts a CActor, installs scheduler

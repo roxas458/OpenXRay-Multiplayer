@@ -87,8 +87,10 @@ int main(){
     presented.key(K::crouch_left,true,at);CHECK(presented.ordinary_hud_presentation());presented.key(K::crouch_left,false,at);
     presented.key(K::precision,true,at);CHECK(presented.held_hud_presentation()&&!presented.ordinary_hud_presentation());presented.key(K::precision,false,at);
     presented.key(K::sprint,true,at);presented.key(K::sprint,false,at+milliseconds(10));CHECK(!presented.ordinary_hud_presentation());
+    CHECK(!presented.held_hud_presentation()&&presented.held_hud_presentation(true)); // only an exact signed locomotion sample may override this local edge
     presented.key(K::sprint,true,at+milliseconds(20));presented.key(K::sprint,false,at+milliseconds(30));CHECK(presented.ordinary_hud_presentation());
     presented.key(K::jump,true,at+milliseconds(40));presented.key(K::jump,false,at+milliseconds(50));CHECK(!presented.ordinary_hud_presentation());
+    CHECK(!presented.held_hud_presentation()&&presented.held_hud_presentation(true));
     CHECK(presented.sample(at+milliseconds(60))->jump&&presented.ordinary_hud_presentation()); // body gate still requires grounded/no jump
     presented.focus(false);CHECK(!presented.held_hud_presentation()&&!presented.ordinary_hud_presentation());
 

@@ -60,7 +60,8 @@ struct BoxOffer{
 // Actual eye ray and complete original native box roster. No peer can
 // choose a stock object/box ID or manufacture this local witness.
 std::optional<BoxOffer> box_offer(CActor&,bool include_corpses=false) noexcept;
-std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior=nullptr) noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_box_pickup(CActor&,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior=nullptr,std::optional<std::uint16_t> typed_choice={},
+    const std::function<bool(const personal::Item&)>& typed_preflight={}) noexcept;
 // Exact ordinary host box stays unavailable to host loot UI while a guest's
 // own queued detach/destruction is in flight. All unrelated boxes unchanged.
 bool managed_box_locked(const CInventoryBox*) noexcept;
