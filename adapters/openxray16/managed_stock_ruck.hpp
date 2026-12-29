@@ -729,7 +729,7 @@ public:
     // Price quoted from a reborrowed complete private native inventory.
     // Use the original unmodded base item cost, never its loaded magazine
     // value, peer claim, display permille or a reconstructed stock child.
-    std::optional<native_repair::Quote> repair_quote(const personal::State& prior,double discount,const Exact& actual,const Own& owned)const{
+    std::optional<native_repair::Quote> repair_quote(const personal::State& prior,double discount,native_repair::Provider provider,const Exact& actual,const Own& owned)const{
         if(!prior.money||prior.outfit||prior.detector||prior.belt||prior.native_worn||!actual||!owned||pending_||!shape(se_)||
            &actor_==g_actor||!pSettings)return {};
         const auto* character=actor_.SpecificCharacter().get_sd();
@@ -748,15 +748,15 @@ public:
                personal::condition_word(item.GetCondition())!=row.condition_bits||personal::condition_word(at->entity->m_fCondition)!=row.condition_bits)return {};
             const auto cost=pSettings->r_u32(section,"cost");
             if(cost!=item.CInventoryItem::Cost()||cost!=at->entity->m_dwCost)return {};
-            const auto price=native_repair::price(cost,*row.condition_bits,discount);if(!price||*price>*prior.money)continue;
-            const native_repair::Quote quote{row.id,*row.condition_bits,*price,*prior.money};
+            const auto price=native_repair::price(cost,*row.condition_bits,discount,provider);if(!price||*price>*prior.money)continue;
+            const native_repair::Quote quote{row.id,*row.condition_bits,*price,*prior.money,provider,discount==0.};
             if(native_repair::project(prior,quote))return quote;
         }
         return {};
     }
     reload::Outcome repair_passive(const personal::State& prior,const native_repair::Quote& quote,double discount,const Exact& actual,const Own& owned){
         using S=reload::Status;
-        const auto current=repair_quote(prior,discount,actual,owned);
+        const auto current=repair_quote(prior,discount,quote.provider,actual,owned);
         if(!current||!(*current==quote))return {S::denied,prior};
         auto next=native_repair::project(prior,quote);if(!next)return {S::denied,prior};
         const auto old=std::find_if(prior.items.begin(),prior.items.end(),[&](const auto& row){return row.id==quote.logical;});

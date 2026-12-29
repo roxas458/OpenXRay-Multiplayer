@@ -27,6 +27,29 @@ int main(){
         }
         CHECK(!ml::decide(ml::rules.front(),[](std::string_view)->std::optional<bool>{return {};}));
     }
+    {
+        namespace raid=stock_raid;namespace world=stock_registry_world;
+        for(unsigned mask=0;mask<8;++mask){
+            auto flags=[&](std::string_view key)->std::optional<bool>{
+                if(key==raid::met)return bool(mask&1);if(key==raid::gone)return bool(mask&2);return {};
+            };
+            for(const auto& r:raid::rules){
+                const bool present=bool(mask&4);const bool want=r.absent?mask==0:present;
+                world::Snapshot snapshot;const auto cb=std::string(r.callback);
+                const std::string source=present?"stock_raid_squad:29":"stock_raid_squad:absent";
+                CHECK(world::matches(snapshot,cb,source,want,flags));
+                CHECK(!world::matches(snapshot,cb,source,!want,flags));
+                CHECK(!world::matches(snapshot,cb,"stock_raid_squad:30",want,flags));
+                CHECK(!world::matches(snapshot,cb,"stock_raid_squad:000",want,flags));
+                CHECK(!world::matches(snapshot,cb,"stock_raid_squad:65535",want,flags));
+            }
+        }
+        const auto missing=[](std::string_view)->std::optional<bool>{return {};};
+        CHECK(!raid::result(raid::rules[1],false,missing));
+        CHECK(!raid::contact(raid::rules[1],"zat_a2_stalker_barmen","stalker"));
+        CHECK(raid::contact(raid::rules[0],"zat_b38_stalker_cop","stalker"));
+        CHECK(!raid::contact(raid::rules[0],"zat_b38_stalker_cop","bandit"));
+    }
     const tq::BagStamp bags{{&bag,7,100,1,{}},{&story,0,500,2,{}}};
     const stock_quest::View journal{ctx,{},{}};
     sd::Graph graph{"guide_topic","Talk",0,{}, {}, {},{
@@ -80,6 +103,36 @@ int main(){
         refused=visit.choose(paid,question->next->token,"12",now);CHECK(refused&&refused->npc_reply=="Later"&&!refused->stock_route_choice);
         wrong=paid;wrong.bags.guest.money=4999;wrong.bags.guest.custody->money=4999;CHECK(!sd::valid(wrong));
         wrong=paid;wrong.bags.guest.wallet_settlement=false;CHECK(!sd::valid(wrong));
+        // A map changes actual spoken rows and the exact original charge,
+        // not an arbitrary client price. Reusing an old offer after the
+        // host changes that flag is refused without a route request.
+        for(auto direction:{route::to_jupiter,route::to_zaton}){
+            const auto make_pilot=[&](bool maps){
+                const auto* t=route::fare(direction,maps);
+                auto v=paid;v.graph.id=std::string(direction);v.registry_source="gameplay\\dialogs_zaton.xml";
+                v.graph.nodes.clear();v.eligible={"0",t->offer,t->choose,t->decline};
+                for(auto id:{"0",t->offer,t->choose,t->decline}){
+                    const std::string_view k=id;
+                    v.graph.nodes.push_back({id,v.graph.id+"_"+id,id,{},{},{},"",k=="0"?sd::Strings{t->offer}:
+                        k==t->offer?sd::Strings{t->choose,t->decline}:sd::Strings{},false});
+                }
+                return v;
+            };
+            for(bool maps:{false,true}){
+                const auto* t=route::fare(direction,maps);CHECK(t&&t->price==(maps?1000u:3000u));
+                auto p=make_pilot(maps);CHECK(sd::valid(p));auto open=visit.begin_topics({p},now);CHECK(open);
+                auto opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next&&opts->npc_reply==t->offer);
+                auto yes=visit.choose(p,opts->next->token,t->choose,now);CHECK(yes&&yes->stock_route_choice&&!yes->next&&!yes->quest);
+                CHECK(!visit.choose(p,opts->next->token,t->choose,now));
+                open=visit.begin_topics({p},now);CHECK(open);opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next);
+                auto no=visit.choose(p,opts->next->token,t->decline,now);CHECK(no&&!no->stock_route_choice&&no->npc_reply.empty());
+                open=visit.begin_topics({p},now);CHECK(open);opts=visit.choose(p,open->token,p.graph.id,now);CHECK(opts&&opts->next);
+                CHECK(!visit.choose(make_pilot(!maps),opts->next->token,t->choose,now));visit.clear();
+                auto short_wallet=p;short_wallet.bags.guest.money=t->price-1;short_wallet.bags.guest.custody->money=t->price-1;
+                CHECK(!sd::valid(short_wallet));
+                auto wrong_source=p;wrong_source.registry_source=r.registry_source;CHECK(!sd::valid(wrong_source));
+            }
+        }
         // Actual Zulus root requests NPC's original save. It does NOT
         // accept/complete departure until a fresh retained answer visit.
         auto zulus=r;zulus.graph.id=std::string(route::zulus_topic);zulus.eligible={"0"};

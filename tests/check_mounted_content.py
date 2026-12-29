@@ -35,10 +35,51 @@ for name,body in sorted(rows):
     wire+=struct.pack('<H',len(name))+name+struct.pack('<Q',len(body))+hashlib.sha256(body).digest()
 assert hashlib.sha256(wire).hexdigest() in read('tests/mounted_content.cpp')
 native=read('adapters/openxray16/mounted_content_native.hpp')
-ordered(native,'filesystem_ready()','flReady','flNeedRescan','flCacheFiles','flBuildCopy','bool resource(','fits_path(alias,raw)','FS.update_path','FS.GetFileDesc(path)','d->size_real>max_file','world_asset::cap','src.f->open(world_asset::file_path(d->name))','src.f->length()!=src.real','file->same_open_archive(a.hSrcFile)','src.f->same_open_archive(a.hSrcFile)','packed_ok','world_asset::decoder()')
+ordered(native,'filesystem_ready()','flReady','flNeedRescan','flCacheFiles','flBuildCopy','bool resource(','fits_path(alias,raw)','FS.update_path','FS.GetFileDesc(path)','d->size_real>max_file','world_asset::cap','src.f->open(world_asset::file_path(d->name))','src.f->length()!=src.real','file->same_open_archive(a.hSrcFile)','ArchivePin{std::move(file),a.hSrcFile,a.size,a.path}', 'if(!it->second.matches(a))return false;', 'src.f=it->second.file', 'src.begin>src.f->length()||src.packed>src.f->length()-src.begin', 'packed_ok(src.real,src.packed)', 'if(!unpack_)unpack_=world_asset::decoder();','if(!unpack_)return false;', 'src.unpack=unpack_;')
 ordered(native,'bool tree(','FS.file_list_open(alias,FS_ListFiles)','FS.file_list_open(alias,folder.c_str(),FS_ListFiles)','canonical_name(local)','resource(alias,folder+local,*key)')
 ordered(native,'target_folder(std::string_view local_level)','remote_entry::component(local_level)','FS_ListFolders|FS_RootOnly','remote_entry::same_component(n,local_level)','if(folder)return {}')
 ordered(native,'collect_world()','if(g_pGameLevel||!filesystem_ready()||!resource("$game_spawn$","all.spawn","spawn/all.spawn")','collect(std::string_view target','g_pGameLevel!=expected','target_folder(target)','get_spawn_name().c_str()','std::strcmp(spawn,"all")','campaign_world::capture()','resource("$game_spawn$","all.spawn"','resource("$game_data$","gamemtl.xr"','tree("$game_ai$"','tree("$game_config$"','tree("$game_scripts$"','tree("$game_levels$",*folder','rows[n-1].name==rows[n].name','configs/system.ltx','scripts/bind_stalker.script','scripts/xr_effects.script','"level.ai"')
+# The owner thread may capture the WHOLE VFS while three guests continue
+# to play. File handles are verified at the first and closing archive
+# boundary per snapshot, not per archive leaf. Every winning descriptor
+# still needs exact stock handle/path/size and its own extent and metadata.
+archive_decl=stock('xrCore/LocatorAPI.h').split('struct archive\n',1)[1].split('archive() = default',1)[0]
+for field in ('size_t size', 'shared_str path', 'void *hSrcFile', 'int hSrcFile'): assert field in archive_decl
+assert 'return (p_ == rhs.p_);' in stock('xrCore/xrstring.h')  # exact interned shared_str identity
+pin=native.split('struct ArchivePin',1)[1].split('bool tree(',1)[0]
+ordered(pin,'decltype(CLocatorAPI::archive::hSrcFile) handle;', 'decltype(CLocatorAPI::archive::size) size;', 'shared_str path;',
+        'handle==a.hSrcFile&&size==a.size&&path.equal(a.path)', 'bool pins_current()const', 'for(const auto& item:archives_)',
+        'item.first>=FS.m_archives.size()', 'const auto& a=FS.m_archives[item.first]', '!pin.matches(a)||!pin.file->same_open_archive(a.hSrcFile)||!pin.file->stable()')
+assert pin.count('same_open_archive(')==2
+ordered(pin,'auto it=archives_.find(d->vfs)','if(it==archives_.end())','loose_+archives_.size()>=max_pins',
+        'file->open(', 'file->same_open_archive(a.hSrcFile)', 'file->length()!=a.size','archives_.emplace', '!it->second.matches(a)')
+ordered(native,'collect_world()', '!pins_current()', 'return std::move(snapshot_);','collect(std::string_view target', '!pins_current()', 'return std::move(snapshot_);',
+        'return Collector{}.collect(', 'return Collector{}.collect(level,expected,true)','return Collector{}.collect_world()')
+# Independent work-accounting / failure oracle. A census is reusable
+# only within one invocation, even when the next map reuses all indices.
+def simulated_census(indices, descriptors, finish, sizes, leaves):
+    assert len(indices)==len(descriptors)==len(leaves)
+    pins={};os_reads=0;decoded=0
+    for i,desc,(offset,size,packed) in zip(indices,descriptors,leaves):
+        if i not in pins:
+            if desc!=sizes[i]:return None
+            pins[i]=desc;os_reads+=1
+        if desc!=pins[i] or offset>desc[1] or packed>desc[1]-offset:return None
+        if packed!=size:decoded=1
+    for i,desc in pins.items():
+        if finish.get(i)!=desc:return None
+        os_reads+=1
+    return os_reads,decoded
+mounts={n:(100+n,4096,"archive"+str(n)) for n in range(3)}
+indices=[0,1,2]*2000;exact=[mounts[i] for i in indices];leaves=[(0,128,64)]*len(indices)
+assert simulated_census(indices,exact,mounts,mounts,leaves)==(6,1)
+for bad in ((500,4096,"archive0"),(100,4095,"archive0"),(100,4096,"remounted")):
+    replaced=exact.copy();replaced[3]=bad
+    assert simulated_census(indices,replaced,mounts,mounts,leaves) is None
+    assert simulated_census(indices,exact,{**mounts,0:bad},mounts,leaves) is None
+assert simulated_census(indices,exact,{0:mounts[0],1:mounts[1]},mounts,leaves) is None
+assert simulated_census(indices,exact,mounts,mounts,leaves[:-1]+[(4080,128,64)]) is None
+print('MOUNTED_ARCHIVE_CENSUS_SOURCE_OK 6000 interleaved rows, six stock handle comparisons across three pins in cost oracle; every extent, final handle set and decoder guard retained')
 # Every effective VFS row is compared, but thousands of adjacent rows backed
 # by the very same two open archive File objects need one final OS identity
 # read per handle per run, not two OS queries for every contained resource.

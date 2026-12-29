@@ -17,15 +17,15 @@ ordered(rules,'struct Quote','wear{},price{},money{}','q.price<=q.money','row.co
 source=read(A+'stock_repair_native.hpp')
 ordered(source,'inventory_upgrades.script",8308','misc\\stalkers_upgrade_info.ltx','zat_a23_actor_has_access_card_to_testing_workshop','zat_b3_tech_discount_2','zat_b3_tech_discount_1',
         'cop_resource("$game_config$"','{6318,6530,1','{6625,6828,1','{7491,7641,2','{7693,7922,2','{7952,8242,2','{8274,8306,1','src::code(scratch.vm,1,range.count)',
-        'expected_condlist','discount_condlist','0x49c4d9229a6b173a','can_repair_item","effect_repair_item","can_upgrade_item","setup_discounts","mech_discount',
-        'lua_rawequal(vm,fn[0],payment)','cur_price_percent','expected_condlist(vm,config)','src::resolve(vm,fn[2],"db")','exact_binding(vm,lua_gettop(vm),q->canonical)',
+        'expected_condlist','discount_condlist','digest==which.digest','can_repair_item","effect_repair_item","can_upgrade_item","setup_discounts","mech_discount',
+        'lua_rawequal(vm,fn[0],payment)','cur_price_percent','expected_condlist(vm,config,*q->mechanic)','src::resolve(vm,fn[2],"db")','exact_binding(vm,lua_gettop(vm),q->canonical)',
         'lua_cpcall(vm,inspect','story.HasInfo(flags[n])','native_repair::discount(mask,*q.percent)')
 # Only the wrapper-compile scratch VM uses lua_pcall. No live repair callback
 # execution and no temporary db.actor substitution.
 assert 'lua_pcall(vm' not in source and 'lua_setfield' not in source and 'give_money(' not in source
 reg=read(A+'remote_inventory_registry.inc')
-ordered(reg,'remote_repair_contact','std::strcmp(Level().name().c_str(),"zaton")','RayPick(eye.origin','stock_repair_native::mechanic','npc->IsTalking()','npc->IsTrading()',
-        'upgrade_mechanic()','tfGetRelationType(&a)','host_world_row(stock','geom::visible','stock_registered_contact::review','current_discount(*g_actor)',
+ordered(reg,'remote_repair_contact','RayPick(eye.origin','npc->IsTalking()','npc->IsTrading()',
+        'IsTradeEnabled()','upgrade_mechanic()','stock_repair_native::mechanic_at','OXRMP_SpecificCharacterId()','tfGetRelationType(&a)','host_world_row(stock','geom::visible','stock_registered_contact::review','current_discount(*g_actor,*mechanic)',
         'remote_repair_offer','ruck->repair_quote','remote_repair_readiness','++active.box_edition','value.repair_quote=active.repair_offer->quote',
         'remote_inventory_repair','offer->quote==*readiness.repair_quote','remote_repair_offer(r,before)','remote_inventory_peers','merchant->get_money()!=npc->m_dwMoney',
         'gear::journal().begin','bag.repair_passive','same_independent_equipment_peers','g_actor->get_money()!=host_money','merchant->get_money()!=npc_money','custody.note_repair',
@@ -79,3 +79,33 @@ if args.configs:
         profile=z.read('configs/gameplay/character_desc_zaton.xml').split(b'id="zat_a2_stalker_mechanic"',1)[1].split(b'</specific_character>',1)[0]
         assert b'<mechanic_mode>1</mechanic_mode>' in profile and b'<community>stalker</community>' in profile
 if args.scripts and args.configs:print('PRIVATE_COP_REPAIR_ORACLE_OK: original exact repair callback source, mechanic profile, discount condlist and stock price expression.')
+
+# New provider identity survives both UI confirmation and native settlement.
+ordered(rules,'enum class Provider','cardan=1,yar=2,signaller=3','story_free','provider==b.provider&&story_free==b.story_free','q.story_free?(story_provider(q.provider)&&!q.price):q.price!=0','if(earned)return 0.')
+ordered(source,'"jup_b19_freedom_yar",Provider::yar','"pri_a22_army_signaller",Provider::signaller','level=="jupiter"||level=="pripyat"','cfg->line_exist(mechanic,"discount_condlist")','n==which.bytes&&digest==which.digest','expected_condlist(vm,config,*q->mechanic)','story.HasInfo("pri_a25_free_repair")')
+ordered(reg,'!npc->IsTradeEnabled()','npc->SpecificCharacter().upgrade_mechanic()','stock_repair_native::mechanic_at','OXRMP_SpecificCharacterId()','specific.c_str(),mechanic->section','CharacterInfo().Profile().c_str(),mechanic->section','current_discount(*g_actor,*mechanic)','mechanic->provider','contact->discount,contact->provider','const auto live=remote_repair_offer(r,before)')
+ordered(codec,'provider_repair?29:repair?28:','service(r.value.repair_quote);service(r.value.native_repair_paid)','read(d,n,29)','(provider_repair?2:0)','q.provider=native_repair::Provider(tag&0x7fu)','!native_repair::story_provider(offered.provider)&&!native_repair::story_provider(paid.provider)')
+assert 'q.story_free=(tag&0x80u)!=0' in codec
+layout=(args.engine/'src/xrGame/ui/UITalkDialogWnd.cpp').read_text(encoding='utf-8-sig')
+assert 'UIToTradeButton.Show(trade_enabled)' in layout and 'if (mechanic_mode)' in layout
+if args.configs:
+    import re
+    with zipfile.ZipFile(args.configs) as z:
+        cfg=z.read('configs/misc/stalkers_upgrade_info.ltx')
+        for area,key in [('jupiter','jup_b19_freedom_yar'),('pripyat','pri_a22_army_signaller')]:
+            k=key.encode('ascii')
+            section=cfg.split(b'['+k+b']',1)[1].split(b'\n[',1)[0]
+            ls=[l.split(b';',1)[0].strip() for l in section.splitlines() if l.split(b';',1)[0].strip()]
+            assert len(ls)==1
+            lhs,rhs=ls[0].split(b'=',1);assert lhs.strip()==b'discount_condlist'
+            compact=b''.join(rhs.split());stamp=14695981039346656037
+            for c in compact:stamp=(stamp^c)*1099511628211&((1<<64)-1)
+            assert len(compact)==44 and stamp==0xbec5a6394d4d635a
+            assert re.fullmatch(rb'\{\+pri_a25_free_repair\}%=mech_discount\(0\.00\)%',compact)
+            spawn=z.read(f'configs/creatures/spawn_sections_{area}.ltx').split(b'['+k+b']:',1)[1].split(b'\n[',1)[0]
+            for field in [b'story_id',b'character_profile']:
+                assert re.search(rb'^'+field+rb'\s*=\s*'+k+rb'\s*$',spawn,re.M)
+            profile=z.read(f'configs/gameplay/character_desc_{area}.xml').split(b'id="'+k+b'"',1)[1].split(b'</specific_character>',1)[0]
+            assert b'<mechanic_mode>1</mechanic_mode>' in profile
+        assert b'+pri_a25_free_repair' in z.read('configs/misc/tm_pripyat.ltx')
+    print('PRIVATE_COP_STORY_REPAIR_ORACLE_OK: two distinct stock registered mechanics, original waiver driven by the host story, genuine vanilla menu gating.')

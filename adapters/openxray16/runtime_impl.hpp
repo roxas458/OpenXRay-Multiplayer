@@ -184,6 +184,7 @@ bool campaign_actions_blocked() noexcept {
 int party_restrictor_status(double id) noexcept { return managed_shelter_native::party_restrictor_status(id); }
 bool stock_task_party_zone(CGameTask* root,const char* id,const CScriptGameObject* zone) noexcept {return stock_task_party::party_zone(root,id,zone);}
 bool stock_story_party_inside(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_story_zone::party_inside(zone,actor);}
+bool stock_story_party_exit(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_story_zone::party_inside(zone,actor,true);}
 int stock_story_party_finale(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_finale_zone::party_inside(zone,actor);}
 int stock_task_money_due(CGameTask* root,const char* id,double amount,bool no_items) noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)

@@ -19,7 +19,7 @@ inline constexpr Pin utils{22087,{{0x08,0xa1,0x3b,0x41,0x60,0xce,0xd7,0x15,0x0c,
 // row at runtime. Exact pins prevent admitting modified/script-local logic.
 struct Spawn{const char* latch{};const char* squad{};const char* smart{};};
 struct Relocate{const char* latch{};const char* squad{};const char* patrol{};const char* member{};const char* prereq{};};
-struct Rule{const char* level;const char* owner;const char* zone;const char* config;const char* condition;const char* start;const char* next;unsigned lines;Pin pin;Spawn spawn{};const char* anomaly{};Relocate relocate{};};
+struct Rule{const char* level;const char* owner;const char* zone;const char* config;const char* condition;const char* start;const char* next;unsigned lines;Pin pin;Spawn spawn{};const char* anomaly{};Relocate relocate{};unsigned occupancy{};std::uint64_t row_stamp{};};
 inline constexpr Pin plateau{124,{{0x66,0x7b,0x22,0x84,0x03,0x91,0x42,0xfb,0xe8,0x4d,0xa8,0xa6,0xf1,0x7f,0x63,0xea,0x14,0x4a,0x7a,0x3f}},UINT64_C(0x76b36d5a3301cf63)};
 inline constexpr Pin package{621,{{0xe6,0x3b,0x33,0x11,0x42,0x12,0x88,0xf5,0x85,0x6f,0xbf,0xc0,0x2b,0x80,0x45,0x8f,0x44,0xbb,0x18,0xc9}},UINT64_C(0x8499a44988343722)};
 inline constexpr Pin medic{2146,{{0x47,0xdf,0x53,0xc8,0xc7,0x14,0xc6,0xac,0x05,0xe4,0x6b,0x8b,0x97,0xe1,0xaf,0xf4,0x5a,0xc0,0xcb,0x0d}},UINT64_C(0xc91f317cb448c91)};
@@ -90,10 +90,41 @@ inline constexpr std::array<Rule,1> relocation_rules{{
       {"zat_b38_lair_started","zat_b38_stalker_cop_squad","zat_b38_research_first_hall_walk","zat_b38_stalker_cop","zat_b38_disappearance_stalkers_find_to_be_missing_hunter_give_task"}}
 }};
 inline constexpr Pin relocate_squad_script{36167,{{0xd0,0xec,0xe9,0xf3,0xc1,0x92,0x53,0xd6,0xc3,0xb6,0xfe,0x75,0x5c,0xf0,0x8b,0x09,0x7d,0xbd,0x16,0x40}},UINT64_C(0xdfbfadbdfcb3d350)};
-inline constexpr auto all_rules=[](){std::array<Rule,rules.size()+anomaly_rules.size()+relocation_rules.size()> all{};std::size_t n=0;
-    for(const auto& row:rules)all[n++]=row;for(const auto& row:anomaly_rules)all[n++]=row;for(const auto& row:relocation_rules)all[n++]=row;return all;}();
-inline bool named(const Rule& r)noexcept{return std::string_view(r.condition)!="on_actor_inside";}
+// Only these three mounted original occupancy state machines. Entry is ANY;
+// original exit requires ALL verified party members outside the exact authored
+// exit shape (the department store deliberately uses a different restrictor).
+inline constexpr Pin occupancy_file_0{218,{{0xcd,0x26,0xd0,0x73,0xc9,0xb4,0x89,0xda,0xe1,0x21,0x1e,0x32,0x24,0x9e,0x46,0x0d,0xfe,0x0c,0x1d,0xe6}},UINT64_C(0xc3bdf1927448a44f)};
+inline constexpr Pin occupancy_file_1{996,{{0xc4,0x00,0x9f,0x63,0x21,0x79,0x5d,0xf2,0x50,0xb1,0x0b,0x69,0xf0,0x74,0x65,0xca,0x96,0x9f,0xfa,0xdb}},UINT64_C(0x8acb2634b4af4179)};
+inline constexpr Pin occupancy_file_2{294,{{0xc1,0xdf,0x6f,0x01,0xe5,0x3f,0x4b,0xc3,0xcd,0xc1,0x2f,0x52,0x71,0x7e,0xd3,0xb4,0x23,0x93,0x89,0x57}},UINT64_C(0x3acac50970f11f88)};
+inline constexpr std::array<Rule,6> occupancy_rules{{
+    {"pripyat","pri_b304_store_hall","pri_b304_store_hall",R"(scripts\pripyat\pri_b304_store_hall.ltx)","on_actor_inside","sr_idle@out","sr_idle@in",1,occupancy_file_0,{},nullptr,{},1,UINT64_C(0x78115f8ab9dfcdfe)},
+    {"pripyat","pri_b304_store_hall","pri_b304_actor_run_away",R"(scripts\pripyat\pri_b304_store_hall.ltx)","on_actor_not_in_zone","sr_idle@in","sr_idle@out",1,occupancy_file_0,{},nullptr,{},1,UINT64_C(0xd29023200e1ea223)},
+    {"jupiter","jup_b4_monolit_logic_2","jup_b4_space_restrictor",R"(scripts\jupiter\jup_b4_monolit_logic_2.ltx)","on_actor_in_zone","sr_idle@1","sr_idle@2",1,occupancy_file_1,{},nullptr,{},2,UINT64_C(0xa704d296974cd364)},
+    {"jupiter","jup_b4_monolit_logic_2","jup_b4_space_restrictor",R"(scripts\jupiter\jup_b4_monolit_logic_2.ltx)","on_actor_not_in_zone","sr_idle@2","sr_idle@1",7,occupancy_file_1,{},nullptr,{},2,UINT64_C(0x114e3ae8ec9e85bb)},
+    {"zaton","zat_b18_sr_actor_in_zone_noah_quest","zat_b18_sr_actor_in_zone_noah_quest",R"(scripts\zaton\zat_b18_sr_actor_in_zone_noah_quest.ltx)","on_actor_inside","sr_idle@out","sr_idle@in",1,occupancy_file_2,{},nullptr,{},3,UINT64_C(0x79b186586cd57732)},
+    {"zaton","zat_b18_sr_actor_in_zone_noah_quest","zat_b18_sr_actor_in_zone_noah_quest",R"(scripts\zaton\zat_b18_sr_actor_in_zone_noah_quest.ltx)","on_actor_outside","sr_idle@in","sr_idle@out",2,occupancy_file_2,{},nullptr,{},3,UINT64_C(0x8a9bc6dcbe1706c4)}
+}};
+struct OccupancySection{unsigned file;const char* name;unsigned lines;std::uint64_t stamp;};
+inline constexpr std::array<OccupancySection,13> occupancy_sections{{
+    {1,"logic",1,UINT64_C(0x88bad8e90814fe29)},
+    {1,"sr_idle@out",1,UINT64_C(0x9bb724c09b81f8aa)},
+    {1,"sr_idle@in",1,UINT64_C(0x80767cec526a72cb)},
+    {2,"logic",1,UINT64_C(0x408d606e5b681428)},
+    {2,"sr_idle@1",1,UINT64_C(0xecffdd7a8048f8a8)},
+    {2,"sr_idle@2",7,UINT64_C(0x7cef37d26283a2f9)},
+    {2,"sr_idle@duty",1,UINT64_C(0x2ad19a09cb64d1af)},
+    {2,"sr_idle@freedom",1,UINT64_C(0xd5b9ea6a192cc093)},
+    {2,"sr_idle@nill",0,UINT64_C(0xcbf29ce484222325)},
+    {3,"logic",1,UINT64_C(0x88bad8e90814fe29)},
+    {3,"sr_idle@out",1,UINT64_C(0x91ded83b965da8c6)},
+    {3,"sr_idle@in",2,UINT64_C(0xc85428c2eb5701d0)},
+    {3,"sr_idle@nil",0,UINT64_C(0xcbf29ce484222325)}
+}};
+inline constexpr auto all_rules=[](){std::array<Rule,rules.size()+anomaly_rules.size()+relocation_rules.size()+occupancy_rules.size()> all{};std::size_t n=0;
+    for(const auto& row:rules)all[n++]=row;for(const auto& row:anomaly_rules)all[n++]=row;for(const auto& row:relocation_rules)all[n++]=row;for(const auto& row:occupancy_rules)all[n++]=row;return all;}();
+inline bool named(const Rule& r)noexcept{return std::string_view(r.condition)!="on_actor_inside"&&std::string_view(r.condition)!="on_actor_outside";}
 
+inline bool exit_rule(const Rule& r)noexcept{return r.occupancy&&(std::string_view(r.condition)=="on_actor_outside"||std::string_view(r.condition)=="on_actor_not_in_zone");}
 struct Flag{std::string name;bool required{};};
 using Flags=std::vector<Flag>;
 struct Descriptor{Flags required,give;};
@@ -119,6 +150,7 @@ inline bool parse_flags(std::string_view text,Flags& out,bool effects){
 inline std::optional<Descriptor> describe(const Rule& safety,std::string_view raw){
     if(raw.empty()||raw.size()>2048)return {};
     std::string compact;for(char c:raw)if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n')compact.push_back(c);
+    if(safety.occupancy&&original_surge_task::fingerprint(compact)!=safety.row_stamp)return {};
     std::string_view text(compact);Descriptor d;
     if(named(safety)){
         const auto n=text.find('|');
@@ -138,6 +170,7 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
         if(n==std::string_view::npos||!parse_flags(text.substr(1,n-1),d.required,false)||d.required.empty())return {};
         text.remove_prefix(n+1);
     }
+    if(safety.occupancy&&!next.empty()&&text==next)return d; // exact pinned no-effect entry
     const auto effect=text.find('%');
     if(effect==std::string_view::npos||text.substr(0,effect)!=(target_first?std::string_view{}:next)||text.back()!='%')return {};
     text.remove_prefix(effect+1);if(text.empty())return {};text.remove_suffix(1);
@@ -163,6 +196,7 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
         if(next.empty()&&!negative_latch)return {};
         d.give.push_back({safety.spawn.latch,true});return d;
     }
+    if(safety.occupancy){if(!parse_flags(text,d.give,false)||d.give.empty())return {};return d;}
     if(!parse_flags(text,d.give,true)||d.give.empty())return {};
     return d;
 }
@@ -578,6 +612,11 @@ inline constexpr std::string_view finale_prefix="local oxrmp_finale=0; if infop.
 inline constexpr std::string_view finale_expression_prefix="oxrmp_finale==1 or (oxrmp_finale==0 and (";
 inline constexpr std::size_t monster_distance_insertion=28056,monster_zone_insertion=23094;
 inline constexpr int monster_distance_line=743,monster_zone_line=597,monster_named_line=782;
+inline constexpr std::size_t exit_insertion=31433,named_exit_insertion=30509;
+inline constexpr int exit_logic_line=803,named_exit_logic_line=786;
+// Decline only the proven original party departure. Solo/unrelated negated
+// queries still evaluate the unchanged original utils.npc_in_zone first.
+inline constexpr std::string_view exit_guard=" and (not level or type(level.oxrmp_story_party_exit)~='function' or level.oxrmp_story_party_exit(npc,actor))";
 inline constexpr std::size_t insertion=31200; // original line 798, before its then; no line shifts
 inline constexpr std::size_t named_insertion=30281; // original line 782
 inline constexpr int logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817;
@@ -592,7 +631,9 @@ inline constexpr std::string_view monster_zone_fallback=" or ((infop.func=='acto
 inline std::optional<std::string> adapt(std::string_view source,const original_surge_task::Digest& digest,bool inputs){
     if(!inputs||!matches(logic,source,digest)||insertion>=source.size()||source.substr(insertion,5)!=" then"||source.substr(named_insertion,5)!=" then"||source.substr(monster_distance_insertion,5)!=" then"||source.substr(monster_zone_insertion,5)!=" then")return {};
     if(source.substr(finale_begin,3)!="if "||source.substr(finale_expression,14)!="xr_conditions[")return {};
-    std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);
+    if(source.substr(exit_insertion,5)!=" then"||source.substr(named_exit_insertion,5)!=" then")return {};
+    std::string out(source);out.insert(exit_insertion,exit_guard);out.insert(insertion,fallback);
+    out.insert(named_exit_insertion,exit_guard);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);
     out.insert(monster_zone_insertion,") )");out.insert(monster_zone_insertion,monster_zone_fallback);
     out.insert(finale_expression,finale_expression_prefix);out.insert(finale_begin,finale_prefix);return out;
 }

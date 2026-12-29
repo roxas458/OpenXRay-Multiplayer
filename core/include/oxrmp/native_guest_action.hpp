@@ -746,13 +746,15 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.v
     // OV27 is used only for the exact contained-stock source capability
     // or receipt. Legacy OV25/OV26 reserved bits remain unmodified.
     const bool repair=r.value.repair_quote||r.value.native_repair_paid;
+    const auto extended_provider=[](const auto& q){return q&&native_repair::story_provider(q->provider);};
+    const bool provider_repair=extended_provider(r.value.repair_quote)||extended_provider(r.value.native_repair_paid);
     const bool typed_box=r.value.box_weapon_available||r.value.box_ammo_available||typed_box_code(r.value.native_box_code)||repair;
     const bool sixth_reserve=r.value.weapon.reserves[5]!=0||typed_box;
     const bool mode_extension=r.value.weapon_mode_available||r.value.native_weapon_mode||r.value.shared_quest_pickup_available||r.value.native_shared_quest_pickup;
     const bool fifth_reserve=r.value.weapon.reserves[4]!=0;
     const bool primary_extension=belt||fifth_reserve||mode_extension||sixth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3];
     const bool ammo=primary_extension||r.value.weapon.reserves_known||r.value.ammo_pickup_available||r.value.native_ammo_pickup!=native_weapon::Ammo::none;
-    auto b=start(repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
+    auto b=start(provider_repair?29:repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21:r.value.weapon.owned?20:(r.value.weapon_pickup_available||r.value.native_weapon_pickup)?19:r.value.weapon.section!=native_weapon::Section::none?18:r.jacket_active?17:r.medusa?16:r.echo_active?15:r.echo_drop?14:r.echo?13:r.jacket_drop?12:r.expanded_boxes?11:r.gear?10:r.consumption?9:r.extended?8:r.flight?7:r.treatment?6:r.combat?5:r.weapon?4:r.supplies?3:2,r.ack);if(b.empty())return {};
     c::put(b,r.ordinal,4);c::put(b,std::uint8_t(r.value.status),1);c::put(b,r.value.medkits,1);c::put(b,r.value.inventory_known?1:0,1);c::put(b,r.value.capabilities&0xffu,1);
     if(r.supplies){c::put(b,r.value.bandages,1);c::put(b,r.value.bandages_known?1:0,1);}
     if(r.weapon){const auto& w=r.value.weapon;c::put(b,r.value.capabilities>>8,1);
@@ -806,6 +808,12 @@ inline Bytes encode(const Receipt& r){if(!valid(r))return {};const bool belt=r.v
         const auto put=[&](const std::optional<native_repair::Quote>& q){const auto v=q.value_or(native_repair::Quote{});c::put(b,v.logical,2);c::put(b,v.wear,4);c::put(b,v.price,4);c::put(b,v.money,4);};
         put(r.value.repair_quote);put(r.value.native_repair_paid);c::put(b,r.value.repair_money_after,4);
         c::put(b,(r.value.repair_quote?1u:0u)|(r.value.native_repair_paid?2u:0u),1);
+        // Keep OV28 byte-for-byte identical. The newer format binds each
+        // offer/payment to its own service provider and stock waiver.
+        if(provider_repair){
+            const auto service=[&](const auto& q){c::put(b,q?(std::uint8_t(q->provider)|(q->story_free?0x80u:0u)):0u,1);};
+            service(r.value.repair_quote);service(r.value.native_repair_paid);
+        }
     }
     return b;}
 inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
@@ -846,7 +854,9 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     if(!ack){ack=read(d,n,27);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=mode_extension=sixth_reserve=typed_box=bool(ack);}
     bool repair=false;
     if(!ack){ack=read(d,n,28);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=mode_extension=sixth_reserve=typed_box=repair=bool(ack);}
-    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0)+(fifth_reserve?2:0)+(mode_extension?1:0)+(sixth_reserve?2:0)+(typed_box?8:0)+(repair?33:0))return {};c::Reader r{d+header,n-header};
+    bool provider_repair=false;
+    if(!ack){ack=read(d,n,29);supplies=weapon=combat=treatment=flight=extended=consumption=gear=expanded_boxes=jacket_drop=echo=echo_drop=echo_active=medusa=jacket_active=generic_weapon=pickup_weapon=bank_weapon=native_ammo=primary_extension=native_belt=fifth_reserve=mode_extension=sixth_reserve=typed_box=repair=provider_repair=bool(ack);}
+    if(!ack||n!=receipt_size(supplies,weapon,combat,treatment,flight,extended,consumption,gear,expanded_boxes,jacket_drop,echo,echo_drop,echo_active,medusa,jacket_active)+(generic_weapon?3:0)+(pickup_weapon?1:0)+(bank_weapon?3:0)+(native_ammo?11:0)+(primary_extension?4:0)+(native_belt?1:0)+(fifth_reserve?2:0)+(mode_extension?1:0)+(sixth_reserve?2:0)+(typed_box?8:0)+(repair?33:0)+(provider_repair?2:0))return {};c::Reader r{d+header,n-header};
     const auto ordinal=std::uint32_t(r.get(4));const auto status=Status(r.get(1));const auto count=std::uint8_t(r.get(1));const auto known=r.get(1);auto caps=Caps(r.get(1));
     const auto bandages=supplies?std::uint8_t(r.get(1)):std::uint8_t{};const auto bandages_known=supplies?r.get(1):0;
     WeaponState w{};unsigned flags=0;if(weapon){caps|=Caps(r.get(1)<<8);flags=unsigned(r.get(1));
@@ -910,7 +920,16 @@ inline std::optional<Receipt> receipt(const std::uint8_t* d,std::size_t n){
     }else if(typed_box_code(out.value.native_box_code))return {};
     if(repair){
         const auto get=[&](){return native_repair::Quote{std::uint16_t(r.get(2)),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),std::uint32_t(r.get(4))};};
-        const auto offered=get(),paid=get();out.value.repair_money_after=std::uint32_t(r.get(4));const auto repair_flags=r.get(1);
+        auto offered=get(),paid=get();out.value.repair_money_after=std::uint32_t(r.get(4));const auto repair_flags=r.get(1);
+        if(provider_repair){
+            const auto service=[&](native_repair::Quote& q,bool present){
+                const auto tag=r.get(1);if(!present)return tag==0u;
+                q.provider=native_repair::Provider(tag&0x7fu);q.story_free=(tag&0x80u)!=0;
+                return q.provider==native_repair::Provider::cardan||native_repair::story_provider(q.provider);
+            };
+            if(!service(offered,(repair_flags&1u)!=0)||!service(paid,(repair_flags&2u)!=0)||
+               (!native_repair::story_provider(offered.provider)&&!native_repair::story_provider(paid.provider)))return {};
+        }
         if(!repair_flags||repair_flags>3||((repair_flags&1u)?!native_repair::valid(offered):!(offered==native_repair::Quote{}))||
            ((repair_flags&2u)?!native_repair::valid(paid):!(paid==native_repair::Quote{})))return {};
         if(repair_flags&1u)out.value.repair_quote=offered;

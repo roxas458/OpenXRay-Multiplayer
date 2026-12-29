@@ -45,7 +45,7 @@ inline bool alife_condition_name(std::string_view callback)noexcept{
 }
 inline bool story_life_condition_name(std::string_view callback)noexcept{return stock_story_life_condition::find(callback)!=nullptr;}
 inline bool shared_world_condition_name(std::string_view callback)noexcept{
-    return world_condition_name(callback)||surge_condition_name(callback)||alife_condition_name(callback)||story_life_condition_name(callback);
+    return world_condition_name(callback)||surge_condition_name(callback)||alife_condition_name(callback)||story_life_condition_name(callback)||stock_raid::find(callback);
 }
 // Exact original db.actor predicates do not inspect either speaker;
 // their actor alias is reviewed and substituted by the requesting member's
@@ -478,6 +478,27 @@ inline bool campaign_custody_shape(const Graph& g){
     return g.id==c::blackbox&&g.conditions==std::vector<std::string>{"dialogs_jupiter.if_actor_has_jup_b9_blackbox"}&&g.have.empty()&&
         g.lacks==std::vector<std::string>{"jup_b207_about_dealers_pda_kardan"}&&line("1",{},"jup_b207_about_dealers_pda_kardan");
 }
+// Do not admit the raiders' similarly named forced-teleport conversation.
+// Preserve the full authored outcome or the actual two-way volunteer choice.
+using Strings=std::vector<std::string>;
+inline bool raid_shape(const Graph& g){
+    const auto* r=stock_raid::topic(g.id);if(!r)return true;
+    if(g.generic_npc_opening||g.priority||!g.caption.empty()||!g.topic_action.empty()||
+       g.conditions!=Strings{std::string(r->callback)})return false;
+    const auto line=[&](const char* id,Strings next,std::string give={},Strings more={}){
+        const auto* n=g.get(id);
+        return n&&n->text==g.id+"_"+id&&n->next==next&&n->info==give&&n->more_info==more&&!n->finalizer&&
+            n->disable.empty()&&n->action.empty()&&n->more_actions.empty()&&n->conditions.empty()&&n->have.empty()&&n->lacks.empty();
+    };
+    if(!line("0",{"1"}))return false;
+    if(r->absent)return g.nodes.size()==2&&g.have==Strings{"zat_b7_actor_with_bandits"}&&
+        g.lacks==Strings{"zat_b7_stalkers_raiders_attack","zat_b7_actor_teleport",stock_raid::met,"zat_b7_stalkers_raiders_reward_given"}&&
+        line("1",{},"zat_b7_actor_killed_victims_self",{"zat_b7_stalkers_raiders_reward_given","zat_b7_actor_help_bandits"});
+    return g.nodes.size()==7&&g.have==Strings{"zat_b7_raider_plan"}&&
+        g.lacks==Strings{"zat_b7_stalkers_victims_know_about_raid","zat_b7_stalkers_raiders_attack","zat_b7_no_stalkers_task"}&&
+        line("1",{"11"})&&line("11",{"111"},"zat_b7_stalkers_victims_know_about_raid")&&line("111",{"1111","1112"})&&
+        line("1111",{"11111"},"zat_b7_actor_with_stalkers")&&line("11111",{})&&line("1112",{});
+}
 // Both original NPC-first main quest starts contain authored spoken
 // rows and one real stock dialogue effect per step. Their silent isolated
 // dormant XML row (if any) has already been excluded by stock Load.
@@ -544,7 +565,7 @@ inline bool colonel_read_only_topic(const Graph& g){
 // A known installed NPC-first dummy graph may contain one refused original
 // effect. We prove all branches, select a single eligible terminal from the
 // canonical host flags and verified level predicate, and never invoke them.
-using Strings=std::vector<std::string>;
+
 inline bool registry_start_node(const Graph& g,const char* id,bool spoken,const Strings& next,
     const Strings& have={},const Strings& lacks={},const Strings& conditions={},const char* give=""){
     const auto* n=g.get(id);
@@ -654,8 +675,10 @@ inline std::optional<std::map<std::string,bool>> source_opening_roles(const Grap
         const bool repeat_guide=g.id=="jup_b43_stalker_assistant_pripyat_start"&&n.id=="1"&&n.info==stock_route_autosave::remote_known&&n.more_info.empty()&&n.disable.empty();
         const bool dormant_gift=g.id=="jup_b43_stalker_assistant_bunker_start"&&n.id=="11"&&n.info=="jup_b43_stalker_assistant_met"&&n.more_info.empty()&&n.disable.empty();
         const bool dormant_reward=g.id=="jup_b43_stalker_assistant_pripyat_start"&&n.id=="14"&&n.action=="dialogs_pripyat.transfer_artifact_af_baloon";
-        if((info_effect(n)&&!repeat_guide&&!dormant_gift)||(!n.action.empty()&&!dormant_reward)||n.finalizer||
-           !std::all_of(n.conditions.begin(),n.conditions.end(),world_condition_name)||
+        const bool pilot=g.id==stock_route_autosave::pilot_start;
+        const bool first_pilot=pilot&&(n.id=="11"||n.id=="61")&&n.info==stock_route_autosave::pilot_met&&n.more_info.empty()&&n.disable.empty();
+        if((info_effect(n)&&!repeat_guide&&!dormant_gift&&!first_pilot)||(!n.action.empty()&&!dormant_reward)||n.finalizer||
+           !std::all_of(n.conditions.begin(),n.conditions.end(),[&](const std::string& cb){return world_condition_name(cb)||(pilot&&surge_condition_name(cb));})||
            (n.text.empty()?n.next.empty():(member||!n.next.empty())))return false;
         parity.emplace(n.id,member);active.insert(n.id);
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child,!member))return false;}
@@ -694,7 +717,7 @@ inline std::optional<std::map<std::string,bool>> inquiry_roles(const Graph& g){
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     for(const auto& n:g.nodes)if(!n.more_actions.empty()&&(!stock_shared_turnin::find(g.id)||n.id!="0"||!shared_turnin_shape(g)))return {};
     if(stock_quest_inquiry::find(g.id))return inquiry_roles(g);
-    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
+    if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!raid_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
     std::set<std::string> ids;
     for(const auto& n:g.nodes){
@@ -747,6 +770,7 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
 // their exact closed stock topic, phrase and topology, never a generic
 // callback or a peer-supplied story decision.
 inline bool registry_condition_name(const Graph& g,std::string_view phrase,std::string_view callback){
+    if(const auto* raid=stock_raid::find(callback))return phrase.empty()&&raid->topic==g.id&&raid_shape(g);
     if(shared_world_condition_name(callback)||actor_wallet_condition_name(callback))return true;
     // The existing native providers prove original canonical contact-side
     // values. Restrict the count to the exact authored group-report
@@ -985,6 +1009,7 @@ inline bool registry_source_frame(const Frame& f){
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->level=="zaton"?1:2])return false;
     if(const auto* handin=stock_shared_turnin::find(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[std::string_view(handin->level)=="zaton"?1:2])return false;
+    if(stock_raid::topic(f.graph.id)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[1])return false;
     if(const auto* lead=stock_campaign_custody::lead(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[lead->level=="zaton"?1:2])return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
@@ -1315,20 +1340,21 @@ inline bool stock_inquiry_frame(const Frame& f){
 // a real save, never by the generic pure dialogue lane.
 inline bool stock_remote_route_frame(const Frame& f){
     namespace r=stock_route_autosave;
-    const bool paid=f.graph.id==r::paid_topic,zulus=f.graph.id==r::zulus_topic;
+    const bool paid=f.graph.id==r::paid_topic,zulus=f.graph.id==r::zulus_topic,pilot=r::pilot_route(f.graph.id);
+    const auto* terms=r::fare(f.graph.id,f.graph.get("2")!=nullptr);
     if(f.zulus_after_save&&!zulus)return false;
-    const std::set<std::string> expected_ids=zulus&&!f.zulus_after_save?std::set<std::string>{"0"}:paid?std::set<std::string>{"0","1","11","12","121"}:std::set<std::string>{"0","1","11","12"};
+    const std::set<std::string> expected_ids=pilot?std::set<std::string>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!f.zulus_after_save?std::set<std::string>{"0"}:paid?std::set<std::string>{"0","1","11","12","121"}:std::set<std::string>{"0","1","11","12"};
     if(!f.stock_remote_route||!r::remote_route(f.graph.id)||!f.scope.managed||
        !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
        !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.graph.nodes.size()!=expected_ids.size()||f.graph.priority||!f.graph.caption.empty()||
        !f.graph.have.empty()||!f.graph.lacks.empty()||!f.graph.conditions.empty()||!f.graph.topic_action.empty()||f.graph.generic_npc_opening||
        !f.effects.empty()||!f.reviewed.empty()||!f.info_reads.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||
-       f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2]||f.eligible!=expected_ids)return false;
-    if(paid&&(!f.bags.guest.custody||!f.bags.guest.wallet_settlement||!f.bags.guest.custody->money||*f.bags.guest.custody->money<r::paid_fee))return false;
+       f.farewell||f.universal||f.inquiry||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[pilot?1:2]||f.eligible!=expected_ids)return false;
+    if(terms&&(!f.bags.guest.custody||!f.bags.guest.wallet_settlement||!f.bags.guest.custody->money||*f.bags.guest.custody->money<terms->price))return false;
     for(const auto& key:expected_ids){
         const auto* n=f.graph.get(key);if(!n||n->text!=f.graph.id+"_"+key||!valid_dialogue_label(n->label)||
            !n->have.empty()||!n->lacks.empty()||!n->conditions.empty()||info_effect(*n)||n->finalizer||!n->action.empty())return false;
-        const Strings expected=key=="0"&&(!zulus||f.zulus_after_save)?Strings{"1"}:key=="1"?Strings{"11","12"}:paid&&key=="12"?Strings{"121"}:Strings{};
+        const Strings expected=pilot?(key=="0"?Strings{terms->offer}:key==terms->offer?Strings{terms->choose,terms->decline}:Strings{}):key=="0"&&(!zulus||f.zulus_after_save)?Strings{"1"}:key=="1"?Strings{"11","12"}:paid&&key=="12"?Strings{"121"}:Strings{};
         if(n->next!=expected)return false;
     }
     return true;
@@ -1783,13 +1809,15 @@ public:
                     if(chosen!="0"){clear();return {};}
                     result.stock_route_choice=true;clear();return result; // original choice requests NPC save, not departure
                 }
+                const auto* terms=stock_route_autosave::fare(f.graph.id,f.graph.get("2")!=nullptr);
+                const std::string yes=terms?terms->choose:"11",no=terms?terms->decline:"12";
                 if(chosen=="0"){
-                    result.npc_reply=f.graph.get("1")->label;result.next=choices(f,{"11","12"});
+                    result.npc_reply=f.graph.get(terms?terms->offer:"1")->label;result.next=choices(f,{yes,no});
                     if(!result.next){clear();return {};}
                     frame_=f;until_=now+std::chrono::seconds(20);return result;
                 }
-                if(chosen=="11"||chosen=="12"){
-                    result.stock_route_choice=chosen=="11";
+                if(chosen==yes||chosen==no){
+                    result.stock_route_choice=chosen==yes;
                     if(chosen=="12"&&f.graph.id==stock_route_autosave::paid_topic)result.npc_reply=f.graph.get("121")->label;
                     clear();return result;
                 }

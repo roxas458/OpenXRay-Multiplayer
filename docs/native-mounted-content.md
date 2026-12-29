@@ -68,3 +68,25 @@ must refuse compatibility even when spawn/graph GUIDs are unchanged.
 Check a different archive packing of identical content, missing map/AI
 file, changed mounted VFS during the worker, and mismatched host loaded
 world. No compiler, game, network runtime or CI was run for this change.
+
+A single owner-thread enumeration now opens one private handle per actually
+used stock archive. The first descriptor proves its stock handle; all later
+descriptors check the current archive's handle, interned path and size,
+and separately validate their own offset, packed size and unpacking bounds.
+At the end, every used archive is looked up again and both its native handle
+identity and its private pin are checked. Neither the pins nor the decoder
+lookup cache pass from one census to the next. Loose-file and worker digest
+checks are unchanged. During an automatic reconnect, a temporarily unavailable
+saved identity uses the normal periodic content check between protected read
+attempts; each actual attempt still forces a fresh content check before it
+may send any member proof.
+
+Four-PC acceptance (not executed): use packed vanilla installations and RTT
+150–200 ms. With the host and two guests already moving, have the fourth
+player drop out and reconnect with the saved profile. Record the longest
+frame and any missing movement updates for the existing peers during mounted
+content checks; compare the same save and hardware before/after. Verify the
+returning player receives the correct body and backpack and cannot interact
+before admission. Repeat on a deliberately mismatched *test installation*:
+it must still refuse before entry. The source regression counts archive
+lookups; it is not a measured frame-time or network-performance result.

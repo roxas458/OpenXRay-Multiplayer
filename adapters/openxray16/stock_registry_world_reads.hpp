@@ -1,6 +1,7 @@
 #pragma once
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
+#include "stock_raid_rules.hpp"
 #include <algorithm>
 #include <map>
 #include <optional>
@@ -14,6 +15,7 @@ struct Snapshot {
     std::optional<bool> surge_running;
     std::optional<std::pair<std::string,std::string>> native_npc;
     std::map<unsigned,std::string> leaders;
+    std::optional<std::string> raid_squad;
 };
 inline bool symbol(std::string_view s) {
     return !s.empty()&&s.size()<=64&&std::all_of(s.begin(),s.end(),[](char c){
@@ -53,6 +55,14 @@ template<class Flag> bool matches(Snapshot& snap,const std::string& cb,const std
         if(!object_id(id)||(!symbol(faction))||passed!=(faction==cb.substr(12)))return false;
         const auto row=std::make_pair(id,faction);
         if(snap.native_npc&&*snap.native_npc!=row)return false;snap.native_npc=row;return true;
+    }
+    if(const auto* rule=stock_raid::find(cb)){
+        const std::string prefix="stock_raid_squad:";
+        if(shape.compare(0,prefix.size(),prefix)!=0)return false;
+        const auto id=shape.substr(prefix.size());const bool exists=id!="absent";
+        if((exists&&!object_id(id))||(snap.raid_squad&&*snap.raid_squad!=id))return false;
+        const auto value=stock_raid::result(*rule,exists,flag);if(!value||*value!=passed)return false;
+        snap.raid_squad=id;return true;
     }
     if(const auto* rule=stock_alife_condition::find(cb)){
         if(shape!="stock_alife_info:"+cb)return false;

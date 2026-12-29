@@ -28,3 +28,19 @@ for fragment in ("$Client2Log", "$Client3Log", "$Role", "$Log",
     assert fragment in source, fragment
 stage=(root/'tools/stage-native-host-contact-local.ps1').read_text(encoding='utf-8')
 assert "'tools/collect-playtest.ps1'" in stage
+# Explicit local install verification prevents a stale xrGame.dll from being
+# mistaken for this playtest revision. Never search for installations or
+# accept paths from the manifest outside the enumerated staged game files.
+assert '[string]$GameRoot' in source
+assert "Join-Path $PSScriptRoot 'NATIVE-HOST-CONTACT.json'" in source
+assert "'matched-native-host-contact-local'" in source
+assert "'Release|x64'" in source
+assert 'Get-FileHash -LiteralPath $file -Algorithm SHA256' in source
+assert "'bin/xrGame.dll'" in source and "'bin/xrEngine.exe'" in source
+assert "'patches/xpatch_openxray_plus.db'" in source
+assert 'ReparsePoint' in source and 'ContainsKey($rel)' in source
+assert 'Local matched-kit revision:' in source
+assert 'Local install file status:' in source
+assert 'Local install verification skipped' in source
+assert 'Local install verification result:' in source
+print('PLAYTEST_LOCAL_KIT_IDENTITY_SOURCE_OK optional explicit install file hashes, no arbitrary manifest paths')

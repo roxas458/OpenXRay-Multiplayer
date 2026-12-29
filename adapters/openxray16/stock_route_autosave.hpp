@@ -57,13 +57,40 @@ inline constexpr std::string_view zulus_finished_intro="jup_b15_cameff_end";
 inline constexpr bool npc_save(const Rule& r)noexcept{return r.topic==zulus_topic;}
 
 inline constexpr std::uint32_t paid_fee=5000;
-inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic||topic==zulus_topic;}
+inline constexpr std::string_view pilot_start="zat_b215_stalker_guide_start",pilot_met="zat_b215_first_meet";
+inline constexpr std::string_view pilot_maps="zat_b215_gave_maps",pilot_known="zat_b215_asked_about_locations";
+inline constexpr std::string_view to_jupiter="zat_b215_stalker_guide_to_jupiter",to_zaton="zat_b215_stalker_guide_to_zaton";
+inline constexpr bool pilot_route(std::string_view topic)noexcept{return topic==to_jupiter||topic==to_zaton;}
+inline constexpr bool remote_route(std::string_view topic)noexcept{return topic==remote_topic||topic==paid_topic||topic==zulus_topic||pilot_route(topic);}
+// Host-owned closed terms, never accepted from the network. The original
+// maps flag selects the displayed NPC line, fee, confirmation and refusal.
+struct Fare {
+    std::string_view topic;const char *section,*flag,*enough,*poor,*callback,*offer,*choose,*decline,*finish;
+    std::uint32_t price;
+};
+inline constexpr Fare garik_fare{paid_topic,"jup_b43_stalker_assistant",paid_flag.data(),
+    "dialogs_jupiter.jup_b43_actor_has_5000_money","dialogs_jupiter.jup_b43_actor_do_not_has_5000_money",paid_callback.data(),"1","11","12","111",paid_fee};
+inline constexpr Fare pilot_fare(std::string_view topic,const char* section,const char* flag,bool maps)noexcept{
+    return {topic,section,flag,maps?"dialogs_zaton.zat_b215_actor_has_money_poor":"dialogs_zaton.zat_b215_actor_has_money_rich",
+        maps?"dialogs_zaton.zat_b215_actor_has_no_money_poor":"dialogs_zaton.zat_b215_actor_has_no_money_rich",
+        maps?"dialogs_zaton.zat_b215_relocate_money_poor":"dialogs_zaton.zat_b215_relocate_money_rich",
+        maps?"2":"1",maps?"21":"11",maps?"23":"13",maps?"211":"111",maps?1000u:3000u};
+}
+inline constexpr std::array<Fare,4> pilot_fares{{
+    pilot_fare(to_jupiter,"zat_b215_stalker_guide_zaton","zat_b215_guide_to_jupiter",false),
+    pilot_fare(to_jupiter,"zat_b215_stalker_guide_zaton","zat_b215_guide_to_jupiter",true),
+    pilot_fare(to_zaton,"zat_b215_stalker_guide_jupiter","zat_b215_guide_to_zaton",false),
+    pilot_fare(to_zaton,"zat_b215_stalker_guide_jupiter","zat_b215_guide_to_zaton",true)
+}};
+inline constexpr const Fare* fare(std::string_view topic,bool maps)noexcept{
+    return topic==paid_topic?&garik_fare:topic==to_jupiter?&pilot_fares[maps?1:0]:topic==to_zaton?&pilot_fares[maps?3:2]:nullptr;
+}
 
 // Native owner-only. No network receiver supplies topic, callbacks, flags,
 // save name or route destination. The ordinary original stock UI remains.
 bool remote_available(const CGameObject&,std::string_view topic=remote_topic,std::optional<std::uint32_t> money={})noexcept;
-bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,std::string_view topic=remote_topic,
-                  std::optional<std::uint32_t> money={})noexcept;
+bool stage_remote(const native_guest_dialogue::Accepted&,const guest_story::Scope&,const CGameObject&,std::string_view topic,
+                  std::optional<std::uint32_t> money,const Fare* offered)noexcept;
 bool paid_wallet_contact(const guest_story::Scope&,const CGameObject&)noexcept;
 bool zulus_finished_opening(const CGameObject&)noexcept;
 bool zulus_resume_ready(const guest_story::Scope&,const CGameObject&,const checkpoint_transfer::NativeReceipt&)noexcept;

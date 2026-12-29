@@ -417,7 +417,10 @@ public:
                 const auto quote=native_guest_action::repair_verb(verb)?action_view_->repair_quote:std::nullopt;
                 const remote_bag_action::Choice choice{view_->serial,view_->edition,logical_,verb,quote};if(!remote_bag_action::allowed(choice,*view_,*action_view_))continue;
                 using V=native_guest_action::Verb;
-                const std::string label=quote?std::string(journal_view::tr(ru,"Repair (Cardan): ",u8"Ремонт (Кардан): "))+std::to_string(quote->price)+journal_view::tr(ru," RU",u8" руб."):
+                const auto repair_label=!quote||quote->provider==native_repair::Provider::cardan?journal_view::tr(ru,"Repair (Cardan): ",u8"Ремонт (Кардан): "):
+                    quote->provider==native_repair::Provider::yar?journal_view::tr(ru,"Repair (Uncle Yar): ",u8"Ремонт (Дядька Яр): "):
+                    journal_view::tr(ru,"Repair (radio operator): ",u8"Ремонт (связист): ");
+                const std::string label=quote?std::string(repair_label)+std::to_string(quote->price)+journal_view::tr(ru," RU",u8" руб."):
                     native_guest_action::consume_verb(verb)||verb==V::use_medkit||verb==V::use_bandage?journal_view::tr(ru,"Use one",u8"Использовать"):
                     remote_native_inventory::drop_supply(verb)?journal_view::tr(ru,"Drop one",u8"Выбросить 1 шт."):
                     verb==V::reload_pm?journal_view::tr(ru,"Reload",u8"Перезарядить"):

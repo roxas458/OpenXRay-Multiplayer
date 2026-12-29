@@ -37,6 +37,31 @@ inline constexpr original_surge_task::cop::Pin guide_logic_pin{2173,
     {{0xf1,0x54,0x12,0x4a,0x7f,0xae,0xe1,0xa5,0xbc,0x4c,0xd6,0x91,0x2a,0x36,0x1d,0xc8,0xa7,0x7e,0xde,0xc6}},
     UINT64_C(0x3fcc3d0775385883)};
 inline constexpr const char* guide_logic_path="scripts\\jupiter\\jup_b43_actor_teleport_restrictor.ltx";
+// The two named Pilot routes use the original departure and arrival scripts.
+inline bool pilot_logic(){
+    using P=original_surge_task::cop::Pin;
+    static constexpr P zat{1730,{{0x94,0x6a,0xb8,0x28,0xc8,0xf7,0x39,0x17,0xdc,0x8d,0xee,0xb9,0xdf,0xeb,0x95,0x5a,0x92,0x7c,0x3d,0x1c}},UINT64_C(0xf2e5ba0f22bab987)};
+    static constexpr P jup{1354,{{0x72,0x36,0x19,0xef,0xe0,0x23,0x98,0xc4,0x26,0xe1,0xcb,0x25,0xe3,0x38,0x5d,0x6c,0xb2,0x4f,0xdc,0x7e}},UINT64_C(0xcaa608c3af4d3768)};
+    return original_surge_task::cop_resource("$game_config$","scripts\\zaton\\zat_b215_logic_zaton.ltx",zat)&&
+        original_surge_task::cop_resource("$game_config$","scripts\\jupiter\\zat_b215_logic_jupiter.ltx",jup);
+}
+// Keep these local-variable wrappers exclusive to route escrow, not a new
+// generic wallet verb. Verify installed bytes, loaded bytecode/environment,
+// and the entire stock relocation helper tree with the same money oracle.
+const stock_dialogue_money::Rule* pilot_payment(lua_State* vm,const Fare& terms,const CScriptGameObject* canonical){
+    static constexpr stock_dialogue_money::Rule wrappers[]{
+        {"dialogs_zaton.zat_b215_relocate_money_rich",0,3000,true,false,46572,46700},
+        {"dialogs_zaton.zat_b215_relocate_money_poor",0,1000,true,false,46164,46292}};
+    const auto& rule=wrappers[terms.price==1000?1:0];
+    if(rule.callback!=terms.callback||terms.price!=rule.amount||!vm||!canonical||!GEnv.ScriptEngine||
+       GEnv.ScriptEngine->current_thread()||vm!=GEnv.ScriptEngine->lua()||lua_gethook(vm))return nullptr;
+    const auto expected=stock_dialogue_money::detail::installed(rule);if(!expected)return nullptr;
+    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);stock_dialogue_money::detail::Proof proof{&rule,&*expected,canonical};
+    const int rc=lua_cpcall(vm,stock_dialogue_money::detail::inspect,&proof);
+    lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    return !rc&&proof.ok?&rule:nullptr;
+}
 struct Expected{Bytes wrapper,save;};
 std::optional<Expected> source(const Rule& r){
     using stock_alife_condition::detail::mounted_slice;
@@ -151,15 +176,15 @@ struct RemotePending {
     std::uint16_t guide_id{};std::uint32_t actor_birth{},guide_birth{},guest_birth{};
     std::uint64_t scene_serial{},load{},guide_agent{};
     bool paid{};std::optional<std::uint32_t> money;
-    bool zulus{};std::string zulus_counter;const void* zulus_task{};
+    bool zulus{};std::string zulus_counter;const void* zulus_task{};const Fare* fare{};
 };
 std::optional<RemotePending> pending_remote;
 struct PaidPending {RemotePending request;bootstrap::BaselineId saved;std::uint64_t deadline{};};
 std::optional<PaidPending> pending_paid;
 std::optional<PaidPending> pending_zulus;
-struct PaymentContact {const guest_story::Scope& scope;const CGameObject* guide;};
+struct PaymentContact {const guest_story::Scope& scope;const CGameObject* guide;const Fare& fare;};
 const PaymentContact* paying_contact{};
-struct PaymentAction {const CGameObject* guide;const CGameObject* actor;const std::function<bool()>& fee;bool claimed{},paid{},closed{},fault{};};
+struct PaymentAction {const CGameObject* guide;const CGameObject* actor;const std::function<bool()>& fee;const Fare& fare;bool claimed{},paid{},closed{},fault{};};
 PaymentAction* paying_action{};
 struct RemoteExecution {const RemotePending& request;RemoteEscrow escrow;std::optional<std::uint32_t> wallet;};
 RemoteExecution* remote_execution{}; // actual owner thread, synchronous stock Action only
@@ -206,17 +231,21 @@ bool exact_remote_close(const CActor& actor,const CAI_Stalker& guide){
 struct NativeRoute {
     std::unique_ptr<CPhraseDialog> dialog;
     const CDialogScriptHelper* save{};const CDialogScriptHelper* reply{};
-    CAI_Stalker* guide{};
+    CAI_Stalker* guide{};const Fare* fare{};
 };
 std::optional<NativeRoute> inspect_remote(const CGameObject& proposed,std::string_view topic=remote_topic,std::optional<std::uint32_t> money={}){
-    const bool paid=topic==paid_topic;const auto flag=paid?paid_flag:remote_flag;
-    if(!remote_route(topic)||(paid&&(!money||*money<paid_fee)))return {};
-    const auto* rule=find(topic,"11");
+    if(!g_pGameLevel||!shared_native_host()||!g_actor||!g_ai_space||!ai().get_alife()||(!pilot_route(topic)&&topic!=remote_topic&&topic!=paid_topic))return {};
+    const auto known=tq_native::canonical_info(*g_actor);if(!known)return {};
+    const bool pilot=pilot_route(topic);
+    const auto* terms=fare(topic,known->count(std::string(pilot_maps))!=0);
+    if(terms&&(!money||*money<terms->price))return {};
+    const auto flag=terms?std::string_view(terms->flag):remote_flag;
+    const auto* rule=find(topic,terms?terms->choose:"11");
     if(!rule||!shared_native_host()||!psActorFlags.test(AF_IMPORTANT_SAVE)||!g_pGameLevel||!g_actor||!g_actor->g_Alive()||
        !Level().Server||!g_ai_space||!ai().get_alife()||!Level().name().c_str()||rule->source_level!=Level().name().c_str()||
        !tq_native::story_callbacks_readable(*g_actor)||!tq_native::stock_story_queue_idle(*g_actor)||g_actor->GetTalkPartner())return {};
     auto* guide=dynamic_cast<CAI_Stalker*>(Level().Objects.net_Find(proposed.ID()));
-    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!=(paid?"jup_b43_stalker_assistant":"jup_b43_stalker_assistant_pri")||
+    if(!guide||guide!=&proposed||typeid(*guide)!=typeid(CAI_Stalker)||guide->cNameSect()!=(terms?terms->section:"jup_b43_stalker_assistant_pri")||
        !guide->g_Alive()||guide->getDestroy()||!guide->getReady()||
        !guide->IsTalkEnabled()||guide->IsTalking()||guide->GetTalkPartner())return {};
     const auto* local=Level().Server->GetServerClient();const auto profile=guide->CharacterInfo().OXRMP_SpecificCharacterId();
@@ -226,29 +255,29 @@ std::optional<NativeRoute> inspect_remote(const CGameObject& proposed,std::strin
        ai().alife().objects().object(entity->ID,true)!=entity)return {};
     if(guide->story_id()==INVALID_STORY_ID){if(!stock_registered_contact::review(*guide,*guide,*entity))return {};}
     else if(entity->m_story_id!=guide->story_id()||ai().alife().story_objects().object(entity->m_story_id,true)!=entity)return {};
-    const auto known=tq_native::canonical_info(*g_actor);if(!known||!known->count(std::string(remote_known))||known->count(std::string(flag))||
+    if(!known->count(std::string(pilot?pilot_known:remote_known))||(pilot&&!known->count(std::string(pilot_met)))||known->count(std::string(flag))||
        !tq_native::current_story_source(std::string(flag)))return {};
     const auto topics=tq_native::available_topics(*g_actor,*guide);
     if(!topics||std::count_if(topics->begin(),topics->end(),[&](const shared_str& topic){return topic.c_str()&&rule->topic==topic.c_str();})!=1)return {};
     auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
-    const auto level=stock_level_condition::review(vm,paid?"dialogs.level_jupiter":"dialogs.level_pripyat",rule->source_level);
+    const auto level=stock_level_condition::review(vm,rule->source_level=="zaton"?"dialogs.level_zaton":rule->source_level=="jupiter"?"dialogs.level_jupiter":"dialogs.level_pripyat",rule->source_level);
     const auto running=stock_surge_condition::review(vm,"dialogs.is_surge_running");
     const auto clear=stock_surge_condition::review(vm,"dialogs.is_surge_not_running");
     if(!level||!level->passed||!running||running->passed||!clear||!clear->passed||
        !stock_script_shape::stock_close_pair(vm,"dialogs.break_dialog")||!exact_remote_close(*g_actor,*guide)||!loaded_script(*rule,*g_actor)||
-       !original_surge_task::cop_resource("$game_config$",guide_logic_path,guide_logic_pin))return {};
-    if(paid){
-        const auto enough=stock_actor_wallet_condition::review(vm,"dialogs_jupiter.jup_b43_actor_has_5000_money",g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
-        const auto poor=stock_actor_wallet_condition::review(vm,"dialogs_jupiter.jup_b43_actor_do_not_has_5000_money",g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
-        const auto* fee=stock_dialogue_money::review(vm,paid_callback,g_actor->OXRMP_ExistingLuaGameObject());
-        if(!enough||!*enough||!poor||*poor||!fee||fee->amount!=paid_fee||!fee->payment||fee->reversed)return {};
+       (pilot?!pilot_logic():!original_surge_task::cop_resource("$game_config$",guide_logic_path,guide_logic_pin)))return {};
+    if(terms){
+        const auto enough=stock_actor_wallet_condition::review(vm,terms->enough,g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
+        const auto poor=stock_actor_wallet_condition::review(vm,terms->poor,g_actor->OXRMP_ExistingLuaGameObject(),[&](std::uint32_t threshold)->std::optional<bool>{return money?std::optional<bool>(*money>=threshold):std::nullopt;});
+        const auto* fee=pilot?pilot_payment(vm,*terms,g_actor->OXRMP_ExistingLuaGameObject()):stock_dialogue_money::review(vm,terms->callback,g_actor->OXRMP_ExistingLuaGameObject());
+        if(!enough||!*enough||!poor||*poor||!fee||fee->amount!=terms->price||!fee->payment||fee->reversed)return {};
     }
     const auto* row=tq_native::unique<CPhraseDialog>(rule->topic.data());
     if(!row||!row->_xml||stock_registry_xml::source(row->_xml->m_xml_file_name)!=&stock_registry_xml::sources[rule->xml]||
        !original_surge_task::cop_resource("$game_config$",stock_registry_xml::sources[rule->xml].path,stock_registry_xml::sources[rule->xml].pin))return {};
     auto dialog=std::make_unique<CPhraseDialog>();dialog->Load(rule->topic.data());
     const auto* data=dialog->get_sd();if(!data||!data->IsLoaded())return {};
-    const auto* choice_vertex=data->m_PhraseGraph.vertex("11");const auto* reply_vertex=data->m_PhraseGraph.vertex(remote_reply.data());
+    const auto* choice_vertex=data->m_PhraseGraph.vertex(rule->phrase.data());const auto* reply_vertex=data->m_PhraseGraph.vertex(terms?terms->finish:remote_reply.data());
     auto* choose=choice_vertex?choice_vertex->data():nullptr;auto* terminal=reply_vertex?reply_vertex->data():nullptr;
     if(!choose||!terminal||!choose->GetScriptHelper()||!terminal->GetScriptHelper()||!terminal->IsDummy()||
        !exact_xml(*rule,*dialog,*choose->GetScriptHelper()))return {};
@@ -256,9 +285,9 @@ std::optional<NativeRoute> inspect_remote(const CGameObject& proposed,std::strin
     // The pinned original terminal is one silent authored flag and the
     // exact stock close only. No fee, scripted UI or synthetic effect.
     const auto& actions=finish->Actions();
-    if(actions.size()!=(paid?2u:1u)||(paid&&actions.front()!=paid_callback.data())||actions.back()!="dialogs.break_dialog"||
+    if(actions.size()!=(terms?2u:1u)||(terms&&actions.front()!=terms->callback)||actions.back()!="dialogs.break_dialog"||
        finish->OXRMP_GiveInfos().size()!=1||finish->OXRMP_GiveInfos().front()!=flag.data()||!finish->OXRMP_DisableInfos().empty())return {};
-    return NativeRoute{std::move(dialog),choose->GetScriptHelper(),finish,guide};
+    return NativeRoute{std::move(dialog),choose->GetScriptHelper(),finish,guide,terms};
 }
 // The two genuine scientific-suit predicates read canonical db.actor's
 // exact native inventory item, NOT any guest's independent suit inventory.
@@ -380,23 +409,24 @@ bool remote_available(const CGameObject& guide,std::string_view topic,std::optio
 #endif
 }
 bool stage_remote(const native_guest_dialogue::Accepted& accepted,const guest_story::Scope& scope,const CGameObject& guide,std::string_view topic,
-                  std::optional<std::uint32_t> money)noexcept{
+                  std::optional<std::uint32_t> money,const Fare* offered)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     try{
         if(pending_remote||pending_paid||pending_zulus||remote_execution||active||!guest_story::valid(scope)||scope.role!=guest_story::Role::managed_host_participant||
            !scope.managed||accepted.request().verb!=native_guest_dialogue::Verb::choose||!accepted.live(native_guest_motion::millis())||
            !accepted.lease().body_lifetime().same(scope.lease_life)||accepted.lease().peer()!=scope.peer)return false;
         const auto zulus=topic==zulus_topic?inspect_zulus(guide):std::nullopt;
-        if(topic==zulus_topic?!zulus:!inspect_remote(guide,topic,money))return false;
+        const auto route=topic==zulus_topic?std::nullopt:inspect_remote(guide,topic,money);
+        if(topic==zulus_topic?(!zulus||offered):(!route||route->fare!=offered))return false;
         auto* body=smart_cast<CActor*>(Level().Objects.net_Find(scope.native_actor));
         if(!body||body!=scope.actor)return false;
         RemotePending next{accepted,scope,g_actor,&guide,g_pGameLevel,guide.ID(),g_actor->spawn_time(),guide.spawn_time(),body->spawn_time(),
-            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),topic==paid_topic,money,topic==zulus_topic,zulus?zulus->counter:std::string{},zulus?zulus->task:nullptr};
+            private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),runtime::talk_agent(guide.ID()),offered!=nullptr,money,topic==zulus_topic,zulus?zulus->counter:std::string{},zulus?zulus->task:nullptr,offered};
         if(!next.scene_serial||!next.load||!next.guide_agent||!remote_binding_current(next,true))return false;
         pending_remote=std::move(next);return true;
     }catch(...){return false;}
 #else
-    (void)accepted;(void)scope;(void)guide;(void)topic;(void)money;return false;
+    (void)accepted;(void)scope;(void)guide;(void)topic;(void)money;(void)offered;return false;
 #endif
 }
 bool remote_capture_required()noexcept{
@@ -458,12 +488,12 @@ void tick_remote()noexcept{
         if(!remote_binding_current(selected,true)){refused();return;}
         auto* guide=smart_cast<CGameObject*>(Level().Objects.net_Find(selected.guide_id));
         if(!guide){refused();return;}
-        const auto topic=selected.zulus?zulus_topic:selected.paid?paid_topic:remote_topic;
+        const auto topic=selected.zulus?zulus_topic:selected.fare?selected.fare->topic:remote_topic;
         auto zulus=selected.zulus?inspect_zulus(*guide):std::nullopt;
         if(selected.zulus&&(!zulus||!zulus_current(selected,*zulus))){refused();return;}
         auto before=selected.zulus?std::optional<NativeRoute>(std::move(zulus->native)):inspect_remote(*guide,topic,selected.money);
-        if(!before){refused();return;}
-        const auto* rule=find(topic,selected.zulus?"1":"11");const auto translation=StringTable().translate(rule->translation.data());
+        if(!before||before->fare!=selected.fare){refused();return;}
+        const auto* rule=find(topic,selected.zulus?"1":selected.fare?selected.fare->choose:"11");const auto translation=StringTable().translate(rule->translation.data());
         if(!translation.c_str()||rule->translation==translation.c_str()){refused();return;}
         const std::string slot=std::string(Core.UserName)+" - "+translation.c_str();
         if(!stock_save_request::valid_slot(slot)){refused();return;}
@@ -589,7 +619,7 @@ bool finish_zulus(const native_guest_dialogue::Accepted& accepted,const guest_st
 bool paid_wallet_contact(const guest_story::Scope& scope,const CGameObject& guide)noexcept{
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)
     try{return paying_contact&&paying_contact->guide==&guide&&guest_story::same_owner_scope(paying_contact->scope,scope)&&
-        guide.cNameSect()=="jup_b43_stalker_assistant";}catch(...){return false;}
+        guide.cNameSect()==paying_contact->fare.section;}catch(...){return false;}
 #else
     (void)scope;(void)guide;return false;
 #endif
@@ -599,8 +629,8 @@ int paid_action(const char* action,const CGameObject* first,const CGameObject* s
     if(paying_action){
         auto& current=*paying_action;
         try{
-            if(current.fault||!action||!topic||!phrase||first!=current.guide||second!=current.actor||paid_topic!=topic||remote_reply!=phrase){current.fault=true;return -1;}
-            if(paid_callback==action&&!current.claimed&&!current.paid&&!current.closed){
+            if(current.fault||!action||!topic||!phrase||first!=current.guide||second!=current.actor||current.fare.topic!=topic||std::string_view(current.fare.finish)!=phrase){current.fault=true;return -1;}
+            if(std::string_view(current.fare.callback)==action&&!current.claimed&&!current.paid&&!current.closed){
                 current.claimed=true; // cannot reenter the same relocation
                 // The exact original helper calls db.actor:transfer_money.
                 // Adapt ONLY its proved amount/direction to the actual
@@ -642,17 +672,18 @@ bool try_paid_member(const checkpoint_transfer::NativeReceipt& receipt,const gue
         if(!live||live->simulation||live->object!=old.guide||live->agent!=old.guide_agent||!tq_native::stock_close_idle(*actual->actor,*live))return false;
         const auto expected=wallet(scope);
         const auto amount=expected?currency::managed_wallet_observed(ticket,witness,scope,*expected,wallet):std::nullopt;
-        if(!expected||!amount||amount!=old.money||*amount<paid_fee){pending_paid.reset();refused();return true;}
-        auto route=inspect_remote(*live->object,paid_topic,amount);if(!route)return false;
+        if(!old.fare||!expected||!amount||amount!=old.money||*amount<old.fare->price){pending_paid.reset();refused();return true;}
+        auto route=inspect_remote(*live->object,old.fare->topic,amount);if(!route||route->fare!=old.fare)return false;
+        const auto& terms=*old.fare;
         const tq::Scope contact{journal->context,scope.peer,scope.native_actor,scope.native_client,live->object->ID(),
             live->object->story_id(),live->agent,scope.member.player(),scope.lease_life,scope.actor_life,scope.scene_life,scope.owner_life,
             live->object,scope.actor,scope.native_owner,tq_native::visit_identity(scope),live->script,live->registry_identity};
-        PaymentContact contact_scope{scope,live->object};
+        PaymentContact contact_scope{scope,live->object,terms};
         struct EndContact{~EndContact(){paying_contact=nullptr;paying_action=nullptr;}} end_contact;
         paying_contact=&contact_scope;
         stock_quest::Window exclusive(true);if(!exclusive.clean())return false;
         const auto cash=currency::managed_npc_balance(ticket,witness,scope,contact);
-        const tq::MintReward fee{std::string(paid_callback),paid_fee,false,true,false};
+        const tq::MintReward fee{terms.callback,terms.price,false,true,false};
         const auto story_before=tq_native::bag(*g_actor);const auto info=tq_native::canonical_info_rows(*g_actor);
         if(!cash||!story_before||!info||!currency::managed_observed_wallet_available(ticket,witness,scope,contact,*expected,cash,fee,wallet)||
            !exclusive.clean()||!remote_binding_current(old,false))return false;
@@ -662,18 +693,18 @@ bool try_paid_member(const checkpoint_transfer::NativeReceipt& receipt,const gue
         const auto earliest=Level().GetGameTime();
         const std::function<bool()> settle=[&]{return exclusive.clean()&&remote_binding_current(selected.request,false)&&
             currency::managed_observed_wallet_reward(ticket,witness,scope,contact,*expected,cash,fee,wallet);};
-        PaymentAction payment{route->guide,g_actor,settle};paying_action=&payment;
+        PaymentAction payment{route->guide,g_actor,settle,terms};paying_action=&payment;
         tq_native::EffectWindow effect;started=true;
-        route->reply->Action(route->guide,g_actor,paid_topic.data(),remote_reply.data());
+        route->reply->Action(route->guide,g_actor,terms.topic.data(),terms.finish);
         paying_action=nullptr;
-        if(payment.fault||!payment.paid||!payment.closed||!exclusive.clean()||!remote_binding_current(selected.request,false)||!g_actor->HasInfo(paid_flag.data()))
+        if(payment.fault||!payment.paid||!payment.closed||!exclusive.clean()||!remote_binding_current(selected.request,false)||!g_actor->HasInfo(terms.flag))
             throw std::runtime_error("stock paid guide continuation");
-        auto member_after=*expected;member_after.money=*amount-paid_fee;
-        auto npc_after=*cash;npc_after.money+=paid_fee;
+        auto member_after=*expected;member_after.money=*amount-terms.price;
+        auto npc_after=*cash;npc_after.money+=terms.price;
         const auto verified=wallet(scope);const auto counter=currency::managed_npc_balance(ticket,witness,scope,contact);
         const auto written=tq_native::canonical_info_rows(*g_actor);const auto host_after=tq_native::bag(*g_actor);
         if(!verified||!(*verified==member_after)||!counter||!(*counter==npc_after)||!host_after||!(*host_after==*story_before)||!written||
-           !typed_stock_quest::metadata::exact_info_append(*info,*written,paid_flag,earliest,Level().GetGameTime()))
+           !typed_stock_quest::metadata::exact_info_append(*info,*written,terms.flag,earliest,Level().GetGameTime()))
             throw std::runtime_error("stock paid guide wallet readback");
         if(!stock_quest::refresh_canonical_journal())native::invalidate_journal_observation();
         tq_native::managed_conversations().invalidate_after_write();

@@ -55,7 +55,7 @@ inline bool callsite(lua_State* vm,lua_Debug& logic_frame,const Rule& rule){
     const std::string logic_source=std::string("@")+logic_path,idle_source=std::string("@")+idle_path;bool inner=false;
     for(int depth=0;depth<16;++depth){lua_Debug frame{};if(!lua_getstack(vm,depth,&frame))break;
         if(!lua_getinfo(vm,"Sl",&frame)||!frame.what||!frame.source)return false;if(!std::strcmp(frame.what,"C"))continue;
-        if(!inner){if(logic_source!=frame.source||frame.currentline!=(named(rule)?named_logic_line:logic_line)||frame.linedefined!=logic_begin||frame.lastlinedefined!=logic_end)return false;
+        if(!inner){if(logic_source!=frame.source||frame.currentline!=(exit_rule(rule)?(named(rule)?named_exit_logic_line:exit_logic_line):(named(rule)?named_logic_line:logic_line))||frame.linedefined!=logic_begin||frame.lastlinedefined!=logic_end)return false;
             logic_frame=frame;inner=true;continue;}
         return idle_source==frame.source&&frame.currentline==26&&frame.linedefined==17&&frame.lastlinedefined==29;
     }return false;
@@ -134,6 +134,24 @@ inline bool world_flags(const CActor& actor,const Rule& rule,const Descriptor& d
     return changed||*rule.next;
 }
 inline std::string path_key(std::string_view p){std::string out;for(char c:p){if(c=='/')c='\\';if(c>='A'&&c<='Z')c=char(c-'A'+'a');out.push_back(c);}return out;}
+// Check the entire current merged config, including the stock timers and
+// alternate original sections. A replacement under an original filename
+// is not authority to execute unseen effects when a guest reaches a zone.
+inline bool occupancy_ini_current(const CInifile& ini,const Rule& rule){
+    if(!rule.occupancy)return true;
+    unsigned count=0;
+    for(const auto& sec:occupancy_sections)if(sec.file==rule.occupancy){
+        ++count;if(!ini.section_exist(sec.name)||sec.lines>12||ini.line_count(sec.name)!=sec.lines)return false;
+        std::string normalized;std::string_view prior;
+        for(unsigned n=0;n<sec.lines;++n){
+            pcstr k=nullptr,v=nullptr;if(!ini.r_line(sec.name,int(n),&k,&v)||!k||!*k||!v||!*v||
+                xr_strlen(k)>128||xr_strlen(v)>1024||prior.compare(k)>=0)return false;
+            normalized+=k;normalized.push_back('\0');normalized+=v;normalized.push_back('\0');prior=k;
+        }
+        if(original_surge_task::fingerprint(normalized)!=sec.stamp)return false;
+    }
+    return count!=0&&count==ini.section_count();
+}
 inline bool actual_ini(lua_State* vm,int at,const Rule& rule,Descriptor& result){
     using namespace luabind::detail;
     if(lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(object_rep))return false;
@@ -146,7 +164,7 @@ inline bool actual_ini(lua_State* vm,int at,const Rule& rule,Descriptor& result)
     const auto* actual=ini->r_string(rule.start,rule.condition);
     if(!actual)return false;
     const auto descriptor=describe(rule,actual);
-    if(!descriptor||!anomaly_ini_current(*ini,rule)||!relocation_ini_current(*ini,rule))return false;result=*descriptor;return true;
+    if(!descriptor||!occupancy_ini_current(*ini,rule)||!anomaly_ini_current(*ini,rule)||!relocation_ini_current(*ini,rule))return false;result=*descriptor;return true;
 }
 inline bool wrapper(lua_State* vm,int at,const CScriptGameObject* actual){
     using namespace luabind::detail;
@@ -725,9 +743,27 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
 #include "stock_base_alarm_native.inc"
 }
 #endif
-inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor)noexcept{
+inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor,bool exit=false)noexcept{
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     try{
+        // A stock exit on an unrelated object or during offline solo play
+        // must never depend on a cooperative transport or observer frame.
+        if(exit){
+            if(!native::is_host()||!native::shared_campaign()||!g_pGameLevel)return true;
+            if(!script_zone)return false;
+            auto* probe=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
+            if(!probe||!probe->cName().c_str())return true;
+            const Rule* known=nullptr;
+            for(const auto& row:occupancy_rules)if(exit_rule(row)&&std::string_view(probe->cName().c_str())==row.owner&&
+                Level().name().c_str()&&std::string_view(Level().name().c_str())==row.level){known=&row;break;}
+            if(!known)return true;
+            if(!native_guest_host_runtime::remote_manual_load_required()&&native_guest_host_runtime::runtime().idle()&&native::sync_members().empty())return true;
+            if(!GEnv.ScriptEngine||!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+            auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
+            // Do not suppress a modded/unrelated negative callback just
+            // because it happens to run on a familiar restrictor name.
+            if(!detail::active_source(vm,*known)||!original_surge_task::cop_resource("$game_config$",known->config,known->pin))return true;
+        }
         if(!script_zone||!script_actor||!g_actor||script_actor!=g_actor->OXRMP_ExistingLuaGameObject()||!g_pGameLevel)return false;
         if(auto* stalker=dynamic_cast<CAI_Stalker*>(&script_zone->object()))
             return detail::scripted_monster_party(*stalker,script_zone,script_actor,true);
@@ -735,7 +771,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
             return detail::scripted_monster_party(*monster,script_zone,script_actor);
         auto* owner=dynamic_cast<CSpaceRestrictor*>(&script_zone->object());
         if(!owner||owner->OXRMP_ExistingLuaGameObject()!=script_zone||!owner->cName().c_str())return false;
-        if(detail::base_alarm_party(*owner,script_zone,script_actor))return true;
+        if(!exit&&detail::base_alarm_party(*owner,script_zone,script_actor))return true;
         const std::string_view owner_name=owner->cName().c_str();
         bool candidate=false;for(const auto& r:all_rules)if(owner_name==r.owner){candidate=true;break;}
         if(!candidate||!detail::owner_ready()||!Level().name().c_str()||
@@ -743,7 +779,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const Rule* selected=nullptr;CSpaceRestrictor* target=nullptr;Descriptor descriptor;
         for(const auto& r:all_rules){
-            if(owner_name!=r.owner||std::string_view(Level().name().c_str())!=r.level||
+            if(exit!=exit_rule(r)||owner_name!=r.owner||std::string_view(Level().name().c_str())!=r.level||
                !detail::active_source(vm,r)||!detail::zone_current(*owner,r,r.owner))continue;
             auto* zone=detail::target_zone(*owner,r);Descriptor observed;
             if(!zone||!detail::zone_current(*zone,r,r.zone)||
@@ -762,8 +798,8 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
             detail::world_flags(*story,*selected,descriptor);};
         if(!still())return false;const auto step=physics_world()->StepsNum();unsigned visited=0;bool any=false,malformed=false;
         const auto inspect=[&](const CActor& guest,const CSE_ALifeCreatureActor& cse,const observer_control::Lease& lease,
-            const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool){
-            if(!still()||++visited>bootstrap::max_managed_guests||!lease.alive()||lease.session()!=epoch||lease.world()!=world||
+            const native_guest_actor::Observation& pose,const guest_motion::SolvedBody& solved,bool admitted){
+            if((selected->occupancy&&!admitted)||!still()||++visited>bootstrap::max_managed_guests||!lease.alive()||lease.session()!=epoch||lease.world()!=world||
                !native_guest_actor::valid(pose)||pose.world!=world||guest.ID()!=pose.id||cse.ID!=pose.id||&guest==story||guest.spatial.node_ptr||
                guest.getDestroy()||!guest.g_Alive()||!cse.g_Alive()||!solved.step||solved.step!=step||!(pose.body==solved.body)||pose.pitch!=solved.pitch||
                !managed_sleep_zone::detail::same_solved_position(guest.Position(),pose)){malformed=true;return;}
@@ -781,7 +817,10 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         }else
 #endif
         complete=native_guest_host_runtime::visit_managed_sensory_party(inspect);
-        if(!complete||malformed||!visited||!any||!still()||physics_world()->StepsNum()!=step)return false;
+        if(!complete||malformed||!visited||!still()||physics_world()->StepsNum()!=step)return false;
+        // An unavailable or stale party is never proof of absence. Recheck
+        // even actor0 against the same physical exit shape/physics step.
+        if(exit?(any||managed_sleep_zone::detail::inside(*target,story->Position())):!any)return false;
         // Only a positively solved candidate needs the private source/logic
         // proof. All other stock conditions keep their usual cost/behavior.
         Descriptor confirmed;
@@ -798,7 +837,7 @@ inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameO
         return detail::relocation_ready(vm,*selected)&&detail::anomaly_ready(vm,*selected)&&detail::spawn_ready(vm,*selected)&&still()&&physics_world()->StepsNum()==step;
     }catch(...){return false;}
 #else
-    (void)script_zone;(void)script_actor;return false;
+    (void)script_zone;(void)script_actor;return exit;
 #endif
 }
 }

@@ -37,7 +37,29 @@ inline bool packed_ok(std::uint64_t real,std::uint64_t packed)noexcept{
     return packed&&packed<real&&packed<=32ull*1024*1024&&real<=64ull*1024*1024&&real<=packed*256ull;
 }
 class Collector {
-    std::map<std::size_t,std::shared_ptr<world_asset::File>> archives_;
+    // A Collector lives for ONE owner-thread enumeration. Keep the actual
+    // engine handle and interned stock path by value (never a reference
+    // into the resizable archive vector). All leaves still resolve their
+    // own winning descriptor and bounds; only OS identity probes are shared.
+    struct ArchivePin {
+        std::shared_ptr<world_asset::File> file;
+        decltype(CLocatorAPI::archive::hSrcFile) handle;
+        decltype(CLocatorAPI::archive::size) size;
+        shared_str path;
+        bool matches(const CLocatorAPI::archive& a)const noexcept{
+            return handle==a.hSrcFile&&size==a.size&&path.equal(a.path);
+        }
+    };
+    std::map<std::size_t,ArchivePin> archives_;
+    bool pins_current()const{
+        for(const auto& item:archives_){
+            if(item.first>=FS.m_archives.size())return false;
+            const auto& a=FS.m_archives[item.first];const auto& pin=item.second;
+            if(!pin.matches(a)||!pin.file->same_open_archive(a.hSrcFile)||!pin.file->stable())return false;
+        }
+        return true;
+    }
+    world_asset::Decoder unpack_{}; // installed xrCore dependency, only within this census
     std::uint64_t total_{};std::size_t loose_{};
     Snapshot snapshot_;
     static constexpr std::size_t max_pins=4096;
@@ -58,17 +80,23 @@ class Collector {
             ++loose_;
         }else{
             if(d->vfs>=FS.m_archives.size())return false;
-            const auto& a=FS.m_archives[d->vfs];if(!a.hSrcFile)return false;
+            const auto& a=FS.m_archives[d->vfs];if(!a.hSrcFile||!a.path.c_str())return false;
             auto it=archives_.find(d->vfs);
             if(it==archives_.end()){
                 if(loose_+archives_.size()>=max_pins)return false;
                 auto file=std::make_shared<world_asset::File>();
                 if(!file->open(world_asset::file_path(a.path.c_str()))||!file->same_open_archive(a.hSrcFile)||file->length()!=a.size)return false;
-                it=archives_.emplace(d->vfs,std::move(file)).first;
+                it=archives_.emplace(d->vfs,ArchivePin{std::move(file),a.hSrcFile,a.size,a.path}).first;
             }
-            src.f=it->second;src.begin=d->ptr;src.archive=true;
-            if(!src.f->same_open_archive(a.hSrcFile)||src.begin>src.f->length()||src.packed>src.f->length()-src.begin)return false;
-            if(src.packed!=src.real){if(!packed_ok(src.real,src.packed))return false;src.unpack=world_asset::decoder();if(!src.unpack)return false;}
+            if(!it->second.matches(a))return false;
+            src.f=it->second.file;src.begin=d->ptr;src.archive=true;
+            if(src.begin>src.f->length()||src.packed>src.f->length()-src.begin)return false;
+            if(src.packed!=src.real){
+                if(!packed_ok(src.real,src.packed))return false;
+                if(!unpack_)unpack_=world_asset::decoder();
+                if(!unpack_)return false;
+                src.unpack=unpack_;
+            }
         }
         total_+=src.real;snapshot_.rows.push_back({name,std::move(src)});return true;
     }
@@ -107,7 +135,7 @@ public:
     std::optional<Snapshot> collect_world(){
         // Before the remote peer has even disclosed a level/offer, read the
         // fixed installed all.spawn descriptor in a genuinely cold menu.
-        if(g_pGameLevel||!filesystem_ready()||!resource("$game_spawn$","all.spawn","spawn/all.spawn")||g_pGameLevel||!filesystem_ready())return {};
+        if(g_pGameLevel||!filesystem_ready()||!resource("$game_spawn$","all.spawn","spawn/all.spawn")||!pins_current()||g_pGameLevel||!filesystem_ready())return {};
         return std::move(snapshot_);
     }
     std::optional<Snapshot> collect(std::string_view target,const IGame_Level* expected,bool serverless=false){
@@ -139,7 +167,7 @@ public:
         const auto has=[&](const std::string& name){return std::any_of(rows.begin(),rows.end(),[&](const auto& row){return row.name==name&&row.source.real;});};
         if(!has("configs/system.ltx")||!has("scripts/bind_stalker.script")||!has("scripts/xr_effects.script"))return {};
         for(const char* file:{"level","level.ltx","level.geom","level.cform","level.ai"})if(!has("level/"+*level+"/"+file))return {};
-        if(g_pGameLevel!=expected||!filesystem_ready())return {};
+        if(!pins_current()||g_pGameLevel!=expected||!filesystem_ready())return {};
         return std::move(snapshot_);
     }
 };

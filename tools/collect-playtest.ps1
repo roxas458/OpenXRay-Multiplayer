@@ -6,7 +6,8 @@ param(
     [Parameter(ParameterSetName='Group')][string]$Client3Log,
     [Parameter(Mandatory,ParameterSetName='Single')][ValidateSet('host','guest-1','guest-2','guest-3')][string]$Role,
     [Parameter(Mandatory,ParameterSetName='Single')][string]$Log,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [Parameter()][string]$GameRoot
 )
 $ErrorActionPreference='Stop'
 if (Test-Path -LiteralPath $Output) { throw 'Output already exists.' }
@@ -24,6 +25,64 @@ else {
 $lines=[System.Collections.Generic.List[string]]::new()
 $lines.Add('OXRMP 0.15.0 playtest diagnostic summary')
 $lines.Add('Review for private information before sharing. Only matching OXRMP markers are included.')
+# The manifest belongs to the matched local kit. When the tester explicitly
+# supplies the install folder, compare only its staged binaries/patch to that
+# manifest. A stale copy can otherwise produce misleading multiplayer logs.
+# Never include the local path or actual file hash in the exported summary.
+if (!$GameRoot) { $lines.Add('Local install verification skipped (no GameRoot supplied).') }
+else {
+    $markerPath=Join-Path $PSScriptRoot 'NATIVE-HOST-CONTACT.json'
+    $manifestItem=Get-Item -LiteralPath $markerPath
+    if ($manifestItem.PSIsContainer -or ($manifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $manifestItem.Length -gt 131072) {
+        throw 'Expected the original matched-kit manifest beside this script.'
+    }
+    $m=Get-Content -LiteralPath $markerPath -Raw | ConvertFrom-Json
+    if ($m.Format -ne 1 -or $m.Mode -cne 'matched-native-host-contact-local' -or
+        $m.Configuration -cne 'Release|x64' -or [string]$m.Source -cnotmatch '^[0-9a-f]{40}$' -or
+        $m.Engine -cne 'e973013044fd9afcfa4eb214a811988d14b71a0d' -or @($m.Files).Count -gt 128) {
+        throw 'Invalid matched-kit manifest.'
+    }
+    $seen=@{}
+    foreach ($entry in $m.Files) {
+        $rel=[string]$entry.Path
+        if (($rel -cnotmatch '^bin/[A-Za-z0-9_.-]+\.(dll|exe)$' -and $rel -cne 'patches/xpatch_openxray_plus.db') -or
+            $seen.ContainsKey($rel) -or [string]$entry.Sha256 -cnotmatch '^[0-9a-f]{64}$') {
+            throw 'Unexpected matched-kit manifest entry.'
+        }
+        $seen[$rel]=[string]$entry.Sha256
+    }
+    foreach ($required in @('bin/xrEngine.exe','bin/xrGame.dll','bin/xrCore.dll','bin/xrPhysics.dll','bin/xrRender_R4.dll','bin/xrRender_GL.dll','patches/xpatch_openxray_plus.db')) {
+        if (!$seen.ContainsKey($required)) { throw 'Required matched-kit manifest entries missing.' }
+    }
+    $game=Get-Item -LiteralPath $GameRoot
+    if (!$game.PSIsContainer -or ($game.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'GameRoot must be the actual local game installation directory.'
+    }
+    $lines.Add("Local matched-kit revision: $($m.Source)")
+    $allMatched=$true
+    foreach ($rel in ($seen.Keys | Sort-Object)) {
+        $folder=Join-Path $game.FullName ($rel.Split('/')[0])
+        $file=Join-Path $game.FullName $rel
+        $status='missing'
+        if (Test-Path -LiteralPath $folder) {
+            $dir=Get-Item -LiteralPath $folder
+            if (!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $status='unsupported path' }
+            elseif (Test-Path -LiteralPath $file) {
+                try {
+                    $item=Get-Item -LiteralPath $file
+                    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $status='unsupported path' }
+                    elseif ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $seen[$rel]) { $status='matched' }
+                    else { $status='mismatch' }
+                } catch { $status='unreadable' }
+            }
+        }
+        if ($status -cne 'matched') { $allMatched=$false }
+        $lines.Add("Local install file status: $rel = $status")
+    }
+    if ($allMatched) { $lines.Add('Local install verification result: all staged files match (not a runtime proof).') }
+    else { $lines.Add('Local install verification result: incomplete or mixed kit; replace mismatched files before interpreting gameplay logs.') }
+}
+
 foreach ($role in $logs.Keys) {
     $path=$logs[$role]
     $lines.Add("--- $role ---")

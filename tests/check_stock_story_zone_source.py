@@ -8,7 +8,7 @@ r=lambda n:(ROOT/n).read_text()
 s=r('adapters/openxray16/stock_story_zone_script.hpp');l=r('adapters/openxray16/stock_task_party_script_native.hpp');n=r('adapters/openxray16/stock_story_zone_native.hpp');patch=r('tools/patch_openxray.py');runtime=r('adapters/openxray16/runtime_impl.hpp')
 for want in ['insertion=31200','named_insertion=30281','logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817',
              'matches(logic,source,digest)','source.substr(insertion,5)!=" then"','source.substr(named_insertion,5)!=" then"',
-             'out.insert(insertion,fallback);out.insert(named_insertion,fallback)',
+             'out.insert(named_exit_insertion,exit_guard);out.insert(named_insertion,fallback)',
              " or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))",
              'std::array<Rule,22>', 'zat_b22_stalker_cop_place','zat_b38_actor_jump_down','zat_b20_actor_cross_the_teleport',
              'jup_b202_logic','zat_b33_logic','zat_b22_stalker_medic_identified',
@@ -21,7 +21,7 @@ for want in ['!std::strcmp(name,"xr_logic")','FS.update_path(effective,"$game_sc
              'stock_story_zone::adapt(source','std::strcmp(name,"task_objects")']:
  assert want in l,want
 for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_travel_preflight_blocked()', 'lua_getlocal(vm,&frame,n)',
-             'frame.currentline!=(named(rule)?named_logic_line:logic_line)',
+             'frame.currentline!=(exit_rule(rule)?(named(rule)?named_exit_logic_line:exit_logic_line):(named(rule)?named_logic_line:logic_line))',
              'frame.currentline==26&&frame.linedefined==17&&frame.lastlinedefined==29',
              'plain(vm,list,rule.lines)','lua_type(vm,index)!=LUA_TNUMBER','same_field(vm,st,"logic",list)',
              'plain(vm,condition,named(rule)?3:2)','field(vm,condition,"name",rule.condition)',
@@ -35,7 +35,7 @@ for want in ['stock_task_party::detail::owner_ready()&&!party_rollback::native_t
              'bool(actor.HasInfo(f.name.c_str()))!=f.required','detail::world_flags(*g_actor,r,observed)','detail::active_source(vm,r)',
              'Level().Objects.net_Find(owner_id)==owner','Level().Objects.net_Find(id)==target',
              'guest.ID()!=pose.id','guest.spatial.node_ptr','solved.step!=step','managed_sleep_zone::detail::same_solved_position(guest.Position(),pose)',
-             'managed_sleep_zone::detail::inside(*target,guest.Position())','visit_zone_party(','visit_managed_sensory_party(inspect)','!complete||malformed||!visited||!any||!still()',
+             'managed_sleep_zone::detail::inside(*target,guest.Position())','visit_zone_party(','visit_managed_sensory_party(inspect)','!complete||malformed||!visited||!still()',
              'cop_cover_callback("xr_logic","pick_section_from_condlist"','cop_cover_callback("xr_logic","switch_to_section"',
              'logic_current(vm,*selected,script_zone,script_actor,target->OXRMP_ExistingLuaGameObject(),owner_id,confirmed)']:
  assert want in n,want
@@ -140,7 +140,10 @@ if args.private_input:
   source=archive.read('scripts/xr_logic.script');assert hashlib.sha1(source).hexdigest()=='f527796a762a0b8ad857609e2a143c5aa139881b'
   for offset,line in [(31200,798),(30281,782),(28056,743),(23094,597)]:assert source[:offset].count(b'\n')==line-1 and source[offset:offset+5]==b' then'
   fallback=s.split('fallback="',1)[1].split('";',1)[0].encode()
-  adapted=source[:31200]+fallback+source[31200:]
+  guard=s.split('exit_guard="',1)[1].split('";',1)[0].encode()
+  adapted=source[:31433]+guard+source[31433:]
+  adapted=adapted[:31200]+fallback+adapted[31200:]
+  adapted=adapted[:30509]+guard+adapted[30509:]
   adapted=adapted[:30281]+fallback+adapted[30281:]
   adapted=adapted[:28056]+fallback+adapted[28056:]
   zone_fallback=re.search(r'monster_zone_fallback="([^"]*)"',s)[1].replace(r'\"','"').encode()
@@ -150,7 +153,7 @@ if args.private_input:
   adapted=adapted[:23043]+exp+adapted[23043:]
   adapted=adapted[:23040]+prefix+adapted[23040:]
   old=source.splitlines();new=adapted.splitlines();assert len(old)==len(new)
-  assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[597,743,782,798]
+  assert [i+1 for i,(before,after) in enumerate(zip(old,new)) if before!=after]==[597,743,782,786,798,803]
   assert b'pcall(level.oxrmp_story_party_finale,npc,actor)' in new[596] and b'result==-1 then return nil end' in new[596] and b'oxrmp_finale==1 or (oxrmp_finale==0 and (' in new[596]
   assert b'utils.npc_in_zone(actor, db.zone_by_name[c.v1])' in new[781] and b'oxrmp_story_party_inside(npc,actor)' in new[781]
   assert b'utils.npc_in_zone(actor, npc)' in new[797] and b'oxrmp_story_party_inside(npc,actor)' in new[797]
@@ -633,3 +636,44 @@ factory=(args.engine/'src/xrEngine/EngineAPI.h').read_text(encoding='utf-8-sig')
 assert 'u32 line_count(pcstr S) const;' in ini_h and 'return inherited::line_count(S);' in ini_cpp
 assert 'CLASS_ID CLS_ID;' in factory and 'GetClassId() override { return CLS_ID; }' in factory
 print('PINNED_BASE_ALARM_CONST_API_OK actual const native INI and exact public stock class identity; no const cast')
+
+# Compare the six new entries and every merged section of the three exact
+# stock controllers against a separately parsed private local installation.
+# No retail LTX/Lua is required for public checkouts or packaged by this test.
+for literal in ('std::array<Rule,6> occupancy_rules','exit_insertion=31433,named_exit_insertion=30509','exit_logic_line=803,named_exit_logic_line=786',
+                'safety.occupancy&&original_surge_task::fingerprint(compact)!=safety.row_stamp','if(safety.occupancy&&!next.empty()&&text==next)return d;'):
+ assert literal in s,literal
+for literal in ('exit!=exit_rule(r)','selected->occupancy&&!admitted','exit?(any||managed_sleep_zone::detail::inside(*target,story->Position())):!any',
+                '!occupancy_ini_current(*ini,rule)','if(!known)return true;','count!=0&&count==ini.section_count()'):
+ assert literal in n,literal
+assert 'def("oxrmp_story_party_exit"' in patch and 'stock_story_zone::party_inside(zone,actor,true)' in runtime
+assert 'stock_story_zone::occupancy_rules' in l
+if args.private_input:
+ families=[('pripyat','pri_b304_store_hall','pri_b304_actor_run_away','sr_idle@out','sr_idle@in','on_actor_inside','on_actor_not_in_zone'),
+           ('jupiter','jup_b4_monolit_logic_2','jup_b4_space_restrictor','sr_idle@1','sr_idle@2','on_actor_in_zone','on_actor_not_in_zone'),
+           ('zaton','zat_b18_sr_actor_in_zone_noah_quest','zat_b18_sr_actor_in_zone_noah_quest','sr_idle@out','sr_idle@in','on_actor_inside','on_actor_outside')]
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  for i,(level,owner,zone,outside,inside,arrival,departure) in enumerate(families):
+   file='scripts/'+level+'/'+owner+'.ltx'; raw=archive.read('configs/'+file);own={};parents={};all_sections(raw,own,parents)
+   assert 'occupancy_file_'+str(i)+pin(raw) in s
+   assert own['logic']=={'active':outside}
+   for sec in own:
+    v=merged(sec,own,parents);canonical=b''.join(k.encode()+b'\0'+v[k].encode()+b'\0' for k in sorted(v))
+    assert f'{{{i+1},"{sec}",{len(v)},UINT64_C(0x{stamp(canonical):016x})}}' in s
+   for start,op,end in ((outside,arrival,inside),(inside,departure,outside)):
+    row=own[start][op];target=zone if 'zone' in op else owner
+    if 'zone' in op:assert row.startswith(zone+'|')
+    assert end in row
+    assert row.count('%') in (0,2) and '=' not in row  # no new arbitrary Lua callbacks
+    desc='"%s","%s","%s",R"(%s)","%s","%s","%s",%s,occupancy_file_%d,{},nullptr,{},%d,UINT64_C(0x%016x)'%(level,owner,target,file.replace('/','\\'),op,start,end,len(own[start]),i,i+1,stamp(row.encode()))
+    assert desc in s,desc
+  dog=archive.read('configs/scripts/pripyat/pri_b304_dogs_smart_terrain_dog_patrol.ltx')
+  assert b'-pri_b304_actor_in_store_hall' in dog
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  original=archive.read('scripts/xr_logic.script')
+  for at,num in ((31433,803),(30509,786)):
+   assert original[:at].count(b'\n')==num-1 and original[at:at+5]==b' then'
+   assert b'if not utils.npc_in_zone(' in original.splitlines()[num-1]
+   assert b'if not utils.npc_in_zone(' in new[num-1] and b'and (not level or type(level.oxrmp_story_party_exit)' in new[num-1]
+ print('PRIVATE_COP_OCCUPANCY_OK stock controller entry/exit paths, separate Pripyat shapes, original targets/effects and all section data')
+print('PINNED_PARTY_OCCUPANCY_SOURCE_OK three stock controllers; solo/unrelated unchanged; last departure needs complete admitted party')

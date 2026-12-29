@@ -258,6 +258,14 @@ stock dialogue close. The mounted original cutscene and group arrival
 logic remain responsible for entering the underground. The full three-NPC
 expedition's original immediate disable-UI action still needs independent
 binding proof for remote guests; its original host path remains intact.
-Other paid branches also retain the host path. Remote routes and the
+Pilot now uses this checkpoint/rejoin mechanism for both Zaton → Jupiter
+and Jupiter → Zaton. He must already have been met, and the original
+information about available routes must already be known in the campaign.
+The original maps flag selects the actual price: 3,000 rubles before the
+maps or 1,000 after them. Only the requesting member's wallet is charged,
+with an equal credit to Pilot, once the same member rejoins at the checkpoint
+and makes contact again. A refusal does not save, charge or move anyone.
+The host’s original single-player conversation remains unchanged. Other
+paid branches retain the host path. Remote routes and the
 four-player end-to-end scripted journey require actual Windows campaign
 testing; the source regressions are not gameplay acceptance.

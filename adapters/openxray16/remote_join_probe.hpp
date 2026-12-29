@@ -186,25 +186,29 @@ public:
         return credential_?profile_display_code(credential_->binding().player()):std::string{};
     }
     std::optional<bool> authenticated(std::uint64_t owner,const Offer& selected){
-        if(owner!=owner_||!exact(selected)||!mounted_||!mounted_current())return false;
+        if(owner!=owner_||!exact(selected)||!mounted_)return false;
         if(!invited_){
             // During an explicit choice wait, use the normal periodic
-            // mounted/current proof above, not a full forced recheck of all
+            // mounted/current proof, not a full forced recheck of all
             // installed VFS pins every UI frame. Force at click/auth below.
             if(saved_member_&&!resume_required_&&saved_picker_.staged()&&!saved_picker_.has_choice())
-                return saved_picker_.current(owner,selected)?std::optional<bool>{}:std::optional<bool>{false};
+                return saved_picker_.current(owner,selected)&&mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
+            // Rejoining with a temporarily unavailable protected profile is
+            // also a wait, not a fresh authorization on every rendered frame.
+            if(saved_member_&&resume_required_){
+                if(!world_||!resume_required_->candidate(selected.offer,world_->world()))return false;
+                if(Clock::now()<credential_retry_at_)
+                    return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
+            }
             if(!mounted_current(true))return false;
             if(saved_member_){
                 // Explicit saved-profile button: resolve only this mounted,
                 // exact offered campaign. Never silently choose between two
                 // identities or fall back from an invalid pasted invitation.
                 if(resume_required_){
-                    if(!world_||!resume_required_->candidate(selected.offer,world_->world()))return false;
                     // The actual earlier admitted stable member, not the
                     // first arbitrary entry in a multi-profile local vault.
-                    const auto now=Clock::now();
-                    if(now<credential_retry_at_)return {};
-                    credential_retry_at_=now+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);
+                    credential_retry_at_=Clock::now()+std::chrono::milliseconds(managed_rejoin_timing::probe_retry_ms);
                     credential_=ra::load(ra::Role::guest,selected.offer.target,selected.offer.campaign,resume_required_->member.player(),true);
                     // The actual durable member lookup raced the prior
                     // title preflight. No credential has been sent yet:
@@ -243,7 +247,7 @@ public:
             invite_.clear();
             if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
             invited_=true;saved_picker_.clear();
-        }
+        }else if(!mounted_current())return false;
         const auto proof=socket_->checkpoint_transfer_offer();
         return proof?std::optional<bool>(bootstrap::same(*proof,selected.offer)):std::nullopt;
     }

@@ -8,7 +8,21 @@
 
 namespace oxrmp::stock_repair_native {
 namespace src=ground_native::cop_supply;
-inline constexpr const char* mechanic="zat_a2_stalker_mechanic";
+using Provider=native_repair::Provider;
+struct Mechanic{const char* section;Provider provider;unsigned bytes;std::uint64_t digest;};
+inline constexpr Mechanic mechanics[]{
+    {"zat_a2_stalker_mechanic",Provider::cardan,168,UINT64_C(0x49c4d9229a6b173a)},
+    {"jup_b19_freedom_yar",Provider::yar,44,UINT64_C(0xbec5a6394d4d635a)},
+    {"pri_a22_army_signaller",Provider::signaller,44,UINT64_C(0xbec5a6394d4d635a)}
+};
+inline const Mechanic* mechanic_at(std::string_view level,std::string_view section){
+    for(const auto& row:mechanics)if(section==row.section){
+        if(row.provider==Provider::cardan)return level=="zaton"?&row:nullptr;
+        if(row.provider==Provider::yar)return (level=="jupiter"||level=="pripyat")?&row:nullptr;
+        if(row.provider==Provider::signaller)return level=="pripyat"?&row:nullptr;
+    }
+    return nullptr;
+}
 inline constexpr src::Pin script{"inventory_upgrades.script",8308,UINT64_C(0x284da699ab49053f),
     {{0xd4,0x66,0x6e,0xb5,0x90,0xfc,0x7a,0xc9,0x3f,0x51,0x12,0x21,0xd7,0x8b,0xe4,0xde,0x7b,0x39,0x65,0x74}}};
 inline constexpr src::Pin effect{"xr_effects.script",92841,UINT64_C(0x67fd981c414a29b0),
@@ -47,21 +61,22 @@ inline int capture(lua_State* vm,int fn,const char* key,unsigned count){
     }
     return 0;
 }
-inline bool expected_condlist(lua_State* vm,int at){
+inline bool expected_condlist(lua_State* vm,int at,const Mechanic& which){
     if(lua_type(vm,at)!=LUA_TUSERDATA||lua_objlen(vm,at)!=sizeof(luabind::detail::object_rep))return false;
     const auto* rep=luabind::detail::get_instance(vm,at);
     auto* cfg=rep?static_cast<CScriptIniFile*>(rep->get_instance(luabind::detail::registered_class<CScriptIniFile>::id).first):nullptr;
+    const auto mechanic=which.section;
     if(!cfg||!cfg->line_exist(mechanic,"discount_condlist")||cfg->line_exist(mechanic,"he_upgrade_nothing"))return false;
     const char* text=cfg->r_string(mechanic,"discount_condlist");if(!text||std::strlen(text)>512)return false;
     std::uint64_t digest=UINT64_C(14695981039346656037);unsigned n=0;
     for(const unsigned char* p=reinterpret_cast<const unsigned char*>(text);*p;++p)if(*p!=' '&&*p!='\t'&&*p!='\r'&&*p!='\n'){
         digest^=*p;digest*=UINT64_C(1099511628211);++n;
     }
-    return n==168&&digest==UINT64_C(0x49c4d9229a6b173a);
+    return n==which.bytes&&digest==which.digest;
 }
-struct Query{const Expected* expected{};const CScriptGameObject* canonical{};std::optional<double> percent;};
+struct Query{const Expected* expected{};const CScriptGameObject* canonical{};const Mechanic* mechanic{};std::optional<double> percent;};
 inline int inspect(lua_State* vm){
-    auto* q=static_cast<Query*>(lua_touserdata(vm,1));if(!q||!q->expected||!q->canonical||!lua_checkstack(vm,180)||!src::module(vm,"inventory_upgrades"))return 0;
+    auto* q=static_cast<Query*>(lua_touserdata(vm,1));if(!q||!q->expected||!q->canonical||!q->mechanic||!lua_checkstack(vm,180)||!src::module(vm,"inventory_upgrades"))return 0;
     const int module=lua_gettop(vm);int fn[6]{};
     constexpr const char* names[]{"","can_repair_item","effect_repair_item","can_upgrade_item","setup_discounts","mech_discount"};
     constexpr unsigned counts[]{1,1,2,2,2,1};
@@ -78,7 +93,7 @@ inline int inspect(lua_State* vm){
     const int config=capture(vm,fn[3],"param_ini",2),discount_config=capture(vm,fn[4],"param_ini",2);
     const int mech=capture(vm,fn[2],"mechanic_name",2),setup_mech=capture(vm,fn[4],"mechanic_name",2),select_mech=capture(vm,fn[3],"mechanic_name",2);
     if(!percent||!write_percent||lua_type(vm,percent)!=LUA_TNUMBER||!lua_rawequal(vm,percent,write_percent)||
-       !config||!discount_config||!lua_rawequal(vm,config,discount_config)||!expected_condlist(vm,config)||
+       !config||!discount_config||!lua_rawequal(vm,config,discount_config)||!expected_condlist(vm,config,*q->mechanic)||
        !mech||!setup_mech||!select_mech||lua_type(vm,mech)!=LUA_TSTRING||!lua_rawequal(vm,mech,setup_mech)||!lua_rawequal(vm,mech,select_mech))return 0;
     // Do NOT execute the live Lua repair functions: their db.actor is the
     // canonical actor zero. Confirm it is the real original actor, then
@@ -88,21 +103,24 @@ inline int inspect(lua_State* vm){
        !stock_actor_wallet_condition::binding::exact_binding(vm,lua_gettop(vm),q->canonical))return 0;
     q->percent=double(lua_tonumber(vm,percent));return 0;
 }
-inline std::optional<double> current_discount(CActor& story){
+inline std::optional<double> current_discount(CActor& story,const Mechanic& which){
     if(&story!=g_actor||!story.g_Alive()||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return {};
     auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return {};
     const auto expected=installed();if(!expected)return {};
     const auto* canonical=story.OXRMP_ExistingLuaGameObject();if(!canonical)return {};
     const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
-    lua_gc(vm,LUA_GCSTOP,0);Query q{&*expected,canonical};const auto rc=lua_cpcall(vm,inspect,&q);
+    lua_gc(vm,LUA_GCSTOP,0);Query q{&*expected,canonical,&which};const auto rc=lua_cpcall(vm,inspect,&q);
     lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
     if(rc||!q.percent||!std::isfinite(*q.percent))return {};
+    if(native_repair::story_provider(which.provider))
+        return native_repair::story_discount(which.provider,story.HasInfo("pri_a25_free_repair"),*q.percent);
+    if(which.provider!=Provider::cardan)return {};
     unsigned mask=0;for(unsigned n=0;n<3;++n)if(story.HasInfo(flags[n]))mask|=1u<<n;
     return native_repair::discount(mask,*q.percent);
 }
 struct Contact{
-    const CGameObject* object{};const CSE_Abstract* entity{};std::uint64_t identity{};u16 id{};u32 spawned{};double discount{};
-    bool operator==(const Contact& b)const noexcept{return object==b.object&&entity==b.entity&&identity==b.identity&&id==b.id&&spawned==b.spawned&&discount==b.discount;}
+    const CGameObject* object{};const CSE_Abstract* entity{};std::uint64_t identity{};u16 id{};u32 spawned{};Provider provider{};double discount{};
+    bool operator==(const Contact& b)const noexcept{return object==b.object&&entity==b.entity&&identity==b.identity&&id==b.id&&spawned==b.spawned&&provider==b.provider&&discount==b.discount;}
 };
 struct Offer{Contact contact;native_repair::Quote quote;
     bool operator==(const Offer& b)const noexcept{return contact==b.contact&&quote==b.quote;}

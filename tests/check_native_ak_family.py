@@ -44,7 +44,7 @@ script=read(A+'cop_equipment_world_script.hpp');assert '{personal::Kind::weapon,
 ordered(script,'variant(personal::Kind kind,bool wgl=false)','row.wgl==wgl','exact_unregister','story_absent','treasure_absent','variant(kind,wgl)')
 g=read(A+'ground_loot_native.inc');ordered(g,'ordinary_weapon_source','entity_family(*e,spec->family,!cop)','cop_equipment::ordinary(personal::Kind::weapon,*e,spec->family==native_weapon::Family::ak74)','LocalPM::loose_record','cop_equipment::removed(k.kind,k.id,cfg->family==native_weapon::Family::ak74)')
 wire=read('core/include/oxrmp/native_guest_action.hpp')
-ordered(wire,'primary_extension=belt||fifth_reserve||mode_extension||sixth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
+ordered(wire,'primary_extension=belt||fifth_reserve||mode_extension||sixth_reserve||r.value.weapon.fire_mode||r.value.weapon.reserves[3]','start(provider_repair?29:repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','for(unsigned n=0;n<3;++n)c::put(b,r.value.weapon.reserves[n],2)',
         'r.value.weapon.reserves[3],2','r.value.weapon.fire_mode,1','ack=read(d,n,22)','primary_extension?4:0','for(unsigned n=0;n<3;++n)out.value.weapon.reserves[n]',
         'out.value.weapon.reserves[3]','out.value.weapon.fire_mode')
 assert 'case A::fmj545:return native_weapon::ammo_section(A::ap545)' in read(A+'managed_pm_recipe.hpp')
@@ -56,7 +56,7 @@ ordered(s,'case native_weapon::Section::sig550:return actual==std::array<u32,3>{
         'exact_unattached(const CWeaponMagazined& weapon','!weapon.GetAddonsState()')
 ordered(wire,'if(w.section!=native_weapon::Section::none&&reserve_channel(w)!=0)w.reserves_known=true',
         'w.reserve=reserves[reserve_channel(w)]','const bool fifth_reserve=r.value.weapon.reserves[4]!=0',
-        'start(repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(belt||fifth_reserve||mode_extension||sixth_reserve)c::put',
+        'start(provider_repair?29:repair?28:typed_box?27:sixth_reserve?26:mode_extension?25:fifth_reserve?24:belt?23:primary_extension?22:ammo?21','if(belt||fifth_reserve||mode_extension||sixth_reserve)c::put',
         'if(fifth_reserve||mode_extension||sixth_reserve)c::put(b,r.value.weapon.reserves[4],2)','ack=read(d,n,24)','fifth_reserve?2:0',
         'if((!flags&&!fifth_reserve)||flags>15)return {}','out.value.weapon.reserves[4]=std::uint16_t(r.get(2))',
         'if(!mode_extension&&!out.value.weapon.reserves[4])return {}')

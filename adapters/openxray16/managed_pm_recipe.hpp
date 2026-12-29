@@ -30,11 +30,10 @@ struct ModeTable {
 inline unsigned mode_index(const personal::Item& row)noexcept{return row.native_weapon?row.native_weapon->fire_mode:0u;}
 // Exact known original stock local fire-mode vocabulary only. Do not infer
 // a new queue mode from a peer, unknown section or changed installed list.
-inline std::optional<ModeTable> modes(const personal::Item& row,std::optional<std::string_view> text)noexcept{
-    if(!section_for(row))return {};
-    const auto* stock=row.native_weapon?native_weapon::private_spec(row.native_weapon->section):nullptr;
-    ModeTable result;if(stock){result.values=stock->modes;result.count=stock->mode_count;}
-    if(mode_index(row)>=result.count)return {};
+inline std::optional<ModeTable> installed_modes(const native_weapon::PrivateSpec& stock,unsigned selected,
+        std::optional<std::string_view> text)noexcept{
+    ModeTable result;result.values=stock.modes;result.count=stock.mode_count;
+    if(!result.count||result.count>result.values.size()||selected>=result.count)return {};
     if(!text)return result.count==1?std::optional<ModeTable>(result):std::nullopt;
     if(text->empty()||text->size()>32)return {};
     result.explicit_modes=true;
@@ -49,6 +48,11 @@ inline std::optional<ModeTable> modes(const personal::Item& row,std::optional<st
         if(sep==std::string_view::npos)break;list.remove_prefix(sep+1);
     }
     return n==result.count?std::optional<ModeTable>(result):std::nullopt;
+}
+inline std::optional<ModeTable> modes(const personal::Item& row,std::optional<std::string_view> text)noexcept{
+    if(!section_for(row))return {};
+    const auto* stock=native_weapon::private_spec(row.native_weapon?row.native_weapon->section:native_weapon::Section::pm);
+    return stock?installed_modes(*stock,mode_index(row),text):std::nullopt;
 }
 // Stock CInifile r_float uses atof; original CoP appends a lowercase
 // f to this particular native field in eight closed stock sections.

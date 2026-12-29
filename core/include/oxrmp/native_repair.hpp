@@ -5,17 +5,23 @@
 namespace oxrmp::native_repair {
 // Exact CoP stock repair offer for one actual passive private unit. The
 // guest receives a host quote, never supplies its price, wear or NPC ID.
+// Do not accept a generic zero-price quote in the original Cardan format.
+// OV29 separately identifies the native mechanic and earned free service.
+enum class Provider : std::uint8_t { cardan=1,yar=2,signaller=3 };
+constexpr bool story_provider(Provider p)noexcept{return p==Provider::yar||p==Provider::signaller;}
 struct Quote {
-    std::uint16_t logical{};std::uint32_t wear{},price{},money{};
-    bool operator==(const Quote& b)const noexcept{return logical==b.logical&&wear==b.wear&&price==b.price&&money==b.money;}
+    std::uint16_t logical{};std::uint32_t wear{},price{},money{};Provider provider{Provider::cardan};bool story_free{};
+    bool operator==(const Quote& b)const noexcept{return logical==b.logical&&wear==b.wear&&price==b.price&&money==b.money&&provider==b.provider&&story_free==b.story_free;}
 };
 inline bool valid(const Quote& q)noexcept{
-    return q.logical&&q.logical<=personal::capacity&&q.wear<=personal::max_condition_bits&&
-        managed_wound::value(q.wear)<.99f&&q.price&&q.price<=q.money;
+    // Capacity limits the number of bag rows, not their stable 16-bit IDs.
+    return q.logical&&q.wear<=personal::max_condition_bits&&
+        managed_wound::value(q.wear)<=.99f&&(q.provider==Provider::cardan||story_provider(q.provider))&&
+        (q.story_free?(story_provider(q.provider)&&!q.price):q.price!=0)&&q.price<=q.money;
 }
 inline bool supported(const personal::Item& row)noexcept{
     return (personal::weapon_kind(row.kind)||row.kind==personal::Kind::jacket)&&row.count==1&&
-        row.condition_bits&&managed_wound::value(*row.condition_bits)<.99f&&personal::condition_float(row);
+        row.condition_bits&&managed_wound::value(*row.condition_bits)<=.99f&&personal::condition_float(row);
 }
 // Original Cardan condlist: the three reviewed stock story conditions in
 // their authored precedence. An empty condlist must not inherit another
@@ -27,10 +33,19 @@ inline std::optional<double> discount(unsigned flags,double actual)noexcept{
     if(flags&4)return .9;
     return actual==1.?std::optional<double>(1.):std::nullopt;
 }
-inline std::optional<std::uint32_t> price(std::uint32_t cost,std::uint32_t condition,double percent)noexcept{
-    if(!cost||condition>personal::max_condition_bits||
+inline std::optional<double> story_discount(Provider provider,bool earned,double actual)noexcept{
+    if(!story_provider(provider))return {};
+    // The pinned condition list only assigns zero on this actual info.
+    // No clause fired: only the verified original default is supported.
+    if(earned)return 0.;
+    return actual==1.?std::optional<double>(1.):std::nullopt;
+}
+inline std::optional<std::uint32_t> price(std::uint32_t cost,std::uint32_t condition,double percent,Provider provider=Provider::cardan)noexcept{
+    if(!cost||condition>personal::max_condition_bits)return {};
+    if(story_provider(provider)&&percent==0.&&managed_wound::value(condition)<=.99f)return 0u;
+    if((story_provider(provider)?percent!=1.:provider!=Provider::cardan)||
        (percent!=1.&&percent!=.65&&percent!=.8&&percent!=.9))return {};
-    const float wear=managed_wound::value(condition);if(wear>=.99f)return {};
+    const float wear=managed_wound::value(condition);if(wear>.99f)return {};
     // The pinned original Lua number expression uses double conversion of
     // the native binary32 condition, not displayed permille or loaded cost.
     const auto value=std::floor(double(cost)*(1.-double(wear))*.6*percent);

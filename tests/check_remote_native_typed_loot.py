@@ -58,7 +58,7 @@ ordered(codec,'take_box_weapon=0x76,take_box_ammo=0x77','box_weapon_code=8,box_a
         'private_spec(o.box_weapon_section)','private_spec(o.native_box_weapon_section)','o.weapon.reserves[*channel]','typed_box_code(o.native_box_code)',
         'o.native_box_code==box_weapon_code?!o.native_weapon_pickup','o.native_box_code!=box_weapon_code','o.native_box_code!=box_ammo_code',
         'typed_box_weapon_verb(v)?valid(o)&&o.box_weapon_available','o.native_box_code!=loot_receipt_code(v)','o.native_box_code==box_ammo_code',
-        'o.native_box_code==box_weapon_code','start(repair?28:typed_box?27:sixth_reserve?26:mode_extension?25','r.value.box_weapon_section','r.value.native_box_weapon_section','ack=read(d,n,26)','ack=read(d,n,27)',
+        'o.native_box_code==box_weapon_code','start(provider_repair?29:repair?28:typed_box?27:sixth_reserve?26:mode_extension?25','r.value.box_weapon_section','r.value.native_box_weapon_section','ack=read(d,n,26)','ack=read(d,n,27)',
         'typed_box?8:0','out.value.box_weapon_section','out.value.native_box_weapon_section','typed_flags>3','else if(typed_box_code(out.value.native_box_code))return {}')
 transport=read('core/include/oxrmp/remote_native_inventory.hpp')
 ordered(transport,'box_action(na::Verb op)','na::typed_box_verb(op)','box_ready','o.box_weapon_available||o.box_ammo_available','source_action(na::Verb op)','box_action(op)',

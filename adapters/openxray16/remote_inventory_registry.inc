@@ -171,12 +171,14 @@ bool remote_medusa_belt_ready(Row& r,const personal::State& state,u64 step,bool 
     return active.custody.medusa_belt_source(role,state,equip)&&r.managed->ruck->can_change_medusa_belt(state,equip,
         [&](const auto& e){return exact_supply(r,e);},[&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
 }
-// Only the actually aimed and registered original Cardan may issue an
+// Only an actually aimed and registered original mechanic may issue an
 // owner-specific repair quote. A remote caption/ID, another mechanic, host
 // open trade, hostile/closed contact, or ambiguous stock identity fails.
 std::optional<stock_repair_native::Contact> remote_repair_contact(Row& r){
     if(!managed_pickup_origin(r)||!g_actor||!g_pGamePersistent||!Level().name().c_str()||
-       std::strcmp(Level().name().c_str(),"zaton")||!r.participant||!r.participant->actor_)return {};
+       !r.participant||!r.participant->actor_)return {};
+    const auto area=std::string_view(Level().name().c_str());
+    if(area!="zaton"&&area!="jupiter"&&area!="pripyat")return {};
     auto& a=*r.participant->actor_;auto* physics=a.character_physics_support();auto* mv=physics?physics->movement():nullptr;
     if(a.IsTalking()||a.IsTrading()||!a.cam_FirstEye()||a.cam_FirstEye()!=a.cam_Active()||!mv||mv->BoxID()>=3||
        !pSettings||!pSettings->line_exist("actor","camera_height_factor"))return {};
@@ -190,10 +192,13 @@ std::optional<stock_repair_native::Contact> remote_repair_contact(Row& r){
        !std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f)return {};
     auto* npc=smart_cast<CAI_Stalker*>(ray.O);
     if(!npc||typeid(*npc)!=typeid(CAI_Stalker)||!npc->cNameSect().c_str()||
-       std::strcmp(npc->cNameSect().c_str(),stock_repair_native::mechanic)||!npc->ID()||npc->ID()==UINT16_MAX||
+       !npc->ID()||npc->ID()==UINT16_MAX||
        !npc->Local()||!npc->getReady()||!npc->is_spawned()||!npc->getEnabled()||npc->getDestroy()||npc->object_removed()||npc->H_Parent()||
-       !npc->g_Alive()||!npc->IsTalkEnabled()||npc->IsTalking()||npc->IsTrading()||!npc->SpecificCharacter().upgrade_mechanic()||
+       !npc->g_Alive()||!npc->IsTalkEnabled()||npc->IsTalking()||npc->IsTrading()||!npc->IsTradeEnabled()||!npc->SpecificCharacter().upgrade_mechanic()||
        Level().Objects.net_Find(npc->ID())!=npc||npc->Position().distance_to_sqr(a.Position())>4.f)return {};
+    const auto* mechanic=stock_repair_native::mechanic_at(Level().name().c_str(),npc->cNameSect().c_str());
+    const auto specific=npc->CharacterInfo().OXRMP_SpecificCharacterId();
+    if(!mechanic||!specific.c_str()||std::strcmp(specific.c_str(),mechanic->section))return {};
     const auto relation=npc->tfGetRelationType(&a);if(relation!=ALife::eRelationTypeFriend&&relation!=ALife::eRelationTypeNeutral)return {};
     auto* local=server_.GetServerClient();auto* stock=dynamic_cast<const CSE_ALifeHumanStalker*>(server_.ID_to_entity(npc->ID()));
     const auto& sim=ai().alife();
@@ -201,18 +206,18 @@ std::optional<stock_repair_native::Contact> remote_repair_contact(Row& r){
        !campaign_native::host_world_row(stock,local,sim.objects().object(npc->ID(),true),ai().game_graph(),npc->ID(),npc->cNameSect().c_str(),npc->story_id(),Level().name().c_str())||
        stock->m_alife_simulator!=&sim||!stock->g_Alive()||stock->ID_Phantom!=UINT16_MAX||sim.graph().level().object(npc->ID(),true)!=stock||
        stock->o_Position.distance_to_sqr(npc->Position())>1.f||!npc->CharacterInfo().Profile().c_str()||
-       std::strcmp(npc->CharacterInfo().Profile().c_str(),stock_repair_native::mechanic)||
+       std::strcmp(npc->CharacterInfo().Profile().c_str(),mechanic->section)||
        npc->Community()!=stock->m_community_index||npc->Rank()!=stock->CSE_ALifeTraderAbstract::m_rank||npc->Reputation()!=stock->m_reputation)return {};
     Fvector center;npc->Center(center);const auto* mesh=Level().ObjectSpace.GetStaticModel();
     if(!mesh||!geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,npc->Position(),center,
        [&](ISpatial& row){auto* obj=row.dcast_GameObject();return obj!=npc&&obj!=&a&&resident::dynamic_walk::stock_blocker(row);}))return {};
     const auto identity=stock_registered_contact::review(*npc,*npc,*stock);if(!identity)return {};
-    const auto discount=stock_repair_native::current_discount(*g_actor);if(!discount)return {};
-    return stock_repair_native::Contact{static_cast<const CGameObject*>(npc),static_cast<const CSE_Abstract*>(stock),*identity,npc->ID(),npc->spawn_time(),*discount};
+    const auto discount=stock_repair_native::current_discount(*g_actor,*mechanic);if(!discount)return {};
+    return stock_repair_native::Contact{static_cast<const CGameObject*>(npc),static_cast<const CSE_Abstract*>(stock),*identity,npc->ID(),npc->spawn_time(),mechanic->provider,*discount};
 }
 std::optional<stock_repair_native::Offer> remote_repair_offer(Row& r,const personal::State& prior){
     const auto contact=remote_repair_contact(r);if(!contact)return {};
-    const auto quote=r.managed->ruck->repair_quote(prior,contact->discount,[&](const auto& e){return exact_supply(r,e);},
+    const auto quote=r.managed->ruck->repair_quote(prior,contact->discount,contact->provider,[&](const auto& e){return exact_supply(r,e);},
         [&](const auto& e,const auto& t,const auto& b){return owned_supply(r,e,t,b);});
     return quote?std::optional<stock_repair_native::Offer>{stock_repair_native::Offer{*contact,*quote}}:std::nullopt;
 }

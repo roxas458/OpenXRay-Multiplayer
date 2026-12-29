@@ -33,6 +33,7 @@ extern float cammera_into_collision_shift;
 #include "stock_surge_condition_native.hpp"
 #include "stock_alife_condition_native.hpp"
 #include "stock_story_life_native.hpp"
+#include "stock_raid_native.hpp"
 #include "stock_registered_contact_native.hpp"
 #include "stock_simulation_contact_native.hpp"
 #include "host_agent_source.hpp"
@@ -1223,6 +1224,13 @@ std::optional<bool> graph_predicate(const sd::InfoFlags& known,sd::InfoReads& re
             identity="stock_alife_info:"+callback;return *checked;
         }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+        if(const auto* raid=stock_raid::find(callback)){
+            if(!stock_phrase.empty()||stock_topic!=raid->topic||!g_actor||!stock_story_queue_idle(*g_actor))return {};
+            const auto id=stock_raid::squad_identity(GEnv.ScriptEngine->lua(),*raid);if(!id)return {};
+            const auto passed=stock_raid::result(*raid,*id!=0,[&](std::string_view flag){return sd::info_predicate(known,reads,std::string(flag),true);});
+            if(!passed)return {};
+            identity=std::string("stock_raid_squad:")+(*id?std::to_string(*id):"absent");return *passed;
+        }
         if(const auto* rule=stock_shared_turnin::find(stock_topic)){
             if(!stock_phrase.empty()||callback!=rule->condition||!g_actor||!canonical_contact||!stock_story_queue_idle(*g_actor))return {};
             const auto checked=stock_shared_turnin::inspect(*rule,*g_actor,*canonical_contact);
@@ -1418,6 +1426,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto check_world=[&](const std::string& callback)->std::optional<bool>{
             auto found=world.find(callback);
             if(found==world.end()){
+                if(generic&&graph->id==stock_route_autosave::pilot_start&&sd::surge_condition_name(callback)){
+                    const auto surge=stock_surge_condition::review(GEnv.ScriptEngine->lua(),callback);
+                    if(!surge)return {};return world.emplace(callback,surge->passed).first->second;
+                }
                 const auto checked=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule?rule->level:Level().name().c_str());
                 if(!checked)return {};found=world.emplace(callback,checked->passed).first;
             }
@@ -1527,22 +1539,23 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto* source=unique<CPhraseDialog>(name);if(!source||!source->_xml)continue;
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         if(stock_route_autosave::remote_route(name.c_str())){
-            const bool paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic,zulus=std::string_view(name.c_str())==stock_route_autosave::zulus_topic;
+            const auto* terms=stock_route_autosave::fare(name.c_str(),known->count(std::string(stock_route_autosave::pilot_maps))!=0);
+            const bool pilot=stock_route_autosave::pilot_route(name.c_str()),paid=std::string_view(name.c_str())==stock_route_autosave::paid_topic,zulus=std::string_view(name.c_str())==stock_route_autosave::zulus_topic;
             // Dedicated genuine free departure: display original localized
             // lines only. The stock save + silent terminal helper are not
             // treated as a synthetic passive graph or generic info write.
             if(resume_graph||!script_read_window(*s)||!stock_close_idle(*actor,*contact_match)||
-               (paid&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||*wallet<stock_route_autosave::paid_fee))||
+               (terms&&(!remote_wallet_read||!gb->wallet_settlement||!wallet||*wallet<terms->price))||
                (!(zulus&&zulus_resume)&&!stock_route_autosave::remote_available(*contact_match->object,name.c_str(),wallet)))continue;
             sd::Graph graph{std::string(name.c_str()),"",0,{},{},{},{}};
             bool labels=true;std::set<std::string> eligible;
-            const std::vector<const char*> actual_ids=zulus&&!zulus_resume?std::vector<const char*>{"0"}:paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
+            const std::vector<const char*> actual_ids=pilot?std::vector<const char*>{"0",terms->offer,terms->choose,terms->decline}:zulus&&!zulus_resume?std::vector<const char*>{"0"}:paid?std::vector<const char*>{"0","1","11","12","121"}:std::vector<const char*>{"0","1","11","12"};
             for(const auto* id:actual_ids){
                 auto key=graph.id+"_"+id;const auto text=StringTable().translate(key.c_str());
                 auto label=dialogue_view::label(text.c_str(),dialogue_hud::russian(),dialogue_label_max);
                 if(!text.c_str()||text==key.c_str()||!valid_dialogue_label(label)){labels=false;break;}
                 const std::string_view row=id;
-                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",row=="0"&&(!zulus||zulus_resume)?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
+                graph.nodes.push_back({id,std::move(key),std::move(label),{},{},{},"",pilot?(row=="0"?sd::Strings{terms->offer}:row==terms->offer?sd::Strings{terms->choose,terms->decline}:sd::Strings{}):row=="0"&&(!zulus||zulus_resume)?sd::Strings{"1"}:row=="1"?sd::Strings{"11","12"}:paid&&row=="12"?sd::Strings{"121"}:sd::Strings{},false});
                 eligible.insert(id);
             }
             if(!labels)continue;
@@ -1708,6 +1721,13 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             if(!s->managed||!g_pGameLevel||!Level().name().c_str()||
                typeid(*contact_match->object)!=typeid(CAI_Stalker)||!profile.c_str()||!faction.c_str()||
                !sd::flag_closing_contact(*rule,Level().name().c_str(),profile.c_str(),faction.c_str()))continue;
+        }
+        if(const auto* raid=stock_raid::topic(graph->id)){
+            const auto& info=contact_match->owner->CharacterInfo();
+            const auto profile=info.OXRMP_SpecificCharacterId();const auto group=info.Community().id();
+            if(!source_derived||!s->managed||!g_pGameLevel||!Level().name().c_str()||std::string_view(Level().name().c_str())!="zaton"||
+               typeid(*contact_match->object)!=typeid(CAI_Stalker)||!profile.c_str()||!group.c_str()||
+               !stock_raid::contact(*raid,profile.c_str(),group.c_str()))continue;
         }
         if(graph->id==stock_kovalsky::topic){
             const auto& info=contact_match->owner->CharacterInfo();
@@ -3280,7 +3300,7 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             }
             if(step->stock_route_choice){
                 const auto money=inspected->frame.bags.guest.custody?inspected->frame.bags.guest.custody->money:std::nullopt;
-                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money))return {Status::stale,{},{},{},{}};
+                if(step->next||!stock_route_autosave::stage_remote(*original_request,*owner,*static_cast<const CGameObject*>(bound.contact),inspected->frame.graph.id,money,stock_route_autosave::fare(inspected->frame.graph.id,inspected->frame.graph.get("2")!=nullptr)))return {Status::stale,{},{},{},{}};
                 // The genuine member speech is accepted, not a committed
                 // world effect. Old authority will retire on the deferred
                 // stock save; no invented completion receipt on old lease.

@@ -20,6 +20,7 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
             bool installed=false;for(const auto& r:stock_story_zone::rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
             for(const auto& r:stock_story_zone::relocation_rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
             for(const auto& r:stock_story_zone::anomaly_rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
+            for(const auto& r:stock_story_zone::occupancy_rules)installed|=original_surge_task::cop_resource("$game_config$",r.config,r.pin);
             for(const auto& file:stock_story_zone::finale_files)installed|=original_surge_task::cop_resource("$game_config$",file.file,file.pin);
             for(const auto& file:stock_story_zone::monster_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             for(const auto& file:stock_story_zone::stalker_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);

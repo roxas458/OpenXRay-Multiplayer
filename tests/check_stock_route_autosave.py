@@ -22,8 +22,8 @@ for token in ('RemoteEscrow','remote_capture_required','observe_remote_capture',
 assert n.index('before->save->Action(')<n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('after->reply->Action(')
 assert n.index('execution.escrow.consume(attempt.settled(),same_scene)')<n.index('target.emplace(PaidPending{')<n.index('bool try_paid_member(')
 for token in ('receipt.offer().base==pending.saved','old.scope.lease_life.alive()','scope.lease_life.same_retirement_origin','amount!=old.money',
-              'currency::managed_observed_wallet_available','currency::managed_observed_wallet_reward','member_after.money=*amount-paid_fee',
-              'npc_after.money+=paid_fee','*host_after==*story_before','current.claimed=true','current.fee()||current.fault','paying_action=&payment'):
+              'currency::managed_observed_wallet_available','currency::managed_observed_wallet_reward','member_after.money=*amount-terms.price',
+              'npc_after.money+=terms.price','*host_after==*story_before','current.claimed=true','current.fee()||current.fault','paying_action=&payment'):
     assert token in n,token
 assert 'stock_route_autosave::paid_action(action.c_str()' in patch and 'if (oxrmp_fee>0) continue' in patch
 assert 'stock_route_autosave::observe_remote_wallet(image.durable.member.key,member->state.money)' in save
@@ -45,6 +45,14 @@ for evidence in ('zulus_suit(*g_actor)','stock_zulus_counter::review','zulus_cur
 assert 'stock_route_autosave::zulus_resume_ready' in typed and 'stock_route_autosave::finish_zulus' in typed
 assert 'f.zulus_after_save' in (a/'stock_dialogue_graph.hpp').read_text()
 
+# Every paid continuation is bound to the exact host-derived offer at
+# selection, before save, and again after the new role on that same base.
+for token in ('route->fare!=offered','before->fare!=selected.fare','route->fare!=old.fare',
+              'current.fare.topic!=topic','std::string_view(current.fare.finish)!=phrase',
+              'paying_contact->fare.section','pilot_payment(vm,*terms','pilot_logic()',
+              'const tq::MintReward fee{terms.callback,terms.price,false,true,false}'):
+    assert token in n,token
+assert 'pilot_start&&sd::surge_condition_name(callback)' in typed
 if args.private_input:
     rules=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\w+)","(save_\w+)","(st_save_\w+)",(\d+),(\d+),(\d+)\}',h)
     assert len(rules)==11
@@ -68,6 +76,36 @@ if args.private_input:
             assert live==set(graph) # native stock recursive load admits every original vertex
             assert wrappers[:int(begin)].endswith(('function '+fn+'(first_speaker, second_speaker)').encode())
             assert key.encode() in wrappers[int(begin):int(end)] and wrappers[int(begin):int(end)].endswith(b'end')
+        # Actual Pilot edges, dormant insufficient-funds row, no synthetic
+        # transport: a stock area restrictor owns every transition.
+        zd=ET.fromstring(ar.read('configs/gameplay/dialogs_zaton.xml').decode('cp1251'))
+        starter=zd.find('dialog[@id="zat_b215_stalker_guide_start"]')
+        srrows={q.get('id'):q for q in starter.findall('phrase_list/phrase')}
+        assert {k for k,q in srrows.items() if q.findall('give_info')}=={'11','61'}
+        assert all(srrows[k].findtext('give_info')=='zat_b215_first_meet' for k in ('11','61'))
+        zs=sr.read('scripts/dialogs_zaton.script')
+        profile=ar.read('configs/creatures/spawn_sections_zaton.ltx')
+        for arrival,source_level,script,sha in (('jupiter','zaton','zat_b215_logic_zaton','946ab828c8f73917dc8deeb9dfeb955a927c3d1c'),
+                                                 ('zaton','jupiter','zat_b215_logic_jupiter','723619efe02398c426e1cb25e3385d6cb24fdc7e')):
+            topic='zat_b215_stalker_guide_to_'+arrival; d=zd.find('dialog[@id="'+topic+'"]')
+            seq=lambda q,k:[e.text for e in q.findall(k)]
+            assert seq(d,'has_info')==['zat_b215_asked_about_locations'] and seq(d,'precondition')==['dialogs.level_'+source_level]
+            assert ('[zat_b215_stalker_guide_'+source_level+']:stalker').encode() in profile
+            logic=ar.read(f'configs/scripts/{source_level}/{script}.ltx')
+            assert hashlib.sha1(logic).hexdigest()==sha and ('+zat_b215_guide_to_'+arrival).encode() in logic
+            q={p.get('id'):p for p in d.findall('phrase_list/phrase')}
+            for id,variant,cost,begin,end in [('1','rich',3000,46572,46700),('2','poor',1000,46164,46292)]:
+                assert seq(q[id],'precondition')==['dialogs.is_surge_not_running']
+                assert seq(q[id],'has_info' if id=='2' else 'dont_has_info')==['zat_b215_gave_maps']
+                assert set(seq(q[id],'next'))=={id+'1',id+'2',id+'3'}
+                assert seq(q[id+'1'],'precondition')==['dialogs_zaton.zat_b215_actor_has_money_'+variant]
+                assert seq(q[id+'2'],'precondition')==['dialogs_zaton.zat_b215_actor_has_no_money_'+variant]
+                assert seq(q[id+'3'],'next')==seq(q[id+'3'],'action')==seq(q[id+'3'],'precondition')==[]
+                assert seq(q[id+'1'],'next')==[id+'11']
+                assert seq(q[id+'11'],'action')==['dialogs_zaton.zat_b215_relocate_money_'+variant,'dialogs.break_dialog']
+                assert seq(q[id+'11'],'give_info')==['zat_b215_guide_to_'+arrival] and not q[id+'11'].findtext('text')
+                assert zs[:begin].endswith(('function zat_b215_relocate_money_'+variant+'(first_speaker, second_speaker)').encode())
+                assert re.fullmatch(rb'\s*local (\w+) = '+str(cost).encode()+rb'\s+dialogs\.relocate_money_from_actor\(first_speaker, second_speaker, \1\)\s+end',zs[begin:end])
         free=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_jupiter"]')
         assert [x.text for x in free.findall('precondition')]==['dialogs.level_pripyat']
         assert [x.text for x in free.findall('has_info')]==['pri_a16_stalker_guide_met']

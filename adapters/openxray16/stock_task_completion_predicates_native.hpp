@@ -47,7 +47,7 @@ inline bool text(lua_State* vm,int at,std::string_view name){
     std::size_t n{};if(lua_type(vm,at)!=LUA_TSTRING)return false;const auto* p=lua_tolstring(vm,at,&n);
     return p&&std::string_view(p,n)==name;
 }
-struct Review{const comp::Check* check;const Expected* expected;const CALifeSimulator* sim;std::optional<bool> result;};
+struct Review{const comp::Check* check;const Expected* expected;const CALifeSimulator* sim;std::optional<bool> result;unsigned squad_id{};};
 inline bool level_current(lua_State* vm,int fn){
     if(!orig::resolve(vm,fn,"level"))return false;const int level=lua_gettop(vm);
     const auto& registered=level_binding::registered;
@@ -64,7 +64,7 @@ inline bool level_current(lua_State* vm,int fn){
     const int pairs=lua_gettop(vm);lua_pushvalue(vm,LUA_GLOBALSINDEX);
     return orig::raw_member(vm,lua_gettop(vm),"pairs")&&lua_rawequal(vm,pairs,-1);
 }
-inline std::optional<bool> squad_current(lua_State* vm,int fn,const Review& out){
+inline std::optional<bool> squad_current(lua_State* vm,int fn,Review& out){
     if(!orig::resolve(vm,fn,"get_story_squad"))return {};const int squad=lua_gettop(vm);
     if(!code_is(vm,squad,out.expected->squad,0,nullptr)||!orig::resolve(vm,squad,"alife")||!bound::rooted(vm,lua_gettop(vm),17)||
        !orig::resolve(vm,squad,"get_story_object_id"))return {};
@@ -114,7 +114,7 @@ inline std::optional<bool> squad_current(lua_State* vm,int fn,const Review& out)
        !ai().game_graph().valid_vertex_id(group->m_tGraphID))return {};
     const auto* server=Level().Server->ID_to_entity(*id);
     if((group->m_bOnline&&!server)||(server&&server!=static_cast<const CSE_Abstract*>(group)))return {};
-    return true;
+    out.squad_id=*id;return true;
 }
 inline int inspect(lua_State* vm){
     try{
@@ -127,7 +127,7 @@ inline int inspect(lua_State* vm){
     }catch(...){}
     return 0;
 }
-inline std::optional<bool> read(const comp::Check& check)noexcept{
+inline std::optional<bool> read_observed(const comp::Check& check,unsigned* observed_squad)noexcept{
     try{
         if(!g_pGameLevel||!g_actor||g_actor->ID()!=0||!native::is_host()||!native::shared_campaign()||!native::session_ready()||
            !Level().Server||!g_ai_space||!ai().get_alife()||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return {};
@@ -137,9 +137,15 @@ inline std::optional<bool> read(const comp::Check& check)noexcept{
         struct Restore{lua_State* vm;int top;bool running;~Restore(){lua_settop(vm,top);lua_gc(vm,running?LUA_GCRESTART:LUA_GCSTOP,0);}}
             guard{vm,lua_gettop(vm),lua_gc(vm,LUA_GCISRUNNING,0)!=0};
         lua_gc(vm,LUA_GCSTOP,0);Review out{&check,&*expected,ai().get_alife(),{}};
-        const auto rc=lua_cpcall(vm,inspect,&out);return rc?std::nullopt:out.result;
+        const auto rc=lua_cpcall(vm,inspect,&out);
+        if(rc||!out.result)return {};
+        if(observed_squad){if(check.kind!=comp::Condition::squad_exist)return {};*observed_squad=out.squad_id;}
+        return out.result;
     }catch(...){return {};}
 }
+// Keep a unary callable, including when passed by function pointer to
+// unique_satisfied. Default arguments are not part of a function type.
+inline std::optional<bool> read(const comp::Check& check)noexcept{return read_observed(check,nullptr);}
 inline bool exact_checks(lua_State* vm,int row,const comp::Checks& checks){
     namespace zone=stock_story_zone::detail;
     const auto top=lua_gettop(vm);const auto verify=[&]{

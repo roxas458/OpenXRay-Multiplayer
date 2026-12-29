@@ -1002,6 +1002,46 @@ int main(){
     auto wrong_repair_state=repair_state;wrong_repair_state.hand=1;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
     wrong_repair_state=repair_state;wrong_repair_state.money=1199;CHECK(!native_repair::project(wrong_repair_state,*repair_before.repair_quote));
     CHECK(!native_repair::project(*repaired_state,*repair_before.repair_quote));
+    {
+        using Shop=native_repair::Provider;
+        const auto half=*personal::condition_word(.5f);
+        CHECK(native_repair::price(1000,half,0.,Shop::yar)==std::optional<std::uint32_t>{0});
+        CHECK(!native_repair::price(1000,half,0.,Shop::cardan));
+        CHECK(!native_repair::price(1000,half,.65,Shop::signaller));
+        CHECK(!native_repair::price(1000,*personal::condition_word(1.f),0.,Shop::yar));
+        CHECK(native_repair::price(1000,*personal::condition_word(.99f),1.,Shop::signaller).has_value());
+        CHECK(native_repair::story_discount(Shop::signaller,true,1.)==std::optional<double>{0.});
+        CHECK(!native_repair::story_discount(Shop::yar,false,0.)&&!native_repair::story_discount(Shop::cardan,true,1.));
+        for(const auto shop:{Shop::yar,Shop::signaller}){
+            const auto free=native_repair::Quote{1,half,0,0,shop,true};
+            auto zero=repair_state;zero.money=0;
+            auto sparse=zero;sparse.items={zero.items.front()};sparse.items.front().id=900;
+            auto sparse_quote=free;sparse_quote.logical=900;
+            CHECK(native_repair::project(sparse,sparse_quote).has_value());
+            CHECK(!native_repair::project(sparse,free));
+            const auto projected=native_repair::project(zero,free);
+            CHECK(projected&&projected->money==0&&projected->items.front().condition==1000);
+            CHECK(projected&&!native_repair::project(*projected,free)); // cannot claim a second improvement
+            auto before=repair_before;before.repair_quote=free;
+            const auto offer=na::wire::encode(remote_native_inventory::receipt(ack,0,before));
+            CHECK(!offer.empty()&&offer[3]==29&&offer[offer.size()-2]==(0x80u|std::uint8_t(shop)));
+            const auto read=na::wire::receipt(offer.data(),offer.size());
+            CHECK(read&&read->value.repair_quote&&*read->value.repair_quote==free);
+            auto result=repair_after;result.value.native_repair_paid=free;result.value.repair_money_after=0;
+            const auto bytes=na::wire::encode(result);
+            const auto received=na::wire::receipt(bytes.data(),bytes.size());
+            CHECK(received&&remote_native_inventory::follows(repair_request,*received,before));
+            auto wrong=result;wrong.value.native_repair_paid->provider=shop==Shop::yar?Shop::signaller:Shop::yar;
+            CHECK(!remote_native_inventory::follows(repair_request,wrong,before));
+            auto bad=bytes;bad.back()=std::uint8_t(shop);CHECK(!na::wire::receipt(bad.data(),bad.size())); // zero without earned waiver
+            bad=bytes;bad.back()=0x81;CHECK(!na::wire::receipt(bad.data(),bad.size())); // Cardan has no waiver
+            bad=bytes;bad[bad.size()-2]=0x82;CHECK(!na::wire::receipt(bad.data(),bad.size())); // absent offer tag
+            bad=bytes;bad.resize(bad.size()-2);bad[3]=28;CHECK(!na::wire::receipt(bad.data(),bad.size()));
+            bad=bytes;bad.back()=0x84;CHECK(!na::wire::receipt(bad.data(),bad.size())); // unknown shop
+            auto paid=free;paid.story_free=false;paid.price=300;paid.money=1200;
+            const auto regular=native_repair::project(repair_state,paid);CHECK(regular&&regular->money==900);
+        }
+    }
     // Signed exact actor0 stock quest pickup is intentionally not an
     // independent private bag grant. Wrong ordinal/cross-verb receipts,
     // fabricated success or a second benefit cannot satisfy it.

@@ -254,6 +254,7 @@ CHECKS = (
     ("check_stock_plant_custody.py", "positional"),
     ("check_stock_shared_quest_pickup.py", "flag"),
     ("check_stock_shared_turnin.py", "flag"),
+    ("check_cop_raid_campaign.py", ""),
     ("check_stock_independent_trade_boundary.py", "positional"),
     ("check_stock_npc_supply_handoff.py", "flag"),
     ("check_paid_npc_handoff.py", ""),
