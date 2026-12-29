@@ -669,24 +669,43 @@ struct SelectedThreat {
     Frame frame;
     MonsterThreat threat;
 };
+// Read only the single real sanitized native record. An ordinary hit,
+// cleared record, or any same-frame overwrite cannot inherit the receipt.
+std::uint64_t owned_hit_revision(const CBaseMonster& monster)noexcept{
+    const auto& memory=monster.HitMemory;
+    return memory.is_hit()&&memory.get_num_hits()==1&&!memory.get_last_hit_object()?memory.OXRMP_ManagedHitRevision():0;
+}
 std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
     if(!sensory_near(monster))return {};
     if(!monster.g_Alive()||!monster.getReady()||monster.getDestroy()||monster.H_Parent()||monster.GetScriptControl()||
        !monster.StateMan||monster.EnemyMan.get_enemy()||monster.memory().enemy().selected()||
        monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.PPhysicsShell()||!monster.Visual()||!monster.GetCForm())return {};
     const auto state=monster.StateMan->get_state_type();
-    if(state!=eStateRest_Idle&&state!=eStateRest_LookOpenPlace&&state!=eStateRest_WalkGraphPoint)return {};
+    const bool rest=state==eStateRest_Idle||state==eStateRest_LookOpenPlace||state==eStateRest_WalkGraphPoint;
+    // Real stock Hitted Hide/MoveOut is selected in lieu of an ordinary
+    // enemy for sanitized null-attacker hits. Only the exact committed
+    // private hit from a still visible hostile shooter may use the
+    // existing ordinary point-only attack approach. Preserve Hitted_Home,
+    // stock danger/special/other actual enemies and all scripted controls.
+    const bool hit_reaction=state==eStateHitted_Hide||state==eStateHitted_MoveOut;
+    if(!rest&&!hit_reaction)return {};
     const auto species=managed_melee_species_native::ready(monster);if(!species)return {};
     const auto source=campaign_native::HostAgentSource::bind(*g_actor);
     const auto incarnation=source?monster_incarnation(monster,*species,*source):0;if(!incarnation)return {};
     const auto count=MONSTER_COMMUNITY::OXRMP_IndexCount();
     if(!count||!monster.monster_community||monster.monster_community->index()<0||std::size_t(monster.monster_community->index())>=count)return {};
-    const auto source_id=monster.ID();
-    const auto provoked=managed_guest_contact_threat::current(native::connection_epoch(),native::campaign_level(),native::ground_generation(),source_id,incarnation);
-    // Stock hit memory with an actual ordinary enemy retains priority.
-    // The existing sanitized hit records no attacker pointer; only a still
-    // exact paid-contact preference may keep normal visible guest selection.
-    if(monster.HitMemory.is_hit()&&(!provoked||monster.HitMemory.get_num_hits()!=1||monster.HitMemory.get_last_hit_object()))return {};
+    const auto source_id=monster.ID();const bool was_hit=monster.HitMemory.is_hit();
+    const auto hit_revision=owned_hit_revision(monster);
+    const auto provoked=managed_guest_contact_threat::current(native::connection_epoch(),native::campaign_level(),native::ground_generation(),source_id,incarnation,hit_revision);
+    if(was_hit&&(!provoked||monster.HitMemory.get_num_hits()!=1||monster.HitMemory.get_last_hit_object()))return {};
+    if(!policy::paid_hit_reaction(was_hit,hit_reaction,hit_revision,provoked?provoked->stock_hit_revision:0))return {};
+    const auto same_hit_memory=[&](){
+        if(monster.HitMemory.is_hit()!=was_hit||owned_hit_revision(monster)!=hit_revision||!monster.StateMan||monster.StateMan->get_state_type()!=state||
+           monster.hear_dangerous_sound||monster.hear_interesting_sound||monster.memory().enemy().selected())return false;
+        if(!was_hit)return true;
+        const auto* current=managed_guest_contact_threat::current(native::connection_epoch(),native::campaign_level(),native::ground_generation(),source_id,incarnation,hit_revision);
+        return current&&current->stock_hit_revision==hit_revision;
+    };
     std::vector<SelectedThreat> candidates;
     // A complete read-only native cohort: direct stock view/geometry plus
     // occlusion by nearer private skeletons. Current exact path focus takes
@@ -704,6 +723,11 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         // Preserve the exact flesh retreat fallback; no invented danger score.
         const bool retreat=kind==MeleeSpecies::flesh&&!attack;
         if(!attack&&!retreat)return {};
+        const bool paid_contact=managed_guest_contact_threat::preferred(frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose,hit_revision);
+        // Never retarget an in-flight animation to a different shooter.
+        // Uncertain or non-engageable Hitted paths stay with the stock FSM.
+        const auto& previous=monster.OXRMP_MeleeIntent();
+        if(was_hit&&(!paid_contact||retreat||(previous.active()&&(previous.key.birth!=pose.birth||previous.key.client!=pose.native_client||previous.key.guest!=pose.id))))return {};
         const auto vertex=guest.ai_location().level_vertex_id();const auto& graph=ai().level_graph();
         if(!graph.valid_vertex_id(vertex)||!graph.inside(vertex,guest.Position())||!monster.control().path_builder().accessible(vertex))return {};
         const bool focus=!retreat&&monster.OXRMP_ManagedAttackFocus(frame.epoch,pose.birth);
@@ -713,13 +737,12 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         if(!std::isfinite(distance)||distance>16.f||!range_valid(range,maximum))return {};
         auto ranked=candidate(monster,frame,*visible,guest.Position(),true);if(!ranked)return {};
         ranked->focused=focus;
-        ranked->provoked=!monster.OXRMP_MeleeIntent().active()&&managed_guest_contact_threat::preferred(
-            frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose);
+        ranked->provoked=!previous.active()&&paid_contact;
         candidates.push_back({lease,pose,frame,{guest.Position(),vertex,retreat,distance<=range||
-            (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth}});
+            (kind!=MeleeSpecies::blind_dog&&kind!=MeleeSpecies::zombie&&monster.ai_location().level_vertex_id()==vertex),{},distance,kind,frame.epoch,pose.birth,hit_revision}});
         return ranked;
     });
-    if(!selected||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return {};
+    if(!selected||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||!same_hit_memory())return {};
     const auto selected_source=campaign_native::HostAgentSource::bind(*g_actor);
     if(!selected_source||monster_incarnation(monster,*species,*selected_source)!=incarnation)return {};
     std::optional<SelectedThreat> target;
@@ -734,9 +757,10 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         const auto& frame=target->frame;
         if(!lease.same_lifetime(target->lease)||!exact_frame_body(guest,entity,pose,solved,frame)||
            !native_guest_actor::same_identity(target->pose,pose)||!(target->pose.body==pose.body)||target->pose.pitch!=pose.pitch||
-           !sensory_current(frame)||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return;
-        if(selected->provoked&&(monster.OXRMP_MeleeIntent().active()||!managed_guest_contact_threat::preferred(
-           frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose)))return;
+           !sensory_current(frame)||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||!same_hit_memory())return;
+        if((was_hit||selected->provoked)&&!managed_guest_contact_threat::preferred(
+           frame.epoch,native::campaign_level(),pose.world,source_id,incarnation,lease,pose,hit_revision))return;
+        if(selected->provoked&&monster.OXRMP_MeleeIntent().active())return;
         auto& actual=target->threat;
         const auto seed=managed_relation::monster_source(entity);
         const auto& foot=guest.Position();
@@ -768,7 +792,7 @@ std::optional<SelectedThreat> select_monster_threat(CBaseMonster& monster){
         }
         resolved=true; // exact selected lease, pose and native solver sample
     });
-    if(!current||!resolved||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl())return {};
+    if(!current||!resolved||!allowed_world()||Level().Objects.net_Find(source_id)!=&monster||monster.EnemyMan.get_enemy()||monster.GetScriptControl()||!same_hit_memory())return {};
     const auto final_source=campaign_native::HostAgentSource::bind(*g_actor);
     if(!final_source||monster_incarnation(monster,*species,*final_source)!=incarnation)return {};
     return target;
@@ -1006,7 +1030,10 @@ bool stock_melee_marker(CBaseMonster& monster,const MeleeIntent& intent,const SA
             if(!lease.same_lifetime(target->lease)||!sensory_current(frame)||!exact_frame_body(guest,entity,pose,solved,frame)||pose.id!=key.guest||pose.birth!=key.birth||pose.native_client!=key.client||entity.ID!=pose.id||
                !registry.managed_melee_role(guest,pose,solved.step,role)||role!=key.role||
                !intent.same(monster.OXRMP_MeleeIntent())||monster_incarnation(monster,key.species)!=key.incarnation||!allowed_world()||
-               !managed_melee_species_native::engage(monster,key.species,guest.Position()))return;
+               !managed_melee_species_native::engage(monster,key.species,guest.Position())||
+               (current.stock_hit_revision&&(owned_hit_revision(monster)!=current.stock_hit_revision||!managed_guest_contact_threat::preferred(
+                   key.epoch,native::campaign_level(),pose.world,key.npc,key.incarnation,lease,pose,current.stock_hit_revision)))||
+               (!current.stock_hit_revision&&monster.HitMemory.is_hit()))return;
             const auto relation=managed_relation::monster_source(entity);
             if(!relation||!managed_relation::monster_matches(guest,*relation)||!monster.EnemyMan.is_enemy(&guest))return;
             Fvector delta;delta.sub(guest.Position(),monster.Position());

@@ -16,7 +16,21 @@ before=path.read_bytes()
 assert b'managed_ai_attention' not in before
 out=patch.edits(engine,{})
 game=engine/'src/xrGame'
-assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_animation_manager.h',game/'stalker_animation_callbacks.cpp',game/'stalker_animation_torso.cpp',game/'stalker_alife_actions.cpp',game/'stalker_alife_task_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/melee_checker.h',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp',game/'ai/monsters/control_threaten.h',game/'ai/monsters/control_threaten.cpp',game/'ai/monsters/control_manager_custom.cpp',game/'ai/monsters/pseudogigant/pseudo_gigant.h',game/'ai/monsters/pseudogigant/pseudo_gigant.cpp',game/'ai/monsters/bloodsucker/bloodsucker.cpp'}
+assert set(out)=={path,game/'ai/stalker/ai_stalker.h',game/'ai/stalker/ai_stalker.cpp',game/'stalker_animation_manager.h',game/'stalker_animation_callbacks.cpp',game/'stalker_animation_torso.cpp',game/'stalker_alife_actions.cpp',game/'stalker_alife_task_actions.cpp',game/'object_actions.cpp',game/'WeaponMagazined.h',game/'WeaponMagazined.cpp',game/'ai/monsters/melee_checker.h',game/'ai/monsters/basemonster/base_monster.h',game/'ai/monsters/basemonster/base_monster_startup.cpp',game/'ai/monsters/basemonster/base_monster_think.cpp',game/'ai/monsters/basemonster/base_monster.cpp',game/'ai/monsters/control_animation.h',game/'ai/monsters/control_animation.cpp',game/'ai/monsters/control_animation_base.h',game/'ai/monsters/control_animation_base.cpp',game/'ai/monsters/control_threaten.h',game/'ai/monsters/control_threaten.cpp',game/'ai/monsters/control_manager_custom.cpp',game/'ai/monsters/pseudogigant/pseudo_gigant.h',game/'ai/monsters/pseudogigant/pseudo_gigant.cpp',game/'ai/monsters/bloodsucker/bloodsucker.cpp',game/'ai/monsters/monster_hit_memory.h',game/'ai/monsters/monster_hit_memory.cpp'}
+# Original native memory lasts 50 seconds; count both genuine native
+# writes from HitSignal's own sound and direct memory record. No skipped
+# stock HitSignal or synthetic target/AI link.
+stock=game/'ai/monsters'
+assert 'HitMemory.init_external(this, 50000);' in (stock/'basemonster/base_monster.cpp').read_text()
+feel=(stock/'basemonster/base_monster_feel.cpp').read_text()
+assert 'HitMemory.add_hit(who, eSideFront);' in feel and 'HitMemory.add_hit(who, hit_side);' in feel
+hit_h=out[stock/'monster_hit_memory.h'];hit_cpp=out[stock/'monster_hit_memory.cpp']
+assert b'u64 m_oxrmp_hit_revision{};' in hit_h and b'OXRMP_ManagedHitRevision()const noexcept' in hit_h
+assert hit_cpp.index(b'if(m_oxrmp_hit_revision!=u64(-1))++m_oxrmp_hit_revision;')<hit_cpp.index(b'SMonsterHit new_hit_info')
+for folder in ('boar','dog','pseudodog','fracture','flesh','tushkano','pseudogigant','snork'):
+    state_file=stock/folder/(folder+'_state_manager.cpp')
+    state=state_file.read_text()
+    assert 'add_state(eStateHitted,' in state and 'eStateAttack' in state,folder
 source=out[path]
 # Check the stock line boundary using the checkout's actual convention;
 # do not normalize bytes here and hide a patch introducing mixed newlines.

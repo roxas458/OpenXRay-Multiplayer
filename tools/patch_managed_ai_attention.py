@@ -737,4 +737,15 @@ void CAI_Bloodsucker::UpdateCL()''',b'''    else
 }
 
 void CAI_Bloodsucker::UpdateCL()''')])
+    # Every actual native hit-memory write gets a non-wrapping revision.
+    # The paid guest receipt binds only that exact sanitized stock record;
+    # another ordinary hit (including same-frame anonymous) invalidates it.
+    edit('ai/monsters/monster_hit_memory.h',[
+        (b'    xr_vector<SMonsterHit> m_hits;',b'    xr_vector<SMonsterHit> m_hits;\n    u64 m_oxrmp_hit_revision{};'),
+        (b'    auto get_num_hits() const { return m_hits.size(); }',b'''    auto get_num_hits() const { return m_hits.size(); }
+    u64 OXRMP_ManagedHitRevision()const noexcept{return m_oxrmp_hit_revision==u64(-1)?0:m_oxrmp_hit_revision;}''')])
+    edit('ai/monsters/monster_hit_memory.cpp',[
+        (b'void CMonsterHitMemory::add_hit(IGameObject* who, const EHitSide side)\n{',b'''void CMonsterHitMemory::add_hit(IGameObject* who, const EHitSide side)
+{
+    if(m_oxrmp_hit_revision!=u64(-1))++m_oxrmp_hit_revision;''')])
     return out

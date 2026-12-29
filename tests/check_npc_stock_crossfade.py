@@ -21,6 +21,7 @@ ordered(play,'CBlend* local(','count>2','b->Callback||b->CallbackParam','CBlend:
 ordered(play,'bool can_mix(','parts_!=parts','part_!=cycle.part','grouped_!=cycle.grouped','def.Accrue()','def.Falloff()','LL_PartBlendsCount(part)==1','local(anim)')
 ordered(play,'np::advance_phase(*cycle,usable,known_age_ms)','can_mix(anim,parts,*cycle,*def)','anim.PlayCycle(part,motion_,TRUE,nullptr,nullptr)','anim.PlayCycle(part,motion_,FALSE,nullptr,nullptr)','local(anim)','sequence!=corrected_','np::pace_phase','b->timeCurrent=correction->phase','b->speed=speed')
 assert 'blocked_sequence_==sequence' in play and 'blocked_sequence_=sequence' in play
+assert 'b->motionID!=retiring_motion_' in play and 'retiring_motion_=motion_' in play
 assert 'const auto* b=native_creature_cycle::dominant(*anim,part);' in read('adapters/openxray16/native_death_capture.hpp')
 stock=(ENGINE/'src/Layers/xrRender/SkeletonAnimated.cpp').read_text(encoding='utf-8')
 ordered(stock,'void CKinematicsAnimated::LL_FadeCycle','B.set_falloff_state();','void CKinematicsAnimated::LL_CloseCycle')

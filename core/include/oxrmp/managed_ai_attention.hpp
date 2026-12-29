@@ -18,6 +18,17 @@ inline bool eligible(const IdleFacts& f,Purpose purpose=Purpose::hostile_action)
     const bool relation=(f.hostile&&!f.nonhostile)||(purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile);
     return f.host&&f.exact_npc&&f.free_idle&&f.no_enemy&&f.no_script&&f.no_conversation&&relation&&f.exact_body;
 }
+// A retained paid-contact hint is not an ordinary enemy. Outside the
+// original short contact window, only the exact nonzero live native stock
+// hit revision permits the hint. A Hitted substate without that receipt
+// must stay entirely stock, even if a different companion is visible.
+inline constexpr bool same_paid_hit(std::uint64_t actual,std::uint64_t confirmed)noexcept{return actual&&actual==confirmed;}
+inline constexpr bool paid_contact_current(bool short_window,std::uint64_t actual,std::uint64_t confirmed)noexcept{
+    return short_window||same_paid_hit(actual,confirmed);
+}
+inline constexpr bool paid_hit_reaction(bool has_hit,bool hitted_substate,std::uint64_t actual,std::uint64_t confirmed)noexcept{
+    return has_hit?same_paid_hit(actual,confirmed):!hitted_substate;
+}
 struct View {
     Vec eye,forward;double fov_degrees,range;
     // Actual visual-memory edge range (stock linear angular falloff). No

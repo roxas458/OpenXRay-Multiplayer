@@ -50,6 +50,10 @@ public:
             auto attribution=party_rollback::managed_attribution_begin_flight(contact.member_,contact.lease_,stamp,target,plan->before_health);
             if(!attribution)return false;
             struct Guard {Attempt& a;~Guard(){party_rollback::managed_attribution_fault(a);}} guard{*attribution};
+            // Stock HitSignal's own bullet-hit sound may record a null hit
+            // before its direct HitMemory.add_hit; both use the same actual
+            // synchronous native receipt and no guest pointer.
+            const auto prior_hit=now->body->HitMemory.OXRMP_ManagedHitRevision();
             std::optional<TargetReceiver::DeathPlan> death;
             const auto result=TargetReceiver::apply_flight_condition(impact,*plan,contact.member_,stamp,target,*attribution,death);
             if(result==MC::denied){(void)party_rollback::managed_attribution_cancel(*attribution);return false;}
@@ -66,8 +70,14 @@ public:
             if(death&&!witnessed)return false;
             // Last durable target commit while this exact already-paid
             // manager flight is still resolving. No new round or gear debit.
-            return party_rollback::managed_attribution_commit_flight(*attribution,stamp,target,
-                observed->body->GetfHealth(),observed->body->g_Alive(),witnessed?&*witnessed:nullptr).has_value();
+            const auto hit_revision=observed->body->HitMemory.OXRMP_ManagedHitRevision();
+            const bool exact_hit=!death&&hit_revision>prior_hit&&hit_revision-prior_hit<=2&&
+                observed->body->HitMemory.get_num_hits()==1&&!observed->body->HitMemory.get_last_hit_object()&&
+                observed->body->HitMemory.get_last_hit_time()==Device.dwTimeGlobal;
+            const auto committed=party_rollback::managed_attribution_commit_flight(*attribution,stamp,target,
+                observed->body->GetfHealth(),observed->body->g_Alive(),witnessed?&*witnessed:nullptr);
+            if(committed&&exact_hit)(void)managed_guest_contact_threat::confirm_stock_hit(t,contact.member_,contact.lease_,stamp.serial,hit_revision);
+            return committed.has_value();
         }catch(...){return false;}
     }
 };

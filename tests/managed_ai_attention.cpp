@@ -63,5 +63,18 @@ int main(){
     CHECK(!better(invalid_rank,hostile_near)&&better(hostile_near,invalid_rank));
     auto nonfinite=hostile_near;nonfinite.squared=std::numeric_limits<double>::quiet_NaN();
     CHECK(!valid(nonfinite)&&!better(nonfinite,hostile_near));
+    // A real committed sanitized native hit can outlive the 1.2s material
+    // preference while the same stock record survives. A replaced/null
+    // record cannot take over a Hitted branch, even in the same frame.
+    CHECK(paid_contact_current(true,0,0));
+    CHECK(!paid_contact_current(false,0,0));
+    CHECK(paid_contact_current(false,14,14));
+    CHECK(!paid_contact_current(false,15,14)&&!paid_contact_current(false,0,14));
+    CHECK(paid_hit_reaction(false,false,0,0));
+    CHECK(!paid_hit_reaction(false,true,0,0));
+    CHECK(!paid_hit_reaction(true,false,0,14));
+    CHECK(!paid_hit_reaction(true,true,15,14));
+    CHECK(paid_hit_reaction(true,true,14,14));
+    CHECK(!paid_hit_reaction(true,true,14,0));
     std::cout<<"managed stock attention: exact native relation, separate hostile action and friendly sight, actual body intersection and unobstructed space\n";
 }

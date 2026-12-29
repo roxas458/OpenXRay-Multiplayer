@@ -122,11 +122,11 @@ inline std::optional<np::CreatureCycle> observe(IKinematicsAnimated& anim,IKinem
 // Owned by a detached native renderer rig only. Never retain a CBlend pointer,
 // invoke host callbacks/animation signals, create a game object, or call AI.
 class Playback final {
-    std::uint64_t token_{};MotionID motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{},blocked_sequence_{};bool active_{},retired_{},grouped_{};
+    std::uint64_t token_{};MotionID motion_,retiring_motion_;std::uint8_t part_{};Mask parts_{},resolved_parts_{};std::uint32_t corrected_{},blocked_sequence_{};bool active_{},retired_{},grouped_{};
     std::optional<np::CreatureCycle> corrected_cycle_; // raw source phase, not arrival-adjusted estimate
     void retire(IKinematicsAnimated& anim){
         if(active_){retired_=true;for(u16 part=0;part<MAX_PARTS;++part)if(parts_&(1u<<part))anim.LL_CloseCycle(part,1);}
-        active_=false;parts_=0;corrected_=0;corrected_cycle_.reset();
+        active_=false;parts_=0;corrected_=0;corrected_cycle_.reset();retiring_motion_={};
     }
     CBlend* local(IKinematicsAnimated& anim)const{
         if(!active_)return nullptr;
@@ -137,7 +137,10 @@ class Playback final {
                 auto* b=anim.LL_PartBlend(part,n);
                 if(!b||!b->motionID.valid()||b->bone_or_part!=part||b->channel||b->Callback||b->CallbackParam||
                    !std::isfinite(b->blendAmount)||b->blendAmount<0.f||b->blendAmount>1.001f)return nullptr;
-                if(b->blend_state()==CBlend::eFalloff)continue; // only the previous detached local owner
+                if(b->blend_state()==CBlend::eFalloff){
+                    if(!retiring_motion_.valid()||b->motionID!=retiring_motion_)return nullptr;
+                    continue; // only the exact previous detached local owner
+                }
                 if(b->blend_state()!=CBlend::eAccrue||b->motionID!=motion_||!b->playing||selected)return nullptr;
                 selected=b;
             }
@@ -188,7 +191,7 @@ public:
         const float speed=float(cycle->speed_milli)/1000.f;
         if(changing){
             const bool mix=can_mix(anim,parts,*cycle,*def);
-            if(!mix)retire(anim);else{corrected_=0;corrected_cycle_.reset();}
+            if(!mix)retire(anim);else{retiring_motion_=motion_;corrected_=0;corrected_cycle_.reset();}
             token_=cycle->clip;part_=cycle->part;grouped_=cycle->grouped;motion_=next_motion;resolved_parts_=parts;
             if(mix){
                 // Native LL_PlayCycle(TRUE) retires the previous local base
