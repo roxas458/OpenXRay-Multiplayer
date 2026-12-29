@@ -260,7 +260,7 @@ void report_save_gate(const char* stage)noexcept{
 bool save_refused(const char* stage)noexcept{report_save_gate(stage);return false;}
 std::filesystem::path directory(){
     string_path local;FS.update_path(local,"$game_saves$","oxrmp.local");convert_path_separators(local);
-    return std::filesystem::path(local).parent_path().lexically_normal();
+    return checkpoint_file::engine_path(local).parent_path();
 }
 template<class T> void notify(const char* en,const T* ru){
     const char* text=journal_view::tr(dialogue_hud::russian(),en,ru);Msg("OXRMP: %s",text);native::talk_local(text);
@@ -1457,7 +1457,7 @@ bool manual_remote_load_requested(const char* local_slot) noexcept{
         if(!source||!proof||!owner.valid()||!history.scene||!history.load||transfer.empty())return true;
         string_path stock_file;CSavedGameWrapper::saved_game_full_name(local_slot,stock_file,SAVE_EXTENSION);
         convert_path_separators(stock_file);
-        auto target=remote_manual_load::Target::select(*source,transfer,directory(),std::filesystem::path(stock_file),local_slot);
+        auto target=remote_manual_load::Target::select(*source,transfer,directory(),checkpoint_file::engine_path(stock_file),local_slot);
         if(!target){notify("Select a verified common campaign save.",u8"Выберите подтверждённое общее сохранение кампании.");return true;}
         if(!target->current(true))return true;
         CSavedGameWrapper wrapper(local_slot);const auto* target_map=remote_native_load_vote::stock_map(target->key().level);
