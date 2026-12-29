@@ -22,3 +22,7 @@ assert p.rstrip().endswith('exit 0'), 'Successful encrypted package must explici
 assert p.index("if($LASTEXITCODE -eq 0){throw") < p.index('OXRMP_PROTECTED_PLAYTEST_PACKAGE_OK') < p.rindex('exit 0')
 assert p.count('exit 0') == 1
 print('WINDOWS_PROTECTED_GAMEPLAY_EXIT_OK explicit success only after successful integrity verification and rejection of wrong password')
+# The staged filesystem configuration determines which game assets are mounted.
+# Require its exact digest before encrypting the package, not just presence.
+assert '$m.FsgameSha256' in p and "Join-Path $stage 'fsgame.ltx'" in p
+assert 'Kit filesystem configuration validation failed.' in p

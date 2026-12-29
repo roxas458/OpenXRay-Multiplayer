@@ -669,6 +669,16 @@ public:
             u.ticket&&u.entity&&u.entity->owner==&client_&&u.entity->ID_Parent==UINT16_MAX&&actual(*u.entity)&&
             owned(*u.entity,*u.ticket,u.born.mark());
     }
+    // A public CoP factory birth is a physically different CSE from the
+    // protected private original. Never retire an item by the public ID or
+    // mistake direct promotion of the same object for the two-owner escrow.
+    bool distinct_public_supply(const Withdrawal& receipt,u16 logical,personal::Kind kind,const lifetime::Mark& born,
+        const world_drop::Key& key,const Exact& actual,const Own& owned)const{
+        if(!world_drop::valid(key)||key.kind!=kind||!key.birth.same(born)||!key.bag.same(identity_.mark())||
+           !host_supply_escrow_matches(receipt,logical,kind,born,actual,owned))return false;
+        const auto& u=units_[pending_->index];
+        return u.entity->ID!=key.id&&static_cast<const CSE_Abstract*>(u.entity.get())!=key.entity;
+    }
     bool host_ammo_escrow_matches(const Withdrawal& receipt,const personal::Item& row,const lifetime::Mark& born,
         const Exact& actual,const Own& owned)const{
         if(!pending_||pending_->host_gear||!remote_native_gift::public_ammo_row(row)||!(pending_->host_ammo==std::optional<personal::Item>{row})||

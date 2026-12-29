@@ -44,3 +44,9 @@ assert 'Local install file status:' in source
 assert 'Local install verification skipped' in source
 assert 'Local install verification result:' in source
 print('PLAYTEST_LOCAL_KIT_IDENTITY_SOURCE_OK optional explicit install file hashes, no arbitrary manifest paths')
+# The mounted-path configuration is part of the installed kit. Its omission
+# must not be reported as a successful verification of every staged file.
+assert 'FsgameSha256=' in stage and "(Join-Path $stage 'fsgame.ltx') -Algorithm SHA256" in stage
+assert '$m.FsgameSha256' in source and "$seen['fsgame.ltx']" in source
+assert 'legacy kit: fsgame.ltx not attested' in source
+assert "if ($rel -ceq 'fsgame.ltx')" in source

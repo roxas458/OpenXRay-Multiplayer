@@ -6,6 +6,7 @@
 #include "oxrmp/native_combat.hpp"
 #include "visual_overlay_native.hpp"
 #include "held_visual.hpp"
+#include "gadget_visual.hpp"
 #include "corpse_rig_native.hpp"
 #include "xrEngine/IRenderable.h"
 #include "xrEngine/Render.h"
@@ -18,6 +19,8 @@ namespace oxrmp::resident {
 class PendingMesh final:public SpatialBase,public RenderableBase {
     bool initialized_{},moving_{},observed_action_{},combat_seen_{};Direction direction_=Direction::forward;
     visual_overlay::Playback observed_;held::Visual held_;
+    loadout::GadgetVisual detector_{loadout::Gadget::detector};
+    bool frame_local_{};u32 visible_frame_=u32(-1);
     corpse_pose::native_rig::Override exact_pose_;
     std::uint64_t exact_step_{};lifetime::Mark exact_role_;
     std::optional<observer_control::Lease> exact_lease_;
@@ -43,12 +46,14 @@ public:
     IRenderable* dcast_Renderable()override{return this;}
     bool loaded()const{return renderable.visual&&renderable.visual->dcast_PKinematics();}
     void renderable_Render(u32 context,IRenderable* root)override{
-        if(renderable.visual&&(!exact_step_||(exact_role_.alive()&&exact_lease_&&exact_lease_->alive()))){
-            GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);held_.submit(context,root);
+        if(renderable.visual&&(!frame_local_||visible_frame_==Device.dwFrame)&&
+           (!exact_step_||(exact_role_.alive()&&exact_lease_&&exact_lease_->alive()))){
+            GEnv.Render->add_Visual(context,root,renderable.visual,renderable.xform);held_.submit(context,root);detector_.submit(context,root);
         }
     }
     bool place(const observer_control::Presentation& row){
-        if(!row.lease.alive()||!loaded())return false;
+        if(!observer_control::valid_presentation(row)||!loaded()||(initialized_&&frame_local_!=row.frame_local))return false;
+        frame_local_=row.frame_local; // current owner frame is mandatory for authenticated roles
         const auto yaw=row.pose.yaw*static_walk::rad;
         const auto s=std::sin(yaw),c=std::cos(yaw);
         renderable.xform.identity();
@@ -80,12 +85,15 @@ public:
         auto& vis=renderable.visual->getVisData();
         visual::prepare_actor_bounds(vis.box,vis.sphere);
         visual::sync_actor_spatial(*this,renderable.xform,vis.sphere);
+        try{detector_.update_exact(frame_local_?row.detector:party_gadget::Mount{},bones,renderable.xform,{},false,false);}
+        catch(...){detector_.clear();}
+        visible_frame_=Device.dwFrame;
         initialized_=true;moving_=row.moving;direction_=row.direction;return true;
     }
     // Query-only enclosing cylinder of this actual current registered
     // detached native avatar mesh. Not a collider or native actor pointer.
     std::optional<ActorBounds> managed_label_bounds(const observer_control::Lease& lease,const lifetime::Mark& role,std::uint64_t step){
-        if(!step||exact_step_!=step||!exact_role_.alive()||!exact_role_.same(role)||!exact_lease_||
+        if((frame_local_&&visible_frame_!=Device.dwFrame)||!step||exact_step_!=step||!exact_role_.alive()||!exact_role_.same(role)||!exact_lease_||
            !exact_lease_->same_lifetime(lease)||!lease.alive()||!spatial.node_ptr||renderable_Invisible()||!loaded())return {};
         const auto& box=renderable.visual->getVisData().box;if(!box.is_valid())return {};
         Fbox world;world.xform(box,renderable.xform);if(!world.is_valid())return {};
@@ -97,7 +105,7 @@ public:
     // Keep using this existing host private renderer mesh. The native actor
     // is still the separate actual source, never submitted a second time.
     void combat(const native_combat::ManagedSample* actual){
-        if(exact_step_&&(!actual||actual->step!=exact_step_||!exact_role_.alive()))actual=nullptr;
+        if((frame_local_&&visible_frame_!=Device.dwFrame)||(exact_step_&&(!actual||actual->step!=exact_step_||!exact_role_.alive())))actual=nullptr;
         const bool observed_weapon=actual&&actual->held;
         if(!loaded()||(!observed_weapon&&!combat_seen_))return;
         combat_seen_=observed_weapon;
@@ -135,7 +143,7 @@ public:
             });
         }catch(...){models_.clear();}
     }
-    void update(CActor& actor,const std::vector<observer_control::Presentation>& rows){
+    void update(const CActor& actor,const std::vector<observer_control::Presentation>& rows){
         if(rows.empty()||!g_pGameLevel||!g_pGamePersistent||!g_pGamePersistent->SpatialSpace.m_root||
            !GEnv.Render||GEnv.isDedicatedServer||FS.m_Flags.test(CLocatorAPI::flNeedRescan)||!FS.path_exist("$game_meshes$")){
             clear();return;

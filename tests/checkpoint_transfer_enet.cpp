@@ -784,6 +784,21 @@ int main(int argc,char** argv){
     const auto paired=pair_reader.checkpoint_ip_pairing_credential();CHECK(paired&&!paired->durable()&&
           paired->binding().player()==pair_invite->member&&!pair_reader.received_checkpoint_transfer());
     CHECK(pair_reader.authorize_checkpoint_transfer(*pair_offer,content,paired,true));
+    // Simulate an interrupted authorized IP preflight before save transfer
+    // completes. The guest still has the opaque credential, not an already
+    // staged image or role. A genuinely fresh link must prove that SAME
+    // member, with the original immutable checkpoint and content.
+    pair_reader.close();CHECK(!pair_reader.checkpoint_transfer_selection());
+    CHECK(attached_wait([&]{dialogue_tick();return primary.attached_checkpoint_transfer_peer_count(attachment_owner.mark())==1;}));
+    CHECK(pair_reader.connect_checkpoint_transfer(secondary_port,"127.0.0.1",world,true));
+    CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return pair_reader.checkpoint_transfer_selection().has_value();}));
+    const auto recovered_pair_offer=pair_reader.checkpoint_transfer_selection();
+    CHECK(recovered_pair_offer&&!(recovered_pair_offer->offer.token==pair_offer->offer.token)&&
+          recovered_pair_offer->offer.base==pair_offer->offer.base&&recovered_pair_offer->digest==pair_offer->digest&&
+          recovered_pair_offer->content==pair_offer->content&&!pair_reader.checkpoint_ip_pairing_credential()&&
+          primary.pending_checkpoint_ip_pairings(attachment_owner.mark()).empty()&&!pair_reader.received_checkpoint_transfer());
+    CHECK(!pair_reader.authorize_checkpoint_transfer(*pair_offer,content,paired,true)&&
+          pair_reader.authorize_checkpoint_transfer(*recovered_pair_offer,content,paired,true));
     CHECK(attached_wait([&]{dialogue_tick();pair_reader.poll();return pair_reader.received_checkpoint_transfer().has_value();}));
     CHECK(pair_reader.received_checkpoint_transfer()->member().player()==pair_invite->member&&!pair_reader.is_ready()&&
           primary.checkpoint_native_member_slot(*lease,host_credential->binding())==original_slot&&attached_receipt.live());

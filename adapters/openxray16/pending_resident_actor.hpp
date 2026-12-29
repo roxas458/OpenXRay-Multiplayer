@@ -28,6 +28,12 @@ class PendingResidents final{
     observer_control::Book<Body> book_;PendingRender render_;
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
     AuthenticatedPendingBodies authenticated_pending_;
+    // The local opt-in Book is deliberately empty for the authenticated
+    // menu owner. Keep its remote render-only meshes separate as well.
+    PendingRender authenticated_render_;
+    struct AuthenticatedLabel {observer_control::Lease lease;lifetime::Mark role;std::uint64_t step;std::string nickname;};
+    std::vector<AuthenticatedLabel> authenticated_labels_;
+    u32 authenticated_visual_frame_=u32(-1);
 #endif
     Clock::time_point last_step_{};
     std::size_t count_{};
@@ -186,7 +192,7 @@ class PendingResidents final{
 public:
     void clear_authenticated_pending()noexcept{
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
-        authenticated_pending_.clear();
+        withdraw_authenticated_visuals();authenticated_pending_.clear();
 #endif
     }
     void clear(){clear_authenticated_pending();reject(nullptr);}
@@ -225,6 +231,54 @@ public:
         return authenticated_pending_.record_active(endpoint,listener,writer,lease,role,solved);
     }
 #endif
+    void withdraw_authenticated_visuals()noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        authenticated_visual_frame_=u32(-1);authenticated_labels_.clear();authenticated_render_.clear();
+#endif
+    }
+    void publish_authenticated_visuals(const CActor& actor,const std::vector<observer_control::Presentation>& rows,
+            const std::vector<native_combat::ManagedSample>& gear)noexcept{
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        try{
+            authenticated_visual_frame_=u32(-1);authenticated_labels_.clear();
+            if(observer_walk_enabled()||count_||frame_live_||!g_pGameLevel||&actor!=g_actor||Device.Paused()||
+               !actor.getReady()||actor.getDestroy()||!actor.g_Alive()||rows.size()>bootstrap::max_managed_guests){withdraw_authenticated_visuals();return;}
+            // Value-only complete draft from the unwound authenticated
+            // Registry visitor. No duplicate lease, role or native body ID.
+            for(std::size_t n=0;n<rows.size();++n){const auto& row=rows[n];
+                if(!row.frame_local||!row.actual||!observer_control::valid_presentation(row)){withdraw_authenticated_visuals();return;}
+                for(std::size_t i=0;i<n;++i)if(rows[i].lease.same_lifetime(row.lease)||rows[i].role.same(row.role)||
+                    rows[i].actual->bones.id==row.actual->bones.id){withdraw_authenticated_visuals();return;}
+                authenticated_labels_.push_back({row.lease,row.role,row.actual->step,row.nickname});
+            }
+            // Only a matching held item readback on this same solved frame.
+            // Invalid or withdrawn gear cannot leave an older weapon visible.
+            std::vector<native_combat::ManagedSample> verified;
+            for(const auto& item:gear)for(const auto& row:rows)if(item.lease.same_lifetime(row.lease)&&row.role.alive()&&
+                row.actual->step==item.step&&row.actual->bones.id==item.actor.id&&row.actual->bones.model==item.model&&
+                row.pose==item.actor.body&&managed_avatar::matches_held(*row.actual,item.native_item,item.held,item.stock.held_model,item.addons)){
+                verified.push_back(item);break;
+            }
+            authenticated_render_.update(actor,rows);authenticated_render_.apply_combat(verified);
+            authenticated_visual_frame_=Device.dwFrame;
+        }catch(...){withdraw_authenticated_visuals();}
+#else
+        (void)actor;(void)rows;(void)gear;
+#endif
+    }
+    template<class Visitor>void visit_authenticated_labels(Visitor&& visit){
+#if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_LINK_PRESENT)
+        if(authenticated_visual_frame_!=Device.dwFrame||Device.Paused())return;
+        authenticated_render_.visit_label_meshes([&](PendingMesh& mesh,const observer_control::Lease& lease){
+            for(const auto& row:authenticated_labels_)if(row.lease.same_lifetime(lease)&&row.role.alive()){
+                const auto bounds=mesh.managed_label_bounds(lease,row.role,row.step);
+                if(bounds)visit(lease,row.role,row.step,*bounds,row.nickname);
+            }
+        });
+#else
+        (void)visit;
+#endif
+    }
     void apply_native_combat(const std::vector<native_combat::ManagedSample>& actual){
         std::vector<native_combat::ManagedSample> verified;
 #if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)

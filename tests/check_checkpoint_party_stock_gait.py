@@ -23,8 +23,8 @@ ordered(render,"class Mesh","party_gait_","void retire_parts","bool play_party_g
 # Prior OCP3/OCP4 binaries would silently discard an OG4/OG5 frame. Exact link
 # negotiation and the mutual proof/application domain both now refuse
 # mixed builds without changing or rotating durable member credentials.
-assert "capability=0x4f435058u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
-assert '"OXRMP-REMOTE-MEMBER-OCPX-v1"' in read("core/src/remote_member_auth.cpp")
+assert "capability=0x4f435059u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
+assert '"OXRMP-REMOTE-MEMBER-OCPY-v1"' in read("core/src/remote_member_auth.cpp")
 assert "e.data!=ct::capability" in read("net/src/checkpoint_transfer_impl.inc")
 assert '"OXRMP.RemoteMember.V1.Host."' in read("core/src/remote_member_auth.cpp")
 fixture=read("tests/native_guest_motion_input.cpp")

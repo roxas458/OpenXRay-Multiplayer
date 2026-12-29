@@ -57,7 +57,10 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
         const bool broadcast=endpoint.capture_checkpoint_native_party();
         const bool map_host=g_pGameLevel && &host==g_actor&&Level().CurrentEntity()==&host&&
             host.getReady()&&!host.getDestroy()&&host.g_Alive();
+        if(!map_host)resident::pending_residents().withdraw_authenticated_visuals();
         if(!broadcast&&!map_host)return;
+        std::vector<observer_control::Presentation> host_render_rows;
+        std::vector<nc::ManagedSample> host_render_gear;
         host_checkpoint_map::Frame marks;bool map_ok=map_host;
         const auto community_catalogue=npc_community_native::installed_catalogue();
         std::vector<npc_community_native::PartyCommunity> party_communities;
@@ -75,7 +78,8 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
             [&](const CActor& actor,const observer_control::Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
                 const native_guest_role::Frame& acknowledged,const native_guest_actor::Observation& pose,
                 const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted,
-                const std::optional<native_pm_presentation::Sample>& paid,const party_gadget::Mount& detector){
+                const std::optional<native_pm_presentation::Sample>& paid,const party_gadget::Mount& detector,
+                const std::optional<managed_avatar::Frame>& rig){
                 // Real installed stock visual only. No fallback to the
                 // original host's outfit or a peer's model declaration.
                 if(!actor.Visual()||!actor.g_Alive()||actor.ID()!=pose.id)return;
@@ -89,7 +93,6 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                     if(!slot||!host_checkpoint_map::add(marks,*slot,pose.body.position,
                         lease.control_lifetime(),lease.body_lifetime(),role,remote_live_scene::Clock::now()))map_ok=false;
                 }
-                if(!broadcast)return;
                 const auto model=actual_model(actor.cNameVisual());if(!model)return;
                 auto gear=observe(actor,lease,pose,solved,gear_admitted);
                 if(!gear) {
@@ -117,6 +120,20 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                         }
                     }
                 }
+                // The authenticated owner has no ordinary Ready proxy. Use
+                // its already-calculated exact native rig in a separate
+                // local render slot even before network display subscription.
+                if(map_host&&rig&&rig->bones.model==model&&rig->step==solved.step&&rig->bones.id==pose.id){
+                    observer_control::Presentation local{lease,pose.body,solved.moving,direction,rig,role};local.frame_local=true;
+                    if(gear&&managed_avatar::matches_held(*rig,gear->native_item,gear->held,gear->stock.held_model,gear->addons)){
+                        host_render_gear.push_back(*gear);
+                        if(!gear->held&&party_gadget::detector(detector))local.detector=detector;
+                    }
+                    local.nickname=endpoint.checkpoint_native_member_nickname(lease,member);
+                    if(local.nickname.empty())if(const auto slot=endpoint.checkpoint_native_member_slot(lease,member))local.nickname="P"+std::to_string(*slot);
+                    host_render_rows.push_back(std::move(local));
+                }
+                if(!broadcast)return;
                 auto gait=party_gait::Gait::unknown;
                 if(auto* anim=actor.Visual()->dcast_PKinematicsAnimated())
                     if(auto* bones=actor.Visual()->dcast_PKinematics())
@@ -141,12 +158,17 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
             });
         if(!current)rows.clear();
         else npc_community_native::publish_party(std::move(party_communities));
+        // Never publish from inside a Registry visitor, or after a failed
+        // final owner check. This contains no native actor pointers.
+        if(current&&map_host)resident::pending_residents().publish_authenticated_visuals(host,host_render_rows,host_render_gear);
+        else resident::pending_residents().withdraw_authenticated_visuals();
         if(current&&map_ok){
             const auto level_name=Level().name();
             if(level_name.c_str())host_checkpoint_map::publish(std::move(marks),level_name.c_str(),Device.dwFrame);
         }
         if(broadcast)endpoint.publish_checkpoint_native_party(current,rows,host_model,nickname,host_community);
-    }catch(...){npc_community_native::clear_party();try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
+    }catch(...){npc_community_native::clear_party();resident::pending_residents().withdraw_authenticated_visuals();
+        try{endpoint.publish_checkpoint_native_party(false,{},0,{});}catch(...){}}
 }
 #endif
 inline void update()noexcept{

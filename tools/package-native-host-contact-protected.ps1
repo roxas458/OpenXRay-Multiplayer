@@ -35,6 +35,13 @@ foreach($entry in $m.Files){
 foreach($required in @('bin/xrEngine.exe','bin/xrGame.dll','bin/xrCore.dll','bin/xrPhysics.dll','bin/xrRender_R4.dll','bin/xrRender_GL.dll','patches/xpatch_openxray_plus.db')){
     if(!$seen.ContainsKey($required)){throw "Missing required matched kit binary: $required"}
 }
+# The install-time mount configuration is as significant as the DLLs.
+$fsgame=Get-Item -LiteralPath (Join-Path $stage 'fsgame.ltx')
+if($fsgame.PSIsContainer -or ($fsgame.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+   [string]$m.FsgameSha256 -cnotmatch '^[0-9a-f]{64}$' -or
+   (Get-FileHash -LiteralPath $fsgame.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $m.FsgameSha256){
+    throw 'Kit filesystem configuration validation failed.'
+}
 $extra=@('NATIVE-HOST-CONTACT.json','fsgame.ltx','OXRMP-LICENSE.txt','OpenXRay-License.txt','ENet-LICENSE.txt','THIRD_PARTY_NOTICES.md','LICENSE_SCOPE.md',
          'native-vanilla-playtest-ru.md','campaign-acceptance-ru.md','vanilla-coop-contract-ru.md','windows-four-player-world-acceptance-ru.md','windows-coop-recovery-acceptance-ru.md','collect-playtest.ps1')
 foreach($path in $extra){

@@ -89,13 +89,25 @@ ordered(worker,'enum class WorldKind','struct WorldAlias','world_aliases[]','cap
 worker_only=worker[worker.index('inline WorldKind world_kind('):]
 for forbidden in ('g_object_factory','pSettings','OXRMP_MatchesScriptPair','script_engine','Process_spawn','Perform_destroy','can_switch_online()','can_switch_offline()'):
     assert forbidden not in worker_only,forbidden
-# Direct aliases must all be actual stock factory entries, not only
-# constants; weapons, temporary projectiles, and actor0 are outside this
-# item/prop availability family.
-direct=worker[worker.index('switch(row.m_tClassID)'):worker.index('inline bool world_ready(')]
+# Direct stock portable inventory classes may now be kept online near
+# guests, but not stationary weapons, temporary projectiles, or actor0.
+direct=worker[worker.index('switch(row.m_tClassID)'):worker.index('inline bool loose_equipment(')]
 direct_rows=re.findall(r'case (CLSID_[A-Z0-9_]+):',direct)
-assert len(direct_rows)==33 and len(set(direct_rows))==33
-assert not any('WEAPON' in x or '_W_' in x or 'GRENADE' in x or 'ACTOR' in x for x in direct_rows)
+assert len(direct_rows)==63 and len(set(direct_rows))==63
+for excluded in ('CLSID_OBJECT_W_STATMGUN','CLSID_OBJECT_G_RPG7','CLSID_OBJECT_G_FAKE',
+                 'CLSID_OBJECT_W_ASHOTGUN','CLSID_IITEM_EXPLOSIVE','CLSID_OBJECT_ACTOR'):
+    assert excluded not in direct_rows
+equipment_shapes={
+    'weapon':'CSE_ALifeItemWeapon','magazined':'CSE_ALifeItemWeaponMagazined',
+    'weapon_wgl':'CSE_ALifeItemWeaponMagazinedWGL','shotgun':'CSE_ALifeItemWeaponShotGun',
+    'auto_shotgun':'CSE_ALifeItemWeaponAutoShotGun','ammo':'CSE_ALifeItemAmmo',
+    'grenade':'CSE_ALifeItemGrenade','weapon_addon':'CSE_ALifeItem'}
+for kind,cse in equipment_shapes.items():
+    assert f'case WorldKind::{kind}:return world_type<{cse}>(row,direct);' in worker
+    assert f'case WorldKind::{kind}:' in worker.split('inline bool loose_equipment(',1)[1].split('inline bool world_ready(',1)[0]
+ordered(worker,'bool world_ready','row.ID_Phantom!=UINT16_MAX','loose_equipment(kind)',
+        'dynamic_cast<const CSE_ALifeInventoryItem*>(&row)','row.m_flags.test(CSE_ALifeObject::flCanSave)',
+        'item->base()!=&row','if(kind!=WorldKind::box)return row.children.empty();')
 # Verify actual registered stock CSE classes and that the original
 # inventory-box child lifecycle remains the sole owner.
 server=pin/'src/xrServerEntities'
@@ -106,6 +118,30 @@ stock_classes=(server/'clsid_game.h').read_text(encoding='utf-8-sig')
 for cls in direct_rows:
     assert re.search(r'constexpr CLASS_ID '+cls+r'\s*=',stock_classes),cls
     assert re.search(r'ADD\([^\n]*,\s*'+cls+r'\s*,',register),cls
+# Every new direct class maps to its *exact* registered CSE subtype,
+# not a base weapon or a similarly named unregistered class.
+group_mapping={}
+for clause,kind in re.findall(r'((?:case CLSID_[A-Z0-9_]+:\s*)+)kind=WorldKind::(\w+);break;',direct):
+    for cls in re.findall(r'case (CLSID_[A-Z0-9_]+):',clause):
+        group_mapping[cls]=kind
+equipment_direct={cls:equipment_shapes[kind] for cls,kind in group_mapping.items() if kind in equipment_shapes}
+registered_equipment=dict((cls,cse) for cse,cls in re.findall(
+    r'ADD\(\w+,\s*(CSE_ALife\w+),\s*(CLSID_(?:OBJECT_W_\w+|OBJECT_A_\w+|OBJECT_AMMO|GRENADE_\w+)),',
+    register.split('// hack, for dedicated server only')[0]) if cse in equipment_shapes.values())
+assert equipment_direct==registered_equipment and len(equipment_direct)==30
+# Throwables' fake active CSE uses the same class as a loose grenade but
+# has the original raw flCanSave cleared before network spawn. Keep this
+# distinction, including stock useful() and ammo empty-box condition.
+missile=(stock/'Missile.cpp').read_text(encoding='utf-8-sig')
+ordered(missile,'void CMissile::spawn_fake_missile()', 'Level().spawn_item(','alife_object->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);',
+        'object->Spawn_Write(P, TRUE);','Level().Send(P, net_flags(TRUE));')
+grenade=(stock/'Grenade.cpp').read_text(encoding='utf-8-sig')
+ordered(grenade,'bool CGrenade::Useful() const','m_dwDestroyTime == 0xffffffff','TestServerFlag(CSE_ALifeObject::flCanSave)')
+assert re.search(r'ADD\(CExplosiveRocket, CSE_Temporary, CLSID_OBJECT_G_RPG7',register)
+assert re.search(r'ADD\(CExplosiveRocket, CSE_Temporary, CLSID_OBJECT_G_FAKE',register)
+assert 'flags32 m_flags;' in entities and 'flCanSave = u32(1) << 9' in entities
+native_items=(server/'xrServer_Objects_ALife_Items.cpp').read_text(encoding='utf-8-sig')
+ordered(native_items,'bool CSE_ALifeItemAmmo::can_switch_offline() const','inherited::can_switch_offline() && a_elapsed != 0')
 for parent in ('ItemTorch','ItemDetector','ItemArtefact','ItemPDA','ItemCustomOutfit','ItemHelmet'):
     assert 'class CSE_ALife'+parent+' : public CSE_ALifeItem' in items,parent
 assert 'virtual const CSE_Abstract* base() const' in items
@@ -120,7 +156,25 @@ ordered(stock_dynamic,'void CSE_ALifeInventoryBox::add_online','objects().object
 # Confirm every retail binding against original private archive when
 # available. Raw originals are never copied into the checkout.
 aliases=re.findall(r'\{xray::make_clsid\("([^"]+)"\),WorldKind::(\w+),"([^"]+)","([^"]+)","([^"]+)"\}',worker)
-assert len(aliases)==17 and len({a[0] for a in aliases})==17
+assert len(aliases)==44 and len({a[0] for a in aliases})==44
+new_aliases={a[0].rstrip():a for a in aliases if a[1] in equipment_shapes}
+assert len(new_aliases)==27 and all(len(a[0])==8 for a in new_aliases.values())
+assert 'WP_MAGAZ' not in new_aliases and 'W_STMGUN' not in new_aliases
+# Verify Lua-bound native subtype registrations for retail aliases. The
+# owner frame's exact construction tuple is immutable on the A-Life worker.
+bound_alias_types={
+    'se_item.se_weapon':('weapon','cse_alife_item_weapon'),
+    'se_item.se_weapon_magazined':('magazined','cse_alife_item_weapon_magazined'),
+    'se_item.se_weapon_magazined_w_gl':('weapon_wgl','cse_alife_item_weapon_magazined_w_gl'),
+    'se_item.se_weapon_shotgun':('shotgun','cse_alife_item_weapon_shotgun'),
+    'se_item.se_weapon_automatic_shotgun':('auto_shotgun','cse_alife_item_weapon_auto_shotgun'),
+    'se_item.se_ammo':('ammo','cse_alife_item_ammo'),
+    'se_item.se_grenade':('grenade','cse_alife_item_grenade'),
+    'se_item.se_item':('weapon_addon','cse_alife_item')}
+script_registration='\n'.join(path.read_text(encoding='utf-8-sig') for path in server.glob('xrServer_Objects_ALife_Items_script*.cpp'))
+for cls,kind,client,server_name,script_id in new_aliases.values():
+    expected,base=bound_alias_types[server_name]
+    assert kind==expected and re.search(r'\b'+equipment_shapes[kind]+r',\s*"'+base+r'"',script_registration),cls
 if len(sys.argv)>2:
     with zipfile.ZipFile(Path(sys.argv[2])/'scripts.zip') as archive:
         source=archive.read('scripts/class_registrator.script').decode('cp1251')
@@ -129,9 +183,15 @@ if len(sys.argv)>2:
         for cls,kind,client,server_name,script_id in aliases:
             assert (cls.rstrip(),client,server_name,script_id) in pairs,cls
         supply=archive.read('scripts/se_item.script').decode('cp1251')
-        for cls in ('se_eatable','se_invbox'):
+        for cls in ('se_eatable','se_invbox','se_weapon','se_weapon_magazined','se_weapon_magazined_w_gl',
+                    'se_weapon_shotgun','se_weapon_automatic_shotgun','se_ammo','se_grenade','se_item'):
             fn=supply.split('function '+cls+':can_switch_online()',1)[1].split('end',1)[0]
             assert 'self.secret_item' in fn and 'return false' in fn
+        for server_name,(kind,base) in bound_alias_types.items():
+            assert re.search(r'class\s+"'+server_name.split('.')[1]+r'"\s*\(\s*'+base+r'\s*\)',supply),server_name
+        expected_retail={cls for cls,client,server_name,script_id in pairs if server_name in bound_alias_types and
+                         cls.startswith(('WP_','AMMO_','S_VOG','S_OG7','S_M209','G_'))}
+        assert set(new_aliases)==expected_retail
         art=archive.read('scripts/se_artefact.script').decode('cp1251')
         assert 'function se_artefact:can_switch_online ()' in art and 'function se_artefact:can_switch_offline ()' in art
 runtime=read('adapters/openxray16/runtime_impl.hpp')
@@ -149,10 +209,11 @@ assert not online(151,[151,200,300],100,True) and offline(151,[151,200,300],150,
 # The independent portable predicate is a policy specification, not native
 # gameplay. It records that malformed box state cannot arm a guest-only
 # switch; normal host distance and pre-existing stock switching remain.
-def world_extra(distances,limit,current=True,shape=True,canonical=True,ready=True):
-    return current and shape and canonical and ready and any(d<=limit for d in distances)
+def world_extra(distances,limit,current=True,shape=True,canonical=True,ready=True,saveable=True,
+                unparented=True,childless=True,inventory_base=True):
+    return current and shape and canonical and ready and saveable and unparented and childless and inventory_base and any(d<=limit for d in distances)
 assert world_extra([300,250,42],100)
 assert not world_extra([300,250,142],100)
-for failure in ('current','shape','canonical','ready'):
+for failure in ('current','shape','canonical','ready','saveable','unparented','childless','inventory_base'):
     assert not world_extra([5,6,7],100,**{failure:False}),failure
-print('MANAGED_NATIVE_ALIFE_PROXIMITY_SOURCE_OK five exact stock distance gates, complete current acknowledged cohort, original scheduler, world carrier lifecycle and canonical same-level source')
+print('MANAGED_NATIVE_ALIFE_PROXIMITY_SOURCE_OK five exact stock distance gates, complete current acknowledged cohort, original scheduler, world carrier lifecycle, 27 retail/30 direct loose equipment classes and canonical same-level source')

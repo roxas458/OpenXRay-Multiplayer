@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/observer_control.hpp"
 #include "managed_avatar.hpp"
+#include "oxrmp/party_gadget.hpp"
 #include <memory>
 #include <chrono>
 #include <string>
@@ -10,17 +11,21 @@ namespace oxrmp::observer_control {
 struct Presentation {
     Lease lease;companion_input::BodyPose pose;bool moving{};Direction direction=Direction::forward;
     std::optional<managed_avatar::Frame> actual{};lifetime::Mark role{};
+    bool frame_local{};party_gadget::Mount detector{};std::string nickname; // authenticated native host display only
 };
+inline bool valid_presentation(const Presentation& row){
+    if(!row.lease.alive()||!companion_input::valid(row.pose)||row.direction>Direction::right||
+       (row.actual&&(!row.role.alive()||!managed_avatar::valid(*row.actual,row.pose)))||!party_gadget::detector(row.detector))return false;
+    if(!row.frame_local)return !row.detector.present()&&row.nickname.empty();
+    return row.actual&&row.role.alive()&&row.pose.health&&(!row.detector.present()||!row.actual->held);
+}
 // Render-only slots keyed by the exact weak native body+offer identity, not a
 // stock ID. Old frames cannot resurrect a revoked model or create duplicates.
 template<class Mesh>class DisplayBook final{
     using Clock=std::chrono::steady_clock;
     struct Slot{std::optional<Lease> lease;std::string model;std::unique_ptr<Mesh> mesh;std::optional<lifetime::Mark> role{};Clock::time_point retry_at{};};
     std::array<Slot,bootstrap::max_guests> slots_{};
-    static bool valid(const Presentation& row){
-        return row.lease.alive()&&companion_input::valid(row.pose)&&row.direction<=Direction::right&&
-            (!row.actual||(row.role.alive()&&managed_avatar::valid(*row.actual,row.pose)));
-    }
+    static bool valid(const Presentation& row){return valid_presentation(row);}
     static const std::string& model_for(const Presentation& row,const std::string& fallback){return row.actual?row.actual->model:fallback;}
 public:
     void clear(){for(auto& r:slots_)r={};}

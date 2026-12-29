@@ -220,7 +220,26 @@ public:
     template<class Visitor>bool visit_visuals(Visitor&& inspect)noexcept{
         if(!owner_.owner_thread()||owner_.idle()||frame_!=Device.dwFrame||!anchor()||
            !listener_.alive()||!writer_.alive()||Device.Paused())return false;
-        return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(std::forward<Visitor>(inspect),true);});
+        return owner_.frame([&](Registry& registry,const Borrow&){return registry.visit_remote_visuals(
+            [&](const CActor& actor,const Lease& lease,const personal::Binding& member,const lifetime::Mark& role,
+                const native_guest_role::Frame& acknowledged,const native_guest_actor::Observation& pose,
+                const native_solved_body::NativeSample& initial,const guest_motion::SolvedBody& solved,Direction direction,bool gear_admitted,
+                const std::optional<native_pm_presentation::Sample>& paid,const party_gadget::Mount& detector){
+                // The authenticated Book already stored the calculated real
+                // native solve rig, with its exact held identity. Borrow a
+                // value-only copy from this same active member and step. No
+                // second animation advance, generic CActor render, or fallback.
+                std::optional<managed_avatar::Frame> rig;
+                const auto active=current_active(lease);
+                const auto now=std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count());
+                if(active&&active->role.same(role)&&observer_action::same(active->member,member)&&active->solved&&
+                   active->sampled_ms&&now>=active->sampled_ms&&now-active->sampled_ms<bootstrap::observed_grace_ms&&
+                   active->solved->step==solved.step&&active->solved->seed.body==pose.body&&active->solved->seed.pitch==pose.pitch&&
+                   active->solved->rig&&active->solved->rig->step==solved.step&&active->solved->rig->bones.id==pose.id&&
+                   managed_avatar::valid(*active->solved->rig,pose.body))rig=active->solved->rig;
+                inspect(actor,lease,member,role,acknowledged,pose,initial,solved,direction,gear_admitted,paid,detector,rig);
+            },true);});
     }
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
     template<class Visitor>bool visit_ai_sensory(Visitor&& inspect)noexcept{

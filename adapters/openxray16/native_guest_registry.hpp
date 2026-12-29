@@ -213,6 +213,7 @@ private:
             managed_supply::world_drop::Key key;managed_supply::StockRuck::Withdrawal withdrawal;
             remote_native_bag::Source before;std::vector<personal::Item> expected;std::vector<InventoryDropPeer> others;
             lifetime::Mark role,bag,born;u16 logical{};const void* visual{};const void* form{};
+            std::optional<personal::NativeWornOutfit> worn;const CCustomOutfit* armor{};
             native_guest_action::Verb verb{};
         };
         std::optional<InventoryDrop> inventory_drop;

@@ -105,7 +105,16 @@ public:
                (selecting?(now<selected_at_||now-selected_at_>=selected_ms):now-advanced_>=idle_ms)){
                 finish(Result::timeout);return;
             }
-            if(!client_.poll(owner_)){finish(Result::offline);return;}
+            if(!client_.poll(owner_)){
+                // Only this explicit title owner may retain the already
+                // provisioned credential and restart from byte zero. No
+                // import/native route or previous progress survives.
+                if((result_==Result::connecting||result_==Result::authenticating||result_==Result::transferring)&&
+                   client_.retry_preflight(owner_)){
+                    offer_.reset();progress_=total_=0;advance(Result::connecting,now);return;
+                }
+                finish(Result::offline);return;
+            }
             const auto actual=client_.offer();
             if(!actual){if(offer_)finish(Result::changed);return;}
             if(!offer_){

@@ -52,6 +52,25 @@ int main(){
         CHECK(w::food(kind)&&w::valid(food)&&w::reviewed_handoff(kind)&&!w::same(food,key)&&!w::same(food,antirad));
         CHECK(j.begin(food,now)&&j.adopted(food)&&!j.visible(antirad,now)&&j.visible(food,now));
     }
+    // Distinct factory public birth cannot be taken by either stock host
+    // or NPC while the original private unit is still in escrow. The lock
+    // is exact CSE+ID only, and remains across the debit/owner retirement.
+    lifetime::Owner private_source,foreign_source;
+    auto escrow=key;escrow.birth=private_source.mark();
+    CHECK(j.begin(escrow,now)&&j.adopted(escrow));
+    CHECK(j.locked_public_take(73,&entity)&&!j.locked_public_take(73,&other_entity)&&!j.locked_public_take(74,&entity));
+    CHECK(j.begin_escrow_retirement(escrow,now)&&j.locked_public_take(73,&entity)&&j.blocked());
+    CHECK(!j.finish_escrow_retirement(escrow,now)&&!j.visible(escrow,now));
+    private_source.retire();
+    auto wrong_escrow=escrow;wrong_escrow.birth=foreign_source.mark();foreign_source.retire();
+    CHECK(!j.finish_escrow_retirement(wrong_escrow,now)&&j.locked_public_take(73,&entity));
+    CHECK(j.finish_escrow_retirement(escrow,now)&&!j.blocked()&&!j.locked_public_take(73,&entity));
+    CHECK(!j.finish_escrow_retirement(escrow,now));
+    lifetime::Owner broken_source;auto broken=key;broken.birth=broken_source.mark();
+    CHECK(j.begin(broken,now)&&j.adopted(broken)&&j.begin_escrow_retirement(broken,now));
+    j.stock_transition(&registry,73,&entity);broken_source.retire();
+    CHECK(!j.finish_escrow_retirement(broken,now)&&j.locked_public_take(73,&entity)&&j.blocked());
+    j.reset_world();CHECK(!j.locked_public_take(73,&entity));
     auto unsafe=key;unsafe.kind=personal::Kind::pm;CHECK(!w::valid(unsafe)&&!w::reviewed_handoff(unsafe.kind)&&!j.begin(unsafe,now));
     CHECK(j.begin(key,now)&&j.adopted(key));
     bag.retire();CHECK(j.pending(key,now)==w::Status::recovery&&!j.visible(key,now)&&j.blocked());

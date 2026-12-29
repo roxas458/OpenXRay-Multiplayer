@@ -133,13 +133,14 @@ assert not any(t<route_returns for t in dials)
 assert 'if(!member_available||!route_available||!retry_live(now)' in origin
 auth_phase=probe.split('std::optional<bool> authenticated(',1)[1].split('const auto proof=socket_->checkpoint_transfer_offer();',1)[0]
 order(auth_phase,'owner!=owner_||!exact(selected)||!mounted_', 'if(!invited_)','saved_picker_.current(owner,selected)&&mounted_current()',
-      'if(saved_member_&&resume_required_)','resume_required_->candidate(selected.offer,world_->world())',
+      'if(!recovery_.retrying()&&saved_member_&&resume_required_)','resume_required_->candidate(selected.offer,world_->world())',
       'if(Clock::now()<credential_retry_at_)','return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};',
       'if(!mounted_current(true))return false;', 'credential_retry_at_=Clock::now()+', 'ra::load(ra::Role::guest',
       'resume_required_->member.player()', 'if(!credential_)return {};',
       'if(!observer_action::same(credential_->binding(),resume_required_->member))return false;', 'socket_->authorize_checkpoint_transfer',
       'invited_=true;saved_picker_.clear();','else if(!mounted_current())return false;')
 assert auth_phase.count('mounted_current(true)')==1
+assert 'if(owner!=owner_||resume_required_||g_pGameLevel||!socket_||socket_->active()' in probe
 # Costs around one 2s temporarily unreadable guest profile, 100 menu ticks/s.
 # The due check on the frame before the read is unconditional, while a blocked
 # read does not attempt another key or force resource enumeration on each frame.

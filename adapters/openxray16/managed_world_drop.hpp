@@ -44,6 +44,20 @@ inline bool food(personal::Kind kind)noexcept{return kind==personal::Kind::bread
 inline bool supported(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}
 inline bool reviewed_handoff(personal::Kind kind)noexcept{return kind==personal::Kind::medkit||kind==personal::Kind::bandage||kind==personal::Kind::antirad||food(kind);}
 inline bool promotion_supported(personal::Kind kind)noexcept{return supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo;}
+// Closed ordinary private-to-public escrow only; consumed treatments,
+// quest hand-ins and equipment promotion keep their separate authorities.
+// A real worn outfit and active belt never need to be removed to discard
+// one ordinary pristine supply from the ruck.
+inline std::optional<personal::State> project_ruck_drop(const personal::State& before,personal::Kind kind){
+    if(!supported(kind)||before.detector||!pending_inventory::managed_checkpoint_state(before)||
+       bool(before.outfit)!=bool(before.native_worn)||(before.belt&&!before.medusa_clock))return {};
+    auto after=before;
+    const auto at=std::find_if(after.items.begin(),after.items.end(),[&](const auto& item){return item.kind==kind;});
+    if(at==after.items.end()||!at->count||at->condition!=1000||at->condition_bits||at->rounds||
+       at->native_weapon||at->native_outfit||at->native_ammo||at->id==before.hand||at->id==before.outfit||at->id==before.belt)return {};
+    if(!--at->count)after.items.erase(at);
+    return pending_inventory::managed_checkpoint_state(after)?std::optional<personal::State>{std::move(after)}:std::nullopt;
+}
 // Deliberately separate from the consuming debit allowlist. Only one actual
 // passive pristine jacket may be handed into normal public stock custody.
 inline std::optional<personal::State> project_jacket(const personal::State& before){
@@ -83,7 +97,7 @@ inline bool same(const Key& a,const Key& b){return valid(a)&&valid(b)&&cookie(a,
 // stock ALife object registry becomes its sole CSE owner at adoption.
 struct Promotion{Key key;personal::State after;lifetime::Owner birth;};
 class Journal final {
-    enum class Phase{idle,staging,awaiting,fault};
+    enum class Phase{idle,staging,awaiting,settling,fault};
     mutable std::mutex mutex_;Phase phase_=Phase::idle;
     std::optional<Key> key_;Clock::time_point deadline_{};
 public:
@@ -117,14 +131,32 @@ public:
             key_.reset();phase_=Phase::idle;return true;
         }catch(...){return false;}
     }
+    // Distinct factory-drop escrow retains the public lock across the
+    // actual protected private source retirement and total bag readback.
+    // Legacy same-CSE promotion uses visible() instead; that birth already
+    // belongs to the world, not a second private object.
+    bool begin_escrow_retirement(const Key& key,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);
+            if(phase_!=Phase::awaiting||!key_||!same(*key_,key)||now>=deadline_)return false;
+            phase_=Phase::settling;return true;
+        }catch(...){return false;}
+    }
+    bool finish_escrow_retirement(const Key& key,Clock::time_point now)noexcept{
+        try{std::lock_guard<std::mutex> l(mutex_);
+            if(phase_!=Phase::settling||!key_||!cookie(*key_,key)||key_->birth.alive()||key.birth.alive()||
+               !key_->birth.same_retirement_origin(key.birth)||!key_->bag.same(key.bag)||key_->origin!=key.origin||
+               key_->kind!=key.kind||now>=deadline_)return false;
+            key_.reset();phase_=Phase::idle;return true;
+        }catch(...){return false;}
+    }
     // A real native ALife unregister/removal revokes a pending exact birth,
     // before memory or server ID can be reused. Our private staging rollback
     // removes its own inserted row while Phase::staging, before adoption.
     void removing(const void* registry,std::uint16_t id)noexcept{
-        try{std::lock_guard<std::mutex> l(mutex_);if(phase_==Phase::awaiting&&key_&&key_->registry==registry&&key_->id==id)phase_=Phase::fault;}catch(...){}
+        try{std::lock_guard<std::mutex> l(mutex_);if((phase_==Phase::awaiting||phase_==Phase::settling)&&key_&&key_->registry==registry&&key_->id==id)phase_=Phase::fault;}catch(...){}
     }
     void stock_transition(const void* registry,std::uint16_t id,const void* entity)noexcept{
-        try{std::lock_guard<std::mutex> l(mutex_);if(phase_==Phase::awaiting&&key_&&key_->registry==registry&&key_->id==id&&key_->entity==entity)phase_=Phase::fault;}catch(...){}
+        try{std::lock_guard<std::mutex> l(mutex_);if((phase_==Phase::awaiting||phase_==Phase::settling)&&key_&&key_->registry==registry&&key_->id==id&&key_->entity==entity)phase_=Phase::fault;}catch(...){}
     }
     void registry_gone(const void* registry)noexcept{
         try{std::lock_guard<std::mutex> l(mutex_);if(phase_!=Phase::idle&&key_&&key_->registry==registry)phase_=Phase::fault;}catch(...){}
@@ -136,6 +168,15 @@ public:
         try{std::lock_guard<std::mutex> l(mutex_);if(phase_==Phase::idle)return false;
             if(phase_!=Phase::fault&&key_&&key_->bag.same(bag)&&key_->birth.alive()&&now<deadline_)return true;
             return {};}catch(...){return {};}
+    }
+    // A public stock birth may already be visible but still has one exact
+    // private source in escrow. Refuse ordinary host/NPC server ownership
+    // on only that CSE until settlement. No ID-only denial, no new take,
+    // and no permanent lock after the real public receipt becomes final.
+    bool locked_public_take(std::uint16_t id,const void* entity)const noexcept{
+        if(!id||id==UINT16_MAX||!entity)return false;
+        try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle&&key_&&key_->id==id&&key_->entity==entity;}
+        catch(...){return true;}
     }
     bool blocked()const noexcept{try{std::lock_guard<std::mutex> l(mutex_);return phase_!=Phase::idle;}catch(...){return true;}}
     // Only actual native world shutdown/reload, never a request timeout,

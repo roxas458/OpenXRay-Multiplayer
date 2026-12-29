@@ -77,4 +77,15 @@ def box_ui(ENGINE, prior):
     init=b'CSE_ALifeItemWeapon::CSE_ALifeItemWeapon(LPCSTR caSection) : CSE_ALifeItem(caSection)'+cnl+b'{'
     if c.count(init)!=1:raise SystemExit('Unexpected stock carrier constructor context')
     c=c.replace(init,init+cnl+b'    timestamp = 0;'+cnl+b'    m_dwAmmoAvailable = 0;'+cnl+b'    m_bZoom = 0;',1)
-    return {file:data,header:h,simulator:s,box:b,cse:c}
+    # An unparented stock object may become visible while the originating
+    # guest's exact private unit is still in physical escrow. Deny only its
+    # exact CSE on the real native take/trade path until the drop settlement;
+    # all unrelated parents/items and original callbacks continue unchanged.
+    ownership=ENGINE/'src/xrGame/xrServer_process_event_ownership.cpp'
+    o=prior.get(ownership,ownership.read_bytes());onl=b"\r\n" if b"\r\n" in o else b"\n"
+    include=b'#include "xrServer.h"'
+    parent=b'    if (0xffff != e_entity->ID_Parent)'+onl+b'        return;'
+    if o.count(include)!=1 or o.count(parent)!=1:raise SystemExit('Unexpected stock world take escrow gate context')
+    o=o.replace(include,include+onl+b'#include "managed_world_drop.hpp"',1)
+    o=o.replace(parent,parent+onl+b'    if (oxrmp::managed_supply::world_drop::journal().locked_public_take(id_entity, e_entity)) return;',1)
+    return {file:data,header:h,simulator:s,box:b,cse:c,ownership:o}

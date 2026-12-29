@@ -25,9 +25,18 @@ A prospective native guest needs a single host-owned simulation, separate recipi
 In the managed native host campaign, the original A-Life online/offline
 distance test also considers the current solved native position of each of the
 three possible admitted guests. Besides ordinary creatures and original
-squads, the stock switch path now supports 17 witnessed retail factory pairs
-and 33 direct native classes of parentless supplies, artefacts, detectors,
-outfits, helmets, handheld lights, PDAs, physical props and inventory boxes.
+squads, the stock switch path now supports 44 witnessed retail factory pairs
+and 63 direct native classes of parentless supplies, artefacts, detectors,
+outfits, helmets, handheld lights, PDAs, physical props, inventory boxes
+and ordinary loose equipment. The additional 27 retail pairs and 30 native
+classes cover original portable weapon/optic/add-on objects, ammunition boxes,
+and unarmed inventory grenades. Every class uses its exact original native
+server subtype, including the distinct magazine, underbarrel, shotgun and
+automatic shotgun rows. The new equipment branch requires the raw original
+`flCanSave` flag and an exact inventory base, no parent, no children and no
+phantom association. This excludes thrown fake missiles (whose stock
+`spawn_fake_missile` clears that flag), rockets, stationary weapons and
+unregistered aliases; no projectile or explosion behavior is changed.
 The party's positions and retail factory proof bits are immutable, short-lived
 owner-thread data; the A-Life worker never accesses the Lua factory. A box must
 have a consistent bounded original child roster before the additional distance
@@ -42,7 +51,7 @@ not changed. No new item is spawned by the adapter or duplicated in a guest
 world. This lets relevant native host objects remain available to existing
 validated observation/interaction providers when guests roam beyond the host's
 vicinity; it does not itself implement arbitrary quest pickup, door control,
-container transfer or detector reveal. Ordinary solo switching is unchanged.
+container transfer, complete equipment pickup/replica support, or detector reveal. Ordinary solo switching is unchanged.
 The source audit checks the exact pinned stock calls, native CSE/factory
 registrations and, optionally, the owner-supplied original Lua factory and
 secret-item gate source. Windows gameplay/remote rendering for these cases is

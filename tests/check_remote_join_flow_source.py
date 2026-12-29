@@ -68,3 +68,26 @@ print('REMOTE_JOIN_FLOW_SOURCE_OK explicit masked invite, exact offer/auth/conte
 assert 'std::future<std::unique_ptr<cp::VerifiedImport>> work_' in probe
 assert 'std::make_unique<cp::VerifiedImport>(std::move(*checked))' in probe
 assert 'std::in_place,std::in_place,std::move(*checked)' in probe
+
+# Interrupted authorized preflight must not discard the only freshly
+# paired member key and initiate a second approval or admit stale bytes.
+recovery=(r/'adapters/openxray16/checkpoint_preflight_recovery.hpp')
+assert recovery.is_file(), "missing exact bounded preflight retry scope"
+recovery=recovery.read_text()
+order(s,'if(!client_.poll(owner_))','client_.retry_preflight(owner_)','offer_.reset()','progress_=total_=0','advance(Result::connecting,now)')
+assert 'now-started_>=absolute_ms' in s
+assert 'owner!=owner_||resume_required_||g_pGameLevel' in probe
+for proof in ('checkpoint_transfer::valid','binding_same','bootstrap::same','std::array<bootstrap::Token','max_retries=3','std::chrono::seconds(2)','same_edition'):
+    assert proof in recovery,proof
+order(probe,'bool retry_preflight(','socket_->active()','recovery_.interrupt','socket_.reset()','invited_=false')
+order(probe,'if(!socket_)','recovery_.may_connect','mounted_current(true)','connect_checkpoint_transfer')
+for proof in ('recovery_.accept(*selected,credential_->binding())','recovery_.current(selected,credential_->binding())',
+              'recovery_.arm(selected,credential_->binding())','socket_->authorize_checkpoint_transfer',
+              'recovery_.clear()'):
+    assert proof in probe,proof
+for fixture in ('recovery.ip_starts==1','recovery.retries==1','unauth.retries==0','!scoped.accept(a,*member)','!scoped.interrupt(third)',
+                'original.result()==R::timeout'):
+    assert fixture in f,fixture
+fixture=(r/'tests/checkpoint_transfer_enet.cpp').read_text()
+order(fixture,'pair_reader.authorize_checkpoint_transfer(*pair_offer,content,paired,true)','pair_reader.close()','pair_reader.connect_checkpoint_transfer','recovered_pair_offer','!pair_reader.authorize_checkpoint_transfer(*pair_offer,content,paired,true)','pair_reader.authorize_checkpoint_transfer(*recovered_pair_offer,content,paired,true)')
+print("REMOTE_PREFLIGHT_RECOVERY_SOURCE_OK same authorized member, fresh socket edition, exact immutable source, original deadline and bounded retries; no stale transfer bytes")

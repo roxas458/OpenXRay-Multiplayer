@@ -294,8 +294,9 @@ inline bool valid(Outcome o){
          o.native_extended_code||o.native_consumed_code||o.native_discharge||o.native_bandage_before)))return false;
     if((o.jacket_active&&(!o.jacket_known||!o.jacket_carried||o.echo_active||o.jacket_drop_available||o.native_jacket_pickup||
            (o.capabilities&~(refresh_weapon_cap|equip_pm_cap|holster_pm_cap|use_medkit_cap|use_bandage_cap|
-               pickup_medkit_cap|pickup_bandage_cap|pickup_extended_cap|take_box_medkit_cap|take_box_bandage_cap))||
-           (o.box_mask&~15u)||(o.native_extended_code&&extended_drop(extended_from_code(o.native_extended_code)))||
+               pickup_medkit_cap|pickup_bandage_cap|pickup_extended_cap|drop_medkit_cap|drop_bandage_cap|drop_extended_cap|
+               take_box_medkit_cap|take_box_bandage_cap))||
+           (o.box_mask&~15u)||
            o.echo_activation_available||o.echo_drop_available||
            o.echo_pickup_available||o.medusa_pickup_available))||
        (o.jacket_activation_available&&(!o.jacket_known||!o.jacket_carried||o.weapon.hand||o.echo_active))||

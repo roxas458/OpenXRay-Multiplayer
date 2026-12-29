@@ -45,7 +45,7 @@ inline bool creature(const CSE_ALifeDynamicObject& row)noexcept{
 // avoids leaving a guest's ordinary loot/scene objects offline just because
 // the story actor is elsewhere on this same map. It grants no interaction,
 // creation, pickup, inventory transfer, reveal, or script authority.
-enum class WorldKind : std::uint8_t {none,supply,artifact,torch,detector,outfit,helmet,pda,physics,box};
+enum class WorldKind : std::uint8_t {none,supply,artifact,torch,detector,outfit,helmet,pda,physics,box,weapon,magazined,weapon_wgl,shotgun,auto_shotgun,ammo,grenade,weapon_addon};
 struct WorldAlias {CLASS_ID cls;WorldKind kind;const char* client;const char* server;const char* script_id;};
 inline constexpr WorldAlias world_aliases[]{
     {xray::make_clsid("SCRPTART"),WorldKind::artifact,"CElectricBall","se_artefact.se_artefact","artefact_s"},
@@ -65,6 +65,34 @@ inline constexpr WorldAlias world_aliases[]{
     {xray::make_clsid("O_PHYS_S"),WorldKind::physics,"CPhysicObject","se_item.se_physic","script_phys"},
     {xray::make_clsid("O_DSTR_S"),WorldKind::physics,"CDestroyablePhysicsObject","se_item.se_physic","destrphys_s"},
     {xray::make_clsid("S_INVBOX"),WorldKind::box,"CInventoryBox","se_item.se_invbox","inventory_box_s"},
+    // Exact original CoP loose equipment pairs; no temporary projectile.
+    {xray::make_clsid("WP_SCOPE"),WorldKind::weapon_addon,"CScope","se_item.se_item","wpn_scope_s"},
+    {xray::make_clsid("WP_SILEN"),WorldKind::weapon_addon,"CSilencer","se_item.se_item","wpn_silencer_s"},
+    {xray::make_clsid("WP_GLAUN"),WorldKind::weapon_addon,"CGrenadeLauncher","se_item.se_item","wpn_grenade_launcher_s"},
+    {xray::make_clsid("WP_BINOC"),WorldKind::magazined,"CWeaponBinoculars","se_item.se_weapon_magazined","wpn_binocular_s"},
+    {xray::make_clsid("WP_KNIFE"),WorldKind::weapon,"CWeaponKnife","se_item.se_weapon","wpn_knife_s"},
+    {xray::make_clsid("WP_BM16 "),WorldKind::shotgun,"CWeaponBM16","se_item.se_weapon_shotgun","wpn_bm16_s"},
+    {xray::make_clsid("WP_GROZA"),WorldKind::weapon_wgl,"CWeaponGroza","se_item.se_weapon_magazined_w_gl","wpn_groza_s"},
+    {xray::make_clsid("WP_SVD  "),WorldKind::magazined,"CWeaponSVD","se_item.se_weapon_magazined","wpn_svd_s"},
+    {xray::make_clsid("WP_AK74 "),WorldKind::weapon_wgl,"CWeaponAK74","se_item.se_weapon_magazined_w_gl","wpn_ak74_s"},
+    {xray::make_clsid("WP_LR300"),WorldKind::magazined,"CWeaponLR300","se_item.se_weapon_magazined","wpn_lr300_s"},
+    {xray::make_clsid("WP_HPSA "),WorldKind::magazined,"CWeaponHPSA","se_item.se_weapon_magazined","wpn_hpsa_s"},
+    {xray::make_clsid("WP_PM   "),WorldKind::magazined,"CWeaponPM","se_item.se_weapon_magazined","wpn_pm_s"},
+    {xray::make_clsid("WP_RG6  "),WorldKind::shotgun,"CWeaponRG6","se_item.se_weapon_shotgun","wpn_rg6_s"},
+    {xray::make_clsid("WP_RPG7 "),WorldKind::magazined,"CWeaponRPG7","se_item.se_weapon_magazined","wpn_rpg7_s"},
+    {xray::make_clsid("WP_SHOTG"),WorldKind::shotgun,"CWeaponShotgun","se_item.se_weapon_shotgun","wpn_shotgun_s"},
+    {xray::make_clsid("WP_ASHTG"),WorldKind::auto_shotgun,"CWeaponAutomaticShotgun","se_item.se_weapon_automatic_shotgun","wpn_auto_shotgun_s"},
+    {xray::make_clsid("WP_SVU  "),WorldKind::magazined,"CWeaponSVU","se_item.se_weapon_magazined","wpn_svu_s"},
+    {xray::make_clsid("WP_USP45"),WorldKind::magazined,"CWeaponUSP45","se_item.se_weapon_magazined","wpn_usp45_s"},
+    {xray::make_clsid("WP_VAL  "),WorldKind::magazined,"CWeaponVal","se_item.se_weapon_magazined","wpn_val_s"},
+    {xray::make_clsid("WP_VINT "),WorldKind::magazined,"CWeaponVintorez","se_item.se_weapon_magazined","wpn_vintorez_s"},
+    {xray::make_clsid("WP_WALTH"),WorldKind::magazined,"CWeaponWalther","se_item.se_weapon_magazined","wpn_walther_s"},
+    {xray::make_clsid("AMMO_S  "),WorldKind::ammo,"CWeaponAmmo","se_item.se_ammo","wpn_ammo_s"},
+    {xray::make_clsid("S_VOG25 "),WorldKind::ammo,"CWeaponAmmo","se_item.se_ammo","wpn_ammo_vog25_s"},
+    {xray::make_clsid("S_OG7B  "),WorldKind::ammo,"CWeaponAmmo","se_item.se_ammo","wpn_ammo_og7b_s"},
+    {xray::make_clsid("S_M209  "),WorldKind::ammo,"CWeaponAmmo","se_item.se_ammo","wpn_ammo_m209_s"},
+    {xray::make_clsid("G_F1_S  "),WorldKind::grenade,"CF1","se_item.se_grenade","wpn_grenade_f1_s"},
+    {xray::make_clsid("G_RGD5_S"),WorldKind::grenade,"CRGD5","se_item.se_grenade","wpn_grenade_rgd5_s"},
 };
 inline constexpr std::size_t world_alias_count=sizeof(world_aliases)/sizeof(world_aliases[0]);
 static_assert(world_alias_count<=64,"one immutable proof bit per original world factory");
@@ -99,6 +127,14 @@ inline bool world_shape(const CSE_ALifeDynamicObject& row,WorldKind kind,bool di
     case WorldKind::pda:return world_type<CSE_ALifeItemPDA>(row,direct);
     case WorldKind::physics:return world_type<CSE_ALifeObjectPhysic>(row,direct);
     case WorldKind::box:return world_type<CSE_ALifeInventoryBox>(row,direct);
+    case WorldKind::weapon:return world_type<CSE_ALifeItemWeapon>(row,direct);
+    case WorldKind::magazined:return world_type<CSE_ALifeItemWeaponMagazined>(row,direct);
+    case WorldKind::weapon_wgl:return world_type<CSE_ALifeItemWeaponMagazinedWGL>(row,direct);
+    case WorldKind::shotgun:return world_type<CSE_ALifeItemWeaponShotGun>(row,direct);
+    case WorldKind::auto_shotgun:return world_type<CSE_ALifeItemWeaponAutoShotGun>(row,direct);
+    case WorldKind::ammo:return world_type<CSE_ALifeItemAmmo>(row,direct);
+    case WorldKind::grenade:return world_type<CSE_ALifeItemGrenade>(row,direct);
+    case WorldKind::weapon_addon:return world_type<CSE_ALifeItem>(row,direct);
     default:return false;
     }
 }
@@ -125,12 +161,42 @@ inline WorldKind world_kind(const CSE_ALifeDynamicObject& row,std::uint64_t mask
     case CLSID_DEVICE_PDA:kind=WorldKind::pda;break;
     case CLSID_OBJECT_PHYSIC:case CLSID_PHYSICS_DESTROYABLE:kind=WorldKind::physics;break;
     case CLSID_INVENTORY_BOX:kind=WorldKind::box;break;
+    case CLSID_OBJECT_W_MAGAZINED:case CLSID_OBJECT_W_LR300:case CLSID_OBJECT_W_HPSA:
+    case CLSID_OBJECT_W_PM:case CLSID_OBJECT_W_FORT:case CLSID_OBJECT_W_BINOCULAR:
+    case CLSID_OBJECT_W_SVD:case CLSID_OBJECT_W_SVU:case CLSID_OBJECT_W_RPG7:
+    case CLSID_OBJECT_W_VAL:case CLSID_OBJECT_W_VINTOREZ:case CLSID_OBJECT_W_WALTHER:
+    case CLSID_OBJECT_W_USP45:kind=WorldKind::magazined;break;
+    case CLSID_OBJECT_W_MAGAZWGL:case CLSID_OBJECT_W_FN2000:case CLSID_OBJECT_W_AK74:
+    case CLSID_OBJECT_W_GROZA:kind=WorldKind::weapon_wgl;break;
+    case CLSID_OBJECT_W_SHOTGUN:case CLSID_OBJECT_W_BM16:case CLSID_OBJECT_W_RG6:kind=WorldKind::shotgun;break;
+    case CLSID_OBJECT_W_KNIFE:kind=WorldKind::weapon;break;
+    case CLSID_OBJECT_AMMO:case CLSID_OBJECT_A_VOG25:case CLSID_OBJECT_A_OG7B:
+    case CLSID_OBJECT_A_M209:kind=WorldKind::ammo;break;
+    case CLSID_OBJECT_W_SCOPE:case CLSID_OBJECT_W_SILENCER:case CLSID_OBJECT_W_GLAUNCHER:kind=WorldKind::weapon_addon;break;
+    case CLSID_GRENADE_F1:case CLSID_GRENADE_RGD5:kind=WorldKind::grenade;break;
     default:return WorldKind::none;
     }
     return world_shape(row,kind,true)?kind:WorldKind::none;
 }
+inline bool loose_equipment(WorldKind kind)noexcept{
+    switch(kind){
+    case WorldKind::weapon:case WorldKind::magazined:case WorldKind::weapon_wgl:
+    case WorldKind::shotgun:case WorldKind::auto_shotgun:case WorldKind::ammo:
+    case WorldKind::grenade:case WorldKind::weapon_addon:return true;
+    default:return false;
+    }
+}
 inline bool world_ready(const CSE_ALifeDynamicObject& row,const CALifeSimulator& sim,WorldKind kind){
     if(row.ID_Phantom!=UINT16_MAX)return false;
+    if(loose_equipment(kind)){
+        // Stock CMissile::spawn_fake_missile creates the actual thrown
+        // grenade with flCanSave cleared. Do not retain or instantiate it
+        // from the extended guest proximity rule. Rockets are CSE_Temporary
+        // and never match any of these factory classes. Loose inventory
+        // objects remain solely on their native switch/save lifecycle.
+        const auto* item=dynamic_cast<const CSE_ALifeInventoryItem*>(&row);
+        if(!row.m_flags.test(CSE_ALifeObject::flCanSave)||!item||item->base()!=&row)return false;
+    }
     if(kind!=WorldKind::box)return row.children.empty();
     // Read nothing from live client storage or an unrelated item. The
     // stock box's add_online/add_offline reuses its native child roster.

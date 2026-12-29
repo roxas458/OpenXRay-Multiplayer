@@ -945,7 +945,7 @@ int main(){
         CHECK(read_worn_box&&remote_native_inventory::follows(box_ammo_request,*read_worn_box,worn_box));
         auto changed=worn_reply;changed.value.medusa_belt_active=false;
         CHECK(!remote_native_inventory::follows(box_ammo_request,changed,worn_box));
-        auto illicit=worn_box;illicit.capabilities|=na::drop_medkit_cap;
+        auto illicit=worn_box;illicit.capabilities|=na::flight_pm_cap;
         CHECK(!na::valid(illicit));
         illicit=worn_box;illicit.box_mask=na::corpse_echo_bit;CHECK(!na::valid(illicit));
     }
@@ -1383,8 +1383,8 @@ int main(){
     const auto worn_food_read=na::wire::receipt(worn_food_wire.data(),worn_food_wire.size());
     CHECK(worn_food_read&&ri::follows(consume_request,*worn_food_read,worn_food_before));
     // Exact worn ordinary pickup is independent of a native treatment;
-    // authorization covers only the signed count increment, not a drop,
-    // a second item, or a relaxed equipment condition.
+    // authorization covers only this signed count increment, not a
+    // second item or a relaxed equipment condition.
     {
         auto ready=worn_food_before;ready.consume_mask=0;ready.capabilities=na::pickup_medkit_cap|na::take_box_medkit_cap|na::pickup_extended_cap;ready.extended_mask=1;
         CHECK(na::valid(ready)&&ri::available(na::Verb::pickup_medkit,ready));
@@ -1394,7 +1394,7 @@ int main(){
         CHECK(ri::follows(take,one,ready));
         auto bad=one;++bad.value.medkits;CHECK(!ri::follows(take,bad,ready));
         bad=one;bad.value.jacket_active=false;CHECK(!ri::follows(take,bad,ready));
-        auto denied=ready;denied.capabilities|=na::drop_extended_cap;CHECK(!na::valid(denied));
+        auto denied=ready;denied.capabilities|=na::flight_pm_cap;CHECK(!na::valid(denied));
     }
     auto forged_worn_food=worn_food_before;forged_worn_food.extended_mask=15;
     CHECK(!na::valid(forged_worn_food)&&!ri::available(consume_request.verb,forged_worn_food));
@@ -1423,6 +1423,29 @@ int main(){
     CHECK(na::valid(forged_belt_food)&&!ri::follows(consume_request,forged_belt_food,belt_food_before));
     forged_belt_food.value.medusa_carried=false;
     CHECK(na::valid(forged_belt_food)&&!ri::follows(consume_request,forged_belt_food,belt_food_before));
+    // Native public stock drop receipts preserve exact worn gear/active
+    // artifact and all other item counts. A successful code cannot be
+    // replayed as a consume, an arbitrary gear drop or another item.
+    for(bool belt:{false,true}){
+        auto dressed=belt?belt_food_before:worn_food_before;
+        dressed.consume_mask=0;dressed.capabilities=na::drop_medkit_cap|na::drop_bandage_cap|na::drop_extended_cap;
+        dressed.medkits=2;dressed.bandages=2;dressed.extended={true,{1,2,1,1}};dressed.extended_mask=15;
+        CHECK(na::valid(dressed));
+        for(const auto verb:{na::Verb::drop_medkit,na::Verb::drop_bandage,na::Verb::drop_antirad,na::Verb::drop_bread,na::Verb::drop_sausage,na::Verb::drop_tin}){
+            CHECK(ri::available(verb,dressed));auto paid=dressed;paid.status=na::Status::applied;
+            if(verb==na::Verb::drop_medkit)--paid.medkits;
+            else if(verb==na::Verb::drop_bandage)--paid.bandages;
+            else{const auto n=na::extended_index(verb);paid.native_extended_code=na::extended_code(verb);paid.native_extended_before=paid.extended.counts[n]--;}
+            const na::Request drop{ack,verb,423};const auto result=ri::receipt(ack,drop.ordinal,paid);
+            const auto wire=na::wire::encode(result);CHECK(!wire.empty());
+            const auto received=na::wire::receipt(wire.data(),wire.size());CHECK(received&&ri::follows(drop,*received,dressed));
+            auto forged=result;forged.value.jacket_active=false;CHECK(!ri::follows(drop,forged,dressed));
+            if(belt){forged=result;forged.value.medusa_belt_active=false;CHECK(!ri::follows(drop,forged,dressed));}
+            forged=result;++forged.value.medkits;CHECK(!ri::follows(drop,forged,dressed));
+            auto unauthorized=dressed;unauthorized.capabilities=0;unauthorized.extended_mask=0;
+            CHECK(!ri::follows(drop,result,unauthorized));
+        }
+    }
     auto remote_trailing=remote_receipt;remote_trailing.push_back(0);CHECK(!ri::wire::decode(remote_trailing.data(),remote_trailing.size()));
     std::cout<<"NATIVE_GUEST_ACTION_CODEC_PANEL_OK closed OV11 and exact key edge/no replay\n";
 }

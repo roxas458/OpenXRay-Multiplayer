@@ -1,5 +1,6 @@
 #pragma once
 #include "remote_join_flow.hpp"
+#include "checkpoint_preflight_recovery.hpp"
 #include "saved_guest_profiles.hpp"
 #include "mounted_content_native.hpp"
 #include "remote_checkpoint_import.hpp"
@@ -80,6 +81,7 @@ class Probe final {
     std::optional<mc::WorldMatch> world_;
     std::optional<mc::Match> mounted_;
     ra::CredentialPtr credential_;
+    preflight_recovery::Scope recovery_;
     bool invited_{},saved_member_{},ip_approval_{},ip_started_{};
     std::optional<ResumeOrigin> resume_required_;
     SavedGuestProfiles saved_picker_;
@@ -133,21 +135,30 @@ public:
         route_owner_.reset();route_deadline_={};
         verified_.reset();credential_.reset();invite_.clear();socket_.reset();world_.reset();mounted_.reset();
         host_.clear();port_=0;invited_=saved_member_=ip_approval_=ip_started_=false;rechecked_={};credential_retry_at_={};
-        resume_required_.reset();saved_picker_.clear();
+        resume_required_.reset();saved_picker_.clear();recovery_.clear();
     }
     bool poll(std::uint64_t owner){
         if(!owner_||owner!=owner_||g_pGameLevel)return false;
         if(!socket_){
-            if(!world_id_){
-                // A just-cancelled read can still own the disk worker. The
-                // original Flow timeout bounds this wait; no socket or
-                // credential is opened until this attempt has its own proof.
-                if(!import_job().available()||!mc::world_job().available())return true;
-                world_id_=mc::world_job().start();if(!world_id_)return false;
+            if(recovery_.retrying()){
+                const auto now=Clock::now();
+                if(!recovery_.may_connect(now))return true;
+                // Do not redo a full world scan or use a stale mounted
+                // witness after a network interruption. Both retained pins
+                // must still match before any fresh socket/OM is opened.
+                if(!world_||!credential_||!mounted_current(true)||!recovery_.connecting(now)){recovery_.clear();return false;}
+            }else{
+                if(!world_id_){
+                    // A just-cancelled read can still own the disk worker. The
+                    // original Flow timeout bounds this wait; no socket or
+                    // credential is opened until this attempt has its own proof.
+                    if(!import_job().available()||!mc::world_job().available())return true;
+                    world_id_=mc::world_job().start();if(!world_id_)return false;
+                }
+                auto ready=mc::world_job().poll(world_id_);if(!ready)return true;
+                world_id_=0;if(!ready->proof||!ready->proof->current())return false;
+                world_.emplace(std::move(*ready->proof));
             }
-            auto ready=mc::world_job().poll(world_id_);if(!ready)return true;
-            world_id_=0;if(!ready->proof||!ready->proof->current())return false;
-            world_.emplace(std::move(*ready->proof));
             socket_=std::make_unique<Endpoint>();
             if(!socket_->connect_checkpoint_transfer(port_,host_.c_str(),world_->world(),true))return false;
         }
@@ -155,9 +166,25 @@ public:
         // An old still-open host source, reused token or foreign offer is
         // not an eligible reconnect. Drop this fresh probe before exposing
         // the saved credential; the bounded title retry can await a newer source.
-        if(resume_required_)if(const auto selected=socket_->checkpoint_transfer_selection())
-            if(!world_||!resume_required_->candidate(selected->offer,world_->world()))return false;
+        if(const auto selected=socket_->checkpoint_transfer_selection()){
+            if(resume_required_&&(!world_||!resume_required_->candidate(selected->offer,world_->world())))return false;
+            if(recovery_.awaiting_offer()&&(!credential_||!recovery_.accept(*selected,credential_->binding()))){
+                recovery_.clear();return false;
+            }
+        }
         return socket_->active();
+    }
+    bool retry_preflight(std::uint64_t owner){
+        // Retry only an actual closed transport, with the original
+        // locally authorized opaque credential. A changed offer/content,
+        // unknown/unapproved peer, failed credential proof on a live
+        // socket, staging job or stock/native owner is never retried.
+        // The independent post-admission auto-rejoin runner already has
+        // its own durable profile, exact source succession and global dial
+        // budget. Never add nested retries to that runner's accounting.
+        if(owner!=owner_||resume_required_||g_pGameLevel||!socket_||socket_->active()||!credential_||!world_||!mounted_||
+           import_id_||verified_||route_owner_||!mounted_current(true)||!recovery_.interrupt(Clock::now()))return false;
+        socket_.reset();invited_=false;ip_started_=false;credential_retry_at_={};return true;
     }
     std::optional<Offer> offer()const{return socket_?socket_->checkpoint_transfer_selection():std::nullopt;}
     bool same(const Offer& a,const Offer& b)const{return ct::same(a,b);}
@@ -198,22 +225,24 @@ public:
             // During an explicit choice wait, use the normal periodic
             // mounted/current proof, not a full forced recheck of all
             // installed VFS pins every UI frame. Force at click/auth below.
-            if(saved_member_&&!resume_required_&&saved_picker_.staged()&&!saved_picker_.has_choice())
+            if(!recovery_.retrying()&&saved_member_&&!resume_required_&&saved_picker_.staged()&&!saved_picker_.has_choice())
                 return saved_picker_.current(owner,selected)&&mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
             // Rejoining with a temporarily unavailable protected profile is
             // also a wait, not a fresh authorization on every rendered frame.
-            if(saved_member_&&resume_required_){
+            if(!recovery_.retrying()&&saved_member_&&resume_required_){
                 if(!world_||!resume_required_->candidate(selected.offer,world_->world()))return false;
                 if(Clock::now()<credential_retry_at_)
                     return mounted_current()?std::optional<bool>{}:std::optional<bool>{false};
             }
-            if(ip_approval_&&ip_started_){
+            if(!recovery_.retrying()&&ip_approval_&&ip_started_){
                 if(!mounted_current())return false;
                 credential_=socket_->checkpoint_ip_pairing_credential();
                 if(!credential_)return {}; // same selected owner, still awaiting comparison + approval
             }
             if(!mounted_current(true))return false;
-            if(ip_approval_){
+            if(recovery_.retrying()){
+                if(!credential_||!recovery_.current(selected,credential_->binding()))return false;
+            }else if(ip_approval_){
                 if(!ip_started_){
                     if(!socket_->begin_checkpoint_ip_pairing(selected,mounted_->witness().digest,true))return false;
                     ip_started_=true;return {};
@@ -266,6 +295,7 @@ public:
             }
             invite_.clear();
             if(!credential_||!socket_->authorize_checkpoint_transfer(selected,mounted_->witness().digest,credential_,true))return false;
+            if(!recovery_.retrying()&&!recovery_.arm(selected,credential_->binding()))return false;
             invited_=true;saved_picker_.clear();
         }else if(!mounted_current())return false;
         const auto proof=socket_->checkpoint_transfer_offer();

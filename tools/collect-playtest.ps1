@@ -60,8 +60,16 @@ else {
     }
     $lines.Add("Local matched-kit revision: $($m.Source)")
     $allMatched=$true
+    $configAttested=$false
+    # Old manifests cannot establish that the exact mount configuration was installed.
+    if ($m.PSObject.Properties.Name -contains 'FsgameSha256') {
+        if ([string]$m.FsgameSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Invalid filesystem configuration digest.' }
+        $seen['fsgame.ltx']=[string]$m.FsgameSha256
+        $configAttested=$true
+    } else { $lines.Add('Local install file status: legacy kit: fsgame.ltx not attested') }
     foreach ($rel in ($seen.Keys | Sort-Object)) {
-        $folder=Join-Path $game.FullName ($rel.Split('/')[0])
+        if ($rel -ceq 'fsgame.ltx') { $folder=$game.FullName }
+        else { $folder=Join-Path $game.FullName ($rel.Split('/')[0]) }
         $file=Join-Path $game.FullName $rel
         $status='missing'
         if (Test-Path -LiteralPath $folder) {
@@ -79,7 +87,8 @@ else {
         if ($status -cne 'matched') { $allMatched=$false }
         $lines.Add("Local install file status: $rel = $status")
     }
-    if ($allMatched) { $lines.Add('Local install verification result: all staged files match (not a runtime proof).') }
+    if ($allMatched -and $configAttested) { $lines.Add('Local install verification result: all staged files match (not a runtime proof).') }
+    elseif ($allMatched) { $lines.Add('Local install verification result: staged binaries and patch match; legacy mount configuration unverified.') }
     else { $lines.Add('Local install verification result: incomplete or mixed kit; replace mismatched files before interpreting gameplay logs.') }
 }
 

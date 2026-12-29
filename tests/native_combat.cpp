@@ -275,10 +275,27 @@ int main()try{
           !managed_avatar::matches_held(exact,73,gun,mesh+1,0)&&!managed_avatar::matches_held(exact,0,0,0,0));
     auto own_item=exact;own_item.held->native_item=17;CHECK(!managed_avatar::valid(own_item,own.body));
     const observer_control::Presentation actual{*lease,own.body,true,Direction::forward,exact,role.mark()};
+    // The authenticated host render lane never accepts a guessed body or
+    // detector alongside an occupied native held item. A retired role
+    // cannot remain visible even if its ordinary offer lease still exists.
+    auto remote=actual;remote.frame_local=true;remote.nickname="Actual Guest";
+    CHECK(observer_control::valid_presentation(remote));
+    remote.detector={section_id("detector_simple"),901,91,902,1};
+    CHECK(!observer_control::valid_presentation(remote));
+    remote.actual->held.reset();CHECK(observer_control::valid_presentation(remote));
+    auto invalid_remote=remote;invalid_remote.actual.reset();CHECK(!observer_control::valid_presentation(invalid_remote));
+    invalid_remote=remote;invalid_remote.frame_local=false;CHECK(!observer_control::valid_presentation(invalid_remote));
+    invalid_remote=remote;invalid_remote.detector.section=section_id("device_torch");CHECK(!observer_control::valid_presentation(invalid_remote));
+    observer_control::DisplayBook<Mesh> authenticated_display;unsigned authenticated_made=0;
+    CHECK(authenticated_display.sync({remote},"actors\\different",[&](const std::string& model){CHECK(model==exact.model);++authenticated_made;return std::make_unique<Mesh>();},
+        [](auto&,const auto& row){return row.frame_local&&row.actual&&row.detector.present();})==1&&authenticated_made==1);
+
     CHECK(display.sync({actual},"actors\\different",[&](const std::string& model){CHECK(model==exact.model);++made;return std::make_unique<Mesh>();},
         [](auto&,const auto&){return true;})==1&&made==2);
     display.visit_live([&](Mesh&,const auto&,const std::string& model){CHECK(model==exact.model);++visited;});CHECK(visited==3);
     role.retire();display.visit_live([&](auto&,const auto&,const auto&){++visited;});CHECK(visited==3&&lease->alive());
+    unsigned authenticated_visits=0;authenticated_display.visit_live([&](auto&,const auto&,const auto&){++authenticated_visits;});
+    CHECK(!authenticated_visits&&!observer_control::valid_presentation(remote));
     CHECK(display.sync({actual},"actors\\different",[&](const auto&){++made;return std::make_unique<Mesh>();},[](auto&,const auto&){return true;})==0&&made==2);
     socket.retire();display.visit_live(apply);CHECK(visited==3&&made==2);
     std::cout<<"OV9 actual render state, no fake clip/self or legacy mode crossover, exact companion role identity OK\n";return 0;

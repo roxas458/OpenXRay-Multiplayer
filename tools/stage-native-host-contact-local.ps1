@@ -34,7 +34,7 @@ function Stage-OxrNativeHostContactLocal([string]$root,[string]$engine,[string]$
     })
     $files+=@{Path='patches/xpatch_openxray_plus.db';Sha256=(Get-FileHash -LiteralPath (Join-Path $stage 'patches/xpatch_openxray_plus.db') -Algorithm SHA256).Hash.ToLowerInvariant()}
     # Marker written last; a partial stage cannot be launched by the helper.
-    $marker=@{Format=1;Mode='matched-native-host-contact-local';Source=$source;Engine=$pin;Configuration='Release|x64';Defines=$defines;PhysicsDefines=$physicsDefines;Files=$files}
+    $marker=@{Format=1;Mode='matched-native-host-contact-local';Source=$source;Engine=$pin;Configuration='Release|x64';Defines=$defines;PhysicsDefines=$physicsDefines;Files=$files;FsgameSha256=(Get-FileHash -LiteralPath (Join-Path $stage 'fsgame.ltx') -Algorithm SHA256).Hash.ToLowerInvariant()}
     $marker | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'NATIVE-HOST-CONTACT.json') -Encoding UTF8
     Write-Host "Local matched contact development kit: $stage"
     Write-Host 'Not a public distribution or gameplay Ready. No game launched or installed.'

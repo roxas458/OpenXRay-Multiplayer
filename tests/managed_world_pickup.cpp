@@ -568,7 +568,17 @@ int main(){
             const auto one=p::project_ruck_pickup(source,kind);CHECK(one);
             auto copy=*one;copy.items=source.items;CHECK(copy==source);
             CHECK(managed_supply::world_drop::count_kind(*one,kind)==managed_supply::world_drop::count_kind(source,kind)+1);
+            // A real droppable supply may return to stock world from that
+            // equipped ruck. All other exact personal values survive.
+            const auto dropped=managed_supply::world_drop::project_ruck_drop(*one,kind);
+            CHECK(dropped&&*dropped==source);
         }
+        CHECK(!managed_supply::world_drop::project_ruck_drop(absent,personal::Kind::medkit));
+        CHECK(!managed_supply::world_drop::project_ruck_drop(echo,personal::Kind::medkit));
+        for(const auto protected_kind:{personal::Kind::jacket,personal::Kind::medusa,personal::Kind::echo,personal::Kind::weapon,personal::Kind::ammo})
+            CHECK(!managed_supply::world_drop::project_ruck_drop(source,protected_kind));
+        auto passive=source;passive.outfit=0;passive.native_worn.reset();passive.belt=0;
+        CHECK(managed_supply::world_drop::project_ruck_drop(passive,personal::Kind::medkit));
         const auto worn_ammo=p::project_ruck_pickup(source,personal::Kind::ammo,{},{},box);CHECK(worn_ammo);
         const auto* acquired_box=p::acquired_ammo(source,*worn_ammo);CHECK(acquired_box&&acquired_box->count==box.count&&acquired_box->native_ammo==box.native_ammo);
         CHECK(!p::project_ruck_pickup(*worn_ammo,personal::Kind::ammo,{},{},box));
