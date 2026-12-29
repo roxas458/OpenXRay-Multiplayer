@@ -147,6 +147,18 @@ int main(){
         CHECK(!rv::closed_answer({current.ticket,next_ack},answer_packet,declined,next_ack));
         auto stranger=next_ack;++stranger.solved.role;CHECK(!rv::closed_answer(offered,answer_packet,declined,stranger));
     }
+    // Genuine delayed vote may cancel its original unanswered prompt;
+    // a three-member ballot must not count it as affirmative or consume.
+    rv::Ballot delayed_load;CHECK(delayed_load.begin(current.ticket,target,3,at));
+    CHECK(delayed_load.answer(0,current,at)); // already confirmed OTHER guest
+    CHECK(rv::matches_prompt({current.ticket,ack},answer_packet,delayed_load.report(1)));
+    CHECK(!rv::matches_prompt({current.ticket,ack},answer_packet,delayed_load.report(0)));
+    CHECK(!rv::matches_prompt({current.ticket+1,ack},answer_packet,delayed_load.report(1)));
+    auto wrong_target=answer_packet;wrong_target.state.target=other_target;
+    CHECK(!rv::matches_prompt({current.ticket,ack},wrong_target,delayed_load.report(1)));
+    CHECK(delayed_load.cancel(current.ticket)&&delayed_load.report(1).accepted==1&&
+        delayed_load.report(1).local==rv::Choice::pending&&!delayed_load.consume(current.ticket,at));
+    CHECK(rv::matches_prompt({current.ticket,ack},answer_packet,delayed_load.report(2)));
     answer_packet.state.accepted=1;CHECK(rv::wire::encode(answer_packet).empty());
     namespace rs=remote_native_sleep;
     rs::Frame sleep_packet{rs::Op::state,saved,token,8,1,ack,{31,8,ns::Vote::pending}};sleep_packet.tag.fill(0x5a);
@@ -169,6 +181,12 @@ int main(){
     CHECK(!rs::cancelled_reply({30,ack},late,closed,renewed));
     CHECK(!rs::cancelled_reply({31,renewed},late,closed,renewed));
     CHECK(!rs::cancelled_reply(first_sleep,late,closed,ack));
+    CHECK(rs::matches_prompt(first_sleep,late,sleep_packet.state));
+    CHECK(rs::matches_prompt(first_sleep,late,closed));
+    CHECK(!rs::matches_prompt(first_sleep,late,{31,6,ns::Vote::pending}));
+    CHECK(!rs::matches_prompt(first_sleep,late,{31,8,ns::Vote::consented}));
+    CHECK(!rs::matches_prompt(first_sleep,late,{31,8,ns::Vote::committed}));
+    CHECK(!rs::matches_prompt({31,renewed},late,sleep_packet.state));
     auto other_role=renewed;++other_role.solved.role;
     CHECK(!rs::cancelled_reply(first_sleep,late,closed,other_role));
     sleep_answer.state.vote=ns::Vote::executing;CHECK(rs::wire::encode(sleep_answer).empty());

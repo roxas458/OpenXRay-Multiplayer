@@ -23,6 +23,12 @@ inline bool advances(const State& old,const State& next){
 inline bool follows_ack(const nr::Frame& a,const nr::Frame& b){return remote_native_load_vote::follows_ack(a,b);}
 // Negative terminal receipt only. This deliberately does not grant consent.
 struct Prompt {std::uint64_t ticket;nr::Frame ack;};
+inline bool matches_prompt(const Prompt& prompt,const Frame& answer,const State& offered){
+    return valid(answer)&&answer.op==Op::answer&&ns::valid(offered)&&
+        (offered.vote==Vote::pending||offered.vote==Vote::cancelled)&&
+        offered.ticket==answer.state.ticket&&offered.hours==answer.state.hours&&prompt.ticket==offered.ticket&&
+        follows_ack(prompt.ack,answer.ack);
+}
 inline bool cancelled_reply(const Prompt& prompt,const Frame& answer,const State& closed,const nr::Frame& current){
     return valid(answer)&&answer.op==Op::answer&&closed.vote==Vote::cancelled&&
         closed.ticket==answer.state.ticket&&closed.hours==answer.state.hours&&prompt.ticket==closed.ticket&&

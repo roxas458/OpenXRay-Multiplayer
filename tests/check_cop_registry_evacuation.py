@@ -20,7 +20,12 @@ assert 'if(sd::registry_topic(proof.script,*graph))' in a
 assert 'stock_task_party::dependencies' in a and 'stock_task_party::objects_pin' in a
 assert 'current->book.rows==v->proof.journal.book.rows&&story_roots_unchanged(d,*current,*story)' in a
 assert 'flags->count(registry_rule->required)&&!flags->count(registry_rule->flag)' in a
-assert 'registry_effect||d.kind!=Kind::story' in a # cannot be claimed by an unrelated payout
+assert '(registry_effect&&!tq::registry_pure_effect(d))||d.kind!=Kind::story' in a
+# Only exact positively selected original paid roots are admitted; the
+# evacuation task has no reward field in the original LTX oracle below.
+assert 'if(dynamic_selected.rule)' in a and 'stock_dynamic_reward::select(d.give_info,v->proof.journal)' in a
+assert 'zat_b107_evacuation_zaton' not in read('adapters/openxray16/stock_dynamic_reward_native.hpp')
+assert 'zat_a2_stalker_barmen_evacuation_asked' not in read('adapters/openxray16/stock_task_reward_source.hpp')
 assert 'if(!registry_effect_current()||!safe_callbacks()||!stock_story_queue_idle(*story)' in a
 assert 'metadata::exact_info_append(*before_passive_info,*now_info,d.give_info,primary_time,primary_end)' in a
 assert 'registry_expected_info=*now_info' in a and 'canonical_info_rows(*story)!=registry_expected_info' in a
@@ -32,7 +37,7 @@ assert '!script_dialogue::permits_commit(o.contact.script)' in w
 assert 'if(script_only(o.contact)&&(o.wallet||' in w
 assert 'script_dialogue::permits_commit(e.contact.script)' in w
 assert 'result.status!=nd::Status::committed&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f435048u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f435049u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

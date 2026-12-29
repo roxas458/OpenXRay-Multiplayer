@@ -17,7 +17,10 @@ namespace nr=native_guest_role;namespace census=native_agent_roster;
 using Clock=std::chrono::steady_clock;
 using Digest=checkpoint_transfer::Digest;
 constexpr auto period=std::chrono::milliseconds(200);
-constexpr std::size_t max_living=40;
+// Reuse part of the smaller compact life roster budget for more real
+// nearby NPCs on each authenticated observer scene. The prepared native
+// renderer already supports up to 64 living spatial rows.
+constexpr std::size_t max_living=48;
 // The production source has already validated each actual living row. Rank
 // only its bounded presentation subset, computing the same three-axis
 // squared distance exactly once per real recipient/row instead of on every
@@ -124,7 +127,8 @@ namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+nr::wire::size;
 constexpr std::size_t limit=checkpoint_transfer::packet_limit;
-static_assert(header+32+2+census::wire::limit+2+63+20+party_gadget::wire::host_width+2*2+2*44+max_living*30<=limit,
+constexpr auto max_living_pages=(max_living+npc_scene::page_size-1)/npc_scene::page_size;
+static_assert(header+32+2+census::wire::limit+2+63+20+party_gadget::wire::host_width+max_living_pages*(2+44)+max_living*30<=limit,
               "complete scene must fit the dedicated checkpoint packet bound");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='Y'&&(d[2]==1||d[2]==2||d[2]==3);}
 inline Bytes payload(const Frame& f){

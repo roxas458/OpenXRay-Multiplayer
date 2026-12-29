@@ -646,9 +646,10 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     return parity;
 }
 // Generic registry lane: use the loaded, vanilla, actor-first source graph
-// itself. No topic name is a whitelist. Unsupported Lua, multi-give,
-// disable-info, staged effects, random replies and hidden actions are not
-// silently converted to successful choices.
+// itself. No topic name is a whitelist. A complete terminal original
+// XML give-list and its possible original removal are shape-checked.
+// Unsupported Lua, staged effects, random replies and hidden actions
+// are never silently converted to successful choices.
 inline bool registry_source_topic(const Graph& g){
     if(g.generic_npc_opening||registry_start_id(g.id)||!g.topic_action.empty()||!std::all_of(g.conditions.begin(),g.conditions.end(),shared_world_condition_name)||has_silent_nodes(g))return false;
     const auto parity=roles(g);if(!parity)return false;
@@ -657,8 +658,8 @@ inline bool registry_source_topic(const Graph& g){
         if(active.count(n.id))return false;
         if(done.count(n.id))return true;
         active.insert(n.id);
-        if(n.finalizer||!n.action.empty()||!std::all_of(n.conditions.begin(),n.conditions.end(),shared_world_condition_name)||!n.disable.empty()||!n.more_info.empty()||
-           (!n.info.empty()&&!n.next.empty()&&(!parity->at(n.id)||!pure_closing_replies(g,n))))return false;
+        if(n.finalizer||!n.action.empty()||!std::all_of(n.conditions.begin(),n.conditions.end(),shared_world_condition_name)||
+           (info_effect(n)&&!n.next.empty()&&(!parity->at(n.id)||!pure_closing_replies(g,n))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
         active.erase(n.id);done.insert(n.id);return true;
     };
@@ -733,11 +734,22 @@ inline bool registry_source_frame(const Frame& f){
         // or ambiguous choice with an invented deterministic outcome.
         if(parity->at(n.id)&&!n.next.empty()&&std::count_if(n.next.begin(),n.next.end(),
             [&](const auto& reply){return f.eligible.count(reply)!=0;})!=1)return false;
-        if(n.info.empty())continue;
-        const auto present=f.info_reads.find(n.info);const auto effect=f.effects.find(n.id);
-        if(present==f.info_reads.end()||present->second||effect==f.effects.end())return false;
+        if(!info_effect(n))continue;
+        const auto& primary=n.info.empty()?n.disable:n.info;
+        const auto kind=n.info.empty()?tq::Kind::story_disable:(!n.disable.empty()?tq::Kind::story_replace:
+            (n.more_info.empty()?tq::Kind::story:tq::Kind::story_sequence));
+        const auto present=[&](const std::string& id,bool expected){
+            const auto row=f.info_reads.find(id);return row!=f.info_reads.end()&&row->second==expected;
+        };
+        const auto effect=f.effects.find(n.id);
+        if(effect==f.effects.end()||(!n.info.empty()&&!present(n.info,false))||
+           (!n.disable.empty()&&!present(n.disable,true)))return false;
         const auto& d=effect->second;
-        if(!tq::registry_pure_effect(d)||d.dialogue!=f.graph.id||d.phrase!=n.id||d.give_info!=n.info||d.have!=n.have||d.lacks!=n.lacks)return false;
+        if(!tq::registry_source_effect(d)||d.kind!=kind||d.dialogue!=f.graph.id||d.phrase!=n.id||
+           d.give_info!=primary||d.have!=n.have||d.lacks!=n.lacks||d.story_additions.size()!=n.more_info.size()||
+           (kind==tq::Kind::story_replace&&(!d.replacement||d.replacement->flag!=n.disable)))return false;
+        for(std::size_t i=0;i<n.more_info.size();++i)
+            if(!present(n.more_info[i],false)||d.story_additions[i].flag!=n.more_info[i])return false;
         ++expected_effects;
     }
     return reviewed_rows==f.reviewed.size()&&expected_effects==f.effects.size();
@@ -746,7 +758,7 @@ inline bool registry_source_frame(const Frame& f){
 // the mounted source has no NPC answer at all. The ordinary offer selects
 // that original node, and the same fresh transaction still has to commit.
 inline bool registry_terminal_member_effect(const Frame& f,const tq::Definition& effect,const std::string& selected){
-    if(!registry_source_frame(f)||!tq::registry_pure_effect(effect)||effect.dialogue!=f.graph.id)return false;
+    if(!registry_source_frame(f)||!tq::registry_source_effect(effect)||effect.dialogue!=f.graph.id)return false;
     const auto* node=f.graph.get(effect.phrase);const auto speakers=roles(f.graph);const auto actual=f.effects.find(effect.phrase);
     return node&&speakers&&speakers->at(node->id)&&f.eligible.count(node->id)&&node->next.empty()&&
         node->label==selected&&actual!=f.effects.end()&&tq::same_visit_definition(actual->second,effect);

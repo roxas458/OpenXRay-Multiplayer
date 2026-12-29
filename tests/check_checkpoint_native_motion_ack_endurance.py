@@ -28,3 +28,20 @@ require(read('net/src/native_guest_role_endpoint.inc'),'remote_native_motion::ac
 require(read('tests/native_guest_motion_input.cpp'),'brief reliable HOL stalls','rm::AckDisposition::stale','rm::AckDisposition::fresh',
         'rm::AckDisposition::invalid','classify_ack(overwritten','!rm::ack_fresh(ack_receive,ack_epoch,ack_receive)')
 print('CHECKPOINT_NATIVE_MOTION_ACK_ENDURANCE_SOURCE_OK exact fresh ACK only, stale ordered no-effect recovery, original issue age fence, live descriptor 10Hz')
+# The independently signed application lanes must consume only genuine
+# old owner proof, never treat an ordered retry as a successful role/ACK.
+ordered=core.split('template<class Ring>AckDisposition ordered_ack',1)[1].split('constexpr auto wish_period',1)[0]
+require(ordered,'classify_ack(wanted,latest,actual,first,last,confirmed,issued,now)',
+        'classified.kind==AckDisposition::invalid','wanted.sequence==confirmed','nm::exact_scope(wanted.scope,current->scope)',
+        'issued[classified.slot]','now-witness->at<source_ttl','classified.kind==AckDisposition::stale?AckDisposition::stale:AckDisposition::invalid')
+inventory=read('net/src/checkpoint_native_inventory_impl.inc')
+scope=inventory.split('AckDisposition checkpoint_ordered_ack',1)[1].split('bool checkpoint_inventory_stamp_current(',1)[0]
+require(scope,'row.phase!=checkpoint_transfer::Phase::complete','row.load.held()','checkpoint_motion_host_open(row,now)',
+        'checkpoint_pending_link_open(row,now)','checkpoint_actor_row_open(row,now)',
+        'observer_action::same(grant->binding(),lane.member)','row.pending_link->armed->same_lifetime(lane.lease)',
+        'wanted.scope.identity.member!=lane.member.player()','lane.first_issued_sequence,lane.feedback_sequence')
+assert 'lane.ack_at=' not in scope and 'lane.acknowledged=' not in scope
+require(read('tests/native_guest_motion_input.cpp'),'for(const int rtt : {180,200})for(unsigned guest=0;guest<3;++guest)',
+        'admit(stale,{},0)==rm::AckDisposition::stale','admit(next,{},0)==rm::AckDisposition::invalid',
+        'admit(next,next,next.sequence)==rm::AckDisposition::fresh','bad.scope.world+=2')
+print('ORDERED_APPLICATION_ACK_ENDURANCE_SOURCE_OK three independent owner histories, loss-aged request discard, no new authority')

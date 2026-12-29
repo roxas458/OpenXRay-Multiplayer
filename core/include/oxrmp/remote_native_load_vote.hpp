@@ -103,6 +103,14 @@ inline bool valid(const Frame& f){return bootstrap::wire::codec::token_ok(f.chec
     !(f.checkpoint==f.native)&&f.request&&f.serial&&nr::valid(f.ack)&&f.ack.op==nr::Op::acknowledge&&f.ack.scope.token==f.native&&
     (f.op==Op::state?valid(f.state):f.op==Op::answer&&valid_answer(f.state));}
 struct Prompt{std::uint64_t ticket;nr::Frame ack;};
+// The recipient's actual offered target/ticket, still unanswered. The
+// independently classified ordered ACK is supplied by the transport;
+// this identity test alone cannot establish consent or freshness.
+inline bool matches_prompt(const Prompt& prompt,const Frame& answer,const State& offered){
+    return valid(answer)&&answer.op==Op::answer&&valid(offered)&&prompt.ticket==offered.ticket&&
+        offered.ticket==answer.state.ticket&&offered.target==answer.state.target&&
+        offered.local==Choice::pending&&follows_ack(prompt.ack,answer.ack);
+}
 // An authenticated reply may arrive after another guest refused, the cohort
 // changed or the ballot expired. This is a discard receipt only: no old ACK
 // can create consent, revive the ballot, or open a stock loader.

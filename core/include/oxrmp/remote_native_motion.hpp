@@ -61,6 +61,23 @@ template<class Ring>AckDecision classify_ack(const nr::Frame& ack,const nr::Scop
     // to discard, never evidence of a role install or input permission.
     return floor!=UINT32_MAX&&ack.sequence<floor?AckDecision{AckDisposition::stale,0}:AckDecision{};
 }
+// Signed ordered application traffic can follow an ACK that the motion
+// handler legitimately discarded after expiry. Retain the application's
+// serial and settle it without native mutation; never promote an issued-
+// only ACK to current or renew an existing controller proof here.
+template<class Ring>AckDisposition ordered_ack(const nr::Frame& wanted,const std::optional<nr::Frame>& current,
+        const nr::Scope& latest,const nr::Solved& actual,std::uint32_t first,std::uint32_t last,
+        std::uint32_t confirmed,const Ring& issued,Clock::time_point now){
+    const auto classified=classify_ack(wanted,latest,actual,first,last,confirmed,issued,now);
+    if(classified.kind==AckDisposition::invalid)return AckDisposition::invalid;
+    if(current&&nr::valid(*current)&&current->op==nr::Op::acknowledge&&wanted.sequence==confirmed&&
+       wanted.sequence==current->sequence&&wanted.solved==current->solved&&nm::exact_scope(wanted.scope,current->scope)){
+        const auto& witness=issued[classified.slot];
+        if(witness&&witness->frame.sequence==wanted.sequence&&now>=witness->at&&now-witness->at<source_ttl)
+            return AckDisposition::fresh; // caller also checks actual receipt arrival freshness
+    }
+    return classified.kind==AckDisposition::stale?AckDisposition::stale:AckDisposition::invalid;
+}
 constexpr auto wish_period=std::chrono::milliseconds(50);
 constexpr auto subscribe_timeout=std::chrono::seconds(5);
 // Closed typed movement protocol. No arbitrary inner packet, stock packet,

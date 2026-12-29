@@ -54,14 +54,15 @@ inline constexpr std::string_view fallback=R"LUA(		if t == nil and k == 0 and se
 )LUA";
 inline constexpr int party_query_line=238; // original line 224 + fallback line 14
 // Exact original dynamic terminal flag, native task and literal reward.
-enum class RewardWorld{none,b14_one,b14_two};
+enum class RewardWorld{none,b14_one,b14_two,source_shared};
 struct RewardRule{
     std::string_view task,level,flag,money_text;std::uint32_t money; // maximum original finite amount
     unsigned completion_list{};std::string_view completion_flag{};RewardWorld on_complete=RewardWorld::none;
     // One exact original negative info branch and unconditional fallback.
     std::string_view absent_flag{},absent_text{};std::uint32_t absent_money{};
+    unsigned source_dependency{};
 };
-inline constexpr std::array<RewardRule,5> rewards{{
+inline constexpr std::array<RewardRule,9> rewards{{
     {"zat_b14_learn_about_strange_occurrence","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_one},
     {"zat_b14_learn_about_strange_occurrence_by_stalkers","zaton","zat_b14_give_item_linker","3000",3000,0,{},RewardWorld::b14_two},
     {"jup_b6_employ_stalkers","jupiter","jup_b6_employed_stalker_reward_taken","3000",3000},
@@ -69,7 +70,14 @@ inline constexpr std::array<RewardRule,5> rewards{{
     // Original task begins on Zaton but this completion dialogue is in
     // Jupiter, with Trapper. Do not equate LTX file region with live map.
     {"zat_b106_hunt_himera","jupiter","jup_b220_trapper_zaton_chimera_hunted_told","3000",3000,3,{},RewardWorld::none,
-        "zat_b106_one_hit","2000",2000}
+        "zat_b106_one_hit","2000",2000},
+    // Candidate structural source rows in the mounted original task tables.
+    // The following actually authored shared effects remain stock Lua on
+    // the host; only the real, once-earned personal cash is routed.
+    {"zat_b38_disappearance_stalkers","zaton","zat_b22_barmen_gave_reward","10000",10000,0,{},RewardWorld::source_shared,{},{},0,6},
+    {"zat_b38_den_of_the_bloodsucker_inform_stalkers","zaton","zat_b38_den_of_the_bloodsucker_complete","5000",5000,0,{},RewardWorld::source_shared,{},{},0,6},
+    {"jup_b212_jupiter_chimera_hunt","jupiter","jup_b212_jupiter_chimera_hunt_done","10000",10000,0,{},RewardWorld::source_shared,{},{},0,7},
+    {"jup_b209_hypotheses","jupiter","jup_b209_hypotheses_end","3000",3000,0,{},RewardWorld::source_shared,{},{},0,7}
 }};
 inline bool reward_flag(std::string_view id)noexcept{for(const auto& r:rewards)if(r.flag==id)return true;return false;}
 inline constexpr std::size_t reward_begin=9034,reward_end=9088; // original stock money invocation, line 249

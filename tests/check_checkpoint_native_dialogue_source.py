@@ -24,9 +24,9 @@ require(impl,'checkpoint_motion_host_open(row,now)','checkpoint_pending_link_ope
 ingress=section(impl,'bool checkpoint_dialogue_host_frame(','bool checkpoint_dialogue_guest_frame(')
 require(ingress,'packet.request!=row.native.request_serial','checkpoint_dialogue_verify(*grant,packet,true)',
         'packet.serial!=d.received+1','req.ack.scope.identity.member!=grant->binding().player()',
-        'nd::receipt_ack_follows(req.ack,*ack)','d.pending||d.inflight||d.response','packet.basis!=d.reply_serial',
+        'checkpoint_ordered_ack(row,req.ack,ack,now)','proof==remote_native_motion::AckDisposition::invalid','d.pending||d.inflight||d.response','packet.basis!=d.reply_serial',
         'req.ordinal!=d.seen+1','req.token!=before.token','req.row>=before.options.size()',
-        'checkpoint_dialogue_provider_current(row,now)','!nd::same_ack(req.ack,*ack)','Status::stale','d.pending=std::move(pending)')
+        'checkpoint_dialogue_provider_current(row,now)','proof!=remote_native_motion::AckDisposition::fresh','!nd::same_ack(req.ack,*ack)','Status::stale','d.pending=std::move(pending)')
 assert 'handle(' not in ingress and 'Accepted intent' not in ingress
 require(ep,'enable_checkpoint_native_dialogue_host','checkpoint_dialogue_owner(receipt,lease)',
         'checkpoint_dialogue_provider_current(*row,now)','now-pending.at>=rd::request_ttl','d.inflight=std::move(d.pending)',
@@ -46,3 +46,5 @@ require(read('net/src/checkpoint_native_inventory_endpoint.inc'),'p_->checkpoint
 require(read('tests/checkpoint_transfer_enet.cpp'),'primary.handle_checkpoint_native_dialogue(attached_receipt,*lease','calls==1','calls==2',
         'reader.take_checkpoint_native_dialogue_events','primary.take_checkpoint_native_dialogue_host_events')
 print('CHECKPOINT_NATIVE_DIALOGUE_SOURCE_OK signed OL exact real native role, bounded offered choice/receipt/speech, owner-frame callback and mutation fence')
+
+assert 'checkpoint_dialogue_guest_ack(now,false,false)' in impl and 'if(!nd::receipt_ack_follows(original.intent->ack,*ack))return true;' in impl

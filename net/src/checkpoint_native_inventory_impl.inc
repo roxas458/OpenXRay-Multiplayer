@@ -5,20 +5,36 @@ std::optional<native_guest_role::Frame> checkpoint_inventory_host_ack(const Chec
     const auto& lane=*row.control.lane;
     const auto* grant=checkpoint_host_grant(row);
     if(!grant||!observer_action::same(grant->binding(),lane.member)||!row.pending_link->armed->same_lifetime(lane.lease)||
-       !lane.acknowledged||now<lane.ack_at||(fresh&&now-lane.ack_at>=rm::source_ttl)||
+       !lane.acknowledged||now<lane.ack_at||now<lane.acknowledged->at||
+       (fresh&&!rm::ack_fresh(now,lane.acknowledged->at,lane.ack_at))||
        !(lane.acknowledged->frame.scope.token==lane.lease.offer().token)||!nr::follows(lane.acknowledged->frame.scope,lane.scope)||
        lane.acknowledged->frame.solved.role!=lane.solved.role)return {};
     auto ack=lane.acknowledged->frame;ack.op=nr::Op::acknowledge;
     return nr::valid(ack)?std::optional<native_guest_role::Frame>{ack}:std::nullopt;
 }
-std::optional<native_guest_role::Frame> checkpoint_inventory_guest_ack(Clock::time_point now,bool installed_current=true)const{
+std::optional<native_guest_role::Frame> checkpoint_inventory_guest_ack(Clock::time_point now,bool installed_current=true,bool fresh=true)const{
     namespace nr=native_guest_role;namespace rm=remote_native_motion;
     if(!checkpoint_motion_guest||!checkpoint_motion_guest_open(now)||!checkpoint_selected||!checkpoint_guest_grant()||checkpoint_load.held())return {};
     const auto& local=*checkpoint_motion_guest;
-    if(!local.feedback||!local.acknowledged||now<local.ack_at||now-local.ack_at>=rm::source_ttl||
+    if(!local.feedback||!local.acknowledged||now<local.ack_at||(fresh&&now-local.ack_at>=rm::source_ttl)||
        (installed_current&&!rm::same(*local.feedback,*local.acknowledged)))return {};
     auto ack=local.acknowledged->grant;ack.op=nr::Op::acknowledge;
     return nr::valid(ack)?std::optional<native_guest_role::Frame>{ack}:std::nullopt;
+}
+// Only classify an already authenticated packet. No new role, ACK or
+// permission can originate here, and all per-lane authority checks stay
+// in the provider/owner endpoints. A lagged request may only be settled.
+remote_native_motion::AckDisposition checkpoint_ordered_ack(const CheckpointPeer& row,const native_guest_role::Frame& wanted,
+        const std::optional<native_guest_role::Frame>& current,Clock::time_point now)const{
+    namespace rm=remote_native_motion;namespace nr=native_guest_role;
+    if(row.phase!=checkpoint_transfer::Phase::complete||!row.selected||row.load.held()||
+       !row.control.lane||!row.pending_link||!row.pending_link->armed||
+       !checkpoint_motion_host_open(row,now)||!checkpoint_pending_link_open(row,now)||!checkpoint_actor_row_open(row,now))return rm::AckDisposition::invalid;
+    const auto& lane=*row.control.lane;const auto* grant=checkpoint_host_grant(row);
+    if(!grant||!observer_action::same(grant->binding(),lane.member)||!row.pending_link->armed->same_lifetime(lane.lease)||
+       wanted.scope.identity.member!=lane.member.player())return rm::AckDisposition::invalid;
+    return rm::ordered_ack(wanted,current,lane.scope,lane.solved,lane.first_issued_sequence,lane.feedback_sequence,
+        lane.acknowledged?lane.acknowledged->frame.sequence:0,lane.issued,now);
 }
 bool checkpoint_inventory_stamp_current(const CheckpointPeer& row,Clock::time_point now)const{
     namespace ri=remote_native_inventory;namespace nr=native_guest_role;
@@ -64,12 +80,12 @@ CheckpointPeer* checkpoint_inventory_owner(const checkpoint_transfer::NativeRece
 }
 bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inventory::Frame& packet,Clock::time_point now){
     namespace ri=remote_native_inventory;namespace na=native_guest_action;namespace nr=native_guest_role;
-    const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_inventory_host_ack(row,now,false);
-    if(!grant||!ack||!row.selected||packet.op!=ri::Op::intent||!(packet.checkpoint==row.selected->offer.token)||
-       !(packet.native==ack->scope.token)||packet.request!=row.native.request_serial||!checkpoint_inventory_verify(*grant,packet,true))return false;
+    const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_inventory_host_ack(row,now);
+    if(!grant||!row.selected||packet.op!=ri::Op::intent||!(packet.checkpoint==row.selected->offer.token)||packet.request!=row.native.request_serial||!checkpoint_inventory_verify(*grant,packet,true))return false;
     auto& inv=row.inventory;const auto& req=*packet.intent;
-    if(inv.received==UINT64_MAX||packet.serial!=inv.received+1||req.ack.scope.identity.member!=grant->binding().player()||
-       !nr::follows(req.ack.scope,ack->scope)||req.ack.solved.role!=ack->solved.role||req.ack.sequence>ack->sequence)return false;
+    const auto proof=checkpoint_ordered_ack(row,req.ack,ack,now);
+    if(proof==remote_native_motion::AckDisposition::invalid||inv.received==UINT64_MAX||
+       packet.serial!=inv.received+1||req.ack.scope.identity.member!=grant->binding().player())return false;
     if(inv.pending||inv.inflight||inv.response)return false;
     if(req.ordinal){if(inv.seen==UINT32_MAX||req.ordinal!=inv.seen+1)return false;inv.seen=req.ordinal;}
     // A signed zero-ordinal read-only subscription may refresh a completed
@@ -78,7 +94,7 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
     CheckpointInventoryPeer::Pending p{packet,inv.published.value_or(na::Outcome{}),now,inv.published_box_edition};
     // A valid signed but stale request is only a definite no-effect outcome.
     // The local native provider is never invoked by this receive function.
-    if(!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
+    if(proof!=remote_native_motion::AckDisposition::fresh||!ack||!na::same_ack(req.ack,*ack)||!checkpoint_inventory_stamp_current(row,now)||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&(checkpoint_dialogue_blocks_inventory(row,now)||(checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row))))||
        (req.ordinal&&req.verb!=na::Verb::refresh_weapon&&row.gift.busy())||
        (req.ordinal&&ri::source_action(req.verb)&&(!p.box_edition||inv.stamp->box_edition!=p.box_edition))||
@@ -91,7 +107,7 @@ bool checkpoint_inventory_host_frame(CheckpointPeer& row,const remote_native_inv
 }
 bool checkpoint_inventory_guest_frame(const remote_native_inventory::Frame& packet,Clock::time_point now){
     namespace ri=remote_native_inventory;namespace na=native_guest_action;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_inventory_guest_ack(now,false);
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_inventory_guest_ack(now,false,false);
     if(!grant||!ack||!checkpoint_selected||packet.op!=ri::Op::receipt||!(packet.checkpoint==checkpoint_selected->offer.token)||
        !(packet.native==ack->scope.token)||packet.request!=checkpoint_native.request_serial||!checkpoint_inventory_verify(*grant,packet,false))return false;
     auto& inventory=checkpoint_motion_guest->inventory;
@@ -101,7 +117,9 @@ bool checkpoint_inventory_guest_frame(const remote_native_inventory::Frame& pack
        (packet.result->value.native_discharge&&packet.result->value.native_discharge<=inventory.last_discharge)||
        !ri::follows(*inventory.pending->intent,*packet.result,inventory.reply?inventory.reply->value:na::Outcome{}))return false;
     if(packet.result->value.native_discharge)inventory.last_discharge=packet.result->value.native_discharge;
-    inventory.reply=*packet.result;inventory.received=packet.serial;inventory.received_at=now;inventory.pending.reset();return true;
+    inventory.reply=*packet.result;inventory.received=packet.serial;
+    inventory.received_at=checkpoint_inventory_guest_ack(now,false)?now:Clock::time_point{};
+    inventory.pending.reset();return true;
 }
 bool service_checkpoint_inventory(const ENetEvent& e,const std::uint8_t* d,std::size_t n){
     const auto packet=remote_native_inventory::wire::decode(d,n);
@@ -122,6 +140,10 @@ bool flush_checkpoint_inventory(ENetPeer* peer,CheckpointPeer& row,const remote_
     const auto ack=checkpoint_inventory_host_ack(row,now);if(!ack)return true;
     if(inv.sent==UINT64_MAX||!row.selected)return false;
     const auto& original=inv.response->request.frame;
+    // A discarded preceding OR ACK can name a newer exact issue than the
+    // last confirmed ACK. Keep the final result until an actual new role ACK
+    // reaches that floor instead of failing follows() and disconnecting.
+    if(!native_guest_dialogue::receipt_ack_follows(original.intent->ack,*ack))return true;
     auto value=inv.response->value;
     if(value.status==na::Status::denied&&!value.inventory_known&&checkpoint_inventory_stamp_current(row,now)){
         value=inv.stamp->value;value.status=na::Status::denied; // genuine newer readback, not a local success

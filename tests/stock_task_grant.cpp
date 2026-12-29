@@ -1,5 +1,6 @@
 #include "stock_task_grant.hpp"
 #include "stock_task_grant_row.hpp"
+#include "stock_task_reward_source.hpp"
 #include <iostream>
 using namespace oxrmp;
 namespace g=stock_task_grant;
@@ -16,6 +17,17 @@ int main(){
     CHECK(!g::authored_row("{+flag} idle %=give_task(demo) +unfenced%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} idle %=give_task(demo) =anything%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} idle %=give_task(other)%","flag","demo","sr_idle"));
+    namespace reward_src=stock_dynamic_reward::source;
+    const stock_task_party::RewardRule reward_probe{"demo","here","done","1000",1000,0,{},stock_task_party::RewardWorld::source_shared,{},{},0,6};
+    const std::string source="[demo]\nstoryline=false\nreward_money=1000\ncondlist_0={+done}complete\non_complete=%+finished =inc_counter(counter)%\n";
+    const auto parsed=reward_src::recipe(source,reward_probe);
+    CHECK(parsed&&parsed->world_effects.size()==2&&parsed->world_effects[0].flag&&parsed->world_effects[1].name=="inc_counter");
+    CHECK(!reward_src::recipe(source+"reward_item=demo_item\n",reward_probe));
+    CHECK(!reward_src::recipe(source+"condlist_1={+other}complete\n",reward_probe));
+    CHECK(!reward_src::recipe(source+"on_complete=%=unreviewed_script()%\n",reward_probe));
+    CHECK(!reward_src::effects("%=give_money(1000)%"));
+    CHECK(!reward_src::effects("%=inc_faction_goodwill_to_actor(stalker:99999)%"));
+    CHECK(!reward_src::effects("%=give_treasure(foo:)%"));
     int actor{},manager{},registry{},old{},body{},other{};
     const g::Scope scope{{{{1,2},{3,4}},7,19,3,&actor,&registry},&manager,2,0};
     g::Snapshot before{scope,{{"finished_before",&old,10,QuestPhase::completed}}};

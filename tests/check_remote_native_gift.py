@@ -17,13 +17,13 @@ assert sum("d[0]=='O'&&d[1]=='P'&&d[2]==1" in p.read_text(encoding="utf-8") for 
 net=read("net/src/checkpoint_native_gift_impl.inc")
 ordered(net,"grant.sign","ra::Direction::host_to_guest","ra::Direction::guest_to_host","grant.verify",
         "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",
-        "checkpoint_gift_verify(*grant,*f,true)","f->serial!=state.received+1","row.bag_edition.published",
+        "checkpoint_gift_verify(*grant,*f,true)","f->serial!=state.received+1","checkpoint_ordered_ack(row,f->ack,ack,now)","row.bag_edition.published","proof!=remote_native_motion::AckDisposition::fresh",
         "pub->matches(f->choice.basis,f->choice.edition,now)","pub->source.valid()",
         "rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)","checkpoint_load_vote_blocks(row)",
         "state.pending=CheckpointGiftPeer::Pending{{*f,pub->source},now}",
-        "checkpoint_inventory_guest_ack","checkpoint_gift_verify(*grant,*f,false)",
+        "checkpoint_inventory_guest_ack(now,false,false)","checkpoint_gift_verify(*grant,*f,false)",
         "f->reply_to!=state.pending->serial","f->choice==state.pending->choice","state.result=f->status",
-        "local.bag_edition.mirror.withdraw()","flush_checkpoint_gift","state.response","checkpoint_gift_send")
+        "local.bag_edition.mirror.withdraw()","flush_checkpoint_gift","state.response","if(!remote_native_bag::follows(original.ack,*ack))return true;","checkpoint_gift_send")
 ep=read("net/src/checkpoint_native_gift_endpoint.inc")
 ordered(ep,"checkpoint_inventory_owner(receipt,lease,false)","state.pending.reset()","checkpoint_inventory_host_ack","now-pending.at>=rg::ttl",
         "checkpoint_load_vote_blocks(*row)","state.inflight=request","handle(pending.accepted)",

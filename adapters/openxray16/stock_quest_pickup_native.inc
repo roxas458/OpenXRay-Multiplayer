@@ -44,6 +44,48 @@ bool CGameObject::OXRMP_StockQuestPickupUseCallback()noexcept{
     }catch(...){return false;}
 }
 
+
+// Observe the actual configured actor callback that stock InventoryBox invokes
+// after local child detach. The private stock script supplies its prototype;
+// no callback or quest code is copied into or executed by this inspection.
+bool CGameObject::OXRMP_StockQuestBoxTakeCallback()noexcept{
+    namespace cs=oxrmp::ground_native::cop_supply;
+    try{
+        auto* binder=GetScriptBinderObject();
+        if(!binder||!binder->m_object||binder->m_object!=OXRMP_ExistingLuaGameObject()||
+           &binder->m_object->object()!=this||!m_callbacks||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+        const auto it=m_callbacks->find(GameObject::eInvBoxItemTake);
+        if(it==m_callbacks->end()||!it->second)return false;
+        const auto& fn=it->second.OXRMP_CallbackFunctor();const auto& receiver=it->second.OXRMP_CallbackReceiver();
+        auto* vm=GEnv.ScriptEngine->lua();
+        if(!vm||lua_gethook(vm)||!fn.is_valid()||fn.interpreter()!=vm||!receiver.is_valid()||receiver.interpreter()!=vm)return false;
+        const auto leaf=oxrmp::stock_alife_condition::detail::mounted_slice(oxrmp::ground_native::cop_host_credit::inputs[5],4894,4929);
+        if(!leaf)return false;
+        struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+        if(!scratch.vm)return false;
+        const auto code=std::string("return function(self,box,item)")+*leaf;
+        if(luaL_loadbuffer(scratch.vm,code.data(),code.size(),"=oxrmp_stock_box_take_shape")||lua_pcall(scratch.vm,0,1,0))return false;
+        const auto expected=cs::code(scratch.vm,1,0);if(!expected)return false;
+        struct Probe{CScriptBinderObject* binder;const luabind::object* fn;const luabind::object* receiver;const cs::Bytes* expected;bool ok;};
+        Probe p{binder,&fn,&receiver,&*expected,false};const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+        lua_gc(vm,LUA_GCSTOP,0);
+        const auto result=lua_cpcall(vm,[](lua_State* l)->int{
+            auto* p=static_cast<Probe*>(lua_touserdata(l,1));if(!p||!lua_checkstack(l,48))return 0;
+            p->fn->push(l);const auto actual=cs::code(l,lua_gettop(l),0);
+            if(!actual||*actual!=*p->expected||!cs::environment(l,lua_gettop(l),"bind_stalker"))return 0;
+            lua_settop(l,1);p->receiver->push(l);const auto receiver=lua_gettop(l);
+            const auto* cls=cs::klass(l,"bind_stalker","actor_binder");
+            p->ok=cls&&cs::exact_instance(l,receiver,cls,"actor_binder")&&
+                luabind::get_back_reference(l,p->binder)&&lua_rawequal(l,receiver,-1);return 0;
+        },&p);
+        lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);return !result&&p.ok;
+    }catch(...){return false;}
+}
+
+// Defined by the pinned original inventory UI. It transfers one existing
+// child, following the original reject/take packet and callback order.
+void move_item_from_to(u16,u16,u16);
+
 namespace oxrmp::stock_quest_pickup {
 namespace {
 namespace geom=resident::reach_geometry;
@@ -52,7 +94,7 @@ using Source=Offer;
 struct Pending {
     Source source;const void* level{};const void* server{};const void* registry{};
     std::uint64_t scene{},load{},epoch{};lifetime::Mark role;
-    Clock::time_point deadline;bool failed{};
+    Clock::time_point deadline;bool failed{},box_callback{};
 };
 std::optional<Pending>& active(){static thread_local std::optional<Pending> p;return p;}
 bool same_scene(const Pending& p){
@@ -159,6 +201,198 @@ bool package_lineage(CPda& obj,const CGameTask& task){
         original_surge_task::cop_resource(tasks.alias,tasks.path,tasks.pin)&&
         trace::observe_registered_pair(GEnv.ScriptEngine->lua(),section,obj.ID(),true)==trace::Pair::matched;
 }
+
+// The supplied stock task deliberately has no map marker while searching
+// the key crates. These literal child/box pairs come from the original
+// spawn_object_in calls, not from arbitrary requests or the nearest marker.
+struct BoxRule{const char* alias;const char* section;CLASS_ID cls;bool flagged;unsigned stage;};
+constexpr BoxRule box_rules[]{
+    {"zat_b12_key_1_box","zat_b12_key_1",CLSID_DEVICE_PDA,true,1},
+    {"zat_b12_key_1_box","zat_b12_documents_1",xray::make_clsid("S_PDA   "),true,1},
+    {"zat_b12_key_1_box","zat_b12_documents_2",xray::make_clsid("S_PDA   "),true,1},
+    {"zat_b12_key_2_box","zat_b12_key_2",CLSID_DEVICE_PDA,true,2},
+    {"zat_b12_key_2_box","zat_b12_documents_2",xray::make_clsid("S_PDA   "),true,2},
+    {"zat_b57_gas_box","zat_b57_gas",xray::make_clsid("S_PDA   "),false,3}
+};
+const CGameTask* gas_task(){
+    if(!g_actor||!g_actor->HasInfo("zat_b57_den_of_the_bloodsucker_search_gas_give")||
+       g_actor->HasInfo("zat_b57_actor_has_gas")||g_actor->HasInfo("zat_b57_den_of_the_bloodsucker_place_gas_give")||
+       g_actor->HasInfo("zat_b57_den_of_the_bloodsucker_twist_vintil_give")||
+       g_actor->HasInfo("zat_b57_den_of_the_bloodsucker_wait_destroy_give")||
+       g_actor->HasInfo("zat_b57_den_of_the_bloodsucker_tell_stalkers_about_destroy_lair_give")||
+       g_actor->HasInfo("zat_b38_den_of_the_bloodsucker_complete"))return nullptr;
+    auto& registry=ai().alife().registry(static_cast<CGameTaskRegistry*>(nullptr));
+    const auto* rows=stock_quest::owner_rows(registry);
+    if(!rows||rows->size()>journal_rows_max||rows!=Level().GameTaskManager().OXRMP_TaskRows())return nullptr;
+    const CGameTask* root=nullptr;std::set<const CGameTask*> visited;
+    for(const auto& row:*rows){
+        if(!row.game_task||row.task_id!=row.game_task->m_ID||!visited.insert(row.game_task).second)return nullptr;
+        if(row.task_id.c_str()&&!std::strcmp(row.task_id.c_str(),"zat_b38_den_of_the_bloodsucker_inform_stalkers")&&
+           row.game_task->GetTaskState()==eTaskStateInProgress){
+            if(root)return nullptr;root=row.game_task;
+        }
+    }
+    return root;
+}
+bool pinned_box_sources(){
+    namespace cop=original_surge_task::cop;
+    constexpr cop::NamedPin files[]{
+        {"misc\quest_items.ltx",{29903,{{0xdb,0x17,0x47,0x33,0xe7,0x28,0x24,0xc3,0x13,0x56,0xa0,0x2f,0xc1,0xb7,0xab,0x36,0xac,0xd0,0x4d,0x48}},UINT64_C(0xbce1fd27ec8fca7d)}},
+        {"misc\items.ltx",{19529,{{0xce,0x27,0x13,0xf0,0xbe,0xa1,0x44,0xc0,0xa0,0xc8,0xc9,0x8d,0xd1,0x0c,0x9f,0xf8,0x40,0xa2,0xfd,0x9a}},UINT64_C(0x9528362da0fd8854)}},
+        {"scripts\zaton\zat_b12_item_spawner.ltx",{1108,{{0x9d,0xe7,0x5a,0x53,0x44,0xf2,0x04,0xf1,0x2a,0xdb,0x54,0x6a,0x1c,0x5c,0x22,0x8c,0x23,0xee,0xef,0xf2}},UINT64_C(0xe68b5db16b8cc6ea)}},
+        {"scripts\zaton\zat_b12_conteiner.ltx",{2594,{{0x3f,0x38,0x8a,0x21,0x89,0xac,0xf3,0xc8,0xa5,0xb8,0x4a,0x6b,0x1a,0xaa,0x8d,0x45,0x19,0x2e,0xd6,0xb3}},UINT64_C(0xacdfde0425899e91)}},
+        {"scripts\zaton\zat_b12_quest_line.ltx",{707,{{0xa2,0x31,0x84,0xbb,0xb5,0x19,0xdc,0xc8,0x6a,0x4c,0xab,0xc0,0x60,0xc9,0xbc,0xbe,0xc3,0x4d,0x73,0x71}},UINT64_C(0x3655579fac1595d)}}
+    };
+    if(!xr_FS||FS.m_Flags.test(CLocatorAPI::flNeedRescan))return false;
+    const auto& task=stock_task_party::dependencies[6];
+    if(!original_surge_task::cop_resource(task.alias,task.path,task.pin))return false;
+    for(const auto& file:files)if(!original_surge_task::cop_resource("$game_config$",file.name,file.pin))return false;
+    return true;
+}
+bool rule_stage(const BoxRule& rule){
+    // Opening the physical gas container is the real original two-lock
+    // script. Neither this lane nor the pickup event executes that script,
+    // consumes keys, changes a flag, opens/reveals a box or spawns an item.
+    return rule.stage==3?g_actor->HasInfo("zat_b12_conteiner_open")&&g_actor->HasInfo("zat_b12_actor_have_keys"):
+        !g_actor->HasInfo("zat_b12_conteiner_open")&&g_actor->HasInfo(rule.stage==1?"zat_b12_item_1_spawned":"zat_b12_item_2_spawned");
+}
+bool original_quest_box(CInventoryBox& obj,const CSE_ALifeInventoryBox& entity,bool after_locks){
+    namespace cs=ground_native::cop_supply;namespace box=ground_native::cop_box;
+    if(!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread()||!box::no_treasure(obj.ID())||
+       !obj.OXRMP_StockQuestPickupUseCallback())return false;
+    auto* vm=GEnv.ScriptEngine->lua();auto* binder=obj.GetScriptBinderObject();const auto prototype=box::installed();
+    if(!vm||lua_gethook(vm)||!prototype||!binder||!binder->m_object||
+       binder->m_object!=obj.OXRMP_ExistingLuaGameObject()||&binder->m_object->object()!=&obj)return false;
+    struct Probe{CInventoryBox* obj;const CSE_ALifeInventoryBox* entity;const box::Original* prototype;bool after_locks,ok;};
+    Probe p{&obj,&entity,&*prototype,after_locks,false};const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);
+    const auto result=lua_cpcall(vm,[](lua_State* l)->int{
+        auto* p=static_cast<Probe*>(lua_touserdata(l,1));if(!p||!lua_checkstack(l,128))return 0;
+        const auto* cls=cs::klass(l,"se_item","se_invbox");
+        if(!cls||!luabind::get_back_reference(l,p->entity)||!cs::exact_instance(l,lua_gettop(l),cls,"se_invbox")||
+           !cs::no_secret(l,lua_gettop(l)))return 0;
+        lua_settop(l,1);auto* binder=p->obj->GetScriptBinderObject();
+        const auto* binder_cls=cs::klass(l,"bind_physic_object","generic_physics_binder");
+        if(!binder_cls||!luabind::get_back_reference(l,binder)||!box::native_relcase(l,lua_gettop(l),binder_cls,*p->prototype))return 0;
+        lua_settop(l,1);
+        if(!luabind::get_back_reference(l,binder)||!cs::exact_instance(l,lua_gettop(l),binder_cls,"generic_physics_binder"))return 0;
+        const int userdata=lua_gettop(l);
+        if(box::inert_storage(l,userdata,p->obj->ID(),binder->m_object,true)){p->ok=true;return 0;}
+        // Some installations bind the gas box to the original final
+        // ph_idle@open scheme itself, not just an inert inventory box
+        // behind a separate door. Accept that exact no-on_use final row.
+        lua_settop(l,userdata);if(!p->after_locks)return 0;
+        lua_getfenv(l,userdata);const int own=lua_gettop(l);
+        if(!lua_istable(l,own)||!box::bool_field(l,own,"initialized",true)||
+           !box::absent(l,own,"box_items")||!box::absent(l,own,"particle")||
+           !cs::raw_member(l,own,"st")||!cs::plain(l,lua_gettop(l)))return 0;
+        const int storage=lua_gettop(l);
+        if(!cs::module(l,"db")||!cs::raw_member(l,lua_gettop(l),"storage")||!cs::plain(l,lua_gettop(l)))return 0;
+        lua_pushinteger(l,p->obj->ID());lua_rawget(l,-2);
+        if(!lua_rawequal(l,-1,storage)||!box::string_field(l,storage,"active_section","ph_idle@open")||
+           !box::string_field(l,storage,"active_scheme","ph_idle")||!box::absent(l,storage,"overrides")||
+           !cs::raw_member(l,storage,"ini")||lua_type(l,-1)!=LUA_TUSERDATA||lua_objlen(l,-1)!=sizeof(luabind::detail::object_rep))return 0;
+        const auto* rep=luabind::detail::get_instance(l,lua_gettop(l));
+        auto* cfg=rep?static_cast<CScriptIniFile*>(rep->get_instance(luabind::detail::registered_class<CScriptIniFile>::id).first):nullptr;
+        if(!cfg||!cfg->section_exist("ph_idle@open")||cfg->line_count("ph_idle@open")!=3||
+           !cfg->line_exist("ph_idle@open","nonscript_usable")||!cfg->r_bool("ph_idle@open","nonscript_usable")||
+           !cfg->line_exist("ph_idle@open","tips")||!cfg->r_string("ph_idle@open","tips")||
+           std::strcmp(cfg->r_string("ph_idle@open","tips"),"zat_b12_conteiner_open")||
+           !cfg->line_exist("ph_idle@open","on_info")||cfg->line_exist("ph_idle@open","on_use"))return 0;
+        p->ok=true;return 0;
+    },&p);
+    lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);return !result&&p.ok;
+}
+std::optional<std::vector<BoxChild>> child_roster(CInventoryBox& box,const CSE_ALifeInventoryBox& entity){
+    if(box.m_items.size()>128||entity.children.size()!=box.m_items.size())return {};
+    std::vector<BoxChild> rows;std::set<u16> ids;
+    const auto& sim=ai().alife();
+    for(const auto id:box.m_items){
+        auto* item=smart_cast<CInventoryItem*>(Level().Objects.net_Find(id));
+        auto* server=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+        if(!ids.insert(id).second||!id||id==UINT16_MAX||!item||!server||server!=sim.objects().object(id,true)||
+           server->ID!=id||server->ID_Parent!=box.ID()||!server->attached()||server->owner!=entity.owner||
+           !server->m_bOnline||!server->m_bALifeControl||server->m_alife_simulator!=&sim||!server->children.empty()||
+           item->object().ID()!=id||item->object().H_Parent()!=&box||item->m_pInventory||
+           !item->object().getReady()||item->object().getDestroy()||item->object().object_removed()||
+           std::count(entity.children.begin(),entity.children.end(),id)!=1)return {};
+        rows.push_back({Level().Objects.net_Find(id),server,id,item->object().spawn_time()});
+    }
+    std::sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+    return rows;
+}
+std::optional<Source> box_aimed(CInventoryBox& box,CSE_ALifeCreatureActor& host,const geom::Eye& eye){
+    namespace trace=stock_story_life_condition::contact_trace;
+    const auto* task=gas_task();if(!task||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"zaton")||!geom::in_range(eye,box.Position())||
+       !ground_native::host_ruck_write_available()||typeid(box)!=typeid(CInventoryBox)||!box.Local()||!box.is_spawned()||
+       !box.getReady()||box.getDestroy()||box.object_removed()||!box.getVisible()||!box.getEnabled()||!box.Visual()||
+       box.H_Parent()||box.in_use()||box.closed()||!box.can_take()||!box.nonscript_usable()||!box.ID()||box.ID()==UINT16_MAX||
+       ground_native::managed_box_locked(&box)||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return {};
+    const auto cls=box.GetClassId();
+#ifdef OXRMP_SCRIPT_PAIR_WITNESS_PRESENT
+    if(cls!=xray::make_clsid("S_INVBOX")||!g_object_factory||
+       !g_object_factory->OXRMP_MatchesScriptPair(cls,"CInventoryBox","se_item.se_invbox","inventory_box_s"))return {};
+#else
+    return {};
+#endif
+    const auto& sim=ai().alife();auto* entity=dynamic_cast<CSE_ALifeInventoryBox*>(Level().Server->ID_to_entity(box.ID()));
+    if(!entity||typeid(*entity)==typeid(CSE_ALifeInventoryBox)||
+       !campaign_native::host_world_row(entity,host.owner,sim.objects().object(box.ID(),true),ai().game_graph(),
+           box.ID(),box.cNameSect().c_str(),box.story_id(),Level().name().c_str())||
+       entity->m_tClassID!=cls||entity->m_alife_simulator!=&sim||!entity->m_bALifeControl||!entity->m_bOnline||
+       !entity->m_can_take||entity->m_closed||sim.graph().level().object(box.ID(),true)!=entity||
+       Level().Objects.net_Find(box.ID())!=&box)return {};
+    const auto& inv=g_actor->inventory();
+    if(inv.GetOwner()!=static_cast<CInventoryOwner*>(g_actor)||inv.m_all.size()>1024||!ground_native::exact_stock_ruck_places(inv))return {};
+    auto current=child_roster(box,*entity);if(!current||current->empty())return {};
+    auto* vm=GEnv.ScriptEngine->lua();const BoxRule* chosen=nullptr;CPda* item=nullptr;
+    CSE_ALifeItemPDA* server=nullptr;
+    for(const auto& rule:box_rules){
+        if(!rule_stage(rule)||trace::observe_registered_pair(vm,rule.alias,box.ID(),true)!=trace::Pair::matched)continue;
+        CPda* candidate=nullptr;CSE_ALifeItemPDA* row=nullptr;
+        for(const auto& child:*current){
+            auto* obj=smart_cast<CPda*>(Level().Objects.net_Find(child.id));
+            if(!obj||!obj->cNameSect().c_str()||std::strcmp(obj->cNameSect().c_str(),rule.section))continue;
+            if(candidate)return {};candidate=obj;row=dynamic_cast<CSE_ALifeItemPDA*>(Level().Server->ID_to_entity(child.id));
+        }
+        if(!candidate)continue;
+        bool carried=false;for(const auto* local:inv.m_all){
+            if(!local||local->object().ID()==candidate->ID()||!local->object().cNameSect().c_str())return {};
+            if(!std::strcmp(local->object().cNameSect().c_str(),rule.section))carried=true;
+        }
+        if(carried)continue; // the original may contain two copies of documents_2
+        chosen=&rule;item=candidate;server=row;break; // each press transfers one exact existing child
+    }
+    if(!chosen||!item||!server||!pinned_box_sources()||!original_quest_box(box,*entity,chosen->stage==3)||
+       !g_actor->OXRMP_StockQuestBoxTakeCallback())return {};
+    const auto id=item->ID();const auto* section=chosen->section;
+    if(typeid(*item)!=typeid(CPda)||((typeid(*server)==typeid(CSE_ALifeItemPDA))!=(chosen->cls==CLSID_DEVICE_PDA))||
+       item->GetClassId()!=chosen->cls||server->m_tClassID!=chosen->cls||!server->s_name.c_str()||std::strcmp(server->s_name.c_str(),section)||
+       !pSettings->section_exist(section)||!pSettings->line_exist(section,"class")||pSettings->r_clsid(section,"class")!=chosen->cls||
+       !pSettings->line_exist(section,"quest_item")||pSettings->r_bool(section,"quest_item")!=chosen->flagged||
+       bool(item->IsQuestItem())!=chosen->flagged||!pSettings->line_exist(section,"can_trade")||pSettings->r_bool(section,"can_trade")||
+       item->CanTrade()||!item->CanTake()||item->is_helper_item()||item->GetDropManual()||item->CanPlayScriptFunction()||
+       !item->IsOff()||!item->Local()||!item->is_spawned()||item->getVisible()||item->getEnabled()||!item->Visual()||
+       server->m_original_owner!=item->GetOriginalOwnerID()||server->m_story_id!=item->story_id()||
+       !passive_ini(item->spawn_ini())||!passive_ini(server->m_ini_file)||
+       sim.graph().level().object(id,true)||!inv.CanTakeItem(item)||!item->OXRMP_StockQuestPickupUseCallback()||
+       !original_passive_pda(*item,*server))return {};
+    if(chosen->stage==3&&trace::observe_registered_pair(vm,section,id,true)!=trace::Pair::matched)return {};
+#ifdef OXRMP_SCRIPT_PAIR_WITNESS_PRESENT
+    if(chosen->cls==xray::make_clsid("S_PDA   ")&&!g_object_factory->OXRMP_MatchesScriptPair(chosen->cls,"CPda","se_item.se_pda","obj_pda_s"))return {};
+#endif
+    // Require exactly one original source parent and no alias ownership,
+    // not merely a local inventory view. No duplicate or quest copy is created.
+    unsigned parents=0;const auto& rows=sim.objects().objects();if(rows.size()>UINT16_MAX)return {};
+    for(const auto& row:rows){const auto* other=row.second;if(!other||other->ID!=row.first)return {};
+        const auto n=std::count(other->children.begin(),other->children.end(),id);
+        if(n&&(n!=1||other!=entity||++parents!=1))return {};
+    }
+    if(parents!=1)return {};
+    current->erase(std::remove_if(current->begin(),current->end(),[&](const auto& child){return child.id==id;}),current->end());
+    return Source{static_cast<CGameObject*>(g_actor),static_cast<CGameObject*>(item),&host,server,task,nullptr,id,item->spawn_time(),section,
+        task->m_ID.c_str(),task->m_ReceiveTime,chosen->flagged,BoxSource{static_cast<CGameObject*>(&box),entity,box.ID(),box.spawn_time(),std::move(*current)}};
+}
 std::optional<Source> aimed(CActor& guest){
     auto* host=ground_native::host_ruck_anchor();
     if(!host||!g_actor||&guest==g_actor||!guest.g_Alive()||!g_actor->g_Alive()||g_actor->IsTalking()||g_actor->IsTrading()||
@@ -173,6 +407,7 @@ std::optional<Source> aimed(CActor& guest){
     collide::rq_result direct{};
     if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,direct,&guest)||!direct.O||
        !std::isfinite(direct.range)||direct.range<0.f||direct.range>3.f)return {};
+    if(auto* box=smart_cast<CInventoryBox*>(direct.O))return box_aimed(*box,*host,eye);
     auto* obj=smart_cast<CPda*>(direct.O);
     if(!obj||typeid(*obj)!=typeid(CPda)||!geom::in_range(eye,obj->Position())||!obj->CanTake()||
        obj->is_helper_item()||obj->GetDropManual()||obj->CanPlayScriptFunction()||!obj->IsOff()||
@@ -238,6 +473,40 @@ bool checkpoint_blocked()noexcept{
 std::optional<Offer> offer(CActor& guest)noexcept{
     try{return checkpoint_blocked()?std::nullopt:aimed(guest);}catch(...){return {};}
 }
+
+// Reborrow box identity even after a delayed remove. Do not retain native
+// pointers across the stock event queue or across a load/level replacement.
+CInventoryBox* pending_box(const Pending& p,CSE_ALifeInventoryBox*& entity){
+    if(!p.source.box||!same_scene(p))return nullptr;
+    const auto& expected=*p.source.box;
+    auto* box=smart_cast<CInventoryBox*>(Level().Objects.net_Find(expected.id));
+    entity=dynamic_cast<CSE_ALifeInventoryBox*>(Level().Server->ID_to_entity(expected.id));
+    if(!box||!entity||static_cast<CGameObject*>(box)!=expected.object||entity!=expected.entity||
+       box->spawn_time()!=expected.spawn||entity!=ai().alife().objects().object(expected.id,true)||
+       entity->ID!=expected.id||box->getDestroy()||box->object_removed()||!box->getReady()||
+       box->closed()||!box->can_take()||!box->in_use()||entity->m_closed||!entity->m_can_take||
+       box->H_Parent()||entity->ID_Parent!=UINT16_MAX)return nullptr;
+    return box;
+}
+bool box_locked(const CInventoryBox* box)noexcept{
+    try{const auto& p=active();return box&&p&&p->source.box&&same_scene(*p)&&
+        static_cast<const CGameObject*>(box)==p->source.box->object&&box->ID()==p->source.box->id&&box->spawn_time()==p->source.box->spawn;}
+    catch(...){return false;}
+}
+void box_taken(CInventoryBox& box,CGameObject* item)noexcept{
+    auto& p=active();if(!p||!p->source.box||p->source.box->object!=static_cast<CGameObject*>(&box))return;
+    try{
+        CSE_ALifeInventoryBox* entity=nullptr;
+        if(p->failed||pending_box(*p,entity)!=&box||!item||p->source.item!=item||item->ID()!=p->source.id||
+           item->spawn_time()!=p->source.spawn||item->H_Parent()||
+           std::count(box.m_items.begin(),box.m_items.end(),p->source.id)||p->box_callback){
+            p->failed=true;return;
+        }
+        // Only InventoryBox::OnEvent, AFTER the exact original
+        // take_item_from_box callback returned, may set this receipt.
+        p->box_callback=true;
+    }catch(...){p->failed=true;}
+}
 bool begin(CActor& guest,const lifetime::Mark& role,const Offer& offered)noexcept{
     try{
         if(checkpoint_blocked()||!role.alive())return false;
@@ -246,13 +515,18 @@ bool begin(CActor& guest,const lifetime::Mark& role,const Offer& offered)noexcep
             managed_scripted_emission::native_load_serial(),native::connection_epoch(),role,Clock::now()+std::chrono::seconds(5),false};
         if(!same_scene(p))return false;
         active()=p; // latch before the real original ownership request
-        ::Game().SendPickUpEvent(g_actor->ID(),source->id);
+        if(source->box){
+            auto* box=smart_cast<CInventoryBox*>(Level().Objects.net_Find(source->box->id));
+            if(!box||static_cast<CGameObject*>(box)!=source->box->object||box->in_use()){active().reset();return false;}
+            box->set_in_use(true); // original box callback must run, like the stock loot UI
+            ::move_item_from_to(source->box->id,g_actor->ID(),source->id);
+        }else ::Game().SendPickUpEvent(g_actor->ID(),source->id);
         return true;
     }catch(...){if(active()&&active()->role.same(role)){active()->failed=true;return true;}return false;}
 }
 bool owns(const lifetime::Mark& role)noexcept{return active()&&active()->role.same(role);}
 void fault(const lifetime::Mark& role)noexcept{if(owns(role))active()->failed=true;}
-void destroying(CGameObject& obj)noexcept{auto& p=active();if(p&&(p->source.item==&obj||p->source.actor==&obj))p->failed=true;}
+void destroying(CGameObject& obj)noexcept{auto& p=active();if(p&&(p->source.item==&obj||p->source.actor==&obj||(p->source.box&&p->source.box->object==&obj)))p->failed=true;}
 Result observe(const lifetime::Mark& role)noexcept{
     auto& pending=active();if(!pending||!pending->role.same(role))return Result::fault;
     auto& p=*pending;const auto fail=[&]{p.failed=true;return Result::fault;};
@@ -267,6 +541,19 @@ Result observe(const lifetime::Mark& role)noexcept{
            entity!=ai().alife().objects().object(p.source.id,true)||entity->owner!=host->owner)return fail();
         // Stock reject/take packet may still be in the local event queue.
         // Never re-send it and never count CSE transfer alone as a receipt.
+        CInventoryBox* box=nullptr;CSE_ALifeInventoryBox* box_entity=nullptr;
+        if(p.source.box){
+            box=pending_box(p,box_entity);
+            if(!box||box_entity->owner!=host->owner)return fail();
+            // The real original UI sends reject first, then take. Local
+            // detach and server attach may arrive on different owner frames.
+            if(entity->ID_Parent!=p.source.box->id&&entity->ID_Parent!=UINT16_MAX&&entity->ID_Parent!=g_actor->ID())return fail();
+            if(item->H_Parent()&&item->H_Parent()!=box&&item->H_Parent()!=g_actor)return fail();
+            if(entity->ID_Parent!=g_actor->ID()||item->H_Parent()!=g_actor)return Result::pending;
+            if(!p.box_callback)return fail(); // never claim completion from CSE alone
+            const auto remaining=child_roster(*box,*box_entity);
+            if(!remaining||*remaining!=p.source.box->remaining)return fail();
+        }
         if(entity->ID_Parent==UINT16_MAX){
             if(item->H_Parent()||item->m_pInventory)return fail();return Result::pending;
         }
@@ -285,6 +572,7 @@ Result observe(const lifetime::Mark& role)noexcept{
         if(parents!=1)return fail();
         // Canonical stock item is now in actor0; original on-item-take
         // callbacks and subsequent original dialogue predicates own progress.
+        if(box){box->set_in_use(false);if(box->in_use())return fail();}
         pending.reset();return Result::delivered;
     }catch(...){return fail();}
 }
@@ -297,6 +585,8 @@ bool owns(const lifetime::Mark&)noexcept{return false;}
 Result observe(const lifetime::Mark&)noexcept{return Result::fault;}
 void fault(const lifetime::Mark&)noexcept{}
 void destroying(CGameObject&)noexcept{}
+bool box_locked(const CInventoryBox*)noexcept{return false;}
+void box_taken(CInventoryBox&,CGameObject*)noexcept{}
 bool checkpoint_blocked()noexcept{return false;}
 }
 #endif

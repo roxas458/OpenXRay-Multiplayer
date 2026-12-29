@@ -1,7 +1,7 @@
 # Canonical guest NPC renderer liveness and local resource catalog
 
 The guest still renders only its exact current canonical host-visible NPC
-birth/model/life rows, never independent stock NPC simulation. The same OV12
+birth/model/life rows, never independent stock NPC simulation. The same OV18
 complete membership and one-way birth/death fence applies before creating or
 updating any of these detached models.
 
@@ -58,3 +58,19 @@ an unknown model in a complete catalogue can trigger a fresh actual census
 after ten seconds. Before any detached model allocation the current exact
 hash and installed virtual file are rechecked. This is local visual recovery
 only, not new world object, script, physics or interaction authority.
+
+## Bounded online census expansion
+OV18 carries a complete atomic life roster with 512 exact incarnation slots,
+up from 256, including the last retired life in each occupied historical slot.
+Four-byte records contain the entire 30-bit monotonically issued token and
+two state bits. A full roster consumes 2048 bytes for rows (2147 with its fixed
+header), versus 2304 bytes previously. The native managed scene remains within
+its existing signed packet ceiling, and still picks a bounded presentation
+subset nearest each actual admitted recipient; the nearby presentation limit increases from 40 to 48 per recipient, still
+within the prepared renderer’s 64-living-object limit. All NPC authority, identity and lifecycle checks remain mandatory.
+Above the new complete census cap, a partial scan is still incomplete, never an
+invented complete roster. The legacy multi-page scene also keeps a bounded
+longer assembly interval and per-page reliable queue gate for dense zones.
+The packed format and expanded slot mapping require matching builds; old clients
+cannot safely share roster generations. Windows and real campaign tests remain
+required.

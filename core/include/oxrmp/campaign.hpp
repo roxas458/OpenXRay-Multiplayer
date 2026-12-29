@@ -7,13 +7,22 @@
 #include <optional>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace oxrmp {
 // Host observations and guest mirrors last one level session. IDs are local
 // content fingerprints/incarnation tokens, never remote engine object handles.
-constexpr std::size_t max_campaign_agents=256, max_campaign_quests=128;
+constexpr std::size_t max_campaign_agents=512, max_campaign_quests=128;
 constexpr std::size_t max_campaign_objectives=32, campaign_batch_size=5, campaign_quest_batch_size=4;
+// A complete online roster now fits 512 native incarnation tokens in the
+// existing packet budget. Incarnations are exact monotonically issued IDs,
+// NOT hashes or local native handles. At exhaustion a new birth is refused;
+// do not truncate a wide token or resurrect a previous lifetime.
+inline constexpr std::uint64_t max_campaign_agent_token=(UINT64_C(1)<<30)-1;
+constexpr bool valid_campaign_agent_token(std::uint64_t token) noexcept {
+    return token&&token<=max_campaign_agent_token;
+}
 // IDs are full incarnation tokens, never a reusable object handle. Within
 // each bounded stream slot, a larger token supersedes all previous lifetimes.
 constexpr std::size_t campaign_agent_slot(std::uint64_t token) noexcept {
@@ -30,6 +39,22 @@ inline std::uint64_t campaign_level_id(std::string_view adapter) noexcept {
 }
 enum class AgentKind:std::uint8_t { stalker=1,mutant=2 };
 enum class AgentLife:std::uint8_t { alive=1,dead=2,retired=3 };
+// Shared life receipt layout: upper two bits hold the exact terminal state,
+// lower thirty bits hold the *entire* issued incarnation. Zero and unused
+// life bits are invalid, even for an otherwise structurally complete packet.
+namespace packed_agent_life {
+constexpr std::size_t width=4;
+using Row=std::pair<std::uint64_t,AgentLife>;
+inline std::optional<std::uint32_t> encode(const Row& row)noexcept{
+    if(!valid_campaign_agent_token(row.first)||row.second<AgentLife::alive||row.second>AgentLife::retired)return {};
+    return static_cast<std::uint32_t>(row.first)|(static_cast<std::uint32_t>(row.second)<<30);
+}
+inline std::optional<Row> decode(std::uint32_t packed)noexcept{
+    const Row row{packed&max_campaign_agent_token,static_cast<AgentLife>(packed>>30)};
+    return encode(row)?std::optional<Row>(row):std::nullopt;
+}
+}
+
 struct AgentState {
     std::uint64_t id=0,section=0,level=0;
     std::uint32_t revision=0;
@@ -52,7 +77,7 @@ struct QuestState {
 };
 
 inline bool valid_agent(const AgentState& s) noexcept {
-    if(!s.id || !s.section || !s.level || !s.revision ||
+    if(!valid_campaign_agent_token(s.id) || !s.section || !s.level || !s.revision ||
        (s.kind!=AgentKind::stalker && s.kind!=AgentKind::mutant) ||
        (s.life!=AgentLife::alive && s.life!=AgentLife::dead && s.life!=AgentLife::retired) ||
        s.health>1000 || (s.life==AgentLife::alive)!=(s.health!=0) ||

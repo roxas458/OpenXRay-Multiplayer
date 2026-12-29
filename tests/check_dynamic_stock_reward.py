@@ -58,3 +58,53 @@ if args.private_input:
   assert 'jup_b220_trapper_zaton_chimera_hunted_told' in jupiter and 'jup_b220_trapper_zaton_chimera_hunted' in jupiter
 
 print('PASS: exact native stock dynamic reward origin, root completion, once-only actual member settlement and checkpoint fence (source only)')
+
+
+# Source-backed literal cash lane. The original shared effects are checked
+# from the installed LTX and live Lua shape, but still dispatched only by
+# CRandomTask.task_complete / CGeneralTask.give_reward.
+source_header=r('adapters/openxray16/stock_task_reward_source.hpp')
+for token in ['recipe(std::string_view file','rows.count("reward_item")','rows["storyline"]!="false"','shared_call(effect)',
+              '"inc_faction_goodwill_to_actor"','"give_treasure"','"inc_counter"','row.second.find("}complete")']:
+ assert token in source_header,token
+for token in ['current_recipe(const Rule& rule)','mounted_current(dep.alias,dep.path,dep.pin)','source_callbacks(*parsed)',
+              'sole_completion(vm','actual_task_ini(vm,active,task,rule,recipe)','recipe.done_effects','recipe.world_effects',
+              'g_actor->get_money()!=p.story_money','g_actor->get_money()==claim()->plan.story_money']:
+ assert token in n,token
+assert 'stock_task_reward_source.hpp' in patch and 'if((registry_effect&&!tq::registry_pure_effect(d))||' in t
+assert 'stock_dynamic_reward::prepare(selected,*view,*s,proof)' in t
+if args.private_input:
+ import xml.etree.ElementTree as ET
+ with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
+  rows=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\d+)",\d+,0,\{\},RewardWorld::source_shared,\{\},\{\},0,([678])\}',a)
+  assert len(rows)==4
+  simple=0
+  for task,level,flag,money,dep in rows:
+   path='configs/misc/tm_'+{'6':'zaton','7':'jupiter','8':'pripyat'}[dep]+'.ltx'
+   text=archive.read(path).decode('cp1251')
+   section=re.split(r'^ *\[',text.split('['+task+']',1)[1],maxsplit=1,flags=re.M)[0]
+   cfg={key.strip():re.sub(r'\s+','',value.partition(';')[0]) for key,value in re.findall(r'^\s*([^=\s]+)\s*=(.*)$',section,re.M)}
+   assert cfg['storyline']=='false' and cfg['reward_money']==money and 'reward_item' not in cfg
+   assert cfg['condlist_0']=='{+'+flag+'}complete' and cfg['on_complete'].startswith('%') and cfg['on_complete'].endswith('%')
+   effects=cfg['on_complete'][1:-1]
+   while effects:
+    m=re.match(r'(\+[A-Za-z0-9_]+|=(?:inc_faction_goodwill_to_actor|give_treasure|inc_counter)\([A-Za-z0-9_:]+\))',effects)
+    assert m,task
+    effects=effects[len(m[0]):]
+   paths=[p for p in archive.namelist() if '/gameplay/dialogs' in p and p.endswith('.xml')]
+   eligible=False
+   for xml in paths:
+    try: tree=ET.fromstring(archive.read(xml))
+    except (ET.ParseError,LookupError):continue
+    for phrase in tree.iter('phrase'):
+     if [node.text for node in phrase.findall('give_info')]==[flag] and not phrase.findall('action') and not phrase.findall('disable_info'):
+      eligible=True
+   simple+=int(eligible)
+  assert simple>=1
+ with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
+  for name,sha in [('xr_effects.script','ac7e43d9d290e4cd3c7af131eb66b0f8f9a9aa63'),
+                   ('game_relations.script','7f2f91c5ebb85694e341597a8f8582a8d9e3b3c6'),
+                   ('treasure_manager.script','c3330d34f6fc9e4d15b107c8ba00d436aae84d4c')]:
+   assert hashlib.sha1(archive.read('scripts/'+name)).hexdigest()==sha
+ print('PRIVATE_COP_CASH_SOURCE_OK',len(rows),'additional authored cash-root candidates;',simple,'pure single-flag dialogue path(s)')
+print('PASS: private authored shared effects + sole completion + live merged task ini + exactly once personal cash')

@@ -720,7 +720,7 @@ class Scene final {
     void observe_lifecycle(const npc_scene::View& rows,const native_combat::View& combat,
                            const visual_overlay::Frame* actions,const std::shared_ptr<const corpse_pose::Received>& corpses,
                            bool supported,const native_agent_roster::View& canonical){
-        // Once this exact native link/offer has received OV12, do not fall
+        // Once this exact native link/offer has received OV18, do not fall
         // back to sparse visuals on temporary source/role withdrawal. An
         // incomplete receipt hides NPCs but cannot erase their life history.
         roster_required_=roster_required_||supported;
@@ -1167,6 +1167,7 @@ public:
 private:
     std::optional<std::vector<const ISpatial*>> collect_registered_rows()const{
         namespace sr=guest_actor::scene_rows;
+        static_assert(remote_live_scene::max_living<=sr::max_native_living,"managed scene fits the native living renderer");
         static_assert(sr::max_rows>=sr::max_native_living+visual_overlay::max_rows+corpse_pose::max_rows+
             1+observer_scene::max_others+ground_loot::max_drops+native_world_props::max_rows,"complete bounded native spatial budget");
         sr::Inventory<const ISpatial*> owned;

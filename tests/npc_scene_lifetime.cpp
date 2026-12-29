@@ -82,7 +82,7 @@ int main() {
     // Only a new native map/link owner resets the lifetime book.
     life={};CHECK(life.observe(old.id,LifePhase::living));
 
-    // OV12 complete/incomplete and expiry: exact canonical life is needed
+    // OV18 complete/incomplete and expiry: exact canonical life is needed
     // after negotiation, but legacy peers still have the shared local fence.
     CHECK(life.visible(old.id,LifePhase::living,false,{}));
     CHECK(!life.visible(old.id,LifePhase::living,true,{})); // absent or incomplete

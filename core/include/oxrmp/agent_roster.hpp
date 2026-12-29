@@ -12,12 +12,12 @@ struct Frame {
     bool complete{};
     List rows{};
 };
-inline constexpr std::size_t header=31,max_packet=header+9*max_campaign_agents;
+inline constexpr std::size_t header=31,width=packed_agent_life::width,max_packet=header+width*max_campaign_agents;
 inline bool valid(const Frame& f){
     if(!f.level||!(f.epoch&1u)||!f.revision||f.rows.size()>max_campaign_agents||(!f.complete&&!f.rows.empty()))return false;
     std::uint64_t last=0;std::bitset<max_campaign_agents> used;
     for(const auto& row:f.rows){
-        if(row.first<=last||(row.second!=AgentLife::alive&&row.second!=AgentLife::dead))return false;
+        if(!packed_agent_life::encode(row)||row.first<=last||(row.second!=AgentLife::alive&&row.second!=AgentLife::dead))return false;
         const auto slot=campaign_agent_slot(row.first);if(used.test(slot))return false;
         used.set(slot);last=row.first;
     }

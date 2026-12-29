@@ -180,6 +180,29 @@ int main(){
     CHECK(rm::classify_ack(actual_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,105,retained,ack_receive).kind==rm::AckDisposition::stale);
     auto forged_ack=actual_ack;++forged_ack.solved.step;CHECK(rm::classify_ack(forged_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive).kind==rm::AckDisposition::invalid);
     forged_ack=actual_ack;++forged_ack.scope.identity.birth;CHECK(rm::classify_ack(forged_ack,latest_issue.frame.scope,latest_issue.frame.solved,101,110,0,retained,ack_receive).kind==rm::AckDisposition::invalid);
+    // Ordered OH/OI/OL/OP traffic shares the actual post-OR proof.
+    // Test independently issued histories for three guests; one owner's
+    // expired, unconfirmed or foreign proof cannot affect the other two.
+    for(const int rtt : {180,200})for(unsigned guest=0;guest<3;++guest){
+        auto ring=retained;
+        for(auto& slot:ring)if(slot)slot->frame.scope.identity.member[0]+=guest;
+        const auto top=ring[110%ring.size()]->frame;
+        auto stale=ring[103%ring.size()]->frame;stale.op=nr::Op::acknowledge;
+        auto next=ring[109%ring.size()]->frame;next.op=nr::Op::acknowledge;
+        const auto now=ack_epoch+std::chrono::milliseconds(700+rtt/2+200);
+        const auto admit=[&](const nr::Frame& wanted,const std::optional<nr::Frame>& confirmed,std::uint32_t floor){
+            return rm::ordered_ack(wanted,confirmed,top.scope,top.solved,101,110,floor,ring,now);
+        };
+        CHECK(admit(stale,{},0)==rm::AckDisposition::stale);
+        CHECK(admit(stale,stale,stale.sequence)==rm::AckDisposition::stale);
+        CHECK(admit(next,{},0)==rm::AckDisposition::invalid); // issued-only, not an actual role ACK
+        CHECK(admit(next,next,next.sequence)==rm::AckDisposition::fresh);
+        CHECK(admit(stale,next,next.sequence)==rm::AckDisposition::stale); // settle without re-execution
+        auto bad=stale;++bad.scope.identity.member[0];CHECK(admit(bad,next,next.sequence)==rm::AckDisposition::invalid);
+        bad=stale;bad.scope.world+=2;CHECK(admit(bad,next,next.sequence)==rm::AckDisposition::invalid);
+        bad=stale;++bad.solved.step;CHECK(admit(bad,next,next.sequence)==rm::AckDisposition::invalid);
+        bad=next;++bad.sequence;++bad.sequence;CHECK(admit(bad,next,next.sequence)==rm::AckDisposition::invalid);
+    }
     auto overwritten=retained[101%retained.size()]->frame;overwritten.op=nr::Op::acknowledge;
     ++latest_issue.frame.sequence;++latest_issue.frame.solved.step;++latest_issue.frame.scope.actor_sequence;++latest_issue.frame.scope.game_sequence;
     latest_issue.at=ack_epoch+std::chrono::milliseconds(1000);retained[111%retained.size()]=latest_issue;
@@ -226,7 +249,7 @@ int main(){
     native_bytes[3]=9;CHECK(!rm::wire::decode(native_bytes.data(),native_bytes.size()));
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
     // Check the production capped prefix against the old complete sort,
-    // including distance ties across all 256 rows, widely separated party
+    // including distance ties across all 512 rows, widely separated party
     // centers and coordinate extrema. The complete input must not change.
     {
         npc_scene::Rows dense;

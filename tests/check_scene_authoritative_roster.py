@@ -1,4 +1,4 @@
-"""Read-only check of the actual native renderer's exact OV12 life boundary."""
+"""Read-only check of the actual native renderer's exact OV18 life boundary."""
 from pathlib import Path
 r=Path(__file__).resolve().parents[1]
 track=(r/'core/include/oxrmp/scene_motion.hpp').read_text()
@@ -29,5 +29,5 @@ clear=view[view.index('void clear_presentation()'):view.index('bool native_safe(
 assert 'roster_required_' not in clear and 'roster_.reset()' not in clear
 scope=view[view.index('void clear(){',view.index('class Scene final')):view.index('bool apply_camera(')]
 assert 'roster_required_=false' in scope and 'roster_.reset()' in scope
-assert 'OV12 complete/incomplete' in test
+assert 'OV18 complete/incomplete' in test
 print('SCENE_AUTHORITATIVE_ROSTER_SOURCE_OK complete fresh host membership gates native living/death/corpse; no sparse fallback after negotiation, no separate A-Life')

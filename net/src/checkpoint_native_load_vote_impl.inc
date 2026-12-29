@@ -108,13 +108,27 @@ bool service_checkpoint_load_vote(const ENetEvent& event,const std::uint8_t* d,s
             const auto closed=vote.ballot.report(*member);
             if(closed.phase==rv::Phase::declined||closed.phase==rv::Phase::cancelled){
                 const auto retained=checkpoint_dialogue_host_ack(row,now,false);
-                if(retained&&rv::closed_answer(*peer.first_prompt,*packet,closed,*retained)){
+                if(retained&&rv::closed_answer(*peer.first_prompt,*packet,closed,*retained)&&
+                   checkpoint_ordered_ack(row,packet->ack,checkpoint_dialogue_host_ack(row,now),now)!=remote_native_motion::AckDisposition::invalid){
                     peer.received=packet->serial;return true;
                 }
             }
         }
         const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!ack||!row.control.lane||!rv::confirmed_answer(row.control.lane->confirmed_acks,packet->ack,*ack,now))return false;
+        if(!ack||!row.control.lane||!rv::confirmed_answer(row.control.lane->confirmed_acks,packet->ack,*ack,now)){
+            // The same ordered vote may have followed a genuine ACK that
+            // expired in transit. Consume its transport serial only. A
+            // stale yes/no never consents, executes, or changes any choice.
+            if(checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale)return false;
+            if(packet->state.ticket<vote.ballot.ticket()){peer.received=packet->serial;return true;}
+            if(!member||!peer.first_prompt)return false;
+            const auto offered=vote.ballot.report(*member);
+            if(!rv::matches_prompt(*peer.first_prompt,*packet,offered))return false;
+            if(offered.phase==rv::Phase::voting){
+                if(!vote.ballot.cancel(offered.ticket))return false;
+            }else if(offered.phase!=rv::Phase::declined&&offered.phase!=rv::Phase::cancelled)return false;
+            peer.received=packet->serial;return true;
+        }
         if(packet->state.ticket<vote.ballot.ticket()){peer.received=packet->serial;return true;} // old authentic answer cannot affect new ticket
         if(!member||packet->state.ticket!=vote.ballot.ticket()||!(packet->state.target==vote.ballot.target()))return false;
         if(vote.ballot.report().phase==rv::Phase::voting&&!vote.ballot.answer(*member,packet->state,now))return false;
@@ -123,7 +137,7 @@ bool service_checkpoint_load_vote(const ENetEvent& event,const std::uint8_t* d,s
         peer.received=packet->serial;return true;
     }
     if(event.peer!=remote||packet->op!=rv::Op::state||!checkpoint_motion_guest||!checkpoint_selected)return false;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!(packet->checkpoint==checkpoint_selected->offer.token)||packet->request!=checkpoint_native.request_serial||
        !rv::campaign_target(checkpoint_selected->offer.target,packet->state.target)||
        !rv::follows_ack(packet->ack,*ack)||!grant->verify(ra::Direction::host_to_guest,packet->serial,payload.data(),payload.size(),packet->tag))return false;

@@ -157,7 +157,7 @@ bool Endpoint::submit_checkpoint_native_inventory(const native_guest_role::Local
         if(!view||!ri::available(verb,*view)||!p_->checkpoint_selected)return false;
         auto& inv=p_->checkpoint_motion_guest->inventory;const auto now=Clock::now();
         const auto ack=p_->checkpoint_inventory_guest_ack(now);const auto* grant=p_->checkpoint_guest_grant();
-        if(!ack||!grant||inv.pending||!inv.reply||!inv.received||inv.sent==UINT64_MAX||inv.ordinal==UINT32_MAX||
+        if(!ack||!grant||inv.pending||!inv.reply||!inv.received||inv.received_at==Clock::time_point{}||inv.sent==UINT64_MAX||inv.ordinal==UINT32_MAX||
            (verb!=na::Verb::refresh_weapon&&(p_->checkpoint_dialogue_blocks_inventory_guest(now)||(p_->checkpoint_load_vote_blocks_guest()||p_->checkpoint_sleep_blocks_guest())||p_->checkpoint_motion_guest->gift.busy()))||
            (inv.ordinal&&(now<inv.action_sent_at||now-inv.action_sent_at<std::chrono::milliseconds(150))))return false;
         ri::Frame packet{ri::Op::intent,p_->checkpoint_selected->offer.token,ack->scope.token,p_->checkpoint_native.request_serial,inv.sent+1,inv.received};

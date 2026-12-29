@@ -1304,7 +1304,11 @@ std::optional<std::set<std::string>> registry_paid_completion_flags(){
             if(path!="misc\\tm_zaton.ltx"&&path!="misc\\tm_jupiter.ltx"&&path!="misc\\tm_pripyat.ltx")continue;
             const auto text=stock_dynamic_reward::detail::mounted_current(dep.alias,dep.path,dep.pin);if(!text)return {};
             const auto flags=stock_registry_xml::paid_completion_flags(*text);
-            out.insert(flags.begin(),flags.end());++observed;
+            out.insert(flags.begin(),flags.end());
+            // A removed negative condition can also settle a stock paid
+            // task. Fence it before admitting any grouped story mutation.
+            const auto removals=stock_registry_xml::paid_removal_flags(*text);
+            out.insert(removals.begin(),removals.end());++observed;
         }
         if(observed==3)return out;
         return {};
@@ -1607,9 +1611,38 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
                     // tasks/scripts/articles/unlocks. A symbolic flag must
                     // likewise have its actual stock catalogue absence and
                     // real empty data witness, never a peer-proposed name.
-                    const auto absent_flag=sd::info_predicate(*known,frame.info_reads,d->give_info,false);
-                    if(!absent_flag||!*absent_flag||!d->story_info||!d->story_info->unlocks.empty()||
-                       !paid_flags||paid_flags->count(d->give_info)||!tq::registry_pure_effect(*d))continue;
+                    const auto expected=[&](const std::string& flag,bool present){
+                        const auto checked=sd::info_predicate(*known,frame.info_reads,flag,present);return checked&&*checked;
+                    };
+                    if(!paid_flags||!tq::registry_source_effect(*d)||
+                       !expected(d->give_info,d->kind==Kind::story_disable))continue;
+                    if(tq::registry_pure_effect(*d)){
+                        if(paid_flags->count(d->give_info)){
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE) && defined(OXRMP_NATIVE_GUEST_HOST_BODY_FIXTURE)
+                        // A paid stock completion is not an ordinary info
+                        // append. Admit only its exact original active root,
+                        // live source and independently available member wallet.
+                        const auto selected=stock_dynamic_reward::select(d->give_info,*view);
+                        if(selected.ambiguous||!selected.rule||!d->story_additions.empty()||!gb->custody||
+                           !gb->wallet_settlement||!remote_wallet_read||!remote_dialogue_receipt||!remote_dialogue_receipt->live()||
+                           !observer_action::same(remote_dialogue_receipt->member(),s->member)||
+                           !stock_dynamic_reward::prepare(selected,*view,*s,proof)||
+                           !personal_currency::native::managed_observed_wallet_available(ticket,witness,*s,proof,*gb->custody,{},
+                               MintReward{"task_manager.task_complete",selected.rule->money,false,false},*remote_wallet_read))continue;
+#else
+                        continue;
+#endif
+                        }
+                    }else{
+                        // The whole ordered list and original optional
+                        // removal must be independently present/absent as
+                        // required and outside any paid completion predicate.
+                        if(paid_flags->count(d->give_info)||(d->replacement&&
+                           (!expected(d->replacement->flag,true)||paid_flags->count(d->replacement->flag))))continue;
+                        if(std::any_of(d->story_additions.begin(),d->story_additions.end(),[&](const auto& addition){
+                            return !expected(addition.flag,false)||paid_flags->count(addition.flag);
+                        }))continue;
+                    }
                 }
                 if(direct_info){
                     d->info_action=InfoAction{n.action,shape->info_give->id,shape->info_give->returned,shape->info_give->disable};
@@ -1901,7 +1934,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     for(const auto& prefix:d.grant_prefix)extra_reward_flag=extra_reward_flag||check_extra(prefix.flag);
     if(extra_reward_flag||dynamic_selected.ambiguous){gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
     if(dynamic_selected.rule){
-        if(registry_effect||d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
+        if((registry_effect&&!tq::registry_pure_effect(d))||d.kind!=Kind::story||d.reward||d.item_payment||d.info_action||d.close_member_first||!remote_bag_read||!remote_wallet_read||
            !remote_dialogue_receipt||!remote_dialogue_receipt->live()||!v->proof.bags.guest.custody||!v->proof.bags.guest.wallet_settlement){
             gate().deny_unstarted(receipt);return Status::personal_effect_unavailable;}
         const auto own=read_actor(ticket,witness);const MintReward payout{"task_manager.task_complete",dynamic_selected.rule->money,false,false};
@@ -2176,6 +2209,7 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
         quarantine(receipt);return Status::requires_recovery;
     }
     if(d.outcome_source&&(!stock_story_queue_idle(*story)||!(canonical_info_rows(*story)==before_outcome_info)||!exclusive.clean()))return outcome_preflight_failure();
+    if(registry_effect&&!registry_pure_effect(d)&&!registry_effect_current())return outcome_preflight_failure();
     if(d.kind==Kind::story_sequence||d.conjunction_source){
         // Same stock OnReceiveInfo override as TransferInfo(true), exact
         // single accepted direct-local stock owner. No redundant queued
@@ -2510,6 +2544,13 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     }
     if(d.outcome_source&&(!expected_outcome_info||!(canonical_info_rows(*story)==expected_outcome_info)||
        !current_outcome_sources(d,*story,true))){quarantine(receipt);return Status::requires_recovery;}
+    // The existing ordered sequence/replacement lanes seal every real
+    // INFO_DATA row, not just its flag set. Use that exact final expected
+    // vector for the source-registered receipt, never a new snapshot.
+    if(registry_effect){
+        if(d.kind==Kind::story_sequence)registry_expected_info=expected_sequence_info;
+        else if(d.kind==Kind::story_replace||d.kind==Kind::story_disable)registry_expected_info=expected_removed_info;
+    }
     if(registry_effect&&(!registry_expected_info||canonical_info_rows(*story)!=registry_expected_info||
        !registry_task_sources_installed()||
        (!registry_rule&&(!v->registry_frame||!registry_xml_installed(v->registry_frame->registry_source)))||
@@ -2524,16 +2565,21 @@ Status execute(Inspection* v,const guest_story::Book::Ticket& ticket,const guest
     // later task evaluation. No guest payment has occurred in this choice.
     if(dynamic_claim&&!stock_dynamic_reward::arm(std::move(*dynamic_claim),*after,*scope)){
         quarantine(receipt);return Status::requires_recovery;}
-    // This witness is armed only after Gate accepted a source-proven single
-    // stock info append. Its later task ID will come from the original LTX
+    // These witnesses are armed only after Gate accepted the source-proven
+    // original ordered stock info appends. Its later task ID will come from the original LTX
     // scheduler and the host's actual task registry, never the network.
-    if(v->registry_frame&&registry_expected_info&&!registry_expected_info->empty()&&registry_pure_effect(d)){
-        const auto& accepted=registry_expected_info->back();
-        if(accepted.first==d.give_info){
+    if(v->registry_frame&&registry_expected_info&&!registry_expected_info->empty()&&
+       (registry_pure_effect(d)||registry_source_effect(d))&&d.kind!=Kind::story_disable){
+        const auto accepted_flag=[&](const std::string& flag){
+            const auto accepted=std::find_if(registry_expected_info->begin(),registry_expected_info->end(),
+                [&](const auto& row){return row.first==flag;});
+            if(accepted==registry_expected_info->end())return;
             const auto& witness=v->proof.scope;
             stock_task_grant::arm_guest_flag({after->context,witness.member,witness.peer,witness.lease,
-                witness.actor_life,witness.scene_life,witness.owner_life},accepted.first,accepted.second);
-        }
+                witness.actor_life,witness.scene_life,witness.owner_life},accepted->first,accepted->second);
+        };
+        accepted_flag(d.give_info);
+        for(const auto& addition:d.story_additions)accepted_flag(addition.flag);
     }
 
 #endif

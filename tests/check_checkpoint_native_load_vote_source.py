@@ -65,3 +65,8 @@ require(state,'std::optional<remote_native_load_vote::Prompt> first_prompt')
 terminal=impl.split('if(member&&peer.first_prompt',1)[1].split('const auto ack=checkpoint_dialogue_host_ack',1)[0]
 assert 'peer.received=packet->serial;return true;' in terminal and 'ballot.answer(' not in terminal
 require(wire,'decision.kind==rm::AckDisposition::fresh','rm::ConfirmedAck{ack,issued->at,now}')
+
+stale=impl.split('if(!ack||!row.control.lane||!rv::confirmed_answer',1)[1].split('if(vote.ballot.report().phase==rv::Phase::voting',1)[0]
+require(stale,'checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale',
+        'rv::matches_prompt(*peer.first_prompt,*packet,offered)','vote.ballot.cancel(offered.ticket)','peer.received=packet->serial;return true;')
+assert 'ballot.answer(' not in stale and 'checkpoint_dialogue_guest_ack(now,false,false)' in impl

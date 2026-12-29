@@ -99,6 +99,18 @@ int main(){
     for(std::uint64_t i=1;i<=max_campaign_agents;++i)census.emplace_back(i,i==2?AgentLife::dead:i==3?AgentLife::retired:AgentLife::alive);
     nr::Frame complete{nr::Op::snapshot,scope,1,level,200,true,census};
     const auto b=nr::wire::encode(complete);CHECK(b.size()==nr::wire::limit);
+    CHECK(complete.rows.size()==max_campaign_agents);
+    auto wrong_version=b;wrong_version[2]=12;CHECK(!nr::wire::decode(wrong_version.data(),wrong_version.size()));
+    wrong_version[2]=13;CHECK(!nr::wire::decode(wrong_version.data(),wrong_version.size())); // world props use OV13
+    auto zero_id=b;for(unsigned i=0;i<nr::wire::width;++i)zero_id[nr::wire::header+i]=0;
+    CHECK(!nr::wire::decode(zero_id.data(),zero_id.size()));
+    auto no_life=b;no_life[nr::wire::header+3]&=63;
+    CHECK(!nr::wire::decode(no_life.data(),no_life.size()));
+    auto highest=complete;highest.rows={{max_campaign_agent_token,AgentLife::retired}};
+    const auto hi=nr::wire::encode(highest);CHECK(hi.size()==nr::wire::header+nr::wire::width);
+    const auto hi_decoded=nr::wire::decode(hi.data(),hi.size());CHECK(hi_decoded&&hi_decoded->rows==highest.rows);
+    highest.rows[0].first++;CHECK(nr::wire::encode(highest).empty());
+
     const auto frame=nr::wire::decode(b.data(),b.size());CHECK(frame&&frame->rows==census&&frame->complete);
     for(std::size_t n=0;n<b.size();++n)CHECK(!nr::wire::decode(b.data(),n));
     nr::Mirror roster;CHECK(roster.apply(own,level,*frame,now)&&roster.seen());

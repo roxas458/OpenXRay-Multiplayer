@@ -1,5 +1,7 @@
 #pragma once
 #include "stock_task_party_native.hpp"
+#include "stock_task_reward_source.hpp"
+#include "stock_story_zone_native.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "stock_alife_condition_native.hpp"
 #include "stock_actor_wallet_binding_native.hpp"
@@ -88,7 +90,102 @@ inline bool reward_shape(lua_State* vm,int list,const Rule& rule){
 inline bool code_is(lua_State* vm,int fn,const Bytes& actual,const char* module){
     const auto observed=orig::code(vm,fn,0);return observed&&*observed==actual&&orig::environment(vm,fn,module);
 }
-struct Review{const Rule* rule{};const CGameTask* root{};const CScriptGameObject* story{};const Expected* shapes{};bool ok{};};
+inline bool source_callbacks(const source::Recipe& recipe){
+    using P=original_surge_task::cop::Pin;
+    const P effects_pin{92841,{{0xac,0x7e,0x43,0xd9,0xd2,0x90,0xe4,0xcd,0x3c,0x7a,0xf1,0x31,0xeb,0x66,0xb0,0xf8,0xf9,0xa9,0xaa,0x63}},UINT64_C(0x67fd981c414a29b0)};
+    const P relations_pin{10777,{{0x7f,0x2f,0x91,0xc5,0xeb,0xb8,0x56,0x94,0xe3,0x41,0x59,0x7a,0x8f,0x85,0x82,0xa8,0xd9,0xe3,0xb3,0xc6}},UINT64_C(0x790b0601e4524dff)};
+    const P treasure_pin{9216,{{0xc3,0x33,0x0d,0x34,0xf6,0xfc,0x9e,0x4d,0x15,0xb1,0x07,0xc8,0xba,0x00,0xd4,0x36,0xaa,0xe8,0x4d,0x4c}},UINT64_C(0xbe6768282aacf28d)};
+    using original_surge_task::cop_resource;using managed_shelter_native::cop_cover_callback;
+    if(!cop_resource("$game_scripts$","xr_effects.script",effects_pin)||
+       !cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678))return false;
+    const auto current=[&](const source::Effect& effect){
+        if(effect.flag)return true;
+        if(effect.name=="inc_faction_goodwill_to_actor")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1737,1745)&&
+            cop_resource("$game_scripts$","game_relations.script",relations_pin)&&cop_cover_callback("game_relations","change_factions_community_num","game_relations.script",38,44);
+        if(effect.name=="inc_counter")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",780,789);
+        if(effect.name=="give_treasure")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1784,1791)&&
+            cop_resource("$game_scripts$","treasure_manager.script",treasure_pin);
+        if(effect.name=="set_squad_goodwill")return cop_cover_callback("xr_effects",effect.name.c_str(),"xr_effects.script",1725,1729)&&
+            cop_resource("$game_scripts$","game_relations.script",relations_pin)&&cop_cover_callback("game_relations","set_squad_goodwill","game_relations.script",108,124);
+        return false;
+    };
+    return std::all_of(recipe.done_effects.begin(),recipe.done_effects.end(),current)&&std::all_of(recipe.world_effects.begin(),recipe.world_effects.end(),current);
+}
+inline std::optional<source::Recipe> current_recipe(const Rule& rule){
+    if(rule.on_complete!=stock_task_party::RewardWorld::source_shared||rule.source_dependency<6||rule.source_dependency>8)return {};
+    const auto& dep=stock_task_party::dependencies[rule.source_dependency];
+    const auto mounted=mounted_current(dep.alias,dep.path,dep.pin);if(!mounted)return {};
+    auto parsed=source::recipe(*mounted,rule);return parsed&&source_callbacks(*parsed)?parsed:std::nullopt;
+}
+inline bool effect_shape(lua_State* vm,int row,const std::vector<source::Effect>& expected){
+    const auto top=lua_gettop(vm);bool ok=false;
+    const auto check=[&]{
+        if(!orig::raw_member(vm,row,"infop_set")||!plain(vm,lua_gettop(vm),unsigned(expected.size())))return false;
+        const int list=lua_gettop(vm);
+        for(unsigned n=0;n<expected.size();++n){
+            const auto& e=expected[n];lua_rawgeti(vm,list,int(n+1));const int at=lua_gettop(vm);
+            if(e.flag){
+                if(!plain(vm,at,2)||!field_text(vm,at,"name",e.name)||!orig::raw_member(vm,at,"required")||
+                   !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
+            }else{
+                if(!plain(vm,at,3)||!field_text(vm,at,"func",e.name)||!orig::raw_member(vm,at,"expected")||
+                   !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||!orig::raw_member(vm,at,"params")||
+                   !plain(vm,lua_gettop(vm),unsigned(e.params.size())))return false;
+                const int args=lua_gettop(vm);
+                for(unsigned j=0;j<e.params.size();++j){
+                    lua_rawgeti(vm,args,int(j+1));const auto numeric=source::number(e.params[j]);
+                    if(numeric?(lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=*numeric):!text(vm,-1,e.params[j]))return false;
+                    lua_pop(vm,1);
+                }
+            }
+            lua_settop(vm,list);
+        }
+        return true;
+    };
+    ok=check();lua_settop(vm,top);return ok;
+}
+inline bool sole_completion(lua_State* vm,int condlist,unsigned slot){
+    // Inspect every loaded sibling row. A different original/modified
+    // complete-producing predicate must never steal the current guest's
+    // entitlement merely because the same game task ID became complete.
+    if(!lua_istable(vm,condlist))return false;
+    if(lua_getmetatable(vm,condlist)){lua_pop(vm,1);return false;}
+    const int top=lua_gettop(vm);unsigned count=0,matching=0;bool valid=true;
+    lua_pushnil(vm);
+    while(lua_next(vm,condlist)){
+        const int rows=lua_gettop(vm);if(++count>64||lua_type(vm,rows-1)!=LUA_TNUMBER||!lua_istable(vm,rows)){valid=false;break;}
+        const auto key=lua_tonumber(vm,rows-1);
+        if(!(key>=0&&key<64)||unsigned(key)!=key){valid=false;break;}
+        const auto n=lua_objlen(vm,rows);if(n==0||n>32||!plain(vm,rows,unsigned(n))){valid=false;break;}
+        for(unsigned j=1;j<=n;++j){
+            lua_rawgeti(vm,rows,int(j));const int row=lua_gettop(vm);
+            if(!plain(vm,row,3)||!orig::raw_member(vm,row,"section")||lua_type(vm,-1)!=LUA_TSTRING){valid=false;break;}
+            if(text(vm,-1,"complete")){if(unsigned(key)!=slot||j!=1||n!=1||++matching!=1){valid=false;break;}}
+            lua_settop(vm,rows);
+        }
+        if(!valid)break;lua_pop(vm,1); // value, retain next key
+    }
+    lua_settop(vm,top);return valid&&matching==1;
+}
+inline bool actual_task_ini(lua_State* vm,int manager,int task,const Rule& rule,const source::Recipe& recipe){
+    if(!orig::member(vm,manager,"task_ini"))return false;const int at=lua_gettop(vm);
+    if(!orig::member(vm,task,"task_ini")||!lua_rawequal(vm,at,-1)||lua_type(vm,at)!=LUA_TUSERDATA||
+       lua_objlen(vm,at)!=sizeof(luabind::detail::object_rep))return false;
+    using namespace luabind::detail;
+    const auto* obj=get_instance(vm,at);const auto* cls=obj?obj->crep():nullptr;
+    if(!cls||cls->get_class_type()!=class_rep::cpp_class||!cls->name()||std::strcmp(cls->name(),"ini_file"))return false;
+    const auto* ini=static_cast<const CScriptIniFile*>(obj->get_instance(registered_class<CScriptIniFile>::id).first);
+    string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$","misc\\task_manager.ltx",false)||
+        stock_story_zone::detail::path_key(path)!=stock_story_zone::detail::path_key(ini->fname())||!ini->section_exist(rule.task.data()))return false;
+    const auto same_value=[&](const char* key,const std::string& expected){
+        if(!ini->line_exist(rule.task.data(),key))return expected.empty();const char* actual=ini->r_string(rule.task.data(),key);
+        return actual&&source::compact(actual)==expected;
+    };
+    const auto key="condlist_"+std::to_string(rule.completion_list);
+    return same_value(key.c_str(),recipe.done)&&same_value("on_complete",recipe.on_complete)&&same_value("reward_money",recipe.money)&&
+        !ini->line_exist(rule.task.data(),"reward_item")&&same_value("storyline","false");
+}
+struct Review{const Rule* rule{};const CGameTask* root{};const CScriptGameObject* story{};const Expected* shapes{};const source::Recipe* recipe{};bool ok{};};
 inline int inspect(lua_State* vm){
     auto* out=static_cast<Review*>(lua_touserdata(vm,1));if(!out||!out->rule||!out->root||!out->story||!out->shapes||!lua_checkstack(vm,180))return 0;
     const auto& rule=*out->rule;const auto& shape=*out->shapes;
@@ -113,7 +210,17 @@ inline int inspect(lua_State* vm){
     if(!orig::member(vm,task,"give_reward")||!code_is(vm,lua_gettop(vm),shape.reward,"task_objects"))return 0;
     if(!orig::member(vm,task,"reward_money")||!reward_shape(vm,lua_gettop(vm),rule)||
        !orig::member(vm,task,"reward_item")||!plain(vm,lua_gettop(vm),0)||!orig::member(vm,task,"condlist")||!lua_istable(vm,-1))return 0;
+    if(out->recipe&&!sole_completion(vm,lua_gettop(vm),rule.completion_list))return 0;
     lua_rawgeti(vm,lua_gettop(vm),int(rule.completion_list));
+    if(out->recipe){
+        const auto& recipe=*out->recipe;
+        if(!exact_row(vm,lua_gettop(vm),"complete",1,unsigned(recipe.done_effects.size()))||
+           !positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)||!effect_shape(vm,lua_gettop(vm),recipe.done_effects)||
+           !orig::member(vm,task,"on_complete"))return 0;
+        if(recipe.world_effects.empty()){if(!plain(vm,lua_gettop(vm),0))return 0;}
+        else if(!exact_row(vm,lua_gettop(vm),"",0,unsigned(recipe.world_effects.size()))||!effect_shape(vm,lua_gettop(vm),recipe.world_effects))return 0;
+        if(!actual_task_ini(vm,active,task,rule,recipe))return 0;
+    }else{
     if(!exact_row(vm,lua_gettop(vm),"complete",1,rule.completion_flag.empty()?0:1)||!positive(vm,lua_gettop(vm),"infop_check",1,rule.flag)||
        (!rule.completion_flag.empty()&&!positive(vm,lua_gettop(vm),"infop_set",1,rule.completion_flag))||!orig::member(vm,task,"on_complete"))return 0;
     // Actual stock B5 sets its canonical info through the completion row;
@@ -126,6 +233,7 @@ inline int inspect(lua_State* vm){
         if(!exact_row(vm,lua_gettop(vm),"",0,count)||!positive(vm,lua_gettop(vm),"infop_set",1,"zat_b14_smart_terrain_open")||
            (count==2&&!positive(vm,lua_gettop(vm),"infop_set",2,rule.flag)))return 0;
     }
+    } // legacy pinned single-flag reward lanes
     if(!orig::module(vm,"dialogs")||!orig::raw_member(vm,lua_gettop(vm),"relocate_money")||!code_is(vm,lua_gettop(vm),shape.helper,"dialogs"))return 0;
     if(!orig::module(vm,"db")||!orig::raw_member(vm,lua_gettop(vm),"actor")||
        !stock_actor_wallet_condition::binding::exact_binding(vm,lua_gettop(vm),out->story))return 0;
@@ -136,8 +244,10 @@ inline bool review(const Rule& rule,const CGameTask* root)noexcept{
         if(!root||!g_actor||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         const auto shapes=expected();if(!shapes)return false;
+        const auto recipe=rule.on_complete==stock_task_party::RewardWorld::source_shared?current_recipe(rule):std::nullopt;
+        if(rule.on_complete==stock_task_party::RewardWorld::source_shared&&!recipe)return false;
         const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
-        lua_gc(vm,LUA_GCSTOP,0);Review out{&rule,root,g_actor->OXRMP_ExistingLuaGameObject(),&*shapes};
+        lua_gc(vm,LUA_GCSTOP,0);Review out{&rule,root,g_actor->OXRMP_ExistingLuaGameObject(),&*shapes,recipe?&*recipe:nullptr};
         const auto rc=lua_cpcall(vm,inspect,&out);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
         return !rc&&out.ok;
     }catch(...){return false;}
@@ -184,6 +294,7 @@ inline const vGameTasks* rows(const Context& c){
 }
 struct Plan{const Rule* rule{};Context context;JournalKey key;CGameTask* root{};Owner owner;tq::Scope contact;std::uint64_t load{};
     std::uint32_t earned_money{}; // actual stock chosen amount, never an early guest estimate
+    std::uint32_t story_money{}; // exact host wallet before guest-induced canonical flag
 };
 enum class Phase{waiting,earned,faulted};
 struct Claim{Plan plan;Phase phase=Phase::waiting;std::uint32_t frames{},last_frame{};};
@@ -221,7 +332,7 @@ inline std::optional<Plan> prepare(const Selection& selected,const stock_quest::
        owner.role!=guest_story::Role::managed_host_participant||!tq::valid(contact)||!(contact.context==view.context)||
        owner.actor!=contact.actor_object||owner.session!=view.context.epoch||owner.generation!=view.context.generation||
        owner.member.player()!=contact.member||!owner.lease_life.same(contact.lease)||!g_actor||g_actor->HasInfo(selected.rule->flag.data()))return {};
-    Plan plan{selected.rule,view.context,selected.key,selected.root,owner,contact,managed_scripted_emission::native_load_serial()};
+    Plan plan{selected.rule,view.context,selected.key,selected.root,owner,contact,managed_scripted_emission::native_load_serial(),0,g_actor->get_money()};
     if(phase(plan)!=eTaskStateInProgress||!detail::review(*plan.rule,plan.root))return {};return plan;
 }
 inline void fault()noexcept{
@@ -230,7 +341,7 @@ inline void fault()noexcept{
 }
 inline bool arm(Plan p,const stock_quest::View& after,const Owner& owner){
     if(pending()||!p.rule||!(after.context==p.context)||!guest_story::same_owner_scope(owner,p.owner)||
-       !guest_story::live(owner)||phase(p)!=eTaskStateInProgress||!g_actor||!g_actor->HasInfo(p.rule->flag.data()))return false;
+       !guest_story::live(owner)||phase(p)!=eTaskStateInProgress||!g_actor||g_actor->get_money()!=p.story_money||!g_actor->HasInfo(p.rule->flag.data()))return false;
     const auto exact=after.roots.find(p.key);if(exact==after.roots.end()||exact->second!=p.root)return false;
     claim().emplace(Claim{std::move(p)});return true;
 }
@@ -244,7 +355,7 @@ inline int observe(CGameTask* root,const char* id,double amount,bool no_items)no
         const auto due=p.rule->absent_flag.empty()||!g_actor||g_actor->HasInfo(p.rule->absent_flag.data())?p.rule->money:p.rule->absent_money;
         if(current.phase!=Phase::waiting||!stock||stock->task!=p.root||!g_pGameLevel||stock->manager!=&Level().GameTaskManager()||root!=p.root||
            !id||p.rule->task!=id||!no_items||!std::isfinite(amount)||!due||amount!=due||!guest_story::live(p.owner)||
-           phase(p)!=eTaskStateInProgress||!g_actor||!g_actor->HasInfo(p.rule->flag.data())||!detail::callsite()||!detail::review(*p.rule,root)){
+           phase(p)!=eTaskStateInProgress||!g_actor||g_actor->get_money()!=p.story_money||!g_actor->HasInfo(p.rule->flag.data())||!detail::callsite()||!detail::review(*p.rule,root)){
             fault();return -1;}
         current.plan.earned_money=due;current.phase=Phase::earned;return 1;
     }catch(...){fault();return -1;}
@@ -253,19 +364,19 @@ inline void tick()noexcept{
     try{
         if(!claim()||faulted()||Device.Paused())return;auto& current=*claim();const auto& p=current.plan;const auto state=phase(p);
         if(current.phase==Phase::waiting&&state==eTaskStateFail){claim().reset();return;}
-        if(!state||!guest_story::live(p.owner)||(current.phase==Phase::waiting&&*state!=eTaskStateInProgress)||
+        if(!state||!guest_story::live(p.owner)||!g_actor||g_actor->get_money()!=p.story_money||(current.phase==Phase::waiting&&*state!=eTaskStateInProgress)||
            (current.phase==Phase::earned&&*state==eTaskStateFail)){fault();return;}
         if(current.last_frame!=Device.dwFrame){current.last_frame=Device.dwFrame;if(++current.frames>1800){fault();return;}}
     }catch(...){fault();}
 }
 inline const Plan* earned(const Owner& owner)noexcept{
     try{return claim()&&claim()->phase==Phase::earned&&guest_story::same_owner_scope(claim()->plan.owner,owner)&&
-        guest_story::live(owner)&&claim()->plan.earned_money&&phase(claim()->plan)==eTaskStateCompleted?&claim()->plan:nullptr;}catch(...){return nullptr;}
+        guest_story::live(owner)&&g_actor&&g_actor->get_money()==claim()->plan.story_money&&claim()->plan.earned_money&&phase(claim()->plan)==eTaskStateCompleted?&claim()->plan:nullptr;}catch(...){return nullptr;}
 }
 inline bool finish(const Plan& expected,const Owner& owner)noexcept{
     try{const auto* live=earned(owner);
         if(!live||live->rule!=expected.rule||live->root!=expected.root||!(live->context==expected.context)||
-           !(live->key==expected.key)||live->load!=expected.load||live->earned_money!=expected.earned_money){fault();return false;}claim().reset();return true;
+           !(live->key==expected.key)||live->load!=expected.load||live->earned_money!=expected.earned_money||live->story_money!=expected.story_money){fault();return false;}claim().reset();return true;
     }catch(...){fault();return false;}
 }
 inline void verified_load(personal::Guid campaign,const party_profile::World& world,std::uint64_t load)noexcept{

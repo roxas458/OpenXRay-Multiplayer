@@ -44,19 +44,21 @@ struct AgentSlots {
     template<class Retire> bool assign(std::uint16_t local,AgentState& sample,Retire retire,std::optional<NativeBirth> birth={}) {
         if(birth&&!birth->valid())return false;
         auto it=slots.find(local);
-        if(it!=slots.end() && (!same_lifetime(it->second,sample)||!same_birth(local,birth))) {
-            remove(local,retire); it=slots.end();
-        }
-        if(it!=slots.end()) sample.id=it->second.id;
+        const bool replacing=it!=slots.end()&&(!same_lifetime(it->second,sample)||!same_birth(local,birth));
+        if(it!=slots.end()&&!replacing) sample.id=it->second.id;
         else {
-            if(slots.size()>=max_campaign_agents)return false;
-            // Keep a unique live slot while never reusing an incarnation
-            // token, even when the engine recycles the same local object ID.
+            if(!replacing&&slots.size()>=max_campaign_agents)return false;
+            // Allocate fully before retirement. If this level session ever
+            // exhausts its packed token domain, keep prior native identity
+            // and its slot intact; a partial cohort cannot claim completeness.
+            const auto replace_slot=replacing?campaign_agent_slot(it->second.id):max_campaign_agents;
+            auto next=issued;
             do {
-                if(issued==UINT64_MAX)return false;
-                ++issued;
-            } while(occupied[campaign_agent_slot(issued)]);
-            sample.id=issued; occupied[campaign_agent_slot(issued)]=true;
+                if(next>=max_campaign_agent_token)return false;
+                ++next;
+            } while(occupied[campaign_agent_slot(next)]&&campaign_agent_slot(next)!=replace_slot);
+            if(replacing)remove(local,retire);
+            issued=next;sample.id=next;occupied[campaign_agent_slot(next)]=true;
         }
         slots[local]=sample;if(birth)births[local]=*birth; return true;
     }
@@ -94,7 +96,7 @@ public:
         }
         if(!same){
             // Only a birth, retirement or lifetime change needs a copy.
-            // Free departed slots first even when all 256 are occupied.
+            // Free departed slots first even when all online slots are occupied.
             auto next=owner;std::vector<AgentState> retired;
             auto stage=[&](const AgentState& a){retired.push_back(a);};
             for(auto it=next.slots.begin();it!=next.slots.end();){

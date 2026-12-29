@@ -37,11 +37,11 @@ ordered(read("adapters/openxray16/remote_active_role_registry.inc"),"remote_inve
 impl=read("net/src/checkpoint_native_bag_impl.inc")
 ordered(impl,"grant.sign", "ra::Direction::host_to_guest","ra::Direction::guest_to_host","grant.verify",
         "checkpoint_inventory_host_ack","f->request!=row.native.request_serial","f->ack.scope.identity.member",
-        "rb::follows(f->ack,*ack)","checkpoint_bag_verify(*grant,*f,true)","f->serial!=state.received+1",
-        "state.read=*f","checkpoint_inventory_guest_ack","f->request!=checkpoint_native.request_serial",
+        "checkpoint_bag_verify(*grant,*f,true)","f->serial!=state.received+1","checkpoint_ordered_ack(row,f->ack,ack,now)==remote_native_motion::AckDisposition::invalid",
+        "state.read=*f","checkpoint_inventory_guest_ack(now,false,false)","f->request!=checkpoint_native.request_serial",
         "checkpoint_bag_verify(*grant,*f,false)","f->basis!=state.pending->serial","rb::follows(state.pending->ack,f->ack)",
-        "state.mirror.receive","state.pending.reset()","flush_checkpoint_bag","checkpoint_inventory_host_ack",
-        "source->valid()","state.stamp->at<rb::provider_ttl","rb::follows(state.read->ack,state.stamp->ack)",
+        "state.mirror.receive","if(!checkpoint_inventory_guest_ack(now,false))state.mirror.withdraw()","state.pending.reset()","flush_checkpoint_bag","checkpoint_inventory_host_ack",
+        "if(!rb::follows(state.read->ack,*ack))return true;","source->valid()","state.stamp->at<rb::provider_ttl","rb::follows(state.read->ack,state.stamp->ack)",
         "!row.inventory.pending&&!row.inventory.inflight&&!row.inventory.response","packet.edition=state.editions.id()",
         "now-state.read_at<rb::provider_ttl","checkpoint_bag_send","state.read.reset()")
 ep=read("net/src/checkpoint_native_bag_endpoint.inc")

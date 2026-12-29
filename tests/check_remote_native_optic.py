@@ -14,9 +14,9 @@ def ordered(text,*needles):
         p=q
 
 recv=read('net/src/checkpoint_native_inventory_impl.inc').split('bool checkpoint_inventory_guest_frame(')[1].split('bool service_checkpoint_inventory(')[0]
-ordered(recv,'checkpoint_inventory_guest_ack(now,false)','checkpoint_inventory_verify(*grant,packet,false)',
+ordered(recv,'checkpoint_inventory_guest_ack(now,false,false)','checkpoint_inventory_verify(*grant,packet,false)',
         'packet.basis!=inventory.pending->serial','!ri::follows(',
-        'inventory.reply=*packet.result','inventory.received=packet.serial','inventory.received_at=now','inventory.pending.reset()')
+        'inventory.reply=*packet.result','inventory.received=packet.serial','inventory.received_at=checkpoint_inventory_guest_ack(now,false)?now:Clock::time_point{}','inventory.pending.reset()')
 getter=read('net/src/checkpoint_native_inventory_endpoint.inc').split('Endpoint::checkpoint_native_inventory_optic_view(')[1].split('Endpoint::submit_checkpoint_native_inventory(')[0]
 ordered(getter,'owner.same(owner)','checkpoint_native_guest_receipt()', 'checkpoint_inventory_guest_ack(now)',
         '!inv.reply','!inv.received','inv.pending&&(!inv.pending->intent||inv.pending->intent->ordinal)',

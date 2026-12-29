@@ -1138,7 +1138,7 @@ bool managed_corpse_locked(const CInventoryOwner* owner) noexcept{
     return npc&&g_pGameLevel&&pickup::journal().corpse_locked(g_pGameLevel,npc->ID(),static_cast<const CGameObject*>(npc));
 }
 bool managed_box_locked(const CInventoryBox* box) noexcept{
-    return box&&g_pGameLevel&&pickup::journal().box_locked(g_pGameLevel,box->ID(),static_cast<const CGameObject*>(box));
+    return box&&g_pGameLevel&&(stock_quest_pickup::box_locked(box)||pickup::journal().box_locked(g_pGameLevel,box->ID(),static_cast<const CGameObject*>(box)));
 }
 managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
     using S=managed_supply::world_drop::Status;

@@ -18,18 +18,18 @@ int main(){
             std::this_thread::sleep_for(milliseconds(2));
         }while(steady_clock::now()<until);return false;
     };
-    agent_roster::List rows;for(unsigned i=1;i<=256;++i){AgentState a{};a.id=i;a.section=21;a.level=level;a.health=1000;a.story=i;
+    agent_roster::List rows;for(unsigned i=1;i<=max_campaign_agents;++i){AgentState a{};a.id=i;a.section=21;a.level=level;a.health=1000;a.story=i;
         CHECK(host.observe_agent(a));rows.emplace_back(i,AgentLife::alive);}
     CHECK(host.publish_agent_scan(true,rows)&&host.agent_scan_verified());
     bool partial=false,leak=false;
-    CHECK(wait([&]{const auto n=fox.agent_snapshots().size();if(n>0&&n<256){partial=true;leak|=fox.agent_scan_verified();}
+    CHECK(wait([&]{const auto n=fox.agent_snapshots().size();if(n>0&&n<max_campaign_agents){partial=true;leak|=fox.agent_scan_verified();}
         return fox.agent_scan_verified();}));
     CHECK(partial&&!leak);CHECK(!fox.publish_agent_scan(true,rows));
     CHECK(late.connect(port,p));CHECK(wait([&]{host.publish_agent_scan(true,rows);return late.agent_scan_verified();}));
     // Receipt is explicitly withdrawn for an over-cap/partial engine scan. No delta is interpreted as retirement.
     CHECK(host.publish_agent_scan(false,{}));CHECK(!host.agent_scan_verified());
     CHECK(wait([&]{return !fox.agent_scan_verified()&&!late.agent_scan_verified();}));
-    CHECK(fox.agent_snapshots().size()==256);
+    CHECK(fox.agent_snapshots().size()==max_campaign_agents);
     // Mismatched status vs local metadata remains incomplete even if caller says complete.
     rows[0].second=AgentLife::dead;CHECK(host.publish_agent_scan(true,rows));CHECK(!host.agent_scan_verified());
     AgentState dead{};dead.level=level;dead.id=1;dead.section=21;dead.story=1;dead.life=AgentLife::dead;
@@ -45,5 +45,5 @@ int main(){
     fox.close();CHECK(!fox.agent_scan_verified());CHECK(fox.connect(port,p));CHECK(wait([&]{host.publish_agent_scan(true,rows);return fox.agent_scan_verified();}));
     host.close();fox.close();late.close();p.manifest="solo";CHECK(host.listen(port,p)&&host.ready());
     CHECK(!host.publish_agent_scan(true,{})&&!host.agent_scan_verified());
-    std::cout<<"256 online identities, refused partial replay, two guests, rollback epochs, scan expiry and Free Play passed\n";
+    std::cout<<"512 online identities, refused partial replay, two guests, rollback epochs, scan expiry and Free Play passed\n";
 }

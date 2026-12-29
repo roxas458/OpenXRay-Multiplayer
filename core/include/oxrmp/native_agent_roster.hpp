@@ -3,7 +3,7 @@
 #include <chrono>
 
 namespace oxrmp::native_agent_roster {
-// OV12 is the exact current complete host ONLINE census, including the last
+// OV18 is the exact current complete host ONLINE census, including the last
 // retired incarnation of each used campaign slot. No native object IDs,
 // renderer distance cutoff, independent AI state, or mutation commands.
 using Scope=native_npc_identity::Scope;
@@ -14,7 +14,7 @@ inline bool valid(const Rows& rows){
     if(rows.size()>max_campaign_agents)return false;
     std::bitset<max_campaign_agents> used;std::uint64_t last=0;
     for(const auto& row:rows){
-        if(row.first<=last||used.test(campaign_agent_slot(row.first))||
+        if(!packed_agent_life::encode(row)||row.first<=last||used.test(campaign_agent_slot(row.first))||
            (row.second!=AgentLife::alive&&row.second!=AgentLife::dead&&row.second!=AgentLife::retired))return false;
         used.set(campaign_agent_slot(row.first));last=row.first;
     }
@@ -52,16 +52,16 @@ inline bool valid(const Frame& f){
 }
 namespace wire{
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=99,width=9,limit=header+max_campaign_agents*width;
-inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==12;}
+constexpr std::size_t header=99,width=packed_agent_life::width,limit=header+max_campaign_agents*width;
+inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==18;}
 inline Bytes encode(const Frame& f){
     if(!valid(f))return {};
-    const auto& s=f.scope;Bytes b{'O','V',12,std::uint8_t(f.op)};c::put_token(b,s.token);
+    const auto& s=f.scope;Bytes b{'O','V',18,std::uint8_t(f.op)};c::put_token(b,s.token);
     c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,f.sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);
     for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,f.level,8);c::put(b,f.source_age_ms,2);c::put(b,f.complete?1u:0u,1);c::put(b,f.rows.size(),2);
-    for(const auto& row:f.rows){c::put(b,row.first,8);c::put(b,std::uint8_t(row.second),1);}
+    for(const auto& row:f.rows)c::put(b,*packed_agent_life::encode(row),width);
     return b;
 }
 inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
@@ -72,7 +72,7 @@ inline std::optional<Frame> decode(const std::uint8_t* d,std::size_t n){
     f.level=r.get(8);f.source_age_ms=std::uint16_t(r.get(2));const auto complete=r.get(1);const auto count=r.get(2);
     if(complete>1||count>max_campaign_agents||r.n!=count*width)return {};
     f.complete=complete!=0;
-    for(std::size_t j=0;j<count;++j){const auto id=r.get(8);const auto life=AgentLife(r.get(1));f.rows.emplace_back(id,life);}
+    for(std::size_t j=0;j<count;++j){const auto row=packed_agent_life::decode(std::uint32_t(r.get(width)));if(!row)return {};f.rows.push_back(*row);}
     return !r.n&&valid(f)?std::optional<Frame>(std::move(f)):std::nullopt;
 }
 }

@@ -26,7 +26,28 @@ ordered(source,'bool begin(CActor& guest','role.alive()', 'source->same(offered)
 ordered(source,'Result observe(', 'pending->role.same(role)', 'same_scene(p)', 'item->spawn_time()!=p.source.spawn', 'entity!=p.source.entity','entity->ID_Parent==UINT16_MAX','Result::pending','entity->ID_Parent!=g_actor->ID()', 'item->H_Parent()!=g_actor', 'std::count(inv.m_all.begin()', 'inv.GetItemFromInventory', 'std::count_if(inv.m_all.begin()', 'count!=1||e!=host||++parents!=1','parents!=1','pending.reset();return Result::delivered;')
 ordered(source,'bool package_lineage(CPda& obj,const CGameTask& task)','zat_b33_safe_container','std::strcmp(task.m_ID.c_str(),"zat_b33_zaporojec")','g_actor->HasInfo("zat_b33_find_package")','g_actor->HasInfo("zat_b33_refuse_task")','g_actor->HasInfo("zat_b33_package_returned")','text("story_id",section)','cop_resource','observe_registered_pair(GEnv.ScriptEngine->lua(),section,obj.ID(),true)==trace::Pair::matched')
 assert 'bool(item->IsQuestItem())!=p.source.quest_flag' in source and 'quest_flag==o.quest_flag' in offer
-assert 'zat_b57_gas' not in source # stock task targets a box; not the gas item
+# Exact named original box sources: unlike loose objects, their task may
+# have no map marker while searching; the active root + original spawner
+# and actual native source ownership provide the proof instead.
+ordered(source,'bool CGameObject::OXRMP_StockQuestBoxTakeCallback()', 'm_callbacks->find(GameObject::eInvBoxItemTake)', 'mounted_slice','inputs[5],4894,4929','cs::code(scratch.vm,1,0)','cs::environment(l,lua_gettop(l),"bind_stalker")','cs::exact_instance(l,receiver,cls,"actor_binder")','luabind::get_back_reference(l,p->binder)')
+ordered(source,'constexpr BoxRule box_rules[]', 'zat_b12_key_1_box","zat_b12_key_1','zat_b12_key_1_box","zat_b12_documents_1','zat_b12_key_1_box","zat_b12_documents_2','zat_b12_key_2_box","zat_b12_key_2','zat_b12_key_2_box","zat_b12_documents_2','zat_b57_gas_box","zat_b57_gas')
+ordered(source,'const CGameTask* gas_task()', 'zat_b57_den_of_the_bloodsucker_search_gas_give','stock_quest::owner_rows(registry)', 'OXRMP_TaskRows()', 'zat_b38_den_of_the_bloodsucker_inform_stalkers','GetTaskState()==eTaskStateInProgress')
+ordered(source,'bool pinned_box_sources()', 'misc\\quest_items.ltx','misc\\items.ltx','zat_b12_item_spawner.ltx','zat_b12_conteiner.ltx','zat_b12_quest_line.ltx','dependencies[6]', 'cop_resource')
+ordered(source,'bool rule_stage(', 'zat_b12_conteiner_open','zat_b12_actor_have_keys','zat_b12_item_1_spawned','zat_b12_item_2_spawned')
+ordered(source,'bool original_quest_box(', 'box::no_treasure', 'se_invbox', 'cs::no_secret','box::native_relcase','box::inert_storage','if(!p->after_locks)', 'ph_idle@open','ph_idle','cfg->line_count("ph_idle@open")!=3','nonscript_usable','line_exist("ph_idle@open","on_use")')
+ordered(source,'child_roster(CInventoryBox&','entity.children.size()!=box.m_items.size()', 'sim.objects().object(id,true)', 'server->ID_Parent!=box.ID()', 'item->object().H_Parent()!=&box', 'item->m_pInventory','std::count(entity.children.begin()', 'std::sort(rows.begin()')
+ordered(source,'box_aimed(CInventoryBox&','gas_task()', 'host_ruck_write_available()', 'box.in_use()', 'box.closed()', 'box.can_take()', 'box.nonscript_usable()', 'managed_box_locked(&box)', 'OXRMP_MatchesScriptPair','campaign_native::host_world_row', 'child_roster(box,*entity)','rule_stage(rule)', 'trace::observe_registered_pair(vm,rule.alias,box.ID(),true)', 'candidate)return {}', 'if(carried)continue','pinned_box_sources()', 'original_quest_box', 'OXRMP_StockQuestBoxTakeCallback()', 'item->CanTrade()', 'original_passive_pda', 'trace::observe_registered_pair(vm,section,id,true)', 'parents!=1','current->erase','BoxSource{')
+ordered(source,'pending_box(const Pending&','same_scene(p)','entity!=expected.entity','box->spawn_time()!=expected.spawn','box->in_use()')
+ordered(source,'void box_taken(CInventoryBox&', 'pending_box(*p,entity)', 'p->source.item!=item', 'item->H_Parent()', 'p->box_callback=true')
+ordered(source,'active()=p;', 'source->box','box->set_in_use(true)', '::move_item_from_to(source->box->id,g_actor->ID(),source->id)')
+ordered(source,'Result observe(', 'pending_box(p,box_entity)', 'entity->ID_Parent!=p.source.box->id','Result::pending', '!p.box_callback','child_roster(*box,*box_entity)', 'remaining!=p.source.box->remaining', 'parents!=1', 'box->set_in_use(false)', 'return Result::delivered;')
+assert 'box==o.box' in offer and 'stock_quest_pickup::box_locked(box)' in read(A+'ground_loot_native.inc')
+patch=read('tools/patch_ground_loot.py')
+ordered(patch,'Actor()->callback(GameObject::eInvBoxItemTake)', 'oxrmp::stock_quest_pickup::box_taken(*this,GO)')
+assert source.count('::move_item_from_to(')==1
+for forbidden in ['TransferInfo(', 'GiveItem(', 'GiveMoney(', 'spawn_object_in(', 'spawn_item(', 'set_closed(', 'set_can_take(', 'SetDropManual(']:
+ if forbidden=='spawn_object_in(': continue # source provenance comment only
+ assert forbidden not in source, forbidden
 assert source.count('::Game().SendPickUpEvent(')==1
 for forbidden in ['Process_spawn(', 'DestroyObject(', 'H_SetParent(', 'TransferInfo(', 'GiveItem(', 'GiveMoney(', 'u_EventGen(', 'inventory().Take(', 'lua_call(']:
  assert forbidden not in source, forbidden
@@ -46,6 +67,8 @@ stock=a.engine/'src/xrGame'
 ordered((stock/'Actor_Feel.cpp').read_text(encoding='utf-8-sig'),'pNearestItem && m_bPickupMode','Game().SendPickUpEvent(ID(), pNearestItem->object().ID())')
 ordered((stock/'game_cl_base.cpp').read_text(encoding='utf-8-sig'),'void game_cl_GameState::SendPickUpEvent','GE_OWNERSHIP_TAKE','P.w_u16(ID_what)','u_EventSend(P)')
 ordered((stock/'Actor_Events.cpp').read_text(encoding='utf-8-sig'),'case GE_OWNERSHIP_TAKE','inventory().CanTakeItem','Obj->H_SetParent','inventory().Take')
+ordered((stock/'ui/UIActorMenuDeadBodySearch.cpp').read_text(encoding='utf-8-sig'),'void move_item_from_to','GE_TRADE_SELL','u_EventSend(P)','GE_TRADE_BUY','u_EventSend(P)')
+ordered((stock/'InventoryBox.cpp').read_text(encoding='utf-8-sig'),'case GE_TRADE_SELL:', 'm_items.erase(it)','H_SetParent(NULL', 'if (m_in_use)','eInvBoxItemTake')
 # Original metadata demonstrates this is a family, not a bespoke quest.
 if a.configs:
  with zipfile.ZipFile(a.configs) as z:
@@ -67,8 +90,33 @@ if a.configs:
   task=re.search(r'(?ms)^\[zat_b33_zaporojec\][^\n]*\n(.*?)(?=^\[)',targets)[1]
   assert '{+zat_b33_find_package !actor_has_item(zat_b33_safe_container)} zat_b33_safe_container' in fields(task,'target')[1]
   for flag in ['zat_b33_refuse_task','zat_b33_package_returned']: assert flag in task
+  import hashlib
+  pins={
+    'misc/items.ltx':(19529,'ce2713f0bea144c0a0c8c98dd10c9ff840a2fd9a'),
+    'scripts/zaton/zat_b12_item_spawner.ltx':(1108,'9de75a5344f204f12adb546a1c5c228c23eeeff2'),
+    'scripts/zaton/zat_b12_conteiner.ltx':(2594,'3f388a2189acf3c8a5b84a6b1aaa8d45192ed6b3'),
+    'scripts/zaton/zat_b12_quest_line.ltx':(707,'a23184bbb519dcc86a4cabc060c9bcbec34d7371')
+  }
+  for name,(size,digest) in pins.items():
+   blob=z.read('configs/'+name)
+   assert len(blob)==size and hashlib.sha1(blob).hexdigest()==digest
+  spawn=z.read('configs/scripts/zaton/zat_b12_item_spawner.ltx').decode('cp1251')
+  mappings=re.findall(r'\{"(zat_b(?:12|57)_[a-z0-9_]+_box)","(zat_b(?:12|57)_[a-z0-9_]+)",([^,]+),(true|false),([123])\}',source)
+  assert len(mappings)==6
+  for box,item,cls,flag,stage in mappings:
+   assert 'spawn_object_in('+item+':'+box+')' in spawn
+   base,meta=re.search(r'(?ms)^\['+item+r'\]:([^\r\n]+)\r?\n(.*?)(?=^\[|\Z)',quest).groups()
+   assert fields(meta,'quest_item')[1].strip()==flag and fields(meta,'can_trade')[1].strip()=='false'
+   assert fields(re.search(r'(?ms)^\['+base+r'\][^\n]*\n(.*?)(?=^\[|\Z)',items)[1],'class')[1].strip()==('D_PDA' if cls=='CLSID_DEVICE_PDA' else 'S_PDA')
+  door=z.read('configs/scripts/zaton/zat_b12_conteiner.ltx').decode('cp1251')
+  opened=re.search(r'(?ms)^\[ph_idle@open\][^\n]*\n(.*?)(?=^\[|\Z)',door)[1]
+  assert fields(opened,'nonscript_usable')[1].strip()=='true' and not fields(opened,'on_use') and 'zat_b12_conteiner_open' in opened
+  assert 'zat_b38_den_of_the_bloodsucker_inform_stalkers' in targets
 if a.scripts:
  with zipfile.ZipFile(a.scripts) as z:
   assert re.search(rb'cs_register\s*\(\s*object_factory\s*,\s*"CPda"\s*,\s*"se_item.se_pda"\s*,\s*"S_PDA"\s*,\s*"obj_pda_s"\s*\)',z.read('scripts/class_registrator.script'))
   assert b'callback.use_object' in z.read('scripts/bind_physic_object.script')
+  actor=z.read('scripts/bind_stalker.script')
+  assert b'callback.take_item_from_box' in actor and b'function actor_binder:take_item_from_box(' in actor
+  assert actor[4894:4929].strip().startswith(b'local box_name = box:name()') and actor[4894:4929].strip().endswith(b'end')
 print('SHARED_STOCK_QUEST_PICKUP_SOURCE_OK active original task marker exact object, generic original quest PDA family, signed once-only stock actor0 uptake and private bag unchanged')

@@ -25,7 +25,7 @@ not authentication or proof that a remote actor was installed. Peer numbers
 are not durable player identities.
 
 Each offer freezes a validated weather/time observation, the complete
-current online NPC/mutant census (up to 256) and the phase/objectives of
+current online NPC/mutant census (up to 512) and the phase/objectives of
 every task in the current complete host journal (up to 128 tasks, 32
 objectives each). Missing sources, stale census/sky, incomplete journal or
 exceeded bounds withhold the offer rather than truncating it. Offline A-Life

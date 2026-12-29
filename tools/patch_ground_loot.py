@@ -57,4 +57,14 @@ def box_ui(ENGINE, prior):
     gate=b'    bool initialized() const { return m_initialized; }'
     if s.count(gate)!=1: raise SystemExit('Unexpected stock registration gate context')
     s=s.replace(gate,gate+snl+b'    bool OXRMP_StockRegistrationOpen() const { return can_register_objects(); }',1)
-    return {file:data,header:h,simulator:s}
+    # Native box transfer receipt: the exact existing stock callback must
+    # actually return after removing this item from the actual local box.
+    box=ENGINE/'src/xrGame/InventoryBox.cpp'
+    b=prior.get(box,box.read_bytes())
+    bnl=b"\r\n" if b"\r\n" in b else b"\n"
+    include=b'#include "InventoryBox.h"'
+    taken=b'            Actor()->callback(GameObject::eInvBoxItemTake)(this->lua_game_object(), GO->lua_game_object());'
+    if b.count(include)!=1 or b.count(taken)!=1: raise SystemExit('Unexpected stock quest box callback context')
+    b=b.replace(include,include+bnl+b'#include "ground_loot_hooks.hpp"',1)
+    b=b.replace(taken,taken+bnl+b'            oxrmp::stock_quest_pickup::box_taken(*this,GO);',1)
+    return {file:data,header:h,simulator:s,box:b}

@@ -30,7 +30,14 @@ bool flush_host_preview(ENetPeer* peer,Probe& p,Clock::time_point now){
 bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
     if(!p.scene||!p.offered||!p.query_mark||!npc_image||now-npc_observed>std::chrono::milliseconds(600))return true;
     const bool removed_pending=p.scene_page&&npc_scene::removed_or_replaced(p.scene_page->rows,npc_image->rows);
-    if(p.scene_page&&(removed_pending||now-p.scene_started>=std::chrono::milliseconds(600))){p.scene_page.reset();p.scene_offset=0;}
+    // Keep an exact frozen image to the page boundary. Dense 512-row
+    // legacy scenes need as many as 26 small pages, so the former 600 ms
+    // restart at 10 FPS would repeatedly discard before finishing. A fresh
+    // host observation and immediate membership-change revocation still
+    // precede every send, including on a slow/busy transport.
+    const auto assembly_budget=p.scene_page&&p.scene_page->rows.size()>256?
+        std::chrono::milliseconds(1000):std::chrono::milliseconds(600);
+    if(p.scene_page&&(removed_pending||now-p.scene_started>=assembly_budget)){p.scene_page.reset();p.scene_offset=0;}
     if(!p.scene_page){
         const bool withdrawal=npc_image->rows.empty()||removed_pending||
             (p.scene_last&&npc_scene::removed_or_replaced(p.scene_last->rows,npc_image->rows));
@@ -38,9 +45,10 @@ bool flush_npc(ENetPeer* peer,Probe& p,Clock::time_point now){
         p.scene_page=npc_image;p.scene_offset=0;p.scene_started=now;
     }
     const auto& img=*p.scene_page;
-    // Up to three small pages per frame let a dense zone finish inside the freshness
-    // window even at 10 FPS. Keep the existing transport-wide reliable backlog limit.
-    for(unsigned i=0;i<3;++i){
+    // At most six pages for dense scenes, three for ordinary scenes. Retain
+    // the same per-peer transport-wide reliable backlog gate for EACH page.
+    const unsigned burst=img.rows.size()>256?6:3;
+    for(unsigned i=0;i<burst;++i){
         const auto last=std::min<std::size_t>(img.rows.size(),p.scene_offset+npc_scene::page_size);
         npc_scene::Page f{*p.offered,img.sequence,std::uint16_t(img.rows.size()),p.scene_offset,
             {img.rows.begin()+p.scene_offset,img.rows.begin()+last}};

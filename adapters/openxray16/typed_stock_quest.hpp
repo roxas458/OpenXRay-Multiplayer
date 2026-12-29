@@ -234,10 +234,28 @@ inline bool registry_pure_effect(const Definition& d){
         !d.outcome_source&&!d.conjunction_source&&d.story_additions.empty()&&d.outcome_additions.empty()&&d.grant_prefix.empty()&&
         !d.close_member_first;
 }
+// A wholly source-derived original XML give list, or give-list
+// followed by its one original disable_info, uses the exact same
+// native ordered info transaction as the numeric-story lane. No task,
+// arbitrary action, unlock payload, payment, or symbolic task grant.
+inline bool registry_source_effect(const Definition& d){
+    if(registry_pure_effect(d))return true;
+    if(!story_only(d.kind)||d.kind==Kind::story||d.root||!d.task.empty()||!d.complete_info.empty()||!d.fail_info.empty()||
+       !d.story_info||!d.story_info->unlocks.empty()||!d.passive_roots||
+       d.reward||d.item_payment||d.info_action||d.icon||d.map||d.map_grant||d.symbolic_effect||
+       d.outcome_source||d.conjunction_source||!d.outcome_additions.empty()||!d.grant_prefix.empty()||
+       d.close_member_first)return false;
+    if((d.kind==Kind::story_replace)!=bool(d.replacement)||
+       (d.replacement&&!d.replacement->source.unlocks.empty())||
+       (d.kind==Kind::story_sequence&&d.story_additions.empty())||
+       (d.kind==Kind::story_disable&&!d.story_additions.empty()))return false;
+    return std::all_of(d.story_additions.begin(),d.story_additions.end(),
+        [](const auto& addition){return addition.source.unlocks.empty();});
+}
 inline bool registry_effect_allowed(script_dialogue::Person p,const Definition& d){
     if(p==script_dialogue::Person::none)return false;
     if(script_dialogue::commit_rule(p,d.dialogue))return registry_flag_effect(p,d);
-    return registry_pure_effect(d);
+    return registry_source_effect(d);
 }
 inline const std::string& selected_signal(const Definition& d){
     static const std::string empty;

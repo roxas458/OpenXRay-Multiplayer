@@ -4,6 +4,7 @@
 #include "typed_stock_metadata.hpp"
 #include "xrCore/xr_ini.h"
 #include <functional>
+#include "stock_registered_contact.hpp"
 // CoP's generated greeting is not a pure XML opening. Inspect an already
 // generated stock graph, actual installed catalogue, and original Lua state.
 // Unknown wounded/simulation paths and any mandatory story override stay shut.
@@ -16,9 +17,9 @@ struct Row {std::string id,text,community;bool wounded{};};
 using Rows=std::vector<Row>;
 struct Line {std::string id,key;bool operator==(const Line& x)const{return id==x.id&&key==x.key;}};
 struct View {
-    const SPhraseDialogData* graph{};const void* catalogue{};const void* priorities{};const void* owner{};int previous_ignore{-1};
+    const SPhraseDialogData* graph{};const void* catalogue{};const void* priorities{};const void* owner{};int previous_ignore{-1};const void* counter_fn{};int counter{};std::vector<std::string> ordered;
     std::vector<Line> lines;
-    bool operator==(const View& b)const{return graph==b.graph&&catalogue==b.catalogue&&priorities==b.priorities&&owner==b.owner&&previous_ignore==b.previous_ignore&&lines==b.lines;}
+    bool operator==(const View& b)const{return graph==b.graph&&catalogue==b.catalogue&&priorities==b.priorities&&owner==b.owner&&previous_ignore==b.previous_ignore&&counter_fn==b.counter_fn&&counter==b.counter&&ordered==b.ordered&&lines==b.lines;}
 };
 struct Source{const char* alias;const char* path;Pin pin;};
 inline constexpr Source inputs[]={
@@ -46,7 +47,12 @@ inline constexpr Fn functions[]={
     {3,nullptr,"get_clsid",7217,7280,"return function(npc)",0},
     {3,nullptr,"IsStalker",10455,10543,"local stalker_classes;return function(object,class_id)",1},
 };
-struct Sources {Rows rows;std::vector<orig::Bytes> shapes;};
+inline constexpr Fn initializers[]={
+    {0,"dialog_manager","get_id",1020,1078,"local id_counter;return function()",1},
+    {0,"dialog_manager","init_start_dialogs",8879,12952,"return function(dialog,str)",0},
+    {0,"dialog_manager","init_hello_dialogs",23812,23856,"return function(dialog)",0}
+};
+struct Sources {Rows rows;std::vector<orig::Bytes> shapes,init_shapes;std::string initializer;unsigned max_id{};};
 inline std::optional<Sources> load_sources(){
     std::array<std::string,5> text;
     for(unsigned i=0;i<5;++i){
@@ -59,6 +65,15 @@ inline std::optional<Sources> load_sources(){
         lua_settop(scratch.vm,0);
         if(luaL_loadbuffer(scratch.vm,body.data(),body.size(),"=oxrmp_hello_shape")||lua_pcall(scratch.vm,0,1,0))return {};
         auto bytes=orig::code(scratch.vm,1,f.captures,0,512);if(!bytes)return {};out.shapes.push_back(*bytes);
+    }
+    for(const auto& f:initializers){
+        auto body=text[f.file].substr(f.begin,f.end-f.begin);
+        lua_settop(scratch.vm,0);
+        const auto shape=std::string(f.prefix)+body;
+        if(luaL_loadbuffer(scratch.vm,shape.data(),shape.size(),"=oxrmp_hello_init_shape")||lua_pcall(scratch.vm,0,1,0))return {};
+        auto bytes=orig::code(scratch.vm,1,f.captures,0,512);if(!bytes)return {};
+        out.init_shapes.push_back(*bytes);
+        const auto prefix=std::string(f.prefix);out.initializer+="function "+std::string(f.name)+prefix.substr(prefix.find("function(")+8)+body+"\n";
     }
     IReader reader(text[4].data(),text[4].size());CInifile catalog(&reader);
     if(!catalog.section_exist("list")||catalog.line_count("list")>1024)return {};
@@ -74,6 +89,7 @@ inline std::optional<Sources> load_sources(){
         if(wounded&&std::strcmp(catalog.r_string(name,"wounded"),"true"))return {};
         out.rows.push_back({std::to_string(serial),name,catalog.r_string(name,"npc_community"),wounded});
     }
+    out.max_id=serial;
     if(out.rows.size()!=30)return {};return out;
 }
 // The compiled shapes contain only comparisons to the fixed, verified source;
@@ -88,13 +104,13 @@ inline bool leaf(const CPhrase* p,const std::string& id,const std::string& text)
 }
 inline bool graph_current(const Sources& src,std::string_view community,View& out){
     const auto* g=CPhraseDialog::OXRMP_ExistingShared("hello_dialog");
-    if(!g||!g->IsLoaded()||g->m_iPriority||g->m_sCaption.size()||!md::helper_exact(g->m_ScriptDialogHelper,{},{},{},""))return false;
+    if(!g||!g->IsLoaded()||g->m_PhraseGraph.vertices().size()!=56||g->m_iPriority||g->m_sCaption.size()||!md::helper_exact(g->m_ScriptDialogHelper,{},{},{},""))return false;
     const auto* root=g->m_PhraseGraph.vertex("0");const auto* hub=g->m_PhraseGraph.vertex("1");
     if(!root||!hub||!leaf(root->data(),"0","")||!leaf(hub->data(),"1","")||
        !md::helper_exact(*root->data()->GetScriptHelper(),{},{},{},"")||
        !md::helper_exact(*hub->data()->GetScriptHelper(),{},{},{},"","dialog_manager.fill_priority_hello_table")||
        root->edges().size()!=1||root->edges().front().vertex_id()!="1"||hub->edges().size()!=src.rows.size())return false;
-    std::set<std::string> seen;out.graph=g;
+    std::set<std::string> seen{"0","1"};out.graph=g;
     for(const auto& e:hub->edges()){
         const auto* key=e.vertex_id().c_str();if(!key||!seen.insert(key).second)return false;
         const auto row=std::find_if(src.rows.begin(),src.rows.end(),[&](const Row& x){return x.id==key;});
@@ -103,9 +119,128 @@ inline bool graph_current(const Sources& src,std::string_view community,View& ou
         if(!row->wounded){
             if(!v->edges().empty())return false;
             if(community==row->community)out.lines.push_back({row->id,row->text});
-        }else if(v->edges().size()!=2)return false; // never follow the wounded aid/transfer branch
+        }else{
+            // The complete stock cache must include both real wounded
+            // leaves. They are preserved for solo use, never invoked here.
+            if(v->edges().size()!=2)return false;
+            for(unsigned i=0;i<2;++i){
+                const auto* id=v->edges()[i].vertex_id().c_str();
+                const auto* child=id?g->m_PhraseGraph.vertex(id):nullptr;
+                if(!id||!seen.insert(id).second||!child||!child->edges().empty()||
+                   !leaf(child->data(),id,i==0?"dm_wounded_medkit":"dm_wounded_sorry"))return false;
+                const auto& helper=*child->data()->GetScriptHelper();
+                if(i==0){
+                    const auto p=md::strings(helper.Preconditions()),a=md::strings(helper.Actions());
+                    if(typeid(helper)!=typeid(CDialogScriptHelper)||helper.OXRMP_ContextFlags()!=3||!p||!a||
+                       *p!=std::vector<std::string>{"dialogs.actor_have_medkit"}||*a!=std::vector<std::string>{"dialogs.transfer_medkit","dialogs.break_dialog"})return false;
+                }else if(!md::helper_exact(helper,{},{},{},"","dialogs.break_dialog"))return false;
+            }
+        }
     }
-    return out.lines.size()==3;
+    return out.lines.size()==3&&seen.size()==56;
+}
+// Build the real stock graph from the exact mounted init function in an
+// isolated VM. The original catalogue order is copied from the live Lua table;
+// its counter is a scalar copy. No actual story receiver, RNG, file, native
+// game API or live Lua callback is available to this constructor.
+struct Prepared {
+    SPhraseDialogData* graph{};
+    ~Prepared(){if(graph)xr_delete(graph);}
+    Prepared():graph(xr_new<SPhraseDialogData>()){}
+    Prepared(const Prepared&)=delete;Prepared& operator=(const Prepared&)=delete;
+};
+inline bool first_graph(Prepared& out,const Sources& src,const View& expected){
+    if(expected.graph||expected.ordered.size()!=src.rows.size()||expected.counter<=0||!out.graph)return false;
+    struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+    if(!scratch.vm)return false;auto* vm=scratch.vm;luaL_openlibs(vm);
+    // Identifiers below were obtained from the pinned INI and exact numeric
+    // table keys, not a peer. Quote only a bounded alphanumeric token.
+    const auto quote=[](const std::string& field)->std::optional<std::string>{
+        if(!stock_registered_contact::key(field))return {};
+        return "\""+field+"\"";
+    };
+    std::string program="local id_counter="+std::to_string(expected.counter)+"\nlocal ordered={}\n";
+    for(const auto& key:expected.ordered){
+        const auto row=std::find_if(src.rows.begin(),src.rows.end(),[&](const Row& x){return x.id==key;});
+        if(row==src.rows.end())return false;
+        const auto id=quote(row->id),label=quote(row->text);if(!id||!label)return false;
+        program+="ordered[#ordered+1]={id="+*id+",name="+*label+",wounded="+(row->wounded?"\"true\"":"\"false\"")+"}\n";
+    }
+    program+=R"LUA(
+local phrase_table={hello=ordered}
+local pairs=ipairs
+local nodes={}
+local dialog={}
+function dialog:AddPhrase(text,id,parent,goodwill)
+    local f={text=text,id=id,parent=parent,goodwill=goodwill,pre={},actions={}}
+    nodes[#nodes+1]=f
+    function f:GetPhraseScript() return self end
+    function f:AddPrecondition(name) self.pre[#self.pre+1]=name end
+    function f:AddAction(name) self.actions[#self.actions+1]=name end
+    return f
+end
+)LUA";
+    program+=src.initializer;
+    program+="init_hello_dialogs(dialog)\nreturn nodes,id_counter";
+    if(luaL_loadbuffer(vm,program.data(),program.size(),"=oxrmp_verified_hello_initialization"))return false;
+    // The scratch chunk has access to only its own stock primitives, not
+    // even the standalone VM's IO/debug/package globals.
+    lua_createtable(vm,0,3);const int env=lua_gettop(vm);
+    for(const char* name:{"ipairs","tostring"}){lua_getglobal(vm,name);if(!lua_isfunction(vm,-1))return false;lua_setfield(vm,env,name);}
+    lua_createtable(vm,0,1);const int strings=lua_gettop(vm);
+    lua_getglobal(vm,"string");lua_getfield(vm,-1,"format");
+    if(!lua_isfunction(vm,-1))return false;lua_setfield(vm,strings,"format");lua_pop(vm,1);
+    lua_setfield(vm,env,"string");
+    if(!lua_setfenv(vm,1)||lua_pcall(vm,0,2,0)||!rd::plain(vm,1,56)||lua_type(vm,2)!=LUA_TNUMBER||lua_tonumber(vm,2)!=expected.counter+36)return false;
+    const auto read=[&](int at,const char* key)->std::optional<std::string>{
+        if(!orig::raw_member(vm,at,key)||lua_type(vm,-1)!=LUA_TSTRING)return {};
+        std::size_t n=0;const char* v=lua_tolstring(vm,-1,&n);if(!v||n>128)return {};std::string s(v,n);lua_pop(vm,1);return s;
+    };
+    struct Node{std::string id,parent,text;std::vector<std::string> pre,actions;};
+    std::vector<Node> nodes;
+    for(int n=1;n<=56;++n){
+        lua_settop(vm,2);lua_rawgeti(vm,1,n);const int row=lua_gettop(vm);
+        auto id=read(row,"id"),parent=read(row,"parent"),text=read(row,"text");
+        if(!id||!parent||!text||!orig::raw_member(vm,row,"goodwill")||lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=-10000)return false;
+        Node node{*id,*parent,*text};
+        for(auto* list:{&node.pre,&node.actions}){
+            const auto name=list==&node.pre?"pre":"actions";
+            if(!orig::raw_member(vm,row,name)||!orig::plain(vm,-1)||lua_objlen(vm,-1)>2)return false;
+            const int tbl=lua_gettop(vm);
+            for(unsigned k=1;k<=lua_objlen(vm,tbl);++k){
+                lua_rawgeti(vm,tbl,k);std::size_t size=0;auto* raw=lua_tolstring(vm,-1,&size);
+                if(!raw||size>128)return false;list->emplace_back(raw,size);lua_pop(vm,1);
+            }
+            lua_pop(vm,1);
+        }
+        nodes.push_back(std::move(node));
+    }
+    std::size_t index=0;
+    const auto exact=[&](const std::string& id,const std::string& parent,const std::string& text,
+                         std::vector<std::string> pre={},std::vector<std::string> actions={}){
+        if(index>=nodes.size())return false;const auto& n=nodes[index++];return n.id==id&&n.parent==parent&&n.text==text&&n.pre==pre&&n.actions==actions;
+    };
+    if(!exact("0","","")||!exact("1","0","",{},{"dialog_manager.fill_priority_hello_table"}))return false;
+    auto next_id=expected.counter;
+    for(const auto& id:expected.ordered){
+        const auto r=std::find_if(src.rows.begin(),src.rows.end(),[&](const Row& x){return x.id==id;});
+        if(r==src.rows.end()||!exact(id,"1",r->text,{"dialog_manager.precondition_hello_dialogs",r->wounded?"dialogs.is_wounded":"dialogs.is_not_wounded"},{"dialog_manager.action_hello_dialogs"}))return false;
+        if(r->wounded){
+            if(!exact(std::to_string(++next_id),id,"dm_wounded_medkit",{"dialogs.actor_have_medkit"},{"dialogs.transfer_medkit","dialogs.break_dialog"})||
+               !exact(std::to_string(++next_id),id,"dm_wounded_sorry",{},{"dialogs.break_dialog"}))return false;
+            ++next_id;
+        }
+    }
+    if(index!=nodes.size()||next_id!=expected.counter+36)return false;
+    for(const auto& n:nodes){
+        if(out.graph->m_PhraseGraph.vertex(n.id.c_str()))return false;
+        auto* phrase=xr_new<CPhrase>();phrase->SetID(n.id.c_str());phrase->SetText(n.text.c_str());phrase->SetGoodwillLevel(-10000);
+        for(const auto& p:n.pre)phrase->GetScriptHelper()->AddPrecondition(p.c_str());
+        for(const auto& a:n.actions)phrase->GetScriptHelper()->AddAction(a.c_str());
+        out.graph->m_PhraseGraph.add_vertex(phrase,shared_str(n.id.c_str()));
+        if(!n.parent.empty())out.graph->m_PhraseGraph.add_edge(shared_str(n.parent.c_str()),shared_str(n.id.c_str()),0.f);
+    }
+    out.graph->SetLoad();return true;
 }
 inline bool single(lua_State* vm,int table,const char* key,const std::string& text){
     if(!orig::raw_member(vm,table,key)||!rd::plain(vm,lua_gettop(vm),1))return false;
@@ -127,6 +262,18 @@ inline int lua_check(lua_State* vm){
             const int classes=lua_gettop(vm);
             for(const auto* wrap:{a->actor->OXRMP_ExistingLuaGameObject(),a->npc->OXRMP_ExistingLuaGameObject()}){
                 if(!wrap)return 0;lua_rawgeti(vm,classes,wrap->clsid());if(!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return 0;lua_pop(vm,1);
+            }
+        }
+    }
+    if(!a->view->graph){
+        for(unsigned i=0;i<a->src->init_shapes.size();++i){
+            lua_settop(vm,1);const auto& f=initializers[i];if(!orig::module(vm,f.module)||!orig::raw_member(vm,lua_gettop(vm),f.name))return 0;
+            const int fn=lua_gettop(vm);const auto actual=orig::code(vm,fn,f.captures,0,512);
+            if(!actual||!(*actual==a->src->init_shapes[i])||!orig::environment(vm,fn,f.module))return 0;
+            if(f.captures){
+                const auto* up=lua_getupvalue(vm,fn,1);if(!up||std::strcmp(up,"id_counter")||lua_type(vm,-1)!=LUA_TNUMBER)return 0;
+                const double base=lua_tonumber(vm,-1);if(base<a->src->max_id||base>100000||std::floor(base)!=base)return 0;
+                a->view->counter=static_cast<int>(base);a->view->counter_fn=lua_topointer(vm,fn);
             }
         }
     }
@@ -155,6 +302,17 @@ inline int lua_check(lua_State* vm){
            !rd::field_text(vm,at,"once","always")||!single(vm,at,"level","all")||!single(vm,at,"npc_community",row.community)||
            !orig::raw_member(vm,at,"info")||!rd::plain(vm,lua_gettop(vm),0))return 0;
     }
+    if(!a->view->graph){
+        lua_settop(vm,cat);lua_pushnil(vm);
+        while(lua_next(vm,cat)){
+            const char* key=lua_type(vm,-2)==LUA_TSTRING?lua_tostring(vm,-2):nullptr;
+            if(!key||a->view->ordered.size()>=a->src->rows.size())return 0;
+            const auto r=std::find_if(a->src->rows.begin(),a->src->rows.end(),[&](const Row& x){return x.id==key;});if(r==a->src->rows.end())return 0;
+            a->view->ordered.emplace_back(key);
+            if(!r->wounded&&r->community==a->group)a->view->lines.push_back({r->id,r->text});lua_pop(vm,1);
+        }
+        if(a->view->ordered.size()!=a->src->rows.size()||a->view->lines.size()!=3)return 0;
+    }
     lua_settop(vm,cat);if(!orig::raw_member(vm,dm,"priority_table")||!orig::plain(vm,lua_gettop(vm))||!orig::raw_member(vm,lua_gettop(vm),"hello"))return 0;
     const int priorities=lua_gettop(vm);if(!orig::plain(vm,priorities))return 0;
     lua_rawgeti(vm,priorities,a->npc->ID());const int owner=lua_gettop(vm);auto& view=*a->view;
@@ -175,6 +333,26 @@ inline int lua_check(lua_State* vm){
     }
     if(!a->commit){a->ok=true;return 0;}
     if(!a->expected||!(view==*a->expected)||!a->live||!(*a->live)())return 0;
+    if(!view.graph){
+        // Only this accepted Begin owns initialization. Keep the entire
+        // new shared graph private until all rows and generated IDs have
+        // matched the mounted original initializer. Advance its real
+        // stock counter only after publication into the actual cache.
+        Prepared staged;
+        if(!first_graph(staged,*a->src,view)||!orig::raw_member(vm,dm,"get_id"))return 0;
+        const int fn=lua_gettop(vm);
+        if(lua_topointer(vm,fn)!=view.counter_fn||CPhraseDialog::OXRMP_ExistingShared("hello_dialog")||!(*a->live)())return 0;
+        const auto* up=lua_getupvalue(vm,fn,1);if(!up||std::strcmp(up,"id_counter")||lua_tonumber(vm,-1)!=view.counter)return 0;
+        lua_pop(vm,1);
+        if(!CPhraseDialog::OXRMP_PublishHello(staged.graph))return 0;
+        staged.graph=nullptr;
+        lua_pushinteger(vm,view.counter+36);
+        if(!lua_setupvalue(vm,fn,1))return 0;
+        lua_getupvalue(vm,fn,1);if(lua_tonumber(vm,-1)!=view.counter+36)return 0;
+        lua_pop(vm,1);
+        View checked;if(!graph_current(*a->src,a->group,checked)||checked.lines!=view.lines)return 0;
+        view.graph=checked.graph;
+    }
     // Exactly the benign cache writes performed by the original healthy
     // fill/action. Stage a first visit off-table; publish with one raw write.
     // The existing owner table is never replaced; the stock save sees it.
@@ -202,7 +380,7 @@ inline std::optional<View> review(CActor& actor,CAI_Stalker& npc,bool commit=fal
        !GEnv.ScriptEngine||!npc.OXRMP_ExistingLuaGameObject()||!actor.OXRMP_ExistingLuaGameObject())return {};
     const auto start=npc.GetStartDialog();if(start.c_str()&&start!="hello_dialog")return {};
     const auto* src=sources();const auto group=npc.CharacterInfo().Community().id();
-    if(!src||!group.c_str())return {};View v;if(!graph_current(*src,group.c_str(),v))return {};
+    if(!src||!group.c_str())return {};View v;if(CPhraseDialog::OXRMP_ExistingShared("hello_dialog")&&!graph_current(*src,group.c_str(),v))return {};
     auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return {};
     const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
     LuaRead q{src,&actor,&npc,group.c_str(),&v,expected,commit,false,live};

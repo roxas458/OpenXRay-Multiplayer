@@ -16,8 +16,8 @@ int main() {
     if(!slots.assign(33,dead,rm) || dead.id!=1 || !retired.empty()) return 6;
     AgentState live=a; if(!slots.assign(33,live,rm) || live.id!=2 || retired.size()!=1 || retired[0].life!=AgentLife::retired) return 7;
     slots.remove(33,rm); if(!slots.assign(33,live,rm) || live.id!=3 || slots.slots.size()!=1) return 8;
-    // A long session can see more than 256 lifetimes, but never more than
-    // 256 simultaneous actors. Keep 255 old residents while one slot churns.
+    // A long session can see more than 512 lifetimes, but never more than
+    // 512 simultaneous actors. Keep 511 old residents while one slot churns.
     {
         AgentSlots busy; AgentState sample=a;
         const auto cap=static_cast<std::uint16_t>(max_campaign_agents);
@@ -68,6 +68,17 @@ int main() {
         HostCensus<unsigned> bad;
         auto invalid=sample;invalid.health=0;
         if(bad.add(17,invalid,17)||bad.commit(true,live_slots,retire,update)||live_slots.issued!=cap+1u)return 28;
+    }
+    {
+        // Exhaustion must not retire an old body or alias an issued token;
+        // the complete reverse-verified HostCensus remains all-or-nothing.
+        AgentSlots exhausted;AgentState sample=a;sample.id=sample.revision=0;
+        exhausted.issued=max_campaign_agent_token-1;
+        unsigned removed=0;auto release=[&](const AgentState&){++removed;};
+        if(!exhausted.assign(1,sample,release)||sample.id!=max_campaign_agent_token)return 40;
+        auto replacement=sample;replacement.section++;
+        if(exhausted.assign(1,replacement,release)||removed||exhausted.slots.at(1).id!=max_campaign_agent_token)return 41;
+        if(exhausted.assign(2,replacement,release)||exhausted.slots.size()!=1)return 42;
     }
     // Native slot identity is not section/story/life alone. An exact
     // complete new scene/CSE birth at the same local ID must issue a new

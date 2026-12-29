@@ -16,7 +16,7 @@ topic = g.split('inline bool registry_source_topic(',1)[1].split('using InfoFlag
 frame = g.split('inline bool registry_source_frame(',1)[1].split('// Only an actor-initiated',1)[0]
 assert topic.count('shared_world_condition_name') == 2 and 'pure_closing_replies(g,n)' in topic
 for needle in ('reviewed_rows==f.reviewed.size()', 'row->second.size()!=callbacks.size()', 'conditions("",f.graph.conditions)',
-               'conditions(n.id,n.conditions)', '*have&&*lacks&&*pass', 'stock_registry_world::matches', 'tq::registry_pure_effect(d)'):
+               'conditions(n.id,n.conditions)', '*have&&*lacks&&*pass', 'stock_registry_world::matches', 'tq::registry_source_effect(d)'):
     assert needle in frame, needle
 for needle in ('stock_level_condition::review(', 'stock_surge_condition::review(', 'stock_alife_condition::review(',
                'stock_story_life_condition::review(', 'sd::same(*v->registry_frame,fresh->frame)'):

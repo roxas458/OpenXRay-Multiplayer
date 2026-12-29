@@ -62,9 +62,9 @@ inline bool string_field(lua_State* vm,int row,const char* key,const char* value
 inline bool bool_field(lua_State* vm,int row,const char* key,bool value){
     if(!raw_member(vm,row,key))return false;const bool ok=lua_isboolean(vm,-1)&&bool(lua_toboolean(vm,-1))==value;lua_pop(vm,1);return ok;
 }
-inline bool inert_storage(lua_State* vm,int userdata,u16 id,const CScriptGameObject* owner){
+inline bool inert_storage(lua_State* vm,int userdata,u16 id,const CScriptGameObject* owner,bool allow_loaded=false){
     lua_getfenv(vm,userdata);const int own=lua_gettop(vm);
-    if(!lua_istable(vm,own)||!bool_field(vm,own,"initialized",true)||!bool_field(vm,own,"loaded",false)||
+    if(!lua_istable(vm,own)||!bool_field(vm,own,"initialized",true)||(!bool_field(vm,own,"loaded",false)&&(!allow_loaded||!bool_field(vm,own,"loaded",true)))||
        !absent(vm,own,"box_items")||!absent(vm,own,"particle")||!raw_member(vm,own,"st")||!plain(vm,lua_gettop(vm)))return false;
     const int binder_row=lua_gettop(vm);
     if(!module(vm,"db")||!raw_member(vm,lua_gettop(vm),"storage")||!plain(vm,lua_gettop(vm)))return false;

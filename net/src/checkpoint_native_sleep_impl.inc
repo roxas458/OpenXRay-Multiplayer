@@ -57,17 +57,9 @@ bool checkpoint_sleep_send(ENetPeer* peer,const remote_member_auth::Grant& grant
 }
 bool checkpoint_sleep_answer_current(const CheckpointPeer& row,const native_guest_role::Frame& answer,
         const native_guest_role::Frame& current,Clock::time_point now)const noexcept{
-    namespace rs=remote_native_sleep;namespace rm=remote_native_motion;
-    if(native_guest_dialogue::same_ack(answer,current))return true;
-    if(!row.control.lane||!rs::follows_ack(answer,current))return false;
-    // A real issued OR ACK can advance while a signed yes is on the wire.
-    // Accept only that exact retained issued grant and a fresh current ACK
-    // covering it, never merely a lower guessed sequence.
-    for(const auto& issued:row.control.lane->issued)if(issued&&now>=issued->at&&now-issued->at<rm::source_ttl){
-        auto exact=issued->frame;exact.op=native_guest_role::Op::acknowledge;
-        if(native_guest_dialogue::same_ack(answer,exact))return true;
-    }
-    return false;
+    // The same proof as manual loading: only an actual CONFIRMED exact
+    // acknowledgement with BOTH original issue/arrival clocks fresh.
+    return row.control.lane&&remote_native_load_vote::confirmed_answer(row.control.lane->confirmed_acks,answer,current,now);
 }
 bool service_checkpoint_sleep(const ENetEvent& event,const std::uint8_t* d,std::size_t n){
     namespace rs=remote_native_sleep;namespace ns=native_party_sleep;namespace ra=remote_member_auth;
@@ -86,19 +78,30 @@ bool service_checkpoint_sleep(const ENetEvent& event,const std::uint8_t* d,std::
         // ballot and member; this path cannot consent, start or cancel sleep.
         if(member&&sleep.ballots[*member].state().vote==ns::Vote::cancelled&&peer.first_pending){
             const auto retained=checkpoint_dialogue_host_ack(row,now,false);
-            if(retained&&rs::cancelled_reply(*peer.first_pending,*packet,sleep.ballots[*member].state(),*retained)){
+            if(retained&&rs::cancelled_reply(*peer.first_pending,*packet,sleep.ballots[*member].state(),*retained)&&
+               checkpoint_ordered_ack(row,packet->ack,checkpoint_dialogue_host_ack(row,now),now)!=remote_native_motion::AckDisposition::invalid){
                 peer.received=packet->serial;return true;
             }
         }
         const auto ack=checkpoint_dialogue_host_ack(row,now);
-        if(!ack||!checkpoint_sleep_answer_current(row,packet->ack,*ack,now))return false;
+        if(!ack||!checkpoint_sleep_answer_current(row,packet->ack,*ack,now)){
+            if(checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale)return false;
+            if(packet->state.ticket<sleep.ticket){peer.received=packet->serial;return true;}
+            if(!member||!peer.first_pending)return false;
+            const auto offered=sleep.ballots[*member].state();
+            if(!rs::matches_prompt(*peer.first_pending,*packet,offered))return false;
+            // Only a genuinely outstanding vote may cancel its group.
+            // Never undo committed sleep, admit a stale vote, or change hours.
+            if(offered.vote==ns::Vote::pending&&!checkpoint_sleep_cancel(offered.ticket))return false;
+            peer.received=packet->serial;return true;
+        }
         if(packet->state.ticket<sleep.ticket){peer.received=packet->serial;return true;}
         if(!member||packet->state.ticket!=sleep.ticket||packet->state.hours!=sleep.hours)return false;
         if(sleep.ballots[*member].state().vote==ns::Vote::pending&&!sleep.ballots[*member].answer(packet->state,now))return false;
         peer.received=packet->serial;checkpoint_sleep_refresh(now);return true;
     }
     if(event.peer!=remote||packet->op!=rs::Op::state||!checkpoint_motion_guest||!checkpoint_selected)return false;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);auto& local=*checkpoint_motion_guest;
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false,false);auto& local=*checkpoint_motion_guest;
     if(!grant||!ack||!(packet->checkpoint==checkpoint_selected->offer.token)||packet->request!=checkpoint_native.request_serial||
        !rs::follows_ack(packet->ack,*ack)||!grant->verify(ra::Direction::host_to_guest,packet->serial,payload.data(),payload.size(),packet->tag))return false;
     auto& vote=local.sleep;if(vote.received==UINT64_MAX||packet->serial!=vote.received+1)return false;

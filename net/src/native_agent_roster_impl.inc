@@ -29,7 +29,7 @@ bool flush_native_agent_roster(ENetPeer* peer,Probe& p,Clock::time_point now,boo
     const auto age=complete?std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-native_agent_roster_sampled).count()):std::uint16_t(0);
     const auto bytes=nr::wire::encode({nr::Op::snapshot,scope,stage.sequence+1,level(),age,complete,rows});
     if(bytes.empty())return false;
-    // At most a small multi-fragment packet (all 256 slots), keep actual
+    // At most a small multi-fragment packet (all 512 bounded slots), keep actual
     // byte/sequence budget rather than a guessed one-page reservation.
     if(!probe_scene_room(peer,bytes.size())){reserve=true;return true;}
     if(!send_bytes(peer,bytes))return false;

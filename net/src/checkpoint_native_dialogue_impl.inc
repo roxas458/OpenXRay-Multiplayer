@@ -80,12 +80,12 @@ bool checkpoint_dialogue_verify(const remote_member_auth::Grant& grant,const rem
 }
 bool checkpoint_dialogue_host_frame(CheckpointPeer& row,const remote_native_dialogue::Frame& packet,Clock::time_point now){
     namespace rd=remote_native_dialogue;namespace nd=native_guest_dialogue;
-    const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now,false);
-    if(!grant||!ack||!row.selected||packet.op!=rd::Op::intent||!(packet.checkpoint==row.selected->offer.token)||
-       !(packet.native==ack->scope.token)||packet.request!=row.native.request_serial||!checkpoint_dialogue_verify(*grant,packet,true))return false;
+    const auto* grant=checkpoint_host_grant(row);const auto ack=checkpoint_dialogue_host_ack(row,now);
+    if(!grant||!row.selected||packet.op!=rd::Op::intent||!(packet.checkpoint==row.selected->offer.token)||packet.request!=row.native.request_serial||!checkpoint_dialogue_verify(*grant,packet,true))return false;
     auto& d=row.dialogue;const auto& req=*packet.intent;
-    if(d.received==UINT64_MAX||packet.serial!=d.received+1||req.ack.scope.identity.member!=grant->binding().player()||
-       !nd::receipt_ack_follows(req.ack,*ack)||d.pending||d.inflight||d.response)return false;
+    const auto proof=checkpoint_ordered_ack(row,req.ack,ack,now);
+    if(proof==remote_native_motion::AckDisposition::invalid||d.received==UINT64_MAX||packet.serial!=d.received+1||
+       req.ack.scope.identity.member!=grant->binding().player()||d.pending||d.inflight||d.response)return false;
     if(req.verb==nd::Verb::subscribe){
         if(d.subscribed||d.seen||d.reply_serial)return false;
         d.pending=CheckpointDialoguePeer::Pending{packet,d.current,now};d.subscribed=true;d.received=packet.serial;return true;
@@ -101,14 +101,14 @@ bool checkpoint_dialogue_host_frame(CheckpointPeer& row,const remote_native_dial
     // Valid but aged request: definite no-effect receipt. No provider
     // callback, arbitrary target, text, script or stock packet from ingress.
     if(d.recovery||native_party_sleep_active()||(checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row))||checkpoint_dialogue_inventory_busy(row)||!checkpoint_dialogue_provider_current(row,now)||
-       !nd::same_ack(req.ack,*ack)||(expired&&req.verb!=nd::Verb::begin)){
+       proof!=remote_native_motion::AckDisposition::fresh||!ack||!nd::same_ack(req.ack,*ack)||(expired&&req.verb!=nd::Verb::begin)){
         d.response=CheckpointDialoguePeer::Completed{std::move(pending),nd::Outcome{d.recovery?nd::Status::recovery:nd::Status::stale},now};return true;
     }
     d.pending=std::move(pending);return true;
 }
 bool checkpoint_dialogue_guest_frame(const remote_native_dialogue::Frame& packet,Clock::time_point now){
     namespace rd=remote_native_dialogue;namespace nd=native_guest_dialogue;
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false);
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_dialogue_guest_ack(now,false,false);
     if(!grant||!ack||!checkpoint_selected||packet.op==rd::Op::intent||!(packet.checkpoint==checkpoint_selected->offer.token)||
        !(packet.native==ack->scope.token)||packet.request!=checkpoint_native.request_serial||!checkpoint_dialogue_verify(*grant,packet,false))return false;
     auto& d=checkpoint_motion_guest->dialogue;
@@ -188,6 +188,7 @@ bool flush_checkpoint_dialogue(ENetPeer* peer,CheckpointPeer& row,const remote_m
         const auto ack=checkpoint_dialogue_host_ack(row,now);if(!ack||!row.selected)return true;
         if(d.response){
             const auto& original=d.response->original.frame;
+            if(!nd::receipt_ack_follows(original.intent->ack,*ack))return true;
             if(d.sent==UINT64_MAX||d.reply_sequence==UINT32_MAX)return false;
             const nd::Reply result{*ack,d.reply_sequence+1,original.intent->ordinal,d.response->outcome};
             if(!rd::follows(*original.intent,d.response->original.before,result))return false;

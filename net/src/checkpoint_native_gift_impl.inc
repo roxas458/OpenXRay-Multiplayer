@@ -21,10 +21,12 @@ bool service_checkpoint_gift(const ENetEvent& e,const std::uint8_t* d,std::size_
     if(server){
         const auto found=checkpoint_peers.find(e.peer);if(found==checkpoint_peers.end())return false;
         auto& row=found->second;auto& state=row.gift;const auto* grant=checkpoint_host_grant(row);
-        const auto ack=checkpoint_inventory_host_ack(row,now,false);
-        if(!grant||!ack||!row.selected||!(f->checkpoint==row.selected->offer.token)||f->request!=row.native.request_serial||
-           f->ack.scope.identity.member!=grant->binding().player()||!rb::follows(f->ack,*ack)||!checkpoint_gift_verify(*grant,*f,true)||
+        const auto ack=checkpoint_inventory_host_ack(row,now);
+        if(!grant||!row.selected||!(f->checkpoint==row.selected->offer.token)||f->request!=row.native.request_serial||
+           f->ack.scope.identity.member!=grant->binding().player()||!checkpoint_gift_verify(*grant,*f,true)||
            state.pending||state.inflight||state.response||state.received==UINT64_MAX||f->serial!=state.received+1)return false;
+        const auto proof=checkpoint_ordered_ack(row,f->ack,ack,now);
+        if(proof==remote_native_motion::AckDisposition::invalid)return false;
         state.received=f->serial;
         const auto& pub=row.bag_edition.published;
         // Exact previous private readback, not a requester-supplied item.
@@ -32,14 +34,14 @@ bool service_checkpoint_gift(const ENetEvent& e,const std::uint8_t* d,std::size_
         // actual custody; no autonomous native execution in packet receipt.
         const bool another=std::any_of(checkpoint_peers.begin(),checkpoint_peers.end(),[&](const auto& peer){
             return &peer.second!=&row&&peer.second.gift.busy();});
-        if(state.recovery||another||!pub||!pub->matches(f->choice.basis,f->choice.edition,now)||!pub->source.valid()||!rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)||
+        if(proof!=remote_native_motion::AckDisposition::fresh||state.recovery||another||!pub||!pub->matches(f->choice.basis,f->choice.edition,now)||!pub->source.valid()||!rg::selectable_for(pub->source.image,f->choice.logical,f->choice.target)||
            row.inventory.pending||row.inventory.inflight||row.inventory.response||row.inventory.recovery||
            native_party_sleep_active()||checkpoint_load_vote_blocks(row)||checkpoint_sleep_blocks(row)||checkpoint_dialogue_blocks_inventory(row,now)){
             state.response=CheckpointGiftPeer::Completed{*f,state.recovery?rg::Status::recovery:rg::Status::denied};return true;
         }
         state.pending=CheckpointGiftPeer::Pending{{*f,pub->source},now};return true;
     }
-    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_inventory_guest_ack(now,false);
+    const auto* grant=checkpoint_guest_grant();const auto ack=checkpoint_inventory_guest_ack(now,false,false);
     if(e.peer!=remote||!grant||!ack||!checkpoint_selected||!checkpoint_motion_guest||
        !(f->checkpoint==checkpoint_selected->offer.token)||f->request!=checkpoint_native.request_serial||
        f->ack.scope.identity.member!=grant->binding().player()||!checkpoint_gift_verify(*grant,*f,false))return false;
@@ -60,6 +62,7 @@ bool flush_checkpoint_gift(ENetPeer* peer,CheckpointPeer& row,const remote_membe
     const auto ack=checkpoint_inventory_host_ack(row,now);if(!ack)return true;
     if(!row.selected||state.sent==UINT64_MAX)return false;
     const auto& result=*state.response;const auto& original=result.original;
+    if(!remote_native_bag::follows(original.ack,*ack))return true;
     rg::Frame packet{rg::Op::receipt,row.selected->offer.token,row.native.request_serial,state.sent+1,original.serial,*ack,original.choice,result.status};
     bool sent=false;if(!checkpoint_gift_send(peer,grant,std::move(packet),sent))return false;
     if(sent){++state.sent;state.response.reset();}return true;

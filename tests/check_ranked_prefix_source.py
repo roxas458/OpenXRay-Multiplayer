@@ -29,7 +29,7 @@ assert rank.index('ranked_prefix(nearby,max_living,') < rank.index('std::sort(ou
 endpoint=(root/"net/src/checkpoint_native_scene_endpoint.inc").read_text()
 assert 'rs::nearest_living(actual,lane.sample.body.position)' in endpoint
 assert 'std::sort(nearest.begin()' not in endpoint
-assert 'distance ties across all 256 rows' in (root/"tests/native_guest_motion_input.cpp").read_text()
+assert 'distance ties across all 512 rows' in (root/"tests/native_guest_motion_input.cpp").read_text()
 print("Nearest presentation prefixes use bounded ranking with existing distance/ID tie order")
 # Exclude exact stock-labelled incarnations before ranking, not after truncating.
 markers=(root/'adapters/openxray16/host_identity.hpp').read_text().split('std::vector<Mark> nearby_marks(',1)[1]

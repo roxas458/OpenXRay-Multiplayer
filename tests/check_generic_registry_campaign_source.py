@@ -12,7 +12,7 @@ assert 'inline bool registry_source_topic(const Graph& g)' in g
 assert 'inline bool registry_source_frame(const Frame& f)' in g
 assert 'registry_pure_effect' in q and 'registry_effect_allowed' in q
 assert 'registry_xml_installed(xml.m_xml_file_name)' in a
-assert 'd->story_info->unlocks.empty()' in a
+assert 'd.story_info->unlocks.empty()' in q and 'tq::registry_source_effect(*d)' in a
 assert 'sd::same(*v->registry_frame,fresh->frame)' in a
 assert 'current_story_source(d.give_info)==d.story_info' in a
 assert 'registry_identity' in a
@@ -26,11 +26,20 @@ assert 'gate().finish(receipt,fresh,*after' in a and 'stock_quest::refresh_canon
 assert 'generic_npc_opening' in g and 'bool generic_npc_opening=false' in m
 # Original actor-only closing choices must not require a fictitious NPC line.
 terminal=g.split('inline bool registry_terminal_member_effect(',1)[1].split('// Only an actor-initiated',1)[0]
-for token in ('registry_source_frame(f)', 'tq::registry_pure_effect(effect)', 'speakers->at(node->id)',
+for token in ('registry_source_frame(f)', 'tq::registry_source_effect(effect)', 'speakers->at(node->id)',
               'f.eligible.count(node->id)', 'node->next.empty()', 'node->label==selected', 'tq::same_visit_definition'):
     assert token in terminal, token
 assert 'sd::registry_terminal_member_effect(inspected->frame,*step->quest,step->selected)' in a
 assert '(step->npc_reply.empty()&&!member_terminal)' in a
+group=q.split('inline bool registry_source_effect(',1)[1].split('inline bool registry_effect_allowed',1)[0]
+assert 'd.story_only' not in group and 'story_only(d.kind)' in group
+assert 'd.replacement->source.unlocks.empty()' in group and 'addition.source.unlocks.empty()' in group
+assert 'd.story_additions[i].flag!=n.more_info[i]' in g and 'd.replacement->flag!=n.disable' in g
+assert 'registry_effect&&!registry_pure_effect(d)&&!registry_effect_current()' in a
+assert 'registry_expected_info=expected_sequence_info' in a and 'registry_expected_info=expected_removed_info' in a
+assert 'paid_flags->count(addition.flag)' in a and 'paid_flags->count(d->replacement->flag)' in a
+assert 'stock_registry_xml::paid_removal_flags(*text)' in a
+assert "paid_predicate_flags(source,'-')" in p
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as archive:

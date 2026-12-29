@@ -135,7 +135,7 @@ int main(int argc,char** argv){
         if(!complete)std::this_thread::sleep_for(milliseconds(100));
     }
     CHECK(complete);
-    // A stationary 255-body scene does not flood the reliable channel with
+    // A stationary 511-body scene does not flood the reliable channel with
     // the same full geometry at movement cadence. Only fresh repeated host
     // observations trigger repairs; the legacy preflight never sees them.
     const auto hold_start=steady_clock::now();
@@ -201,5 +201,5 @@ int main(int argc,char** argv){
     CHECK(!track.moving(t0+milliseconds(201))&&!track.accept(1,pose,t0+milliseconds(201)));
     r.cm[0]=10000;CHECK(track.accept(3,npc_scene::pose(r),t0+milliseconds(210)));
     CHECK(track.sample(t0+milliseconds(210)).metres[0]==100.f&&!track.moving(t0+milliseconds(210)));
-    std::cout<<"Verified guest/legacy observer: 53 live NPC model/poses atomically, 255 living NPCs on a 10 FPS host, change, removal, stale expiry, revoke, no gameplay members\n";
+    std::cout<<"Verified guest/legacy observer: 53 live NPC model/poses atomically, 511 living NPCs on a 10 FPS host, change, removal, stale expiry, revoke, no gameplay members\n";
 }

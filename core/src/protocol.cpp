@@ -74,7 +74,7 @@ Bytes encode(const Message& m) {
         } else if(m.kind==Kind::agent_roster) {
             const auto& f=m.agent_roster;if(m.id!=1||!agent_roster::valid(f))return {};
             put(b,f.level,8);put(b,f.epoch,4);put(b,f.revision,4);put(b,f.complete,1);put(b,f.rows.size(),2);
-            for(const auto& r:f.rows){put(b,r.first,8);put(b,unsigned(r.second),1);}
+            for(const auto& r:f.rows)put(b,*packed_agent_life::encode(r),agent_roster::width);
         } else if(m.kind==Kind::ground_gate) {
             if(m.id!=1||!m.ground.level||!m.ground.generation||m.ground.owner||m.ground.revision||!m.ground.drops.empty())return {};
             put(b,m.ground.level,8);put(b,m.ground.generation,4);
@@ -230,7 +230,7 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         if(i!=n || !profile_ok(m.profile)) return std::nullopt;
     } else {
         if(m.kind==Kind::agent_roster){
-            if(n<agent_roster::header||(n-agent_roster::header)%9)return {};
+            if(n<agent_roster::header||(n-agent_roster::header)%agent_roster::width)return {};
         }else if(m.kind==Kind::ground_gate){
             if(n!=24)return {};
         }else if(m.kind==Kind::ground_report||m.kind==Kind::ground_snapshot){
@@ -277,9 +277,9 @@ std::optional<Message> decode(const std::uint8_t* d, std::size_t n) {
         if(m.kind==Kind::agent_roster){
             if(m.id!=1)return {};
             auto& f=m.agent_roster;f.level=get(8);f.epoch=std::uint32_t(get(4));f.revision=std::uint32_t(get(4));
-            const auto complete=get(1),count=get(2);if(complete>1||count!=(n-agent_roster::header)/9)return {};
+            const auto complete=get(1),count=get(2);if(complete>1||count>max_campaign_agents||count!=(n-agent_roster::header)/agent_roster::width)return {};
             f.complete=complete!=0;f.rows.reserve(std::size_t(count));
-            for(unsigned j=0;j<count;++j){const auto token=get(8);f.rows.emplace_back(token,static_cast<AgentLife>(get(1)));}
+            for(unsigned j=0;j<count;++j){const auto row=packed_agent_life::decode(std::uint32_t(get(agent_roster::width)));if(!row)return {};f.rows.push_back(*row);}
             if(!agent_roster::valid(f))return {};
         }else if(m.kind==Kind::ground_gate){
             auto& f=m.ground;f.level=get(8);f.generation=std::uint32_t(get(4));

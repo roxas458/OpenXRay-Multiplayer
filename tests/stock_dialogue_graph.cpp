@@ -192,6 +192,43 @@ int main(){
         const auto committed=terminal.choose(only,choice->token,only.graph.id,now);
         CHECK(committed&&committed->quest&&committed->selected=="Report"&&committed->npc_reply.empty()&&!committed->next&&!committed->resume);
         CHECK(!terminal.choose(only,choice->token,only.graph.id,now)); // exact rejected replay
+        // Original ordered XML groups remain complete transactions even
+        // for actor-only closing choices. No received flag is omitted or
+        // replayed; a removal must have its exact previously held witness.
+        auto sequence=only;sequence.graph.nodes[0].more_info={"second_original","third_original"};
+        sequence.info_reads["second_original"]=false;sequence.info_reads["third_original"]=false;
+        auto grouped=declared;grouped.kind=tq::Kind::story_sequence;grouped.source_identity[2]="pure_original_info_sequence";
+        int second_index=0,second_data=0,third_index=0,third_data=0,old_index=0,old_data=0;
+        grouped.story_additions={{"second_original",{&second_index,&second_data,{}}},
+                                 {"third_original",{&third_index,&third_data,{}}}};
+        sequence.effects["0"]=grouped;
+        CHECK(tq::registry_source_effect(grouped)&&!tq::registry_pure_effect(grouped)&&sd::valid(sequence));
+        CHECK(sd::registry_terminal_member_effect(sequence,grouped,"Report"));
+        auto bad_group=sequence;std::swap(bad_group.graph.nodes[0].more_info[0],bad_group.graph.nodes[0].more_info[1]);
+        CHECK(!sd::valid(bad_group));
+        bad_group=sequence;bad_group.effects["0"].story_additions.pop_back();CHECK(!sd::valid(bad_group));
+        bad_group=sequence;bad_group.effects["0"].story_additions[1].source.unlocks={"hidden_unlock"};CHECK(!sd::valid(bad_group));
+        bad_group=sequence;bad_group.info_reads["second_original"]=true;CHECK(!sd::valid(bad_group));
+        auto replace=sequence;replace.graph.nodes[0].disable="old_original";replace.info_reads["old_original"]=true;
+        grouped.kind=tq::Kind::story_replace;grouped.source_identity[2]="pure_original_info_replace";
+        grouped.replacement=tq::StoryRemoval{"old_original",{&old_index,&old_data,{}}};replace.effects["0"]=grouped;
+        CHECK(sd::valid(replace)&&sd::registry_terminal_member_effect(replace,grouped,"Report"));
+        const std::set<std::string> before_group{"earned","old_original"},after_group{"earned","new_original_lead","second_original","third_original"};
+        CHECK(tq::progress_delta(grouped,before_group,after_group));
+        auto unfinished=after_group;unfinished.insert("old_original");CHECK(!tq::progress_delta(grouped,before_group,unfinished));
+        bad_group=replace;bad_group.info_reads["old_original"]=false;CHECK(!sd::valid(bad_group));
+        bad_group=replace;bad_group.effects["0"].replacement->source.unlocks={"hidden_unlock"};CHECK(!sd::valid(bad_group));
+        bad_group=replace;bad_group.effects["0"].replacement->flag="a_different_flag";CHECK(!sd::valid(bad_group));
+        const auto group_offer=terminal.begin_topics({replace},now);CHECK(group_offer);
+        const auto group_result=terminal.choose(replace,group_offer->token,replace.graph.id,now);
+        CHECK(group_result&&group_result->quest&&group_result->quest->story_additions==grouped.story_additions&&
+              group_result->quest->replacement==grouped.replacement&&group_result->npc_reply.empty());
+        auto remove=only;remove.graph.nodes[0].info.clear();remove.graph.nodes[0].disable="old_original";
+        remove.info_reads["old_original"]=true;auto removal=declared;removal.kind=tq::Kind::story_disable;
+        removal.give_info="old_original";removal.source_identity[2]="pure_original_info_disable";removal.source_identity[3]="old_original";
+        removal.story_info=tq::StoryInfo{&old_index,&old_data,{}};remove.effects["0"]=removal;
+        CHECK(sd::valid(remove)&&sd::registry_terminal_member_effect(remove,removal,"Report"));
+        CHECK(tq::progress_delta(removal,before_group,{"earned"})&&!tq::progress_before(removal,{"earned"}));
         sd::Graph greeting{"unlisted_native_greeting","",0,{},{},{},{
             {"0","","",{},{},{},"",{"1"},false},
             {"1","","",{},{},{},"",{"2"},false},

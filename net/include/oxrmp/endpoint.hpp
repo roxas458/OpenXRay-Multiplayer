@@ -302,7 +302,7 @@ public:
     // Optional OV3 exact own native guest subscription; observation only.
     bool request_native_npc_identity(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     native_npc_identity::View native_npc_identity_view(const bootstrap::Offer&)const;
-    // Optional OV12 complete living/dead/retired host membership, never native AI authority.
+    // Optional OV18 complete living/dead/retired host membership, never native AI authority.
     bool request_native_agent_roster(const bootstrap::Offer&,const personal::Binding&,std::uint64_t grant);
     bool native_agent_roster_supported(const bootstrap::Offer&)const;
     native_agent_roster::View native_agent_roster_view(const bootstrap::Offer&)const;

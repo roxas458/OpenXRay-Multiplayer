@@ -18,8 +18,7 @@ n=read("net/src/checkpoint_native_sleep_impl.inc")
 ordered(n,"checkpoint_sleep_active()","ballots[n].blocked()","checkpoint_sleep_member","same_lifetime(lane.lease)","checkpoint_transfer::same",
         "member.owner.same(row.native.owner)","checkpoint_sleep_roster_current","checkpoint_load_vote_cohort(now)","actual->size()!=sleep.members.size()",
         "a.lease.same_lifetime(b.lease)","a.owner.same(b.owner)")
-ordered(n,"checkpoint_sleep_answer_current","same_ack(answer,current)","rs::follows_ack(answer,current)","row.control.lane->issued",
-        "rm::source_ttl","same_ack(answer,exact)","service_checkpoint_sleep","event.channelID!=0",
+ordered(n,"checkpoint_sleep_answer_current","remote_native_load_vote::confirmed_answer(row.control.lane->confirmed_acks,answer,current,now)","service_checkpoint_sleep","event.channelID!=0",
         "grant->verify","packet->serial!=peer.received+1","checkpoint_sleep_answer_current","packet->state.ticket<sleep.ticket","sleep.ballots[*member].answer",
         "grant->verify","packet->serial!=vote.received+1","rs::advances","submitted!=ns::Vote::consented","vote.last=*packet")
 # A delayed reply to a cancelled offer cannot disconnect its original owner
@@ -89,3 +88,9 @@ for path in ('checkpoint_native_gift_endpoint.inc','checkpoint_native_gift_impl.
     body=(root/'net/src'/path).read_text()
     assert 'checkpoint_sleep_blocks' in body and 'native_party_sleep_ticket' not in body
 print("REMOTE_NATIVE_SHARED_SLEEP_SOURCE_OK OS1 signed independent consent, complete active Handoff cohort, original single stock clock and per-owner wake/readback, no guessed clock or network mutation")
+
+# No stale vote may reach the positive ballot-answer call.
+stale=server.split('if(!ack||!checkpoint_sleep_answer_current',1)[1].split('if(offered.vote==ns::Vote::pending&&!checkpoint_sleep_cancel(offered.ticket))return false;',1)[0]
+assert 'checkpoint_ordered_ack(row,packet->ack,ack,now)!=remote_native_motion::AckDisposition::stale' in stale
+assert 'rs::matches_prompt(*peer.first_pending,*packet,offered)' in stale and '.answer(' not in stale
+assert 'checkpoint_dialogue_guest_ack(now,false,false)' in n

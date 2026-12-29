@@ -363,6 +363,7 @@ CHECKS = (
     ("check_cop_registry_vano_debt.py", ""),
     ("check_cop_registry_campaign_leads.py", ""),
     ("check_generic_registry_campaign_source.py", ""),
+    ("check_registry_group_campaign_source.py", ""),
     ("check_registry_world_reads.py", ""),
     ("check_stock_dynamic_hello.py", ""),
     ("check_typed_stock_test_bindings.py", ""),

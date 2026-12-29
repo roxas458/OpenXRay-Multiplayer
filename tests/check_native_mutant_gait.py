@@ -27,4 +27,4 @@ assert 'roster_frame_!=Device.dwFrame' in hud and '!roster_required_' in hud and
 assert 'for(const auto& row:roster_->rows)' in hud
 for life in ('AgentLife::alive','AgentLife::dead','AgentLife::retired'): assert life in hud
 assert 'scene_.draw_census_status(font)' in viewer
-print('NATIVE_MUTANT_GAIT_SOURCE_OK real installed stock cycle names, actual observed motion track, no guessed host event; current exact OV12 HUD census')
+print('NATIVE_MUTANT_GAIT_SOURCE_OK real installed stock cycle names, actual observed motion track, no guessed host event; current exact OV18 HUD census')
