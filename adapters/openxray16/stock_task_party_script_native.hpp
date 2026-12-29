@@ -4,6 +4,7 @@
 #include "stock_base_alarm_script.hpp"
 #include "stock_smart_proximity_script.hpp"
 #include "stock_squad_spawn_script.hpp"
+#include "stock_corpse_cleanup_script.hpp"
 #include "original_surge_task_adapter_native.hpp"
 
 namespace oxrmp::stock_task_party {
@@ -27,6 +28,11 @@ inline std::optional<std::string> installed_source(const char* path,const char* 
             for(const auto& file:stock_story_zone::monster_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             for(const auto& file:stock_story_zone::stalker_files)installed|=original_surge_task::cop_resource("$game_config$",file.config,file.pin);
             return stock_story_zone::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),installed);
+        }
+        if(path&&name&&bytes&&!std::strcmp(name,"release_body_manager")&&size==stock_corpse_cleanup::manager.size&&xr_FS&&FS.path_exist("$game_scripts$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
+            string_path effective{};if(!FS.update_path(effective,"$game_scripts$","release_body_manager.script",false)||std::strcmp(path,effective))return {};
+            const std::string_view source(bytes,size);
+            return stock_corpse_cleanup::adapt(source,crypto::xr_sha1::calculate(reinterpret_cast<const u8*>(bytes),static_cast<u32>(size)),stock_corpse_cleanup::dependencies(original_surge_task::cop_resource));
         }
         if(path&&name&&bytes&&!std::strcmp(name,"sim_squad_scripted")&&size==stock_story_zone::relocate_squad_script.size&&xr_FS&&FS.path_exist("$game_scripts$")&&!FS.m_Flags.test(CLocatorAPI::flNeedRescan)){
             string_path effective{};if(!FS.update_path(effective,"$game_scripts$","sim_squad_scripted.script",false)||std::strcmp(path,effective))return {};

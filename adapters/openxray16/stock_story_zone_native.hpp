@@ -2,6 +2,7 @@
 #include "stock_story_zone_script.hpp"
 #include "stock_base_alarm_script.hpp"
 #include "stock_squad_spawn_script.hpp"
+#include "stock_corpse_cleanup_script.hpp"
 #include "stock_task_party_native.hpp"
 #include "party_rollback_hooks.hpp"
 #if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
@@ -747,6 +748,7 @@ inline bool scripted_monster_party(CGameObject& monster,const CScriptGameObject*
 #include "stock_base_alarm_native.inc"
 #include "stock_smart_proximity_native.inc"
 #include "stock_squad_spawn_native.inc"
+#include "stock_corpse_cleanup_native.inc"
 }
 #endif
 inline bool party_inside(const CScriptGameObject* script_zone,const CScriptGameObject* script_actor,bool exit=false)noexcept{

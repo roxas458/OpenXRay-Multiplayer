@@ -1,6 +1,7 @@
 #pragma once
 #include "oxrmp/dropin_bootstrap_wire.hpp"
 #include "oxrmp/remote_member_auth.hpp"
+#include "oxrmp/checkpoint_transfer.hpp"
 #include "managed_rejoin_timing.hpp"
 #include <chrono>
 #include <string>
@@ -24,6 +25,13 @@ struct ResumeOrigin final {
     unsigned retry_attempts{};
     std::optional<bootstrap::BaselineId> retry_floor;
     std::optional<bootstrap::Token> retry_token;
+    Clock::time_point retry_verified_at{}; // actual local verified import + signed load reservation
+    // Existing bounded native route: signed map load, original initial
+    // setup wait, then the native-request owner window. The five-minute
+    // title search is independent; finishing this ONE already queued
+    // exact map must not be mistaken for opening another connection.
+    static constexpr auto native_handoff_window=checkpoint_transfer::native_load_timeout+
+        std::chrono::seconds(30)+checkpoint_transfer::native_request_timeout;
 
     bool valid()const noexcept{
         return !host.empty()&&host.size()<=15&&host.find('\0')==std::string::npos&&port&&world.valid()&&
@@ -62,7 +70,7 @@ struct ResumeOrigin final {
     bool begin_retry(Clock::time_point now)noexcept{
         if(!valid())return false;
         if(retry_deadline==Clock::time_point{}){
-            if(retry_attempts||retry_floor||retry_token)return false;
+            if(retry_attempts||retry_floor||retry_token||retry_verified_at!=Clock::time_point{})return false;
             retry_deadline=now+std::chrono::milliseconds(managed_rejoin_timing::guest_wait_ms);
         }
         return retry_live(now);
@@ -80,30 +88,44 @@ struct ResumeOrigin final {
         return host==b.host&&port==b.port&&world==b.world&&bootstrap::same(previous,b.previous)&&
             member.player()==b.member.player()&&member.campaign()==b.member.campaign()&&member.manifest()==b.member.manifest()&&
             minimum_generation==b.minimum_generation&&retry_deadline==b.retry_deadline&&retry_attempts==b.retry_attempts&&
-            retry_floor==b.retry_floor&&retry_token==b.retry_token;
+            retry_floor==b.retry_floor&&retry_token==b.retry_token&&retry_verified_at==b.retry_verified_at;
     }
     // Called only after the actual verified immutable import and signed
     // native load reservation for this exact same durable member. Merely
     // seeing a remote unauthenticated offer cannot raise this floor.
     bool note_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)noexcept{
         if(!retry_live(now)||!retry_attempts||!candidate(verified,actual)||exact.player()!=member.player()||
-           exact.campaign()!=member.campaign()||exact.manifest()!=member.manifest())return false;
-        retry_floor=verified.base;retry_token=verified.token;return true;
+           exact.campaign()!=member.campaign()||exact.manifest()!=member.manifest()||
+           (retry_verified_at!=Clock::time_point{}&&now<retry_verified_at))return false;
+        retry_floor=verified.base;retry_token=verified.token;retry_verified_at=now;return true;
     }
-    bool observed_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)const noexcept{
-        return retry_live(now)&&retry_attempts&&retry_floor&&*retry_floor==verified.base&&retry_token&&*retry_token==verified.token&&
+    // Evidence that this exact candidate was verified IN the original
+    // search window. This is historical value evidence only, not a new
+    // socket, key, native body or permission to restart a timed-out probe.
+    bool recorded_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)const noexcept{
+        return retry_verified_at!=Clock::time_point{}&&now>=retry_verified_at&&retry_live(retry_verified_at)&&
+            retry_attempts&&retry_floor&&*retry_floor==verified.base&&retry_token&&*retry_token==verified.token&&
             bootstrap::wire::codec::offer_ok(verified)&&verified.basis==bootstrap::Basis::checkpoint_bound&&
             verified.campaign==previous.campaign&&bootstrap::compatible_world(verified.target,previous.target)&&actual==world&&
             exact.player()==member.player()&&exact.campaign()==member.campaign()&&exact.manifest()==member.manifest();
     }
-    // A real subsequent supplemental-trial notice can replace the selected
-    // offer, but not get a fresh timeout until a real role is installed.
-    bool inherit_retry(const ResumeOrigin& prior,Clock::time_point now)noexcept{
-        if(host!=prior.host||port!=prior.port||!prior.observed_candidate(previous,world,member,now))return false;
-        retry_deadline=prior.retry_deadline;retry_attempts=prior.retry_attempts;
-        retry_floor=prior.retry_floor;retry_token=prior.retry_token;return true;
+    // Queueing a new title candidate or rearming after actual link loss
+    // STILL requires the current original search lifetime.
+    bool observed_candidate(const bootstrap::Offer& verified,const party_profile::World& actual,const personal::Binding& exact,Clock::time_point now)const noexcept{
+        return retry_live(now)&&recorded_candidate(verified,actual,exact,now);
     }
-    void reset_retry()noexcept{retry_deadline={};retry_attempts=0;retry_floor.reset();retry_token.reset();}
+    // A verified, already queued native map can finish load and its first
+    // actual role/late-first receipt across the search deadline. The caller
+    // still independently proves the exact active native receipt. Carry
+    // only the ORIGINAL (possibly elapsed) retry budget; never create a
+    // new dial opportunity merely because a map finished loading.
+    bool inherit_retry(const ResumeOrigin& prior,Clock::time_point now)noexcept{
+        if(host!=prior.host||port!=prior.port||!prior.recorded_candidate(previous,world,member,now)||
+           now-prior.retry_verified_at>=native_handoff_window)return false;
+        retry_deadline=prior.retry_deadline;retry_attempts=prior.retry_attempts;
+        retry_floor=prior.retry_floor;retry_token=prior.retry_token;retry_verified_at=prior.retry_verified_at;return true;
+    }
+    void reset_retry()noexcept{retry_deadline={};retry_attempts=0;retry_floor.reset();retry_token.reset();retry_verified_at={};}
     bool durable()const noexcept{
         try{
             if(!valid())return false;

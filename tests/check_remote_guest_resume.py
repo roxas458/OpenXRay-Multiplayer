@@ -40,7 +40,33 @@ assert 'offer.base.epoch>previous.base.epoch' in origin and 'offer.base.generati
 # A replacement map can fail before its new role exists. Preserve only the
 # prior authorized saved member, shared deadline/attempt count and newest
 # actual authenticated immutable candidate floor, never the candidate role.
-order(origin,'retry_deadline','retry_attempts','retry_floor','retry_token','bool candidate','!(*retry_token==offer.token)','offer.base==*retry_floor||bootstrap::newer','bool retry_live','managed_rejoin_timing::guest_wait_ms','now<retry_deadline','bool begin_retry','if(retry_deadline==Clock::time_point{})','retry_deadline=now+','bool next_attempt','retry_attempts>=managed_rejoin_timing::total_attempts','++retry_attempts','bool same_retry','bool note_candidate','!retry_attempts','candidate(verified,actual)','retry_floor=verified.base','retry_token=verified.token','bool observed_candidate','*retry_floor==verified.base','*retry_token==verified.token','bool inherit_retry','prior.observed_candidate','retry_deadline=prior.retry_deadline','retry_attempts=prior.retry_attempts','void reset_retry')
+order(origin,'retry_deadline','retry_attempts','retry_floor','retry_token','retry_verified_at',
+      'native_handoff_window=checkpoint_transfer::native_load_timeout','std::chrono::seconds(30)+checkpoint_transfer::native_request_timeout',
+      'bool candidate','!(*retry_token==offer.token)','offer.base==*retry_floor||bootstrap::newer',
+      'bool retry_live','managed_rejoin_timing::guest_wait_ms','now<retry_deadline','bool begin_retry','if(retry_deadline==Clock::time_point{})',
+      'retry_deadline=now+','bool next_attempt','retry_attempts>=managed_rejoin_timing::total_attempts','++retry_attempts',
+      'bool same_retry','retry_verified_at==b.retry_verified_at','bool note_candidate','!retry_attempts','candidate(verified,actual)',
+      'now<retry_verified_at','retry_floor=verified.base','retry_token=verified.token','retry_verified_at=now',
+      'bool recorded_candidate','now>=retry_verified_at&&retry_live(retry_verified_at)',
+      '*retry_floor==verified.base','*retry_token==verified.token','exact.player()==member.player()',
+      'bool observed_candidate','return retry_live(now)&&recorded_candidate(verified,actual,exact,now)',
+      'bool inherit_retry','prior.recorded_candidate','now-prior.retry_verified_at>=native_handoff_window',
+      'retry_deadline=prior.retry_deadline','retry_attempts=prior.retry_attempts','retry_verified_at=prior.retry_verified_at',
+      'void reset_retry','retry_verified_at={}')
+fixture=(r/'tests/saved_guest_profiles.cpp').read_text()
+order(fixture,'const std::array<personal::Binding,3> members','const std::array<unsigned,3> loading_ms{20000,60000,120000}',
+      'prior.note_candidate(actual,world,members[i],recorded)','!prior.retry_live(installed)&&!prior.observed_candidate',
+      'prior.recorded_candidate','candidate.inherit_retry(prior,installed)','candidate.retry_deadline==deadline&&candidate.retry_attempts==1',
+      '!candidate.begin_retry(installed)&&!candidate.next_attempt','!other_member.inherit_retry','!other_token.inherit_retry',
+      'recorded-Ms(1)','recorded+Origin::native_handoff_window','!prior.same_retry(different_record)',
+      'candidate.reset_retry()', 'candidate.begin_retry(installed)')
+# The queue/rearm conditions are unchanged; only the real native first
+# role/late-first call can copy a possibly elapsed original budget.
+assert origin.count('prior.recorded_candidate(previous,world,member,now)')==1
+assert 'prior_retry->observed_candidate(imported.offer()' in static
+assert '!prior_retry->observed_candidate(resume->previous' in scene
+assert 'source_.resume->reset_retry()' in scene
+print('REMOTE_REJOIN_NATIVE_COMPLETION_SOURCE_OK exact pre-deadline reserved candidate can finish original native load/role, elapsed search never reopens a dial')
 order(probe,'poll_verified_scene(ResumeOrigin* runner_owned','reservation->live()','ResumeOrigin origin','resume_required_->candidate','if(resume_required_)','runner_owned->same_retry(*resume_required_)','runner_owned->note_candidate','fallback=*runner_owned','std::move(socket_)','stop();','queue_remote','std::move(fallback)')
 order(static,'bool queue_remote(','prior_retry->observed_candidate(imported.offer()','RemotePending source','std::move(prior_retry)','remote_pending.emplace')
 order(scene,'std::optional<remote_join_menu::ResumeOrigin> prior_retry;','bool retry_prior_authority','resume->matches(imported.offer()','prior_retry->observed_candidate','imported.private_source_current(saves())','checkpoint_transfer_selection()','bootstrap::same(selected->offer,imported.offer())','arm_remote_rejoin(*prior_retry)','bool retry_prior_load','reservation_owner.mark().same(reservation.owner_lifetime())','!reservation.link_lifetime().alive()','checkpoint_transfer_selection()','!reservation.live()','!socket->checkpoint_native_load_reservation()','return false; // still-present')

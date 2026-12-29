@@ -199,6 +199,13 @@ bool stock_squad_spawn_near(double id,double group,double node,double graph) noe
     (void)id;(void)group;(void)node;(void)graph;return false;
 #endif
 }
+double stock_corpse_party_distance(double id) noexcept {
+#if defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return stock_story_zone::detail::corpse_cleanup_distance(id);
+#else
+    (void)id;return -1.;
+#endif
+}
 int stock_story_party_finale(const CScriptGameObject* zone,const CScriptGameObject* actor) noexcept {return stock_finale_zone::party_inside(zone,actor);}
 int stock_task_money_due(CGameTask* root,const char* id,double amount,bool no_items) noexcept {
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT)

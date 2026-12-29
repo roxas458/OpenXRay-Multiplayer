@@ -92,12 +92,57 @@ int main(){
         // attempts, but not every later paced attempt inside that deadline.
         CHECK(timing::pending_credential_retry_delay_ms()==1000);
         std::array<unsigned,3> acknowledged{};
-        const std::array<unsigned,3> vault_ready{4000,7000,9000};
+        const std::array<unsigned,3> pending_vault_ready{4000,7000,9000};
         for(unsigned t=0;t<10000;t+=timing::pending_credential_retry_delay_ms()){
-            for(unsigned k=0;k<vault_ready.size();++k)if(!acknowledged[k]&&t>=vault_ready[k])acknowledged[k]=t;
+            for(unsigned k=0;k<pending_vault_ready.size();++k)if(!acknowledged[k]&&t>=pending_vault_ready[k])acknowledged[k]=t;
         }
-        CHECK(acknowledged==vault_ready);
+        CHECK(acknowledged==pending_vault_ready);
 
+    }
+    // A replacement map that was already verified just before title
+    // search expiry must finish its real native owner setup normally.
+    // These are three independent previously admitted profiles. The
+    // recorded candidate is not permission to dial again after expiry.
+    {
+        using Ms=std::chrono::milliseconds;
+        using Origin=remote_join_menu::ResumeOrigin;
+        const auto start=Origin::Clock::time_point{}+Ms(1000);
+        const auto deadline=start+Ms(managed_rejoin_timing::guest_wait_ms);
+        const auto b2=personal::bind_guest(profile,campaign,second),b3=personal::bind_guest(profile,campaign,third);
+        CHECK(b2&&b3);
+        const std::array<personal::Binding,3> members{*member,*b2,*b3};
+        const std::array<unsigned,3> loading_ms{20000,60000,120000};
+        for(unsigned i=0;i<members.size();++i){
+            auto old=offer;old.token.peer=3+i;
+            auto actual=old;++actual.token.serial;++actual.base.generation;
+            Origin prior{"192.168.1.5",29860,old,world,members[i]};
+            const auto recorded=deadline-Ms(1000*(i+1));
+            const auto installed=recorded+Ms(loading_ms[i]);
+            CHECK(prior.begin_retry(start)&&prior.next_attempt(recorded,true,true));
+            CHECK(prior.note_candidate(actual,world,members[i],recorded));
+            CHECK(prior.retry_verified_at==recorded&&prior.observed_candidate(actual,world,members[i],recorded));
+            CHECK(!prior.retry_live(installed)&&!prior.observed_candidate(actual,world,members[i],installed));
+            CHECK(prior.recorded_candidate(actual,world,members[i],installed));
+            Origin candidate{"192.168.1.5",29860,actual,world,members[i]};
+            CHECK(candidate.inherit_retry(prior,installed));
+            CHECK(candidate.retry_deadline==deadline&&candidate.retry_attempts==1&&candidate.retry_verified_at==recorded);
+            CHECK(!candidate.begin_retry(installed)&&!candidate.next_attempt(installed,true,true));
+            // Different member, token/base, backwards local clock or a
+            // genuinely expired native owner window do not inherit.
+            Origin other_member{"192.168.1.5",29860,actual,world,members[(i+1)%members.size()]};
+            CHECK(!other_member.inherit_retry(prior,installed));
+            auto different=actual;++different.token.serial;
+            Origin other_token{"192.168.1.5",29860,different,world,members[i]};
+            CHECK(!other_token.inherit_retry(prior,installed)&&!prior.note_candidate(different,world,members[i],installed));
+            CHECK(!candidate.inherit_retry(prior,recorded-Ms(1)));
+            CHECK(!candidate.inherit_retry(prior,recorded+Origin::native_handoff_window));
+            auto different_record=prior;different_record.retry_verified_at+=Ms(1);
+            CHECK(!prior.same_retry(different_record));
+            // A *real accepted motion owner* invokes this existing reset,
+            // not a verified image, inheritance, or a late-first notice.
+            candidate.reset_retry();CHECK(candidate.retry_verified_at==Origin::Clock::time_point{});
+            CHECK(candidate.begin_retry(installed)&&candidate.retry_attempts==0&&candidate.retry_deadline>installed);
+        }
     }
     // Simultaneous late guests receive independent notices for the same
     // next genuine writer. Only one becomes enrolled there; the other
