@@ -6,6 +6,8 @@
 #include "xrEngine/IGame_Persistent.h"
 #include "xrNetServer/NET_Shared.h"
 #include "xrServerEntities/clsid_game.h"
+#include "object_factory.h"
+#include "ai/monsters/pseudodog/psy_dog.h"
 #include "Level.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -67,6 +69,23 @@ struct HostAgentSource {
         default:return {};
         }
     }
+    // Retail CoP registers the same native phantom client through the
+    // se_monster Lua constructor, which derives from CSE_ALifeMonsterBase,
+    // NOT CSE_ALifePsyDogPhantom. Verify the actual installed factory pair
+    // instead of treating its valid live appearance as a broken census.
+    static bool retail_phantom_entity(const CSE_Abstract& row)noexcept{
+#if defined(OXRMP_SCRIPT_PAIR_WITNESS_PRESENT)
+        if(row.m_tClassID!=xray::make_clsid("SM_DOG_F")||!dynamic_cast<const CSE_ALifeMonsterBase*>(&row)||
+           dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)||!g_object_factory||!pSettings)return false;
+        const auto* section=row.s_name.c_str();
+        if(!section||!*section||!pSettings->section_exist(section)||!pSettings->line_exist(section,"class"))return false;
+        const auto* cls=pSettings->r_string(section,"class");
+        return cls&&*cls&&xr_strlen(cls)<=8&&pSettings->r_clsid(section,"class")==row.m_tClassID&&
+            g_object_factory->OXRMP_MatchesScriptPair(row.m_tClassID,"CPsyDogPhantom","se_monster.se_monster","psy_dog_phantom_s");
+#else
+        (void)row;return false;
+#endif
+    }
     // The pinned engine's own spawner explicitly recognizes the stock
     // script-factory aliases. Those server instances can be Luabind's
     // native-derived CWrapperAbstractMonster rather than the direct C++
@@ -88,7 +107,8 @@ struct HostAgentSource {
     static bool census_entity(const CSE_Abstract& row,AgentKind kind)noexcept{
         if(census_kind(row.m_tClassID)!=kind)return false;
         if(kind==AgentKind::stalker)return dynamic_cast<const CSE_ALifeHumanStalker*>(&row)!=nullptr;
-        const bool phantom=row.m_tClassID==CLSID_AI_DOG_PSY_PHANTOM||row.m_tClassID==xray::make_clsid("SM_DOG_F");
+        if(row.m_tClassID==xray::make_clsid("SM_DOG_F"))return retail_phantom_entity(row);
+        const bool phantom=row.m_tClassID==CLSID_AI_DOG_PSY_PHANTOM;
         return dynamic_cast<const CSE_ALifeMonsterBase*>(&row)!=nullptr&&
             (dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)!=nullptr)==phantom;
     }
@@ -110,6 +130,7 @@ struct HostAgentSource {
         if(obj.ID()==UINT16_MAX||obj.H_Parent()||!obj.Local()||!obj.is_spawned()||
            Level().Objects.net_Find(obj.ID())!=&obj||factory!=kind||
            (obj.cast_stalker()!=nullptr)!=stalker||(!stalker&&!obj.cast_base_monster()))return false;
+        if(read_only_census&&obj.GetClassId()==xray::make_clsid("SM_DOG_F")&&typeid(obj)!=typeid(CPsyDogPhantom))return false;
         const auto* npc=dynamic_cast<const CSE_ALifeMonsterAbstract*>(host.ID_to_entity(obj.ID()));
         if(!npc||!(read_only_census?census_entity(*npc,kind):stock_entity(*npc,kind))||npc->m_tClassID!=obj.GetClassId()||!matches(npc,&local,sim.objects().object(obj.ID(),true),graph,obj.ID(),obj.cNameSect().c_str(),obj.story_id(),stalker,Level().name().c_str()))return false;
         // A matching story field is not the canonical registered story NPC.

@@ -173,6 +173,35 @@ int main() {
     Row moved_far=n2;moved_far.cm={1200,0,0};
     CHECK(npc_burst.accept(5,moved_far,t+milliseconds(400),t+milliseconds(400)));
     CHECK(!npc_burst.sample(t+milliseconds(400))->moving&&npc_burst.sample(t+milliseconds(400))->pose.metres[0]==12.f);
+    // Actual signed OY living NPC stream: a 200ms publisher must not
+    // finish a 120ms leg and stutter to idle while waiting for the next
+    // snapshot. Congested arrival bursts cannot start a second active leg.
+    NpcTrack npc_remote;
+    CHECK(npc_remote.accept(1,n0,t,t,milliseconds(200),0));
+    CHECK(npc_remote.accept(2,n1,t+milliseconds(200),t+milliseconds(200),milliseconds(200),10));
+    const auto remote_mid=npc_remote.sample(t+milliseconds(300));
+    CHECK(remote_mid&&remote_mid->moving&&std::abs(remote_mid->pose.metres[0]-.3f)<.001f);
+    CHECK(npc_remote.sample(t+milliseconds(350))->moving);
+    CHECK(npc_remote.accept(3,n2,t+milliseconds(202),t+milliseconds(300),milliseconds(200),10));
+    CHECK(npc_remote.sample(t+milliseconds(300))->pose.metres==remote_mid->pose.metres);
+    CHECK(npc_remote.accept(3,n2,t+milliseconds(202),t+milliseconds(310),milliseconds(200),10));
+    CHECK(!npc_remote.accept(3,n2,t+milliseconds(202),t+milliseconds(310),milliseconds(200),11));
+    CHECK(!npc_remote.accept(4,n2,t+milliseconds(320),t+milliseconds(320),milliseconds(120))); // route change
+    CHECK(std::abs(npc_remote.sample(t+milliseconds(500))->pose.metres[0]-.9f)<.001f);
+    // A real source timestamp older than the playout horizon cannot
+    // start a backlog on arrival. It remains at the newest exact endpoint
+    // and expires against the immutable source age, not future getters.
+    NpcTrack npc_remote_age;
+    CHECK(npc_remote_age.accept(1,n0,t,t,milliseconds(200),0));
+    CHECK(npc_remote_age.accept(2,n1,t+milliseconds(200),t+milliseconds(220),milliseconds(200),370));
+    const auto aged=npc_remote_age.sample(t+milliseconds(220));
+    CHECK(aged&&!aged->moving&&std::abs(aged->pose.metres[0]-.6f)<.001f);
+    CHECK(npc_remote_age.sample(t+milliseconds(1229)));
+    CHECK(!npc_remote_age.sample(t+milliseconds(1230)));
+    CHECK(!npc_remote_age.accept(2,n1,t+milliseconds(200),t+milliseconds(1230),milliseconds(200),370));
+    CHECK(!npc_remote_age.accept(3,n2,t+milliseconds(1240),t+milliseconds(1240),milliseconds(200),1400));
+    NpcTrack npc_legacy_age;
+    CHECK(!npc_legacy_age.accept(1,n0,t,t,milliseconds(120),20)); // no false source-age witness on ON
     // Actual host body: independent singleton identity and immutable local
     // receive clock. The OY 200ms cadence is not shortened by delivery bursts
     // or hidden renderer updates. The original host-preview 70ms path keeps

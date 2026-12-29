@@ -1,7 +1,9 @@
 #pragma once
 #include "host_save_baseline.hpp"
 #include "oxrmp/dropin_bootstrap.hpp"
+#include <array>
 #include <bitset>
+#include <cstring>
 #include <memory>
 
 // This observer describes ONLY actual local writer output. No path, network
@@ -18,12 +20,27 @@ struct Scope {
 };
 inline bool operator==(const Scope& a,const Scope& b)noexcept{return a.epoch==b.epoch&&a.level==b.level&&a.actor==b.actor&&
     a.world==b.world&&a.members==b.members;}
-struct Object {std::uint16_t id,parent,spawn;std::uint64_t section;};
-inline bool same_object(const Object& a,const Object& b)noexcept{
-    return a.id==b.id&&a.parent==b.parent&&a.spawn==b.spawn&&a.section==b.section;
+struct Object {
+    std::uint16_t id,parent,spawn;std::uint64_t section;
+    std::uint64_t alias{}; // actual CSE name_replace (original script instance identity)
+    std::array<std::uint32_t,6> transform{}; // exact stock Spawn_Write position and angles
+    bool check_transform{}; // original creatures only, not stock inventory physics
+};
+inline bool same_identity(const Object& a,const Object& b)noexcept{
+    return a.id==b.id&&a.parent==b.parent&&a.spawn==b.spawn&&a.section==b.section&&a.alias==b.alias;
 }
-inline bool same_objects(const std::vector<Object>& a,const std::vector<Object>& b)noexcept{
-    return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),same_object);
+inline bool same_object(const Object& a,const Object& b)noexcept{
+    return same_identity(a,b)&&a.check_transform==b.check_transform&&(!a.check_transform||a.transform==b.transform);
+}
+inline bool matches_packet(const Object& saved,const Object& native)noexcept{
+    return same_identity(saved,native)&&(!native.check_transform||saved.transform==native.transform);
+}
+inline bool same_packet_objects(const std::vector<Object>& saved,const std::vector<Object>& native)noexcept{
+    return saved.size()==native.size()&&std::equal(saved.begin(),saved.end(),native.begin(),matches_packet);
+}
+inline std::uint32_t float_bits(float v)noexcept{
+    static_assert(sizeof(float)==sizeof(std::uint32_t),"native X-Ray packet float layout");
+    std::uint32_t bits;std::memcpy(&bits,&v,sizeof(bits));return bits;
 }
 // This is the actual stock CALifeObjectRegistry's identity set, not the
 // rendering/network census. Includes offline objects and exact stock
@@ -42,14 +59,29 @@ struct RegistryPlan {
     std::vector<std::int32_t> index;
     std::vector<bool> rooted;
 };
-template<class Row> std::optional<Object> registry_object(const Row* entity,std::uint16_t id)noexcept{
+template<class Row> std::optional<Object> registry_object(Row* entity,std::uint16_t id)noexcept{
     if(!entity||id==UINT16_MAX||entity->ID!=id||entity->ID_Parent==id)return {};
     const auto* name=entity->s_name.c_str();
     if(!name||!*name)return {};
     const auto n=std::strlen(name);
     if(n>63)return {}; // actual pinned CSE saved section field
     const auto section=checkpoint_file::fingerprint(name,n);
-    return section?std::optional<Object>(Object{id,entity->ID_Parent,entity->m_tSpawnID,section}):std::nullopt;
+    if(!section)return {};
+    // Spawn_Write writes the original instance alias, while Spawn_Read
+    // restores that same alias. This stock native accessor never calls Lua.
+    const auto* alias=entity->name_replace();if(!alias)alias="";
+    const auto alias_size=std::strlen(alias);if(alias_size>255)return {};
+    Object row{id,entity->ID_Parent,entity->m_tSpawnID,section,checkpoint_file::fingerprint(alias,alias_size)};
+    // Stock CSE's cast is a trivial native type query. Creature UPDATE_Read
+    // keeps the Spawn_Write position; inventory UPDATE_Read can deliberately
+    // replace o_Position with a physics state, so do not compare that case.
+    if(entity->cast_creature_abstract()){
+        const auto& position=entity->o_Position;const auto& angle=entity->o_Angle;
+        row.transform={float_bits(position.x),float_bits(position.y),float_bits(position.z),
+                       float_bits(angle.x),float_bits(angle.y),float_bits(angle.z)};
+        row.check_transform=true;
+    }
+    return row;
 }
 // Raw canonical structure only. NEVER invoke a CSE virtual eligibility
 // method here: script-backed can_save is a Lua wrapper, and repeating even
@@ -158,8 +190,9 @@ inline bool objects(View body,std::uint32_t expected,Sample& out){
     body.skip(4);out.objects.reserve(expected);std::bitset<65536> seen;bool actor=false;
     for(std::uint32_t i=0;i<expected;++i){
         View s{},update{};Object row{}; // actual generic CSE_Abstract::Spawn_Write prefix at pinned v128
-        if(!packet(body,1,s)||!packet(body,0,update)||!string0(s,63,true,&row.section)||!string0(s,255,false)||s.n<46)return false;
-        s.skip(28);row.id=static_cast<std::uint16_t>(s.le(2));s.skip(2);
+        if(!packet(body,1,s)||!packet(body,0,update)||!string0(s,63,true,&row.section)||!string0(s,255,false,&row.alias)||s.n<46)return false;
+        s.skip(2);for(auto& part:row.transform)part=static_cast<std::uint32_t>(s.le(4));
+        s.skip(2);row.id=static_cast<std::uint16_t>(s.le(2));s.skip(2);
         row.parent=static_cast<std::uint16_t>(s.le(2));s.skip(4); // parent + phantom
         if((s.le(2)&33)!=33)return false; // M_SPAWN_VERSION | M_SPAWN_OBJECT_LOCAL
         s.skip(2);if(s.le(2)!=128)return false;
@@ -193,7 +226,7 @@ template<class Map> bool verify_loaded_registry(const void* ptr,std::size_t n,co
         for(const auto& saved:sample.objects){
             const auto it=actual.find(saved.id);if(it==actual.end())return false;
             const auto native=registry_object(it->second,saved.id);
-            if(!native||!same_object(*native,saved))return false;
+            if(!native||!matches_packet(saved,*native))return false;
         }
         return true;
     }catch(...){return false;}
@@ -289,7 +322,7 @@ public:
                     f->journal={owners_,tasks_,j.n,checkpoint_file::fingerprint(j.p,j.n)};book=true;
                 }
             }
-            return roster&&book&&same_objects(f->objects,expected_)?f:Frozen{};
+            return roster&&book&&same_packet_objects(f->objects,expected_)?f:Frozen{};
         }catch(...){return {};}
     }
 };

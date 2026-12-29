@@ -73,7 +73,16 @@ layout=read('core/include/oxrmp/corpse_pose.hpp').split('inline bool same_rig_la
 assert 'valid(a)&&valid(b)' in layout and 'a.id,a.model,a.rig,a.visible,a.bones,a.root' in layout
 fixture=read('tests/corpse_scene_enet.cpp')
 assert 'same_rig_layout(a,moved)' in fixture and '!cp::same_rig_layout(a,changed_rig)' in fixture and '!cp::same_rig_layout(a,changed_mask)' in fixture
+life=scene.split('void observe_lifecycle(')[1].split('void update_host(')[0]
+ordered(life,'npc_life_.observe(row.id,LifePhase::corpse)',
+        'row.kind!=visual_overlay::Kind::death||!current_life(row.id,LifePhase::dying)',
+        'pool_.find(row.id)','prior->second.model!=row.model','!prior->second.mesh',
+        'if(target.mesh)continue','prior->second.mesh->hide()','target={};target.model=row.model',
+        'target.mesh=std::move(prior->second.mesh)','retire(pool_,LifePhase::living)')
+assert 'target.visual_clip=' not in life, 'reuse must not bypass exact clip/phase proof'
 dying=scene.split('void update_deaths(')[1].split('void update_living(')[0]
+ordered(dying,'if(e.mesh&&e.visual_clip!=row.clip)','mesh->supports_remote_death(row,*phase)',
+        'else e.mesh.reset()','if(e.mesh)e.mesh->place')
 ordered(dying,'if(e.model!=row.model)','e.model=row.model','!e.mesh&&created<2&&now>=e.retry_at','e.retry_at=now+std::chrono::seconds(2)','mesh->supports(row)')
 ordered(living,'auto& e=pool_[r.id]','if(e.model!=r.model)','e.model=r.model','if(!e.mesh&&created<2&&now>=e.retry_at)','e.retry_at=now+std::chrono::seconds(2)','models_.get(r.model)')
 print('NATIVE_NPC_ASSET_RETRY_SOURCE_OK actual scoped model and palette retries, limited per-frame budget')

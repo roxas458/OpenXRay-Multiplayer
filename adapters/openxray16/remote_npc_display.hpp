@@ -738,6 +738,24 @@ class Scene final {
         if(actions)for(const auto& row:actions->rows)if(row.id)
             npc_life_.observe(row.id,row.kind==visual_overlay::Kind::death?LifePhase::dying:LifePhase::living);
         if(corpses)for(const auto& row:corpses->rows)npc_life_.observe(row.id,LifePhase::corpse);
+        // A living->dying receipt for the exact same incarnation/model
+        // can reuse its installed detached renderer rig, without consuming
+        // a second shared creation slot. Withdraw registration BEFORE the
+        // transfer; only update_deaths' actual local clip/complete phase
+        // proof can show it again. A settled corpse has its own palette
+        // ownership and must never reuse this animated mesh.
+        if(actions)for(const auto& row:actions->rows){
+            if(row.kind!=visual_overlay::Kind::death||!current_life(row.id,LifePhase::dying))continue;
+            const auto prior=pool_.find(row.id);
+            if(prior==pool_.end()||prior->second.model!=row.model||!prior->second.mesh)continue;
+            auto& target=deaths_[row.id];
+            if(target.mesh)continue;
+            prior->second.mesh->hide(); // immediately retire the old spatial row
+            target={};target.model=row.model;
+            // Deliberately unset visual_clip. update_deaths must prove the
+            // exact local finite clip (and full signed remote phase).
+            target.mesh=std::move(prior->second.mesh);
+        }
         // Unregister all superseded instances BEFORE any model allocation.
         const auto retire=[&](auto& pool,LifePhase phase){
             for(auto it=pool.begin();it!=pool.end();)if(!current_life(it->first,phase))it=pool.erase(it);else ++it;
@@ -903,7 +921,8 @@ class Scene final {
     }
     void update_living(const npc_scene::View& rows,Clock::time_point received,const visual_overlay::Frame* actions,const native_combat::View& combat,
                        const native_combat::ShotRows& shots,const native_npc_perception::View& creature_cycles,
-                       std::uint16_t cycle_age_ms,Clock::time_point now,unsigned& created,bool native_scene_budget
+                       std::uint16_t cycle_age_ms,Clock::time_point now,unsigned& created,bool native_scene_budget,
+                       std::chrono::milliseconds pose_period=npc_scene::presentation::legacy_living_period,std::uint16_t source_age_ms=0
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
                        ,const remote_live_scene::DetailProjection* detail=nullptr
 #endif
@@ -932,7 +951,7 @@ class Scene final {
             if(e.model!=r.model){e=LivingEntry{};e.model=r.model;}
             // Track the actual current canonical pose even while its model
             // is waiting for the local asset or shared creation opportunity.
-            if(!e.pose.accept(rows->sequence,r,received,now)){if(e.mesh)e.mesh->hide();continue;}
+            if(!e.pose.accept(rows->sequence,r,received,now,pose_period,source_age_ms)){if(e.mesh)e.mesh->hide();continue;}
             const auto shown=e.pose.sample(now);if(!shown){if(e.mesh)e.mesh->hide();continue;}
             const auto at=position(shown->pose);
             if(!bounds.contains(at)||Device.vCameraPosition.distance_to_sqr(at)>22500.f){if(e.mesh)e.mesh->hide();continue;}
@@ -1553,7 +1572,11 @@ public:
         case npc_scene::RenderLane::living:
             // Same installed actor/mutant model catalog, native bounds,
             // receipt-age interpolation and shared per-frame creation budget.
-            update_living(image->living,image->received,nullptr,{}, {},{},0,now,created,true
+            // OY is emitted at 200 ms. The same signed complete census
+            // supplies the known source age for the living native poses.
+            static_assert(remote_live_scene::period==npc_scene::presentation::signed_living_period,"native scene playback cadence");
+            update_living(image->living,image->received,nullptr,{}, {},{},0,now,created,true,
+                remote_live_scene::period,image->roster->source_age_ms
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DETAIL_PRESENT)
                 ,&*remote_detail_
 #endif

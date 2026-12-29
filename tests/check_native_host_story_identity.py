@@ -51,7 +51,22 @@ for excluded in ('SM_RAT  ','AI_TRD_S'):
     assert f'case xray::make_clsid("{excluded}"):' not in alias_source
 assert 'dynamic_cast<const CSE_ALifeHumanStalker*>(&row)!=nullptr' in alias_source
 assert 'dynamic_cast<const CSE_ALifeMonsterBase*>(&row)!=nullptr' in alias_source
-assert 'dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)!=nullptr)==phantom' in alias_source
+# A retail phantom's actual Lua server constructor is se_monster, a
+# normal CSE_ALifeMonsterBase. Built-in CPsyDogPhantom still has its exact
+# dedicated CSE; a single valid retail phantom must not poison the roster.
+assert 'row.m_tClassID==CLSID_AI_DOG_PSY_PHANTOM' in alias_source
+assert 'dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)!=nullptr' in alias_source
+assert 'if(row.m_tClassID==xray::make_clsid("SM_DOG_F"))return retail_phantom_entity(row);' in alias_source
+retail=source.split('static bool retail_phantom_entity(',1)[1].split('static std::optional<AgentKind> census_kind(',1)[0]
+for phrase in ('dynamic_cast<const CSE_ALifeMonsterBase*>(&row)',
+               'dynamic_cast<const CSE_ALifePsyDogPhantom*>(&row)',
+               'pSettings->r_clsid(section,"class")==row.m_tClassID',
+               'g_object_factory->OXRMP_MatchesScriptPair(row.m_tClassID,"CPsyDogPhantom","se_monster.se_monster","psy_dog_phantom_s")'):
+    assert phrase in retail,phrase
+assert 'read_only_census&&obj.GetClassId()==xray::make_clsid("SM_DOG_F")&&typeid(obj)!=typeid(CPsyDogPhantom)' in source
+phantom=(stock/'ai/monsters/pseudodog/psy_dog.cpp').read_text()
+assert 'CSE_ALifeMonsterBase* se_monster = smart_cast<CSE_ALifeMonsterBase*>(dc)' in phantom and 'm_parent_id = se_monster->m_spec_object_id' in phantom
+
 assert 'return owns_checked(obj,stalker,false);' in source and '!owns_checked(obj,stalker,true)' in source
 assert 'read_only_census?census_entity(*npc,kind):stock_entity(*npc,kind)' in source
 assert 'const auto kind=census_kind(entity->m_tClassID);' in source and '!census_kind(row->m_tClassID)' in source
@@ -100,3 +115,22 @@ runtime=(r/'adapters/openxray16/runtime_impl.hpp').read_text()
 assert 'census.local_scan_complete=false' in runtime and 'census.next=failed+std::chrono::milliseconds(250)' in runtime
 assert 'native::publish_agent_scan(false,{});native::publish_checkpoint_native_scene(false,{},{});native::publish_npc_models({});' in runtime
 print('canonical bidirectional stock scene/server/ALife census, actual birth/life and visibility, no partial false completion')
+
+# Optional owner-provided original retail resources inspected in place.
+# Only hashes and the exact constructor pair/class identities are retained.
+if len(sys.argv)>2:
+    import zipfile,hashlib,re
+    assert len(sys.argv)==6 and sys.argv[2]=='--scripts' and sys.argv[4]=='--configs'
+    with zipfile.ZipFile(sys.argv[3]) as archive:
+        raw=archive.read('scripts/class_registrator.script')
+        assert hashlib.sha256(raw).hexdigest()=='e82535d4046f9264e82d7e8b54c92ba9b0eb6c4027fda96151e2ccfae128f1d3'
+        assert re.search(r'cs_register\s*\(object_factory,\s*"CPsyDogPhantom",\s*"se_monster\.se_monster",\s*"SM_DOG_F",\s*"psy_dog_phantom_s"\)',raw.decode('cp1251'))
+        raw=archive.read('scripts/se_monster.script')
+        assert hashlib.sha256(raw).hexdigest()=='6ee5e43fd3a80671f47583f8258e21125c4f56f553e57e6de4a3d818b77dcbfe'
+        assert 'class "se_monster" (cse_alife_monster_base)' in raw.decode('cp1251')
+    with zipfile.ZipFile(sys.argv[5]) as archive:
+        raw=archive.read('configs/creatures/m_pseudodog.ltx')
+        assert hashlib.sha256(raw).hexdigest()=='9437d2a4c462e72eef5542eada4d98bceab19c4fc51d56e1bd56cadbf059f51b'
+        row=raw.decode('cp1251').split('[psy_dog_phantom]',1)[1].split('[',1)[0]
+        assert re.search(r'^class\s*=\s*SM_DOG_F\s*$',row,re.MULTILINE)
+    print("PINNED_RETAIL_PSY_PHANTOM_CENSUS_SOURCE_OK actual original CoP class registration and server base type")

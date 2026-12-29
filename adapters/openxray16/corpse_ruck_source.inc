@@ -2,10 +2,21 @@
 // trade/NPC action, actor0 credit, arbitrary story body or copied corpse.
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
+// Replicate the original ActorInput use gate for a corpse. The menu
+// checks local deadbody_closed_status and the genuine death timestamp;
+// the server's own stock trader status must agree that it is open.
+// Unsigned half-range subtraction handles the millisecond timer wrap,
+// rejecting future timestamps rather than treating them as ancient deaths.
+bool corpse_stock_search_ready(CAI_Stalker& npc,const CSE_ALifeHumanStalker& native){
+    if(npc.g_Alive()||native.g_Alive()||npc.deadbody_closed_status()||native.m_deadbody_closed||!npc.AlreadyDie())return false;
+    const u32 age=Device.dwTimeGlobal-npc.GetLevelDeathTime();
+    return age>3000u&&age<0x80000000u;
+}
 // The stock menu assigns its partner/mode before ShowDialog. Only admit
 // a new guest extraction if that corpse is not reserved by actor0; do not
 // turn a UI reset into evidence about an already removed physical object.
-bool corpse_ruck_write_available(CAI_Stalker& npc){
+bool corpse_ruck_write_available(CAI_Stalker& npc,const CSE_ALifeHumanStalker& native){
+    if(!corpse_stock_search_ready(npc,native))return false;
     auto* menu=current_stock_ruck_menu();
     return menu&&(menu->GetMenuMode()!=mmDeadBodySearch||menu->GetPartner()!=static_cast<CInventoryOwner*>(&npc));
 }
@@ -220,7 +231,7 @@ CAI_Stalker* corpse_ruck_after_server(const pickup::Key& k){
     return actual&&pickup::same_host_ruck(*actual,*k.host_ruck)?npc:nullptr;
 }
 std::optional<BoxOffer> corpse_loot_offer(CAI_Stalker& npc,CSE_ALifeHumanStalker& entity){
-    if(!corpse_ruck_write_available(npc))return {};
+    if(!corpse_ruck_write_available(npc,entity))return {};
     const auto roster=corpse_ruck_roster(npc,entity,0,nullptr,true);if(!roster)return {};
     // The complete owner roster above is already bounded and verified independently
     // of guest capacity. A dead NPC with many supplies can still yield one unit.
@@ -262,7 +273,7 @@ std::optional<pickup::Key> begin_corpse_loot(const BoxOffer& offer,const pickup:
     if(!offer.corpse||!offer.corpse->parent)return {};
     auto* npc=smart_cast<CAI_Stalker*>(Level().Objects.net_Find(offer.corpse->parent));
     auto* native=npc?corpse_ruck_anchor(*npc):nullptr;auto* supply=smart_cast<CInventoryItem*>(&item);
-    if(!npc||!native||!corpse_ruck_write_available(*npc)||static_cast<CGameObject*>(npc)!=offer.corpse->object||static_cast<const CSE_Abstract*>(native)!=offer.corpse->entity||!supply||
+    if(!npc||!native||!corpse_ruck_write_available(*npc,*native)||static_cast<CGameObject*>(npc)!=offer.corpse->object||static_cast<const CSE_Abstract*>(native)!=offer.corpse->entity||!supply||
        (chosen.kind==personal::Kind::echo?corpse_ruck_echo(*npc,*supply,*native):chosen.kind==personal::Kind::jacket?corpse_ruck_sunrise(*npc,*supply,*native):chosen.kind==personal::Kind::medusa?corpse_ruck_medusa(*npc,*supply,*native):corpse_ruck_supply(*npc,*supply,*native,chosen.kind))!=&entity)return {};
     auto before=corpse_ruck_roster(*npc,*native,item.ID(),&item,false);if(!before)return {};
     auto expected=*offer.corpse;

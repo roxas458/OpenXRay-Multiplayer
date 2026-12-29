@@ -224,6 +224,13 @@ int main(){
     CHECK(!j.begin_host_ruck(corpse_source,now)&&!j.begin_corpse_ruck(host_source,now)&&!j.begin_box(corpse_source,now));
     auto corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key&&j.corpse_locked(&scene,103,&host_go));
     CHECK(!j.corpse_locked(&scene,104,&host_go)&&!j.corpse_locked(&scene,103,&object));
+    // A formerly unknown native child entering or leaving this canonical
+    // corpse would not match an old retained ID, but must fault by parent.
+    j.parent_changing(&scene,999,nullptr,&host_go);CHECK(j.state(*corpse_key,now)==p::Status::recovery);j.reset_world();
+    corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key);
+    j.parent_changing(&scene,999,&host_go,nullptr);CHECK(j.state(*corpse_key,now)==p::Status::recovery);j.reset_world();
+    corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key);
+    j.parent_changing(&scene,999,&object,&added);CHECK(j.state(*corpse_key,now)==p::Status::pending);
     j.removing(&registry,103);CHECK(j.state(*corpse_key,now)==p::Status::recovery);j.reset_world();
     corpse_key=j.begin_corpse_ruck(corpse_source,now);CHECK(corpse_key);j.removing(&registry,73);CHECK(j.server_returned(*corpse_key,true,now));
     CHECK(j.host_detach(*corpse_key,true,now));j.destroying(&scene,73,&object);
@@ -293,6 +300,8 @@ int main(){
     CHECK(!j.box_detach(*host_key,true,now)&&j.state(*host_key,now)==p::Status::recovery);j.reset_world();
     host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.removing(&registry,73);CHECK(j.server_returned(*host_key,true,now));
     j.destroying(&scene,73,&object);CHECK(j.state(*host_key,now)==p::Status::recovery&&!j.complete_removal(*host_key,true,now));j.reset_world();
+    host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);
+    j.parent_changing(&scene,999,nullptr,&host_go);CHECK(j.state(*host_key,now)==p::Status::recovery);j.reset_world();
     host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.parent_changing(&scene,89);CHECK(j.state(*host_key,now)==p::Status::recovery);j.reset_world();
     host_key=j.begin_host_ruck(host_source,now);CHECK(host_key);j.removing(&registry,73);CHECK(j.server_returned(*host_key,true,now));
     auto replaced_host=*host_key;replaced_host.host_ruck=std::make_shared<const p::HostRuck>(host);

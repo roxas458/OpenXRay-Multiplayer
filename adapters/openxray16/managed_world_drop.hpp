@@ -544,9 +544,13 @@ public:
             if((phase_!=Phase::requesting&&phase_!=Phase::waiting)||key_.object!=object||!registry_removed_||local_destroyed_||(key_.host_ruck&&!host_detached_)||(key_.box&&!box_detached_))phase_=Phase::fault;
             else local_destroyed_=true;}catch(...){}
     }
-    void parent_changing(const void* scene,std::uint16_t id,const void* from_box=nullptr,const void* to_box=nullptr)noexcept{
-        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.host_ruck&&(key_.host_ruck->parent==id||retained(*key_.host_ruck,id)))||(key_.box&&
-            (key_.box->id==id||retained(*key_.box,id)||key_.box->object==from_box||key_.box->object==to_box))))phase_=Phase::fault;}catch(...){}
+    // Real native parent identities, including actor0 and canonical NPC
+    // owners. Even a formerly unknown item entering/leaving a locked
+    // source invalidates the immutable custody audit, not just a known ID.
+    void parent_changing(const void* scene,std::uint16_t id,const void* from_parent=nullptr,const void* to_parent=nullptr)noexcept{
+        try{std::lock_guard<std::mutex> l(m_);if(phase_!=Phase::idle&&key_.scene==scene&&(key_.id==id||(key_.host_ruck&&
+            (key_.host_ruck->parent==id||retained(*key_.host_ruck,id)||key_.host_ruck->object==from_parent||key_.host_ruck->object==to_parent))||(key_.box&&
+            (key_.box->id==id||retained(*key_.box,id)||key_.box->object==from_parent||key_.box->object==to_parent))))phase_=Phase::fault;}catch(...){}
     }
     // Only the native stock just-before-destroy reject, after exact server
     // deletion and local box roster erase, can consume this one detach edge.

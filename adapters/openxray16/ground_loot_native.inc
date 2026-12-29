@@ -1045,7 +1045,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
                 auto* npc=smart_cast<CAI_Stalker*>(world_object);
                 if(npc&&geom::in_range(eye,npc->Position())){
                     auto* native=corpse_ruck_anchor(*npc);
-                    if(!native)continue; // do not touch an unproved body rig/center
+                    if(!native||!corpse_stock_search_ready(*npc,*native))continue; // no closed/fresh corpse candidate
                     Fvector center;npc->Center(center);
                     if(geom::visible(*mesh,Level().ObjectSpace.GetBoundingVolume(),g_pGamePersistent->SpatialSpace,eye,npc->Position(),center,
                         [&](ISpatial& row){auto* o=row.dcast_GameObject();return o!=npc&&o!=&actor&&resident::dynamic_walk::stock_blocker(row);})){
@@ -1087,7 +1087,7 @@ std::optional<BoxOffer> box_offer(CActor& actor,bool include_corpses) noexcept{
         if(std::none_of(children.begin(),children.end(),[](const auto& child){return managed_supply::world_drop::box_supported(child.kind);}))return {};
         std::sort(children.begin(),children.end(),[](const auto& a,const auto& b){return a.id<b.id;});
         return BoxOffer{g_pGameLevel,Level().Server,&sim.objects(),
-            pickup::Box{selected,static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID,selected->spawn_time()},std::move(children)};
+            pickup::Box{static_cast<const CGameObject*>(selected),static_cast<const CSE_Abstract*>(container),selected->ID(),container->m_tGraphID,selected->spawn_time()},std::move(children)};
     }catch(...){return {};}
 }
 std::optional<pickup::Key> begin_box_pickup(CActor& actor,lifetime::Mark bag,personal::Kind kind,const BoxOffer* prior) noexcept{
@@ -1133,7 +1133,7 @@ bool managed_corpse_locked(const CInventoryOwner* owner) noexcept{
     return npc&&g_pGameLevel&&pickup::journal().corpse_locked(g_pGameLevel,npc->ID(),static_cast<const CGameObject*>(npc));
 }
 bool managed_box_locked(const CInventoryBox* box) noexcept{
-    return box&&g_pGameLevel&&pickup::journal().box_locked(g_pGameLevel,box->ID(),box);
+    return box&&g_pGameLevel&&pickup::journal().box_locked(g_pGameLevel,box->ID(),static_cast<const CGameObject*>(box));
 }
 managed_supply::world_drop::Status poll_pickup(const pickup::Key& k) noexcept{
     using S=managed_supply::world_drop::Status;
@@ -1380,7 +1380,7 @@ void stock_parent_changing(CGameObject& obj,IGameObject* target,bool just_before
 #else
         (void)just_before_destroy;
 #endif
-        pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?smart_cast<CInventoryBox*>(obj.H_Parent()):nullptr,target?smart_cast<CInventoryBox*>(target):nullptr);
+        pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?smart_cast<CGameObject*>(obj.H_Parent()):nullptr,target?smart_cast<CGameObject*>(target):nullptr);
         handoff_npc::journal().changing(g_pGameLevel,obj.ID(),&obj,target);
         retire_pending_promotion(obj);stock_scope();auto* item=smart_cast<CInventoryItem*>(&obj);
         if(!item||(!state().items.binding(obj.ID())&&!state().stock_edges.pending(obj.ID())&&!ordinary_metadata(obj,*item)))return;

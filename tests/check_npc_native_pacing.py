@@ -19,12 +19,26 @@ assert 'width=30' in mirror and "'O','N',1,1" in mirror
 ordered(endpoint,'Endpoint::npc_scene_presentation(','dropin_offer()','bootstrap::same(*live,verified)','dropin_snapshot_complete()','p_->npc_mirror.presentation(Clock::now())')
 assert 'std::array<Leg,max_legs>' in track and 'max_playout' in track
 assert 'first==received_' in track and 'latest_row_==row' in track
-assert 'first-received_' in track and 'seq-sequence_' in track and 'now-first<max_playout' in track
+assert 'first-received_' in track and 'seq-sequence_' in track and 'now-first+source_age<max_playout' in track
 assert 'distance_sq' in track and 'milliseconds(650)' in track and 'milliseconds(1400)' in track
 assert 'count_>1' in track and 'angular_delta(' in track and 'return Sample{legs_[count_-1].to,false' in track
 living=scene.split('void update_living(',1)[1].split('bool present_camera_basis(',1)[0]
-ordered(living,'if(!rows){pool_.clear();return;}','current_life(r.id,LifePhase::living)','pool_.erase','e=LivingEntry{}','e.pose.accept(rows->sequence,r,received,now)','e.pose.sample(now)','e.mesh->place','shown->moving','shown->direction')
+ordered(living,'if(!rows){pool_.clear();return;}','current_life(r.id,LifePhase::living)','pool_.erase','e=LivingEntry{}','e.pose.accept(rows->sequence,r,received,now,pose_period,source_age_ms)','e.pose.sample(now)','e.mesh->place','shown->moving','shown->direction')
 assert 'auto row_cycles=creature_cycles;' in living and 'native_npc_perception::match(row_cycles,r.id,r.model)' in living
+# Signed remote OY cadence and age cannot be laundered into the old ON
+# clock, even when frames arrive together or the same getter is reused.
+assert 'legacy_living_period=std::chrono::milliseconds(120)' in track
+assert 'signed_living_period=std::chrono::milliseconds(200)' in track
+ordered(track,'now-received_+source_age_>=source_ttl','source_age_ms=0','now-first+source_age>=source_ttl',
+        'nominal!=legacy_living_period&&nominal!=signed_living_period','source_age_==source_age',
+        'now-first+source_age<max_playout','first-received_).count()/float(gap)',
+        'std::chrono::duration<float>(nominal_).count()','std::chrono::duration_cast<Clock::duration>(nominal_)')
+ordered(scene,'static_assert(remote_live_scene::period==npc_scene::presentation::signed_living_period',
+         'update_living(image->living,image->received','remote_live_scene::period,image->roster->source_age_ms')
+native=read('core/include/oxrmp/remote_native_scene.hpp')
+assert 'period=std::chrono::milliseconds(200)' in native
+assert 'now-shown_->received+' in native and 'shown_->roster->source_age_ms' in native
+assert 'npc_remote_age' in read('tests/npc_scene_lifetime.cpp')
 update=scene.split('void update(const Endpoint& peer',1)[1]
 ordered(update,'peer.npc_scene_presentation(verified)','timed->view','observe_lifecycle(rows','update_living(rows,received')
 assert 'return PhaseCorrection{(std::max)(local,desired)' in perception or 'return PhaseCorrection{local,false}' in perception

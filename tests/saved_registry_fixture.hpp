@@ -12,6 +12,11 @@ struct SavedRegistryFixtureRow {
     std::vector<std::uint16_t> children;
     bool saveable=true,redundant_root=false;
     mutable unsigned save_calls{},redundant_calls{};
+    std::string alias;
+    struct Vec {float x{},y{},z{};} o_Position,o_Angle;
+    bool creature=false;
+    const char* name_replace()const noexcept{return alias.c_str();}
+    SavedRegistryFixtureRow* cast_creature_abstract()noexcept{return creature?this:nullptr;}
     bool can_save()const noexcept{++save_calls;return saveable;}
     bool redundant()const noexcept{++redundant_calls;return redundant_root;}
 };

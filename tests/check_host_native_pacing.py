@@ -20,7 +20,7 @@ assert 'HostImage{std::uint32_t(f.serial),*f.host,now,period,f.host_animation,f.
 ordered(track,'template<class Source>','host_body=std::is_same_v<Source,HostActor>',
         'static constexpr auto source_ttl=host_body?std::chrono::milliseconds(750)',
         'Source latest_row_', 'valid_host(row)', 'same_source(', 'if constexpr(host_body)',
-        'first==received_', 'latest_row_==row','now-first<max_playout','host_body?nominal_:minimum_leg','count_>1',
+        'first==received_', 'latest_row_==row','now-first+source_age<max_playout','std::chrono::duration<float>(nominal_).count()','count_>1',
         'using HostTrack=BasicTrack<HostActor>')
 assert 'npc_scene::presentation::HostTrack pose' in scene
 host=scene.split('void update_host(',1)[1].split('void update_companions(',1)[0]

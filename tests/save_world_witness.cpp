@@ -8,14 +8,14 @@ using B=std::vector<std::uint8_t>;
 void le(B& b,std::uint64_t v,unsigned n){while(n--){b.push_back(std::uint8_t(v));v>>=8;}}
 void append(B& b,const B& o){b.insert(b.end(),o.begin(),o.end());}
 void tlv(B& b,unsigned id,const B& o){le(b,id,4);le(b,o.size(),4);append(b,o);}
-B packet(unsigned id,unsigned parent,const char* section){
-    B b{1,0};while(*section)b.push_back(*section++);b.push_back(0);b.push_back(0);
-    b.resize(b.size()+28);le(b,id,2);le(b,parent,2);le(b,65535,2);le(b,33,2);
+B packet(unsigned id,unsigned parent,const char* section,const char* alias="",std::array<std::uint32_t,6> transform={}){
+    B b{1,0};while(*section)b.push_back(*section++);b.push_back(0);while(*alias)b.push_back(*alias++);b.push_back(0);
+    le(b,0,2);for(auto bits:transform)le(b,bits,4);le(b,0,2);le(b,id,2);le(b,parent,2);le(b,65535,2);le(b,33,2);
     le(b,128,2);le(b,1,2);le(b,1,2);le(b,0,2);le(b,3,2);le(b,3,2);b.push_back(7);return b;
 }
 struct Example{B bytes;std::size_t j{};};
-Example make(unsigned child=12,unsigned parent=0){
-    B o;le(o,2,4);for(auto p:{packet(0,65535,"actor"),packet(child,parent,"medkit")}){
+Example make(unsigned child=12,unsigned parent=0,const char* section="medkit",const char* alias="",std::array<std::uint32_t,6> transform={}){
+    B o;le(o,2,4);for(auto p:{packet(0,65535,"actor"),packet(child,parent,section,alias,transform)}){
         le(o,p.size(),2);append(o,p);le(o,3,2);append(o,{0,0,77});
     }
     Example x;tlv(x.bytes,2,o);x.j=x.bytes.size()+8+2; // other stock registries precede/follow journal
@@ -86,6 +86,24 @@ int main(){
     // Loaded exact registry comparison includes parent, original spawn and section.
     kit.m_tSpawnID++;CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.m_tSpawnID--;
     kit.s_name="other_medkit";CHECK(!sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));kit.s_name="medkit";
+    // Two NPCs with the same numeric identity/section are not interchangeable
+    // if their native named story instance or creature transform differs.
+    actor.children.clear();kit.ID_Parent=UINT16_MAX;kit.s_name="stalker";kit.alias="zaton_named_stalker";
+    kit.creature=true;kit.o_Position={4.f,5.f,-6.f};kit.o_Angle={0.f,1.f,2.f};
+    const std::array<std::uint32_t,6> pose{sw::float_bits(4.f),sw::float_bits(5.f),sw::float_bits(-6.f),
+        sw::float_bits(0.f),sw::float_bits(1.f),sw::float_bits(2.f)};
+    const auto named=make(12,UINT16_MAX,"stalker","zaton_named_stalker",pose);
+    CHECK(sample(named,scope)&&sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
+    kit.alias="zaton_other_stalker";
+    CHECK(!sample(named,scope)&&!sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
+    kit.alias="zaton_named_stalker";kit.o_Position.z=-7.f;
+    CHECK(!sample(named,scope)&&!sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
+    kit.o_Position.z=-6.f;kit.o_Angle.y=2.f;
+    CHECK(!sample(named,scope)&&!sw::verify_loaded_registry(named.bytes.data(),named.bytes.size(),rows,0));
+    // Stock inventory UPDATE may legitimately replace spawn position with
+    // native physics state. Only the identity, not this transform, is checked.
+    kit.creature=false;kit.ID_Parent=0;kit.s_name="medkit";kit.alias.clear();actor.children={12};
+    CHECK(sample(x,scope)&&sw::verify_loaded_registry(x.bytes.data(),x.bytes.size(),rows,0));
     // No retained pointer to writer storage or mutable live journal.
     const auto frozen=sample(x,scope);x.bytes.clear();CHECK(frozen&&frozen->objects.size()==2&&frozen->journal.digest==p->journal.digest);
     std::cout<<"immutable same-writer stock object roster and journal; no gameplay authority\n";

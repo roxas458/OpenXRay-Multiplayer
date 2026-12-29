@@ -48,7 +48,7 @@ for token in ('container.children.size()!=k.box->remaining.size()','obj!=old.obj
               '!(*actual==old)','local_roster!=expected','local_children!=expected','alife_children==expected','removed_entry>1','removed_child>1'):
     assert token in post, token
 assert 'box->spawn_time()!=k.box->spawned' in proof and '!box_roster_after(k,*box,*e)' in proof
-assert 'a.remaining==b.remaining' in ledger and 'retained(*key_.box,id)' in ledger and 'key_.box->object==from_box||key_.box->object==to_box' in ledger
+assert 'a.remaining==b.remaining' in ledger and 'retained(*key_.box,id)' in ledger and 'key_.box->object==from_parent||key_.box->object==to_parent' in ledger
 assert 'pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?' in parent
 assert 'expanded_box_verb(verb)' in handler and 'na::box_verb(verb)||expanded_box' in handler
 print('MANAGED_BOX_SUPPLY_SOURCE_OK six exact native boxed supply kinds, retained stock child roster, separate expanded box operation')

@@ -34,7 +34,7 @@ admit=proof.split('bool corpse_ruck_write_available(',1)[1].split('CSE_ALifeHuma
 ordered(admit,'current_stock_ruck_menu()','return menu&&','GetMenuMode()!=mmDeadBodySearch','GetPartner()!=static_cast<CInventoryOwner*>(&npc)')
 assert 'IsShown()' not in admit
 ordered(native_read("UIGameSP.cpp"),"StartCarBody(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner)","SetPartner(pOtherOwner)", "SetMenuMode(mmDeadBodySearch)","ShowDialog(true)")
-ordered(proof,'std::optional<BoxOffer> corpse_loot_offer','!corpse_ruck_write_available(npc)','corpse_ruck_roster(npc','begin_corpse_loot(','!corpse_ruck_write_available(*npc)','begin_corpse_ruck(source','item.DestroyObject()')
+ordered(proof,'std::optional<BoxOffer> corpse_loot_offer','!corpse_ruck_write_available(npc,entity)','corpse_ruck_roster(npc','begin_corpse_loot(','!corpse_ruck_write_available(*npc,*native)','begin_corpse_ruck(source','item.DestroyObject()')
 # After original server destruction, reconcile actual identity, remaining
 # children and stock detach/destroy. Do not query an unavailable UI or
 # use its state as a proxy for physical custody during settlement.
@@ -43,3 +43,37 @@ for start,end in [('CSE_ALifeHumanStalker* corpse_ruck_anchor(', 'CSE_ALifeItem*
     section=proof.split(start,1)[1].split(end,1)[0]
     for term in ('corpse_ruck_write_available', 'current_stock_ruck_menu','GetActorMenu','GetMenuMode','CurrentGameUI'):
         assert term not in section,term
+
+# Preserve the original script-owned corpse access flag and completion delay.
+# Local/server are separate witnesses; neither a rendered corpselike pose
+# nor a client-supplied time substitutes for the actual original death.
+ordered(native_read("ActorInput.cpp"),"!m_pPersonWeLookingAt->deadbody_closed_status()",
+    "pEntityAliveWeLookingAt->AlreadyDie()","pEntityAliveWeLookingAt->GetLevelDeathTime() + 3000 < Device.dwTimeGlobal","StartCarBody")
+ordered(native_read("InventoryOwner.cpp"),"void CInventoryOwner::deadbody_closed(bool status)",
+    "m_deadbody_closed = status","GE_INV_OWNER_STATUS","m_deadbody_closed")
+ordered(native_read("xrServer_process_event.cpp"),"case GE_INV_OWNER_STATUS","CSE_ALifeTraderAbstract* iowner",
+    "iowner->m_deadbody_closed = (closed == 1)")
+ready=proof.split('bool corpse_stock_search_ready(',1)[1].split('bool corpse_ruck_write_available(',1)[0]
+ordered(ready,'npc.g_Alive()','native.g_Alive()','npc.deadbody_closed_status()','native.m_deadbody_closed',
+    '!npc.AlreadyDie()','Device.dwTimeGlobal-npc.GetLevelDeathTime()','age>3000u&&age<0x80000000u')
+ordered(admit,'!corpse_stock_search_ready(npc,native)','current_stock_ruck_menu()')
+ordered(native,'corpse_ruck_anchor(*npc)','!corpse_stock_search_ready(*npc,*native)','geom::visible','corpse_loot_offer(*npc,*native)')
+after=proof.split('CAI_Stalker* corpse_ruck_after_server(',1)[1].split('std::optional<BoxOffer> corpse_loot_offer(',1)[0]
+assert 'corpse_stock_search_ready' not in after # do not trap a paid debit merely because the corpse becomes closed
+# Unrelated newly added stock entity, not just an already retained ID,
+# must be seen if its actual parent is our pending host or corpse.
+parents=native.split('void stock_parent_changing(',1)[1].split('void stock_destroying(',1)[0]
+ordered(parents,'pending_host_ruck','host_detach(*k','pending_box','box_detach(*k',
+    'pickup::journal().parent_changing(g_pGameLevel,obj.ID(),obj.H_Parent()?smart_cast<CGameObject*>(obj.H_Parent()):nullptr,target?smart_cast<CGameObject*>(target):nullptr)')
+journal=ledger.split('void parent_changing(',1)[1].split('bool box_detach(',1)[0]
+ordered(journal,'key_.scene==scene','key_.host_ruck->parent==id','retained(*key_.host_ruck,id)',
+    'key_.host_ruck->object==from_parent','key_.host_ruck->object==to_parent','key_.box->object==from_parent',
+    'key_.box->object==to_parent','phase_=Phase::fault')
+ordered(native,'pickup::Box{static_cast<const CGameObject*>(selected)','managed_box_locked','box_locked(g_pGameLevel,box->ID(),static_cast<const CGameObject*>(box))')
+# Timer edge cases, explicitly model the uint32_t policy.
+def ready_age(now,death):
+    age=(now-death)&0xffffffff
+    return 3000<age<0x80000000
+assert not ready_age(7000,4000) and ready_age(7001,4000)
+assert not ready_age(100,200) and ready_age(3000,0xfffffff0)
+print("CORPSE_STOCK_ACCESS_EDGE_SOURCE_OK closed and newly dying NPCs not offered or debited; canonical stock parent transitions protect source custody")
