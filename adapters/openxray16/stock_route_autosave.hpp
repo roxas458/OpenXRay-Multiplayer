@@ -8,6 +8,7 @@
 #include <string_view>
 class CGameObject;
 class CActor;
+class IGameObject;
 namespace oxrmp { namespace guest_story { struct Scope; } namespace native_guest_dialogue { class Accepted; } namespace personal { class Binding; } namespace checkpoint_transfer { class NativeReceipt; } }
 class CDialogScriptHelper;
 class CPhraseDialog;
@@ -167,6 +168,7 @@ public:
         seen_=true;verified_=verified;
     }
     bool settled()const noexcept{return !fault_&&(required_?(seen_&&verified_):!seen_);}
+    std::uint64_t verified_serial()const noexcept{return required_&&settled()?packet_:0;}
 };
 inline thread_local Attempt* active{};
 inline void observe_packet(std::string_view slot,std::uint64_t serial)noexcept{if(active)active->packet(slot,serial);}
@@ -194,4 +196,20 @@ public:
     bool tracked()const noexcept{return rule_!=nullptr;}
     bool finish()noexcept;
 };
+// Host-only physical button gate around the actual native use callback.
+// A duplicate stock packet can acknowledge only the already verified
+// same-frame pre-use checkpoint; never mint a new slot or travel request.
+class PhysicalGuard final {
+    bool denied_{},tracked_{};
+public:
+    PhysicalGuard(CGameObject&,IGameObject*)noexcept;
+    ~PhysicalGuard();
+    PhysicalGuard(const PhysicalGuard&)=delete;PhysicalGuard& operator=(const PhysicalGuard&)=delete;
+    bool denied()const noexcept{return denied_;}
+    bool finish()noexcept;
+};
+bool physical_replay_active()noexcept;
+std::optional<std::uint64_t> consume_physical_replay(std::string_view)noexcept;
+void physical_replay_feedback(const char*,std::uint64_t,bool)noexcept;
+
 }

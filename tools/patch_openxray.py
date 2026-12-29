@@ -389,6 +389,17 @@ bool CPhysicObject::oxrmp_apply_door_state(bool forward)
         elif file in talk_files:talk_files[file]=updated
         elif file in coop_files:coop_files[file]=updated
         else:marker_files[file]=updated
+    # The original X8 ph_idle button invokes autosave and then immediate
+    # UI/world effects in the same Lua callback; guard the exact physical
+    # use before any of those stock effects can run.
+    route_include=b'#include "GameObject.h"'
+    use=b'    callback(GameObject::eUseObject)(scriptObj, obj->lua_game_object());'+gn+b'    return true;'
+    if go.count(route_include)!=1 or go.count(use)!=1:raise SystemExit("Unexpected stock physical route use context")
+    go=go.replace(route_include,route_include+gn+b'#include "stock_route_autosave.hpp"',1)
+    go=go.replace(use,b'''    oxrmp::stock_route_autosave::PhysicalGuard oxrmp_physical_route(*this,obj);
+    if (oxrmp_physical_route.denied()) return false;
+    callback(GameObject::eUseObject)(scriptObj, obj->lua_game_object());
+    return oxrmp_physical_route.finish();'''.replace(b"\n",gn),1)
     go=scene_witness.gameobject(go)
     if args.prepared_guest_actor: go=prepared_guest_actor.game_object_cpp(go)
     data=scene_witness.level(data,b"CLevel::~CLevel()")

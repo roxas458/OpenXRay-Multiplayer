@@ -287,9 +287,19 @@ wallet and the NPC's purse; actor0's inventory and cash remain unchanged.
 The original guide departure/arrival LTX and the native group route gate
 remain responsible for scene transition, postprocessing, and checkpoints.
 
-The original host conversation remains unchanged. The separate X8
-physical elevator paths and Zulus's full immediate-disable-UI branch need
-independent stock scripted object/cutscene lifecycle integration. All
-remote routes and the four-player end-to-end scripted journey require
-actual Windows campaign testing; the source regressions are not gameplay
-acceptance.
+The original host conversation remains unchanged. The two original X8
+physical elevator buttons now have a host-only checkpoint barrier in the
+native source adapter: with ImportantSave enabled, only the genuine
+canonical physical button and exact original mounted/loaded ph_idle
+on_use row may cross it. The generator and access-card conditions remain
+mandatory. The exact stock save must synchronously publish a newer common
+checkpoint before the actual use callback executes. Its original
+scenario_autosave acknowledges that same-frame verified write exactly
+once rather than writing or retiring the group a second time. The
+original flag, UI/fade timers, and levelchanger remain the actual travel
+owner; no guest-driven button or substitute teleport is introduced. With
+ImportantSave disabled, or outside native shared host mode, the original
+stock use is unchanged. Zulus's complete immediate-disable-UI branch
+still needs separate cutscene integration. All remote routes and the
+four-player end-to-end scripted journey require actual Windows campaign
+testing; the source regressions are not gameplay acceptance.

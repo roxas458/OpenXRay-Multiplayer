@@ -62,6 +62,25 @@ assert 'sd::shown_route_fare(inspected->frame.graph)' in typed
 assert '(!pilot||topic==to_pripyat)&&!original_surge_task::cop_resource' in n
 assert 'price<=t.threshold&&money>=t.threshold' in h
 assert 'closed==t.close_first' in h and '!closed&&(t.close_first?' in h
+# Physical X8 use must not enter the real stock ph_idle callback until the
+# same authored named stock save has actually published its common base.
+# The untouched callback may only acknowledge that one duplicate packet.
+openxray=(t/'patch_openxray.py').read_text()
+assert 'PhysicalGuard oxrmp_physical_route(*this,obj)' in openxray
+assert openxray.index('if (oxrmp_physical_route.denied()) return false;')<openxray.index('return oxrmp_physical_route.finish();')
+for evidence in ('typeid(button)!=typeid(CPhysicObject)','OXRMP_StockQuestPickupUseCallback()',
+                 'lift_lua::string_field(vm,storage,"ini_filename",r.path)','orig::member(vm,action,"use_callback")',
+                 'stock_task_shared_effect::exact_shape(vm,row,effects)','same("on_info",r.info)','same("on_use",r.use)',
+                 'inventory().Get("zat_a23_labx8_key",true)','HasInfo("pri_b306_lift_generator_started")',
+                 'Console->Execute(("save "+slot).c_str())','save.verified_serial()',
+                 'bootstrap::newer(after->package.base,before->package.base)','lift_current(button,*rule)!=1',
+                 'lift_pass->slot==slot&&lift_pass->serial&&lift_pass_current(*lift_pass)','lift_pass->fault=true'):
+    assert evidence in n,evidence
+assert 'value->update?stock_route_autosave::consume_physical_replay' in save
+assert 'StockSaveFeedback{value->slot,history,true,*prior}' in save
+assert save.index('if(stock_route_autosave::physical_replay_active())')<save.index('DeferredStockSave request{*value')
+assert 'physical_replay_feedback(exact_slot,recorded?stock_save_result->serial:0,ok)' in save
+assert 'if(!shared_native_host()||user!=g_actor||!psActorFlags.test(AF_IMPORTANT_SAVE))return;' in n
 if args.private_input:
     rules=re.findall(r'\{"(\w+)","(\w+)","(\w+)","(\w+)","(save_\w+)","(st_save_\w+)",(\d+),(\d+),(\d+)\}',h)
     assert len(rules)==11
@@ -150,6 +169,22 @@ if args.private_input:
         assert re.fullmatch(rb'\s*if has_alife_info\("zat_b215_gave_maps"\) then\s*return db\.actor:money\(\) >= 3000\s*end\s*return db\.actor:money\(\) >= 5000\s*end',ps[1646:1773])
         assert ps[:1853].endswith(b'function jup_b43_actor_do_not_has_10000_money(first_speaker, second_speaker)')
         assert re.fullmatch(rb'\s*return not jup_b43_actor_has_10000_money\(first_speaker, second_speaker\)\s*end',ps[1853:1932])
+        # Exact originally supplied native elevator sources. No stock files
+        # are shipped: only these bounded proof fields are maintained here.
+        for path,sha,active,slot,flag,teleport in (
+            ('configs/scripts/pripyat/pri_b306_ph_button.ltx','7d24337c130c0dafa56d9d58772f0641b79a2de0','ph_idle@open','st_save_uni_pri_to_labx8','+pri_b306_actor_to_lab','pri_b306_actor_lc_walk'),
+            ('configs/scripts/labx8/lx8_lift_button.ltx','c790af06d1968c83826451152a430c5459d2775a','ph_idle@closed','st_save_uni_labx8_to_pri','','lx8_actor_walk:lx8_actor_look')):
+            raw=ar.read(path);assert hashlib.sha1(raw).hexdigest()==sha
+            source_text=raw.decode('cp1251');a=source_text.index('['+active+']');end=source_text.find('\r\n[',a+1)
+            row=''.join(source_text[a:end].split());expected='ph_idle@teleport%=scenario_autosave('+slot+')'+flag+'=disable_ui=run_postprocess(fade_in)%'
+            assert 'on_use='+expected in row and 'actor_has_item(zat_a23_labx8_key)' in row
+            assert '20|ph_idle@in%=run_postprocess(black:3009:true)=teleport_actor('+teleport+')%' in ''.join(source_text.split())
+            assert '10|ph_idle@out%=stop_postprocess(3009)%' in ''.join(source_text.split()) and '=enable_ui%' in source_text
+        ph=sr.read('scripts/ph_idle.script');assert hashlib.sha1(ph).hexdigest()=='610f283e6d667d61ae4922ccaff96bb8065d2e85'
+        assert ph[:1543].endswith(b'function action_idle:use_callback(obj, actor)') and b'xr_logic.pick_section_from_condlist(db.actor, self.object, self.st.on_use.condlist)' in ph[1543:1759]
+        logic_source=sr.read('scripts/xr_logic.script');assert hashlib.sha1(logic_source).hexdigest()=='f527796a762a0b8ad857609e2a143c5aa139881b'
+        assert b'db.storage[npc_id].overrides = cfg_get_overrides(ini, section, npc)' in logic_source
+        assert b'"CPhysicObject"' in sr.read('scripts/class_registrator.script') and b'"O_PHYS_S"' in sr.read('scripts/class_registrator.script')
         free=ET.fromstring(ar.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251')).find('dialog[@id="jup_b43_stalker_assistant_guide_to_jupiter"]')
         assert [x.text for x in free.findall('precondition')]==['dialogs.level_pripyat']
         assert [x.text for x in free.findall('has_info')]==['pri_a16_stalker_guide_met']

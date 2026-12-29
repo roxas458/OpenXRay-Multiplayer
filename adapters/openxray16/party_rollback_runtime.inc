@@ -751,6 +751,14 @@ bool begin_remote_stock_save(NET_Packet& packet,std::uint32_t sender)noexcept{
         if(!path||std::strlen(path)+value->slot.size()+5+std::strlen(SAVE_EXTENSION)>=sizeof(string_path))return false;
         const auto history=native_reader_world();const auto world=campaign_world::capture();const auto t=now();
         if(!history.scene||!history.load||!world.valid()||stock_save_serial==UINT64_MAX)return false;
+        if(stock_route_autosave::physical_replay_active()){
+            // Exactly this original physical on_use's duplicate stock save
+            // packet may acknowledge its already verified pre-use writer.
+            // No second writer, capture/retirement, deferred save or serial.
+            const auto prior=value->update?stock_route_autosave::consume_physical_replay(value->slot):std::nullopt;
+            if(prior)stock_save_result=StockSaveFeedback{value->slot,history,true,*prior};
+            return false;
+        }
         DeferredStockSave request{*value,history,world,
             loaded_lineage.kind==dropin_lineage::Kind::marked?loaded_lineage.id:personal::Guid{},native::campaign_level(),++stock_save_serial,t+20000,t};
         if(stock_save_replay){
@@ -785,6 +793,7 @@ bool stock_save_feedback(const char* exact_slot)noexcept{
         return pending.value.slot==exact_slot&&current_stock_request(pending);
     }))notify("Common save was not verified; try again when the team is ready.",u8"Общее сохранение не подтверждено. Повторите, когда группа будет готова.");
     stock_route_autosave::observe_feedback(exact_slot,recorded?stock_save_result->serial:0,ok);
+    stock_route_autosave::physical_replay_feedback(exact_slot,recorded?stock_save_result->serial:0,ok);
     stock_save_result.reset();return ok;
     }catch(...){stock_route_autosave::observe_feedback(exact_slot,0,false);stock_save_result.reset();return false;}
 }

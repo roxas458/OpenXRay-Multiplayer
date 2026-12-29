@@ -19,6 +19,15 @@
 #include "managed_scripted_emission.hpp"
 #include "private_route_hooks.hpp"
 #endif
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+#include "PhysicObject.h"
+#include "xrEngine/XR_IOConsole.h"
+#include "xrServerEntities/xrServer_Objects_ALife.h"
+#include "xrServerEntities/script_ini_file.h"
+#include "cop_box_script.hpp"
+#include "stock_task_shared_effect_native.hpp"
+#include "managed_npc_fire_stock.hpp"
+#endif
 namespace oxrmp::stock_route_autosave {
 namespace {
 bool shared_native_host()noexcept{
@@ -815,4 +824,232 @@ bool Guard::finish()noexcept{
     if(attempt_&&active==attempt_.get())active=nullptr;
     if(!ok)refused();return ok;
 }
+// The two original X8 physical routes start effects *inside* the stock
+// ph_idle pick_section callback; unlike guide phrases, checking a save
+// after the callback is too late. Establish the exact same original slot
+// synchronously before permitting any of that stock script's effects.
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+namespace {
+namespace lift_lua=ground_native::cop_box;
+namespace lift_row=stock_story_zone::detail;
+namespace lift_effect=stock_dynamic_reward::source;
+struct LiftRule {const char *name,*level,*path,*section,*tip,*info,*translation,*use;original_surge_task::cop::Pin pin;};
+constexpr LiftRule lifts[]{
+    {"pri_b306_ph_button","pripyat",R"(scripts\pripyat\pri_b306_ph_button.ltx)","ph_idle@open","st_pri_b306_go_down",
+     "{!actor_has_item(zat_a23_labx8_key)}ph_idle@closed","st_save_uni_pri_to_labx8",
+     "ph_idle@teleport%=scenario_autosave(st_save_uni_pri_to_labx8)+pri_b306_actor_to_lab=disable_ui=run_postprocess(fade_in)%",
+     {964,{{0x7d,0x24,0x33,0x7c,0x13,0x0c,0x0d,0xaf,0xa5,0x6d,0x9d,0x58,0x77,0x2f,0x06,0x41,0xb7,0x9a,0x2d,0xe0}},UINT64_C(0x131b923d737bd9ab)}},
+    {"lx8_lift_button","labx8",R"(scripts\labx8\lx8_lift_button.ltx)","ph_idle@closed","st_lx8_lift_button",
+     "{!actor_has_item(zat_a23_labx8_key)}ph_idle@locked","st_save_uni_labx8_to_pri",
+     "ph_idle@teleport%=scenario_autosave(st_save_uni_labx8_to_pri)=disable_ui=run_postprocess(fade_in)%",
+     {827,{{0xc7,0x90,0xaf,0x06,0xd1,0x96,0x8c,0x83,0x82,0x64,0x51,0x15,0x2a,0x43,0x0c,0x54,0x59,0xd2,0x77,0x5a}},UINT64_C(0x12b31402e50ee9cb)}}};
+constexpr orig::Pin ph_idle_pin{"ph_idle.script",2911,UINT64_C(0x841420d0e70ed887),
+    {{0x61,0x0f,0x28,0x3e,0x6d,0x66,0x7d,0x61,0xae,0x49,0x22,0xcc,0xaf,0xf9,0x6b,0xb8,0x06,0x5d,0x2e,0x85}}};
+bool lift_pins(const LiftRule& r){
+    using original_surge_task::cop_resource;using managed_shelter_native::cop_cover_callback;
+    return cop_resource("$game_config$",r.path,r.pin)&&
+        cop_resource("$game_scripts$","xr_logic.script",{53145,{{0xf5,0x27,0x79,0x6a,0x76,0x2a,0x0b,0x8a,0xd8,0x57,0x60,0x9e,0x2a,0x14,0x3c,0x5a,0xa1,0x39,0x88,0x1b}},UINT64_C(0xfa3f65b57448548e)})&&
+        cop_cover_callback("xr_logic","issue_event","xr_logic.script",530,550)&&
+        cop_cover_callback("xr_logic","pick_section_from_condlist","xr_logic.script",567,678)&&
+        cop_cover_callback("xr_logic","switch_to_section","xr_logic.script",682,710)&&
+        cop_cover_callback("xr_effects","disable_ui","xr_effects.script",48,69)&&
+        cop_cover_callback("xr_effects","run_postprocess","xr_effects.script",163,176);
+}
+const LiftRule* lift_rule(CGameObject& object){
+    const auto* name=object.cName().c_str();if(!name)return nullptr;
+    for(const auto& r:lifts)if(!std::strcmp(r.name,name))return &r;
+    return nullptr;
+}
+std::optional<Bytes> lift_use_prototype(){
+    const auto body=stock_alife_condition::detail::mounted_slice(ph_idle_pin,1543,1759);
+    if(!body)return {};
+    struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+    const auto text="return function(self,obj,actor)"+*body;
+    if(!scratch.vm||luaL_loadbuffer(scratch.vm,text.data(),text.size(),"=oxrmp_x8_use_shape")||lua_pcall(scratch.vm,0,1,0))return {};
+    return orig::code(scratch.vm,1,0);
+}
+struct LiftRead {CGameObject* button;const LiftRule* rule;const Bytes* use,*save;int current{};}; // 0 unknown, -1 inert, +1 route
+int inspect_lift(lua_State* vm){
+    try{
+        auto* out=static_cast<LiftRead*>(lua_touserdata(vm,1));if(!out||!out->button||!out->rule||!out->use||!out->save||!lua_checkstack(vm,180))return 0;
+        auto* object=out->button;const auto& r=*out->rule;auto* binder=object->GetScriptBinderObject();
+        const auto* cls=orig::klass(vm,"bind_physic_object","generic_physics_binder");
+        if(!cls||!binder||!binder->m_object||binder->m_object!=object->OXRMP_ExistingLuaGameObject()||!luabind::get_back_reference(vm,binder)||
+           !orig::exact_instance(vm,lua_gettop(vm),cls,"generic_physics_binder"))return 0;
+        const int userdata=lua_gettop(vm);lua_getfenv(vm,userdata);const int own=lua_gettop(vm);
+        if(!lua_istable(vm,own)||!lift_lua::bool_field(vm,own,"initialized",true)||!orig::raw_member(vm,own,"st")||!orig::plain(vm,lua_gettop(vm)))return 0;
+        const int storage=lua_gettop(vm);
+        if(!orig::module(vm,"db")||!orig::raw_member(vm,lua_gettop(vm),"storage")||!orig::plain(vm,lua_gettop(vm)))return 0;
+        lua_pushinteger(vm,object->ID());lua_rawget(vm,-2);
+        if(!lua_rawequal(vm,-1,storage)||!lift_lua::string_field(vm,storage,"active_scheme","ph_idle")||
+           !lift_lua::string_field(vm,storage,"ini_filename",r.path)||!orig::raw_member(vm,storage,"overrides")||!orig::plain(vm,lua_gettop(vm))||
+           !orig::raw_member(vm,storage,"active_section")||lua_type(vm,-1)!=LUA_TSTRING)return 0;
+        const std::string section=lua_tostring(vm,-1);lua_pop(vm,1);
+        if(section!="ph_idle@open"&&section!="ph_idle@closed"&&section!="ph_idle@locked"&&section!="ph_idle@wait_for_start"&&section!="ph_idle@teleport"&&section!="ph_idle@in"&&section!="ph_idle@wait"&&section!="ph_idle@out")return 0;
+        if(!orig::raw_member(vm,storage,"ini")||lua_type(vm,-1)!=LUA_TUSERDATA||lua_objlen(vm,-1)!=sizeof(luabind::detail::object_rep))return 0;
+        const int ini_userdata=lua_gettop(vm);const auto* rep=luabind::detail::get_instance(vm,ini_userdata);
+        auto* ini=rep?static_cast<CScriptIniFile*>(rep->get_instance(luabind::detail::registered_class<CScriptIniFile>::id).first):nullptr;
+        if(!ini||!ini->section_exist(section.c_str()))return 0;
+        const auto same=[&](const char* key,const char* expected){
+            if(!ini->line_exist(section.c_str(),key))return false;const auto* raw=ini->r_string(section.c_str(),key);
+            return raw&&xr_strlen(raw)<1024&&lift_effect::compact(raw)==expected;};
+        if(!orig::raw_member(vm,storage,"ph_idle")||!orig::plain(vm,lua_gettop(vm)))return 0;
+        const int scheme=lua_gettop(vm);
+        if(!lift_lua::string_field(vm,scheme,"scheme","ph_idle")||!lift_lua::string_field(vm,scheme,"section",section.c_str())||
+           !orig::raw_member(vm,scheme,"ini")||!lua_rawequal(vm,ini_userdata,-1)||!orig::raw_member(vm,scheme,"npc")||
+           !stock_actor_wallet_condition::binding::exact_object(vm,lua_gettop(vm),binder->m_object))return 0;
+        if(!orig::raw_member(vm,scheme,"actions")||!orig::plain(vm,lua_gettop(vm)))return 0;
+        const int actions=lua_gettop(vm);lua_pushnil(vm);if(!lua_next(vm,actions)||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return 0;
+        const int action=lua_gettop(vm)-1;const int keep=lua_gettop(vm);
+        const auto* idle_cls=orig::klass(vm,"ph_idle","action_idle");
+        if(!idle_cls||!orig::exact_instance(vm,action,idle_cls,"action_idle")||!orig::member(vm,action,"use_callback"))return 0;
+        const int fn=lua_gettop(vm);const auto loaded=orig::code(vm,fn,0);
+        if(!loaded||!(*loaded==*out->use)||!orig::environment(vm,fn,"ph_idle"))return 0;
+        lua_getfenv(vm,action);const int action_fields=lua_gettop(vm);
+        if(!orig::raw_member(vm,action_fields,"object")||!stock_actor_wallet_condition::binding::exact_object(vm,lua_gettop(vm),binder->m_object)||
+           !orig::raw_member(vm,action_fields,"st")||!lua_rawequal(vm,scheme,-1))return 0;
+        lua_settop(vm,keep);lua_pop(vm,1);if(lua_next(vm,actions))return 0; // sole actual active action
+        if(section!=r.section){if(!ini->line_exist(section.c_str(),"on_use")&&lift_lua::absent(vm,scheme,"on_use"))out->current=-1;return 0;}
+        if(ini->line_count(r.section)!=4||!same("on_info",r.info)||!same("on_use",r.use)||!same("tips",r.tip)||
+           !ini->line_exist(r.section,"nonscript_usable")||!ini->r_bool(r.section,"nonscript_usable"))return 0;
+        if(!orig::raw_member(vm,scheme,"on_use")||!lift_row::plain(vm,lua_gettop(vm),2))return 0;
+        const int on_use=lua_gettop(vm);
+        if(!lift_row::field(vm,on_use,"name","on_use")||!orig::raw_member(vm,on_use,"condlist")||!lift_row::plain(vm,lua_gettop(vm),1))return 0;
+        lua_rawgeti(vm,-1,1);const int row=lua_gettop(vm);
+        if(!lift_row::plain(vm,row,3)||!lift_row::field(vm,row,"section","ph_idle@teleport")||
+           !orig::raw_member(vm,row,"infop_check")||!lift_row::plain(vm,lua_gettop(vm),0))return 0;
+        std::vector<lift_effect::Effect> effects{{"scenario_autosave",{r.translation},false,true,true}};
+        if(std::string_view(r.level)=="pripyat")effects.push_back({"pri_b306_actor_to_lab",{},true,true,false});
+        effects.push_back({"disable_ui",{},false,true,false});effects.push_back({"run_postprocess",{"fade_in"},false,true,true});
+        if(!stock_task_shared_effect::exact_shape(vm,row,effects)||!orig::module(vm,"db")||!orig::raw_member(vm,lua_gettop(vm),"actor")||
+           !stock_actor_wallet_condition::binding::exact_object(vm,lua_gettop(vm),g_actor->OXRMP_ExistingLuaGameObject())||
+           !orig::module(vm,"xr_effects")||!orig::raw_member(vm,lua_gettop(vm),"scenario_autosave"))return 0;
+        const int save=lua_gettop(vm);const auto actual=orig::code(vm,save,0);
+        if(!actual||!(*actual==*out->save)||!orig::environment(vm,save,"xr_effects")||!orig::resolve(vm,save,"IsImportantSave")||
+           !stock_route_autosave::binding::exact(vm,lua_gettop(vm)))return 0;
+        out->current=1;
+    }catch(...){}
+    return 0;
+}
+int lift_current(CGameObject& button,const LiftRule& r){
+    if(!g_pGameLevel||!g_actor||!g_actor->g_Alive()||g_actor->ID()!=0||Level().CurrentEntity()!=g_actor||Level().CurrentControlEntity()!=g_actor||
+       !Level().Server||!g_ai_space||!ai().get_alife()||!Level().name().c_str()||r.level!=std::string_view(Level().name().c_str())||
+       Level().Objects.net_Find(button.ID())!=&button||!button.getReady()||button.getDestroy()||button.H_Parent()||typeid(button)!=typeid(CPhysicObject)||
+       !button.cNameSect().c_str()||!button.OXRMP_StockQuestPickupUseCallback()||!lift_pins(r))return 0;
+    const auto* local=Level().Server->GetServerClient();const auto* entity=dynamic_cast<const CSE_ALifeObjectPhysic*>(Level().Server->ID_to_entity(button.ID()));
+    const auto cls=button.GetClassId();
+    if(!local||!party_rollback::stock_party_route_sender(local->ID.value())||!entity||entity->ID!=button.ID()||!entity->name_replace()||
+       std::strcmp(entity->name_replace(),r.name)||entity->s_name!=button.cNameSect()||entity->owner!=local||entity->m_tClassID!=cls||
+       !entity->m_bOnline||!entity->m_bALifeControl||ai().alife().objects().object(button.ID(),true)!=entity||
+       (cls!=CLSID_OBJECT_PHYSIC&&(cls!=xray::make_clsid("O_PHYS_S")||!managed_npc_fire_stock::script_pair(button,cls,"CPhysicObject","se_item.se_physic","script_phys"))))return 0;
+    auto* vm=GEnv.ScriptEngine?GEnv.ScriptEngine->lua():nullptr;
+    const auto use=lift_use_prototype();const auto expected=source(rules[0]);
+    if(!vm||GEnv.ScriptEngine->current_thread()||lua_gethook(vm)||!use||!expected)return 0;
+    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);LiftRead read{&button,&r,&*use,&expected->save};
+    const int rc=lua_cpcall(vm,inspect_lift,&read);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    if(rc||read.current!=1)return rc?0:read.current;
+    // Respect the original generator/key access state even when its
+    // scheduled ph_idle lock predicate has not yet run this frame.
+    const auto* key=g_actor->inventory().Get("zat_a23_labx8_key",true);
+    if(!key||key->m_pInventory!=&g_actor->inventory()||key->object().H_Parent()!=g_actor||key->object().getDestroy()||
+       (std::string_view(r.level)=="pripyat"&&!g_actor->HasInfo("pri_b306_lift_generator_started")))return 0;
+    return 1;
+}
+struct LiftPass{
+    const PhysicalGuard* owner{};const CGameObject* button{};const CActor* actor{};const void* scene{};
+    const CScriptGameObject *button_lua{},*actor_lua{};std::string slot;bootstrap::BaselineId base;
+    std::uint64_t serial{},scene_serial{},load{};u32 button_birth{},actor_birth{},frame{};u16 id{};
+    bool replayed{},feedback{},fault{};
+};
+thread_local std::optional<LiftPass> lift_pass;
+bool lift_scene_current(const LiftPass& pass){
+    if(!g_pGameLevel||g_pGameLevel!=pass.scene||g_actor!=pass.actor||!g_actor->g_Alive()||Device.dwFrame!=pass.frame||
+       private_route_native::scene_serial(&Level())!=pass.scene_serial||managed_scripted_emission::native_load_serial()!=pass.load||
+       g_actor->spawn_time()!=pass.actor_birth||g_actor->OXRMP_ExistingLuaGameObject()!=pass.actor_lua||Level().Objects.net_Find(pass.id)!=pass.button||
+       pass.button->spawn_time()!=pass.button_birth||pass.button->OXRMP_ExistingLuaGameObject()!=pass.button_lua||pass.button->getDestroy())return false;
+    return true;
+}
+bool lift_pass_current(const LiftPass& pass){
+    const auto proof=party_rollback::host_live_package_proof();return lift_scene_current(pass)&&proof&&proof->package.base==pass.base;
+}
+}
+#endif
+PhysicalGuard::PhysicalGuard(CGameObject& button,IGameObject* user)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{
+        if(!shared_native_host()||user!=g_actor||!psActorFlags.test(AF_IMPORTANT_SAVE))return;
+        const auto* rule=lift_rule(button);if(!rule)return;
+        denied_=true;if(active||lift_pass||!Console||party_rollback::recovery_required())return;
+        const int status=lift_current(button,*rule);if(status<0){denied_=false;return;}if(status!=1){refused();return;}
+        const auto before=party_rollback::host_live_package_proof();if(!before){refused();return;}
+        const auto text=StringTable().translate(rule->translation);
+        if(!text.c_str()||!std::strcmp(text.c_str(),rule->translation))return;
+        std::string slot=std::string(Core.UserName)+" - "+text.c_str();if(!stock_save_request::valid_slot(slot))return;
+        LiftPass pass{this,&button,g_actor,g_pGameLevel,button.OXRMP_ExistingLuaGameObject(),g_actor->OXRMP_ExistingLuaGameObject(),slot,before->package.base,
+            0,private_route_native::scene_serial(&Level()),managed_scripted_emission::native_load_serial(),button.spawn_time(),g_actor->spawn_time(),Device.dwFrame,button.ID()};
+        if(!pass.scene_serial||!pass.load||!pass.button_lua||!pass.actor_lua||!lift_pass_current(pass))return;
+        // Same named stock console save as the verified actual authored
+        // scenario_autosave, with the original translation and user name.
+        Attempt save(slot,true);struct Reset{~Reset(){active=nullptr;}} reset;active=&save;
+        Console->Execute(("save "+slot).c_str());
+        const auto serial=save.verified_serial();active=nullptr;
+        const auto after=party_rollback::host_live_package_proof();
+        if(!serial||!after||after->package.campaign!=before->package.campaign||after->package.base.level!=before->package.base.level||
+           !bootstrap::newer(after->package.base,before->package.base)){refused();return;}
+        pass.base=after->package.base;pass.serial=serial;
+        if(!lift_pass_current(pass)||lift_current(button,*rule)!=1){refused();return;}
+        lift_pass=std::move(pass);tracked_=true;denied_=false;
+    }catch(...){denied_=true;refused();}
+#else
+    (void)button;(void)user;
+#endif
+}
+PhysicalGuard::~PhysicalGuard(){
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(lift_pass&&lift_pass->owner==this){lift_pass.reset();try{native::fence_dropin_base();}catch(...){}}
+#endif
+}
+bool PhysicalGuard::finish()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    if(!tracked_)return !denied_;
+    try{
+        // Original disable_ui is allowed to change UI/control after the
+        // duplicate has acknowledged the actual verified writer. No new
+        // arbitrary save or scene transition may occur in this callback.
+        const bool ok=lift_pass&&lift_pass->owner==this&&!lift_pass->fault&&lift_pass->replayed&&lift_pass->feedback&&lift_scene_current(*lift_pass);
+        if(lift_pass&&lift_pass->owner==this)lift_pass.reset();
+        if(!ok){native::fence_dropin_base();refused();}return ok;
+    }catch(...){if(lift_pass&&lift_pass->owner==this)lift_pass.reset();native::fence_dropin_base();return false;}
+#else
+    return !denied_;
+#endif
+}
+bool physical_replay_active()noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    return bool(lift_pass);
+#else
+    return false;
+#endif
+}
+std::optional<std::uint64_t> consume_physical_replay(std::string_view slot)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{if(lift_pass&&!lift_pass->fault&&!lift_pass->replayed&&lift_pass->slot==slot&&lift_pass->serial&&lift_pass_current(*lift_pass)){
+        lift_pass->replayed=true;return lift_pass->serial;}}catch(...){}
+    if(lift_pass)lift_pass->fault=true;
+#else
+    (void)slot;
+#endif
+    return {};
+}
+void physical_replay_feedback(const char* slot,std::uint64_t serial,bool ok)noexcept{
+#if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
+    try{if(lift_pass&&!lift_pass->fault&&lift_pass->replayed&&!lift_pass->feedback&&slot&&lift_pass->slot==slot&&lift_pass->serial==serial&&ok&&lift_pass_current(*lift_pass)){
+        lift_pass->feedback=true;return;}}catch(...){}
+    if(lift_pass)lift_pass->fault=true;
+#else
+    (void)slot;(void)serial;(void)ok;
+#endif
+}
+
 }
