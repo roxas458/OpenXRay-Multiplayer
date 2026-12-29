@@ -887,9 +887,14 @@ inline bool registry_source_topic(const Graph& g){
     const auto allowed=[&](std::string_view phrase,const Strings& callbacks){
         return std::all_of(callbacks.begin(),callbacks.end(),[&](const auto& callback){return registry_condition_name(g,phrase,callback);});
     };
+    // The three EXACT native Kovalsky introductions are NPC-first, not
+    // actor menu topics. Evacuation also contains authored dummy lines.
+    // The ordinary source policy still refuses every other silent/first-NPC
+    // effect; roles() checks the full original special graph before entry.
+    const bool pripyat_first=stock_pripyat_start::topic(g.id);
     if(g.generic_npc_opening||registry_start_id(g.id)||
        (!g.topic_action.empty()&&(!stock_party_recruitment::topic(g.id)||!recruitment_topic_shape(g)))||
-       !allowed("",g.conditions)||has_silent_nodes(g))return false;
+       !allowed("",g.conditions)||(!pripyat_first&&has_silent_nodes(g)))return false;
     const auto parity=roles(g);if(!parity)return false;
     std::set<std::string> active,done;
     const auto visit=[&](auto&& self,const Node& n)->bool{
@@ -909,7 +914,7 @@ inline bool registry_source_topic(const Graph& g){
         active.erase(n.id);done.insert(n.id);return true;
     };
     const auto* root=g.get("0");
-    return root&&parity->at("0")&&visit(visit,*root)&&done.size()==g.nodes.size();
+    return root&&(parity->at("0")!=pripyat_first)&&visit(visit,*root)&&done.size()==g.nodes.size();
 }
 using InfoFlags=std::set<std::string>;
 using InfoReads=std::map<std::string,bool>;
@@ -1065,6 +1070,10 @@ inline bool registry_source_frame(const Frame& f){
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->level=="zaton"?1:2])return false;
     if(const auto* handin=stock_shared_turnin::find(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[std::string_view(handin->level)=="zaton"?1:2])return false;
+    // No other actor may borrow a start graph, even if a different
+    // installed NPC happens to expose the same XML topic.
+    if((stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&
+       (f.scope.script!=script_dialogue::Person::kovalsky||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[3]))return false;
     if(stock_raid::topic(f.graph.id)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[1])return false;
     if(const auto* lead=stock_campaign_custody::lead(f.graph.id))
         if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[lead->level=="zaton"?1:2])return false;

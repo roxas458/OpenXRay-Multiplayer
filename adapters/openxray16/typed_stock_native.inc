@@ -1385,7 +1385,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // CharacterInfo.ActorDialogs. Admit only these two exact authored
     // starters; a real current starter precedes the ordinary topic menu.
     const auto start_dialog=[&]()->std::optional<std::string>{
-        if(!s->managed||!g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"pripyat")||
+        if(!s->managed||contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)||
+           !g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"pripyat")||
            typeid(*contact_match->object)!=typeid(CAI_Stalker))return {};
         const auto& info=contact_match->owner->CharacterInfo();
         const auto profile=info.OXRMP_SpecificCharacterId();const auto group=info.Community().id();
@@ -1395,6 +1396,10 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!actual.c_str()||!stock_pripyat_start::topic(actual.c_str()))return {};
         return std::string(actual.c_str());
     };
+    // Resolve the exact active endgame NPC starter BEFORE the passive
+    // greeting filter. It has original member choices/automatic effects,
+    // so the read-only simple_opening lane must never be its prerequisite.
+    const auto start=start_dialog();
     // A remote guest must not skip the stock AI-selected introduction.
     // These exact original graphs have a unique terminal greeting under
     // canonical info and level reads. Any selected effect or unknown
@@ -1505,7 +1510,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         const auto line=chosen?line_for(*chosen):std::nullopt;
         return line?std::optional<sd::StaticOpening>(sd::StaticOpening{{*line},dummy_draws}):std::nullopt;
     };
-    const auto registry_opening=zulus_resume?std::optional<sd::StaticOpening>{}:simple_opening();
+    const auto registry_opening=(zulus_resume||start)?std::optional<sd::StaticOpening>{}:simple_opening();
     const auto original_hello=[&]()->std::optional<stock_dynamic_hello::View>{
         if(!script_dialogue::is_generic(contact_match->script)||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
         auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
@@ -1521,9 +1526,8 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
            !metadata::absent(xml,node,{"phrase_list","action","precondition","has_info","dont_has_info","give_info","disable_info","script_text"}))return {};
         return stock_dynamic_hello::review(*g_actor,*npc);
     };
-    const auto hello=(registry_opening||zulus_resume)?std::optional<stock_dynamic_hello::View>{}:original_hello();
-    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening&&!hello&&!zulus_resume)return {};
-    const auto start=start_dialog();
+    const auto hello=(registry_opening||zulus_resume||start)?std::optional<stock_dynamic_hello::View>{}:original_hello();
+    if(contact_match->script!=script_dialogue::Person::none&&!registry_opening&&!hello&&!zulus_resume&&!start)return {};
     bool evacuation_greeting_complete=false;
     std::string passive_opening;
     if(start){
@@ -3182,6 +3186,10 @@ static ConversationResult begin_checked(const guest_story::Book::Ticket& ticket,
             const auto native=inspected->roots.find("1011");
             if(native==inspected->roots.end()||native->second)return {};
             Inspection terminal{{bound,*automatic,inspected->frame.journal,inspected->frame.bags},inspected->story,native->second,inspected->community};
+            // Execute rechecks the exact mounted source frame (including
+            // the actual starter), just as for every explicit stock choice.
+            if(inspected->frame.registry_source.empty()||!sd::registry_source_frame(inspected->frame))return {};
+            terminal.registry_frame=&inspected->frame;
             const auto staged=gate().publish(terminal.proof,Clock::now());if(!staged)return {};
             auto_receipt=gate().take(staged->token,terminal.proof,Clock::now());if(!auto_receipt)return {};
             const auto committed=execute(&terminal,ticket,witness,*auto_receipt,exclusive,read_actor);

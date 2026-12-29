@@ -11,6 +11,7 @@
 #include "oxrmp/npc_scene.hpp"
 #include "shared_quest_panel.hpp"
 #include "host_field.hpp"
+#include "npc_community_native.hpp"
 #include "registry_origin_hooks.hpp"
 #include "registry_origin_lifecycle.hpp"
 #include "dialogue_transport.hpp"
@@ -111,6 +112,8 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     std::optional<npc_scene::HostActor> remote_host;
     party_gait::HostAnimation remote_host_animation{};party_gadget::Host remote_host_gadgets{};
     std::map<std::uint64_t,std::uint64_t> models;
+    native_npc_identity::Communities npc_communities;
+    const auto community_catalogue=remote_scene?npc_community_native::installed_catalogue():std::nullopt;
     const bool legacy_animation_scan=host&&shared&&native::capture_visual_overlay();
     const bool animation_scan=legacy_animation_scan||(remote_scene&&native::capture_checkpoint_native_scene_details());
     std::vector<visual_overlay::Row> observed_actions;
@@ -162,7 +165,13 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
             auto name=obj->cNameVisual();
             if(name.c_str()){
                 const auto mesh=npc_scene::model(name.c_str());const auto id=model_id(mesh);
-                if(id&&render_scan&&a.life==AgentLife::alive)models.emplace(a.id,id);
+                if(id&&render_scan&&a.life==AgentLife::alive){
+                    models.emplace(a.id,id);
+                    if(remote_scene&&a.kind==AgentKind::stalker&&community_catalogue){
+                        const auto community=npc_community_native::capture(*obj,*community_catalogue);
+                        if(community)npc_communities.emplace(a.id,community);
+                    }
+                }
                 if(id&&animation_scan&&a.life!=AgentLife::retired){
                     // This row is derived from the exact complete native scan,
                     // never from a guest's action or attempted game input.
@@ -257,7 +266,7 @@ inline void collect_agents(State& s,CActor& actor,bool host) {
     }
     // Same exact census/pose generation for OY and finite OF death rows;
     // no stale corpse prefix is sampled after the canonical roster changes.
-    if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses,remote_host_animation,remote_host_gadgets);
+    if(remote_scene)native::publish_checkpoint_native_scene(complete&&published,models,remote_host,observed_actions,observed_death,settled_corpses,remote_host_animation,remote_host_gadgets,npc_communities);
     if(legacy_animation_scan){
         // The old native OV9 path keeps its existing bounded projection.
         native::publish_visual_overlay(std::move(observed_actions));

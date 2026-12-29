@@ -35,8 +35,8 @@ inline bool squad_spawn_near(double object,double group,double node,double graph
         // line, leaving a later stale vertex. The original solo branch is unchanged.
         const auto position=row->o_Position;const float radius=sim.switch_distance();
         if(!std::isfinite(radius)||radius<=0.f)return false;
-        const auto near=mp::nearest_distance2(scope,position);
-        if(!near||double(*near)>double(radius)*radius)return false;
+        const auto distance2=mp::nearest_distance2(scope,position);
+        if(!distance2||double(*distance2)>double(radius)*radius)return false;
         auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return false;
         struct Restore{lua_State* vm;int top;~Restore(){lua_settop(vm,top);}} restore{vm,lua_gettop(vm)};
         lua_Debug frame{};if(!squad_spawn_callsite(vm,frame))return false;
@@ -67,6 +67,6 @@ inline bool squad_spawn_near(double object,double group,double node,double graph
            sim.objects().object(id,true)!=row||sim.objects().object(sid,true)!=squad||row->m_bOnline||squad->m_bOnline||!member->g_Alive()||member->m_group_id!=sid||
            row->m_tNodeID!=lv||row->m_tGraphID!=gv||row->o_Position.x!=position.x||row->o_Position.y!=position.y||row->o_Position.z!=position.z||sim.switch_distance()!=radius)return false;
         const auto again=squad->squad_members().find(id);const auto checked=mp::nearest_distance2(scope,position);
-        return again!=squad->squad_members().end()&&again->second==member&&checked&&*checked==*near&&mp::current(scope);
+        return again!=squad->squad_members().end()&&again->second==member&&checked&&*checked==*distance2&&mp::current(scope);
     }catch(...){return false;}
 }

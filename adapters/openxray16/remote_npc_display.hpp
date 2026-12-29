@@ -30,6 +30,7 @@
 #include "xrUICore/FontManager/FontManager.h"
 #include "xrEngine/StringTable/StringTable.h"
 #include "dialogue_view.hpp"
+#include "npc_community_native.hpp"
 #endif
 #include "Level.h"
 #include "Actor.h"
@@ -575,14 +576,14 @@ class Scene final {
     const IGame_Level* native_level_{};const IGame_Persistent* native_persistent_{};const IRender* native_renderer_{};
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
     enum class PlayerRole{none,host,companion};
-    std::string aimed_name_;std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};PlayerRole aimed_player_=PlayerRole::none;u32 aimed_frame_=u32(-1);
+    std::string aimed_name_;std::uint64_t aimed_community_{};std::optional<native_npc_perception::Row> aimed_perception_;std::uint64_t aimed_item_section_{};PlayerRole aimed_player_=PlayerRole::none;u32 aimed_frame_=u32(-1);
     native_ground_display::Pool ground_;
     native_world_props::Pool world_props_;
     template<class Perception,class PlayerName>
     void choose_npc_name(const native_npc_identity::View& names,const npc_scene::View& poses,
             const std::optional<npc_scene::HostImage>& host_view,const std::optional<observer_scene::Frame>& companion_view,
             Perception&& perception_for,PlayerName&& player_name){
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         if(!g_pGameLevel||!Level().game)return;
         const auto eye=Device.vCameraPosition,direction=Device.vCameraDirection;
         float closest=30.f;const native_npc_identity::Row* aimed=nullptr;std::uint64_t item_section{},player_visual{},player_model{};PlayerRole player_role=PlayerRole::none;
@@ -623,8 +624,8 @@ class Scene final {
         }
         if(const auto perception=perception_for(aimed->id,aimed->model))if(const auto* row=native_npc_perception::match(perception,aimed->id,aimed->model))
             if(row->engagement!=native_npc_perception::Engagement::unknown)aimed_perception_=*row;
-        if(aimed->name.empty()&&!aimed_perception_)return; // a nameless mutant may have a real AI target
-        aimed_name_=aimed->name;aimed_frame_=Device.dwFrame;
+        if(aimed->name.empty()&&!aimed->community&&!aimed_perception_)return; // a nameless mutant may have a real AI target
+        aimed_name_=aimed->name;aimed_community_=aimed->community;aimed_frame_=Device.dwFrame;
     }
     void choose_npc_name(const Endpoint& peer,const bootstrap::Offer& verified){
         choose_npc_name(peer.native_npc_identity_view(verified),peer.npc_scene_view(verified),peer.npc_host_view(verified),
@@ -664,7 +665,7 @@ class Scene final {
         silence_pm_audio();
 #endif
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
+        aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);ground_.clear();world_props_.clear();
 #endif
     }
     void withdraw_view(){clear_presentation();camera_track_={};camera_valid_=false;}
@@ -1102,18 +1103,22 @@ public:
     // Stock yellow hover text on the current verified actual mesh only.
     // No invented faction/name, no second actor, no through-wall marker.
     void draw_npc_name(CGameFont* font)const{
-        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_perception_&&!aimed_item_section_&&aimed_player_==PlayerRole::none)||Device.dwWidth<160||Device.dwHeight<120)return;
+        if(!font||aimed_frame_!=Device.dwFrame||(aimed_name_.empty()&&!aimed_community_&&!aimed_perception_&&!aimed_item_section_&&aimed_player_==PlayerRole::none)||Device.dwWidth<160||Device.dwHeight<120)return;
         // The original CHUDTarget draws names with Graffiti19. The
         // detached guest uses that same installed font instead of the
         // Letterica debug overlay, without creating a local stock HUD.
         if(auto* stock=UI().Font().pFontGraffiti19Russian)font=stock;
         auto lang=StringTable().GetCurrentLanguage();const std::string_view l(lang.c_str()?lang.c_str():"");
         const bool ru=l=="ru"||l=="rus"||l=="russian"||l=="Russian";
-        std::string name=aimed_name_,player_role_name,role_line;
+        std::string name=aimed_name_,player_role_name,role_line;bool community_shown=false;
         if(aimed_player_==PlayerRole::host)player_role_name=ru?"\xd0\xa5\xd0\xbe\xd1\x81\xd1\x82":"Host";
         else if(aimed_player_==PlayerRole::companion)player_role_name=ru?"\xd0\x9d\xd0\xb0\xd0\xbf\xd0\xb0\xd1\x80\xd0\xbd\xd0\xb8\xd0\xba":"Companion";
         if(!name.empty()&&!player_role_name.empty())role_line=player_role_name;
         else if(name.empty())name=player_role_name;
+        if(aimed_community_&&!aimed_item_section_&&aimed_player_==PlayerRole::none){
+            role_line=npc_community_native::label(aimed_community_,ru);community_shown=!role_line.empty();
+            if(name.empty()){name=role_line;role_line.clear();}
+        }
         if(aimed_item_section_){
             const auto* section=ground_loot::local_section(aimed_item_section_);if(!section)return;
             name=section;
@@ -1144,7 +1149,7 @@ public:
         };
         line(name);
         if(!role_line.empty())line(role_line);
-        if(aimed_perception_){
+        if(aimed_perception_&&!community_shown){ // stock name + faction, not an AI debug line
             namespace np=native_npc_perception;const auto& p=*aimed_perception_;
             std::string label;
             switch(p.engagement){
@@ -1478,7 +1483,7 @@ public:
 private:
     void withdraw_remote_world(){
         pool_.clear();host_={};deaths_.clear();corpses_.clear();ground_.clear();world_props_.clear();
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         roster_required_=true;roster_.reset();roster_frame_=Device.dwFrame;
         remote_rows_frame_=Device.dwFrame;remote_snapshot_sequence_=0;
 #if defined(OXRMP_CHECKPOINT_NATIVE_ARTIFACTS_PRESENT)
@@ -1494,7 +1499,7 @@ private:
 #if defined(OXRMP_CHECKPOINT_NATIVE_PARTY_VISUAL_PRESENT)
     void withdraw_remote_party(){
         companions_.clear();remote_party_.reset();silence_pm_audio();
-        if(aimed_player_==PlayerRole::companion){aimed_name_.clear();aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);}
+        if(aimed_player_==PlayerRole::companion){aimed_name_.clear();aimed_community_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);}
     }
     void refresh_remote_party(const Endpoint& peer,const native_guest_role::LocalSource& owner,
             const native_guest_role::Frame& installed,Clock::time_point now){
@@ -1582,7 +1587,7 @@ public:
         const std::optional<observer_scene::Frame> companion_view;
         const auto player_name=[](std::uint64_t,std::uint64_t){return std::string{};};
 #endif
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT)
         remote_death_=current_remote_death(*image);
         const auto* dying=remote_death_->dying?&*remote_death_->dying:nullptr;
@@ -1696,7 +1701,7 @@ public:
     void update(const Endpoint& peer,const bootstrap::Offer& verified){
         // Update before render, never from a renderer worker.
 #if defined(OXRMP_PERSISTENT_GUEST_FRONTEND)
-        aimed_name_.clear();aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
+        aimed_name_.clear();aimed_community_=0;aimed_perception_.reset();aimed_item_section_=0;aimed_player_=PlayerRole::none;aimed_frame_=u32(-1);
         // Sample exact owner context BEFORE making changes to its current
         // registered scene. The old spatial set is intentionally stale
         // inside the admission seam; do not lower living NPC capacity in

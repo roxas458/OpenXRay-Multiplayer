@@ -42,3 +42,13 @@ if a.private_input:
              live=[k for k in routes['0'] if all(flags[x.text] for x in nodes[k].findall('has_info')) and not any(flags[x.text] for x in nodes[k].findall('dont_has_info'))]
              assert live==(['5'] if not has else ['4'] if told else ['3'] if dead else ['2'] if casualty else ['1'])
 print('PASS: real NPC-first military starts, ordered mission grants, Gauss reporting and 16 original conditions (source only).')
+
+# Live named contact must reach the same model the anonymous fixture used.
+assert 'const bool pripyat_first=stock_pripyat_start::topic(g.id)' in graph
+assert '(!pripyat_first&&has_silent_nodes(g))' in graph
+assert 'parity->at("0")!=pripyat_first' in graph
+assert 'f.scope.script!=script_dialogue::Person::kovalsky||stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[3]' in graph
+assert native.index('const auto start=start_dialog();')<native.index('const auto registry_opening=')
+assert '(zulus_resume||start)?std::optional<sd::StaticOpening>' in native
+assert '&&!registry_opening&&!hello&&!zulus_resume&&!start)return {}' in native
+assert 'contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)' in native

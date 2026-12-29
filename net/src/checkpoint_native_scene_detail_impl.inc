@@ -54,7 +54,7 @@ bool service_checkpoint_native_scene_detail(const ENetEvent& event,const std::ui
     return local.detail_mirror.receive(*frame,scene,local.scene_mirror.sequence(),now);
 }
 void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
-       const remote_live_scene::Frame& scene,const std::map<std::uint64_t,native_combat::Row>& stock,Clock::time_point now){
+       const remote_live_scene::Frame& scene,const std::map<std::uint64_t,native_combat::Row>& stock,const native_npc_identity::Communities& communities,Clock::time_point now){
     namespace rd=remote_live_scene::detail;namespace rs=remote_live_scene;
     namespace ni=native_npc_identity;namespace nc=native_combat;namespace np=native_npc_perception;
     auto& state=row.control;
@@ -84,7 +84,7 @@ void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const re
         rd::Frame frame{rd::Op::snapshot,scene.checkpoint,scene.request,std::uint64_t(state.detail_sequence)+1,
             std::uint32_t(scene.serial),scene.role};
         const auto owner=rs::scope(scene.role.scope);const auto serial=std::uint32_t(frame.serial);
-        frame.identity=ni::Page{ni::Op::snapshot,owner,serial,std::uint16_t(count),0,{}};
+        frame.identity=ni::Page{ni::Op::snapshot_community,owner,serial,std::uint16_t(count),0,{}};
         frame.gear=nc::Frame{nc::Op::weapon_mount_snapshot,owner,serial,{},{}};
         frame.motion=np::Frame{np::Op::sight_snapshot,owner,serial,age,{}};
         const auto include_gear=[&](std::uint64_t id,std::uint64_t model){
@@ -96,7 +96,12 @@ void checkpoint_scene_detail_publish(ENetPeer* peer,CheckpointPeer& row,const re
             const auto a=campaign.agent(pose.id);
             if(!a||!valid_agent(*a)||a->life!=AgentLife::alive||a->level!=scene.roster->level||
                a->position!=pose.cm||a->yaw!=pose.yaw)return;
-            const ni::Row identity{pose.id,pose.model,a->section,a->kind,a->story,a->name};
+            // Exact same owner-frame census supplies optional faction only
+            // for this proven living stalker incarnation; never derive it
+            // from its model, stock section, relation or story number.
+            const auto faction=communities.find(pose.id);
+            const auto community=a->kind==AgentKind::stalker&&faction!=communities.end()?faction->second:0;
+            const ni::Row identity{pose.id,pose.model,a->section,a->kind,a->story,a->name,community};
             if(!ni::valid(identity))return;
             frame.identity->rows.push_back(identity);include_gear(pose.id,pose.model);
             if(cycle_current){

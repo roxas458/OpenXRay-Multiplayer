@@ -161,7 +161,7 @@ int main()try{
     namespace db=checkpoint_disposable_budget;
     expected.clear();received.clear();
     CHECK(peer->channelCount==4&&out->channelCount==4);
-    constexpr std::size_t large=3072,small=64;
+    constexpr std::size_t large=3072,single_datagram=64;
     auto queue_scene=[&](unsigned channel,std::size_t n,std::uint8_t value){
         const auto flags=db::display_flags(peer,channel,n,24);CHECK(flags);
         std::vector<std::uint8_t> bytes(n,value);
@@ -176,8 +176,8 @@ int main()try{
     while(probe_scene_room(peer,1200))queue(1200);
     CHECK(!db::display_flags(peer,1,large,24)); // channel 0 is saturated, no extra reliable wrap
     CHECK(peer->channels[1].outgoingUnreliableSequenceNumber==UINT16_MAX&&peer->channels[1].outgoingReliableSequenceNumber==before_wrap);
-    CHECK(db::display_flags(peer,1,small,24)==ENET_PACKET_FLAG_UNSEQUENCED);
-    queue_scene(1,small,90);
+    CHECK(db::display_flags(peer,1,single_datagram,24)==ENET_PACKET_FLAG_UNSEQUENCED);
+    queue_scene(1,single_datagram,90);
     CHECK(peer->channels[1].outgoingReliableSequenceNumber==before_wrap&&peer->channels[1].outgoingUnreliableSequenceNumber==UINT16_MAX);
     // This local classification fixture deliberately verifies delivery
     // of the chosen single datagram; do not let synthetic ENet throttle
@@ -185,6 +185,14 @@ int main()try{
     peer->packetThrottle=ENET_PEER_PACKET_THROTTLE_SCALE;
     enet_host_flush(sender.get());
     wait([&]{return received==expected&&scene_received==scene_expected&&pb::inspect(peer).span==0;});
+    // Many tiny ordered receipts may use the lower-priority channel-0
+    // ordinal allowance while leaving real byte/window and higher-priority
+    // proof reserve. A different-channel wrap must still be able to proceed.
+    for(unsigned n=0;n<15;++n){CHECK(probe_control_room(peer,64));queue(64);}
+    CHECK(!probe_scene_room(peer,large)&&probe_control_room(peer,256,2));
+    CHECK(db::display_flags(peer,1,large,24)==ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
+    enet_host_flush(sender.get());
+    wait([&]{return received==expected&&pb::inspect(peer).span==0;});
     for(unsigned channel=2;channel<=3;++channel)peer->channels[channel].outgoingUnreliableSequenceNumber=UINT16_MAX;
     CHECK(db::display_flags(peer,1,large,24)==ENET_PACKET_FLAG_UNRELIABLE_FRAGMENT);
     queue_scene(1,large,91);

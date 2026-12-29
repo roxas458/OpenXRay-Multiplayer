@@ -36,7 +36,12 @@ inline bool room(ENetPeer* peer,std::size_t encoded,std::size_t limit)noexcept{
 // pending/sent payload budget, NOT just outgoingCommands or channel zero.
 // The latter still needs its ordered span reserve for native proofs.
 inline bool rollover_room(const ENetPeer* peer,std::size_t encoded)noexcept{
-    if(!probe_scene_room(peer,encoded))return false;
+    // The promoted fragments are on a DISTINCT presentation channel,
+    // not in the ordered channel-zero sequence span. Reserve room for
+    // real control proof and its follow-ups there instead of charging
+    // unrelated fragment ordinals against that span. Aggregate bytes
+    // and commands below still reserve the actual exceptional burst.
+    if(!probe_control_room(peer,256,2))return false;
     constexpr std::size_t byte_limit=8192,command_limit=24;
     std::size_t bytes=peer->reliableDataInTransit,commands=0;
     if(bytes>byte_limit)return false;

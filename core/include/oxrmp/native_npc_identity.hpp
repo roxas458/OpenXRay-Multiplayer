@@ -5,16 +5,53 @@
 #include <algorithm>
 #include <memory>
 #include <vector>
+#include <charconv>
+#include <map>
+#include <set>
+#include <string_view>
+#include "oxrmp/equipment.hpp"
 
 namespace oxrmp::native_npc_identity {
 // OV3: optional, explicitly subscribed native guest name catalogue. It is
 // NOT a stock object/AI, actor admission, name command, or new NPS capability.
 constexpr std::size_t max_rows=64,page_size=10,name_limit=64;
 struct Row {
-    std::uint64_t id{},model{},section{};AgentKind kind{};std::uint32_t story{};std::string name;
-    bool operator==(const Row& x)const{return std::tie(id,model,section,kind,story,name)==std::tie(x.id,x.model,x.section,x.kind,x.story,x.name);}
+    std::uint64_t id{},model{},section{};AgentKind kind{};std::uint32_t story{};std::string name;std::uint64_t community{}; // actual native stock faction, optional and checkpoint-only
+    bool operator==(const Row& x)const{return std::tie(id,model,section,kind,story,name,community)==std::tie(x.id,x.model,x.section,x.kind,x.story,x.name,x.community);}
 };
 using Rows=std::vector<Row>;
+// Native owner-only metadata map, captured alongside the same visible
+// incarnation/model census. Does not extend public campaign or OY rows.
+using Communities=std::map<std::uint64_t,std::uint64_t>;
+struct CommunityEntry {std::string id;std::uint64_t token{};};
+using CommunityCatalogue=std::vector<CommunityEntry>;
+// CIni_IdToIndex loads the installed [game_relations] communities as
+// ordered (ID, numeric team) pairs. Do not initialize a stock game registry
+// in a detached guest just to resolve an observational label. Reject
+// malformed, duplicate/colliding names, or an incomplete catalogue.
+inline std::optional<CommunityCatalogue> parse_communities(std::string_view text){
+    if(text.empty()||text.size()>4096)return {};
+    const auto trim=[](std::string_view value){
+        const auto first=value.find_first_not_of(" \t\r\n");
+        return first==value.npos?std::string_view{}:value.substr(first,value.find_last_not_of(" \t\r\n")-first+1);
+    };
+    CommunityCatalogue result;std::set<std::uint64_t> seen;
+    for(;;){
+        const auto sep=text.find(',');if(sep==text.npos||result.size()>=256)return {};
+        const auto id=trim(text.substr(0,sep));text.remove_prefix(sep+1);
+        if(id.empty()||id.size()>63)return {};
+        for(const char c:id)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'))return {};
+        const auto end=text.find(',');const auto team=trim(text.substr(0,end));unsigned number{};
+        if(team.empty())return {};
+        const auto parsed=std::from_chars(team.data(),team.data()+team.size(),number);
+        const auto token=section_id(id);
+        if(parsed.ec!=std::errc{}||parsed.ptr!=team.data()+team.size()||number>255||!token||!seen.insert(token).second)return {};
+        result.push_back({std::string(id),token});
+        if(end==text.npos)return result;
+        text.remove_prefix(end+1);
+    }
+}
+
 // Compare a frozen near-set against actual full host metadata, not against
 // another camera-relative selection. Losing relevance cannot cancel a page;
 // losing exact native identity (including its changed name/model) can.
@@ -30,6 +67,7 @@ inline bool can_pulse(std::uint32_t sequence,std::uint32_t last_complete)noexcep
 }
 
 inline bool valid(const Row& r){
+    if(r.community&&r.kind!=AgentKind::stalker)return false;
     return r.id&&r.model&&r.section&&(r.kind==AgentKind::stalker||r.kind==AgentKind::mutant)&&
         (r.name.empty()||(valid_dialogue_label(r.name,name_limit)&&r.name.find("%c[")==std::string::npos));
 }
@@ -39,36 +77,38 @@ inline bool same_owner(const Scope& a,const Scope& b){return a.token==b.token&&a
 inline bool matches(const native_guest_actor::View& own,const Scope& s){
     return valid(s)&&own.offer==s.token&&own.grant==s.grant&&own.world==s.world&&s.actor_sequence<=own.sequence&&native_guest_actor::game_identity(own)==s.identity;
 }
-enum class Op:std::uint8_t{subscribe=1,snapshot=2,pulse=3,withdraw=4};
+enum class Op:std::uint8_t{subscribe=1,snapshot=2,pulse=3,withdraw=4,snapshot_community=5}; // only inside authenticated OD detail, never a legacy OV3 response
 struct Page{Op op;Scope scope;std::uint32_t sequence{};std::uint16_t size{},offset{};Rows rows;};
 inline bool shape(const Page& p){
     if(!valid(p.scope))return false;
     if(p.op==Op::subscribe)return !p.sequence&&!p.size&&!p.offset&&p.rows.empty();
     if(p.op==Op::pulse||p.op==Op::withdraw)return p.sequence&&!p.size&&!p.offset&&p.rows.empty();
-    return p.op==Op::snapshot&&p.sequence&&p.size<=max_rows&&p.offset%page_size==0&&
+    return (p.op==Op::snapshot||p.op==Op::snapshot_community)&&p.sequence&&p.size<=max_rows&&p.offset%page_size==0&&
         (p.size?p.offset<p.size:p.offset==0)&&p.rows.size()==std::min<std::size_t>(page_size,p.size-p.offset);
 }
 namespace wire {
 namespace c=bootstrap::wire::codec;
-constexpr std::size_t header=90,row_fixed=30,limit=header+page_size*(row_fixed+name_limit);
+constexpr std::size_t header=90,row_fixed=30,community_row_fixed=38,limit=header+page_size*(community_row_fixed+name_limit);
+static_assert(limit<=1200,"Both legacy and authenticated native identity pages stay bounded");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=3&&d[0]=='O'&&d[1]=='V'&&d[2]==3;}
 inline Bytes encode(const Page& p){
     if(!shape(p))return {};
     const auto& s=p.scope;Bytes b{'O','V',3,std::uint8_t(p.op)};c::put_token(b,s.token);c::put(b,s.grant,8);c::put(b,s.world,4);c::put(b,s.actor_sequence,4);c::put(b,p.sequence,4);
     c::put(b,s.identity.id,2);c::put(b,s.identity.native_client,4);c::put(b,s.identity.birth,8);for(auto x:s.identity.member)c::put(b,x,8);
     c::put(b,p.size,2);c::put(b,p.offset,2);
-    for(const auto& r:p.rows){if(!valid(r))return {};c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,r.section,8);c::put(b,std::uint8_t(r.kind),1);
-        c::put(b,r.story,4);c::put(b,r.name.size(),1);b.insert(b.end(),r.name.begin(),r.name.end());}
+    for(const auto& r:p.rows){if(!valid(r)||(p.op==Op::snapshot&&r.community))return {};c::put(b,r.id,8);c::put(b,r.model,8);c::put(b,r.section,8);c::put(b,std::uint8_t(r.kind),1);
+        c::put(b,r.story,4);if(p.op==Op::snapshot_community)c::put(b,r.community,8);c::put(b,r.name.size(),1);b.insert(b.end(),r.name.begin(),r.name.end());}
     return b.size()<=limit?std::move(b):Bytes{};
 }
 inline std::optional<Page> decode(const std::uint8_t* d,std::size_t n){
-    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>4)return {};
+    if(!prefix(d,n)||n<header||n>limit||d[3]<1||d[3]>5)return {};
     c::Reader r{d+4,n-4};Page p{Op(d[3]),{r.token(),r.get(8),std::uint32_t(r.get(4)),std::uint32_t(r.get(4)),{}},std::uint32_t(r.get(4)),0,0,{}};
     auto& i=p.scope.identity;i.id=std::uint16_t(r.get(2));i.native_client=std::uint32_t(r.get(4));i.birth=r.get(8);for(auto& x:i.member)x=r.get(8);
     p.size=std::uint16_t(r.get(2));p.offset=std::uint16_t(r.get(2));
     while(r.n){
-        if(r.n<row_fixed||p.rows.size()>=page_size)return {};
+        if(r.n<(p.op==Op::snapshot_community?community_row_fixed:row_fixed)||p.rows.size()>=page_size)return {};
         Row x{r.get(8),r.get(8),r.get(8),AgentKind(r.get(1)),std::uint32_t(r.get(4)),{}};
+        if(p.op==Op::snapshot_community)x.community=r.get(8);
         const auto size=r.get(1);if(size>name_limit||r.n<size)return {};
         x.name.assign(reinterpret_cast<const char*>(r.d),std::size_t(size));r.d+=size;r.n-=size;
         if(!valid(x))return {};
@@ -94,7 +134,7 @@ class Mirror final{
     }
 public:
     bool apply(const native_guest_actor::View& own,const Page& p,Clock::time_point now=Clock::now()){
-        if(retired_||!shape(p)||p.op==Op::subscribe||!matches(own,p.scope)||
+        if(retired_||!shape(p)||p.op==Op::subscribe||p.op==Op::snapshot_community||!matches(own,p.scope)||
            (scope_&&(!same_owner(*scope_,p.scope)||now<started_||now<received_)))return false;
         // A discarded exact generation is permanently invisible; trailing
         // pages for it or an already completed generation are harmless

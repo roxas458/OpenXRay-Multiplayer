@@ -429,6 +429,7 @@ CHECKS = (
     ("check_native_scene_render_schedule.py", "positional"),
     ("check_native_agent_roster_source.py", ""),
     ("check_native_npc_scene_delivery.py", ""),
+    ("check_native_npc_community.py", "positional"),
     ("check_scene_authoritative_roster.py", ""),
     ("check_native_mutant_gait.py", "positional"),
     ("check_native_creature_cycle.py", "positional"),

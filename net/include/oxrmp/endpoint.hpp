@@ -246,7 +246,8 @@ public:
     void publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
         const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions={},
         const remote_live_scene::NativeDeathSamples& dying={},const corpse_pose::Rows& corpses={},
-        const party_gait::HostAnimation& host_animation={},const party_gadget::Host& host_gadgets={});
+        const party_gait::HostAnimation& host_animation={},const party_gadget::Host& host_gadgets={},
+        const native_npc_identity::Communities& communities={});
 #define OXRMP_CHECKPOINT_NATIVE_SCENE_DEATH_PRESENT 1
     bool capture_checkpoint_native_death()const noexcept;
     std::vector<corpse_pose::Position> checkpoint_native_death_interests()const;

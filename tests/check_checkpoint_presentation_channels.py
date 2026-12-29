@@ -50,7 +50,7 @@ assert len(others)==5 and not detail&others,channels
 assert channels['motion']==2 and channels['scene']==1 and channels['party']==2
 # Exact same-build connection contract: old 3-channel clients cannot enter
 # the new signed checkpoint lane and silently receive a wrong stream.
-assert 'capability=0x4f435055u' in core
+assert 'capability=0x4f435056u' in core
 assert channels['death']==channels['detail']+lanes
 assert channels['props']==channels['death']+1
 assert channels['weather']==channels['props']+1
@@ -73,4 +73,4 @@ for name in ('scene','scene_detail','scene_death','artifacts','weather','party')
     assert 'event.channelID!=' in source and 'grant->verify(' in source
     assert 'checkpoint_disposable_budget::display_flags(' in source and 'enet_packet_create(bytes.data(),bytes.size(),*flags)' in source
 assert 'ENET_PACKET_FLAG_RELIABLE' not in read('net/src/checkpoint_native_scene_impl.inc')
-print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPU and six-page lane layout')
+print('CHECKPOINT_PRESENTATION_CHANNELS_SOURCE_OK six independent host snapshot families; exact OCPV and six-page lane layout')

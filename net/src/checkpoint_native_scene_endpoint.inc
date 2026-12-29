@@ -10,7 +10,8 @@ bool Endpoint::capture_checkpoint_native_scene()const noexcept{
 }
 void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std::uint64_t,std::uint64_t>& models,
         const std::optional<npc_scene::HostActor>& host,const std::vector<visual_overlay::Row>& actions,
-        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation,const party_gadget::Host& host_gadgets){
+        const remote_live_scene::NativeDeathSamples& dying,const corpse_pose::Rows& corpses,const party_gait::HostAnimation& host_animation,const party_gadget::Host& host_gadgets,
+        const native_npc_identity::Communities& communities){
     namespace rs=remote_live_scene;namespace ar=native_agent_roster;
     try{
         if(!capture_checkpoint_native_scene())return;
@@ -89,7 +90,7 @@ void Endpoint::publish_checkpoint_native_scene(bool complete,const std::map<std:
                 // Neither a queued far page nor a rejected send earns a near turn.
                 const auto death_before=state.death_sequence,near_before=state.detail_near_sequence;
                 const auto send_death=[&]{p_->checkpoint_scene_death_publish(item.first,row,*grant,frame,dying,corpses,now);};
-                const auto send_detail=[&]{p_->checkpoint_scene_detail_publish(item.first,row,*grant,frame,stock,now);};
+                const auto send_detail=[&]{p_->checkpoint_scene_detail_publish(item.first,row,*grant,frame,stock,communities,now);};
                 if(state.death_first){send_death();send_detail();}
                 else{send_detail();send_death();}
                 if(state.death_subscription&&state.detail_subscription)

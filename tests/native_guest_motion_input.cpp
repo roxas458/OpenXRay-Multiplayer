@@ -456,7 +456,7 @@ int main(){
     const auto detail_request_bytes=rd::wire::encode(detail_request);
     CHECK(rd::wire::decode(detail_request_bytes.data(),detail_request_bytes.size())&&rd::channel(detail_request.op,detail_request.serial)==0);
     rd::Frame detail{rd::Op::snapshot,checkpoint,2,1,1,grant};detail.host_model=23;detail.tag.fill(0x5a);
-    detail.identity=ni::Page{ni::Op::snapshot,rs::scope(grant.scope),1,1,0,{{1,19,29,AgentKind::stalker,UINT32_MAX,"Actual name"}}};
+    detail.identity=ni::Page{ni::Op::snapshot_community,rs::scope(grant.scope),1,1,0,{{1,19,29,AgentKind::stalker,UINT32_MAX,"Actual name",section_id("stalker")}}};
     nc::Row host_gear{nc::Domain::host,0,0,0,0,23,65,{vo::Kind::idle,0,77,1000,false},3,{1,2,3},0};
     nc::Row npc_gear{nc::Domain::npc,1,0,0,0,19,65,{vo::Kind::reload,81,77,1000,false},2,{1,2,3},0};
     npc_gear.stock.reload_phase=vo::ReloadPhase{100,1000,1000,1};
@@ -471,12 +471,13 @@ int main(){
         decoded_detail->motion->rows==detail.motion->rows&&rd::channel(detail.op,detail.serial)==checkpoint_transfer::detail_channel);
     CHECK(!rd::wire::decode(detail_bytes.data(),detail_bytes.size()-1));
     auto wrong_detail=detail;wrong_detail.identity->rows[0].kind=AgentKind::mutant;CHECK(!rd::valid(wrong_detail));
+    wrong_detail=detail;wrong_detail.identity->op=ni::Op::snapshot;CHECK(!rd::valid(wrong_detail));
     wrong_detail=detail;wrong_detail.motion->rows[0].engagement=np::Engagement::self;CHECK(!rd::valid(wrong_detail));
     wrong_detail=detail;wrong_detail.gear->rows[1].model++;CHECK(!rd::valid(wrong_detail));
     rd::Mirror details;CHECK(details.apply(detail,*initial,receive));
     CHECK(!details.apply(detail,*initial,receive+milliseconds(50)));
     auto projection=details.fresh(*initial,receive+milliseconds(100));
-    CHECK(projection&&projection->names->rows[0].name=="Actual name"&&projection->combat.count(0)&&projection->combat.count(1)&&
+    CHECK(projection&&projection->names->rows[0].name=="Actual name"&&projection->names->rows[0].community==section_id("stalker")&&projection->combat.count(0)&&projection->combat.count(1)&&
         projection->cycles.at(1).age_ms==180);
     const auto gear=projection->combat.at(1);const auto* row=nc::match(gear,nc::Domain::npc,1,19);
     CHECK(row&&row->addons==2&&row->stock.held_model==77&&nc::reload_phase_age(gear,row)==100);
@@ -501,7 +502,7 @@ int main(){
     future2.identity->rows[0].name="Second image";
     auto future3=future2;future3.scene=3;future3.serial=22;
     future3.identity->sequence=future3.gear->sequence=future3.motion->sequence=22;
-    future3.identity->rows[0].name="Third image";
+    future3.identity->rows[0].name="Third image";future3.identity->rows[0].community=section_id("freedom");
     auto future_scene3=scene_after;future_scene3.serial=3;future_scene3.roster->sequence=3;
     rs::Mirror future_parents;CHECK(future_parents.apply(scene,42,receive));
     rd::Mirror overlapping;
@@ -518,7 +519,7 @@ int main(){
     auto future_parent3=future_parents.fresh(receive+milliseconds(400));
     CHECK(future_parent3&&overlapping.on_scene(future_parent3,3,receive+milliseconds(400)));
     const auto third_projection=overlapping.fresh(*future_parent3,receive+milliseconds(410));
-    CHECK(third_projection&&third_projection->names->rows[0].name=="Third image"&&
+    CHECK(third_projection&&third_projection->names->rows[0].name=="Third image"&&third_projection->names->rows[0].community==section_id("freedom")&&
           third_projection->cycles.at(1).age_ms==340);
     // Explicit incomplete canonical census withdraws the staged evidence,
     // including pages for a future generation; no old page can revive it.

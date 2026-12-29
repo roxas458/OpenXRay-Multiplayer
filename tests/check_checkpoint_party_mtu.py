@@ -53,7 +53,7 @@ ordered(setup,"ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE","++ channel -> outgoingRe
         "ENET_PROTOCOL_COMMAND_FLAG_UNSEQUENCED","peer -> outgoingUnsequencedGroup",
         "enet_list_insert (enet_list_end (& peer -> outgoingSendReliableCommands)")
 budget=read("net/src/checkpoint_disposable_budget.hpp")
-ordered(budget,"inline bool rollover_room","if(!probe_scene_room(peer,encoded))return false;",
+ordered(budget,"inline bool rollover_room","if(!probe_control_room(peer,256,2))return false;",
         "byte_limit=8192,command_limit=24","bytes=peer->reliableDataInTransit","if(bytes>byte_limit)",
         "if(!c->packet||!(c->command.header.command&ENET_PROTOCOL_COMMAND_FLAG_ACKNOWLEDGE))",
         "if(++commands>command_limit)","if(queued)","c->fragmentLength>byte_limit-bytes",
@@ -86,8 +86,9 @@ for mtu in (576,800,1400):
 fixture=read("tests/probe_reliable_priority.cpp")
 ordered(fixture,"peer->channelCount==4&&out->channelCount==4", "outgoingUnreliableSequenceNumber=UINT16_MAX",
         "while(probe_scene_room(peer,1200))queue(1200)", "!db::display_flags(peer,1,large,24)",
-        "db::display_flags(peer,1,small,24)==ENET_PACKET_FLAG_UNSEQUENCED",
-        "queue_scene(1,small,90)", "outgoingReliableSequenceNumber==before_wrap",
+        "db::display_flags(peer,1,single_datagram,24)==ENET_PACKET_FLAG_UNSEQUENCED",
+        "queue_scene(1,single_datagram,90)", "outgoingReliableSequenceNumber==before_wrap",
+        "for(unsigned n=0;n<15;++n)", "!probe_scene_room(peer,large)&&probe_control_room(peer,256,2)",
         "queue_scene(1,large,91)", "outgoingReliableSequenceNumber!=before_wrap",
         "queue_scene(2,large,92)", "!db::display_flags(peer,3,large,24)",
         "probe_control_room(peer,128)", "peer->reliableDataInTransit>0",

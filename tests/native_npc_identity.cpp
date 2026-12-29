@@ -12,6 +12,23 @@ int main(){
     const auto bytes=ni::wire::encode(p);CHECK(!bytes.empty()&&bytes.size()<=ni::wire::limit);
     const auto decoded=ni::wire::decode(bytes.data(),bytes.size());CHECK(decoded&&decoded->rows==p.rows);
     for(std::size_t n=0;n<bytes.size();++n)CHECK(!ni::wire::decode(bytes.data(),n));
+    // Checkpoint-only community identity extends the same rows without
+    // altering any preexisting OV3 legacy packet size or mirror behavior.
+    std::size_t old_size=ni::wire::header;for(const auto& row:p.rows)old_size+=ni::wire::row_fixed+row.name.size();
+    CHECK(bytes.size()==old_size);
+    auto scoped=p;scoped.op=ni::Op::snapshot_community;scoped.rows[0].community=section_id("stalker");
+    const auto scoped_bytes=ni::wire::encode(scoped);CHECK(scoped_bytes.size()==old_size+8*scoped.rows.size());
+    const auto scoped_decoded=ni::wire::decode(scoped_bytes.data(),scoped_bytes.size());
+    CHECK(scoped_decoded&&scoped_decoded->op==ni::Op::snapshot_community&&scoped_decoded->rows==scoped.rows);
+    for(std::size_t n=0;n<scoped_bytes.size();++n)CHECK(!ni::wire::decode(scoped_bytes.data(),n));
+    ni::Mirror old_lane;CHECK(!old_lane.apply(own,scoped)&&!old_lane.view());
+    auto plain=scoped;plain.op=ni::Op::snapshot;CHECK(ni::wire::encode(plain).empty());
+    auto creature=scoped;creature.rows[0].kind=AgentKind::mutant;CHECK(ni::wire::encode(creature).empty());
+    const auto table=ni::parse_communities(" actor,0, stalker, 9, freedom,4 ");
+    CHECK(table&&table->size()==3&&(*table)[1].id=="stalker"&&(*table)[1].token==section_id("stalker"));
+    CHECK(!ni::parse_communities("actor,0,actor,1")&&!ni::parse_communities("actor,256")&&
+          !ni::parse_communities("actor,0,")&&!ni::parse_communities("actor")&&!ni::parse_communities("actor,-1")&&
+          !ni::parse_communities("actor,not_number")&&!ni::parse_communities("../actor,0"));
     ni::Mirror m;CHECK(m.apply(own,p)&&!m.view());
     auto second=p;second.offset=ni::page_size;second.rows={rows.begin()+ni::page_size,rows.end()};
     auto oldgrant=second;oldgrant.scope.grant--;CHECK(!m.apply(own,oldgrant));

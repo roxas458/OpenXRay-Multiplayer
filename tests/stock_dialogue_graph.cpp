@@ -2025,8 +2025,26 @@ int main(){
         actual.story_info=tq::StoryInfo{&narrative_index,&narrative_data,{}};
         actual.story_additions={{ps::mission_done,{&third_index,&third_data,{}}}};
         CHECK(tq::valid(actual));
-        task.effects={{"111111",actual}};task.info_reads={{ps::mission_done,false}};task.eligible.clear();
+        task.effects={{"111111",actual}};task.info_reads={{ps::mission_done,false},{actual.give_info,false}};task.eligible.clear();
         for(const auto& row:task.graph.nodes)task.eligible.insert(row.id);
+        // Earlier fixtures only exercised anonymous numeric contacts and
+        // therefore missed the actual source-derived script identity gate.
+        const auto registered_kovalsky=[](sd::Frame frame){
+            frame.scope.story=UINT32_MAX;frame.scope.script=script_dialogue::Person::kovalsky;
+            frame.registry_source="gameplay\\dialogs_pripyat.xml";frame.bags.counterparty.reset();
+            for(auto& row:frame.effects)row.second.passive_roots=std::vector<tq::PassiveRoot>{};
+            return frame;
+        };
+        auto real_task=registered_kovalsky(task);
+        CHECK(sd::registry_source_topic(real_task.graph)&&sd::registry_source_frame(real_task)&&sd::valid(real_task));
+        auto wrong_owner=real_task;wrong_owner.scope.script=script_dialogue::Person::beard;
+        CHECK(!sd::registry_source_frame(wrong_owner)&&!sd::valid(wrong_owner));
+        wrong_owner=real_task;wrong_owner.registry_source="gameplay\\dialogs_zaton.xml";
+        CHECK(!sd::registry_source_frame(wrong_owner)&&!sd::valid(wrong_owner));
+        wrong_owner=real_task;wrong_owner.graph.nodes.back().info="foreign_grant";
+        CHECK(!sd::registry_source_topic(wrong_owner.graph));
+        wrong_owner=real_task;wrong_owner.graph.generic_npc_opening=true;
+        CHECK(!sd::registry_source_topic(wrong_owner.graph));
         CHECK(sd::valid(task)&&!sd::roles(task.graph)->at("0")&&sd::roles(task.graph)->at("1"));
         CHECK(sd::opening_text_key(task)==std::optional<std::string>(std::string(ps::mission)+"_0"));
         auto op=s.begin(task,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
@@ -2058,6 +2076,8 @@ int main(){
         };
         gauss.effects={{"1",effect("1",ps::told)},{"411",effect("411",ps::got_gauss)}};
         CHECK(tq::valid(gauss.effects.at("1"))&&tq::valid(gauss.effects.at("411")));recheck(gauss);
+        auto real_gauss=registered_kovalsky(gauss);
+        CHECK(sd::registry_source_topic(real_gauss.graph)&&sd::registry_source_frame(real_gauss)&&sd::valid(real_gauss));
         CHECK(sd::valid(gauss)&&sd::opening_text_key(gauss)==std::optional<std::string>(std::string(ps::gauss)+"_0"));op=s.begin(gauss,now);CHECK(op&&op->options.size()==1&&op->options.front().id=="1");
         answer=s.choose(gauss,op->token,"1",now);CHECK(answer&&answer->quest&&answer->resume&&answer->quest->give_info==ps::told&&answer->npc_reply=="11");
         auto fresh=gauss;fresh.info_reads[ps::told]=true;fresh.resumed_gives={ps::told};fresh.effects.erase("1");recheck(fresh);
@@ -2087,6 +2107,9 @@ int main(){
         evac.effects={{"1011",supplied},{"11111",unsupplied}};
         for(bool supplied_now:{false,true}){
             evac.info_reads={{ps::instructions,true},{ps::ready,false},{ps::supplies,supplied_now}};recheck(evac);
+            auto real_evac=registered_kovalsky(evac);
+            CHECK(sd::registry_source_topic(real_evac.graph)&&sd::registry_source_frame(real_evac)&&sd::valid(real_evac));
+            CHECK(bool(sd::automatic_evacuation(real_evac))==supplied_now);
             CHECK(sd::valid(evac)&&sd::opening_text_key(evac)==std::optional<std::string>(std::string(ps::evacuation)+"_11"));op=s.begin(evac,now);
             if(supplied_now){const auto* automatic=sd::automatic_evacuation(evac);
                 CHECK(!op&&!s.active()&&automatic&&automatic->phrase=="1011"&&automatic->give_info==ps::ready&&!automatic->close_member_first);
@@ -2107,6 +2130,8 @@ int main(){
         auto call=unsupplied;call.dialogue=ps::evacuation_ready;call.phrase="11";call.label="11";call.give_info=ps::cover;
         call.source_identity={std::string(ps::evacuation_ready)+"_11",std::string(ps::evacuation_ready)+"_11","pure_original_info",ps::cover,"0"};
         ready.effects={{"11",call}};ready.info_reads={{ps::instructions,true},{ps::ready,true},{ps::cover,false}};recheck(ready);
+        const auto real_ready=registered_kovalsky(ready);
+        CHECK(sd::registry_source_topic(real_ready.graph)&&sd::registry_source_frame(real_ready)&&sd::valid(real_ready));
         CHECK(sd::valid(ready)&&!sd::opening_text_key(ready));op=s.begin(ready,now);CHECK(op&&op->options.front().id=="0");
         answer=s.choose(ready,op->token,"0",now);CHECK(answer&&answer->next);
         answer=s.choose(ready,answer->next->token,"11",now);CHECK(answer&&answer->quest&&answer->quest->give_info==ps::cover&&!s.active());

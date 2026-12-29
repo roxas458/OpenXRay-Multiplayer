@@ -31,7 +31,7 @@ inline bool valid(const Frame& f){
        !nr::valid(f.role)||f.role.op!=nr::Op::grant)return false;
     if(f.op==Op::subscribe)return !f.host_model&&!f.identity&&!f.gear&&!f.motion;
     if(f.op!=Op::snapshot||f.serial>UINT32_MAX||!f.identity||!f.gear||!f.motion||
-       f.identity->op!=names::Op::snapshot||!names::shape(*f.identity)||f.identity->offset||
+       f.identity->op!=names::Op::snapshot_community||!names::shape(*f.identity)||f.identity->offset||
        f.identity->size!=f.identity->rows.size()||f.identity->size>page_size||
        f.gear->op!=combat::Op::weapon_mount_snapshot||!combat::valid(*f.gear)||f.gear->local_residence_ms||
        f.motion->op!=cycles::Op::sight_snapshot||!cycles::valid(*f.motion)||
@@ -59,7 +59,7 @@ namespace wire {
 namespace c=bootstrap::wire::codec;
 constexpr std::size_t header=4+32+8+8+4+nr::wire::size;
 constexpr std::size_t limit=checkpoint_transfer::packet_limit;
-static_assert(header+32+8+6+names::wire::header+page_size*(names::wire::row_fixed+names::name_limit)+
+static_assert(header+32+8+6+names::wire::header+page_size*(names::wire::community_row_fixed+names::name_limit)+
     combat::wire::limit+cycles::wire::limit<=limit,"A complete typed detail slice remains bounded");
 inline bool prefix(const std::uint8_t* d,std::size_t n){return d&&n>=4&&d[0]=='O'&&d[1]=='D'&&d[2]==1;}
 inline Bytes payload(const Frame& f){

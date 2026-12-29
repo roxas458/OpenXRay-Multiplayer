@@ -71,6 +71,7 @@ bool service_native_npc_identity(const ENetEvent& e,const std::uint8_t* d,std::s
     namespace names=native_npc_identity;
     if(e.channelID!=0||!observer_loopback(e.peer))return true;
     const auto f=names::wire::decode(d,n);
+    if(f&&f->op==names::Op::snapshot_community)return true; // checkpoint-only metadata, never accepted as plain OV3
     if(server){
         if(!f||f->op!=names::Op::subscribe||!native_guest_actor_host_enabled)return true;
         const auto it=probes.find(e.peer);if(it==probes.end()||!it->second.native_guest_capable||!it->second.control)return true;
