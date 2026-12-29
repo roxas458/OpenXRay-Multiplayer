@@ -35,8 +35,13 @@ int main(){
     static_assert(!pi::follows_stock_restore({41,UINT64_MAX-1},{41,UINT64_MAX},false));
     CHECK(!witness.current(lineage,world,level,2,after));
     const std::string long_name(stock_save_request::max_basename,'q'),too_long(stock_save_request::max_basename+1,'q');
+    const auto exact_stock=checkpoint_digest::sha256(image.data(),sizeof(image));
     CHECK(witness.begin(long_name.c_str(),image.data(),sizeof(image),before));
+    ++image.back(); // stock reader no longer owns these bytes
+    CHECK(checkpoint_digest::sha256(image.data(),sizeof(image))!=exact_stock);
     CHECK(witness.finish(long_name.c_str(),lineage,world,level,2,after)&&witness.current(lineage,world,level,2,after));
+    CHECK(witness.current(lineage,world,level,2,after)->stock_image==exact_stock);
+    --image.back();
     CHECK(!witness.begin(too_long.c_str(),image.data(),sizeof(image),before));
     CHECK(!witness.begin("world.scop",image.data(),sizeof(image),{0,0}));
     CHECK(witness.begin("world.scop",image.data(),sizeof(image),before)&&!witness.current(lineage,world,level,2,after)); // pre-load is not proof

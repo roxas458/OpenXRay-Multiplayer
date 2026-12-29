@@ -50,7 +50,8 @@ ordered(chunk,"row.phase!=ct::Phase::receiving","row.serial==UINT64_MAX","!bulk_
 assert wire.count("ReliableUse::isolated_checkpoint_image")==1
 ordered(host,"ReliableUse use=ReliableUse::mixed_gameplay","if(!peer","!encoded)return false",
         "tail-c->reliableSequenceNumber","include(peer->sentReliableCommands)",
-        "include(peer->outgoingSendReliableCommands)","use==ReliableUse::isolated_checkpoint_image?48u:32u",
+        "include(peer->outgoingSendReliableCommands)","use==ReliableUse::isolated_checkpoint_image?48u:",
+        "use==ReliableUse::native_proof&&encoded<=512u?40u:32u",
         "limit=span_bytes/peer->mtu","payload=peer->mtu-64u","commands=1+(encoded-1)/payload",
         "span<=limit&&commands<=limit-span")
 ordered(wire,"void flush_checkpoint_transfer(","checkpoint_host_row_current(peer,row,now)",
@@ -66,10 +67,38 @@ for mtu in range(576,4097):
 ready=wire[wire.index("bool checkpoint_send_ready("):wire.index("bool checkpoint_signed_send(")]
 ordered(ready,"grant.sign(ra::Direction::host_to_guest","ct::wire::append_tag(","send_bytes(peer,body)","++row.serial","sent=true")
 assert "ct::wire::encode" not in ready and "Bytes part(" not in wire
+# At ordinary load, exact small OT acknowledgments and OR feedback need
+# room for the next signed control packet, even with bulk pending ahead.
+# No out-of-order bypass, no window increase for general traffic or images.
+receipt=wire[wire.index('bool checkpoint_signed_send('):wire.index('bool checkpoint_signed_chunk(')]
+ordered(receipt,'ct::wire::payload(frame)','const bool receipt=','op==ct::Op::pulse',
+        'op==ct::Op::native_confirmed','op==ct::Op::load_rechecked',
+        'bulk_room(peer,body.size()+32,receipt?ReliableUse::native_proof:ReliableUse::mixed_gameplay)',
+        'checkpoint_send_ready(')
+assert 'ct::Op::chunk' not in receipt and 'ct::Op::native_link_piece' not in receipt
+guest=wire[wire.index('bool checkpoint_guest_signed_send('):wire.index('bool checkpoint_guest_chunk(')]
+ordered(guest,'checkpoint_selected','checkpoint_image','checkpoint_sent_serial==UINT64_MAX','ct::wire::payload(frame)',
+        'body.empty()||!bulk_room(remote,body.size()+32,ReliableUse::native_proof)',
+        'grant.sign(ra::Direction::guest_to_host','send_bytes(remote,ct::wire::encode(frame))','++checkpoint_sent_serial')
+ordered(wire,'bool flush_checkpoint_native_guest(','native.current(now)','native.heartbeat+std::chrono::milliseconds(500)',
+        'bulk_room(remote,ct::wire::signed_header+32,ReliableUse::native_proof)',
+        'checkpoint_guest_signed_send(ct::Op::native_keepalive,*grant)','native.heartbeat=Clock::now()')
+def room(mtu,span,size,use):
+    limit=(48 if use=='image' else 40 if use=='proof' and size<=512 else 32)*1024//mtu
+    return span<=limit and 1+(size-1)//(mtu-64)<=limit-span
+for mtu in range(576,4097):
+    full=32*1024//mtu
+    assert not room(mtu,full,86,'mixed')
+    # One small receipt fits even at the full ordinary span.
+    assert room(mtu,full,86,'proof')
+    assert not room(mtu,full,513,'proof') # cap prevents an oversized use
+    assert not room(mtu,40*1024//mtu,86,'proof')
+    assert room(mtu,0,4182,'image')
+
 ordered(core,"inline Bytes chunk_payload(","valid_chunk_size(","signed_prefix(","out.insert(")
 ordered(core,"inline bool append_tag(","checkpoint_digest::valid(tag)","out.insert(")
 assert "checkpoint_signed_chunk(" in wire[wire.index("void flush_checkpoint_transfer("):]
-assert "bulk_room(peer,body.size()+32)" in wire and "grant.sign(ra::Direction::host_to_guest" in wire and "grant.verify(direction" in wire
+assert "bulk_room(peer,body.size()+32,receipt?ReliableUse::native_proof:ReliableUse::mixed_gameplay)" in wire and "grant.sign(ra::Direction::host_to_guest" in wire and "grant.verify(direction" in wire
 ordered(host,"if(p_->checkpoint_only){","checkpoint_client_current(poll_at)","service_checkpoint_transfer","flush_checkpoint_transfer","never ordinary/OB/OV dispatch", "if(p_->dropin&&!p_->server")
 assert "request_native_guest_role" not in wire and "std::filesystem" not in wire and "std::filesystem" not in endpoint
 assert "current_prepared_guest_transport" not in endpoint

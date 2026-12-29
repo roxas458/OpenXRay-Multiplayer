@@ -3,6 +3,7 @@
 #include "save_world_witness.hpp"
 #include "native_arrival_writer.hpp"
 #include "remote_host_campaign.hpp"
+#include "remote_common_archive.hpp"
 #include "oxrmp/remote_member_auth.hpp"
 #include <thread>
 
@@ -24,6 +25,7 @@ inline bool valid(const Scope& s)noexcept{
             party_profile::is_campaign(s.profile)&&live.valid()&&live.members.size()==1&&live.actor==0&&f.actor==0&&
             f.campaign!=personal::Guid{}&&f.world==live.world&&f.key.level==live.level&&f.reader.scene&&f.reader.load&&
             f.key.level==campaign_level_id(s.profile.adapter)&&f.key.receipt&&checkpoint_size::valid_image(f.key.byte_count)&&
+            checkpoint_digest::valid(f.stock_image)&&
             remote_checkpoint::cache_detail::private_directory(s.transfer,true)&&
             remote_checkpoint::cache_detail::private_directory(s.transfer.parent_path(),true)&&
             dropin_local::seeded(s.transfer)&&dropin_local::marker(s.transfer)==f.campaign;
@@ -32,7 +34,7 @@ inline bool valid(const Scope& s)noexcept{
 inline bool same(const Scope& a,const Scope& b)noexcept{
     return a.profile.game==b.profile.game&&a.profile.adapter==b.profile.adapter&&a.profile.manifest==b.profile.manifest&&a.profile.protocol==b.profile.protocol&&
         a.reader.campaign==b.reader.campaign&&a.reader.world==b.reader.world&&a.reader.actor==b.reader.actor&&a.reader.reader==b.reader.reader&&
-        resident_inventory::same_checkpoint(a.reader.key,b.reader.key)&&a.owner==b.owner&&a.transfer==b.transfer;
+        resident_inventory::same_checkpoint(a.reader.key,b.reader.key)&&a.reader.stock_image==b.reader.stock_image&&a.owner==b.owner&&a.transfer==b.transfer;
 }
 inline bool managed_group(const personal::CheckpointResult& result,const Scope& s,const std::vector<personal::Guid>& approved){
     if(result.status!=personal::Status::restored||result.members.empty()||result.members.size()>bootstrap::max_managed_guests)return false;
@@ -43,6 +45,13 @@ inline bool managed_group(const personal::CheckpointResult& result,const Scope& 
         roster.push_back(row.key);
     }
     return pending_inventory::exact_group(result,roster,true);
+}
+// A selected stock reader can enter either the automatic Continue writer,
+// an ordinary stock save, or the real level-changer. All dormant captures
+// must use the same archive witness, never a weaker manual/travel fallback.
+inline bool archive_matches(const Scope& s,const pending_inventory::Members& members)noexcept{
+    return remote_common_archive::continue_receipt_matches(s.transfer,s.reader.stock_image,
+        s.profile,s.reader.campaign,s.reader.world,s.reader.key,&members);
 }
 class Capture final {
     Scope source_;
@@ -62,7 +71,7 @@ public:
             if(!approved)return {};
             const personal::Store store(actual.transfer.parent_path());
             auto group=store.load_closed_checkpoint(actual.profile,actual.reader.campaign,actual.reader.key,*approved);
-            if(!managed_group(group,actual,*approved))return {};
+            if(!managed_group(group,actual,*approved)||!archive_matches(actual,group.members))return {};
             return Capture(std::move(actual),*approved,std::move(group.members));
         }catch(...){return {};}
     }
@@ -72,7 +81,7 @@ public:
         if(thread_!=std::this_thread::get_id()||attempted_)return false;
         attempted_=true;
         try{
-            if(!valid(fresh)||!same(source_,fresh)||!proof.data||!(proof.data->party==fresh.owner)||
+            if(!valid(fresh)||!same(source_,fresh)||!archive_matches(fresh,members_)||!proof.data||!(proof.data->party==fresh.owner)||
                proof.campaign!=fresh.reader.campaign||proof.base.epoch!=fresh.owner.epoch||proof.base.level!=fresh.owner.level||
                proof.base.receipt!=destination.receipt||proof.base.byte_count!=destination.byte_count||proof.base.level!=destination.level||
                !proof.base.generation||!proof.data->object_digest||!proof.data->journal.digest)return false;
@@ -130,7 +139,7 @@ class Travel final {
         if(thread_!=std::this_thread::get_id()||!valid(source_)||!same_credentials())return false;
         const personal::Store store(source_.transfer.parent_path());
         const auto actual=store.load_closed_checkpoint(source_.profile,source_.reader.campaign,source_.reader.key,approved_);
-        return managed_group(actual,source_,approved_)&&pending_inventory::same_members(actual.members,members_);
+        return managed_group(actual,source_,approved_)&&pending_inventory::same_members(actual.members,members_)&&archive_matches(source_,members_);
     }
 public:
     Travel(Travel&&)=default;Travel(const Travel&)=delete;
@@ -143,7 +152,7 @@ public:
             if(!approved)return {};
             const personal::Store store(actual.transfer.parent_path());
             auto group=store.load_closed_checkpoint(actual.profile,actual.reader.campaign,actual.reader.key,*approved);
-            if(!managed_group(group,actual,*approved))return {};
+            if(!managed_group(group,actual,*approved)||!archive_matches(actual,group.members))return {};
             // State carries only private value identities/condition/counters;
             // no source scene object/graph/stock item owner ID is copied.
             // Transient drug or currently unsupported worn-state remains

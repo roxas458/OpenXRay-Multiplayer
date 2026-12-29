@@ -19,7 +19,7 @@ ordered(s,'tap_window=std::chrono::milliseconds(75)','pending_jump_',
 remote=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
 local=read('adapters/openxray16/static_surface_native.inc')
 ordered(remote,'if(now>=next_input_)','next_input_=now+remote_native_motion::wish_period',
-        'const auto intent=input_.sample();','submit_checkpoint_native_motion(*own,intent.value_or(neutral))')
+        'const auto intent=movement_allowed()?input_.sample():std::nullopt;','submit_checkpoint_native_motion(*own,intent.value_or(neutral))')
 ordered(local,'const auto intended=managed_input_.sample();','persistent_.send_motion(source_,grant_,intended.value_or')
 fixture=read('tests/managed_view_input.cpp')
 ordered(fixture,'ManagedViewInput tap','tap.key(ManagedViewInput::jump,true,at)','tap.key(ManagedViewInput::jump,false,',

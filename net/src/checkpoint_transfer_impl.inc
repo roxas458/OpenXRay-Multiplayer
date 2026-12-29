@@ -549,7 +549,7 @@ bool checkpoint_motion_send(ENetPeer* peer,const remote_member_auth::Grant& gran
     static_assert(rm::wire::limit+64<=ENET_PROTOCOL_MINIMUM_MTU,"validated OR wishes fit even the minimum MTU");
     if(channel>=peer->channelCount)return false;
     if(wish?(peer->mtu<=64||payload.size()+32>peer->mtu-64u||
-       enet_list_size(&peer->outgoingCommands)>=24):!bulk_room(peer,payload.size()+32))return false;
+       enet_list_size(&peer->outgoingCommands)>=24):!bulk_room(peer,payload.size()+32,ReliableUse::native_proof))return false;
     const auto tag=grant.sign(rm::host_to_guest(frame.op)?ra::Direction::host_to_guest:ra::Direction::guest_to_host,
         frame.serial,payload.data(),payload.size());
     if(!tag)return false;frame.tag=*tag;
@@ -747,7 +747,12 @@ bool checkpoint_signed_send(ENetPeer* peer,CheckpointPeer& row,const remote_memb
     if(!row.selected||row.serial==UINT64_MAX)return false;
     ct::Data frame{op,row.selected->offer.token,row.serial+1,row.offset,bytes};
     auto body=ct::wire::payload(frame);if(body.empty())return false;
-    if(!bulk_room(peer,body.size()+32))return true;
+    // Only the exact small OT receipt/heartbeat messages can use the proof
+    // reserve. A bulk immutable or native observation image cannot spend it.
+    const bool receipt=op==ct::Op::pulse||op==ct::Op::native_approved||op==ct::Op::native_confirmed||
+        op==ct::Op::load_granted||op==ct::Op::load_rechecked||op==ct::Op::native_context_reserved||
+        op==ct::Op::native_context_rechecked||op==ct::Op::native_link_confirmed;
+    if(!bulk_room(peer,body.size()+32,receipt?ReliableUse::native_proof:ReliableUse::mixed_gameplay))return true;
     return checkpoint_send_ready(peer,row,grant,std::move(body),sent);
 }
 bool checkpoint_signed_chunk(ENetPeer* peer,CheckpointPeer& row,const remote_member_auth::Grant& grant,
@@ -967,9 +972,13 @@ bool checkpoint_guest_signed_send(checkpoint_transfer::Op op,const remote_member
     if(!checkpoint_selected||!checkpoint_image||checkpoint_sent_serial==UINT64_MAX)return false;
     ct::Data frame{op,checkpoint_selected->offer.token,checkpoint_sent_serial+1,checkpoint_selected->offer.base.byte_count,payload};
     const auto body=ct::wire::payload(frame);
+    // Guest OT traffic is a typed admission/acknowledgment/hold sequence,
+    // never a bulk image. Make small signed replies survive a busy OV/OR
+    // channel while preserving exact serials and all proof deadlines.
+    if(body.empty()||!bulk_room(remote,body.size()+32,ReliableUse::native_proof))return false;
     const auto tag=grant.sign(ra::Direction::guest_to_host,frame.serial,body.data(),body.size());
     if(!tag)return false;frame.tag=*tag;
-    if(!bulk_room(remote,body.size()+32)||!send_bytes(remote,ct::wire::encode(frame)))return false;
+    if(!send_bytes(remote,ct::wire::encode(frame)))return false;
     ++checkpoint_sent_serial;return true;
 }
 // ENet owns d for this synchronous dispatch. Authenticate its exact OT1
@@ -1249,6 +1258,16 @@ bool checkpoint_host_row_current(const ENetPeer* peer,const CheckpointPeer& row,
        !checkpoint_actor_row_open(row,now)||peer->state!=ENET_PEER_STATE_CONNECTED)return false;
     return true;
 }
+// Release expired socket/member claims before ENet processes a fresh
+// connection. The attached campaign socket and its row map have exactly
+// three slots; free an expired slot before a valid reconnect is rejected. No
+// live row is ever replaced based on the new peer's unproved identity.
+void checkpoint_reap_expired_host_rows(Clock::time_point now){
+    for(auto it=checkpoint_peers.begin();it!=checkpoint_peers.end();){
+        auto current=it++;auto* peer=current->first;
+        if(!checkpoint_host_row_current(peer,current->second,now))checkpoint_drop(peer);
+    }
+}
 bool service_checkpoint_transfer(const ENetEvent& e){
     namespace ct=checkpoint_transfer;
     try{
@@ -1465,7 +1484,7 @@ bool flush_checkpoint_native_guest(Clock::time_point now){
     if(!native.current(now)||!native.owner.alive())return false;
     if(now<native.heartbeat+std::chrono::milliseconds(500))return true;
     const auto* grant=checkpoint_guest_grant();if(!grant)return false;
-    if(!bulk_room(remote,ct::wire::signed_header+32))return true;
+    if(!bulk_room(remote,ct::wire::signed_header+32,ReliableUse::native_proof))return true;
     if(!checkpoint_guest_signed_send(ct::Op::native_keepalive,*grant))return false;
     native.heartbeat=Clock::now();return true;
 }
@@ -1473,6 +1492,7 @@ void poll_attached_checkpoint_transfer()noexcept{
     if(!checkpoint_listener)return;
     if(!checkpoint_attached_current()){checkpoint_stop_attached();return;}
     try{
+        checkpoint_reap_expired_host_rows(Clock::now());
         ENetEvent event{};
         for(unsigned budget=0;budget<32;++budget){
             const auto rc=enet_host_service(checkpoint_listener,&event,0);

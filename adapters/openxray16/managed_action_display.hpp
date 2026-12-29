@@ -126,7 +126,7 @@ inline void draw(const static_surface::ManagedActionPanel& panel,CGameFont* font
         if((view->capabilities&na::reload_pm_cap)&&na::weapon_available(na::Verb::reload_pm,*view))keys=journal_view::tr(ru,"R: refill magazine",u8"R: пополнить магазин");
         if((view->capabilities&na::equip_pm_cap)&&na::weapon_available(na::Verb::equip_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"T: equip weapon",u8"T: взять оружие в руки");}
         if((view->capabilities&na::holster_pm_cap)&&na::weapon_available(na::Verb::holster_pm,*view)){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"Y: holster weapon",u8"Y: убрать оружие");}
-        if(view->weapon_cycle_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"X: switch carried weapon",u8"X: сменить оружие");}
+        if(view->weapon_cycle_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"F11: switch carried weapon",u8"F11: сменить оружие");}
         if(view->weapon_mode_available){if(!keys.empty())keys+=" | ";keys+=journal_view::tr(ru,"B: select mode",u8"B: выбрать режим");}
         if(!keys.empty())line(std::move(keys),top+5.f*spacing);
     }

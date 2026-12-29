@@ -12,7 +12,10 @@ struct IdleFacts {
     bool host{},exact_npc{},free_idle{},no_enemy{},no_script{},no_conversation{},hostile{},exact_body{},nonhostile{},primary_visible{};
 };
 inline bool eligible(const IdleFacts& f,Purpose purpose=Purpose::hostile_action){
-    const bool relation=(f.hostile&&!f.nonhostile)||(purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile&&!f.primary_visible);
+    // Stock actor0 retains its actual selected/visible sight path. Both
+    // supported guest extensions run only when that stock path is free.
+    if(f.primary_visible)return false;
+    const bool relation=(f.hostile&&!f.nonhostile)||(purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile);
     return f.host&&f.exact_npc&&f.free_idle&&f.no_enemy&&f.no_script&&f.no_conversation&&relation&&f.exact_body;
 }
 struct View {

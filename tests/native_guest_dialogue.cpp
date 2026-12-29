@@ -34,6 +34,13 @@ int main(){
         CHECK(decoded&&decoded->value==first&&packet.size()>nd::wire::header+17+14);
         auto wrong=packet;wrong[nd::wire::header+17+14]=0xff;
         CHECK(!nd::wire::reply(wrong.data(),wrong.size()));
+        for(const auto person:{script_dialogue::Person::vano,script_dialogue::Person::beard}){
+            auto next=first;next.contact.script=person;
+            CHECK(nd::valid(next)&&!(next.contact==first.contact));
+            const auto v=nd::wire::encode(nd::Reply{ack,8,11,next});
+            const auto r=nd::wire::reply(v.data(),v.size());
+            CHECK(r&&r->value==next&&v.size()==packet.size());
+        }
         for(std::size_t end=0;end<packet.size();++end)CHECK(!nd::wire::reply(packet.data(),end));
         nd::Outcome speech{nd::Status::closed,scripted,0,{},"Ask","Reply"};
         CHECK(nd::valid(speech));speech.status=nd::Status::committed;CHECK(!nd::valid(speech));

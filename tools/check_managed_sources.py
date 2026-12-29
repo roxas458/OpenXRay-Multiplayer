@@ -339,6 +339,7 @@ CHECKS = (
     ("check_stock_catalogue_capacity.py", ""),
     ("check_cop_script_contact_acceptance.py", ""),
     ("check_cop_registry_sentry.py", ""),
+    ("check_cop_registry_vano_beard.py", ""),
     ("check_stock_terminal_talk_close.py", "positional"),
     ("check_stock_close_info_group.py", "positional"),
     ("check_stock_passive_terminal_close.py", "positional"),

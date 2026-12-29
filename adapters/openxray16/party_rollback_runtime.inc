@@ -101,7 +101,7 @@ struct Runtime {
         const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool entered{};};
     std::optional<FirstWriter> first_writer;
     struct ContinueWriter{std::string slot;menu_host_loaded_group::Scope scope;
-        const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool closed_group{},entered{};checkpoint_digest::Digest stock_image{};};
+        const void* actor{};const void* story{};const void* server{};std::uint32_t generation{};bool closed_group{},entered{};};
     std::optional<ContinueWriter> continue_writer;
 
     party_profile::Guid recorded_lineage{};
@@ -178,7 +178,6 @@ struct MenuContinue{
     std::string slot;
     pending_inventory::ReaderWorld before;
     std::uint64_t deadline{};
-    checkpoint_digest::Digest stock_image{};
     std::optional<pending_inventory::LoadedCheckpoint> selected;
     bool returned{};
     std::optional<menu_host_loaded_group::Scope> stable;
@@ -187,7 +186,7 @@ struct MenuContinue{
 std::optional<MenuContinue> menu_continue;
 bool menu_continue_reading=false; // also fence failed native input before a completed marked receipt exists
 bool same_loaded_checkpoint(const pending_inventory::LoadedCheckpoint& a,const pending_inventory::LoadedCheckpoint& b)noexcept{
-    return a.campaign==b.campaign&&a.world==b.world&&a.actor==b.actor&&a.reader==b.reader&&resident_inventory::same_checkpoint(a.key,b.key);
+    return a.campaign==b.campaign&&a.world==b.world&&a.actor==b.actor&&a.reader==b.reader&&a.stock_image==b.stock_image&&resident_inventory::same_checkpoint(a.key,b.key);
 }
 // A failed local common writer must not erase the only real custody source.
 // This value-only previous verified stock writer + audited detached bags is
@@ -2005,7 +2004,7 @@ bool enter_rejoin_writer(const char* local_slot) noexcept{
                w.closed_group!=bool(r.menu_loaded_group)||w.closed_group==menu_host_route::no_private_members(scope->transfer)||
                !personal_checkpoint_native::unused_for_closed_group())return false;
             const auto* group=r.menu_loaded_group?r.menu_loaded_group->source_members(*scope):nullptr;
-            if(w.closed_group!=bool(group)||!remote_common_archive::continue_receipt_matches(scope->transfer,w.stock_image,
+            if(w.closed_group!=bool(group)||!remote_common_archive::continue_receipt_matches(scope->transfer,scope->reader.stock_image,
                 scope->profile,scope->reader.campaign,scope->reader.world,scope->reader.key,group))return false;
             return r.continue_writer->entered=true;
         }
@@ -2147,9 +2146,8 @@ void menu_continue_export(std::uint64_t t){
         // One exact local writer only; capture reuses the already verified
         // loaded group's immutable members, or truly pristine no-member
         // namespace. It may not initialize absent arbitrary personal data.
-        const auto stock_image=pending.stock_image;
         menu_continue.reset();
-        r.continue_writer=Runtime::ContinueWriter{slot,*scope,g_actor,story,&server,generation,closed,false,stock_image};r.rejoin_writing=true;
+        r.continue_writer=Runtime::ContinueWriter{slot,*scope,g_actor,story,&server,generation,closed,false};r.rejoin_writing=true;
         host_save_started();
         const bool wrote=const_cast<CALifeSimulator*>(ai().get_alife())->oxrmp_checkpoint(slot.c_str(),true);
         const bool entered=r.continue_writer&&r.continue_writer->entered;
@@ -2321,10 +2319,7 @@ bool recovery_image(const char* slot,const void* bytes,std::size_t n,bool tagged
     const bool native_input=local_reader&&host_package_requested()&&role&&!std::strcmp(role,"host");
     if(explicit_continue&&native_input&&!dropin_local::opt_in()&&!tagged&&!native::session_ready()&&
        !private_route_native::arrival_rejoin_waiting()&&!remote_manual&&slot&&remote_manual_load::local_slot_ok(slot)){
-        try{
-            const auto stock=checkpoint_digest::sha256(bytes,n);
-            if(checkpoint_digest::valid(stock))menu_continue=MenuContinue{slot,native_reader_world(),now()+managed_rejoin_timing::native_load_ms,stock};
-        }catch(...){menu_continue.reset();}
+        try{menu_continue=MenuContinue{slot,native_reader_world(),now()+managed_rejoin_timing::native_load_ms};}catch(...){menu_continue.reset();}
     }
     // Title/cold host load is a native read with no prior live network owner.
     // It may be a selected older save; absence of a session is NOT permission

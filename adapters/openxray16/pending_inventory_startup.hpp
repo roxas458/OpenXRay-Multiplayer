@@ -3,6 +3,7 @@
 #include "personal_checkpoint_native.hpp"
 #include "dropin_lineage.hpp"
 #include "checkpoint_file.hpp"
+#include "oxrmp/checkpoint_digest.hpp"
 #include "stock_save_request.hpp"
 #include <cstring>
 #include <string_view>
@@ -31,9 +32,9 @@ constexpr bool follows_stock_restore(ReaderWorld before,ReaderWorld after,bool c
         before.scene&&after.scene==before.scene&&before.load&&
         before.load!=UINT64_MAX&&after.load==before.load+1&&after.load!=UINT64_MAX;
 }
-struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;ReaderWorld reader{};};
+struct LoadedCheckpoint {personal::CheckpointKey key;personal::Guid campaign{};party_profile::World world{};std::uint16_t actor=UINT16_MAX;ReaderWorld reader{};checkpoint_digest::Digest stock_image{};};
 class LoadedWitness final{
-    struct Pending{std::string slot;std::uint64_t receipt{},size{};ReaderWorld before;};
+    struct Pending{std::string slot;std::uint64_t receipt{},size{};ReaderWorld before;checkpoint_digest::Digest stock_image{};};
     std::optional<Pending> pending_;std::optional<LoadedCheckpoint> complete_;
 public:
     void clear()noexcept{pending_.reset();complete_.reset();}
@@ -45,7 +46,8 @@ public:
             checkpoint_file::Header h{};std::memcpy(h.data(),bytes,sizeof(h));
             if(h[0]!=UINT32_MAX||h[1]!=7||!h[2]||h[2]>512u*1024u*1024u)return false;
             const auto receipt=checkpoint_file::fingerprint(bytes,n);if(!receipt)return false;
-            pending_=Pending{std::string(name),receipt,n,before};return true;
+            const auto stock=checkpoint_digest::sha256(bytes,n);if(!checkpoint_digest::valid(stock))return false;
+            pending_=Pending{std::string(name),receipt,n,before,stock};return true;
         }catch(...){clear();return false;}
     }
     bool finish(const char* slot,const dropin_lineage::State& lineage,const party_profile::World& world,
@@ -54,7 +56,7 @@ public:
         if(!pending||!slot||pending->slot!=slot||lineage.kind!=dropin_lineage::Kind::marked||lineage.id==personal::Guid{}||
            !world.valid()||!level||actor==UINT16_MAX||!after.load||after.load==UINT64_MAX||
            pending->before.scene!=after.scene||after.load!=pending->before.load+1)return false;
-        complete_=LoadedCheckpoint{{level,pending->receipt,pending->size},lineage.id,world,actor,after};return true;
+        complete_=LoadedCheckpoint{{level,pending->receipt,pending->size},lineage.id,world,actor,after,pending->stock_image};return true;
     }
     std::optional<LoadedCheckpoint> current(const dropin_lineage::State& lineage,const party_profile::World& world,
                                              std::uint64_t level,std::uint16_t actor,ReaderWorld live)const noexcept{

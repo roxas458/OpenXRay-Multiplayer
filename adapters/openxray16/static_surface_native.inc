@@ -18,6 +18,8 @@
 #include "remote_held_pm_display.hpp"
 #include "managed_party_radar_display.hpp"
 #include "managed_view_input.hpp"
+#include "Actor_Flags.h"
+#include "xrEngine/xr_level_controller.h"
 #include "peer_identity_native.hpp"
 #endif
 #include "dropin_menu_probe.hpp"

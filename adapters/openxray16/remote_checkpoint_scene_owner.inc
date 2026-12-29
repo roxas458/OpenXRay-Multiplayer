@@ -154,7 +154,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     std::string weather_status_="OXRMP: HOST ATMOSPHERE UNAVAILABLE (LOCAL SKY)";
     std::string surge_status_;
 #endif
-    ManagedViewInput input_;
+    ManagedViewInput input_{true}; // original CoP movement semantics
+    ManagedMovementKeys<SDL_NUM_SCANCODES> movement_keys_;
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
     observer_journal_display::View journal_;
 #endif
@@ -692,6 +693,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             Msg("OXRMP: exact remote native movement installed and acknowledged on local prepared CActor (not stock Ready)");
         }
         if(motion_accepted_&&continuation_armed_)source_.prior_retry.reset();
+        input_.focus(movement_allowed());
         const auto actual=persistent_.camera();const auto installed=persistent_.motion_receipt();
         if(!actual||!installed||!input_.activate(*installed))return false;
         std::optional<float> installed_optic;
@@ -734,7 +736,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
         if(now>=next_input_){
             next_input_=now+remote_native_motion::wish_period;
-            const auto intent=input_.sample();
+            const auto intent=movement_allowed()?input_.sample():std::nullopt;
             const auto neutral=native_guest_motion::Wish{persistent_.neutral_observer_wish()};
             (void)source_.socket->submit_checkpoint_native_motion(*own,intent.value_or(neutral));
         }
@@ -816,8 +818,53 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         render_frame_=Device.dwFrame;
         return true;
     }
-    void keyboard(int key,bool down)noexcept{
+    bool movement_allowed()const noexcept{
+        return motion_accepted_&&input_active_&&!closing_
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+            &&!inventory_actions_.box_visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
+            &&!bag_visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
+            &&!journal_.visible()
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_DIALOGUE_PRESENT)
+            &&!dialogue_.active()
+#if defined(OXRMP_CHECKPOINT_DIALOGUE_WATCH_PRESENT)
+            &&!watch_.joined()
+#endif
+#endif
+#if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
+            &&!(load_vote_&&remote_native_load_vote::active(load_vote_->phase))
+            &&!(sleep_vote_&&native_party_sleep::active(sleep_vote_->vote))
+#endif
+            ;
+    }
+    static std::optional<ManagedViewInput::Key> movement_key(int key)noexcept{
         using K=ManagedViewInput;
+        // Actual configured keyboard bindings, not a parallel hardcoded
+        // WASD layout. Mouse/combat/item actions still use their own lanes.
+        switch(GetBindedAction(key)){
+            case kFWD:return K::forward;
+            case kBACK:return K::back;
+            case kL_STRAFE:return K::left;
+            case kR_STRAFE:return K::right;
+            case kACCEL:return K::run_left; // stock walk modifier in this mode
+            case kCROUCH:return psActorFlags.test(AF_CROUCH_TOGGLE)?K::crouch_toggle:K::crouch_left;
+            case kCROUCH_TOGGLE:return K::crouch_toggle;
+            case kSPRINT_TOGGLE:return K::sprint;
+            case kJUMP:return K::jump;
+            default:return {};
+        }
+    }
+    void keyboard(int key,bool down)noexcept{
+        // Retire actual releases even when modal controls now own the key.
+        if(!down&&movement_keys_.release(key,input_))return;
+        const bool movement_open=movement_allowed();
+        if(!movement_open)input_.focus(false);
+        const auto bound=movement_key(key);
+        if(movement_open&&movement_keys_.key(key,bound,down,input_))return;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(key==SDL_SCANCODE_F6||key==SDL_SCANCODE_F7){
             const bool yes=key==SDL_SCANCODE_F6;auto& held=yes?vote_yes_down_:vote_no_down_;
@@ -857,6 +904,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             if(key==SDL_SCANCODE_ESCAPE){dialogue_.key(9,down,frame);return;}
         }
 #endif
+        if(!movement_open&&movement_keys_.key(key,bound,down,input_))return;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         namespace na=native_guest_action;
         if(!motion_accepted_||!input_active_||!persistent_.motion_receipt()
@@ -874,7 +922,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
         if(key==SDL_SCANCODE_0){inventory_actions_.jacket_key(down);return;}
         if(key==SDL_SCANCODE_P){inventory_actions_.weapon_pickup_key(down);return;}
         if(key==SDL_SCANCODE_G){inventory_actions_.ammo_pickup_key(down);return;}
-        if(key==SDL_SCANCODE_X){inventory_actions_.weapon_cycle_key(down);return;}
+        if(key==SDL_SCANCODE_F11){inventory_actions_.weapon_cycle_key(down);return;}
         if(key==SDL_SCANCODE_B){inventory_actions_.weapon_mode_key(down);return;}
         if(key==SDL_SCANCODE_BACKSLASH){inventory_actions_.echo_active_key(down);return;}
         if(key==SDL_SCANCODE_RIGHTBRACKET){inventory_actions_.echo_key(down);return;}
@@ -885,19 +933,6 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             key==SDL_SCANCODE_R?na::Verb::reload_pm:key==SDL_SCANCODE_T?na::Verb::equip_pm:key==SDL_SCANCODE_Y?na::Verb::holster_pm:key==SDL_SCANCODE_U?na::Verb::refresh_weapon:na::Verb{};
         if(verb!=na::Verb{}){inventory_actions_.key(verb,down);return;}
 #endif
-        switch(key){
-        case SDL_SCANCODE_W:input_.key(K::forward,down);break;
-        case SDL_SCANCODE_S:input_.key(K::back,down);break;
-        case SDL_SCANCODE_A:input_.key(K::left,down);break;
-        case SDL_SCANCODE_D:input_.key(K::right,down);break;
-        case SDL_SCANCODE_LSHIFT:input_.key(K::run_left,down);break;
-        case SDL_SCANCODE_RSHIFT:input_.key(K::run_right,down);break;
-        case SDL_SCANCODE_LCTRL:input_.key(K::crouch_left,down);break;
-        case SDL_SCANCODE_RCTRL:input_.key(K::crouch_right,down);break;
-        case SDL_SCANCODE_SPACE:input_.key(K::jump,down);break;
-        case SDL_SCANCODE_X:input_.key(K::sprint,down);break;
-        default:break;
-        }
     }
 #endif
     bool acquired_{},registered_{},captured_{},closing_{},resuming_{},requested_{},accepted_{};
@@ -1122,8 +1157,8 @@ public:
             if(auto* font=UI().Font().pFontLetterica18Russian){
                 const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
                 const auto ru=observer_action_display::russian();
-                const auto label=journal_view::tr(ru,"Remote native movement | WASD + mouse | ESC: menu",
-                    u8"Удалённое движение | WASD и мышь | ESC: меню");
+                const auto label=journal_view::tr(ru,"Remote movement | game controls | ESC: menu",
+                    u8"Удалённое движение | управление игры | ESC: меню");
                 const auto bytes=journal_view::font_bytes(label,font->IsMultibyte(),ru);
                 font->Out(20,25,"%s",bytes.c_str());
 #if defined(OXRMP_CHECKPOINT_NATIVE_WEATHER_PRESENT)
@@ -1263,6 +1298,7 @@ public:
     }
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
     void IR_OnKeyboardRelease(int key)override{
+        if(movement_keys_.release(key,input_))return;
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(inventory_actions_.box_visible()){
             if(key>=SDL_SCANCODE_1&&key<=SDL_SCANCODE_9)inventory_actions_.box_choose(unsigned(key-SDL_SCANCODE_1),false);
@@ -1278,20 +1314,9 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(bag_visible()){bag_page_.move(x,y);return;}
 #endif
-        if(!closing_
-#if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
-        &&!bag_visible()
-#endif
-        )input_.mouse(x,y);}
-    void IR_OnActivate()override{input_active_=true;input_.focus(motion_accepted_&&!closing_
-#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-        &&!inventory_actions_.box_visible()
-#endif
-#if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
-        &&!journal_.visible()
-#endif
-        );}
-    void IR_OnDeactivate()override{input_active_=false;input_.focus(false);
+        if(movement_allowed())input_.mouse(x,y);}
+    void IR_OnActivate()override{input_active_=true;input_.focus(movement_allowed());}
+    void IR_OnDeactivate()override{input_active_=false;input_.focus(false);movement_keys_.clear();
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         load_vote_intent_.reset();sleep_vote_intent_.reset();vote_yes_down_=vote_no_down_=false;
 #endif
@@ -1315,7 +1340,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
         if(bag_visible()){bag_page_.mouse(key);return;} // a gift click is never a gameplay/PM input edge
 #endif
-        if(key==MOUSE_2&&!closing_)input_.key(ManagedViewInput::precision,true);
+        if(key==MOUSE_2&&movement_allowed())input_.key(ManagedViewInput::precision,true);
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         if(key==MOUSE_1){
             if(closing_||!motion_accepted_||!input_active_||!persistent_.motion_receipt()

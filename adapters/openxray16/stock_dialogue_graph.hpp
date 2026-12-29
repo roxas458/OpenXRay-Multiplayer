@@ -479,6 +479,81 @@ inline bool colonel_read_only_topic(const Graph& g){
     return a&&b&&c&&a->next==std::vector<std::string>{"1"}&&b->next==std::vector<std::string>{"11"}&&
         c->next.empty()&&colonel_plain_line(g,*a)&&colonel_plain_line(g,*b)&&colonel_plain_line(g,*c);
 }
+// A known installed NPC-first dummy graph may contain one refused original
+// effect. We prove all branches, select a single eligible terminal from the
+// canonical host flags and verified level predicate, and never invoke them.
+using Strings=std::vector<std::string>;
+inline bool registry_start_node(const Graph& g,const char* id,bool spoken,const Strings& next,
+    const Strings& have={},const Strings& lacks={},const Strings& conditions={},const char* give=""){
+    const auto* n=g.get(id);
+    return n&&n->text==(spoken?g.id+"_"+id:std::string{})&&!n->finalizer&&n->next==next&&n->have==have&&
+        n->lacks==lacks&&n->conditions==conditions&&n->info==give&&n->more_info.empty()&&n->action.empty()&&n->disable.empty();
+}
+inline bool registry_start_graph(const Graph& g){
+    namespace r=script_dialogue;
+    if(colonel_plain_greeting(g))return true;
+    if(!g.have.empty()||!g.lacks.empty()||!g.conditions.empty()||!g.topic_action.empty())return false;
+    const auto n=[&](const char* id,bool spoken,const Strings& next,const Strings& have={},const Strings& lacks={},const Strings& cond={},const char* give=""){
+        return registry_start_node(g,id,spoken,next,have,lacks,cond,give);
+    };
+    if(g.id==r::vano_start){
+        return g.nodes.size()==7&&n("0",false,{"1"})&&n("1",false,{"11","12","13","14","15"})&&
+          n("11",true,{},{},{"jup_a10_vano_give_task","jup_a10_vano_took_actor_smb_else"},{"dialogs.level_jupiter"},"jup_a10_vano_took_actor_smb_else")&&
+          n("12",true,{},{"jup_a10_vano_give_task"},{"jup_a10_vano_give_task_end"},{"dialogs.level_jupiter"})&&
+          n("13",true,{},{"jup_a10_vano_give_task_end"},{},{"dialogs.level_jupiter"})&&
+          n("14",true,{},{"jup_a10_vano_took_actor_smb_else"},{"jup_a10_vano_give_task"},{"dialogs.level_jupiter"})&&
+          n("15",true,{},{},{},{"dialogs.not_level_jupiter"});
+    }
+    if(g.id==r::beard_start){
+        return g.nodes.size()==13&&n("0",false,{"1","2","3","4","5"})&&
+          n("1",false,{"11"},{},{"zat_a2_stalker_barmen_setup"})&&
+          n("2",false,{"21"},{"zat_a2_stalker_barmen_setup"},{"zat_b30_barmen_under_sultan","zat_b29_task_start","zat_b7_actor_barmen_dialog"})&&
+          n("3",false,{"31","32","33"},{"zat_a2_stalker_barmen_setup","zat_b29_task_start"},{"zat_b30_barmen_under_sultan","zat_b7_actor_barmen_dialog"})&&
+          n("4",false,{"41"},{"zat_b7_actor_barmen_dialog","zat_a2_stalker_barmen_setup","zat_b7_actor_help_stalkers"},{"zat_b30_barmen_under_sultan","zat_b5_actor_with_stalkers"})&&
+          n("5",false,{"51"},{"zat_b30_barmen_under_sultan","zat_a2_stalker_barmen_setup"})&&
+          n("11",true,{},{},{},{},"zat_a2_stalker_barmen_setup")&&n("21",true,{})&&
+          n("31",true,{},{},{"zat_b29_linker_take_af_from_rival","zat_b29_adv_task_given"})&&
+          n("32",true,{},{"zat_b29_adv_task_given"},{"zat_b29_linker_take_af_from_rival"})&&
+          n("33",true,{},{"zat_b29_adv_task_given","zat_b29_linker_take_af_from_rival"})&&
+          n("41",true,{})&&n("51",true,{});
+    }
+    return false;
+}
+inline bool registry_start_id(std::string_view id){
+    for(const auto& row:script_dialogue::rules)if(id==row.start)return true;
+    return false;
+}
+inline std::optional<std::map<std::string,bool>> registry_start_roles(const Graph& g){
+    if(!registry_start_graph(g))return {};
+    std::map<std::string,bool> out;
+    // The audited graphs are exactly NPC 0, optional silent member
+    // branch(es), then the original NPC speech, not a clickable actor menu.
+    for(const auto& n:g.nodes)out.emplace(n.id,n.id.size()==1&&n.id!="0");
+    return out;
+}
+inline bool registry_read_only_topic(script_dialogue::Person p,const Graph& g){
+    namespace r=script_dialogue;
+    if(p==r::Person::kovalsky)return colonel_read_only_topic(g);
+    if(!g.conditions.empty()||!g.topic_action.empty())return false;
+    if(p==r::Person::vano){
+        const auto* a=g.get("0"),*b=g.get("1");
+        return g.id==r::vano_topic&&g.nodes.size()==2&&g.have==Strings{"jup_a10_vano_give_task"}&&
+          g.lacks==Strings{"jup_a10_vano_give_task_end","jup_a10_bandit_out","jup_a10_bandit_take_money","jup_a10_bandit_take_all_money","jup_a10_bandit_required_appears"}&&
+          a&&b&&a->next==Strings{"1"}&&b->next.empty()&&colonel_plain_line(g,*a)&&colonel_plain_line(g,*b);
+    }
+    if(p==r::Person::beard){
+        if(g.id!=r::beard_topic||g.nodes.size()!=14||!g.have.empty()||g.lacks!=Strings{"zat_b30_barmen_under_sultan"}||!pure_hub_roles(g))return false;
+        const auto n=[&](const char* id,bool spoken,const Strings& next){return registry_start_node(g,id,spoken,next);};
+        if(!n("0",true,{"1"})||!n("1",true,{"11"})||!n("11",false,{"111"})||
+           !n("111",false,{"1111","1112","1113","1114","1115"}))return false;
+        for(unsigned i=1;i<=5;++i){
+            const auto question="111"+std::to_string(i),answer=question+"1";
+            if(!n(question.c_str(),true,{answer})||!n(answer.c_str(),true,i==5?Strings{}:Strings{"11"}))return false;
+        }
+        return true;
+    }
+    return false;
+}
 inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     if(!tq::id(g.id)||g.caption.size()>journal_description_max||g.nodes.empty()||g.nodes.size()>stock_kovalsky::node_limit(g.id)||!kovalsky_shape(g)||!campaign_custody_shape(g)||!pripyat_start_shape(g)||!flags(g.have,g.lacks)||
        !condition_names(g.conditions)||!recruitment_topic_shape(g)||!sokolov_evacuation_shape(g))return {};
@@ -497,8 +572,12 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
     }
     if(g.id==stock_zulus_counter::topic&&(!g.get("0")||!count_closing_replies(g,*g.get("0"))))return {};
     if(flag_closing_rule(g.id)&&(!g.get("0")||!flag_closing_replies(g,*g.get("0"))))return {};
+    // These exact NPC-first greetings begin with a silent root; the generic
+    // actor-choice hub deliberately refuses that form. Both the installed
+    // XML parser and loaded native CPhrase verification must reach this
+    // specialized branch before the ordinary silent-node route.
+    if(registry_start_id(g.id))return registry_start_roles(g); // NPC-only, read/verify outside the topic catalogue
     if(has_silent_nodes(g)&&g.id!=stock_pripyat_start::evacuation)return pure_hub_roles(g);
-    if(colonel_plain_greeting(g))return std::map<std::string,bool>{{"0",false}}; // NPC-only, read/verify outside the topic catalogue
     const auto* root=g.get("0");if(!root||!root->conditions.empty()||(root->next.empty()&&(g.nodes.size()!=1||(!info_effect(*root)&&root->action.empty()))))return {};
     std::map<std::string,bool> parity;std::set<std::string> stack;
     std::function<bool(const Node&,bool)> visit=[&](const Node& n,bool guest){
@@ -670,8 +749,8 @@ inline bool flag_closing_frame(const Frame& f){
         effect->second.give_info==give&&stageable(effect->second);
 }
 inline bool valid(const Frame& f){
-    if(f.graph.id==script_dialogue::greeting)return false; // never a member option
-    if(f.scope.script!=script_dialogue::Person::none&&(!colonel_read_only_topic(f.graph)||!f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty))return false;
+    if(registry_start_id(f.graph.id))return false; // never a member option
+    if(f.scope.script!=script_dialogue::Person::none&&(!registry_read_only_topic(f.scope.script,f.graph)||!f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty))return false;
     const auto parity=roles(f.graph);
     if((stock_party_recruitment::topic(f.graph.id)||f.graph.id==stock_kovalsky::topic||stock_campaign_custody::topic(f.graph.id)||stock_pripyat_start::topic(f.graph.id)||f.graph.id==stock_pripyat_start::evacuation_ready)&&!f.scope.managed)return false;
     if(!valid_dialogue_label(f.npc_label,dialogue_name_max)||!tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||!parity||!kovalsky_frame(f)||!campaign_custody_frame(f)||!pripyat_start_frame(f)||!flag_closing_frame(f))return false;

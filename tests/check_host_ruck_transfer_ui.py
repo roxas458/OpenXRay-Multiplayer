@@ -52,7 +52,7 @@ ordered(part(menu,'void CUIActorMenu::Show(bool status)','void CUIActorMenu::Sho
 safe=part(source,'bool host_ruck_write_available()', 'CSE_ALifeCreatureActor* host_ruck_anchor()')
 ordered(safe,'current_stock_ruck_menu()','!menu||!g_actor||g_actor->IsTrading()','menu->GetMenuMode()','return mode==mmUndefined||mode==mmInventory;')
 assert 'IsShown()' not in safe # a mode can already own stock lists before the window is shown
-inspect=part(source,'std::optional<personal::Kind> host_ruck_transfer_source(', 'std::optional<pickup::Key> begin_host_ruck_transfer(')
+inspect=part(source,'std::optional<pickup::HostTransferItem> host_ruck_transfer_source(', 'std::optional<pickup::Key> begin_host_ruck_transfer(')
 ordered(inspect,'!host_ruck_write_available()', 'host_ruck_anchor()', 'host_ruck_supply(')
 debit=part(source,'std::optional<pickup::Key> begin_host_ruck_transfer(', 'struct HostTakeWitness')
 ordered(debit,'!host_ruck_write_available()', 'journal().begin_host_ruck', 'obj.DestroyObject()')
@@ -61,7 +61,7 @@ ordered(prepare,'!host_ruck_write_available()', 'host_ruck_roster(', 'return Hos
 incoming=part(source,'HostCreditBegin begin_host_supply_credit(', 'HostCreditStatus poll_host_supply_credit(')
 ordered(incoming,'prepare_host_supply_credit(sender,plan.bag,plan.kind)','CALifeSimulator__spawn_item2(')
 # Do not turn a harmless UI change AFTER actual custody changed into a recovery fault.
-for begin,end in (('bool host_ruck_after_server(', 'std::optional<personal::Kind> host_ruck_transfer_source('),
+for begin,end in (('bool host_ruck_after_server(', 'std::optional<pickup::HostTransferItem> host_ruck_transfer_source('),
                   ('HostCreditStatus poll_host_supply_credit(', 'bool finish_host_supply_credit('),
                   ('CSE_ALifeCreatureActor* host_ruck_anchor()', 'std::optional<pickup::HostRuck> host_ruck_roster(')):
     assert 'host_ruck_write_available()' not in part(source,begin,end)

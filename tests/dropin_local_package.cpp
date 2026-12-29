@@ -1,6 +1,7 @@
 #include "dropin_local_package.hpp"
 #include "remote_common_archive.hpp"
 #include "host_epoch_owner.hpp"
+#include "menu_host_route.hpp"
 #include <chrono>
 #include <iostream>
 using namespace oxrmp;
@@ -181,6 +182,7 @@ int main(){
     const auto archive_transfer=archive_parent/"transfer";
     CHECK(remote_checkpoint::cache_detail::make_private_directory(archive_transfer));
     const auto archive_campaign=initialize(archive_transfer);CHECK(archive_campaign&&claim(archive_transfer,*archive_campaign));
+    CHECK(menu_host_route::no_private_members(archive_transfer));
     const auto archive_manifest=describe(profile,world,*archive_campaign,base);CHECK(archive_manifest);
     auto archived_a=personal::bind_guest(profile,*archive_campaign,{331,332});
     auto archived_b=personal::bind_guest(profile,*archive_campaign,{333,334});CHECK(archived_a&&archived_b);
@@ -201,6 +203,10 @@ int main(){
     // Deliberately inject only fixture metadata to exercise private lookup
     // with an already absent disposable transfer pair; never activate/load.
     const auto archive_dir=archive::directory(archive_transfer,true);CHECK(archive_dir);
+    // Loss of the personal root must not turn a previously enrolled group
+    // into the initial single-player host path (even an interrupted archive).
+    CHECK(!fs::exists(archive_parent/"oxrmp-personal-v1"));
+    CHECK(!menu_host_route::no_private_members(archive_transfer));
     const auto archive_leaf=archive::name(receipt.image);CHECK(archive::receipt_name(archive_leaf));
     const auto abandoned=archive::receipt_stage(*archive_dir,archive_leaf,0);
     const auto interrupted_next=archive::receipt_stage(*archive_dir,archive_leaf,1);

@@ -21,7 +21,7 @@ require(client,'now-started>=ct::hard_timeout&&!checkpoint_native_guest_continua
         '!checkpoint_native.current(now)','!checkpoint_load.current(now,true)','!checkpoint_context_hold.current(now,true)',
         '!checkpoint_motion_guest_open(now)','!checkpoint_guest_actor_open(now)','checkpoint_live&&checkpoint_live->live()')
 host=section('void flush_checkpoint_transfer(','bool service_checkpoint_transfer(') if wire.find('bool service_checkpoint_transfer(')>wire.find('void flush_checkpoint_transfer(') else wire[wire.index('void flush_checkpoint_transfer('):]
-host_current=section('bool checkpoint_host_row_current(','bool service_checkpoint_transfer(')
+host_current=section('bool checkpoint_host_row_current(','void checkpoint_reap_expired_host_rows(')
 require(host_current,'now-row.started>=ct::hard_timeout&&!checkpoint_native_host_continuation(peer,row,now)',
         'checkpoint_source_current()','!row.native.current(now)','!checkpoint_motion_host_open(row,now)',
         '!checkpoint_pending_link_open(row,now)','!checkpoint_actor_row_open(row,now)','!row.context_hold.current(now,false)',
@@ -80,4 +80,15 @@ for token in ('ct::selected_timeout','ct::idle_timeout','ct::hard_timeout','now<
     assert token in gate,token
 for token in ('row.activity=','row.started=','at.store','heartbeat='):
     assert token not in gate,token
+# Free a stale row before the next handshake is processed; keep the exact
+# three-member bound and authenticate a replacement normally.
+reap=section('void checkpoint_reap_expired_host_rows(','bool service_checkpoint_transfer(')
+require(reap,'checkpoint_peers.begin()','auto current=it++','!checkpoint_host_row_current(peer,current->second,now)','checkpoint_drop(peer)')
+assert 'checkpoint_host_grant' not in reap and 'checkpoint_revoke' not in reap and 'reserve_checkpoint_member' not in reap
+dispatch=section('bool service_checkpoint_transfer(','bool flush_checkpoint_pending_link(')
+require(dispatch,'!checkpoint_peer_address(e.peer)','checkpoint_peers.size()>=bootstrap::max_managed_guests')
+attached=wire[wire.index('void poll_attached_checkpoint_transfer()'):]
+assert attached.index('checkpoint_reap_expired_host_rows(Clock::now())')<attached.index('enet_host_service(checkpoint_listener')
+standalone=(root/'net/src/endpoint.cpp').read_text().split('std::vector<Message> Endpoint::poll()',1)[1]
+assert standalone.index('if(p_->server)p_->checkpoint_reap_expired_host_rows(poll_at)')<standalone.index('enet_host_service(p_->host,&checkpoint_event')
 print('CHECKPOINT_NATIVE_ENDURANCE_SOURCE_OK long active native role only; exact socket/credential/receipt/role/ACK fences retained; pending deadlines unchanged')

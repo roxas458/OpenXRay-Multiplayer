@@ -489,16 +489,15 @@ native_guest_action::Outcome remote_pm_discharge(Row& r,const personal::State& b
 // Host chose the recipient through the ORIGINAL stock inventory context
 // menu. Require both real native body and a clear actual two-metre path;
 // do not consult a rendered peer marker or accept a remote target ID.
-bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Kind kind){
-    if(!managed_supply::world_pickup::host_transfer_supported(kind)||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
+bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Kind kind,std::optional<personal::OutfitSection> outfit){
+    if(!managed_supply::world_pickup::host_transfer_supported(kind)||!managed_supply::world_pickup::valid_host_transfer_outfit(kind,outfit)||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
        !acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return false;
     auto& active=*r.managed->remote_active;if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt)return false;
     const auto state=remote_inventory_capture(r,step,require_frame);
     if(!state||state->native_worn||
        ((kind==personal::Kind::echo||kind==personal::Kind::medusa)?!remote_artifact_pickup_ready(r,*state,step,kind):!remote_inventory_mutation_ready(r,*state,step)))return false;
-    const auto outfit=managed_supply::world_pickup::host_transfer_outfit(kind);
-    if(outfit){
-        const auto recipe=managed_supply::jacket_native::config(*outfit);
+    if(kind==personal::Kind::jacket){
+        const auto recipe=managed_supply::jacket_native::config(outfit);
         if(!recipe||!managed_supply::jacket_native::mesh_exists(*recipe)||
            !active.custody.sunrise_pickup_source(r.managed->role_life.mark(),*state))return false;
     }
@@ -525,14 +524,14 @@ void remote_host_transfer_begin(Row& r,u64 step){
     const auto deny=[&]{remote_host_transfer_notice(intent.russian,false);};
     if(managed_action_now()>intent.expires||!r.managed->role_life.mark().same(intent.role)||!r.managed->ruck->pickup_bag().same(intent.bag)||
        endpoint_.checkpoint_native_member_slot(r.lease,r.member)!=std::optional<std::uint8_t>{intent.slot}||
-       !remote_host_transfer_target(r,step,true,intent.kind)||!remote_inventory_peers(r,step)){deny();return;}
+       !remote_host_transfer_target(r,step,true,intent.kind,intent.outfit)||!remote_inventory_peers(r,step)){deny();return;}
     auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(intent.item));auto* item=obj?smart_cast<CInventoryItem*>(obj):nullptr;
     const auto before=remote_inventory_capture(r,step);auto& bag=*r.managed->ruck;
-    const auto outfit=wp::host_transfer_outfit(intent.kind);
+    const auto outfit=intent.outfit;
     if(!obj||!item||obj->spawn_time()!=intent.spawned||!native::handoff_same_item(intent.item,intent.cookie)||!before||
-       ground_native::host_ruck_transfer_source(*item)!=std::optional<personal::Kind>{intent.kind}||!bag.can_pickup(*before,[&](const auto& e){return exact_supply(r,e);},intent.kind,{},outfit)){deny();return;}
+       ground_native::host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit}}||!bag.can_pickup(*before,[&](const auto& e){return exact_supply(r,e);},intent.kind,{},outfit)){deny();return;}
     try{
-        const auto key=ground_native::begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind);
+        const auto key=ground_native::begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit);
         if(!key){if(!wp::journal().blocked()){deny();return;}wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);return;}
         if(!key->host_ruck||key->kind!=intent.kind||key->outfit!=outfit||!key->bag.same(intent.bag)||key->id!=intent.item){wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);return;}
         active.inventory_pickup.emplace(RemoteActive::InventoryPickup{*key,*before,intent.russian});
@@ -607,13 +606,13 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             if(key.ammo){value.native_ammo_pickup=personal::ammo_type(*key.ammo);value.native_ammo_count=key.ammo->count;}
             if(!na::valid(value))return fault();active.inventory_pickup.reset();active.inventory_receipt=value;return true;
         }
-        if(key.outfit){
+        if(key.outfit||(key.kind==personal::Kind::jacket&&key.host_ruck&&!key.host_ruck->parent)){
             const auto actual=bag.capture([&](const auto& e){return exact_supply(r,e);});const auto others=remote_inventory_peers(r,step);
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others)||
                !wp::journal().credited(key,wp::Clock::now()))return fault();
             const bool corpse=key.host_ruck&&key.host_ruck->parent;
             const bool host_menu=key.host_ruck&&!key.host_ruck->parent;
-            if(!(host_menu?active.custody.note_sunrise_host_ruck_pickup(mark,key,*current,*actual):
+            if(!(host_menu?active.custody.note_host_ruck_jacket_pickup(mark,key,*current,*actual):
                 corpse?active.custody.note_sunrise_corpse_pickup(mark,key,*current,*actual):active.custody.note_sunrise_pickup(mark,key,*current,*actual)))return fault();
             const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
             if(host_menu){const bool ru=active.inventory_pickup->russian;active.inventory_pickup.reset();remote_host_transfer_notice(ru,true);return true;}

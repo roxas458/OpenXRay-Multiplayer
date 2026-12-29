@@ -13,6 +13,13 @@ int main(){
     deny=idle;deny.no_script=false;CHECK(!observe(deny,view,center,.8,target,open));
     deny=idle;deny.hostile=false;CHECK(!observe(deny,view,center,.8,target,open));
     deny=idle;deny.exact_body=false;CHECK(!observe(deny,view,center,.8,target,open));
+    // A native direct-class stalker and script alias both retain the
+    // stock actor already visible to them, including the hostile sight case.
+    auto occupied=idle;occupied.primary_visible=true;
+    CHECK(!observe(occupied,view,center,.8,target,open));
+    CHECK(!observe(occupied,view,center,.8,target,open,Purpose::stock_sight));
+    CHECK(rays==1&&blocks==1); // no speculative guest ray while occupied
+
     CHECK(!observe(idle,view,{0,1,-6},.8,target,open)); // behind real eye
     CHECK(!observe(idle,view,{40,1,6},.8,target,open)&&rays==1&&blocks==1);
     CHECK(!observe(idle,view,center,.8,[](const Ray&)->std::optional<double>{return {};},open));

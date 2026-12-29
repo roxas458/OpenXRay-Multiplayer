@@ -44,6 +44,6 @@ ordered(gadget,"void lamp_profile(","omni_color_r2","omni_range_r2","IRender_Lig
 ordered(gadget,"if(type_!=Gadget::torch||!on||!budget){dark();return;}",
         "lamp_profile(*k)","lamp_frame(emitter,look","fill_position.mad(emitter.i,-.2f)","fill_position.mad(emitter.j,.1f)",
         "fill_position.mad(emitter.k,-.1f)","omni_->set_position(fill_position)","omni_->set_rotation(dir,right)","omni_->set_active(true)")
-assert "capability=0x4f435039u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
-assert '"OXRMP-REMOTE-MEMBER-OCP9-v1"' in read("core/src/remote_member_auth.cpp")
+assert "capability=0x4f435041u" in read("core/include/oxrmp/checkpoint_transfer.hpp")
+assert '"OXRMP-REMOTE-MEMBER-OCPA-v1"' in read("core/src/remote_member_auth.cpp")
 print("CHECKPOINT_NATIVE_GADGETS_SOURCE_OK exact native host torch/active Echo ownership, same-image mount/beam witness and local-only renderer")

@@ -24,13 +24,18 @@ for token in ('scan.local_scan_complete','scan.epoch!=epoch','scan.level!=native
 direct=native.split('std::uint64_t current_incarnation(',1)[1].split('CStalkerActionNoALife* idle_action(',1)[0]
 assert 'source.owns(obj,stalker)' in direct and 'canonical_incarnation(obj,stalker,source,observed_epoch)' in direct
 alias=native.split('std::uint64_t stalker_sight_incarnation(',1)[1].split('bool relation_current(',1)[0]
-ordered(alias,'current_incarnation(npc,true,source,observed_epoch)','purpose!=policy::Purpose::stock_sight',
+ordered(alias,'!npc.memory().visual().enabled()||npc.memory().visual().visible_right_now(g_actor)','purpose==policy::Purpose::stock_sight&&','npc.animation_movement_controlled()||!npc.getVisible()||!npc.Visual()||!npc.GetCForm()','current_incarnation(npc,true,source,observed_epoch)','purpose!=policy::Purpose::stock_sight',
         'typeid(npc)!=typeid(CAI_Stalker)','npc.GetClassId()!=xray::make_clsid("AI_STL_S")',
-        'idle(npc,purpose)','npc.animation_movement_controlled()','npc.getVisible()',
+        'idle(npc,purpose)',
         'dynamic_cast<const CSE_ALifeHumanStalker*>','entity->m_tClassID!=npc.GetClassId()',
         'entity->owner!=&source.local','entity->m_bALifeControl','entity->m_bOnline',
         'source.sim.objects().object(npc.ID(),true)!=entity','census_entity(*entity,AgentKind::stalker)',
-        'npc.memory().visual().visible_right_now(g_actor)','canonical_incarnation(npc,true,source,observed_epoch)')
+        'canonical_incarnation(npc,true,source,observed_epoch)')
+# Both stock factory branches preserve the same actual current host
+# visibility result, before returning even the direct inherited birth.
+memory=stock('xrGame/visual_memory_manager.cpp').split('bool CVisualMemoryManager::visible_right_now(',1)[1]
+ordered(memory,'if (!m_objects)','should_ignore_object(game_object)','object_id(game_object)',
+        'visible(mask())','m_level_time < m_last_update_time')
 attention=native.split('std::optional<policy::Vec> attention(',1)[1].split('bool owned_threat(',1)[0]
 assert 'stalker_sight_incarnation(npc,*source,purpose,frame.epoch)' in attention and 'IdleFacts facts{allowed_world(),incarnation!=0' in attention
 look=native.split('bool cohort_stalker_sight(',1)[1].split('bool look_current(',1)[0]

@@ -205,15 +205,15 @@ CSE_ALifeItem* host_ruck_medusa(CInventoryItem& item,CSE_ALifeCreatureActor& act
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
-// Exact original spare Sunrise only (no general inventory outfit or
-// upgrade conversion). Both stock forms have pristine condition and all
-// native protection, attachment, section and script characteristics.
-CSE_ALifeItem* host_ruck_sunrise(CInventoryItem& item,CSE_ALifeCreatureActor& actor){
+// Exact original spare novice or Sunrise, not arbitrary outfit/upgrade
+// conversion. Both stock forms require pristine condition and all native
+// protection, attachment, section and script characteristics.
+CSE_ALifeItem* host_ruck_outfit(CInventoryItem& item,CSE_ALifeCreatureActor& actor,std::optional<personal::OutfitSection> variant){
     using namespace managed_supply;
-    const auto* section=jacket_recipe::sunrise_section;
-    if(host_ruck_anchor()!=&actor||!g_actor||g_actor->IsTrading()||!g_actor->OXRMP_EmptyItemDropCallback()||
+    const auto* section=jacket_recipe::section_for(variant);
+    if(!section||host_ruck_anchor()!=&actor||!g_actor||g_actor->IsTrading()||!g_actor->OXRMP_EmptyItemDropCallback()||
        g_actor->OXRMP_StockMayAttach(shared_str(section)))return nullptr;
-    auto& obj=item.object();auto& inv=g_actor->inventory();const auto id=obj.ID();const auto config=jacket_native::config(personal::OutfitSection::sunrise);
+    auto& obj=item.object();auto& inv=g_actor->inventory();const auto id=obj.ID();const auto config=jacket_native::config(variant);
     const bool cop=config&&config->class_id==xray::make_clsid("E_STLK  ");
     if(!config||typeid(obj)!=typeid(CStalkerOutfit)||!obj.Local()||!obj.is_spawned()||!obj.getReady()||
        obj.getDestroy()||obj.object_removed()||obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=g_actor||!obj.Visual()||
@@ -253,41 +253,47 @@ bool host_ruck_after_server(const pickup::Key& key){
     return current&&current->money==source.money&&current->server_money==source.server_money&&current->remaining==source.remaining;
 }
 }
-std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem& item)noexcept{
+std::optional<pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem& item)noexcept{
     try{
         if(!host_ruck_write_available())return {};
         auto* anchor=host_ruck_anchor();const auto* section=item.object().cNameSect().c_str();if(!anchor||!section)return {};
         for(const auto& row:resident_inventory::supply_recipes)if(!std::strcmp(section,row.section)){
             if(!host_ruck_supply(item,*anchor,row.kind)||!host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))return {};
-            return row.kind;
+            return pickup::HostTransferItem{row.kind};
         }
         if(!std::strcmp(section,managed_supply::echo_recipe::section)&&host_ruck_echo(item,*anchor)&&
            host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
-            return personal::Kind::echo;
+            return pickup::HostTransferItem{personal::Kind::echo};
         if(!std::strcmp(section,managed_supply::medusa_recipe::section)&&host_ruck_medusa(item,*anchor)&&
            host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
-            return personal::Kind::medusa;
-        if(!std::strcmp(section,managed_supply::jacket_recipe::sunrise_section)&&host_ruck_sunrise(item,*anchor)&&
-           host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
-            return personal::Kind::jacket;
+            return pickup::HostTransferItem{personal::Kind::medusa};
+        // Exact section selected from the actual original menu item, then
+        // independently proved again at debit. Do not infer novice merely
+        // because a candidate is not the Sunrise section.
+        for(const auto variant:{std::optional<personal::OutfitSection>{},std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}}){
+            const auto* name=managed_supply::jacket_recipe::section_for(variant);
+            if(name&&!std::strcmp(section,name)&&host_ruck_outfit(item,*anchor,variant)&&
+               host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
+                return pickup::HostTransferItem{personal::Kind::jacket,variant};
+        }
         return {};
     }catch(...){return {};}
 }
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind)noexcept{
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit)noexcept{
     try{
-        if(!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
+        if(!pickup::host_transfer_supported(kind)||!pickup::valid_host_transfer_outfit(kind,outfit)||!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &recipient==g_actor||!recipient.g_Alive()||!g_actor||!psNET_direct_connect||!OnServer())return {};
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
-        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):kind==personal::Kind::medusa?host_ruck_medusa(item,*actor):kind==personal::Kind::jacket?host_ruck_sunrise(item,*actor):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
+        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):kind==personal::Kind::medusa?host_ruck_medusa(item,*actor):kind==personal::Kind::jacket?host_ruck_outfit(item,*actor,outfit):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
         auto& obj=item.object();auto roster=host_ruck_roster(*actor,obj.ID(),static_cast<const CGameObject*>(&obj),false);if(!roster)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(e),
             obj.ID(),e->m_tGraphID,bag,0,kind};
         source.host_ruck=std::make_shared<const pickup::HostRuck>(std::move(*roster));
         source.cop_gear_alias=kind==personal::Kind::echo&&obj.GetClassId()==xray::make_clsid("DET_SIMP")||
             (kind==personal::Kind::jacket&&obj.GetClassId()==xray::make_clsid("E_STLK  "));
-        source.outfit=pickup::host_transfer_outfit(kind);
+        source.outfit=outfit;
         const auto key=pickup::journal().begin_host_ruck(source,pickup::Clock::now());if(!key)return {};
         // Stock server first removes the exact actual CSE and its parent
         // child row; stock local reject/DropItem and net_Destroy follow.
@@ -446,6 +452,6 @@ bool finish_host_supply_credit(const HostCreditKey&)noexcept{return false;}
 std::optional<HostCreditPlan> prepare_host_supply_credit(CActor&,lifetime::Mark,personal::Kind)noexcept{return {};}
 HostCreditBegin begin_host_supply_credit(CActor&,const HostCreditPlan&)noexcept{return {};}
 HostCreditStatus poll_host_supply_credit(const HostCreditKey&)noexcept{return HostCreditStatus::recovery;}
-std::optional<personal::Kind> host_ruck_transfer_source(CInventoryItem&)noexcept{return {};}
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark,personal::Kind)noexcept{return {};}
+std::optional<pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem&)noexcept{return {};}
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark,personal::Kind,std::optional<personal::OutfitSection>)noexcept{return {};}
 #endif

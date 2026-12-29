@@ -36,7 +36,7 @@ registry=read(a+"remote_inventory_registry.inc")
 ordered(registry,"jacket_native::config(personal::OutfitSection::sunrise)","value.jacket_pickup_available",
         "sunrise_pickup_source","remote_inventory_pickup_begin","OutfitSection::sunrise","bag.can_pickup",
         "begin_pickup(*r.participant->actor_,mark,kind,{},outfit)","key->outfit!=outfit","remote_inventory_pickup_step",
-        "grant_removed_supply","if(key.outfit)","bag.capture","same_independent_equipment_peers","journal().credited",
+        "grant_removed_supply","if(key.outfit||(key.kind==personal::Kind::jacket&&key.host_ruck&&!key.host_ruck->parent))","bag.capture","same_independent_equipment_peers","journal().credited",
         "note_sunrise_pickup","remote_inventory_capture","native_jacket_pickup=true")
 handoff=read(a+"managed_supply_checkpoint.hpp")
 ordered(handoff,"sunrise_pickup_source","note_sunrise_pickup","world_pickup::project(before,key)",

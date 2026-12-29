@@ -67,7 +67,7 @@ bool send(ENetPeer* peer,const Message& m) { return send_bytes(peer,encode(m),wi
 // oldest unresolved command, including rows ACKed out of order. Counting
 // only sent bytes or unsent nodes can fill the receiver's 64 KiB waiting-data
 // limit and prevent the very missing command from arriving.
-enum class ReliableUse { mixed_gameplay, isolated_checkpoint_image };
+enum class ReliableUse { mixed_gameplay, isolated_checkpoint_image, native_proof };
 bool bulk_room(const ENetPeer* peer,std::size_t encoded,ReliableUse use=ReliableUse::mixed_gameplay) {
     if(!peer||!peer->channelCount||!peer->channels||peer->mtu<=64||!encoded)return false;
     const auto tail=peer->channels[0].outgoingReliableSequenceNumber;
@@ -84,9 +84,12 @@ bool bulk_room(const ENetPeer* peer,std::size_t encoded,ReliableUse use=Reliable
     // During the authenticated image phase only, this dedicated peer cannot
     // receive gameplay/presentation. A larger window helps high-RTT guests
     // transfer a full save within the unchanged preflight deadline. Keep
-    // 16 KiB of the 64 KiB receive budget free even in this isolated phase;
-    // all other sends retain their original 32 KiB reservation.
-    const std::size_t span_bytes=(use==ReliableUse::isolated_checkpoint_image?48u:32u)*1024u;
+    // 16 KiB of the 64 KiB receive budget free even in this isolated phase.
+    // Small native receipt/heartbeat packets may use a bounded 8 KiB part
+    // of the normal reserve. This does not bypass reliable ordering, grant
+    // freshness, or any authentication. Mixed gameplay stays at 32 KiB.
+    const std::size_t span_bytes=(use==ReliableUse::isolated_checkpoint_image?48u:
+        use==ReliableUse::native_proof&&encoded<=512u?40u:32u)*1024u;
     const std::size_t limit=span_bytes/peer->mtu;
     const std::size_t payload=peer->mtu-64u; // conservative ENet command/header allowance
     const std::size_t commands=1+(encoded-1)/payload;
@@ -908,6 +911,7 @@ std::vector<Message> Endpoint::poll() {
     const auto poll_at=Clock::now();
     if(p_->checkpoint_only){
         if(!p_->server&&!p_->checkpoint_client_current(poll_at)){close();return {};}
+        if(p_->server)p_->checkpoint_reap_expired_host_rows(poll_at);
         ENetEvent checkpoint_event{};
         for(unsigned budget=0;budget<64;++budget){
             const auto rc=enet_host_service(p_->host,&checkpoint_event,0);

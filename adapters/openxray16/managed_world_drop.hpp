@@ -151,13 +151,18 @@ using world_drop::Clock;using world_drop::Status;
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 // Source-specific actor0 inventory menu transfer permits only reviewed
-// ordinary supplies, exact pristine passive Echo, ordinary Medusa or
-// the original single Sunrise section. A jacket kind is never enough to
-// identify or create an arbitrary host outfit: the selector is fixed here.
+// ordinary supplies, exact pristine passive Echo, ordinary Medusa or one
+// of the two closed original outfit sections. None for a jacket means the
+// existing novice outfit recipe, never a generic alias for other suits.
 inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket;}
-inline std::optional<personal::OutfitSection> host_transfer_outfit(personal::Kind kind)noexcept{
-    return kind==personal::Kind::jacket?std::optional<personal::OutfitSection>{personal::OutfitSection::sunrise}:std::nullopt;
+inline bool valid_host_transfer_outfit(personal::Kind kind,std::optional<personal::OutfitSection> outfit)noexcept{
+    return !outfit||(kind==personal::Kind::jacket&&*outfit==personal::OutfitSection::sunrise);
 }
+struct HostTransferItem {
+    personal::Kind kind{};std::optional<personal::OutfitSection> outfit{};
+    bool operator==(const HostTransferItem& other)const noexcept{return kind==other.kind&&outfit==other.outfit;}
+    bool operator!=(const HostTransferItem& other)const noexcept{return !(*this==other);}
+};
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
 // A box source is a real, ordinary registered stock parent; it is not a
@@ -471,7 +476,7 @@ public:
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
             if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::jacket)||
-               k.outfit!=host_transfer_outfit(k.kind)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
+               !valid_host_transfer_outfit(k.kind,k.outfit)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}

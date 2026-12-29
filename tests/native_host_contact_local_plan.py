@@ -15,6 +15,7 @@ for src in (pack,launch):
     for flag in fixture.GAME_DEFINES+(fixture.BODY_DEFINE,fixture.CONTACT_DEFINE):assert flag in src,flag
     for flag in fixture.PHYSICS_DEFINES+(fixture.CONTACT_DEFINE,):assert flag in src,flag
 assert 'NATIVE-GUEST-FIXTURE.json' not in pack and 'Zip' not in pack
+assert "'docs/native-vanilla-playtest-ru.md'" in pack, 'Matched kit must include the separate-PC game-menu guide, not only the old lab launcher'
 assert "'OXRMP_HOST_NATIVE_MANAGED_MOTION_FIXTURE'" in launch and "'OXRMP_LOCAL_MANAGED_GUEST'" in launch
 assert "'managed-'+$inventory" in launch and 'Assert-OxrFixtureCopies' in launch
 assert '127.0.0.1' in launch and 'Initialize-OxrParty' in launch and 'Read-OxrParty' in launch

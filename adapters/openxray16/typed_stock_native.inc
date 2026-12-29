@@ -160,17 +160,24 @@ bool script_read_window(const Scope& s){
         remote_dialogue_receipt->live()&&remote_dialogue_receipt->side()==checkpoint_transfer::NativeSide::host&&
         observer_action::same(remote_dialogue_receipt->member(),s.member);
 }
-bool registered_colonel(CGameObject& npc,CInventoryOwner& owner){
-    if(typeid(npc)!=typeid(CAI_Stalker)||!g_pGameLevel||!Level().name().c_str()||Level().name()!="pripyat"||
-       !pSettings||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return false;
+std::optional<script_dialogue::Person> registered_story_person(CGameObject& npc,CInventoryOwner& owner){
+    if(typeid(npc)!=typeid(CAI_Stalker)||!g_pGameLevel||!Level().name().c_str()||
+       !pSettings||!GEnv.ScriptEngine||GEnv.ScriptEngine->current_thread())return {};
     const auto profile=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=owner.CharacterInfo().Community().id();
-    const auto key=script_dialogue::colonel;
-    if(!profile.c_str()||profile!=key||!faction.c_str()||faction!="army"||npc.cNameSect()!=key||
-       !pSettings->line_exist(key,"story_id")||!pSettings->line_exist(key,"character_profile"))return false;
-    const auto* id=pSettings->r_string(key,"story_id"),*character=pSettings->r_string(key,"character_profile");
-    namespace registry=stock_story_life_condition::contact_trace;
-    return id&&character&&!std::strcmp(id,key)&&!std::strcmp(character,key)&&
-        registry::observe_registered_pair(GEnv.ScriptEngine->lua(),key,npc.ID(),true)==registry::Pair::matched;
+    const auto section=npc.cNameSect();
+    if(!profile.c_str()||!faction.c_str()||!section.c_str())return {};
+    for(const auto& row:script_dialogue::rules){
+        const auto key=row.key;
+        if(std::strcmp(profile.c_str(),key)||std::strcmp(section.c_str(),key)||std::strcmp(faction.c_str(),row.faction)||
+           std::strcmp(Level().name().c_str(),row.level)||
+           !pSettings->line_exist(key,"story_id")||!pSettings->line_exist(key,"character_profile"))continue;
+        const auto* id=pSettings->r_string(key,"story_id"),*character=pSettings->r_string(key,"character_profile");
+        namespace registry=stock_story_life_condition::contact_trace;
+        if(!id||!character||std::strcmp(id,key)||std::strcmp(character,key)||
+           registry::observe_registered_pair(GEnv.ScriptEngine->lua(),key,npc.ID(),true)!=registry::Pair::matched)return {};
+        return row.person;
+    }
+    return {};
 }
 std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Scope& s,bool allow_registry=false){
     if(!oxrmp::native::agent_scan_verified()||!g_pGamePersistent||!Level().Server||!g_ai_space||!ai().get_alife()||a.IsTalking())return {};
@@ -228,9 +235,10 @@ std::optional<Contact> contact(CActor& a,const stock_quest::Context& c,const Sco
             if(!allow_registry||!script_read_window(s)||a.Position().distance_to_sqr(npc->Position())>4.f)continue;
             collide::rq_result ray{};
             if(!Level().ObjectSpace.RayPick(eye.origin,eye.direction,3.f,collide::rqtBoth,ray,&a)||
-               ray.O!=npc||!std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f||!registered_colonel(*npc,*owner))continue;
+               ray.O!=npc||!std::isfinite(ray.range)||ray.range<0.f||ray.range>3.f)continue;
+            const auto person=registered_story_person(*npc,*owner);if(!person)continue;
             if(hit)return {};
-            hit=Contact{npc,owner,agent,script_dialogue::Person::kovalsky};continue;
+            hit=Contact{npc,owner,agent,*person};continue;
         }
         unsigned matches=0;for(u32 i=0;i<count;++i){const auto* o=smart_cast<CGameObject*>(objects.o_get_by_iterator(i));if(o&&o->getReady()&&!o->getDestroy()&&o->story_id()==npc->story_id())++matches;}
         if(matches!=1||hit)return {};
@@ -1277,21 +1285,48 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         if(!actual.c_str()||!stock_pripyat_start::topic(actual.c_str()))return {};
         return std::string(actual.c_str());
     };
-    // A remote guest must not skip the stock AI-selected introduction. In
-    // this first registry lane only the ordinary original greeting is safe:
-    // any override, dynamic scene, mandatory quest start or effect refuses.
-    const auto simple_opening=[&]()->std::optional<std::string>{
-        if(contact_match->script!=script_dialogue::Person::kovalsky||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
+    // A remote guest must not skip the stock AI-selected introduction.
+    // These exact original graphs have a unique terminal greeting under
+    // canonical info and level reads. Any selected effect or unknown
+    // mandatory story override refuses the entire visit.
+    const auto simple_opening=[&]()->std::optional<std::pair<std::string,std::string>>{
+        const auto* rule=script_dialogue::rule(contact_match->script);
+        if(!rule||!script_read_window(*s)||!stock_story_queue_idle(*g_actor))return {};
         auto* npc=dynamic_cast<CAI_Stalker*>(contact_match->object);
-        if(!npc||npc->GetStartDialog()!=script_dialogue::greeting)return {};
-        const auto* source=unique<CPhraseDialog>(script_dialogue::greeting);if(!source||!source->_xml)return {};
+        if(!npc||npc->GetStartDialog()!=rule->start)return {};
+        const auto* source=unique<CPhraseDialog>(rule->start);if(!source||!source->_xml)return {};
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
-        const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),script_dialogue::greeting);
-        if(!graph||!sd::colonel_plain_greeting(*graph))return {};
-        CPhraseDialog actual;actual.Load(script_dialogue::greeting);if(!metadata::loaded_graph(actual,*graph))return {};
-        const auto translated=StringTable().translate(graph->get("0")->text.c_str());
+        const auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),rule->start);
+        if(!graph||!sd::registry_start_graph(*graph))return {};
+        CPhraseDialog actual;actual.Load(rule->start);if(!metadata::loaded_graph(actual,*graph))return {};
+        sd::InfoReads reads;std::set<std::string> eligible;
+        std::map<std::string,bool> world;
+        for(const auto& n:graph->nodes){
+            bool pass=true;
+            for(const auto& flag:n.have){const auto value=sd::info_predicate(*known,reads,flag,true);if(!value)return {};pass=pass&&*value;}
+            for(const auto& flag:n.lacks){const auto value=sd::info_predicate(*known,reads,flag,false);if(!value)return {};pass=pass&&*value;}
+            for(const auto& callback:n.conditions){
+                auto found=world.find(callback);
+                if(found==world.end()){
+                    const auto checked=stock_level_condition::review(GEnv.ScriptEngine->lua(),callback,rule->level);
+                    if(!checked)return {};found=world.emplace(callback,checked->passed).first;
+                }
+                pass=pass&&found->second;
+            }
+            if(pass)eligible.insert(n.id);
+        }
+        const auto* chosen=graph->get("0");
+        for(unsigned hops=0;hops<3&&chosen&&chosen->text.empty();++hops){
+            const sd::Node* next=nullptr;
+            for(const auto& id:chosen->next)if(eligible.count(id)){if(next)return {};next=graph->get(id);}
+            chosen=next;
+        }
+        if(!chosen||!eligible.count(chosen->id)||chosen->text.empty()||!chosen->next.empty()||
+           sd::info_effect(*chosen)||!chosen->action.empty()||chosen->finalizer)return {};
+        const auto translated=StringTable().translate(chosen->text.c_str());
         const auto line=dialogue_view::opening_label(translated.c_str(),dialogue_hud::russian());
-        return valid_dialogue_label(line,native_guest_dialogue::opening_text_max)?std::optional<std::string>(line):std::nullopt;
+        if(!valid_dialogue_label(line,native_guest_dialogue::opening_text_max))return {};
+        return std::make_pair(chosen->id,line);
     };
     const auto registry_opening=simple_opening();
     if(contact_match->script!=script_dialogue::Person::none&&!registry_opening)return {};
@@ -1342,7 +1377,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
         auto& xml=*source->_xml;RestoreXmlRoot restore{xml,xml.GetLocalRoot()};
         auto graph=metadata::dialogue_graph_xml(xml,xml.NavigateToNode(xml.GetRoot(),"dialog",source->pos_in_file),name.c_str());
         if(!graph)continue;
-        if(proof.script!=script_dialogue::Person::none&&!sd::colonel_read_only_topic(*graph))continue;
+        if(proof.script!=script_dialogue::Person::none&&!sd::registry_read_only_topic(proof.script,*graph))continue;
         if(stock_pripyat_start::topic(graph->id)&&(!start||*start!=graph->id||evacuation_greeting_complete))continue;
         if(graph->id==stock_pripyat_start::evacuation_ready&&!evacuation_greeting_complete)continue;
         if(const auto* rule=sd::flag_closing_rule(graph->id)){
@@ -1613,7 +1648,7 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
     // The only opening image originates in a verified current stock
     // NPC-start graph, after both actual contact/owner and canonical info
     // rechecks. Ordinary actor menu topics have no injected introduction.
-    if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=*registry_opening;}
+    if(registry_opening){if(simple_opening()!=registry_opening)return {};result->opening=registry_opening->second;}
     else if(evacuation_greeting_complete)result->opening=std::move(passive_opening);
     else if(start){
         const auto key=sd::opening_text_key(result->frame);if(!key)return {};

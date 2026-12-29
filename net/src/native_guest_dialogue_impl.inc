@@ -41,8 +41,9 @@ std::optional<native_guest_role::Frame> dialogue_guest_ack(Clock::time_point now
 }
 bool dialogue_contact(const native_guest_dialogue::Contact& contact,Clock::time_point now)const{
     const auto a=campaign.agent(contact.agent);
+    const auto* person=script_dialogue::rule(contact.script);
     return a&&live_npc(contact.agent)&&a->story==contact.story&&
-        (!native_guest_dialogue::script_only(contact)||(contact.script==script_dialogue::Person::kovalsky&&a->kind==AgentKind::stalker&&a->section==section_id(script_dialogue::colonel)))&&a->level==level()&&a->life==AgentLife::alive&&
+        (!native_guest_dialogue::script_only(contact)||(person&&a->kind==AgentKind::stalker&&a->section==section_id(person->key)))&&a->level==level()&&a->life==AgentLife::alive&&
         agent_roster_sampled!=Clock::time_point{}&&now-agent_roster_sampled<std::chrono::seconds(3)&&agent_roster_host.complete;
 }
 void dialogue_expire(Probe& p,Clock::time_point now){

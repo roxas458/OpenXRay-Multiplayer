@@ -249,12 +249,12 @@ public:
         if(row==audited.items.end()||row->native_outfit!=key.outfit||!jacket_recipe::owned_item(*row))return false;
         jacket_expected_=*row;captured_=audited;return true;
     }
-    // Existing actor0 spare Sunrise, already removed via the real
+    // Existing actor0 spare original outfit, already removed via the real
     // stock owner roster and confirmed passive guest child. No worn
     // descriptor is transferred; a later equip has its own native audit.
-    bool note_sunrise_host_ruck_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
+    bool note_host_ruck_jacket_pickup(lifetime::Mark owner,const world_pickup::Key& key,const personal::State& before,const personal::State& audited){
         if(!sunrise_pickup_source(owner,before)||key.kind!=personal::Kind::jacket||
-           key.outfit!=personal::OutfitSection::sunrise||!key.serial||!key.bag.alive()||key.box||
+           !world_pickup::valid_host_transfer_outfit(key.kind,key.outfit)||!key.serial||!key.bag.alive()||key.box||
            !key.host_ruck||key.host_ruck->parent||!world_pickup::valid_host_ruck(*key.host_ruck)||
            !base_||!snapshot_live(*base_,owner,before))return false;
         const auto expected=world_pickup::project(before,key);if(!expected||!(*expected==audited))return false;

@@ -8,19 +8,19 @@ q=read('adapters/openxray16/typed_stock_quest.hpp');w=read('core/include/oxrmp/n
 r=read('adapters/openxray16/stock_story_life_native.hpp')
 for x in ('remote_dialogue_receipt->live()', 'observer_action::same(remote_dialogue_receipt->member(),s.member)',
           'registry::observe_registered_pair(GEnv.ScriptEngine->lua(),key,npc.ID(),true)',
-          'ray.O!=npc','npc->GetStartDialog()!=script_dialogue::greeting','metadata::loaded_graph(actual,*graph)',
+          'ray.O!=npc','npc->GetStartDialog()!=rule->start','metadata::loaded_graph(actual,*graph)',
           'simple_opening()!=registry_opening','fresh_contact->script!=contact_match->script',
-          'proof.script!=script_dialogue::Person::none&&!sd::colonel_read_only_topic(*graph)',
+          'proof.script!=script_dialogue::Person::none&&!sd::registry_read_only_topic(proof.script,*graph)',
           'bound.script!=script_dialogue::Person::none&&(step->quest||step->passive_close||step->resume)'):
     assert x in a,x
 assert 'script_dialogue::valid(s.story,s.script)' in q and 's.scope.script==script_dialogue::Person::none&&valid(s.scope)' in q
-assert 'a.script==b.script' in q and 'colonel_plain_greeting' in g and 'if(f.graph.id==script_dialogue::greeting)return false;' in g
+assert 'a.script==b.script' in q and 'colonel_plain_greeting' in g and 'if(registry_start_id(f.graph.id))return false;' in g
 assert all(x in r for x in ('pass!=2','if(named!=same)return 0','if(matches!=1)return 0','if(++seen>65534','lua_next(vm,table)'))
 assert 'if(script_only(o.contact)&&(o.wallet||o.status==Status::committed))return false' in w
 assert 'if(out.story==UINT32_MAX)' in w and 'if(script_only(o.contact))++size;' in w
 assert 'if(!nd::follows_request(request,before,result)||nd::script_only(result.contact)||' in read('net/src/native_guest_dialogue_impl.inc')
 assert 'nd::script_only(result.contact)&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f435039u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f435041u' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

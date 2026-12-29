@@ -33,3 +33,12 @@ assert 'private_loaded.clear(); // the confirmed native route' in native
 for forbidden in ['Store::update','StarterKit','join(','new CActor','Level().Server->Create','state.health=','state.outfit=']:
     assert forbidden not in travel, forbidden
 print('MENU_HOST_LOADED_GROUP_SOURCE_OK exact loaded stock owner, whole protected private roster, atomic old group to verified new key, no starter/profile overwrite or grouped travel gate bypass')
+# The explicit Continue guard alone does not cover subsequent stock quicksave,
+# manual/autosave and dormant travel. Every completed actual reader carries a
+# strong stock digest, and both capture/publication paths compare its archive.
+witness=(a/'pending_inventory_startup.hpp').read_text()
+order(witness,'struct LoadedCheckpoint','checkpoint_digest::Digest stock_image','class LoadedWitness','struct Pending','checkpoint_digest::Digest stock_image','bool begin','checkpoint_digest::sha256(bytes,n)','checkpoint_digest::valid(stock)','pending_=Pending','bool finish','pending->stock_image','LoadedCheckpoint> current')
+order(group,'inline bool archive_matches','remote_common_archive::continue_receipt_matches','s.reader.stock_image','s.reader.key')
+order(group,'class Capture','static std::optional<Capture> begin','load_closed_checkpoint','managed_group','archive_matches(actual,group.members)','bool seal','archive_matches(fresh,members_)','copy_closed_checkpoint')
+order(travel,'class Travel','bool source_current()','load_closed_checkpoint','same_members','archive_matches(source_,members_)','static std::optional<Travel> begin','managed_group','archive_matches(actual,group.members)','bool seal_arrival','!source_current()','store.copy_closed_checkpoint')
+order(route,'bool no_private_members','oxrmp-personal-v1','fs::file_type::not_found','remote_common_archive::missing_leaf','common-save-receipts-v1','class Run final')

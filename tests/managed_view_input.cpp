@@ -52,5 +52,32 @@ int main(){
     tap.key(ManagedViewInput::jump,true,at+milliseconds(400));CHECK(tap.sample(at+milliseconds(420))->jump);
     CHECK(tap.sample(at+milliseconds(425))->jump);
     tap.key(ManagedViewInput::jump,false,at+milliseconds(430));CHECK(!tap.sample(at+milliseconds(440))->jump);
+    // Actual remote frontend mirrors CoP accel (walk modifier), edge
+    // sprint, optional crouch toggle and multiple configured physical keys.
+    using K=ManagedViewInput;
+    ManagedViewInput stock(true);static_surface::ManagedMovementKeys<512> bindings;
+    stock.focus(true);CHECK(stock.activate({actor,role}));
+    CHECK(bindings.key(11,K::forward,true,stock)&&stock.sample()->pace==nm::Pace::run);
+    CHECK(bindings.key(12,K::run_left,true,stock)&&stock.sample()->pace==nm::Pace::walk);
+    CHECK(bindings.key(13,K::run_left,true,stock)&&bindings.release(12,stock)&&stock.sample()->pace==nm::Pace::walk);
+    CHECK(bindings.release(13,stock)&&stock.sample()->pace==nm::Pace::run);
+    CHECK(bindings.key(14,K::sprint,true,stock)&&stock.sample()->pace==nm::Pace::sprint);
+    CHECK(bindings.key(14,K::sprint,true,stock)&&stock.sample()->pace==nm::Pace::sprint); // repeat never toggles twice
+    CHECK(bindings.release(14,stock)&&stock.sample()->pace==nm::Pace::sprint); // original edge toggle
+    CHECK(bindings.key(14,K::sprint,true,stock)&&stock.sample()->pace==nm::Pace::run);
+    CHECK(bindings.release(14,stock)&&bindings.key(14,K::sprint,true,stock)&&stock.sample()->pace==nm::Pace::sprint);
+    CHECK(bindings.key(15,K::left,true,stock)&&stock.sample()->pace==nm::Pace::run);
+    CHECK(bindings.release(14,stock)&&bindings.release(15,stock)&&stock.sample()->pace==nm::Pace::run); // no phantom restart
+    CHECK(bindings.key(21,K::crouch_toggle,true,stock)&&bindings.release(21,stock)&&stock.sample()->crouch);
+    CHECK(bindings.key(21,K::crouch_toggle,true,stock)&&bindings.release(21,stock)&&!stock.sample()->crouch);
+    CHECK(bindings.key(31,K::forward,true,stock)&&bindings.key(11,K::right,false,stock)&&stock.sample()->axes.forward==100);
+    CHECK(bindings.release(31,stock)&&stock.sample()->axes.forward==0); // rebinding did not misrelease
+    CHECK(bindings.key(40,K::forward,true,stock)&&bindings.key(41,K::sprint,true,stock)&&stock.sample()->pace==nm::Pace::sprint);
+    stock.focus(false);CHECK(!stock.sample());stock.focus(true);CHECK(stock.activate({actor,role}));
+    CHECK(bindings.key(40,K::forward,true,stock)&&bindings.key(41,K::sprint,true,stock)&&stock.sample()->axes.forward==0);
+    CHECK(bindings.release(40,stock)&&bindings.release(41,stock)&&stock.sample()->pace==nm::Pace::run);
+    CHECK(bindings.key(40,K::forward,true,stock)&&stock.sample()->axes.forward==100);
+    CHECK(!bindings.key(-1,K::forward,true,stock)&&!bindings.key(512,K::forward,true,stock));
+
     std::cout<<"managed input starts only on exact current ACK; live held axes, no pregrant/late jump or role replay\n";
 }

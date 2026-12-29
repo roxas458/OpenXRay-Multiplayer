@@ -66,5 +66,6 @@ scene=read("adapters/openxray16/remote_checkpoint_scene_owner.inc")
 ordered(scene,"remote_bag_display::Page bag_page_","bag_focus(bool shown)","input_.focus(false)",
         "inventory_actions_.focus(false)","bag_page_.suspend()","subscribe_checkpoint_native_bag(*own)",
         "checkpoint_native_bag_view(*own)","const bool inventory_focus=input_active_","&&!bag_visible()",
-        "bag_page_.draw(font)","if(bag_press(key))return;","&&!bag_visible()")
+        "bag_page_.draw(font)","if(bag_press(key))return;","if(bag_visible()){bag_page_.move(x,y);return;}","if(movement_allowed())input_.mouse(x,y)")
+ordered(scene,"bool movement_allowed()const noexcept","&&!bag_visible()","&&!journal_.visible()")
 print("REMOTE_PRIVATE_BAG_VIEW_SOURCE_OK original atlas/labels, private authenticated rows only, native inventory key, read-only focus; stock actor menu unchanged")

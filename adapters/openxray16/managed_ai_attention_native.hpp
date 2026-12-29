@@ -164,18 +164,22 @@ bool idle(CAI_Stalker& npc,policy::Purpose purpose=policy::Purpose::hostile_acti
 // stock magazine fire has its separate stricter installed factory/body
 // provenance; neither gives a script entity generic mutation authority.
 std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::HostAgentSource& source,policy::Purpose purpose,std::uint64_t observed_epoch=0){
-    if(purpose==policy::Purpose::hostile_action&&npc.memory().visual().visible_right_now(g_actor))return 0;
+    // Identical stock primary priority for the direct factory and Lua
+    // alias, including read-only hostile head sight. Do this before the
+    // direct incarnation early return (and again in the final reborrow).
+    if(!npc.memory().visual().enabled()||npc.memory().visual().visible_right_now(g_actor))return 0;
+    if(purpose==policy::Purpose::stock_sight&&
+       (npc.animation_movement_controlled()||!npc.getVisible()||!npc.Visual()||!npc.GetCForm()))return 0;
     if(const auto direct=current_incarnation(npc,true,source,observed_epoch))return direct;
     if(purpose==policy::Purpose::hostile_action){
         // Keep the stock ordinary actor already visible to this NPC in
         // priority. This extension never creates an ordinary enemy link.
-        if(!idle(npc)||npc.memory().visual().visible_right_now(g_actor))return 0;
+        if(!idle(npc))return 0;
         return managed_npc_fire_stock::source_incarnation(npc,source,
             observed_epoch?observed_epoch:native::connection_epoch(),native::campaign_level());
     }
     if(purpose!=policy::Purpose::stock_sight||typeid(npc)!=typeid(CAI_Stalker)||
-       npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc,purpose)||npc.animation_movement_controlled()||
-       !npc.getVisible()||!npc.Visual()||!npc.GetCForm()||!npc.memory().visual().enabled())return 0;
+       npc.GetClassId()!=xray::make_clsid("AI_STL_S")||!idle(npc,purpose))return 0;
     const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(source.host.ID_to_entity(npc.ID()));
     if(!entity||entity->m_tClassID!=npc.GetClassId()||entity->owner!=&source.local||
        !entity->m_bALifeControl||!entity->m_bOnline||!entity->g_Alive()||
@@ -184,7 +188,6 @@ std::uint64_t stalker_sight_incarnation(CAI_Stalker& npc,const campaign_native::
     // The common stock actor already visible in this ordinary native
     // NPC's real visual memory has priority. No new memory link, Lua
     // call, torso/fire look, selected or squad target is created.
-    if(npc.memory().visual().visible_right_now(g_actor))return 0;
     return canonical_incarnation(npc,true,source,observed_epoch);
 }
 bool relation_current(const CActor& guest,const CSE_ALifeCreatureActor& entity,const Frame& frame){
@@ -227,11 +230,11 @@ std::optional<policy::Vec> attention(CAI_Stalker& npc,const CActor& guest,const 
     const bool nonhostile=purpose==policy::Purpose::stock_sight&&community>=NEUTRAL_GOODWILL&&
         (rel==ALife::eRelationTypeFriend||rel==ALife::eRelationTypeNeutral);
     if(!hostile&&!nonhostile)return {};
-    // For ordinary friendly attention, preserve a primary actor already
+    // For either guest relation, preserve a primary actor already
     // visible in this NPC's actual stock memory. No new memory link or
     // competing dialogue is created, and no friendly weapon goal is legal.
     if(nonhostile&&(!npc.getVisible()||!npc.memory().visual().enabled()))return {};
-    const bool primary_visible=nonhostile&&npc.memory().visual().visible_right_now(g_actor);
+    const bool primary_visible=npc.memory().visual().visible_right_now(g_actor);
     const policy::IdleFacts facts{allowed_world(),incarnation!=0,idle(npc,purpose),!npc.memory().enemy().selected(),!npc.GetScriptControl(),
         !npc.IsTalking()&&!npc.IsTrading()&&!npc.GetTalkPartner(),hostile,exact_frame_body(guest,entity,pose,solved,frame),nonhostile,primary_visible};
     const auto hit=direct_guest_view(npc,guest,facts,hostile?24.:8.,purpose);

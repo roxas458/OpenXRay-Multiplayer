@@ -191,7 +191,7 @@ private:
         struct InventoryMedication{native_guest_action::Accepted accepted;native_guest_action::Outcome before;u64 step;};
         std::optional<InventoryMedication> inventory_medkit;
         struct InventoryPickup{pending_inventory::PickupKey key;personal::State before;bool russian=false;};
-        struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;personal::Kind kind{};std::uint8_t slot{};};
+        struct HostMenuTransfer{u16 item;u32 spawned;std::uint64_t cookie,expires;lifetime::Mark role,bag;bool russian;personal::Kind kind{};std::uint8_t slot{};std::optional<personal::OutfitSection> outfit{};};
         std::optional<HostMenuTransfer> host_menu_transfer;
         std::optional<InventoryPickup> inventory_pickup;
         std::optional<ground_native::BoxOffer> box_offer;std::uint64_t box_edition{},box_probe_at{};
@@ -800,15 +800,15 @@ public:
     std::vector<host_transfer_ui::Target> stock_menu_transfer_targets(CInventoryItem& item){
         std::vector<host_transfer_ui::Target> targets;
         if(frame_active_||!remote_inventory_context()||!remote_inventory_new_writes_allowed())return targets;
-        const auto kind=ground_native::host_ruck_transfer_source(item);if(!kind)return targets;
+        const auto source=ground_native::host_ruck_transfer_source(item);if(!source)return targets;
         if(std::any_of(rows_.begin(),rows_.end(),[](const auto& candidate){return candidate&&candidate->managed&&candidate->managed->remote_active&&candidate->managed->remote_active->host_menu_transfer;}))return targets;
         for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->participant){
-            u64 step{};if(!row->participant->body_native_exact(step)||!remote_host_transfer_target(*row,step,false,*kind))continue;
+            u64 step{};if(!row->participant->body_native_exact(step)||!remote_host_transfer_target(*row,step,false,source->kind,source->outfit))continue;
             const auto state=remote_inventory_capture(*row,step,false);
-            if(!state||!row->managed->ruck->can_pickup(*state,[&](const auto& e){return exact_supply(*row,e);},*kind,{},managed_supply::world_pickup::host_transfer_outfit(*kind)))continue;
+            if(!state||!row->managed->ruck->can_pickup(*state,[&](const auto& e){return exact_supply(*row,e);},source->kind,{},source->outfit))continue;
             const auto slot=endpoint_.checkpoint_native_member_slot(row->lease,row->member);if(!slot)continue;
-            targets.push_back({row->lease.peer(),row->managed->role_life.mark(),row->managed->ruck->pickup_bag(),*kind,*slot,
-                endpoint_.checkpoint_native_member_nickname(row->lease,row->member)});
+            targets.push_back({row->lease.peer(),row->managed->role_life.mark(),row->managed->ruck->pickup_bag(),source->kind,*slot,
+                endpoint_.checkpoint_native_member_nickname(row->lease,row->member),source->outfit});
         }
         // Exactly the same stable P2-P4 labels as the guest panel, even
         // when an earlier approved member is absent or rejoins on a new peer.
@@ -821,12 +821,12 @@ public:
     bool stage_stock_menu_transfer(CInventoryItem& item,const host_transfer_ui::Target& target,std::uint64_t cookie,bool ru){
         if(frame_active_||!cookie||!target.role.alive()||!target.bag.alive()||!native::handoff_same_item(item.object().ID(),cookie))return false;
         const auto offered=stock_menu_transfer_targets(item);
-        if(std::count_if(offered.begin(),offered.end(),[&](const auto& candidate){return candidate.peer==target.peer&&candidate.role.same(target.role)&&candidate.bag.same(target.bag)&&candidate.kind==target.kind&&candidate.slot==target.slot;})!=1)return false;
+        if(std::count_if(offered.begin(),offered.end(),[&](const auto& candidate){return candidate.peer==target.peer&&candidate.role.same(target.role)&&candidate.bag.same(target.bag)&&candidate.kind==target.kind&&candidate.outfit==target.outfit&&candidate.slot==target.slot;})!=1)return false;
         for(auto& row:rows_)if(row&&row->managed&&row->managed->remote_active&&row->lease.peer()==target.peer&&
            row->managed->role_life.mark().same(target.role)&&row->managed->ruck->pickup_bag().same(target.bag)){
             auto& action=row->managed->remote_active->host_menu_transfer;
             if(action)return false;
-            action.emplace(RemoteActive::HostMenuTransfer{item.object().ID(),item.object().spawn_time(),cookie,managed_action_now()+750,target.role,target.bag,ru,target.kind,target.slot});
+            action.emplace(RemoteActive::HostMenuTransfer{item.object().ID(),item.object().spawn_time(),cookie,managed_action_now()+750,target.role,target.bag,ru,target.kind,target.slot,target.outfit});
             return true; // intent only: stock owner-frame does all mutation
         }
         return false;

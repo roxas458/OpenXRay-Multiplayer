@@ -8,7 +8,8 @@ projectile=(r/'adapters/openxray16/managed_projectile_native.hpp').read_text()
 patch=(r/'tools/patch_managed_ai_attention.py').read_text()
 form=(r/'tools/patch_managed_projectile.py').read_text()
 assert 'enum class Purpose {hostile_action,stock_sight}' in policy
-assert 'purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile&&!f.primary_visible' in policy
+assert 'purpose==Purpose::stock_sight&&f.nonhostile&&!f.hostile' in policy
+assert 'if(f.primary_visible)return false;' in policy
 assert 'Purpose purpose=Purpose::hostile_action' in policy
 assert 'managed_ai_attention_native::sight_look(object(), oxrmp_point)' in patch
 assert 'SetPointLookAngles(oxrmp_point' in patch and 'SetFirePointLookAngles(oxrmp_point' not in patch
@@ -19,6 +20,7 @@ for fact in ('CHARACTER_COMMUNITY::OXRMP_IndexCount()','GetGoodwill(npc.ID(),gue
              'purpose==policy::Purpose::stock_sight&&community>=NEUTRAL_GOODWILL','rel==ALife::eRelationTypeFriend||rel==ALife::eRelationTypeNeutral',
              'npc.memory().visual().visible_right_now(g_actor)','hostile?24.:8.,purpose','exact_frame_body(guest,entity,pose,solved,frame)'):
     assert fact in att,fact
+assert 'const bool primary_visible=npc.memory().visual().visible_right_now(g_actor);' in att
 assert 'look_current(npc,point,policy::Purpose::hostile_action)' in native
 assert 'look_current(npc,point,policy::Purpose::stock_sight)' in native
 weapon=native[native.index('WeaponGoal weapon_goal'):native.index('std::optional<SelectedThreat> select_monster_threat(')]

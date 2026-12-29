@@ -10,16 +10,21 @@ ordered(ep,"std::string Endpoint::checkpoint_native_member_nickname(",
     "checkpoint_native_member_slot(lease,member)","checkpoint_remote_peer(lease)",
     "party_subscription","pn::valid(*own)","pn::follows(own->ack,ack)","valid_nickname")
 reg=read("adapters/openxray16/native_guest_registry.hpp")
-ordered(reg,"stock_menu_transfer_targets(", "checkpoint_native_member_slot(row->lease,row->member)",
-    "targets.push_back", "pickup_bag(),*kind,*slot", "checkpoint_native_member_nickname(row->lease,row->member)",
+ordered(reg,"stock_menu_transfer_targets(", "host_ruck_transfer_source(item)",
+    "remote_host_transfer_target(*row,step,false,source->kind,source->outfit)",
+    "can_pickup(*state", "},source->kind,{},source->outfit)",
+    "checkpoint_native_member_slot(row->lease,row->member)",
+    "targets.push_back", "pickup_bag(),source->kind,*slot", "checkpoint_native_member_nickname(row->lease,row->member),source->outfit}",
     "std::sort(targets.begin(),targets.end()", "std::adjacent_find(",
     "stage_stock_menu_transfer", "candidate.peer==target.peer","candidate.role.same(target.role)",
-    "candidate.bag.same(target.bag)","candidate.kind==target.kind","candidate.slot==target.slot",
-    "target.bag,ru,target.kind,target.slot")
+    "candidate.bag.same(target.bag)","candidate.kind==target.kind","candidate.outfit==target.outfit","candidate.slot==target.slot",
+    "target.bag,ru,target.kind,target.slot,target.outfit")
 provider=read("adapters/openxray16/remote_inventory_registry.inc")
 ordered(provider,"remote_host_transfer_begin(", "intent.role", "intent.bag",
-    "checkpoint_native_member_slot(r.lease,r.member)", "intent.slot", "remote_host_transfer_target(",
-    "ground_native::begin_host_ruck_transfer(")
+    "checkpoint_native_member_slot(r.lease,r.member)", "intent.slot",
+    "remote_host_transfer_target(r,step,true,intent.kind,intent.outfit)",
+    "const auto outfit=intent.outfit","host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit}}",
+    "ground_native::begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit)", "key->outfit!=outfit")
 ui=read("adapters/openxray16/coop_transfer_preview.hpp")
 opening=ui.split("if(native::shared_campaign()){",1)[1].split("if(!native::handoff_enabled()",1)[0]
 assert "std::to_string(rows.stock_targets[n].peer)" not in opening
@@ -35,4 +40,4 @@ before=present([("memberA",10,2,"Timur")])[0]
 same_role=present([("memberA",10,2,"NewName")])[0]
 replaced=present([("memberA",11,3,"Timur")])[0]
 assert before[:3]==same_role[:3] and before[:3]!=replaced[:3]
-print("HOST_GIFT_PARTY_SLOT_SOURCE_OK stable P2-P4 display, current authenticated nickname only, exact role/bag and pinned slot rechecked")
+print("HOST_GIFT_PARTY_SLOT_SOURCE_OK stable P2-P4 display, current authenticated nickname only, exact role/bag, pinned slot and original outfit variant rechecked")

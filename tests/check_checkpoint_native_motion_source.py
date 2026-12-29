@@ -20,7 +20,7 @@ for token in ('source_ttl=std::chrono::milliseconds(750)','feedback_period=std::
     assert token in core,token
 assert 'std::array<std::optional<Issued>,remote_native_motion::active_feedback_receipts> issued{}' in wire
 assert 'now-lane.sent_at<rm::active_feedback_period' in wire
-assert 'now-issued->at<rm::source_ttl' in wire and 'bulk_room(peer,payload.size()+32)' in wire
+assert 'now-issued->at<rm::source_ttl' in wire and 'bulk_room(peer,payload.size()+32,ReliableUse::native_proof)' in wire
 assert 'rm::descriptor_period(active_ack,stage.requested.has_value())' in read("net/src/checkpoint_native_role_endpoint.inc")
 assert 'return active_ack?active_feedback_period:(requested?std::chrono::milliseconds(50):feedback_period)' in core
 assert 'now-stage.role_sent_at<rm::feedback_period' in read("net/src/checkpoint_native_role_endpoint.inc")
@@ -52,7 +52,7 @@ ordered(enet,"if (packet -> dataLength > fragmentLength)","ENET_PROTOCOL_COMMAND
         "ENET_PROTOCOL_COMMAND_SEND_RELIABLE")
 sender=wire[wire.index("bool checkpoint_motion_send("):wire.index("bool checkpoint_motion_publish_verified(")]
 ordered(sender,"const bool wish=frame.op==rm::Op::wish","channel>=peer->channelCount","peer->mtu<=64",
-        "payload.size()+32>peer->mtu-64","bulk_room(peer,payload.size()+32)","grant.sign",
+        "payload.size()+32>peer->mtu-64","bulk_room(peer,payload.size()+32,ReliableUse::native_proof)","grant.sign",
         "rm::wire::encode(frame)","if(!wish)return send_bytes(peer,bytes,channel)",
         "enet_packet_create(bytes.data(),bytes.size(),ENET_PACKET_FLAG_UNSEQUENCED)","enet_peer_send","enet_packet_destroy")
 assert "ENET_PACKET_FLAG_RELIABLE" not in sender

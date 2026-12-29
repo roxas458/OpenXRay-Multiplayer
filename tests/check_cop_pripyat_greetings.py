@@ -18,7 +18,7 @@ assert native.index('start_dialog()!=start')<native.index('sd::opening_text_key(
 assert native.index('const auto opening=inspected->opening;')<native.index('sd::automatic_evacuation(inspected->frame)')
 assert all(x in native for x in ('original_request->request().verb==native_guest_dialogue::Verb::begin','if(!opening.empty()&&!live_begin())return {};','!live_begin()||!native_guest_dialogue::valid(preview)','return {Status::offered,std::move(offer),inspected->npc,{},opening,exact}'))
 assert all(x in codec for x in ("d[1]=='V'&&d[2]==17","Bytes out{'O','V',17,op}",'if(!o.selected.empty())return false','valid_dialogue_label(o.npc_reply,opening_text_max)&&opening_fits(o)','return o.npc_reply.empty()&&empty(o.contact)'))
-assert 'capability=0x4f435039u' in cap and 'OXRMP-REMOTE-MEMBER-OCP9-v1' in auth
+assert 'capability=0x4f435041u' in cap and 'OXRMP-REMOTE-MEMBER-OCPA-v1' in auth
 assert 'previous_capability=0x4e505342' in legacy and 'capability=0x4e505343' in legacy
 assert probe.index('if(e.data==native_guest_actor::previous_capability){drop_probe(e.peer);return true;}')<probe.index('const bool managed=e.data==native_guest_actor::capability')<probe.index('peer.native_guest_capable=managed')
 watch=read('net/src/checkpoint_dialogue_watch_impl.inc')
@@ -42,4 +42,4 @@ if args.private_input:
               'pri_a17_military_colonel_kovalski_evacuation_start_11','pri_a17_military_colonel_kovalski_evacuation_start_12']
         lengths=[len(strings.find(f'string[@id="{key}"]').findtext('text').encode('utf-8')) for key in keys]
         assert all(0<n<=768 for n in lengths) and max(lengths)>255
-print('PASS: original private NPC-first greeting only on live Begin; OCP9/OV17/NPSC reject old dialogue contract, no synthetic public speech (source only).')
+print('PASS: original private NPC-first greeting only on live Begin; OCPA/OV17/NPSC reject old dialogue contract, no synthetic public speech (source only).')

@@ -52,7 +52,7 @@ ordered(scene,'const bool inventory_focus=input_active_', '!bag_visible()', '!jo
         'inventory_focus&&!inventory_actions_.box_visible()&&!closing_&&input_.precision_held()',
         'checkpoint_native_inventory_optic_view(*own)', 'installed_fov(*held,g_fov)',
         'apply_remote_prepared_camera(*source_.socket,*live_offer_,own->socket,*actual,installed_optic)', 'renderer_.camera_ready(true)',
-        'const auto intent=input_.sample()', 'submit_checkpoint_native_motion(*own,intent.value_or(neutral))')
+        'const auto intent=movement_allowed()?input_.sample():std::nullopt', 'submit_checkpoint_native_motion(*own,intent.value_or(neutral))')
 input_source=read('adapters/openxray16/managed_view_input.hpp')
 assert 'precision_held()const noexcept{return focused_&&armed_&&last_&&keys_[precision];}' in input_source
 assert 'void focus(bool active)noexcept{focused_=active;if(!active)clear();}' in input_source

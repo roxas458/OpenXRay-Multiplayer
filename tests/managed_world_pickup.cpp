@@ -253,7 +253,20 @@ int main(){
     CHECK(j.host_detach(*host_medusa_key,true,now));j.destroying(&scene,73,&object);
     CHECK(j.complete_removal(*host_medusa_key,true,now)&&j.claim(*host_medusa_key,bag.mark(),now)&&j.credited(*host_medusa_key,now));
     auto sunrise_host=host_source;sunrise_host.kind=personal::Kind::jacket;sunrise_host.cop_gear_alias=true;
-    CHECK(!j.begin_host_ruck(sunrise_host,now)); // ambiguous generic jacket never allowed
+    // Exact host source now permits the original novice section as well.
+    // The local provider chooses this from the selected physical item.
+    auto invalid_host_outfit=sunrise_host;invalid_host_outfit.outfit=static_cast<personal::OutfitSection>(2);
+    CHECK(!j.begin_host_ruck(invalid_host_outfit,now));
+    invalid_host_outfit.kind=personal::Kind::echo;invalid_host_outfit.outfit=personal::OutfitSection::sunrise;
+    CHECK(!j.begin_host_ruck(invalid_host_outfit,now));
+    const auto host_novice_key=j.begin_host_ruck(sunrise_host,now);CHECK(host_novice_key&&!host_novice_key->outfit);
+    auto stale_outfit=*host_novice_key;stale_outfit.outfit=personal::OutfitSection::sunrise;
+    CHECK(!p::same(*host_novice_key,stale_outfit));
+    j.removing(&registry,73);CHECK(j.server_returned(*host_novice_key,true,now));
+    CHECK(j.host_detach(*host_novice_key,true,now));j.destroying(&scene,73,&object);
+    CHECK(j.complete_removal(*host_novice_key,true,now)&&!j.claim(stale_outfit,bag.mark(),now));
+    CHECK(j.claim(*host_novice_key,bag.mark(),now)&&j.credited(*host_novice_key,now));
+    CHECK(!j.claim(*host_novice_key,bag.mark(),now));
     sunrise_host.outfit=personal::OutfitSection::sunrise;
     CHECK(!j.begin_corpse_ruck(sunrise_host,now)&&!j.begin_box(sunrise_host,now));
     const auto host_sunrise_key=j.begin_host_ruck(sunrise_host,now);CHECK(host_sunrise_key&&j.blocked());

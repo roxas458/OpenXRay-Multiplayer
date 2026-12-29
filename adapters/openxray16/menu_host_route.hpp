@@ -14,7 +14,11 @@ inline bool no_private_members(const std::filesystem::path& transfer)noexcept{
         namespace fs=std::filesystem;
         if(!dropin_local::seeded(transfer)||!dropin_local::io::private_dir(transfer.parent_path()))return false;
         std::error_code ec;const auto state=fs::symlink_status(transfer.parent_path()/"oxrmp-personal-v1",ec);
-        return state.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory);
+        // A retained archive can only have been created for an actual
+        // enrolled group. An absent personal root in such a campaign is
+        // lost data, not proof this is a never-enrolled host.
+        return state.type()==fs::file_type::not_found&&(!ec||ec==std::errc::no_such_file_or_directory)&&
+            remote_common_archive::missing_leaf(transfer.parent_path()/"common-save-receipts-v1");
     }catch(...){return false;}
 }
 // No peer body exists in this path. A dormant group may be carried only
