@@ -137,16 +137,33 @@ inline std::optional<Descriptor> describe(const Rule& safety,std::string_view ra
     if(!parse_flags(text,d.give,true)||d.give.empty())return {};
     return d;
 }
-// Only the two reviewed actual original scripted-monster schemes: eight
-// Tushkano warning-zone/approach/return cycles, and the original Burer
-// waiting/home encounter. No generic Lua function or target substitution.
+// Reviewed original pure monster scheme transitions from nineteen mounted
+// configurations. Each active merged section/condition is independently
+// pinned: not a generic actor substitution, AI override or effect dispatcher.
 struct MonsterFile{const char* level;const char* config;unsigned kind;Pin pin;};
 struct MonsterAnchor{unsigned file;const char* start;const char* condition;unsigned ini_lines,logic_lines;std::uint64_t compact_stamp;};
-inline constexpr std::array<MonsterFile,2> monster_files{{
+inline constexpr std::array<MonsterFile,19> monster_files{{
     {"jupiter","scripts\\jupiter\\jup_b205_evil_tushkano.ltx",0,{11269,{{0xf5,0x30,0xb3,0x77,0x25,0x8b,0x72,0x33,0xaa,0xdb,0x93,0x50,0x2b,0x42,0x7f,0x8e,0xb8,0xee,0x5b,0x1d}},UINT64_C(0x8b5d7cc70d7d72ff)}},
-    {"pripyat","scripts\\pripyat\\pri_b303_burer_01.ltx",1,{1907,{{0x36,0x6f,0x25,0x7a,0xb7,0x4a,0x97,0x76,0xd1,0x43,0x2e,0x1b,0x1d,0x9e,0x68,0xb7,0xcc,0x21,0x90,0x4b}},UINT64_C(0x6d6d9c3bb6851008)}}
+    {"pripyat","scripts\\pripyat\\pri_b303_burer_01.ltx",1,{1907,{{0x36,0x6f,0x25,0x7a,0xb7,0x4a,0x97,0x76,0xd1,0x43,0x2e,0x1b,0x1d,0x9e,0x68,0xb7,0xcc,0x21,0x90,0x4b}},UINT64_C(0x6d6d9c3bb6851008)}},
+    {"jupiter","scripts\\jupiter\\jup_b203_tushkano_room_1.ltx",0,{1230,{{0x4f,0x8a,0x73,0xf7,0xf1,0x94,0x09,0xc9,0x98,0x01,0xac,0xbb,0x26,0x22,0xd8,0xc9,0x65,0x91,0x59,0x71}},UINT64_C(0xf60e9b06bccca053)}},
+    {"jupiter","scripts\\jupiter\\jup_b203_tushkano_room_2.ltx",0,{1227,{{0x59,0x83,0x4c,0xc0,0x9f,0x50,0xf1,0x9c,0xc7,0xf1,0xe3,0x1c,0x4e,0xcf,0xaa,0xbc,0x6d,0xd9,0x3c,0x3a}},UINT64_C(0x918d499249c5f786)}},
+    {"jupiter","scripts\\jupiter\\jup_b203_tushkano_room_3.ltx",0,{1836,{{0xf2,0xf6,0x90,0x32,0xe2,0x38,0xfb,0xf5,0x07,0x5d,0x39,0x85,0x21,0x09,0x73,0x89,0xa2,0x4c,0x2e,0x3a}},UINT64_C(0x80189fbb66242fcf)}},
+    {"jupiter","scripts\\jupiter\\jup_b205_burer.ltx",1,{645,{{0xa9,0xd7,0xb6,0x22,0xea,0x2d,0xf1,0x79,0x25,0xb1,0xf5,0x51,0x37,0x89,0x1d,0x4e,0x4a,0xb2,0xfb,0x53}},UINT64_C(0x8134a0e8e90a62cc)}},
+    {"jupiter","scripts\\jupiter\\jup_b212_chimera_logic.ltx",3,{1587,{{0x9b,0xe4,0x6c,0x1e,0x0f,0x8d,0x2d,0x7f,0x4a,0x16,0x85,0x84,0xe7,0x3d,0x7f,0xdf,0xd9,0xc7,0xd4,0xb0}},UINT64_C(0x14b547846b82cbeb)}},
+    {"labx8","scripts\\labx8\\lx8_snork_1_jump.ltx",2,{951,{{0x71,0x8b,0xb9,0x2e,0x8e,0xae,0xaf,0x0c,0x95,0x2c,0xfe,0x95,0x87,0xe0,0x93,0x18,0x0c,0x34,0xc7,0xbc}},UINT64_C(0xcc951ffaefc9895c)}},
+    {"labx8","scripts\\labx8\\lx8_snork_2_jump.ltx",2,{1133,{{0x10,0xd7,0x92,0x1b,0x54,0xd7,0x82,0x01,0xc5,0x00,0x46,0x49,0x44,0xbc,0x07,0x23,0xc7,0x2c,0x30,0xa6}},UINT64_C(0xbf6090047cda0c2b)}},
+    {"labx8","scripts\\labx8\\lx8_snork_down.ltx",2,{799,{{0xeb,0x9c,0x26,0xeb,0x61,0x40,0x64,0xec,0xf6,0x3f,0x07,0x10,0xae,0x65,0xb0,0x22,0xa6,0x68,0xa4,0xd2}},UINT64_C(0xd64712d479961abf)}},
+    {"labx8","scripts\\labx8\\lx8_tushkano_1.ltx",0,{2590,{{0x35,0xd7,0x0f,0xa5,0x52,0x0d,0x0f,0x71,0xd8,0xce,0xa0,0x9c,0xe0,0x48,0x4b,0x1e,0x61,0xc2,0xf0,0x2e}},UINT64_C(0x3c26d9142874a286)}},
+    {"pripyat","scripts\\pripyat\\pri_b301_monsters.ltx",2,{16428,{{0x99,0x8b,0x7c,0x64,0x7e,0xeb,0xfe,0xb7,0x59,0xcc,0x4d,0x34,0xf3,0x85,0x71,0x18,0x30,0x09,0x22,0xf9}},UINT64_C(0xb56c0e71e9f30883)}},
+    {"jupiter_underground","scripts\\underpass\\pas_b400_elevator_monsters.ltx",2,{1103,{{0xae,0x63,0xcf,0x14,0x97,0xaf,0x75,0x56,0x4b,0xbf,0xd5,0x06,0xe4,0x6b,0xd3,0x5d,0x1f,0x5e,0x70,0xc9}},UINT64_C(0xd9f09f8a83d0a061)}},
+    {"jupiter_underground","scripts\\underpass\\pas_b400_track_monsters.ltx",2,{1708,{{0x59,0x98,0x73,0xc3,0xee,0x64,0x35,0x96,0x4a,0xaa,0xbf,0x1b,0xed,0x6e,0x26,0xbc,0x01,0x39,0xdd,0x9e}},UINT64_C(0x59fbb2ad77e2877)}},
+    {"jupiter_underground","scripts\\underpass\\pas_b400_tunnel_monsters.ltx",2,{8472,{{0x00,0x6d,0x86,0x64,0xcb,0x65,0x0d,0xb1,0x98,0x87,0xee,0x51,0x26,0x2a,0x3f,0xcc,0x39,0x5c,0x01,0xfe}},UINT64_C(0xf0813d469ce30427)}},
+    {"zaton","scripts\\zaton\\zat_a23_giant.ltx",4,{637,{{0x90,0xfd,0x01,0x25,0xa5,0xd6,0x60,0x76,0x4d,0x29,0xa0,0xc7,0x3c,0x9c,0x35,0x0d,0x46,0xe9,0x2c,0xf0}},UINT64_C(0xa30c4963e50239ff)}},
+    {"zaton","scripts\\zaton\\zat_b18_dog_noah.ltx",6,{3107,{{0xd8,0x0e,0xd8,0xdb,0xd1,0x8a,0x18,0xe1,0xf9,0x37,0xbf,0xd0,0x24,0x8d,0x93,0xeb,0x99,0xe1,0x31,0xe1}},UINT64_C(0x1b088d766a537ce9)}},
+    {"zaton","scripts\\zaton\\zat_b33_snork_jump.ltx",2,{5593,{{0xf3,0xe9,0x0d,0xec,0x35,0xc5,0x63,0x7c,0x84,0xe7,0x18,0x38,0x9b,0x89,0xf2,0x91,0x32,0xce,0xa2,0x90}},UINT64_C(0x89b54a931dc27d63)}},
+    {"zaton","scripts\\zaton\\zat_b42_controller.ltx",5,{779,{{0x4e,0xd9,0x3b,0x80,0x1e,0xbc,0x8d,0xdc,0xe4,0xe8,0xc7,0xbc,0x29,0xaf,0x43,0x69,0x67,0xdd,0xd9,0x5e}},UINT64_C(0x96fe22e221a89c7b)}}
 }};
-inline constexpr std::array<MonsterAnchor,68> monster_anchors{{
+inline constexpr std::array<MonsterAnchor,133> monster_anchors{{
     {0,"mob_walker@eat_01","on_info",6,2,UINT64_C(0xb0f98bf6d73d3cf0)},
     {0,"mob_walker@eat_01","on_info2",6,2,UINT64_C(0x654c620549e7eef4)},
     {0,"mob_walker@attack_stairs_01","on_info",4,2,UINT64_C(0x7d28b0c9b01af00b)},
@@ -214,19 +231,233 @@ inline constexpr std::array<MonsterAnchor,68> monster_anchors{{
     {1,"mob_walker@save","on_info",6,2,UINT64_C(0x7c29094b57072e87)},
     {1,"mob_walker@wait","on_actor_dist_le_nvis",12,5,UINT64_C(0x2c43938fa9868108)},
     {1,"mob_walker@wait","on_info",12,5,UINT64_C(0x703e3a9006d43b15)},
-    {1,"mob_home@attack","on_info",8,3,UINT64_C(0x703e3a9006d43b15)}
+    {1,"mob_home@attack","on_info",8,3,UINT64_C(0x703e3a9006d43b15)},
+    {2,"mob_home@tushkano_1","on_info",6,1,UINT64_C(0x56929a35b586617e)},
+    {2,"mob_home@tushkano_1_1","on_info",6,1,UINT64_C(0x294eaebfb5471c62)},
+    {2,"mob_home@tushkano_2","on_info",6,1,UINT64_C(0x4bdde535aee1f5ef)},
+    {2,"mob_home@tushkano_2_1","on_info",6,1,UINT64_C(0x294eadbfb5471aaf)},
+    {3,"mob_home@tushkano_1","on_info",6,1,UINT64_C(0x56929a35b586617e)},
+    {3,"mob_home@tushkano_1_1","on_info",6,1,UINT64_C(0x294eaebfb5471c62)},
+    {3,"mob_home@tushkano_2","on_info",6,1,UINT64_C(0x4bdde535aee1f5ef)},
+    {3,"mob_home@tushkano_2_1","on_info",6,1,UINT64_C(0x294eadbfb5471aaf)},
+    {4,"mob_home@tushkano_1","on_info",6,1,UINT64_C(0x56929a35b586617e)},
+    {4,"mob_home@tushkano_1_1","on_info",6,1,UINT64_C(0x294eaebfb5471c62)},
+    {4,"mob_home@tushkano_2","on_info",6,1,UINT64_C(0x4bdde535aee1f5ef)},
+    {4,"mob_home@tushkano_2_1","on_info",6,1,UINT64_C(0x294eadbfb5471aaf)},
+    {4,"mob_home@tushkano_3","on_info",6,1,UINT64_C(0x4568cc35abd9ad34)},
+    {4,"mob_home@tushkano_3_1","on_info",6,1,UINT64_C(0x294eacbfb54718fc)},
+    {5,"mob_walker@passive","on_info2",7,2,UINT64_C(0xedb174794df5fa96)},
+    {6,"mob_walker@selector","on_info",3,2,UINT64_C(0xd36475b878ff904c)},
+    {6,"mob_walker@selector","on_info2",3,2,UINT64_C(0x15e05249f7f0e94e)},
+    {6,"mob_walker@going","on_info",3,2,UINT64_C(0xe05ebe5749b2bbf4)},
+    {6,"mob_home@01","on_info",5,2,UINT64_C(0x2fbfaf1d5ebe8061)},
+    {6,"mob_home@02","on_info",6,2,UINT64_C(0x2fbfaf1d5ebe8061)},
+    {6,"mob_home@cheat","on_info",7,1,UINT64_C(0xe65cde52ee529d79)},
+    {7,"mob_walker@stay","on_actor_in_zone",4,1,UINT64_C(0xb192f6fa39f5e69)},
+    {8,"mob_walker@jump","on_info",6,2,UINT64_C(0x83a48d06ff54d4f5)},
+    {8,"mob_walker@jump","on_info2",6,2,UINT64_C(0x8ecd4b7cdc523b87)},
+    {9,"mob_walker@wait","on_info",5,2,UINT64_C(0x51da730bf5485272)},
+    {9,"mob_walker@wait","on_info2",5,2,UINT64_C(0x8ecd4b7cdc523b87)},
+    {10,"mob_home@tushkano_1_1","on_info",7,1,UINT64_C(0x3412e8aa058c37f1)},
+    {10,"mob_home@tushkano_11_1","on_info",6,1,UINT64_C(0x24e1d778caf4b556)},
+    {10,"mob_home@tushkano_1_2","on_info",7,1,UINT64_C(0x3412e5aa058c32d8)},
+    {10,"mob_home@tushkano_11_2","on_info",6,1,UINT64_C(0x24e1d678caf4b3a3)},
+    {10,"mob_home@tushkano_1_3","on_info",7,1,UINT64_C(0x3412e6aa058c348b)},
+    {10,"mob_home@tushkano_11_3","on_info",6,1,UINT64_C(0x24e1d578caf4b1f0)},
+    {10,"mob_home@tushkano_1_4","on_info",7,1,UINT64_C(0x3412ebaa058c3d0a)},
+    {10,"mob_home@tushkano_11_4","on_info",6,1,UINT64_C(0x24e1dc78caf4bdd5)},
+    {11,"mob_home@spawn_1","on_info2",6,3,UINT64_C(0xa39724ab01fb7f14)},
+    {11,"mob_home@spawn_1","on_info3",6,3,UINT64_C(0x8758e7d58e46d93a)},
+    {11,"mob_home@spawn_2","on_info2",6,3,UINT64_C(0xa39727ab01fb842d)},
+    {11,"mob_home@spawn_2","on_info3",6,3,UINT64_C(0x8758e6d58e46d787)},
+    {11,"mob_home@spawn_3","on_info2",6,3,UINT64_C(0xa39726ab01fb827a)},
+    {11,"mob_home@spawn_3","on_info3",6,3,UINT64_C(0x8758e5d58e46d5d4)},
+    {11,"mob_home@spawn_4","on_info2",6,3,UINT64_C(0xa39721ab01fb79fb)},
+    {11,"mob_home@spawn_4","on_info3",6,3,UINT64_C(0x8758e4d58e46d421)},
+    {11,"mob_home@spawn_5","on_info2",6,3,UINT64_C(0xa39720ab01fb7848)},
+    {11,"mob_home@spawn_5","on_info3",6,3,UINT64_C(0x8758e3d58e46d26e)},
+    {12,"mob_home@pas_b400_snork_elevator_4","on_info",5,1,UINT64_C(0x1bfa222041b36c77)},
+    {13,"mob_walker@snork_track_2_1_wait","on_info2",7,2,UINT64_C(0x247833b3f9dad944)},
+    {13,"mob_walker@snork_track_2_2_wait","on_info2",7,2,UINT64_C(0x4b9557510f852f45)},
+    {14,"mob_walker@snork_tunnel_2_walk","on_info",7,2,UINT64_C(0xa19e015f9973abe7)},
+    {14,"mob_walker@snork_tunnel_3_1_walk","on_info",5,1,UINT64_C(0x3df39ae342886b3a)},
+    {14,"mob_walker@snork_tunnel_3_2_walk","on_info",5,1,UINT64_C(0xa274283df5e98525)},
+    {14,"mob_walker@snork_tunnel_3_3_walk","on_info",5,1,UINT64_C(0xc8bee89dda76ca80)},
+    {14,"mob_walker@snork_tunnel_3_4_walk","on_info",5,1,UINT64_C(0x88a2cda610f62b93)},
+    {15,"mob_walker@zat_a23_giant","on_info",5,1,UINT64_C(0x31fb125c20321beb)},
+    {16,"mob_walker@sit","on_actor_dist_le_nvis",9,3,UINT64_C(0xb76d158358060a01)},
+    {16,"mob_walker@sleep","on_actor_dist_le_nvis",9,3,UINT64_C(0xb76d158358060a01)},
+    {17,"mob_walker@zat_b33_snork_jump_01","on_actor_dist_le_nvis",8,4,UINT64_C(0x9e2ca2bc829eaf99)},
+    {17,"mob_walker@zat_b33_snork_jump_01","on_actor_in_zone1",8,4,UINT64_C(0xe233a3e60d5878c7)},
+    {17,"mob_walker@zat_b33_snork_jump_01","on_actor_in_zone2",8,4,UINT64_C(0xa8c7a21f41faf67)},
+    {17,"mob_walker@zat_b33_snork_jump_02","on_actor_dist_le_nvis",6,2,UINT64_C(0xb84141c31b81e752)},
+    {17,"mob_walker@zat_b33_snork_jump_03","on_actor_dist_le_nvis",8,4,UINT64_C(0x66c72574891ead2c)},
+    {17,"mob_walker@zat_b33_snork_jump_03","on_actor_in_zone",8,4,UINT64_C(0x82dc345ea3dd4e97)},
+    {17,"mob_walker@zat_b33_snork_jump_03","on_actor_in_zone2",8,4,UINT64_C(0x68a2471de329c00b)},
+    {17,"mob_walker@zat_b33_snork_jump_04","on_actor_dist_le_nvis",6,2,UINT64_C(0x90174ffebb169aa5)},
+    {18,"mob_home@2","on_info",6,2,UINT64_C(0x4cf061e1436f1c26)},
+    {18,"mob_home@1","on_info",5,1,UINT64_C(0x65324e7d2f0aa0ef)}
+}};
+// Merged original source and destination sections, including original
+// path_home/path_jump, radii, restrictions, conditions and inherited keys.
+// Canonical digest covers the sorted native key/value bytes, not Lua state.
+struct MonsterSection{unsigned file;const char* name;unsigned lines;std::uint64_t stamp;};
+inline constexpr std::array<MonsterSection,131> monster_sections{{
+    {0,"mob_home@attack_gate_01",6,UINT64_C(0xf52a87be1b58a21b)},
+    {0,"mob_home@attack_gate_02",5,UINT64_C(0x6b70b5659194322e)},
+    {0,"mob_home@attack_gate_03",5,UINT64_C(0x7c3e8c531f5ac7b1)},
+    {0,"mob_home@attack_gate_04",5,UINT64_C(0xb986fedb40fb8ed7)},
+    {0,"mob_home@attack_gate_05",5,UINT64_C(0xe96221a18821341c)},
+    {0,"mob_home@attack_gate_06",5,UINT64_C(0x4d5890b78f58eb49)},
+    {0,"mob_home@attack_gate_07",5,UINT64_C(0xd8a71442d950289e)},
+    {0,"mob_home@attack_gate_08",5,UINT64_C(0x3109a86733ae3070)},
+    {0,"mob_home@attack_stairs_01",6,UINT64_C(0x2ee0d6fb369f7eb5)},
+    {0,"mob_home@attack_stairs_02",5,UINT64_C(0x20ffd015ab031383)},
+    {0,"mob_home@attack_stairs_03",5,UINT64_C(0x7a6fd4939e427dc5)},
+    {0,"mob_home@attack_stairs_04",5,UINT64_C(0xb81a5158eff277eb)},
+    {0,"mob_home@attack_stairs_05",5,UINT64_C(0x90ee0bffabc29aa9)},
+    {0,"mob_home@attack_stairs_06",5,UINT64_C(0x46ca3e253285e98b)},
+    {0,"mob_home@attack_stairs_07",5,UINT64_C(0xca23c7737f3cd040)},
+    {0,"mob_home@attack_stairs_08",5,UINT64_C(0xea679b6de199d83a)},
+    {0,"mob_walker@attack_gate_01",4,UINT64_C(0xa9b73fed472a3f5d)},
+    {0,"mob_walker@attack_gate_02",4,UINT64_C(0x802d0583122e998d)},
+    {0,"mob_walker@attack_gate_03",4,UINT64_C(0xb5485e69d23d39a5)},
+    {0,"mob_walker@attack_gate_04",4,UINT64_C(0xe8abd5d99a4295fe)},
+    {0,"mob_walker@attack_gate_05",4,UINT64_C(0xe29ca6a831961cae)},
+    {0,"mob_walker@attack_gate_06",4,UINT64_C(0xff05dd4cad24b0ee)},
+    {0,"mob_walker@attack_gate_07",4,UINT64_C(0xe8c840982ddef5f6)},
+    {0,"mob_walker@attack_gate_08",4,UINT64_C(0x5595fa742d8a143d)},
+    {0,"mob_walker@attack_stairs_01",4,UINT64_C(0xbcc0a05a03440888)},
+    {0,"mob_walker@attack_stairs_02",4,UINT64_C(0x519f018bae10c33b)},
+    {0,"mob_walker@attack_stairs_03",4,UINT64_C(0xfea780f28b4507d6)},
+    {0,"mob_walker@attack_stairs_04",4,UINT64_C(0xfec81e03ac68c421)},
+    {0,"mob_walker@attack_stairs_05",4,UINT64_C(0x7cf64752185777e9)},
+    {0,"mob_walker@attack_stairs_06",4,UINT64_C(0x3f35b45675c8fc77)},
+    {0,"mob_walker@attack_stairs_07",4,UINT64_C(0x5c2b7d124235d59f)},
+    {0,"mob_walker@attack_stairs_08",4,UINT64_C(0x124a4062756f26a4)},
+    {0,"mob_walker@eat_01",6,UINT64_C(0x81ca0596b0ed57ed)},
+    {0,"mob_walker@eat_02",5,UINT64_C(0xc6447d362b026a02)},
+    {0,"mob_walker@eat_03",5,UINT64_C(0x2ecc84d8458c4717)},
+    {0,"mob_walker@eat_04",5,UINT64_C(0xc64d8e669397541c)},
+    {0,"mob_walker@eat_05",5,UINT64_C(0xa2c4a2053cc84de1)},
+    {0,"mob_walker@eat_06",5,UINT64_C(0xea282d307c8b0d46)},
+    {0,"mob_walker@eat_07",5,UINT64_C(0x5275af1b365679f4)},
+    {0,"mob_walker@eat_08",5,UINT64_C(0x71fb53eefb83b083)},
+    {1,"mob_home@attack",8,UINT64_C(0x6a06c76594a95af0)},
+    {1,"mob_walker@save",6,UINT64_C(0xbbf31de308aee3e6)},
+    {1,"mob_walker@wait",12,UINT64_C(0xb97380581b14351e)},
+    {2,"mob_home@tushkano_1",6,UINT64_C(0x4aae03997194030e)},
+    {2,"mob_home@tushkano_1_1",6,UINT64_C(0xd672f4072ea25b41)},
+    {2,"mob_home@tushkano_2",6,UINT64_C(0x31b3c8640363101f)},
+    {2,"mob_home@tushkano_2_1",6,UINT64_C(0x6885a6190c59998)},
+    {3,"mob_home@tushkano_1",6,UINT64_C(0x4ab169997196e637)},
+    {3,"mob_home@tushkano_1_1",6,UINT64_C(0x69177ca54df82870)},
+    {3,"mob_home@tushkano_2",6,UINT64_C(0x31b0626403602cf6)},
+    {3,"mob_home@tushkano_2_1",6,UINT64_C(0x1e0362ee113caa29)},
+    {4,"mob_home@tushkano_1",6,UINT64_C(0x4a999f997182b018)},
+    {4,"mob_home@tushkano_1_1",6,UINT64_C(0x3bd11e9eeb7ee013)},
+    {4,"mob_home@tushkano_2",6,UINT64_C(0x8727afaee40d382a)},
+    {4,"mob_home@tushkano_2_1",6,UINT64_C(0x19f218d73e417b6a)},
+    {4,"mob_home@tushkano_3",6,UINT64_C(0x63ab950fd1aeaa44)},
+    {4,"mob_home@tushkano_3_1",6,UINT64_C(0xd6e5dde26feccc58)},
+    {5,"mob_home@active",5,UINT64_C(0x8ac082755c7237cf)},
+    {5,"mob_walker@passive",7,UINT64_C(0x293db69321b78de5)},
+    {6,"mob_home@01",5,UINT64_C(0x146b479fc0a9e54d)},
+    {6,"mob_home@02",6,UINT64_C(0x61a825767a7c0d63)},
+    {6,"mob_home@attack",5,UINT64_C(0x5d10e78bdfa60ff0)},
+    {6,"mob_home@cheat",7,UINT64_C(0xbd2c8ba8ad21efd3)},
+    {6,"mob_walker@going",3,UINT64_C(0x725a3ee17c156b8)},
+    {6,"mob_walker@selector",3,UINT64_C(0xc85703650d00a4d7)},
+    {7,"mob_walker@run",4,UINT64_C(0xdf2f6e685cc0706b)},
+    {7,"mob_walker@stay",4,UINT64_C(0x77dacb26d593bc57)},
+    {8,"mob_home@combat",8,UINT64_C(0x6c2126c2d05571b9)},
+    {8,"mob_jump@01",4,UINT64_C(0x39e3e12af9e7ed66)},
+    {8,"mob_walker@jump",6,UINT64_C(0x5fbda78c70771aba)},
+    {9,"mob_home@combat",7,UINT64_C(0xae111dd24249da01)},
+    {9,"mob_walker@run",4,UINT64_C(0x3a6c946b3c66574a)},
+    {9,"mob_walker@wait",5,UINT64_C(0x7ac27210ed62223c)},
+    {10,"mob_home@tushkano_11_1",6,UINT64_C(0xd020090f98db9418)},
+    {10,"mob_home@tushkano_11_2",6,UINT64_C(0x21a1ae4f1a1ead03)},
+    {10,"mob_home@tushkano_11_3",6,UINT64_C(0x89785b4833bf1e2)},
+    {10,"mob_home@tushkano_11_4",6,UINT64_C(0xd0d19db9c83baa25)},
+    {10,"mob_home@tushkano_1_1",7,UINT64_C(0x3df15100379401e5)},
+    {10,"mob_home@tushkano_1_2",7,UINT64_C(0xec15fb6f2624d816)},
+    {10,"mob_home@tushkano_1_3",7,UINT64_C(0x4828d6645c9164c7)},
+    {10,"mob_home@tushkano_1_4",7,UINT64_C(0x9b3f82978b94a6d8)},
+    {11,"mob_home@attack0_snork_normal_1",11,UINT64_C(0x29baebdf455c1ab5)},
+    {11,"mob_home@attack0_snork_normal_2",11,UINT64_C(0x507134c4b1868d40)},
+    {11,"mob_home@attack0_snork_normal_3",11,UINT64_C(0x457f81a0ad8a23f)},
+    {11,"mob_home@attack0_snork_normal_4",11,UINT64_C(0xf8348c8f2b265e8a)},
+    {11,"mob_home@attack0_snork_normal_5",11,UINT64_C(0xb1bc3d5ad3582151)},
+    {11,"mob_home@spawn_1",6,UINT64_C(0x4c687d502628519)},
+    {11,"mob_home@spawn_2",6,UINT64_C(0x2229555d5919f020)},
+    {11,"mob_home@spawn_3",6,UINT64_C(0x801b579060ef36b3)},
+    {11,"mob_home@spawn_4",6,UINT64_C(0xff94f8bf0b7bc492)},
+    {11,"mob_home@spawn_5",6,UINT64_C(0xf6306b2fd2512b5)},
+    {11,"mob_walker@snork_normal_1",7,UINT64_C(0x2f582e320bf6156c)},
+    {11,"mob_walker@snork_normal_2",7,UINT64_C(0x2b9c3a9c78032d5b)},
+    {11,"mob_walker@snork_normal_3",7,UINT64_C(0xa5ee56679e22cd02)},
+    {11,"mob_walker@snork_normal_4",7,UINT64_C(0x2f1fd57112269741)},
+    {11,"mob_walker@snork_normal_5",7,UINT64_C(0xb6e70faae8701090)},
+    {12,"mob_home@pas_b400_snork_elevator_4",5,UINT64_C(0x65af54206fe651c9)},
+    {12,"mob_home@pas_b400_snork_elevator_4_attack",4,UINT64_C(0x21dfffb272cc6e4f)},
+    {13,"mob_jump@snork_track_2_1_jump",4,UINT64_C(0xc08b3b71a92e18ad)},
+    {13,"mob_walker@snork_track_2_1_wait",7,UINT64_C(0xbbeb1746118b7247)},
+    {13,"mob_walker@snork_track_2_2_wait",7,UINT64_C(0x3a049ec96f37c041)},
+    {13,"mob_walker@snork_track_2_2_wait_jump",6,UINT64_C(0x52ae007752abef79)},
+    {14,"mob_jump@snork_tunnel_2_jump",4,UINT64_C(0x88f9f7872fddba29)},
+    {14,"mob_jump@snork_tunnel_3_1_jump",4,UINT64_C(0x4858830a84d9f18)},
+    {14,"mob_jump@snork_tunnel_3_2_jump",4,UINT64_C(0x51821d3689b0c5ee)},
+    {14,"mob_jump@snork_tunnel_3_3_jump",4,UINT64_C(0xff57ea70de0aaf17)},
+    {14,"mob_jump@snork_tunnel_3_4_jump",4,UINT64_C(0xb75ed6bd6f7a4c96)},
+    {14,"mob_walker@snork_tunnel_2_walk",7,UINT64_C(0xc9ba9be07846aeea)},
+    {14,"mob_walker@snork_tunnel_3_1_walk",5,UINT64_C(0x8275da73ee51b089)},
+    {14,"mob_walker@snork_tunnel_3_2_walk",5,UINT64_C(0xfe1607f01f698838)},
+    {14,"mob_walker@snork_tunnel_3_3_walk",5,UINT64_C(0x9df78b5136ddd6ab)},
+    {14,"mob_walker@snork_tunnel_3_4_walk",5,UINT64_C(0x7006ce045491d7a)},
+    {15,"mob_home@zat_a23_giant",5,UINT64_C(0x3e4a88e60aa2100e)},
+    {15,"mob_walker@zat_a23_giant",5,UINT64_C(0x22b23d71f182e1f6)},
+    {16,"mob_walker@sit",9,UINT64_C(0xacf104d59cd13621)},
+    {16,"mob_walker@sleep",9,UINT64_C(0x61b189979b622494)},
+    {16,"mob_walker@waiting_sleep",8,UINT64_C(0x6b0f1d8d0f249e44)},
+    {17,"mob_home@zat_b33_snork_jump_01_02",5,UINT64_C(0x9c48d432ca733e67)},
+    {17,"mob_home@zat_b33_snork_jump_03_01",5,UINT64_C(0x2dd92c4315090bf2)},
+    {17,"mob_jump@zat_b33_snork_jump_01_01",6,UINT64_C(0x910dd61b258873f7)},
+    {17,"mob_jump@zat_b33_snork_jump_01_02",6,UINT64_C(0xfa140a6983fbbfe8)},
+    {17,"mob_jump@zat_b33_snork_jump_02_01",6,UINT64_C(0x9ca600c3a2f99b9f)},
+    {17,"mob_jump@zat_b33_snork_jump_03_01",6,UINT64_C(0xe31d73aa81b15920)},
+    {17,"mob_jump@zat_b33_snork_jump_03_02",6,UINT64_C(0x55e9e0734babd678)},
+    {17,"mob_jump@zat_b33_snork_jump_04_01",6,UINT64_C(0x6a051dcd70afc3da)},
+    {17,"mob_walker@zat_b33_snork_jump_01",8,UINT64_C(0xed6afd7dc3d7d642)},
+    {17,"mob_walker@zat_b33_snork_jump_02",6,UINT64_C(0xe266d3da98568147)},
+    {17,"mob_walker@zat_b33_snork_jump_03",8,UINT64_C(0xb209f12c4e818a6c)},
+    {17,"mob_walker@zat_b33_snork_jump_04",6,UINT64_C(0xfcecd816adc44190)},
+    {18,"mob_home@1",5,UINT64_C(0x3386383a9cb4ca98)},
+    {18,"mob_home@2",6,UINT64_C(0x5c77a64fb2f4f81e)}
 }};
 inline constexpr Pin monster_bind_monster{11503,{{0x3a,0x07,0x98,0xf1,0xf0,0x1d,0x20,0x2c,0xce,0xb4,0x2c,0x75,0x7c,0x51,0xce,0x65,0x43,0xaf,0x60,0xdd}},UINT64_C(0x6a49eef564a2f2ea)};
 inline constexpr Pin monster_mob_walker{9735,{{0xbe,0xf1,0x3f,0x6d,0x19,0x1c,0x9a,0x1b,0x4e,0x41,0x0f,0xe6,0x05,0x6a,0x2f,0x65,0xc8,0x6c,0xdb,0x27}},UINT64_C(0x6b641ae86d9d0ff8)};
 inline constexpr Pin monster_mob_home{5265,{{0x5d,0x46,0xe8,0xe3,0x2e,0x1a,0xe4,0x07,0x80,0x59,0x1f,0xb3,0xb0,0x71,0xf5,0x0d,0x38,0x88,0x5f,0x4c}},UINT64_C(0xa9f70376e028bcf)};
-struct MonsterCheck{std::string zone;bool expected;};
+inline constexpr Pin monster_mob_jump{4347,{{0x9d,0x9a,0xa2,0x22,0xc8,0x1a,0x6c,0xbf,0xba,0x0a,0xb2,0xec,0x37,0x0f,0x72,0xb7,0x62,0x13,0xf3,0xf2}},UINT64_C(0xed8effe858f2841e)};
+struct MonsterCheck{std::string zone;bool expected;unsigned distance{};};
 struct MonsterBranch{std::string next;std::vector<MonsterCheck> checks;};
-struct MonsterDescriptor{unsigned distance{};std::vector<MonsterBranch> rows;};
-inline bool monster_distance(const MonsterAnchor& r){return std::string_view(r.condition)=="on_actor_dist_le_nvis";}
+struct MonsterDescriptor{unsigned distance{};std::string named_zone;std::vector<MonsterBranch> rows;};
+inline bool monster_distance(const MonsterAnchor& r){return std::string_view(r.condition).substr(0,21)=="on_actor_dist_le_nvis";}
+inline bool monster_named(const MonsterAnchor& r){return std::string_view(r.condition).substr(0,16)=="on_actor_in_zone";}
 inline bool monster_next(std::string_view v){
-    if(v.substr(0,11)!="mob_walker@"&&v.substr(0,9)!="mob_home@")return false;
+    if(v.substr(0,11)!="mob_walker@"&&v.substr(0,9)!="mob_home@"&&v.substr(0,9)!="mob_jump@")return false;
     const auto offset=v.find('@');if(offset==std::string_view::npos||offset+1>=v.size()||v.size()>128)return false;
     for(char c:v.substr(offset+1))if(!info_name(c))return false;
+    return true;
+}
+inline unsigned monster_radius(std::string_view text)noexcept{
+    if(text.empty()||text.size()>2)return 0;unsigned value=0;
+    for(char c:text){if(c<'0'||c>'9')return 0;value=value*10+unsigned(c-'0');}
+    return value<=16?value:0;
+}
+inline bool monster_zone_name(std::string_view name)noexcept{
+    if(name.empty()||name.size()>128)return false;
+    for(char c:name)if(!info_name(c))return false;
     return true;
 }
 inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& anchor,std::string_view value){
@@ -235,10 +466,11 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
     // Compare the actual merged native INI row, not just its section name.
     if(original_surge_task::fingerprint(compact)!=anchor.compact_stamp)return {};
     std::string_view text(compact);MonsterDescriptor out;
-    if(monster_distance(anchor)){
-        const auto bar=text.find('|');if(bar==std::string_view::npos||!bar||bar>2)return {};
-        for(char c:text.substr(0,bar)){if(c<'0'||c>'9')return {};out.distance=out.distance*10+unsigned(c-'0');}
-        text.remove_prefix(bar+1);if(!out.distance||out.distance>16||!monster_next(text))return {};
+    if(monster_distance(anchor)||monster_named(anchor)){
+        const auto bar=text.find('|');if(bar==std::string_view::npos||!bar)return {};
+        if(monster_distance(anchor)){out.distance=monster_radius(text.substr(0,bar));if(!out.distance)return {};}
+        else{const auto name=text.substr(0,bar);if(!monster_zone_name(name))return {};out.named_zone=name;}
+        text.remove_prefix(bar+1);if(!monster_next(text))return {};
         out.rows.push_back({std::string(text),{}});return out;
     }
     while(!text.empty()){
@@ -246,12 +478,16 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
         while(!text.empty()&&text.front()!='}'){
             if(branch.checks.size()>=2||(text.front()!='='&&text.front()!='!'))return {};
             const bool expected=text.front()=='=';text.remove_prefix(1);
-            constexpr std::string_view prefix="actor_in_zone(";
+            constexpr std::string_view zone_prefix="actor_in_zone(",range_prefix="dist_to_actor_le(";
+            const bool range=text.substr(0,range_prefix.size())==range_prefix;
+            const auto prefix=range?range_prefix:zone_prefix;
             if(text.substr(0,prefix.size())!=prefix)return {};text.remove_prefix(prefix.size());
             const auto end=text.find(')');if(!end||end==std::string_view::npos||end>128)return {};
-            const auto zone=text.substr(0,end);for(char c:zone)if(!info_name(c))return {};
-            for(const auto& old:branch.checks)if(std::string_view(old.zone)==zone)return {};
-            branch.checks.push_back({std::string(zone),expected});text.remove_prefix(end+1);
+            const auto param=text.substr(0,end);
+            unsigned radius=0;if(range){radius=monster_radius(param);if(!radius)return {};}
+            else if(!monster_zone_name(param))return {};
+            for(const auto& old:branch.checks)if(range?old.distance!=0:std::string_view(old.zone)==param)return {};
+            branch.checks.push_back({range?std::string{}:std::string(param),expected,radius});text.remove_prefix(end+1);
         }
         if(text.empty()||branch.checks.empty())return {};text.remove_prefix(1);
         const auto comma=text.find(',');const auto next=text.substr(0,comma);
@@ -261,7 +497,7 @@ inline std::optional<MonsterDescriptor> describe_monster(const MonsterAnchor& an
     return out.rows.empty()?std::nullopt:std::optional<MonsterDescriptor>(std::move(out));
 }
 inline constexpr std::size_t monster_distance_insertion=28056,monster_zone_insertion=23094;
-inline constexpr int monster_distance_line=743,monster_zone_line=597;
+inline constexpr int monster_distance_line=743,monster_zone_line=597,monster_named_line=782;
 inline constexpr std::size_t insertion=31200; // original line 798, before its then; no line shifts
 inline constexpr std::size_t named_insertion=30281; // original line 782
 inline constexpr int logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817;
@@ -272,7 +508,7 @@ inline constexpr int logic_line=798,named_logic_line=782,logic_begin=720,logic_e
 inline constexpr std::string_view fallback=" or (level and type(level.oxrmp_story_party_inside)=='function' and level.oxrmp_story_party_inside(npc,actor))";
 // Only the original positive actor_in_zone result is extended. Negative
 // stock tests still use the same boolean and preserve the original ordering.
-inline constexpr std::string_view monster_zone_fallback=" or (infop.func=='actor_in_zone' and type(npc)=='userdata' and type(actor)=='userdata' and level and type(level.oxrmp_story_party_inside)=='function' and (function(ok,v) return ok and v==true end)(pcall(level.oxrmp_story_party_inside,npc,actor)))";
+inline constexpr std::string_view monster_zone_fallback=" or ((infop.func=='actor_in_zone' or infop.func=='dist_to_actor_le') and type(npc)=='userdata' and type(actor)=='userdata' and level and type(level.oxrmp_story_party_inside)=='function' and (function(ok,v) return ok and v==true end)(pcall(level.oxrmp_story_party_inside,npc,actor)))";
 inline std::optional<std::string> adapt(std::string_view source,const original_surge_task::Digest& digest,bool inputs){
     if(!inputs||!matches(logic,source,digest)||insertion>=source.size()||source.substr(insertion,5)!=" then"||source.substr(named_insertion,5)!=" then"||source.substr(monster_distance_insertion,5)!=" then"||source.substr(monster_zone_insertion,5)!=" then")return {};
     std::string out(source);out.insert(insertion,fallback);out.insert(named_insertion,fallback);out.insert(monster_distance_insertion,fallback);out.insert(monster_zone_insertion,monster_zone_fallback);return out;

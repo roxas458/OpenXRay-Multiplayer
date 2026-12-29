@@ -151,18 +151,26 @@ using world_drop::Clock;using world_drop::Status;
 // stock object. Existing drop and original NPC/box policies are unchanged.
 inline bool supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::jacket||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 // Source-specific actor0 inventory menu transfer permits only reviewed
-// ordinary supplies, exact pristine passive Echo, ordinary Medusa or one
-// of the two closed original outfit sections. None for a jacket means the
+// ordinary supplies, exact pristine passive Echo/Medusa/outfits, or one
+// fully proved typed stock carrier/box. None for a jacket means the
 // existing novice outfit recipe, never a generic alias for other suits.
-inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket;}
+inline bool host_transfer_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket||kind==personal::Kind::weapon||kind==personal::Kind::ammo;}
 inline bool valid_host_transfer_outfit(personal::Kind kind,std::optional<personal::OutfitSection> outfit)noexcept{
     return !outfit||(kind==personal::Kind::jacket&&*outfit==personal::OutfitSection::sunrise);
 }
 struct HostTransferItem {
     personal::Kind kind{};std::optional<personal::OutfitSection> outfit{};
-    bool operator==(const HostTransferItem& other)const noexcept{return kind==other.kind&&outfit==other.outfit;}
+    std::optional<personal::Item> weapon{},ammo{};
+    bool operator==(const HostTransferItem& other)const noexcept{return kind==other.kind&&outfit==other.outfit&&weapon==other.weapon&&ammo==other.ammo;}
     bool operator!=(const HostTransferItem& other)const noexcept{return !(*this==other);}
 };
+inline bool valid_host_transfer_item(const HostTransferItem& item)noexcept{
+    return host_transfer_supported(item.kind)&&valid_host_transfer_outfit(item.kind,item.outfit)&&
+        bool(item.weapon)==(item.kind==personal::Kind::weapon)&&bool(item.ammo)==(item.kind==personal::Kind::ammo)&&
+        (!item.weapon||(item.weapon->kind==item.kind&&item.weapon->native_weapon&&!item.weapon->native_ammo&&!item.weapon->native_outfit&&pm_recipe::item(*item.weapon)))&&
+        (!item.ammo||(item.ammo->kind==item.kind&&item.ammo->id&&item.ammo->native_ammo&&!item.ammo->native_weapon&&!item.ammo->native_outfit&&native_weapon::private_cartridge_index(*item.ammo->native_ammo)&&
+            item.ammo->count&&item.ammo->count<=64&&item.ammo->condition==1000&&!item.ammo->rounds&&!item.ammo->condition_bits));
+}
 // A distinct dead-inventory source may yield proved passive native gear.
 inline bool corpse_supported(personal::Kind kind)noexcept{return world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::jacket||kind==personal::Kind::medusa;}
 // Native complete-container provider extends the old six-supply UI,
@@ -226,7 +234,10 @@ inline bool retained(const Box& b,std::uint16_t id)noexcept{
 struct HostChild {
     const void* object{};const void* entity{};std::uint16_t id{};std::uint32_t spawned{},condition{},server_condition{};
     std::uint8_t place{};std::uint16_t slot{};
-    bool operator==(const HostChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&condition==b.condition&&server_condition==b.server_condition&&place==b.place&&slot==b.slot;}
+    // Exact local and CSE quantities in the retained actor0 roster.
+    // Unknown/non-stock objects stay identity-only; no inferred item grant.
+    std::optional<std::array<std::uint32_t,4>> stock_counts{};
+    bool operator==(const HostChild& b)const noexcept{return object==b.object&&entity==b.entity&&id==b.id&&spawned==b.spawned&&condition==b.condition&&server_condition==b.server_condition&&place==b.place&&slot==b.slot&&stock_counts==b.stock_counts;}
 };
 struct HostRuck {
     const void* object{};const void* entity{};std::uint32_t spawned{},money{},server_money{};
@@ -472,8 +483,8 @@ class Journal final {
     bool matches(const Key& k)const noexcept{return same(key_,k);}
     bool fresh(Clock::time_point t)const noexcept{return key_.bag.alive()&&t<deadline_;}
     std::optional<Key> start(Key k,Clock::time_point t){
-        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||k.host_ruck||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
-           bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||k.host_ruck||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
+        if(phase_!=Phase::idle||!supported(k.kind)||(k.anomaly&&(k.kind!=personal::Kind::medusa||k.box||k.host_ruck||!k.anomaly->pda||!valid(*k.anomaly,k.id)))||(k.outfit&&(k.kind!=personal::Kind::jacket||*k.outfit!=personal::OutfitSection::sunrise))||bool(k.weapon)!=(k.kind==personal::Kind::weapon)||(k.weapon&&(k.box||(k.host_ruck&&k.host_ruck->parent)||!pm_recipe::item(*k.weapon)||!k.weapon->native_weapon||k.weapon->kind!=k.kind))||
+           bool(k.ammo)!=(k.kind==personal::Kind::ammo)||(k.ammo&&(k.box||(k.host_ruck&&k.host_ruck->parent)||k.ammo->kind!=k.kind||!k.ammo->native_ammo||!native_weapon::private_cartridge_index(*k.ammo->native_ammo)||!k.ammo->count||k.ammo->count>64||k.ammo->condition!=1000||k.ammo->rounds||k.ammo->condition_bits))||
            (k.cop_gear_alias&&(k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo))||!k.scene||!k.server||!k.registry||!k.object||!k.entity||
            !k.id||k.id==UINT16_MAX||!k.bag.alive()||serial_==UINT64_MAX)return {};
         k.serial=++serial_;key_=k;deadline_=t+std::chrono::seconds(8);phase_=Phase::requesting;
@@ -495,8 +506,8 @@ public:
     }
     std::optional<Key> begin_host_ruck(Key k,Clock::time_point t)noexcept{
         try{std::lock_guard<std::mutex> l(m_);
-            if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::jacket)||
-               !valid_host_transfer_outfit(k.kind,k.outfit)||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
+            if(!host_transfer_supported(k.kind)||(k.cop_gear_alias&&k.kind!=personal::Kind::echo&&k.kind!=personal::Kind::jacket&&k.kind!=personal::Kind::weapon&&k.kind!=personal::Kind::ammo)||
+               !valid_host_transfer_outfit(k.kind,k.outfit)||!valid_host_transfer_item({k.kind,k.outfit,k.weapon,k.ammo})||k.box||!k.host_ruck||k.host_ruck->parent||!valid_host_ruck(*k.host_ruck)||
                retained(*k.host_ruck,k.id)||k.object==k.host_ruck->object||k.entity==k.host_ruck->entity)return {};
             return start(k,t);
         }catch(...){return {};}

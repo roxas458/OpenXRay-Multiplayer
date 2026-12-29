@@ -986,7 +986,7 @@ inline std::unique_ptr<LocalUnit> LocalPM::create(const personal::Item& row){
            normalize_model(weapon.cNameVisual().c_str())!=cfg->model||!e.get_visual()||normalize_model(e.get_visual())!=cfg->model||
            weapon.BaseSlot()!=cfg->native_slot||weapon.IsPending()||weapon.IsWorking()||weapon.IsZoomed()||weapon.HasFireModes()!=cfg->explicit_mode||
            weapon.m_ammoType!=cfg->ammo.fmj_index||weapon.m_ammoTypes.size()!=cfg->ammo.size||weapon.m_magazine.size()!=row.rounds||
-           e.ammo_type!=weapon.m_ammoType||e.a_elapsed!=row.rounds||e.a_current||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||
+           e.ammo_type!=weapon.m_ammoType||e.a_elapsed!=row.rounds||!pm_recipe::public_auxiliary_default(e.a_current)||e.wpn_flags||e.m_bZoom||e.m_addon_flags.get()||
            e.a_elapsed_grenades.grenades_count||e.a_elapsed_grenades.grenades_type||
            personal::condition_word(e.m_fCondition)!=row.condition_bits||e.m_fMass!=cfg->weight||e.m_dwCost!=cfg->cost||
            e.m_scope_status!=weapon.get_ScopeStatus()||e.m_silencer_status!=weapon.get_SilencerStatus()||e.m_grenade_launcher_status!=weapon.get_GrenadeLauncherStatus())return {};

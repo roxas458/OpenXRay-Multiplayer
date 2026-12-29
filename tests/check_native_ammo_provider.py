@@ -30,7 +30,7 @@ ordered(g,'ordinary_ammo_source(CGameObject&','handoff::generated_name','GetScri
 assert '{personal::Kind::ammo,"se_ammo","cse_alife_item_ammo",11330,11418}' in read(a+'cop_equipment_world_script.hpp')
 w=read(a+'managed_world_drop.hpp')
 ordered(w,'bool(ammo)!=(kind==personal::Kind::ammo)','personal::ammo_type(row)==personal::ammo_type(*ammo)','!weapon&&!ammo&&row.kind==kind',
-        'acquired_ammo','bool(k.ammo)!=(k.kind==personal::Kind::ammo)','k.ammo&&(k.box||k.host_ruck','begin_box','k.weapon||k.ammo')
+        'acquired_ammo','bool(k.ammo)!=(k.kind==personal::Kind::ammo)','k.ammo&&(k.box||(k.host_ruck&&k.host_ruck->parent)','begin_box','k.weapon||k.ammo')
 ruck=read(a+'managed_stock_ruck.hpp')
 ordered(ruck,'reload_carried_pm','personal::ammo_kind(u.kind)&&u.logical==plan->ammo_before.id','recipe->loaded!=pm_recipe::loaded_ammo(pm_before)',
         'cartridges[n].Load(section,fmj_index)','box->Get(cartridges[n])','entity->a_elapsed=box->m_boxCurr','pm->set_rounds','!remove(*entity,*ammo.ticket)',

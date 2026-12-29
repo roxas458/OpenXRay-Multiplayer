@@ -236,6 +236,51 @@ int main(){
         CHECK(!j.claim(wrong_kind,bag.mark(),now)&&j.claim(*receipt,bag.mark(),now));
         CHECK(j.credited(*receipt,now)&&!j.credited(*receipt,now));
     }
+    // Every reviewed stock game item and known reserve box can use the
+    // actor0-only menu transaction. These are value/ledger regressions,
+    // not proof that a live installation or arbitrary stock class supports it.
+    CHECK(managed_supply::pm_recipe::public_auxiliary_default(0)&&managed_supply::pm_recipe::public_auxiliary_default(90));
+    CHECK(!managed_supply::pm_recipe::public_auxiliary_default(1)&&!managed_supply::pm_recipe::public_auxiliary_default(91));
+    auto typed_host=host;typed_host.remaining[0].stock_counts=std::array<std::uint32_t,4>{{7,15,7,90}};
+    auto changed_stock=typed_host;(*changed_stock.remaining[0].stock_counts)[0]++;
+    CHECK(!p::same_host_ruck(typed_host,changed_stock));
+    const auto recipient=personal::managed_starter();
+    for(const auto& spec:native_weapon::private_specs){
+        personal::Item row{1,personal::Kind::weapon,1,1000,1};
+        row.native_weapon=native_weapon::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+        CHECK(personal::exact_pm_condition(row,.8f));
+        p::HostTransferItem host_typed_item{row.kind,{},row,{}};
+        CHECK(p::valid_host_transfer_item(host_typed_item)&&!p::valid_host_transfer_item({row.kind}));
+        auto bad=host_typed_item;bad.weapon->native_weapon->addons=1;CHECK(!p::valid_host_transfer_item(bad));
+        auto native_source=host_source;native_source.kind=row.kind;native_source.weapon=row;native_source.cop_gear_alias=true;
+        native_source.host_ruck=std::make_shared<const p::HostRuck>(typed_host);
+        const auto next=p::project(recipient,native_source);CHECK(next&&next->money==recipient.money&&next->hand==recipient.hand);
+        const auto* acquired=p::acquired_weapon(recipient,*next);CHECK(acquired&&acquired->native_weapon==row.native_weapon&&acquired->condition_bits==row.condition_bits&&acquired->rounds==row.rounds);
+        CHECK(!j.begin(native_source,new_placement.mark(),now)&&!j.begin_box(native_source,now)&&!j.begin_corpse_ruck(native_source,now));
+        const auto receipt=j.begin_host_ruck(native_source,now);CHECK(receipt&&receipt->weapon==native_source.weapon);
+        auto stale=*receipt;++stale.weapon->rounds;
+        CHECK(!p::same(*receipt,stale)&&!j.host_detach(stale,true,now));
+        j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now)&&j.host_detach(*receipt,true,now));
+        j.destroying(&scene,73,&object);CHECK(j.complete_removal(*receipt,true,now)&&!j.claim(stale,bag.mark(),now));
+        CHECK(j.claim(*receipt,bag.mark(),now)&&j.credited(*receipt,now)&&!j.credited(*receipt,now));
+    }
+    for(const auto type:native_weapon::private_cartridges){
+        personal::Item row{1,personal::Kind::ammo,3,1000,0};row.native_ammo=type;
+        p::HostTransferItem host_typed_item{row.kind,{},{},row};
+        CHECK(p::valid_host_transfer_item(host_typed_item)&&!p::valid_host_transfer_item({row.kind}));
+        auto bad=host_typed_item;bad.ammo->count=0;CHECK(!p::valid_host_transfer_item(bad));
+        bad=host_typed_item;bad.ammo->count=65;CHECK(!p::valid_host_transfer_item(bad));
+        auto native_source=host_source;native_source.kind=row.kind;native_source.ammo=row;native_source.cop_gear_alias=true;
+        native_source.host_ruck=std::make_shared<const p::HostRuck>(typed_host);
+        const auto next=p::project(recipient,native_source);CHECK(next&&next->money==recipient.money&&next->hand==recipient.hand);
+        const auto* acquired=p::acquired_ammo(recipient,*next);CHECK(acquired&&acquired->native_ammo==row.native_ammo&&acquired->count==3);
+        CHECK(!p::project(*next,native_source)); // never concatenate into duplicate reserve boxes
+        const auto receipt=j.begin_host_ruck(native_source,now);CHECK(receipt&&receipt->ammo==native_source.ammo);
+        auto stale=*receipt;++stale.ammo->count;
+        j.removing(&registry,73);CHECK(j.server_returned(*receipt,true,now)&&j.host_detach(*receipt,true,now));
+        j.destroying(&scene,73,&object);CHECK(j.complete_removal(*receipt,true,now)&&!j.claim(stale,bag.mark(),now));
+        CHECK(j.claim(*receipt,bag.mark(),now)&&j.credited(*receipt,now)&&!j.credited(*receipt,now));
+    }
     // Separate actual corpse owner identity, not actor0 and not an
     // inventory_box. Ordinary source cannot claim it as a different parent.
     auto corpse=host;corpse.parent=103;corpse.graph=19;

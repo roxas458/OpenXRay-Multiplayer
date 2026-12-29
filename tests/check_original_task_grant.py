@@ -105,12 +105,12 @@ order(patch,'completion_begin(this,t,i)','stock_task_party::Scope oxrmp_stock_ta
 completion_src=(a/'stock_task_completion_source.hpp').read_text()
 shape=(a/'stock_task_completion_shape.inc').read_text()
 complete=(a/'stock_task_completion_native.inc').read_text()
-for evidence in ['values.count("reward_item")','values.count("reward_money")','src::effects(tail)','stock_story_zone::parse_flags','if(result)return {}']:
+for evidence in ['values.count("reward_item")','values.count("reward_money")','src::effects(tail)','stock_story_zone::parse_flags','unique_satisfied','if(effect.name==f.name)return {}']:
     assert evidence in completion_src
-for evidence in ['"reward_money"','"reward_item"','"condlist"','++terminal!=1','"infop_check"','stock_task_shared_effect::exact_shape','"on_complete"',
+for evidence in ['"reward_money"','"reward_item"','"condlist"','terminal!=r.terminals.size()','"infop_check"','stock_task_shared_effect::exact_shape','"on_complete"',
                  'registered_class<CScriptIniFile>','task_manager.ltx']:
     assert evidence in shape,evidence
-order(complete,'completion_live(const PendingCompletion&','d.receive_time==p.received','conditions_live','mounted_task_table',
+order(complete,'completion_owner_live(const PendingCompletion&','completion_live(const PendingCompletion&','d.receive_time==p.received','conditions_live','mounted_task_table',
       'crypto::xr_sha1::calculate','comp::recipe','comp::trigger','exact_script_root','manager_bound_with_completion','pending.push_back')
 order(n,'void arm_guest_flag','arm_completion(guest,flag,received)','std::uint64_t completion_begin','p.active.native==task',
       'manager_bound_with_completion','return matched->serial','void completion_finish','pending.erase(one)','finished.phase=QuestPhase::completed',
@@ -118,24 +118,27 @@ order(n,'void arm_guest_flag','arm_completion(guest,flag,received)','std::uint64
 assert 'SetTaskState(' not in shape+complete+n and 'give_info_portion' not in complete
 if len(sys.argv)>1:
     import collections
-    candidate_count=collections.Counter();scripted=0;negative=0
+    candidate_count=collections.Counter();scripted=0;negative=0;alternate=0;conditional_world=0
     def allowed_effect(value):
         if not value:return True
         if not value.startswith('%') or not value.endswith('%'):return False
         rest=value[1:-1];count=0
         while rest:
             if count>=4:return False
-            m=re.match(r'(\+[A-Za-z_][A-Za-z0-9_]*|=(?:inc_faction_goodwill_to_actor|dec_faction_goodwill_to_actor|give_treasure|inc_counter|set_squad_goodwill)\([A-Za-z0-9_:]+\))',rest)
+            m=re.match(r'([+-][A-Za-z_][A-Za-z0-9_]*|=(?:inc_faction_goodwill_to_actor|dec_faction_goodwill_to_actor|give_treasure|inc_counter|set_squad_goodwill|set_active_task)\([A-Za-z0-9_:]+\)|=jup_b32_pda_check(?=[+-=]|$))',rest)
             if not m:return False
             token=m[0]
-            if token.startswith('='):
+            if token.startswith('=') and '(' in token:
                 fun,args=token[1:-1].split('(');args=args.split(':')
                 if fun.endswith('faction_goodwill_to_actor') and (len(args)!=2 or not args[1].isdigit() or not 0<int(args[1])<=1000):return False
-                if fun=='inc_counter' and len(args)!=1:return False
+                if fun in ('inc_counter','set_active_task') and len(args)!=1:return False
                 if fun=='give_treasure' and not 1<=len(args)<=3:return False
                 if fun=='set_squad_goodwill' and (len(args)!=2 or args[1]!='friend'):return False
             rest=rest[len(token):];count+=1
         return True
+    def valid_flags(text):
+        names=re.findall(r'[+-](\w+)',text)
+        return bool(names) and len(names)<=8 and len(set(names))==len(names)
     with zipfile.ZipFile(private/'configs.zip') as archive:
         for location in ('zaton','jupiter','pripyat'):
             rows=collections.defaultdict(dict); section=''
@@ -147,23 +150,61 @@ if len(sys.argv)>1:
             for quest,values in rows.items():
                 if 'reward_money' in values or 'reward_item' in values:continue
                 endings=[v for k,v in values.items() if k.startswith('condlist_') and '}complete' in v]
-                if len(endings)!=1:continue
-                m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(%[^%]*%)?',endings[0])
-                if not m or not allowed_effect(m[2] or '') or not allowed_effect(values.get('on_complete','')):continue
-                names=re.findall(r'[+-](\w+)',m[1])
-                if len(names)>8 or len(set(names))!=len(names):continue
+                if not endings:continue
+                checks=[];completion_effects=[];world_effects=[];eligible=True
+                for condition_list in endings:
+                    branches=condition_list.split(',')
+                    if len(branches)>8:eligible=False;break
+                    for branch in branches:
+                        m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(%[^%]*%)?',branch)
+                        if not m or not valid_flags(m[1]) or not allowed_effect(m[2] or ''):eligible=False;break
+                        checks.append(m[1]);completion_effects.append(m[2] or '')
+                    if not eligible:break
+                if not eligible or len(checks)>16:continue
+                # Check that a completion's own authored effects cannot
+                # flip the selected branch during stock's double evaluation.
+                names=set(re.findall(r'[+-](\w+)',''.join(checks)))
+                if any(names & set(re.findall(r'[+-](\w+)',effect)) for effect in completion_effects):continue
+                world=values.get('on_complete','')
+                if world:
+                    parts=world.split(',')
+                    if len(parts)>8:continue
+                    for i,branch in enumerate(parts):
+                        m=re.fullmatch(r'(?:\{((?:[+-]\w+)+)\})?(%[^%]+%)',branch)
+                        if not m or ((not m[1]) and i+1!=len(parts)) or (m[1] and not valid_flags(m[1])) or not allowed_effect(m[2]):
+                            eligible=False;break
+                        world_effects.append(m[2])
+                if not eligible:continue
                 candidate_count[location]+=1
-                scripted+=int('=' in (m[2] or '') or '=' in values.get('on_complete',''))
-                negative+=int('-' in m[1])
-    assert sum(candidate_count.values())>=50 and scripted>=10 and negative>=1
+                scripted+=int('=' in ''.join(completion_effects+world_effects))
+                negative+=int('-' in ''.join(checks))
+                alternate+=int(len(checks)>1);conditional_world+=int(len(world_effects)>1 or world.startswith('{'))
+    assert sum(candidate_count.values())>=70 and scripted>=20 and negative>=1 and alternate>=7 and conditional_world>=5
+    with zipfile.ZipFile(private/'scripts.zip') as archive:
+        pda=archive.read('scripts/pda.script')
+        assert hashlib.sha1(pda).hexdigest()=='e8dbe684e2d50fd83e2c5a64f26c70ca3d3d0415'
+        assert b'change_anomalies_names()' in pda.splitlines()[330]
+        effects=archive.read('scripts/xr_effects.script').splitlines()
+        assert b'jup_b32_pda_check' in effects[209] and b'pda.change_anomalies_names()' in effects[210]
+        assert b'set_active_task' in effects[1614] and b'db.actor:get_task' in effects[1616] and b'db.actor:set_active_task' in effects[1618]
     print('PRIVATE_COP_COMPLETION_SOURCE_OK',sum(candidate_count.values()),'no-personal-payout source candidates',dict(candidate_count),
-          scripted,'reviewed stock world-action roots;',negative,'roots with a negative flag requirement')
+          scripted,'reviewed stock world-action roots;',negative,'roots with a negative flag requirement;',
+          alternate,'alternative completion roots;',conditional_world,'conditional world rows')
 assert 'completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool completed)' in n
 assert 'completion_finish(oxrmp_completion,this,t,' not in patch
 shared=(a/'stock_task_shared_effect_native.hpp').read_text()
 assert 'dec_faction_goodwill_to_actor' in shared and 'cop_cover_callback' in shared and 'cop_resource("$game_scripts$"' in shared
 assert 'stock_task_shared_effect::callbacks(matched->source.completion_effects,matched->source.world_effects)' in n
 assert 'completion_info()!=matched->removed_snapshot' in n
+assert 'completion_owner_live(p,actual->scope,Clock::now())' in n
+assert 'comp::unique_satisfied(p.source' in complete and '*selected==p.selected' in complete
+assert 'stock_task_shared_effect::exact_shape(vm,row,r.world_rows[i].effects)' in shape
+assert 'jup_b32_pda_check' in shared and 'set_active_task' in shared and 'change_anomalies_names' in shared
+assert 'scanner::pda_projection' in shared and 'scanner::scanner_anomaly_predicate' in shared
+assert 'inline bool scanner_ready()noexcept' in shared and '!g_pGameLevel||!g_actor||g_actor->ID()!=0' in shared
+assert '~Restore(){lua_settop(vm,top);lua_gc(vm,running?LUA_GCRESTART:LUA_GCSTOP,0);}' in shared
+assert 'const auto rc=lua_cpcall(vm,scanner_read,&read)' in shared
+assert 'stock_script_shape::detail::matches(scratch.vm,*source,"pda.change_anomalies_names()")' in shared
 typed=(a/'typed_stock_native.inc').read_text()
 order(typed,'source_task_info_before','!gate().finish(receipt,fresh','matched&&expected==*actual','stock_task_grant::arm_guest_flag','stock_task_grant::arm_guest_removal')
 print('GUEST_TASK_COMPLETION_SOURCE_OK real canonical UpdateState -> SetTaskState receipt, exact active Lua root; no artificial completion')

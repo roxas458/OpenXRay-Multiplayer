@@ -32,6 +32,7 @@ class HostTransfer final {
     std::uint64_t content_id_{},connection_{};
     std::optional<mounted_content::Match> mounted_;
     std::future<party_disk::Pinned> disk_;
+    party_disk::Pinned verified_image_; // immutable read may finish while admission is temporarily busy
     std::optional<lifetime::Owner> listener_life_,source_life_;
     static constexpr unsigned invitation_count=bootstrap::max_managed_guests;
     std::array<std::optional<remote_member_auth::Invitation>,invitation_count> invites_{};
@@ -43,7 +44,7 @@ class HostTransfer final {
 #endif
     std::string ip_;std::uint16_t port_{};
     HostState state_=HostState::off;
-    Clock::time_point checked_{},next_resume_{},checking_deadline_{};
+    Clock::time_point checked_{},next_resume_{},checking_deadline_{},next_admission_check_{};
     // Process-local continuation of an explicitly opened host session.
     // No password/invitation secret, no automatically minted new members.
     // A real newer stock checkpoint in the same canonical campaign/root is
@@ -96,8 +97,8 @@ class HostTransfer final {
         }
         copied_.fill(false);fresh_.fill(false);next_invite_=offered_count_=0;resuming_=false;
         if(content_id_)mounted_content::host_job().cancel(content_id_);
-        content_id_=connection_=0;mounted_.reset();source_.reset();root_.clear();scene_=nullptr;
-        ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};
+        content_id_=connection_=0;mounted_.reset();verified_image_.reset();source_.reset();root_.clear();scene_=nullptr;
+        ip_.clear();port_=0;state_=result;checked_={};checking_deadline_={};next_admission_check_={};
         // An existing read-only worker is left to drain. A later exact
         // continuation may only use a newly captured canonical package.
     }
@@ -136,7 +137,11 @@ class HostTransfer final {
         state_=HostState::checking;
         checking_deadline_=Clock::now()+std::chrono::minutes(5);
         if(returning)checking_deadline_=(std::min)(checking_deadline_,resume_->deadline);
-        if(root_.empty()||!connection_||!new_admission_current()){suspend();return false;}
+        if(root_.empty()||!connection_||!source_current()){suspend();return false;}
+        // The exact destination writer may already be live while the host
+        // is talking to a stock NPC or finishing a custody operation. That
+        // prevents admission, not retention of this immutable source intent.
+        next_admission_check_={};
         // The explicit new source intent owns the checking state now. An
         // earlier cancelled immutable read is allowed to drain in tick,
         // never consumed as this source's proof or a reason to block UI.
@@ -204,7 +209,10 @@ public:
                         // owner pins new local immutable handles. No proof,
                         // invitation or listener may be published meanwhile.
                         if(!disk_available()||!mounted_content::host_job().available())return;
-                        if(!new_admission_current()){suspend();return;}
+                        // Do not cancel the actual destination intent during a
+                        // temporary original-game busy period. No worker,
+                        // credential, socket or enrollment opens meanwhile.
+                        if(!new_admission_current())return;
                         const auto level=std::string_view(source_->target.adapter).substr(11);
                         content_id_=mounted_content::host_job().start(level,scene_);
                         if(!content_id_){suspend();return;}
@@ -216,17 +224,34 @@ public:
                     content_id_=0;if(!result->proof){close(HostState::refused);return;}
                     mounted_.emplace(std::move(*result->proof));
                 }
-                if(!disk_.valid()||disk_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-                const auto image=disk_.get();const auto session=fresh_session();
-                if(!image||!session||image->receipt!=source_->base.receipt||image->bytes.size()!=source_->base.byte_count||
-                   !mounted_->current(scene_)||mounted_->witness().world!=source_->world||!new_admission_current()){
-                    close(HostState::refused);return;
+                if(!verified_image_){
+                    if(!disk_.valid()||disk_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+                    auto image=disk_.get();
+                    if(!image||image->receipt!=source_->base.receipt||image->bytes.size()!=source_->base.byte_count){
+                        close(HostState::refused);return; // exact immutable read failure, never a busy retry
+                    }
+                    verified_image_=std::move(image);
                 }
-                // Route may have disappeared while immutable image and
-                // mounted-content verification ran. Do NOT generate fresh
-                // invitations or attempt wildcard binds to a changed route.
-                // Returning admissions keep their existing bounded plan.
-                if(!checkpoint_host_ipv4(ip_.c_str())){if(resuming_)suspend();else close(HostState::refused);return;}
+                // A verified destination read is not an admission grant. A
+                // host can begin a normal original NPC dialogue/operation
+                // while the hash job runs. Wait for the unchanged native
+                // writer and custody barrier, not a NEW checkpoint; the
+                // old plan's deadline is never extended. All three guests
+                // may still be waiting on the same destination listener.
+                const auto now=Clock::now();if(now<next_admission_check_)return;
+                next_admission_check_=now+std::chrono::milliseconds(500);
+                if(!new_admission_current())return;
+                // Route may have disappeared during the immutable scan. A
+                // returning party retains its exact verified image and
+                // original deadline; no wildcard bind or new credentials.
+                if(!checkpoint_host_ipv4(ip_.c_str())){if(!resuming_)close(HostState::refused);return;}
+                if(!mounted_->current(scene_)||mounted_->witness().world!=source_->world){
+                    close(HostState::refused);return; // changed local installed resources are not a retry
+                }
+                if(!source_current()){suspend();return;}
+                if(!new_admission_current())return;
+                const auto session=fresh_session();if(!session){close(HostState::refused);return;}
+                const auto image=verified_image_;
                 // Explicit owner action preserves previous durable members
                 // and fills only empty slots. A failed batch revokes just the
                 // newly enrolled, unpublished rows, never returning members.
@@ -271,7 +296,8 @@ public:
                     // and never preserves a native role or old socket.
                     if(resuming_)suspend();else close(HostState::refused);return;
                 }
-                state_=HostState::offering;checked_=Clock::now();checking_deadline_={};remember_resume_plan();resuming_=false;
+                verified_image_.reset(); // the attached listener now owns the exact immutable bytes
+                state_=HostState::offering;checked_=Clock::now();checking_deadline_={};next_admission_check_={};remember_resume_plan();resuming_=false;
             }
             if(state_==HostState::offering){
                 const auto now=Clock::now();

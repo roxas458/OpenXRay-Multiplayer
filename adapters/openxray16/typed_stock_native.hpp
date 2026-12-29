@@ -75,6 +75,9 @@ bool conversation_update_remote(Endpoint&,const checkpoint_transfer::NativeRecei
     const RemoteHandoffProvider& handoff={})noexcept;
 void conversation_cancel_managed(const observer_control::Lease&)noexcept;
 bool poisoned()noexcept;
+// Exact currently contacted original script-registered Vano only, called
+// by the finite native personal/NPC wallet provider at each read/write.
+bool registered_wallet_contact(const guest_story::Scope&,const typed_stock_quest::Scope&,CActor&)noexcept;
 // The original stock task manager can earn a previously claimed fixed
 // member reward on a later owner frame. Only its actual native root enters
 // this callback; no packet carries a task ID or amount for mutation.

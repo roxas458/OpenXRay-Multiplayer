@@ -79,7 +79,7 @@ class Source final {
     Source(const ct::NativeRequest& request,lifetime::Mark listener,detail::Scope scope,Custody custody,
         std::vector<personal::Guid> approved):request_(request),listener_(std::move(listener)),scope_(std::move(scope)),
         custody_(std::move(custody)),approved_(std::move(approved)),thread_(std::this_thread::get_id()){}
-    friend std::optional<Source> inspect(const Endpoint&,const lifetime::Mark&,const ct::NativeRequest&,const ct::Digest&,bool)noexcept;
+    friend std::optional<Source> inspect(const Endpoint&,const lifetime::Mark&,const ct::NativeRequest&,const ct::Digest&,bool,bool*)noexcept;
 public:
     const ct::NativeRequest& request()const noexcept{return request_;}
     const personal::Binding& member()const noexcept{return request_.member();}
@@ -101,26 +101,32 @@ public:
 // from arbitrary peer packet dispatch. All I/O is stock package/custody read.
 // The caller supplies its independently verified current mounted digest.
 inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Mark& listener,
-    const ct::NativeRequest& request,const ct::Digest& installed_content,bool consent)noexcept{
+    const ct::NativeRequest& request,const ct::Digest& installed_content,bool consent,bool* retry_unavailable=nullptr)noexcept{
+    if(retry_unavailable)*retry_unavailable=false;
+    // These local APIs report unavailable, not a new identity. A transient
+    // lock/read failure may be rechecked within the SAME request, but every
+    // retry must prove actual existing credentials and complete custody.
+    const auto unavailable=[&]()->std::optional<Source>{if(retry_unavailable)*retry_unavailable=true;return {};};
     try{
         if(!consent)return {};
         const auto scope=detail::capture_scope(endpoint,listener,request,installed_content);if(!scope)return {};
         const auto& package=scope->package;
         const auto credential=remote_member_auth::load(remote_member_auth::Role::host,package.target,package.campaign,
             request.member().player(),consent);
-        if(!credential||!credential->durable()||!observer_action::same(credential->binding(),request.member()))return {};
+        if(!credential)return unavailable(); // absent/revoked also never confers authority
+        if(!credential->durable()||!observer_action::same(credential->binding(),request.member()))return {};
         const auto approved=remote_member_auth::members(remote_member_auth::Role::host,package.target,package.campaign,consent);
-        if(!approved)return {};
-        const auto bytes=dropin_local::detail::load_image(scope->directory,package);
-        if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
+        if(!approved)return unavailable();
         const bool pristine=detail::pristine_namespace(scope->directory);
         const personal::Store store(scope->directory.parent_path());
         const personal::CheckpointKey key{package.base.level,package.base.receipt,package.base.byte_count};
         const auto group=store.load_checkpoint(package.target,package.campaign,key);
+        if(group.status==personal::Status::unavailable)return unavailable();
         bool closed_absence=false;
 #if defined(OXRMP_CHECKPOINT_NATIVE_LATE_FIRST_PRESENT)
         if(!pristine&&group.status==personal::Status::restored&&!pending_inventory::select_member(group.members,request.member())){
             const auto closed=store.load_closed_checkpoint(package.target,package.campaign,key,*approved);
+            if(closed.status==personal::Status::unavailable)return unavailable();
             // All existing independent records (including absent players)
             // exactly match the old immutable group. An approved member whose
             // profile already exists outside it is never a first trial.
@@ -128,22 +134,35 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         }
 #endif
         const auto selected=group_custody(package.target,package.campaign,request.member(),*approved,group,pristine,closed_absence);
-        if(!selected)return {};
+        if(!selected)return {}; // corrupt/missing/wrong-campaign or mismatching group is not transient
+        // Read/hash the actual immutable image only once the cheap local
+        // group and roster proof succeeded. A locked store does not force
+        // repeated multi-megabyte SHA reads on the engine owner thread.
+        const auto bytes=dropin_local::detail::load_image(scope->directory,package);
+        if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
         const auto fresh=detail::capture_scope(endpoint,listener,request,installed_content);
         if(!fresh||!detail::same_scope(*scope,*fresh)||!request.live()||
            (selected->origin==Origin::pristine_first&&!detail::pristine_namespace(scope->directory)))return {};
         return Source(request,listener,*scope,*selected,*approved);
     }catch(...){return {};}
 }
-// Bounded per-member preflight bank. A missing/refused source is attempted
-// at most once per exact live request. No repeated SHA or vault read every
-// UI frame; a changed listener/source/request or departed peer retires it.
+// Bounded per-member preflight bank. A structurally refused source stays
+// refused; only a transient local credential/roster/store read can retry.
+// No repeated SHA or vault read every UI frame. Changed listener/source/
+// request or departed peer retires the retry and its exact read proof.
 class Bank final {
-    struct Entry {ct::NativeRequest request;std::optional<Source> source;bool seen{};};
+    struct Entry {ct::NativeRequest request;std::optional<Source> source;bool seen{};CustodyReadRetry retry;};
     std::array<std::optional<Entry>,bootstrap::max_managed_guests> entries_{};
     lifetime::Mark listener_;ct::Digest content_{};
     const std::thread::id thread_=std::this_thread::get_id();
     bool active_{};
+    void inspect_entry(Entry& entry,const Endpoint& endpoint,const ct::NativeRequest& request){
+        const auto now=std::chrono::steady_clock::now();
+        if(!entry.retry.due(now)||!same_request(entry.request,request))return;
+        bool unavailable=false;
+        entry.source=inspect(endpoint,listener_,request,content_,true,&unavailable);
+        entry.retry.finish(std::chrono::steady_clock::now(),!entry.source&&unavailable);
+    }
 public:
     void clear()noexcept{for(auto& cell:entries_)cell.reset();listener_={};content_={};active_=false;}
     bool begin(const lifetime::Mark& listener,const ct::Digest& content,bool consent)noexcept{
@@ -159,10 +178,11 @@ public:
             if(thread_!=std::this_thread::get_id()||!active_||!listener_.alive()||!request.live()||
                request.content_digest()!=content_||!endpoint.attached_checkpoint_transfer_listener(listener_))return;
             for(auto& entry:entries_)if(entry&&observer_action::same(entry->request.member(),request.member())){
-                if(!same_request(entry->request,request)){entry->source.reset();entry->seen=true;return;} // duplicate identity is not a second candidate
-                entry->seen=true;return; // exact request already inspected or refused
+                if(!same_request(entry->request,request)){entry->source.reset();entry->retry.stop();entry->seen=true;return;} // duplicate identity is not a second candidate
+                entry->seen=true;
+                inspect_entry(*entry,endpoint,request);return; // retry only the same exact unavailable request
             }
-            for(auto& entry:entries_)if(!entry){entry=Entry{request,inspect(endpoint,listener_,request,content_,true),true};return;}
+            for(auto& entry:entries_)if(!entry){entry=Entry{request,{},true,{}};inspect_entry(*entry,endpoint,request);return;}
         }catch(...){}
     }
     void finish()noexcept{

@@ -32,11 +32,12 @@ ordered(cfg,'native_guest_action::valid(actual)','actual.known','actual.present'
         'stock->family!=catalog->family','magazine_capacity(actual)!=stock->capacity',
         'bag::installed_value(name,"class")','bag::installed_number(name,"slot")','bag::installed_number(name,"ammo_mag_size")',
         'bag::installed_number(name,"scope_status")','bag::stock_family(stock->family)',
-        'bag::listed_ammo(*ammunition,ammo)','stock->family==nw::Family::svd||stock->family==nw::Family::svu',
-        'if(fixed?*scope!=1u:*scope==1u)','*texture!="wpn_crosshair"','installed_flag(name,"zoom_enabled",false)',
+        'bag::listed_ammo(*ammunition,ammo)','nw::private_fixed_scope(section)',
+        'if(fixed?*scope!=1u:*scope==1u)','*texture!=scope_tag(style)','installed_flag(name,"zoom_enabled",false)',
         'installed_flag(name,"scope_dynamic_zoom",false)','pSettings->line_exist(name,"scope_nightvision")',
         'pSettings->line_exist(name,"scope_alive_detector")','bag::installed_value(name,"scope_zoom_factor")',
         'body_config::detail::scalar(*raw)','pSettings->r_float(name,"scope_zoom_factor")!=*original','*original*0.75f','fov>=1.f&&fov<normal')
+assert 'ScopeStyle::g36' in cfg and 'ScopeStyle::l85' in cfg and 'ScopeStyle::classic' in cfg
 for forbidden in ['->OnZoomIn(', '->OnZoomOut(', '->IsZoomed(', '->SetZoomFactor(', '->Action(', 'F_entity_Create(', 'submit_checkpoint_']:
     assert forbidden not in cfg,forbidden
 actor=(ENGINE/'src/xrGame/Actor.cpp').read_text(encoding='utf-8').split('float CActor::currentFOV()')[1].split('void CActor::UpdateCL()')[0]

@@ -5,16 +5,44 @@
 namespace oxrmp::stock_task_completion {
 using Flags=stock_story_zone::Flags;
 namespace src=stock_dynamic_reward::source;
+struct CompletionRow {
+    unsigned slot{},index{},list_size{};
+    std::string source;
+    Flags requirements;
+    std::vector<src::Effect> effects;
+};
+struct WorldRow {Flags requirements;std::vector<src::Effect> effects;};
 struct Recipe {
     std::string task;
-    unsigned dependency{},slot{};
-    std::string condition,on_complete;
-    Flags requirements;std::vector<src::Effect> completion_effects,world_effects;
+    unsigned dependency{};
+    std::string on_complete;
+    std::vector<CompletionRow> terminals;
+    std::vector<WorldRow> world_rows;
+    // Aggregate only for exact original source/callback checks; the stock
+    // Lua engine still chooses and performs its actual branch exactly once.
+    std::vector<src::Effect> completion_effects,world_effects;
 };
+inline std::optional<std::vector<std::string_view>> branches(std::string_view source){
+    std::vector<std::string_view> result;
+    if(source.empty())return result;
+    while(!source.empty()){
+        const auto comma=source.find(',');const auto row=source.substr(0,comma);
+        if(row.empty()||result.size()>=8)return {};
+        result.push_back(row);if(comma==source.npos)break;
+        source.remove_prefix(comma+1);if(source.empty())return {};
+    }
+    return result;
+}
+inline bool checks(std::string_view& text,Flags& result,bool required){
+    if(text.empty()||text.front()!='{')return !required;
+    const auto close=text.find('}');if(close==text.npos||
+        !stock_story_zone::parse_flags(text.substr(1,close-1),result,false)||result.empty())return false;
+    text.remove_prefix(close+1);return true;
+}
 inline std::optional<Recipe> recipe(std::string_view file,std::string_view task,unsigned dependency){
-    // These are declarative, no-personal-payout task completions. Leave all
-    // callbacks to the original script engine; this only describes their
-    // existing unambiguous positive/negative condition and reviewed shared effects.
+    // No personal payout and bounded, explicit original conditional
+    // completion rows. Keep original stock order and do not replay the
+    // effects. An ambiguous currently eligible branch earns no receipt.
     if(!src::identifier(task)||dependency<6||dependency>8)return {};
     const std::string wanted="["+std::string(task)+"]";std::map<std::string,std::string> values;bool active=false,seen=false;
     while(!file.empty()){
@@ -27,23 +55,57 @@ inline std::optional<Recipe> recipe(std::string_view file,std::string_view task,
         const auto key=src::trim(line.substr(0,eq));if(!src::name(key)||!values.emplace(std::string(key),src::compact(line.substr(eq+1))).second)return {};
     }
     if(!seen||values.count("reward_item")||values.count("reward_money"))return {};
-    const auto world=src::effects(values["on_complete"]);if(!world)return {};
-    std::optional<Recipe> result;constexpr std::string_view prefix="condlist_";
+    Recipe result;result.task=std::string(task);result.dependency=dependency;result.on_complete=values["on_complete"];
+    const auto world=branches(result.on_complete);if(!world)return {};
+    for(std::size_t i=0;i<world->size();++i){
+        auto tail=(*world)[i];WorldRow row;
+        if(!checks(tail,row.requirements,false)||(row.requirements.empty()&&i+1!=world->size()))return {};
+        auto effects=src::effects(tail);if(!effects||effects->empty())return {};
+        row.effects=std::move(*effects);
+        result.world_effects.insert(result.world_effects.end(),row.effects.begin(),row.effects.end());
+        result.world_rows.push_back(std::move(row));
+    }
+    constexpr std::string_view prefix="condlist_",complete="complete";
     for(const auto& row:values){
         if(row.first.substr(0,prefix.size())!=prefix||row.second.find("}complete")==std::string::npos)continue;
-        if(result)return {};
-        const auto number=src::number(std::string_view(row.first).substr(prefix.size()));if(!number||*number>=64||row.second.empty()||row.second.front()!='{')return {};
-        const auto close=row.second.find('}');if(close==row.second.npos)return {};
-        Flags need;if(!stock_story_zone::parse_flags(std::string_view(row.second).substr(1,close-1),need,false)||
-            need.empty())return {};
-        constexpr std::string_view complete="complete";
-        auto tail=std::string_view(row.second).substr(close+1);if(tail.substr(0,complete.size())!=complete)return {};tail.remove_prefix(complete.size());
-        const auto effects=src::effects(tail);if(!effects)return {};
-        result=Recipe{std::string(task),dependency,*number,row.second,values["on_complete"],std::move(need),*effects,*world};
+        const auto number=src::number(std::string_view(row.first).substr(prefix.size()));if(!number||*number>=64||row.first!="condlist_"+std::to_string(*number))return {};
+        const auto list=branches(row.second);if(!list||list->empty())return {};
+        for(std::size_t i=0;i<list->size();++i){
+            auto tail=(*list)[i];CompletionRow entry{*number,unsigned(i+1),unsigned(list->size()),row.second,{},{}};
+            if(!checks(tail,entry.requirements,true)||tail.substr(0,complete.size())!=complete||result.terminals.size()>=16)return {};
+            tail.remove_prefix(complete.size());
+            auto effects=src::effects(tail);if(!effects)return {};
+            entry.effects=std::move(*effects);
+            result.completion_effects.insert(result.completion_effects.end(),entry.effects.begin(),entry.effects.end());
+            result.terminals.push_back(std::move(entry));
+        }
     }
-    return result;
+    // Stock check_task is called by task_fail before task_complete.
+    // Reject a completion effect that could alter a competing terminal
+    // condition during that original double evaluation. Ordinary stock
+    // effects still occur exactly as authored; the receipt never reruns them.
+    for(const auto& effect:result.completion_effects)if(effect.flag){
+        for(const auto& row:result.terminals)for(const auto& f:row.requirements)if(effect.name==f.name)return {};
+    }
+    return result.terminals.empty()?std::nullopt:std::optional<Recipe>(std::move(result));
+}
+inline bool trigger(const CompletionRow& r,std::string_view flag,bool positive=true){
+    return std::any_of(r.requirements.begin(),r.requirements.end(),[&](const auto& f){return f.required==positive&&f.name==flag;});
 }
 inline bool trigger(const Recipe& r,std::string_view flag,bool positive=true){
-    return std::any_of(r.requirements.begin(),r.requirements.end(),[&](const auto& f){return f.required==positive&&f.name==flag;});
+    return std::any_of(r.terminals.begin(),r.terminals.end(),[&](const auto& b){return trigger(b,flag,positive);});
+}
+// Only an already-authored, uniquely eligible completion branch that
+// includes the exact new guest flag can be attributed. Never choose for
+// stock, execute a condition, or fabricate an original task result.
+template<class Read>
+std::optional<std::size_t> unique_satisfied(const Recipe& r,Read&& read){
+    std::optional<std::size_t> result;
+    for(std::size_t i=0;i<r.terminals.size();++i){
+        bool pass=true;
+        for(const auto& f:r.terminals[i].requirements)if(read(f.name)!=f.required){pass=false;break;}
+        if(pass){if(result)return {};result=i;}
+    }
+    return result;
 }
 }

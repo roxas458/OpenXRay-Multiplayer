@@ -10,7 +10,7 @@ g=read('adapters/openxray16/stock_dialogue_graph.hpp');w=read('core/include/oxrm
 h=read('core/include/oxrmp/script_dialogue_person.hpp')
 assert 'permits_commit(Person p)noexcept{return p==Person::beard||p==Person::vano||p==Person::kovalsky||is_generic(p);}' in h
 for x in ('d.kind==Kind::story','r::commit_rule(p,d.dialogue)','d.phrase==rule->phrase','d.give_info==rule->flag','!d.root','!d.reward&&!d.item_payment&&!d.info_action',
-          '!d.close_member_first&&d.passive_roots','root.id==rule->task','registry_effect_allowed(s.scope.script,s.definition)&&!s.bags.counterparty'):
+          '!d.close_member_first&&d.passive_roots','root.id==rule->task','registry_effect_allowed(s.scope.script,s.definition)&&registry_counterparty(s.scope,s.bags)'):
     assert x in q,x
 assert 'f.effects.size()!=1||effect==f.effects.end()||!tq::registry_flag_effect' in g
 assert 'registry_start_node(g,"0",true,{"1"},{},{},{},member_gives?rule->flag:"")' in g
@@ -32,12 +32,12 @@ assert 'registry_expected_info=*now_info' in a and 'canonical_info_rows(*story)!
 assert 'contact(*guest,after->context,*scope,registry_effect)' in a and 'contact_match->script!=v->proof.scope.script' in a
 assert 'visit_identity(*scope),contact_match->script' in a
 assert 'gate().finish(receipt,fresh,*after' in a and 'stock_quest::refresh_canonical_journal()' in a
-assert 'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal)' in a
+assert 'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal&&!source_reactive)' in a
 assert '!script_dialogue::permits_commit(o.contact.script)' in w
 assert 'if(script_only(o.contact)&&(o.wallet||' in w
 assert 'script_dialogue::permits_commit(e.contact.script)' in w
 assert 'result.status!=nd::Status::committed&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f43504bu' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f43504cu' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

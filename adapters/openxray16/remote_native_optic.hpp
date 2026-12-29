@@ -15,6 +15,19 @@ inline std::optional<bool> installed_flag(const char* section,const char* key,bo
     const bool no=*text=="false"||*text=="off"||*text=="no"||*text=="0";
     return (yes||no)&&pSettings->r_bool(section,key)==yes?std::optional<bool>{yes}:std::nullopt;
 }
+// Closed original UI identities. Only the exact installed held section
+// can select one of these native texture roots, never a peer-supplied path.
+enum class ScopeStyle:std::uint8_t {none,classic,l85,g36};
+inline constexpr ScopeStyle scope_style(native_weapon::Section section)noexcept{
+    using S=native_weapon::Section;
+    if(!native_weapon::private_fixed_scope(section))return ScopeStyle::none;
+    switch(section){case S::svd:case S::svu:return ScopeStyle::classic;
+    case S::l85:return ScopeStyle::l85;case S::g36:return ScopeStyle::g36;default:return ScopeStyle::none;}
+}
+inline constexpr const char* scope_tag(ScopeStyle style)noexcept{
+    switch(style){case ScopeStyle::classic:return "wpn_crosshair";case ScopeStyle::l85:return "wpn_crosshair_l85";
+    case ScopeStyle::g36:return "wpn_crosshair_g36";default:return nullptr;}
+}
 inline std::optional<float> installed_fov(const native_guest_action::WeaponState& actual,float normal){
     namespace nw=native_weapon;namespace bag=remote_bag_display;
     if(!native_guest_action::valid(actual)||!actual.known||!actual.present||!actual.hand||
@@ -31,9 +44,9 @@ inline std::optional<float> installed_fov(const native_guest_action::WeaponState
     // The closed actual game inventory currently represents either an
     // original fixed scope or no installed addon. Never infer an attached,
     // dynamic, night vision or detector optic from local configuration alone.
-    const bool fixed=stock->family==nw::Family::svd||stock->family==nw::Family::svu;
+    const bool fixed=nw::private_fixed_scope(section);const auto style=scope_style(section);
     if(fixed?*scope!=1u:*scope==1u)return {};
-    if(fixed){const auto texture=bag::installed_value(name,"scope_texture");if(!texture||*texture!="wpn_crosshair")return {};}
+    if(fixed){const auto texture=bag::installed_value(name,"scope_texture");if(style==ScopeStyle::none||!texture||*texture!=scope_tag(style))return {};}
     const auto enabled=installed_flag(name,"zoom_enabled",false),dynamic=installed_flag(name,"scope_dynamic_zoom",false);
     if(!enabled||!*enabled||!dynamic||*dynamic||pSettings->line_exist(name,"scope_nightvision")||pSettings->line_exist(name,"scope_alive_detector"))return {};
     // Stock CWeaponMagazined::InitAddons and CActor::currentFOV use the

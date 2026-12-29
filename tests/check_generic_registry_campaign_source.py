@@ -30,7 +30,7 @@ for token in ('registry_source_frame(f)', 'tq::registry_source_effect(effect)', 
               'f.eligible.count(node->id)', 'node->next.empty()', 'node->label==selected', 'tq::same_visit_definition'):
     assert token in terminal, token
 assert 'sd::registry_terminal_member_effect(inspected->frame,*step->quest,step->selected)' in a
-assert '(step->npc_reply.empty()&&!member_terminal)' in a
+assert '(step->npc_reply.empty()&&!member_terminal&&!source_reactive)' in a
 group=q.split('inline bool registry_source_effect(',1)[1].split('inline bool registry_effect_allowed',1)[0]
 assert 'd.story_only' not in group and 'story_only(d.kind)' in group
 assert 'd.replacement->source.unlocks.empty()' in group and 'addition.source.unlocks.empty()' in group

@@ -1,5 +1,5 @@
-// The only ordinary host inventory transfer source currently admitted is
-// one pristine, generated, non-story stock consumable. Original actor0 remains
+// Ordinary host inventory transfer uses generated non-story stock sources,
+// including closed native item descriptors. Original actor0 remains
 // the canonical owner until the genuine stock destroy/reject/net_Destroy.
 #if defined(OXRMP_PREPARED_GUEST_GAME_CONTEXT) && defined(OXRMP_NATIVE_GUEST_HOST_CONTACT_FIXTURE)
 namespace {
@@ -84,7 +84,18 @@ std::optional<pickup::HostRuck> host_ruck_roster(CSE_ALifeCreatureActor& actor,u
         const auto place=item->CurrPlace();const auto slot=item->CurrSlot();
         const auto condition=personal::condition_word(item->GetCondition()),native_condition=personal::condition_word(entity->m_fCondition);
         if(!condition||!native_condition)return {};
-        roster.remaining.push_back({static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot});
+        pickup::HostChild retained{static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(entity),id,obj.spawn_time(),*condition,*native_condition,static_cast<std::uint8_t>(place),slot};
+        // A transfer must not silently debit a second carried box or
+        // change another item's loaded count while its selected child dies.
+        if(const auto* stock=dynamic_cast<const CWeaponAmmo*>(&obj)){
+            const auto* server=dynamic_cast<const CSE_ALifeItemAmmo*>(entity);if(!server)return {};
+            retained.stock_counts=std::array<u32,4>{{stock->m_boxCurr,stock->m_boxSize,server->a_elapsed,server->m_boxSize}};
+        }else if(const auto* stock=dynamic_cast<const CWeapon*>(&obj)){
+            const auto* server=dynamic_cast<const CSE_ALifeItemWeapon*>(entity);
+            if(!server||stock->GetAmmoElapsed()<0||stock->GetAmmoMagSize()<0)return {};
+            retained.stock_counts=std::array<u32,4>{{u32(stock->GetAmmoElapsed()),u32(stock->GetAmmoMagSize()),server->a_elapsed,server->a_current}};
+        }
+        roster.remaining.push_back(std::move(retained));
     }
     if(!server_removed&&local_selected!=1)return {};
     const auto expect=server_removed?0:1;
@@ -254,6 +265,54 @@ CSE_ALifeItem* host_ruck_outfit(CInventoryItem& item,CSE_ALifeCreatureActor& act
     const auto& points=sim.graph().objects();
     return e->can_save()&&e->match_configuration()&&e->m_tGraphID<points.size()&&!points[e->m_tGraphID].objects().objects().count(id)?e:nullptr;
 }
+// Only actual spare native stock carriers and nonempty original reserve
+// boxes in the host's RUCK slot. The descriptor comes from the same
+// independent exact local/CSE readers used for ordinary world acquisition.
+struct HostTypedSource {CSE_ALifeItem* entity{};pickup::HostTransferItem item;bool alias{};};
+std::optional<HostTypedSource> host_ruck_typed(CInventoryItem& supply,CSE_ALifeCreatureActor& actor){
+    using namespace managed_supply;
+    if(host_ruck_anchor()!=&actor||!actor.owner||!g_actor||g_actor->IsTrading()||!g_actor->OXRMP_EmptyItemDropCallback())return {};
+    auto& obj=supply.object();auto& inv=g_actor->inventory();const auto id=obj.ID();const auto* section=obj.cNameSect().c_str();
+    if(!id||id==UINT16_MAX||!section||!*section||!pSettings||!pSettings->section_exist(section)||pSettings->line_exist(section,"story_id")||
+       g_actor->OXRMP_StockMayAttach(shared_str(section))||!obj.Local()||!obj.is_spawned()||!obj.getReady()||obj.getDestroy()||obj.object_removed()||
+       obj.getVisible()||obj.getEnabled()||obj.H_Parent()!=g_actor||!obj.Visual()||!obj.cName().c_str()||
+       !handoff::generated_name(section,obj.cName().c_str(),id)||obj.story_id()!=INVALID_STORY_ID||obj.GetScriptBinderObject()||obj.spawn_ini()||
+       supply.IsQuestItem()||supply.is_helper_item()||supply.has_any_upgrades()||supply.GetDropManual()||!supply.CanTake()||!supply.CanTrade()||
+       supply.m_pInventory!=&inv||supply.CurrPlace()!=eItemPlaceRuck||std::count(inv.m_ruck.begin(),inv.m_ruck.end(),&supply)!=1||
+       std::count(inv.m_all.begin(),inv.m_all.end(),&supply)!=1||g_actor->attached(&supply)||
+       Level().Objects.net_Find(id)!=&obj||state().stock_edges.pending(id))return {};
+    const auto& sim=ai().alife();auto* e=dynamic_cast<CSE_ALifeItem*>(Level().Server->ID_to_entity(id));
+    if(!e||!server_custody(*e,*actor.owner,sim.objects().object(id,true),&actor,id,section,0)||
+       e->m_tClassID!=obj.GetClassId()||!e->m_bALifeControl||!e->m_bOnline||e->m_alife_simulator!=&sim||e->m_story_id!=INVALID_STORY_ID||
+       e->m_spawn_story_id!=INVALID_SPAWN_STORY_ID||e->m_tSpawnID!=ALife::_SPAWN_ID(-1)||e->ID_Phantom!=UINT16_MAX||e->RespawnTime||
+       !e->children.empty()||e->m_ini_string.size()||(e->m_ini_file&&!e->m_ini_file->sections().empty())||
+       !e->client_data.empty()||!e->m_upgrades.empty()||!e->name_replace()||!handoff::generated_name(section,e->name_replace(),id)||
+       sim.graph().level().object(id,true)||!cop_box::no_story_or_treasure(id))return {};
+    const auto& points=sim.graph().objects();if(e->m_tGraphID>=points.size()||points[e->m_tGraphID].objects().objects().count(id))return {};
+    HostTypedSource source;source.entity=e;
+    if(auto* stock=dynamic_cast<CWeaponMagazined*>(&obj)){
+        auto* native=dynamic_cast<CSE_ALifeItemWeaponMagazined*>(e);
+        const auto* entry=native_weapon::find(section);const auto* spec=entry?native_weapon::private_spec(entry->section):nullptr;
+        if(!spec||!native||!supply.IsUsingCondition()||stock->GetState()!=CHUDState::eHidden||
+           stock->GetNextState()!=CHUDState::eHidden||native->wpn_state!=CHUDState::eHidden)return {};
+        const auto cls=pm_native::weapon_class(cartridge_recipe::Reader{},section,spec->family);
+        if(!cls||obj.GetClassId()!=*cls||!pm_native::class_exact(*stock,spec->family))return {};
+        source.alias=*cls!=pm_native::direct_class(spec->family);
+        if(!pm_native::entity_family(*native,spec->family,!source.alias)||
+           (source.alias&&(pm_native::entity_family(*native,spec->family,true)||!cop_equipment::ordinary(personal::Kind::weapon,*native,spec->family==native_weapon::Family::ak74))))return {};
+        const auto row=LocalPM::loose_record(*stock,*native);if(!row)return {};
+        source.item={personal::Kind::weapon,{},row,{}};
+    }else if(auto* stock=dynamic_cast<CWeaponAmmo*>(&obj)){
+        auto* native=dynamic_cast<CSE_ALifeItemAmmo*>(e);if(!native)return {};
+        const auto row=LocalAmmo::loose_record(*stock,*native);if(!row)return {};
+        const auto cfg=ammo_recipe::read(*row);if(!cfg||obj.GetClassId()!=cfg->class_id)return {};
+        source.alias=cfg->class_id!=CLSID_OBJECT_AMMO;
+        if(source.alias?(typeid(*native)==typeid(CSE_ALifeItemAmmo)||!cop_equipment::ordinary(personal::Kind::ammo,*native)):typeid(*native)!=typeid(CSE_ALifeItemAmmo))return {};
+        source.item={personal::Kind::ammo,{},{},row};
+    }else return {};
+    if((!source.alias&&e->m_ini_file)||!pickup::valid_host_transfer_item(source.item)||!e->can_save()||!e->match_configuration())return {};
+    return source;
+}
 bool host_ruck_after_server(const pickup::Key& key){
     if(!key.host_ruck||key.host_ruck->parent||!pickup_server_absent(key))return false;
     auto* actor=host_ruck_anchor();const auto& source=*key.host_ruck;
@@ -285,24 +344,32 @@ std::optional<pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem
                host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))
                 return pickup::HostTransferItem{personal::Kind::jacket,variant};
         }
+        // Preserve the exact observed game-item descriptor through the
+        // original menu selection; never re-interpret a changed stack head.
+        const auto typed=host_ruck_typed(item,*anchor);
+        if(typed&&host_ruck_roster(*anchor,item.object().ID(),static_cast<const CGameObject*>(&item.object()),false))return typed->item;
         return {};
     }catch(...){return {};}
 }
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit)noexcept{
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem& item,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit,const std::optional<personal::Item>& weapon,const std::optional<personal::Item>& ammo)noexcept{
     try{
-        if(!pickup::host_transfer_supported(kind)||!pickup::valid_host_transfer_outfit(kind,outfit)||!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
+        if(!pickup::host_transfer_supported(kind)||!pickup::valid_host_transfer_outfit(kind,outfit)||!pickup::valid_host_transfer_item({kind,outfit,weapon,ammo})||!sync_context()||!host_ruck_write_available()||!reconcile_stock()||!bag.alive()||pickup::journal().blocked()||managed_supply::world_drop::journal().blocked()||
            &recipient==g_actor||!recipient.g_Alive()||!g_actor||!psNET_direct_connect||!OnServer())return {};
         const auto& a=g_actor->Position();const auto& b=recipient.Position();
         for(const auto x:{a.x,a.y,a.z,b.x,b.y,b.z})if(!std::isfinite(x)||std::abs(x)>100000.f)return {};
         if(a.distance_to_sqr(b)>4.f)return {};
-        auto* actor=host_ruck_anchor();auto* e=actor?(kind==personal::Kind::echo?host_ruck_echo(item,*actor):kind==personal::Kind::medusa?host_ruck_medusa(item,*actor):kind==personal::Kind::jacket?host_ruck_outfit(item,*actor,outfit):host_ruck_supply(item,*actor,kind)):nullptr;if(!e)return {};
+        auto* actor=host_ruck_anchor();if(!actor)return {};
+        const auto typed=(weapon||ammo)?host_ruck_typed(item,*actor):std::nullopt;
+        if((weapon||ammo)&&(!typed||typed->item!=pickup::HostTransferItem{kind,outfit,weapon,ammo}))return {};
+        auto* e=typed?typed->entity:(kind==personal::Kind::echo?host_ruck_echo(item,*actor):kind==personal::Kind::medusa?host_ruck_medusa(item,*actor):kind==personal::Kind::jacket?host_ruck_outfit(item,*actor,outfit):host_ruck_supply(item,*actor,kind));if(!e)return {};
         auto& obj=item.object();auto roster=host_ruck_roster(*actor,obj.ID(),static_cast<const CGameObject*>(&obj),false);if(!roster)return {};
         pickup::Key source{g_pGameLevel,Level().Server,&ai().alife().objects(),static_cast<const CGameObject*>(&obj),static_cast<const CSE_Abstract*>(e),
             obj.ID(),e->m_tGraphID,bag,0,kind};
         source.host_ruck=std::make_shared<const pickup::HostRuck>(std::move(*roster));
         source.cop_gear_alias=kind==personal::Kind::echo&&obj.GetClassId()==xray::make_clsid("DET_SIMP")||
             (kind==personal::Kind::jacket&&obj.GetClassId()==xray::make_clsid("E_STLK  "));
-        source.outfit=outfit;
+        source.outfit=outfit;source.weapon=weapon;source.ammo=ammo;
+        if(typed)source.cop_gear_alias=typed->alias;
         const auto key=pickup::journal().begin_host_ruck(source,pickup::Clock::now());if(!key)return {};
         // Stock server first removes the exact actual CSE and its parent
         // child row; stock local reject/DropItem and net_Destroy follow.
@@ -463,5 +530,5 @@ std::optional<HostCreditPlan> prepare_host_supply_credit(CActor&,lifetime::Mark,
 HostCreditBegin begin_host_supply_credit(CActor&,const HostCreditPlan&)noexcept{return {};}
 HostCreditStatus poll_host_supply_credit(const HostCreditKey&)noexcept{return HostCreditStatus::recovery;}
 std::optional<pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem&)noexcept{return {};}
-std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark,personal::Kind,std::optional<personal::OutfitSection>)noexcept{return {};}
+std::optional<pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor&,lifetime::Mark,personal::Kind,std::optional<personal::OutfitSection>,const std::optional<personal::Item>&,const std::optional<personal::Item>&)noexcept{return {};}
 #endif

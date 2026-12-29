@@ -3,7 +3,7 @@
 from pathlib import Path
 import argparse,hashlib,zipfile,re
 ROOT=Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--private-input',type=Path);args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--private-input',type=Path);p.add_argument('--engine',type=Path,default=ROOT/'engines/openxray16');args=p.parse_args()
 r=lambda n:(ROOT/n).read_text()
 s=r('adapters/openxray16/stock_story_zone_script.hpp');l=r('adapters/openxray16/stock_task_party_script_native.hpp');n=r('adapters/openxray16/stock_story_zone_native.hpp');patch=r('tools/patch_openxray.py');runtime=r('adapters/openxray16/runtime_impl.hpp')
 for want in ['insertion=31200','named_insertion=30281','logic_line=798,named_logic_line=782,logic_begin=720,logic_end=817',
@@ -44,8 +44,9 @@ for forbidden in ['OnReceiveInfo(', 'SetTaskState(', 'GiveGameTaskToActor(', 'lu
 assert 'def("oxrmp_story_party_inside"' in patch and 'stock_story_zone::party_inside(zone,actor)' in runtime
 # Original native monster binder transitions. No general actor substitution;
 # all source metadata must bind real mob_walker/home condition rows.
-assert 'std::array<MonsterAnchor,68> monster_anchors' in s
+assert 'std::array<MonsterAnchor,133> monster_anchors' in s
 assert 'monster_distance_insertion=28056' in s and 'monster_zone_insertion=23094' in s
+assert 'monster_named' in s and 'monster_mob_jump' in s and 'dist_to_actor_le' in s
 assert "type(npc)=='userdata' and type(actor)=='userdata'" in s and 'pcall(level.oxrmp_story_party_inside,npc,actor)' in s
 for want in ['matches_monster_stack','frame.currentline!=60','frame.linedefined!=40','frame.lastlinedefined!=133',
     'monster_source_current','monster_ini','monster_condlist','monster_kind_current','HostAgentSource::bind(*g_actor)',
@@ -58,6 +59,43 @@ assert 'native::connection_epoch()' in memo and 'native::ground_generation()' in
 assert 'FS.m_Flags.test(CLocatorAPI::flNeedRescan)' in memo
 assert 'cop_cover_callback(' not in memo and 'CGameObject' not in memo and 'CSE_Abstract' not in memo
 assert 'monster_mounted_pins(match)&&' in n
+assert 'memo.filesystem!=xr_FS.get()' in memo and 'memo.filesystem=xr_FS.get();' in memo
+
+assert 'std::array<MonsterSection,131> monster_sections' in s
+assert 'monster_section_current(*ini,rule.file,rule.start)' in n
+assert 'monster_section_current(*ini,rule.file,branch.next)' in n
+check=n[n.index('inline bool monster_section_current'):n.index('inline std::optional<MonsterDescriptor> monster_ini')]
+assert 'ini.r_line(' in check and 'original_surge_task::fingerprint' in check
+assert 'previous.compare(key)>=0' in check and "canonical.push_back('\\0')" in check
+
+assert 'std::array<std::optional<bool>,monster_files.size()> files' in n
+assert 'field(vm,storage,"ini_filename",monster_files[rule.file].config)' in n
+assert 'monster_named_line' in n and 'frame.currentline==monster_named_line' in n
+assert 'monster_mob_jump' in n and '"dist_to_actor_le","xr_conditions.script",102,108' in n
+for actual in ('CTushkano','CBurer','CSnork','CChimera','CPseudoGigant','CController','CAI_Dog'):assert 'typeid('+actual+')' in n,actual
+# Pinned APIs must be directly usable through the read-only native witness.
+# Default checkout is materialized by the main static audit. A source-only
+# isolated clone can pass an explicit --engine path.
+engine=args.engine/'src'
+if (engine/'xrCore/xr_ini.h').is_file():
+ locator=(engine/'xrCore/LocatorAPI.h').read_text(encoding="utf-8-sig")
+ assert 'extern XRCORE_API xr_unique_ptr<CLocatorAPI> xr_FS;' in locator
+ header=(engine/'xrCore/xr_ini.h').read_text(encoding="utf-8-sig")
+ assert 'bool r_line(pcstr S, int L, pcstr* N, pcstr* V) const;' in header
+ ini_cpp=(engine/'xrCore/xr_ini.cpp').read_text(encoding="utf-8-sig")
+ assert '*N = I->first.c_str();' in ini_cpp and '*V = I->second.c_str();' in ini_cpp
+ ids=(engine/'xrServerEntities/clsid_game.h').read_text(encoding="utf-8-sig")
+ for name,subdir,header,ident in (
+   ('CTushkano','tushkano','tushkano.h','TUSHKANO'),('CBurer','burer','burer.h','BURER'),
+   ('CSnork','snork','snork.h','SNORK'),('CChimera','chimera','chimera.h','CHIMERA'),
+   ('CPseudoGigant','pseudogigant','pseudo_gigant.h','GIANT'),('CController','controller','controller.h','CONTROLLER'),
+   ('CAI_Dog','dog','dog.h','DOG_RED')):
+  native=(engine/'xrGame/ai/monsters'/subdir/header).read_text(encoding="utf-8-sig")
+  assert re.search(r'class\s+'+name+r'\s*:\s*public CBaseMonster',native),name
+  assert 'CLSID_AI_'+ident in ids
+  assert '#include "ai/monsters/'+subdir+'/'+header+'"' in n
+ objects=(engine/'xrGame/alife_object_registry_inline.h').read_text(encoding="utf-8-sig")
+ assert 'CALifeObjectRegistry::object(const ALife::_OBJECT_ID& id, bool no_assert) const' in objects
 # Every admitted rule is an explicit current-state contract, not all uses
 # of the same zone or a predicate rewritten globally.
 rows=[
@@ -176,28 +214,58 @@ for evidence in ['spawn_effects_current(vm,row,rule.spawn)','plain(vm,fn,3)','fi
 assert 'lua_call(' not in n and 'alife().create(' not in n
 if args.private_input:
  with zipfile.ZipFile(args.private_input/'configs.zip') as archive:
-  found=set()
-  for file_index,rel in enumerate(('jupiter/jup_b205_evil_tushkano','pripyat/pri_b303_burer_01')):
+  found=set();state_rows={}
+  files=[('jupiter/jup_b205_evil_tushkano',0),('pripyat/pri_b303_burer_01',1),
+         ('jupiter/jup_b203_tushkano_room_1',0),('jupiter/jup_b203_tushkano_room_2',0),('jupiter/jup_b203_tushkano_room_3',0),
+         ('jupiter/jup_b205_burer',1),('jupiter/jup_b212_chimera_logic',3),('labx8/lx8_snork_1_jump',2),
+         ('labx8/lx8_snork_2_jump',2),('labx8/lx8_snork_down',2),('labx8/lx8_tushkano_1',0),('pripyat/pri_b301_monsters',2),
+         ('underpass/pas_b400_elevator_monsters',2),('underpass/pas_b400_track_monsters',2),('underpass/pas_b400_tunnel_monsters',2),
+         ('zaton/zat_a23_giant',4),('zaton/zat_b18_dog_noah',6),('zaton/zat_b33_snork_jump',2),('zaton/zat_b42_controller',5)]
+  assert len(files)==19 and 'std::array<MonsterFile,19>' in s
+  for file_index,(rel,kind) in enumerate(files):
    data=archive.read('configs/scripts/'+rel+'.ltx')
-   sections={};group=None
+   section_own={};parents={};group=None
    for line in data.decode('cp1251').splitlines():
     line=line.split(';',1)[0].strip()
-    if line.startswith('['):group=line[1:].split(']',1)[0];sections.setdefault(group,{})
+    if line.startswith('['):
+     group,tail=line[1:].split(']',1);section_own.setdefault(group,{})
+     parents[group]=tail[1:].split(',') if tail.startswith(':') else []
     elif group and '=' in line:
-     key,val=line.split('=',1);sections[group][key.strip()]=''.join(val.split())
+     key,val=line.split('=',1);section_own[group][key.strip()]=''.join(val.split())
+   def merged(name,trail=()):
+    assert name not in trail,name
+    entries={}
+    for parent in parents[name]:entries.update(merged(parent.strip(),trail+(name,)))
+    entries.update(section_own[name]);return entries
+   sections={name:merged(name) for name in section_own}
+   level=rel.split('/')[0] if not rel.startswith('underpass/') else 'jupiter_underground'
+   hash_text='{{'+','.join(f'0x{x:02x}' for x in hashlib.sha1(data).digest())+'}}'
+   assert '{"'+level+'","scripts'+chr(92)*2+rel.replace('/',chr(92)*2)+'.ltx",'+str(kind)+',{'+str(len(data))+','+hash_text in s,rel
    for section,entries in sections.items():
     if not section.startswith(('mob_walker@','mob_home@')):continue
     logic_count=sum(bool(re.fullmatch(r'on_(actor_dist_(?:le|ge)(?:_nvis)?|signal|info|timer|game_timer|actor_(?:not_)?in_zone|actor_inside|actor_outside|npc_(?:not_)?in_zone)\d*',key)) for key in entries)
     for key,value in entries.items():
-     if not (key=='on_actor_dist_le_nvis' and re.fullmatch(r'\d+\|mob_home@\w+',value) or re.fullmatch(r'on_info\d*',key) and re.fullmatch(r'(?:\{(?:[=!]actor_in_zone\(\w+\)){1,2}\}mob_(?:walker|home)@\w+,?){1,2}',value)):continue
+     if not (re.fullmatch(r'on_actor_dist_le_nvis\d*',key) and re.fullmatch(r'\d+\|mob_(?:home|walker|jump)@\w+',value) or
+             re.fullmatch(r'on_actor_in_zone\d*',key) and re.fullmatch(r'\w+\|mob_(?:walker|home|jump)@\w+',value) or
+             re.fullmatch(r'on_info\d*',key) and re.fullmatch(r'(?:\{(?:(?:[=!]actor_in_zone\(\w+\)|[=!]dist_to_actor_le\(\d+\))){1,2}\}mob_(?:walker|home|jump)@\w+,?){1,2}',value)):continue
      stamp=0xcbf29ce484222325
      for byte in value.encode('ascii'):stamp=(stamp^byte)*1099511628211&((1<<64)-1)
      anchor='{'+str(file_index)+',"'+section+'","'+key+'",'+str(len(entries))+','+str(logic_count)+',UINT64_C('+hex(stamp)+')}'
      assert anchor in s,anchor
      found.add((file_index,section,key))
-  assert len(found)==68,found
+     state_rows[(file_index,section)]=sections[section]
+     for target in re.findall(r'mob_(?:home|walker|jump)@\w+',value):
+      state_rows[(file_index,target)]=sections[target]
+  assert len(found)==133,found
+  assert len(state_rows)==131,len(state_rows)
+  for (file_index,section),entries in state_rows.items():
+   canonical=b''.join(key.encode('ascii')+b'\0'+entries[key].encode('ascii')+b'\0' for key in sorted(entries))
+   stamp=0xcbf29ce484222325
+   for byte in canonical:stamp=(stamp^byte)*1099511628211&((1<<64)-1)
+   anchor='{'+str(file_index)+',"'+section+'",'+str(len(entries))+',UINT64_C('+hex(stamp)+')}'
+   assert anchor in s,anchor
  with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
-  for script in ('bind_monster','mob_walker','mob_home'):
+  for script in ('bind_monster','mob_walker','mob_home','mob_jump'):
    data=archive.read('scripts/'+script+'.script')
    pin=re.search(r'monster_'+script+r'\{(\d+),\{\{([^}]*)\}\},UINT64_C\((0x[0-9a-f]+)\)\}',s);assert pin,script
    assert int(pin[1])==len(data) and bytes(int(c,16) for c in pin[2].split(','))==hashlib.sha1(data).digest()
@@ -214,10 +282,14 @@ if args.private_input:
   assert 'if not infop.expected then' in logic[597]
   conditions=archive.read('scripts/xr_conditions.script').decode('cp1251').splitlines()
   assert conditions[189].startswith('function actor_in_zone(') and 'utils.npc_in_zone(db.actor, zone)' in conditions[191]
+  assert conditions[101].startswith('function dist_to_actor_le(') and 'npc:position():distance_to_sqr(actor:position()) <= d * d' in conditions[106]
+  assert 't.v1 = tonumber(par[1])' in logic[1006] and 't.v1 = par[1]' in logic[1026]
+  assert 'st.ini_filename = actual_ini_filename' in logic[191]
   classes=archive.read('scripts/class_registrator.script').decode('cp1251')
-  for row in (('CTushkano','SM_TUSHK','tushkano_s'),('CBurer','SM_BURER','burer_s')):
+  for row in (('CTushkano','SM_TUSHK','tushkano_s'),('CBurer','SM_BURER','burer_s'),('CSnork','SM_SNORK','snork_s'),
+              ('CChimera','SM_CHIMS','chimera_s'),('CPseudoGigant','SM_GIANT','gigant_s'),('CController','SM_CONTR','controller_s'),('CAI_Dog','SM_DOG_S','dog_s')):
    assert any(all(part in line for part in row) and 'se_monster.se_monster' in line for line in classes.splitlines())
-  print('68 original pinned monster warning-zone/approach/return transitions; stock binder only')
+  print('133 original pinned monster warning-zone/approach/return transitions; stock binder only')
 # Reference parser checks the allowed descriptor shape. The actual engine
 # still independently binds the current stock Lua row, not this oracle.
 def parse_descriptor(text,zone,next_):

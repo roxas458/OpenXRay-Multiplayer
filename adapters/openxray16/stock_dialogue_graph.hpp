@@ -1,6 +1,7 @@
 #pragma once
 #include "stock_registry_xml_pins.hpp"
 #include "stock_registry_world_reads.hpp"
+#include "stock_universal_dialogue.hpp"
 #include "typed_stock_quest.hpp"
 #include "stock_alife_condition_rules.hpp"
 #include "stock_story_life_rules.hpp"
@@ -395,8 +396,9 @@ inline bool kovalsky_shape(const Graph& g){
         if(!one(n->have,have)||!one(n->lacks,lacks)||!one(n->conditions,n->id=="11121"?k::source_callback:nullptr))return false;
     }return true;
 }
-// Only these original actor0 inventory-dependent, read-only stories.
-// All selected effects remain the stock XML give-info nodes.
+// Exact original actor0 inventory-dependent reads. The selected effects
+// remain original XML gives, with a separately verified literal credit
+// for the physicist's real document report.
 inline bool campaign_custody_shape(const Graph& g){
     namespace c=stock_campaign_custody;
     if(!c::topic(g.id))return true;
@@ -411,6 +413,14 @@ inline bool campaign_custody_shape(const Graph& g){
         line("11",{},c::lair_done,{c::gas_task},{"dialogs_zaton.actor_has_not_gas"})&&
         line("13",{"131"},{},{},{"dialogs_zaton.actor_has_gas"})&&line("131",{},c::gas_task,{c::lair_done});
     if(g.nodes.size()!=2||!line("0",{"1"}))return false;
+    if(g.id==c::gauss_docs){
+        const auto* reply=g.get("1");
+        return g.conditions==std::vector<std::string>{"dialogs_jupiter.jup_b47_actor_has_hauss_rifle_docs"}&&
+            g.have.empty()&&g.lacks==std::vector<std::string>{c::gauss_read}&&
+            reply&&reply->text==g.id+"_1"&&reply->next.empty()&&reply->info==c::gauss_read&&
+            reply->action=="dialogs_jupiter.jup_b47_gauss_rifle_revard"&&!reply->finalizer&&
+            reply->conditions.empty()&&reply->have.empty()&&reply->lacks.empty()&&reply->more_info.empty()&&reply->disable.empty();
+    }
     if(g.id==c::friends)return g.conditions==std::vector<std::string>{"dialogs_zaton.zat_b44_actor_has_not_pda_global"}&&
         g.have==std::vector<std::string>{"zat_b3_tech_have_couple_dose","zat_b3_tech_discount_1","zat_b44_tech_buddies_told"}&&
         g.lacks==std::vector<std::string>{"zat_b44_tech_buddies_started","zat_b44_tech_buddies_barge_told","zat_b44_tech_buddies_joker_told"}&&line("1",{},"zat_b44_tech_buddies_started");
@@ -673,20 +683,40 @@ inline bool simulation_skadovsk_topic(const Graph& g){
 }
 // A registered NPC can use the existing exact native continuation
 // transaction. Restrict its intermediate effects to original forward
-// pure give-lists. Reactive branches, removals, paid/scripted actions and
-// arbitrary post-write NPC predicates are not treated as this source lane.
+// pure give-lists, Vano's sole exact reactive outfit-memory reply, or
+// one original positive credit before the authored member close. Other
+// reactive branches, removals and arbitrary post-write scripts stay fenced.
+inline const Node* registry_reactive_member(const Graph& g,const Node& n){
+    // The sole reviewed stock member-write/cold-warm shape is Vano's
+    // outfit discussion; the real new info decides the original NPC reply.
+    return g.id=="jup_a10_stalker_vano_outfit_money_yes"&&n.id=="0"?reactive_member_reply(g,n):nullptr;
+}
 inline bool registry_stageable_node(const Graph& g,const Node& n,bool member){
-    return member?pure_staged_replies(g,n):pure_staged_npc(g,n);
+    return (member?pure_staged_replies(g,n):pure_staged_npc(g,n))||
+        (!member&&money_staged_npc_close(g,n))||(member&&registry_reactive_member(g,n));
+}
+// A real literal wallet action must come attached to a complete XML
+// give-list, at the selected original speech or NPC reply. Debit is only
+// the exact named Vano outfit line, and only the existing exact staged
+// NPC credit/close shape can continue after a nonterminal reward.
+inline bool registry_cash_node(const Graph& g,const Node& n,bool member){
+    const auto* money=stock_dialogue_money::find(n.action);
+    if(!money||n.info.empty()||!n.disable.empty())return false;
+    if(money->payment)return member&&g.id=="jup_a10_stalker_vano_outfit_money_yes"&&n.id=="11"&&
+        n.action=="dialogs_jupiter.jup_a10_actor_give_outfit_money"&&n.info=="jup_a10_stalker_vano_get_money"&&
+        n.have.empty()&&n.lacks.empty()&&n.more_info.empty()&&n.next==Strings{"111"}&&
+        n.conditions==Strings{"dialogs_jupiter.jup_a10_actor_has_outfit_money"}&&pure_closing_replies(g,n);
+    return n.next.empty()||(member?n.more_info.empty()&&pure_closing_replies(g,n):money_staged_npc_close(g,n));
 }
 // The one original recruitment TOPIC action is inert in CPhraseDialog;
-// its exact shape/native guard are reviewed. The one admitted phrase action
-// is original terminal dialogs.break_dialog; its loaded helper, both native
-// owners and original speaker order must separately be proved.
+// its exact shape/native guard are reviewed. Original terminal close and
+// original literal credit / exact named payment have independent helper, owner,
+// original speaker order and exact native receipt requirements.
 inline bool registry_source_topic(const Graph& g){
     // Unlike ordinary original terminal closes, actor_break_dialog
     // ALWAYS has dynamic script_text. A generic XML/frame must never
     // bypass its real stock rnd/translation proof.
-    if(g.id=="actor_break_dialog")return false;
+    if(g.id=="actor_break_dialog"||g.id=="dm_universal_dialog")return false;
     if(simulation_skadovsk_topic(g))return true; // exact NPC-community callback only in these two stock graphs
     const auto allowed=[&](std::string_view phrase,const Strings& callbacks){
         return std::all_of(callbacks.begin(),callbacks.end(),[&](const auto& callback){return registry_condition_name(g,phrase,callback);});
@@ -701,7 +731,8 @@ inline bool registry_source_topic(const Graph& g){
         if(done.count(n.id))return true;
         active.insert(n.id);
         const bool original_close=n.next.empty()&&n.action=="dialogs.break_dialog";
-        if((n.finalizer&&!original_close)||(!n.action.empty()&&!original_close)||!allowed(n.id,n.conditions)||
+        const bool original_credit=registry_cash_node(g,n,parity->at(n.id));
+        if((n.finalizer&&!original_close&&!original_credit)||(!n.action.empty()&&!original_close&&!original_credit)||!allowed(n.id,n.conditions)||
            (info_effect(n)&&!n.next.empty()&&
             !(registry_stageable_node(g,n,parity->at(n.id))||(parity->at(n.id)&&pure_closing_replies(g,n)))))return false;
         for(const auto& edge:n.next){const auto* child=g.get(edge);if(!child||!self(self,*child))return false;}
@@ -745,6 +776,7 @@ struct Frame{
     // Empty for the previous exact legacy registry policy. Populated only by
     // the native provider's mounted-source hash check; never a wire field.
     std::string registry_source{};
+    std::optional<stock_universal::Read> universal{}; // actual full stock resource and projected terminal questions
     std::optional<FarewellRead> farewell{}; // actual stock dynamic label seed; zero is internal preflight only
 };
 // Exact scoped evidence produced by native graph_predicate(). Owner ID,
@@ -802,7 +834,8 @@ struct RegistryContactReads {
 inline bool registry_source_frame(const Frame& f){
     if(!f.scope.managed||f.scope.script==script_dialogue::Person::none||f.registry_source.empty()||
        !stock_registry_xml::source(f.registry_source)||!registry_source_topic(f.graph)||
-       f.bags.counterparty)return false;
+       !tq::registry_counterparty(f.scope,f.bags)||
+       (f.graph.id=="jup_a10_stalker_vano_outfit_money_yes"&&f.scope.script!=script_dialogue::Person::vano))return false;
     // The exact simulation inquiry belongs only to the base original
     // dialogue XML, not an identically shaped topic in a regional file.
     if(simulation_skadovsk_topic(f.graph)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[0])return false;
@@ -868,6 +901,7 @@ inline bool registry_source_frame(const Frame& f){
         // branch, not its unrelated supported siblings. Equivalent pure
         // flavor replies retain existing source-order presentation.
         const bool original_close=n.next.empty()&&n.action=="dialogs.break_dialog";
+        const bool original_credit=registry_cash_node(f.graph,n,parity->at(n.id));
         const auto passive=f.passive_closes.find(n.id);
         if(passive!=f.passive_closes.end()){
             if(!original_close||info_effect(n)||passive->second!=parity->at(n.id))return false;
@@ -892,6 +926,12 @@ inline bool registry_source_frame(const Frame& f){
         if(!tq::registry_source_effect(d)||d.kind!=kind||d.dialogue!=f.graph.id||d.phrase!=n.id||
            d.give_info!=primary||d.have!=n.have||d.lacks!=n.lacks||d.story_additions.size()!=n.more_info.size()||
            bool(d.close_member_first)!=original_close||
+           bool(d.reward)!=original_credit||
+           (original_credit&&((!tq::registry_cash_credit(d)&&!tq::registry_cash_payment(d))||
+              (tq::registry_cash_payment(d)&&(!f.bags.counterparty||f.scope.script!=script_dialogue::Person::vano))||
+              *d.reward->stock_member_first!=parity->at(n.id)||
+              d.reward->action!=n.action||!f.bags.guest.read_only_custody||!f.bags.guest.wallet_settlement||
+              !tq::verified_supply_bag(f.bags.guest)))||
            (d.close_member_first&&(*d.close_member_first!=parity->at(n.id)||n.info.empty()))||
            (kind==tq::Kind::story_replace&&(!d.replacement||d.replacement->flag!=n.disable)))return false;
         for(std::size_t i=0;i<n.more_info.size();++i)
@@ -901,11 +941,12 @@ inline bool registry_source_frame(const Frame& f){
     return reviewed_rows==f.reviewed.size()&&expected_effects==f.effects.size()&&expected_closes==f.passive_closes.size();
 }
 // Only exact already-displayed source effects may continue a registered
-// visit. A grant, debit, removal or hidden action cannot enter this lane.
+// visit. Debit, removal, hidden action and unrelated reactive replies
+// cannot enter this lane; the original Vano memory itself has no debit.
 inline bool registry_staged_effect(const Frame& f,const tq::Definition& effect){
-    if(!registry_source_frame(f)||!tq::registry_source_effect(effect)||!stageable(effect))return false;
+    if(!registry_source_frame(f)||!tq::registry_source_effect(effect))return false;
     const auto* node=f.graph.get(effect.phrase);const auto speakers=roles(f.graph);const auto actual=f.effects.find(effect.phrase);
-    return node&&speakers&&f.eligible.count(node->id)&&registry_stageable_node(f.graph,*node,speakers->at(node->id))&&
+    return node&&speakers&&f.eligible.count(node->id)&&stageable_effect(f.graph,*node,effect)&&registry_stageable_node(f.graph,*node,speakers->at(node->id))&&
         actual!=f.effects.end()&&tq::same_visit_definition(actual->second,effect);
 }
 // A genuine final member utterance may itself give the original flag;
@@ -1050,13 +1091,37 @@ inline bool stock_farewell_frame(const Frame& f){
         f.eligible==std::set<std::string>{"0"}&&f.passive_closes==std::map<std::string,bool>{{"0",true}}&&
         f.reviewed.empty()&&f.effects.empty()&&f.info_reads.empty()&&f.resumed_gives.empty()&&!f.bags.counterparty;
 }
+inline bool stock_universal_frame(const Frame& f){
+    if(!f.universal||!stock_universal::valid(*f.universal)||!f.scope.managed||!script_dialogue::is_generic(f.scope.script)||
+       !tq::valid(f.scope)||!f.journal.valid()||!(f.scope.context==f.journal.context)||!tq::valid(f.bags,f.scope)||
+       !valid_dialogue_label(f.npc_label,dialogue_name_max)||f.bags.counterparty||f.farewell||
+       stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[0]||
+       !f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||!f.reviewed.empty()||!f.info_reads.empty())return false;
+    const auto& g=f.graph;const auto& u=*f.universal;
+    const auto* entry=g.get("0");const auto* npc=g.get(u.npc_id);
+    if(g.id!="dm_universal_dialog"||g.nodes.size()!=5||g.priority||!g.caption.empty()||g.generic_npc_opening||
+       !g.have.empty()||!g.lacks.empty()||!g.topic_action.empty()||g.conditions!=Strings{"dialog_manager.uni_dialog_precond"}||
+       !entry||!npc||entry->text!="dm_universal_actor_start"||entry->next!=Strings{u.npc_id}||
+       npc->text!="dm_universal_npc_start_"+std::to_string(unsigned(u.npc_id.front()-'1'))||npc->label!=u.npc_label||
+       npc->next!=Strings{u.questions[0].id,u.questions[1].id,u.exit_id})return false;
+    for(const auto& n:g.nodes)if(!valid_dialogue_label(n.label)||n.finalizer||info_effect(n)||!n.have.empty()||!n.lacks.empty()||
+       !n.conditions.empty()||!f.eligible.count(n.id))return false;
+    if(f.eligible.size()!=5||!entry->action.empty()||!npc->action.empty())return false;
+    for(const auto& q:u.questions){
+        const auto* n=g.get(q.id);if(!n||n->label!=q.label||!n->next.empty()||
+           n->text!="dm_"+std::string(stock_universal::name(q.category))+"_general"||n->action!="dialog_manager.fill_priority_"+std::string(stock_universal::name(q.category))+"_table")return false;
+        std::set<std::string> ids;for(const auto& reply:q.replies)if(!ids.insert(reply.id).second||!valid_dialogue_label(reply.label))return false;
+    }
+    const auto* leave=g.get(u.exit_id);return leave&&leave->text=="dm_universal_actor_exit"&&leave->label==u.exit_label&&leave->action.empty()&&leave->next.empty();
+}
 inline bool valid(const Frame& f){
+    if(f.universal)return stock_universal_frame(f);
     if(registry_start_id(f.graph.id)||f.graph.generic_npc_opening)return false; // never a member option
     if(f.farewell){if(!stock_farewell_frame(f))return false;}
     else if(!f.registry_source.empty()){
         if(!registry_source_frame(f))return false;
     }else if(f.scope.script!=script_dialogue::Person::none){
-        if(!f.passive_closes.empty()||!f.resumed_gives.empty()||f.bags.counterparty)return false;
+        if(!f.passive_closes.empty()||!f.resumed_gives.empty()||!tq::registry_counterparty(f.scope,f.bags))return false;
         if(registry_effect_topic(f.scope.script,f.graph)){
             const auto* rule=script_dialogue::commit_rule(f.scope.script,f.graph.id);
             if(!rule||f.eligible!=std::set<std::string>{"0","1"})return false;
@@ -1183,14 +1248,14 @@ inline std::optional<std::string> opening_text_key(const Frame& f){
 }
 inline bool same(const Frame& a,const Frame& b){
     if(!valid(a)||!valid(b)||!tq::same_scope(a.scope,b.scope)||!(a.graph==b.graph)||a.journal.book.rows!=b.journal.book.rows||a.journal.roots!=b.journal.roots||
-       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
+       !tq::same_visit_bags(a.bags,b.bags,a.scope)||a.eligible!=b.eligible||a.reviewed!=b.reviewed||a.info_reads!=b.info_reads||a.passive_closes!=b.passive_closes||a.resumed_gives!=b.resumed_gives||a.registry_source!=b.registry_source||!(a.farewell==b.farewell)||!(a.universal==b.universal)||a.npc_label!=b.npc_label||a.effects.size()!=b.effects.size())return false;
     for(const auto& [id,d]:a.effects){const auto it=b.effects.find(id);if(it==b.effects.end()||!tq::same_visit_definition(d,it->second))return false;}
     return true;
 }
 struct Choice{std::string id,label;};
 struct Offer{std::uint64_t token{};std::vector<Choice> options;};
 struct Continuation{std::uint64_t origin{};std::string selected,reply,effect;std::vector<std::string> successors;std::set<std::string> gives;bool reactive{},terminal{};};
-struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};};
+struct Step{std::string selected,npc_reply;std::optional<Offer> next;std::optional<tq::Definition> quest;std::optional<bool> passive_close{};std::optional<Continuation> resume{};std::optional<stock_universal::Category> universal_choice{};};
 class Session final{
     using Time=tq::Clock::time_point;
     std::optional<Frame> frame_;std::vector<Frame> topics_;std::optional<Offer> offer_;std::vector<std::string> candidates_;Time until_{};
@@ -1306,7 +1371,7 @@ public:
     void clear()noexcept{if(owner()){offer_.reset();frame_.reset();topics_.clear();candidates_.clear();until_={};}}
     std::optional<Offer> begin(const Frame& f,Time now)noexcept{
         if(!owner()||active())return {};
-        try{if(!valid(f)||!f.resumed_gives.empty()||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
+        try{if(!valid(f)||!f.resumed_gives.empty()||f.universal||(f.farewell&&!f.farewell->seed))return {};frame_=f;until_=now+std::chrono::seconds(20);
             // An actual NPC starter speaks original phrase zero before its
             // first authored member alternatives. Never offer an NPC line
             // as if the member had said it.
@@ -1327,6 +1392,7 @@ public:
     // an NPC starter or a post-choice continuation. A verified effect on a
     // descendant does not imply the actor can reach it from the topic root.
     static bool reachable_topic_root(const Frame& f){
+        if(f.universal)return stock_universal_frame(f);
         const auto* entry=f.graph.get("0");std::map<std::string,bool> memo;
         return entry&&viable(f,*entry,memo);
     }
@@ -1376,7 +1442,8 @@ public:
             const auto parity=roles(before.graph);
             if(!selected||!reply||!giving||!parity||!parity->at(selected->id)||parity->at(reply->id)||!eligible(before,*selected)||
                effect==before.effects.end()||!stageable_effect(before.graph,*giving,effect->second)||reply->next!=next.successors)return {};
-            if(!before.registry_source.empty()&&(next.reactive||!registry_staged_effect(before,effect->second)))return {};
+            if(!before.registry_source.empty()&&(!registry_staged_effect(before,effect->second)||
+               (next.reactive&&registry_reactive_member(before.graph,*selected)!=reply)))return {};
             if(next.reactive){
                 const auto absent=before.info_reads.find(selected->info);
                 const auto* fresh_selected=fresh.graph.get(selected->id);const auto* fresh_reply=fresh.graph.get(reply->id);
@@ -1463,6 +1530,19 @@ public:
             if(option==offer_->options.end())return {};
             Step result;result.selected=option->label;offer_.reset();const auto* selected=f.graph.get(chosen);
             if(!selected){clear();return {};}
+            if(f.universal){
+                const auto& u=*f.universal;
+                if(chosen=="0"){
+                    if(next_==UINT64_MAX){clear();return {};}
+                    result.npc_reply=u.npc_label;Offer next{++next_,{}};
+                    for(const auto& q:u.questions)next.options.push_back({q.id,q.label});
+                    next.options.push_back({u.exit_id,u.exit_label});candidates_={u.questions[0].id,u.questions[1].id,u.exit_id};
+                    offer_=next;frame_=f;until_=now+std::chrono::seconds(20);result.next=std::move(next);return result;
+                }
+                if(chosen==u.exit_id){clear();return result;}
+                for(const auto& q:u.questions)if(chosen==q.id){result.universal_choice=q.category;clear();return result;}
+                clear();return {};
+            }
             if(verified_closing_replies(f.graph,*selected)){
                 const auto effect=f.effects.find(selected->id);const auto* reply=npc_after(f,*selected);
                 if(!f.scope.managed||!f.resumed_gives.empty()||!reply||effect==f.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)){clear();return {};}

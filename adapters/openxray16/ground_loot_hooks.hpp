@@ -45,7 +45,7 @@ bool visible_echo(CGameObject&,const CSE_Abstract&) noexcept;
 // Host original inventory context selection only. This is actual native
 // source verification, not the old consent-only handoff preview.
 std::optional<managed_supply::world_pickup::HostTransferItem> host_ruck_transfer_source(CInventoryItem&)noexcept;
-std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit)noexcept;
+std::optional<managed_supply::world_pickup::Key> begin_host_ruck_transfer(CInventoryItem&,CActor& recipient,lifetime::Mark bag,personal::Kind kind,std::optional<personal::OutfitSection> outfit,const std::optional<personal::Item>& weapon,const std::optional<personal::Item>& ammo)noexcept;
 std::optional<managed_supply::world_pickup::Key> begin_pickup(CActor&,lifetime::Mark bag,personal::Kind kind=personal::Kind::medkit,
     const std::function<bool(const personal::Item&)>& weapon_preflight={},std::optional<personal::OutfitSection> outfit={}) noexcept;
 struct BoxOffer{

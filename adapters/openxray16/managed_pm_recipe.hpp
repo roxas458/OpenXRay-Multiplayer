@@ -59,6 +59,10 @@ inline std::optional<float> control_inertion_text(std::string_view raw){
     const auto value=guest_actor::body_config::detail::scalar(raw);
     return value&&*value>=.01f&&*value<=100.f?value:std::nullopt;
 }
+// Public stock CSE constructor default remains 90 in its legacy
+// a_current field. Native stock net_Spawn does NOT materialize it.
+// Private CSE readback remains zero in its separate checked provider.
+inline constexpr bool public_auxiliary_default(unsigned value)noexcept{return value==0||value==90;}
 inline unsigned capacity_for(const personal::Item& row)noexcept{return section_for(row)?personal::magazine_capacity(row):0;}
 inline native_weapon::Ammo loaded_ammo(const personal::Item& row)noexcept{return row.native_weapon?row.native_weapon->ammo:native_weapon::Ammo::fmj9x18;}
 inline bool legacy_reserve_matches(const personal::Item& row)noexcept{return loaded_ammo(row)==native_weapon::Ammo::fmj9x18;}

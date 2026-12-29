@@ -21,7 +21,7 @@ assert 'stock_farewell_random::capture_stock(lua())' in patch and 'stock_farewel
 assert 'lua_rawequal(vm,fn,-1)' in translation
 assert 'if(f.farewell){if(!stock_farewell_frame(f))return false;}' in g and '(f.farewell&&!f.farewell->seed)' in g
 assert '!(a.farewell==b.farewell)' in g
-assert 'if(g.id=="actor_break_dialog")return false;' in g.split('inline bool registry_source_topic(',1)[1]
+assert 'if(g.id=="actor_break_dialog"||g.id=="dm_universal_dialog")return false;' in g.split('inline bool registry_source_topic(',1)[1]
 order(a,'for(auto& frame:candidates)if(frame.farewell)','live_begin()','sd::Session probe','native_guest_dialogue::valid(preview)',
       'stock_farewell::review(&*frame.farewell,&current)','auto offer=visit.begin_topics')
 assert 'original_farewell=step->passive_close&&sd::stock_farewell_frame(inspected->frame)' in a

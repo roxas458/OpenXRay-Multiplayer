@@ -52,12 +52,12 @@ inline int inspect(lua_State* vm){
 inline bool actual(CActor& a,CGameObject& c,const Rule& r){
     auto* npc=dynamic_cast<CAI_Stalker*>(&c);
     if(!npc||typeid(*npc)!=typeid(CAI_Stalker)||typeid(a)!=typeid(CActor)||g_actor!=&a||a.ID()!=0||
-       !g_pGameLevel||!Level().name().c_str()||std::strcmp(Level().name().c_str(),"zaton")||
+       !g_pGameLevel||!Level().name().c_str()||r.level!=Level().name().c_str()||
        !a.getReady()||a.getDestroy()||!a.g_Alive()||!npc->getReady()||npc->getDestroy()||!npc->g_Alive()||
        Level().Objects.net_Find(0)!=&a||Level().Objects.net_Find(npc->ID())!=npc)return false;
     const auto& owner=static_cast<const CInventoryOwner&>(*npc);
     const auto profile=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto faction=owner.CharacterInfo().Community().id();
-    return profile.c_str()&&r.profile==profile.c_str()&&faction.c_str()&&!std::strcmp(faction.c_str(),"stalker");
+    return profile.c_str()&&r.profile==profile.c_str()&&faction.c_str()&&r.community==faction.c_str();
 }
 }
 struct Read{bool passed{};std::string identity;};

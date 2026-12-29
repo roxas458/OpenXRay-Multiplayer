@@ -503,8 +503,8 @@ native_guest_action::Outcome remote_pm_discharge(Row& r,const personal::State& b
 // Host chose the recipient through the ORIGINAL stock inventory context
 // menu. Require both real native body and a clear actual two-metre path;
 // do not consult a rendered peer marker or accept a remote target ID.
-bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Kind kind,std::optional<personal::OutfitSection> outfit){
-    if(!managed_supply::world_pickup::host_transfer_supported(kind)||!managed_supply::world_pickup::valid_host_transfer_outfit(kind,outfit)||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
+bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Kind kind,std::optional<personal::OutfitSection> outfit,const std::optional<personal::Item>& weapon,const std::optional<personal::Item>& ammo){
+    if(!managed_supply::world_pickup::host_transfer_supported(kind)||!managed_supply::world_pickup::valid_host_transfer_outfit(kind,outfit)||!managed_supply::world_pickup::valid_host_transfer_item({kind,outfit,weapon,ammo})||!remote_inventory_context()||!g_actor||!r.participant||!r.participant->actor_||!r.managed||!r.managed->remote_active||
        !acknowledged_motion(handle(r),r.lease,r.member,r.managed->exact))return false;
     auto& active=*r.managed->remote_active;if(active.inventory_medkit||active.inventory_pickup||active.inventory_drop||active.inventory_receipt)return false;
     const auto state=remote_inventory_capture(r,step,require_frame);
@@ -515,7 +515,7 @@ bool remote_host_transfer_target(Row& r,u64 step,bool require_frame,personal::Ki
         if(!recipe||!managed_supply::jacket_native::mesh_exists(*recipe)||
            !active.custody.sunrise_pickup_source(r.managed->role_life.mark(),*state))return false;
     }
-    if(!managed_supply::world_pickup::project(*state,kind,{},outfit)||!managed_pickup_origin(r))return false;
+    if(!managed_supply::world_pickup::project(*state,kind,weapon,outfit,ammo)||!managed_pickup_origin(r))return false;
     auto* target=r.participant->actor_;auto* camera=g_actor->cam_FirstEye();
     if(target==g_actor||!camera||g_actor->cam_Active()!=camera||!g_pGamePersistent||!Level().ObjectSpace.GetStaticModel())return false;
     namespace reach=resident::reach_geometry;reach::Eye eye;eye.foot=g_actor->Position();eye.origin=camera->Position();
@@ -538,16 +538,16 @@ void remote_host_transfer_begin(Row& r,u64 step){
     const auto deny=[&]{remote_host_transfer_notice(intent.russian,false);};
     if(managed_action_now()>intent.expires||!r.managed->role_life.mark().same(intent.role)||!r.managed->ruck->pickup_bag().same(intent.bag)||
        endpoint_.checkpoint_native_member_slot(r.lease,r.member)!=std::optional<std::uint8_t>{intent.slot}||
-       !remote_host_transfer_target(r,step,true,intent.kind,intent.outfit)||!remote_inventory_peers(r,step)){deny();return;}
+       !remote_host_transfer_target(r,step,true,intent.kind,intent.outfit,intent.weapon,intent.ammo)||!remote_inventory_peers(r,step)){deny();return;}
     auto* obj=smart_cast<CGameObject*>(Level().Objects.net_Find(intent.item));auto* item=obj?smart_cast<CInventoryItem*>(obj):nullptr;
     const auto before=remote_inventory_capture(r,step);auto& bag=*r.managed->ruck;
     const auto outfit=intent.outfit;
     if(!obj||!item||obj->spawn_time()!=intent.spawned||!native::handoff_same_item(intent.item,intent.cookie)||!before||
-       ground_native::host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit}}||!bag.can_pickup(*before,[&](const auto& e){return exact_supply(r,e);},intent.kind,{},outfit)){deny();return;}
+       ground_native::host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit,intent.weapon,intent.ammo}}||!bag.can_pickup(*before,[&](const auto& e){return exact_supply(r,e);},intent.kind,intent.weapon,outfit,intent.ammo)){deny();return;}
     try{
-        const auto key=ground_native::begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit);
+        const auto key=ground_native::begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit,intent.weapon,intent.ammo);
         if(!key){if(!wp::journal().blocked()){deny();return;}wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);return;}
-        if(!key->host_ruck||key->kind!=intent.kind||key->outfit!=outfit||!key->bag.same(intent.bag)||key->id!=intent.item){wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);return;}
+        if(!key->host_ruck||key->kind!=intent.kind||key->outfit!=outfit||!(key->weapon==intent.weapon)||!(key->ammo==intent.ammo)||!key->bag.same(intent.bag)||key->id!=intent.item){wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);return;}
         active.inventory_pickup.emplace(RemoteActive::InventoryPickup{*key,*before,intent.russian});
     }catch(...){if(!wp::journal().blocked())deny();else{wp::journal().fail();remote_host_transfer_fault_notice(intent.russian);(void)remote_inventory_fault(r);}}
 }
@@ -616,6 +616,13 @@ bool remote_inventory_pickup_step(Row& r,u64 step){
             if(!actual||!(*actual==*expected)||!others||!same_independent_equipment_peers(*peers,*others)||
                !wp::journal().credited(key,wp::Clock::now())||!(key.weapon?active.custody.note_weapon_pickup(mark,key,*current,*actual):active.custody.note_ammo_pickup(mark,key,*current,*actual)))return fault();
             const auto after=remote_inventory_capture(r,step);if(!after||!(*after==*actual))return fault();
+            // The original actor0 menu does not have a guest OI request
+            // ordinal. Publish the exact changed native bag on its normal
+            // stamp; never fabricate a guest pickup receipt.
+            if(key.host_ruck&&!key.host_ruck->parent){
+                const bool ru=active.inventory_pickup->russian;
+                active.inventory_pickup.reset();remote_host_transfer_notice(ru,true);return true;
+            }
             auto value=remote_inventory_outcome(r,*after,step,na::Status::applied);value.native_weapon_pickup=bool(key.weapon);
             if(key.ammo){value.native_ammo_pickup=personal::ammo_type(*key.ammo);value.native_ammo_count=key.ammo->count;}
             if(!na::valid(value))return fault();active.inventory_pickup.reset();active.inventory_receipt=value;return true;

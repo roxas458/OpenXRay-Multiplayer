@@ -48,6 +48,43 @@ int main(){
     CHECK(done&&done->selected=="Yes"&&done->npc_reply=="Thank you"&&!done->next&&done->quest&&done->quest->phrase=="4"&&!s.active());
     CHECK(!s.choose(f,ready->token,"2",now));
     {
+        namespace uni=stock_universal;
+        uni::Row row{"100","dm_job_test","stalker",{"zaton"},{{"requires",true},{"closed",false}}};
+        CHECK(uni::priority(row,"stalker","zaton",{{"requires",true},{"closed",false}})==3);
+        CHECK(uni::priority(row,"stalker","jupiter",{{"requires",true},{"closed",false}})== -1);
+        CHECK(uni::priority(row,"bandit","zaton",{{"requires",true},{"closed",false}})== -1);
+        CHECK(!uni::priority(row,"stalker","zaton",{{"requires",true}}));
+        auto un=f;un.scope.managed=tq::ManagedVisit{1,2,3,&body};
+        un.scope.script=script_dialogue::Person::registered;un.scope.story=UINT32_MAX;un.scope.registry_identity=47;
+        un.registry_source="gameplay\\dialogs.xml";un.effects.clear();
+        uni::Read u;u.graph=&story;u.community="stalker";u.level="zaton";u.npc_id="1";u.npc_label="What?";u.exit_id="902";u.exit_label="Nothing";
+        for(unsigned c=0;c<2;++c){
+            uni::Question q;q.category=c==0?uni::Category::job:uni::Category::information;q.id=std::to_string(900+c);q.label=c==0?"Jobs?":"News?";
+            q.cache.catalogue=&npc;q.cache.table=&bag;
+            for(unsigned k=0;k<(c==0?15u:63u);++k)q.cache.values.emplace(std::to_string(100+c*100+k),k==0?3:-1);
+            q.replies.push_back({std::to_string(100+c*100),"dm_test","Actual stock reply",true});
+            u.questions.push_back(std::move(q));
+        }
+        un.universal=u;un.graph={"dm_universal_dialog","",0,{},{},{"dialog_manager.uni_dialog_precond"},{
+            {"0","dm_universal_actor_start","Ask",{},{},{},"",{"1"},false},
+            {"1","dm_universal_npc_start_0","What?",{},{},{},"",{"900","901","902"},false},
+            {"900","dm_job_general","Jobs?",{},{},{},"",{},false,"dialog_manager.fill_priority_job_table"},
+            {"901","dm_information_general","News?",{},{},{},"",{},false,"dialog_manager.fill_priority_information_table"},
+            {"902","dm_universal_actor_exit","Nothing",{},{},{},"",{},false}
+        }};
+        un.eligible={"0","1","900","901","902"};
+        CHECK(uni::valid(u)&&sd::stock_universal_frame(un)&&sd::valid(un)&&!sd::registry_source_topic(un.graph));
+        sd::Session session;auto opened=session.begin_topics({un},now);CHECK(opened&&opened->options.size()==1);
+        auto root_reply=session.choose(un,opened->token,"dm_universal_dialog",now);
+        CHECK(root_reply&&root_reply->selected=="Ask"&&root_reply->npc_reply=="What?"&&root_reply->next&&root_reply->next->options.size()==3);
+        auto chosen=session.choose(un,root_reply->next->token,"901",now);
+        CHECK(chosen&&chosen->universal_choice==uni::Category::information&&!chosen->quest&&!chosen->next&&!session.active());
+        CHECK(!session.choose(un,root_reply->next->token,"901",now));
+        auto wrong=un;wrong.universal->questions[0].cache.values.begin()->second=255;CHECK(!sd::valid(wrong));
+        wrong=un;wrong.universal->questions[0].replies[0].id="unknown";CHECK(!sd::valid(wrong));
+        wrong=un;wrong.universal.reset();CHECK(!sd::valid(wrong));
+    }
+    {
         auto bye=f;bye.scope.managed=tq::ManagedVisit{1,2,3,&body};
         bye.scope.script=script_dialogue::Person::registered;bye.scope.story=UINT32_MAX;bye.scope.registry_identity=47;
         bye.registry_source="gameplay\\dialogs.xml";
@@ -308,6 +345,33 @@ int main(){
         close_result=terminal.choose(npc_close,close_offer->token,npc_close.graph.id,now);CHECK(close_result&&close_result->next);
         close_result=terminal.choose(npc_close,close_result->next->token,"2",now);
         CHECK(close_result&&close_result->quest&&close_result->quest->close_member_first==false&&close_result->npc_reply=="Reply");
+        // Original literal positive Lua credits use the actual individual
+        // wallet plus complete shared stock info receipt, never actor zero.
+        auto credit=only;credit.graph.nodes[0].action="dialogs_zaton.zat_b14_bar_transfer_money";
+        credit.bags.guest.custody=personal::State{};credit.bags.guest.custody->money=credit.bags.guest.money;
+        credit.bags.guest.read_only_custody=true;credit.bags.guest.wallet_settlement=true;
+        auto cash=declared;cash.reward=tq::MintReward{credit.graph.nodes[0].action,1000,false,false,true};credit.effects["0"]=cash;
+        CHECK(tq::registry_cash_credit(cash)&&sd::valid(credit));
+        auto credit_offer=terminal.begin_topics({credit},now);CHECK(credit_offer);
+        auto credit_choice=terminal.choose(credit,credit_offer->token,credit.graph.id,now);
+        CHECK(credit_choice&&credit_choice->quest&&credit_choice->quest->reward==cash.reward&&!credit_choice->next);
+        tq::Gate cash_gate;
+        const tq::Snapshot receipt{credit.scope,cash,credit.journal,credit.bags};
+        const auto cash_offer=cash_gate.publish(receipt,now);CHECK(cash_offer);
+        const auto cash_take=cash_gate.take(cash_offer->token,receipt,now);CHECK(cash_take);
+        CHECK(!cash_gate.claim_reward(*cash_take,credit.scope,credit.journal,credit.bags));
+        CHECK(cash_gate.prepare_progress(*cash_take,{"earned"}));
+        CHECK(cash_gate.confirm_progress(*cash_take,credit.scope,credit.journal,credit.bags,{"earned","new_original_lead"}));
+        CHECK(cash_gate.claim_reward(*cash_take,credit.scope,credit.journal,credit.bags)==cash.reward);
+        CHECK(!cash_gate.claim_reward(*cash_take,credit.scope,credit.journal,credit.bags));
+        auto cash_after=tq::projected_bags(cash,credit.scope,credit.bags);CHECK(cash_after);
+        CHECK(cash_after->guest.money==credit.bags.guest.money+1000&&cash_after->host==credit.bags.host);
+        CHECK(cash_gate.finish(*cash_take,credit.scope,credit.journal,*cash_after));
+        auto wrong_credit=credit;wrong_credit.effects["0"].reward->amount=1001;CHECK(!sd::valid(wrong_credit));
+        wrong_credit=credit;wrong_credit.effects["0"].reward->stock_member_first=false;CHECK(!sd::valid(wrong_credit));
+        wrong_credit=credit;wrong_credit.bags.guest.wallet_settlement=false;CHECK(!sd::valid(wrong_credit));
+        wrong_credit=credit;wrong_credit.graph.nodes[0].action="dialogs_jupiter.jup_a10_actor_give_outfit_money";CHECK(!sd::registry_source_topic(wrong_credit.graph));
+        wrong_credit=credit;wrong_credit.effects.clear();CHECK(sd::valid(wrong_credit)&&!sd::Session::reachable_topic_root(wrong_credit));
         // Original ordered XML groups remain complete transactions even
         // for actor-only closing choices. No received flag is omitted or
         // replayed; a removal must have its exact previously held witness.
@@ -1306,6 +1370,51 @@ int main(){
         // stock duplicate receive does not grant again and still says Warm.
         auto returning=after;returning.resumed_gives.clear();auto again=s.begin(returning,now);CHECK(again);
         auto warm=s.choose(returning,again->token,"0",now);CHECK(warm&&warm->npc_reply=="Warm"&&!warm->quest&&warm->next);s.clear();
+        // Original script-registered finite NPC outfit payment. Both
+        // actual wallet mirrors must conserve the exact stock 5000.
+        auto registry=vano;registry.scope.story=UINT32_MAX;registry.scope.script=script_dialogue::Person::vano;
+        registry.registry_source="gameplay\\dialogs_jupiter.xml";
+        registry.bags.counterparty->story=UINT32_MAX;
+        registry.bags.guest.read_only_custody=true;registry.bags.guest.wallet_settlement=true;
+        for(auto& [key,def]:registry.effects)def.passive_roots=std::vector<tq::PassiveRoot>{};
+        registry.reviewed={{"11",{{"stock_actor_wallet:"+able,true}}},{"12",{{"stock_actor_wallet:"+unable,false}}},{"13",{{"stock_actor_wallet:"+able,true}}}};
+        CHECK(sd::registry_source_topic(registry.graph)&&sd::registry_source_frame(registry)&&sd::valid(registry));
+        sd::Session joined;auto root_offer=joined.begin_topics({registry},now);CHECK(root_offer);
+        auto root_step=joined.choose(registry,root_offer->token,registry.graph.id,now);
+        CHECK(root_step&&root_step->resume&&root_step->resume->reactive&&root_step->npc_reply.empty());
+        auto hot=registry;hot.effects.erase("0");hot.effects.erase("1");hot.eligible.erase("1");hot.eligible.insert("2");
+        hot.resumed_gives={told};hot.info_reads[told]=true;
+        auto corrupt_hot=hot;corrupt_hot.info_reads[told]=false;CHECK(!joined.resume(registry,corrupt_hot,*root_step->resume,now));
+        auto pay_offer=joined.resume(registry,hot,*root_step->resume,now);CHECK(pay_offer&&pay_offer->options.size()==2);
+        auto payment=joined.choose(hot,pay_offer->token,"11",now);
+        CHECK(payment&&payment->quest&&tq::registry_cash_payment(*payment->quest)&&payment->npc_reply=="Thanks");
+        tq::Gate payments;
+        tq::Snapshot actual_payment{hot.scope,*payment->quest,hot.journal,hot.bags};
+        const auto debit_offer=payments.publish(actual_payment,now);CHECK(debit_offer);
+        const auto receipt=payments.take(debit_offer->token,actual_payment,now);CHECK(receipt);
+        const sd::InfoFlags before_flags{told,"jup_a10_stalker_vano_need_outfit_told"};
+        auto after_flags=before_flags;after_flags.insert(paid);
+        CHECK(!payments.claim_reward(*receipt,hot.scope,hot.journal,hot.bags));
+        CHECK(payments.prepare_progress(*receipt,before_flags)&&payments.confirm_progress(*receipt,hot.scope,hot.journal,hot.bags,after_flags));
+        CHECK(payments.claim_reward(*receipt,hot.scope,hot.journal,hot.bags)==money.reward);
+        CHECK(!payments.claim_reward(*receipt,hot.scope,hot.journal,hot.bags));
+        const auto wallets=tq::projected_bags(*payment->quest,hot.scope,hot.bags);CHECK(wallets);
+        CHECK(wallets->guest.money==1000&&wallets->counterparty->money==5100&&wallets->host==hot.bags.host);
+        CHECK(payments.finish(*receipt,hot.scope,hot.journal,*wallets));
+        auto invalid_fee=hot;invalid_fee.bags.counterparty.reset();CHECK(!sd::valid(invalid_fee));
+        invalid_fee=hot;invalid_fee.scope.script=script_dialogue::Person::beard;CHECK(!sd::valid(invalid_fee));
+        invalid_fee=hot;invalid_fee.effects["11"].reward->amount=4999;CHECK(!sd::valid(invalid_fee));
+        invalid_fee=hot;invalid_fee.bags.guest.wallet_settlement=false;CHECK(!sd::valid(invalid_fee));
+        // Absence/below-threshold admits only the actual authored no-money
+        // response, not a projected debit or a new conversation grant.
+        auto broke=hot;broke.bags.guest.money=4999;broke.bags.guest.custody->money=4999;
+        broke.effects.erase("11");broke.eligible.erase("11");broke.eligible.erase("13");broke.eligible.insert("12");
+        broke.reviewed["11"][0].passed=false;broke.reviewed["13"][0].passed=false;broke.reviewed["12"][0].passed=true;
+        broke.resumed_gives.clear();CHECK(sd::valid(broke));
+        auto below=joined.begin_topics({broke},now);CHECK(below);
+        auto reminder=joined.choose(broke,below->token,broke.graph.id,now);
+        CHECK(reminder&&reminder->next&&reminder->next->options.size()==1&&reminder->next->options.front().id=="12");
+        CHECK(!joined.choose(broke,reminder->next->token,"11",now));joined.clear();
         auto bad=vano;bad.graph.nodes[1].lacks={"other_flag"};CHECK(!sd::valid(bad));
         bad=vano;bad.graph.nodes[2].action="unreviewed";CHECK(!sd::valid(bad));
     }
@@ -1364,6 +1473,31 @@ int main(){
         auto final=s.resume(after,settled,*received->resume,now);CHECK(final&&final->options.size()==1&&final->options[0].id=="11111111");
         auto close=s.choose(settled,final->token,"11111111",now);CHECK(close&&close->passive_close==true&&!close->quest&&!s.active());
         CHECK(!s.resume(after,settled,*received->resume,now));
+        // This is the actual same original dialogue when Vano's ALife
+        // identity is SCRIPT-registered rather than a numeric story ID.
+        auto registered=vano;
+        registered.scope.story=UINT32_MAX;registered.scope.script=script_dialogue::Person::vano;
+        registered.registry_source="gameplay\\dialogs_jupiter.xml";
+        registered.bags.guest.read_only_custody=true;registered.bags.guest.wallet_settlement=true;
+        for(auto& [key,definition]:registered.effects)definition.passive_roots=std::vector<tq::PassiveRoot>{};
+        CHECK(sd::registry_source_topic(registered.graph)&&sd::registry_source_frame(registered)&&sd::valid(registered));
+        sd::Session native_visit;auto active=native_visit.begin_topics({registered},now);CHECK(active);
+        auto r1=native_visit.choose(registered,active->token,registered.graph.id,now);CHECK(r1&&r1->next);
+        auto r2=native_visit.choose(registered,r1->next->token,"11",now);CHECK(r2&&r2->next);
+        auto r3=native_visit.choose(registered,r2->next->token,"1111",now);
+        CHECK(r3&&r3->resume&&r3->quest&&r3->quest->give_info==told);
+        auto live=registered;live.effects.erase("11111");live.eligible.erase("1");live.eligible.insert("2");
+        live.resumed_gives={told};live.info_reads[told]=true;
+        auto continued=native_visit.resume(registered,live,*r3->resume,now);CHECK(continued);
+        auto r4=native_visit.choose(live,continued->token,"111111",now);
+        CHECK(r4&&r4->resume&&r4->quest&&tq::registry_cash_credit(*r4->quest)&&sd::registry_staged_effect(live,*r4->quest));
+        auto r5=live;r5.effects.erase("1111111");r5.resumed_gives.insert(quest);r5.info_reads[quest]=true;
+        CHECK(!native_visit.resume(live,r5,*r4->resume,now));
+        r5.bags.guest.money+=5000;*r5.bags.guest.custody->money+=5000;
+        const auto registered_close=native_visit.resume(live,r5,*r4->resume,now);CHECK(registered_close);
+        auto r6=native_visit.choose(r5,registered_close->token,"11111111",now);
+        CHECK(r6&&r6->passive_close==true&&!r6->quest&&!native_visit.active());
+        CHECK(!native_visit.resume(live,r5,*r4->resume,now));
         auto bad=vano;bad.graph.nodes[10].finalizer=false;CHECK(!sd::valid(bad));
         bad=vano;bad.effects.at("1111111").reward->stock_member_first=true;CHECK(!sd::valid(bad));
         bad=vano;bad.passive_closes.clear();CHECK(!sd::valid(bad));

@@ -714,7 +714,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
                 installed_optic=remote_native_optic::installed_fov(*held,g_fov);
                 // A fixed original virtual scope is one projection + mask.
                 // No bare magnified view on absent/mismatched installed UI.
-                if(installed_optic&&remote_native_optic::fixed_scope(*held)&&!scope_mask_.prepare())installed_optic.reset();
+                if(installed_optic&&remote_native_optic::fixed_scope(*held)&&!scope_mask_.prepare(*held))installed_optic.reset();
             }
         }
 #endif

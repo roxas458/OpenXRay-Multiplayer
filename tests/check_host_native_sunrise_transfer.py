@@ -13,9 +13,9 @@ ledger=read(a+"managed_world_drop.hpp")
 ordered(ledger,"bool host_transfer_supported(personal::Kind kind)","world_drop::supported(kind)||kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket","valid_host_transfer_outfit(personal::Kind kind","personal::OutfitSection::sunrise")
 ordered(ledger,"begin_host_ruck(","!host_transfer_supported(k.kind)","!valid_host_transfer_outfit(k.kind,k.outfit)","!k.host_ruck||k.host_ruck->parent","valid_host_ruck","return start(k,t)")
 reg=read(a+"remote_inventory_registry.inc")
-ordered(reg,"remote_host_transfer_target","world_pickup::host_transfer_supported(kind)","valid_host_transfer_outfit(kind,outfit)","jacket_native::config(","sunrise_pickup_source","world_pickup::project(*state,kind,{},outfit)","remote_host_transfer_begin","const auto outfit=intent.outfit","bag.can_pickup(*before","intent.kind,{},outfit","key->outfit!=outfit","remote_inventory_pickup_step","poll_pickup(key)","grant_removed_supply","if(key.outfit||(key.kind==personal::Kind::jacket&&key.host_ruck&&!key.host_ruck->parent))","note_host_ruck_jacket_pickup","remote_inventory_capture","active.inventory_pickup.reset()","remote_host_transfer_notice(ru,true)")
+ordered(reg,"remote_host_transfer_target","world_pickup::host_transfer_supported(kind)","valid_host_transfer_outfit(kind,outfit)","jacket_native::config(","sunrise_pickup_source","world_pickup::project(*state,kind,weapon,outfit,ammo)","remote_host_transfer_begin","const auto outfit=intent.outfit","bag.can_pickup(*before","intent.kind,intent.weapon,outfit,intent.ammo","key->outfit!=outfit","remote_inventory_pickup_step","poll_pickup(key)","grant_removed_supply","if(key.outfit||(key.kind==personal::Kind::jacket&&key.host_ruck&&!key.host_ruck->parent))","note_host_ruck_jacket_pickup","remote_inventory_capture","active.inventory_pickup.reset()","remote_host_transfer_notice(ru,true)")
 native=read(a+"native_guest_registry.hpp")
-ordered(native,"stock_menu_transfer_targets","host_ruck_transfer_source(item)","can_pickup(*state","},source->kind,{},source->outfit)")
+ordered(native,"stock_menu_transfer_targets","host_ruck_transfer_source(item)","can_pickup(*state","},source->kind,source->weapon,source->outfit,source->ammo)")
 handoff=read(a+"managed_supply_checkpoint.hpp")
 ordered(handoff,"note_host_ruck_jacket_pickup","sunrise_pickup_source(owner,before)","key.kind!=personal::Kind::jacket","!world_pickup::valid_host_transfer_outfit(key.kind,key.outfit)","!key.host_ruck||key.host_ruck->parent","valid_host_ruck(*key.host_ruck)","snapshot_live(*base_,owner,before)","world_pickup::project(before,key)","*expected==audited","row->native_outfit!=key.outfit","jacket_recipe::owned_item(*row)","jacket_expected_=*row;captured_=audited")
 assert "host_sunrise_key" in read("tests/managed_world_pickup.cpp")
@@ -31,12 +31,12 @@ ordered(host,"host_ruck_transfer_source(CInventoryItem& item)",
     "begin_host_ruck_transfer","!pickup::valid_host_transfer_outfit(kind,outfit)",
     "host_ruck_outfit(item,*actor,outfit)","source.outfit=outfit","journal().begin_host_ruck(source","obj.DestroyObject()")
 ordered(native,"struct HostMenuTransfer","std::optional<personal::OutfitSection> outfit","stock_menu_transfer_targets",
-    "remote_host_transfer_target(*row,step,false,source->kind,source->outfit)","),source->outfit}",
-    "stage_stock_menu_transfer","candidate.outfit==target.outfit","target.slot,target.outfit")
+    "remote_host_transfer_target(*row,step,false,source->kind,source->outfit,source->weapon,source->ammo)","),source->outfit,source->weapon,source->ammo}",
+    "stage_stock_menu_transfer","candidate.outfit==target.outfit","target.slot,target.outfit,target.weapon,target.ammo")
 ordered(reg,"remote_host_transfer_target","if(kind==personal::Kind::jacket)","jacket_native::config(outfit)",
-    "sunrise_pickup_source","remote_host_transfer_begin","remote_host_transfer_target(r,step,true,intent.kind,intent.outfit)",
-    "const auto outfit=intent.outfit","host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit}}",
-    "begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit)","key->outfit!=outfit")
+    "sunrise_pickup_source","remote_host_transfer_begin","remote_host_transfer_target(r,step,true,intent.kind,intent.outfit,intent.weapon,intent.ammo)",
+    "const auto outfit=intent.outfit","host_ruck_transfer_source(*item)!=std::optional<wp::HostTransferItem>{wp::HostTransferItem{intent.kind,outfit,intent.weapon,intent.ammo}}",
+    "begin_host_ruck_transfer(*item,*r.participant->actor_,intent.bag,intent.kind,outfit,intent.weapon,intent.ammo)","key->outfit!=outfit")
 ordered(handoff,"note_host_ruck_jacket_pickup","valid_host_transfer_outfit(key.kind,key.outfit)","!key.host_ruck||key.host_ruck->parent",
     "world_pickup::project(before,key)","row->native_outfit!=key.outfit","jacket_expected_=*row;captured_=audited")
 fixture=read("tests/managed_world_pickup.cpp")

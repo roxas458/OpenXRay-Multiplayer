@@ -103,7 +103,7 @@ order(scene,'const bool persisted=source_.socket->persist_checkpoint_transfer_me
       'if(!continuation_persisted_)return true;', 'minimum_generation=late->minimum_generation()')
 order(scene,'bool continuation_due','continuation_attempts_<managed_rejoin_timing::credential_fast_attempts',
       'credential_retry_delay_ms(continuation_attempts_)')
-order(host,'if(!checkpoint_host_ipv4(ip_.c_str())){if(resuming_)suspend();else close(HostState::refused);return;}',
+order(host,'if(!checkpoint_host_ipv4(ip_.c_str())){if(!resuming_)close(HostState::refused);return;}',
       'for(const auto& id:resume_->approved)','stop();state_=HostState::refused;return; // revoked owner remains revoked',
       'if(!invitation){if(resuming_)suspend();else close(HostState::refused);return;}',
       'if(!approved){if(resuming_)suspend();else close(HostState::refused);return;}',

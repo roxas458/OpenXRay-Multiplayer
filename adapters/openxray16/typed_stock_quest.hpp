@@ -234,17 +234,38 @@ inline bool registry_pure_effect(const Definition& d){
         !d.outcome_source&&!d.conjunction_source&&d.story_additions.empty()&&d.outcome_additions.empty()&&d.grant_prefix.empty()&&
         !d.close_member_first;
 }
+// Only a real original constant positive relocation to actor zero is
+// adapted to the requesting member's independent finite wallet. The
+// native provider independently compares the whole original wrapper and
+// dependencies; this structural predicate never authorizes a Lua call.
+inline bool registry_cash_credit(const Definition& d){
+    if(!d.reward||!d.reward->stock_member_first||d.reward->from_contact||d.reward->to_contact||
+       (d.kind!=Kind::story&&d.kind!=Kind::story_sequence)||d.close_member_first)return false;
+    const auto* rule=stock_dialogue_money::find(d.reward->action);
+    return rule&&!rule->payment&&rule->amount==d.reward->amount;
+}
+// First exact script-registered finite NPC payment. Unlike a credit,
+// this retains both actual native wallets and must conserve both totals.
+inline bool registry_cash_payment(const Definition& d){
+    if(!d.reward||!d.reward->stock_member_first||!*d.reward->stock_member_first||d.reward->from_contact||!d.reward->to_contact||
+       d.kind!=Kind::story||d.close_member_first||d.dialogue!="jup_a10_stalker_vano_outfit_money_yes"||
+       d.phrase!="11"||d.give_info!="jup_a10_stalker_vano_get_money"||
+       d.reward->action!="dialogs_jupiter.jup_a10_actor_give_outfit_money")return false;
+    const auto* rule=stock_dialogue_money::find(d.reward->action);
+    return rule&&rule->payment&&rule->amount==d.reward->amount;
+}
 // A wholly source-derived original XML give list, or give-list
 // followed by its one original disable_info, uses the exact same
 // native ordered info transaction as the numeric-story lane. No task,
-// arbitrary action, unlock payload, payment, or symbolic task grant. A
-// terminal stock close may follow the complete checked give-list, using the
-// existing native two-owner transaction and exact mounted graph witness.
+// arbitrary action, unlock payload, or symbolic task grant. An exact native
+// credit, named finite-NPC payment or terminal stock close may
+// follow the complete checked give-list, with exact mounted graph evidence.
 inline bool registry_source_effect(const Definition& d){
     if(registry_pure_effect(d))return true;
-    if(!story_only(d.kind)||(d.kind==Kind::story&&!d.close_member_first)||d.root||!d.task.empty()||!d.complete_info.empty()||!d.fail_info.empty()||
+    const bool wallet=registry_cash_credit(d)||registry_cash_payment(d);
+    if(!story_only(d.kind)||(d.kind==Kind::story&&!d.close_member_first&&!wallet)||d.root||!d.task.empty()||!d.complete_info.empty()||!d.fail_info.empty()||
        !d.story_info||!d.story_info->unlocks.empty()||!d.passive_roots||
-       d.reward||d.item_payment||d.info_action||d.icon||d.map||d.map_grant||d.symbolic_effect||
+       (d.reward&&!wallet)||d.item_payment||d.info_action||d.icon||d.map||d.map_grant||d.symbolic_effect||
        d.outcome_source||d.conjunction_source||!d.outcome_additions.empty()||!d.grant_prefix.empty()||
        (d.close_member_first&&d.kind==Kind::story_disable))return false;
     if((d.kind==Kind::story_replace)!=bool(d.replacement)||
@@ -728,6 +749,13 @@ struct NpcBalance {
 struct BagStamp{Bag guest,host;std::optional<NpcBalance> counterparty{};
     bool operator==(const BagStamp& b)const{return guest==b.guest&&host==b.host&&counterparty==b.counterparty;}};
 
+// The named original Vano route can carry an exact verified native
+// finite counterparty stamp. All other script-registered contacts remain
+// outside the debit provider, and numeric story contacts are unchanged.
+inline bool registry_counterparty(const Scope& s,const BagStamp& b){
+    return !b.counterparty||(s.script==script_dialogue::Person::vano&&s.story==UINT32_MAX&&
+        s.registry_identity==0&&s.managed.has_value());
+}
 inline bool valid(const BagStamp& b,const Scope& s){
     if(!b.guest.inventory||!b.host.inventory||b.guest.inventory==b.host.inventory||b.guest.actor!=s.actor||b.host.actor||b.guest.items.size()>512||b.host.items.size()>512)return false;
     if(b.host.custody||b.host.read_only_custody||b.host.wallet_settlement||b.host.handoff_settlement||(b.guest.read_only_custody&&!b.guest.custody)||
@@ -850,7 +878,8 @@ inline bool delivered_bags(const Definition& d,const Scope& s,const BagStamp& be
     return same_visit_bags(*expected,current,s);
 }
 struct Snapshot{Scope scope;Definition definition;stock_quest::View journal;BagStamp bags;};
-inline bool valid(const Snapshot& s){return (s.scope.script==script_dialogue::Person::none||(registry_effect_allowed(s.scope.script,s.definition)&&!s.bags.counterparty&&s.bags.guest.custody&&s.bags.guest.read_only_custody))&&valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
+inline bool valid(const Snapshot& s){return (s.scope.script==script_dialogue::Person::none||(registry_effect_allowed(s.scope.script,s.definition)&&registry_counterparty(s.scope,s.bags)&&
+    (!registry_cash_payment(s.definition)||(s.scope.script==script_dialogue::Person::vano&&s.bags.counterparty))&&s.bags.guest.custody&&s.bags.guest.read_only_custody))&&valid(s.scope)&&s.scope.context==s.journal.context&&compatible(s.definition,s.journal)&&projected_bags(s.definition,s.scope,s.bags).has_value();}
 inline bool same_snapshot(const Snapshot& a,const Snapshot& b){return valid(a)&&valid(b)&&same_scope(a.scope,b.scope)&&same_definition(a.definition,b.definition)&&a.journal.roots==b.journal.roots&&a.journal.book.rows==b.journal.book.rows&&a.bags==b.bags;}
 using Clock=std::chrono::steady_clock;
 inline constexpr auto handoff_timeout=std::chrono::seconds(12); // stock appearance (8s) + exact NPC take

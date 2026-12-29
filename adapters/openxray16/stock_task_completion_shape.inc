@@ -13,26 +13,37 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
         const auto key=lua_tonumber(vm,branch-1);
         if(!(key>=0&&key<64)||unsigned(key)!=key)return false;
         const auto n=lua_objlen(vm,branch);if(!n||n>32||!zs::plain(vm,branch,unsigned(n)))return false;
+        const bool terminal_list=std::any_of(r.terminals.begin(),r.terminals.end(),[&](const auto& candidate){return candidate.slot==unsigned(key);});
         for(unsigned j=1;j<=n;++j){
             lua_rawgeti(vm,branch,int(j));const int row=lua_gettop(vm);
             if(!zs::plain(vm,row,3)||!zs::raw(vm,row,"section")||lua_type(vm,-1)!=LUA_TSTRING)return false;
-            const bool complete=zs::text(vm,-1,"complete");lua_pop(vm,1);
+            const bool complete=zs::text(vm,-1,"complete"),halts=zs::text(vm,-1,"fail")||zs::text(vm,-1,"reversed");lua_pop(vm,1);
             if(complete){
-                if(unsigned(key)!=r.slot||j!=1||n!=1||++terminal!=1||
-                   !zs::flags(vm,row,"infop_check",r.requirements)||!stock_task_shared_effect::exact_shape(vm,row,r.completion_effects))return false;
+                const auto expected=std::find_if(r.terminals.begin(),r.terminals.end(),[&](const auto& candidate){
+                    return candidate.slot==unsigned(key)&&candidate.index==j;
+                });
+                if(expected==r.terminals.end()||n!=expected->list_size||
+                   !zs::flags(vm,row,"infop_check",expected->requirements)||!stock_task_shared_effect::exact_shape(vm,row,expected->effects))return false;
+                ++terminal;
+            }else{
+                if(terminal_list)return false;
+                // A never/empty or unknown sibling can apply infos and
+                // continue evaluation before the intended completion. Do
+                // not attribute such a mutable alternate path to a guest.
+                if(!halts&&(!zs::raw(vm,row,"infop_set")||!zs::plain(vm,lua_gettop(vm),0)))return false;
             }
             lua_settop(vm,branch);
         }
         lua_pop(vm,1);
     }
-    if(terminal!=1||!orig::member(vm,task,"on_complete"))return false;
+    if(terminal!=r.terminals.size()||!orig::member(vm,task,"on_complete"))return false;
     const int world=lua_gettop(vm);
-    if(r.world_effects.empty()){if(!zs::plain(vm,world,0))return false;}
-    else{
-        if(!zs::plain(vm,world,1))return false;lua_rawgeti(vm,world,1);
-        const int row=lua_gettop(vm);
-        if(!zs::plain(vm,row,3)||!zs::field(vm,row,"section","")||!zs::flags(vm,row,"infop_check",{})||
-           !stock_task_shared_effect::exact_shape(vm,row,r.world_effects))return false;
+    if(!zs::plain(vm,world,unsigned(r.world_rows.size())))return false;
+    for(std::size_t i=0;i<r.world_rows.size();++i){
+        lua_rawgeti(vm,world,int(i+1));const int row=lua_gettop(vm);
+        if(!zs::plain(vm,row,3)||!zs::field(vm,row,"section","")||!zs::flags(vm,row,"infop_check",r.world_rows[i].requirements)||
+           !stock_task_shared_effect::exact_shape(vm,row,r.world_rows[i].effects))return false;
+        lua_settop(vm,world);
     }
     // Qualify the active original CRandomTask's live merged task ini and
     // the CGeneralTask's exact same ini. Source pins alone are not authority.
@@ -52,8 +63,11 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
         if(!ini->line_exist(r.task.c_str(),key))return expected.empty();const char* result=ini->r_string(r.task.c_str(),key);
         return result&&comp::src::compact(result)==expected;
     };
-    const auto key="condlist_"+std::to_string(r.slot);
-    if(!equals(key.c_str(),r.condition)||!equals("on_complete",r.on_complete)||ini->line_exist(r.task.c_str(),"reward_money")||
+    for(const auto& branch:r.terminals){
+        const auto key="condlist_"+std::to_string(branch.slot);
+        if(!equals(key.c_str(),branch.source))return false;
+    }
+    if(!equals("on_complete",r.on_complete)||ini->line_exist(r.task.c_str(),"reward_money")||
        ini->line_exist(r.task.c_str(),"reward_item"))return false;
     return true;
 }

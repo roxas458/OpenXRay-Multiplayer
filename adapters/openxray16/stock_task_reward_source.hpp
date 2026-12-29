@@ -10,7 +10,7 @@ namespace oxrmp::stock_dynamic_reward::source {
 // A reward lane can preserve the stock team's actual story effects provided
 // the only personal payout is a single literal money branch. Unknown calls,
 // arbitrary Lua, item rewards, random/compound money or timed tasks remain closed.
-struct Effect{std::string name;std::vector<std::string> params;bool flag{};};
+struct Effect{std::string name;std::vector<std::string> params;bool flag{};bool required=true,has_params=true;};
 struct Recipe{
     std::string done,on_complete,money;
     std::vector<Effect> done_effects,world_effects;
@@ -35,6 +35,8 @@ inline bool shared_call(const Effect& e){
     if(e.name=="inc_faction_goodwill_to_actor"||e.name=="dec_faction_goodwill_to_actor")return p.size()==2&&identifier(p[0])&&number(p[1])&&*number(p[1])>0&&*number(p[1])<=1000;
     if(e.name=="inc_counter")return p.size()==1&&identifier(p[0]);
     if(e.name=="give_treasure")return !p.empty()&&p.size()<=3&&std::all_of(p.begin(),p.end(),identifier);
+    if(e.name=="set_active_task")return e.has_params&&p.size()==1&&identifier(p[0]);
+    if(e.name=="jup_b32_pda_check")return !e.has_params&&p.empty();
     if(e.name=="set_squad_goodwill")return p.size()==2&&identifier(p[0])&&p[1]=="friend";
     return false;
 }
@@ -43,17 +45,23 @@ inline std::optional<std::vector<Effect>> effects(std::string_view s){
     if(s.size()>2048||s.front()!='%'||s.back()!='%')return {};s.remove_prefix(1);s.remove_suffix(1);
     while(!s.empty()){
         if(result.size()>=4)return {};Effect effect;
-        if(s.front()=='+'){
-            s.remove_prefix(1);const auto n=s.find_first_of("+=");const auto flag=s.substr(0,n);
+        if(s.front()=='+'||s.front()=='-'){
+            effect.required=s.front()=='+';s.remove_prefix(1);const auto n=s.find_first_of("+-=");const auto flag=s.substr(0,n);
             if(!identifier(flag))return {};effect.name=std::string(flag);effect.flag=true;s.remove_prefix(flag.size());
         }else if(s.front()=='='){
-            s.remove_prefix(1);const auto open=s.find('('),close=s.find(')');if(open==s.npos||close==s.npos||close<=open||!identifier(s.substr(0,open)))return {};
-            effect.name=std::string(s.substr(0,open));auto params=s.substr(open+1,close-open-1);
-            while(!params.empty()){
-                const auto sep=params.find(':');const auto arg=params.substr(0,sep);if(!name(arg)||effect.params.size()>=4)return {};
-                effect.params.emplace_back(arg);if(sep==params.npos)break;params.remove_prefix(sep+1);if(params.empty())return {};
-            }
-            if(!shared_call(effect))return {};s.remove_prefix(close+1);
+            s.remove_prefix(1);const auto stop=s.find_first_of("(+-=");
+            const auto identifier_text=s.substr(0,stop);if(!identifier(identifier_text))return {};
+            effect.name=std::string(identifier_text);s.remove_prefix(identifier_text.size());
+            if(!s.empty()&&s.front()=='('){
+                const auto close=s.find(')');if(close==s.npos||close<=1)return {};
+                auto params=s.substr(1,close-1);
+                while(!params.empty()){
+                    const auto sep=params.find(':');const auto arg=params.substr(0,sep);if(!name(arg)||effect.params.size()>=4)return {};
+                    effect.params.emplace_back(arg);if(sep==params.npos)break;params.remove_prefix(sep+1);if(params.empty())return {};
+                }
+                s.remove_prefix(close+1);
+            }else effect.has_params=false;
+            if(!shared_call(effect))return {};
         }else return {};
         result.push_back(std::move(effect));
     }

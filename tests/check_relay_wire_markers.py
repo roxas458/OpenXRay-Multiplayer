@@ -86,16 +86,26 @@ for kind, verb in (("sync_reply", 8), ("sync_command", 9)):
 
 checks = {
     "agent_baseline_process.py": ("released and motions>0 and baselines>0",),
-    "agent_repair_visibility_process.py": ("from agent_baseline_process import BASE, MOVE, IP, udp",),
+    "agent_repair_visibility_process.py": ("from agent_baseline_process import BASE, MOVE, IP, udp",
+                                           "blocked_motion > 0 and released > 0 and held_count > 0",
+                                           "renewed > 0 if late else renewed == 0"),
     "journal_reorder_bound.py": ("retransmissions >= 2", "5 <= len(later) <= 64"),
     "motion_process.py": ("has_ground_items(data)", "MOTION_MARKER in data", 'mode!="campaign_saturated" and withheld<1'),
     "rescue_network.py": ("carries_commit(data)", "withheld!=1"),
     "travel_receipt_loss.py": ('carries(data, "sync_reply", 8)', 'carries(data, "sync_command", 9)',
                                'dropped != {"departing": 1, "recorded": 1}', 'dropped[mode[4:]] < 2'),
 }
+# Include any future fixed local-link relay, not only the known 13
+# impacted test names. Do not prohibit deliberate in-memory negative
+# protocol-version vectors in independent parser unit tests.
+literal = re.compile(r"""(?:b['"]OX\\x[0-9a-fA-F]{2}|bytes\(\(79,\s*88,\s*\d+)""")
+for path in (ROOT / "tests").glob("*.py"):
+    text = path.read_text(encoding="utf-8-sig")
+    if "subprocess.Popen" in text and ("recvfrom(" in text or "ready_datagrams(" in text):
+        assert not literal.search(text), f"{path.name}: ordinary relay must derive the live wire marker"
 for script, protected in checks.items():
     text = (ROOT / "tests" / script).read_text(encoding="utf-8")
-    assert not re.search(r"""(?:b['"]OX\\x[0-9a-fA-F]{2}|bytes\(\(79,\s*88,\s*\d+)""", text), script
+    assert not literal.search(text), script
     for token in protected:
         assert token in text, (script, token)
 

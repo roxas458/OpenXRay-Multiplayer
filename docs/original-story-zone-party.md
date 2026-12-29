@@ -64,36 +64,52 @@ playthrough are still acceptance gates.
 
 ## Original scripted-monster party presence
 
-The same exact stock `xr_logic` wrapper also covers 68 source-derived
-positive presence/approach and negative return conditions in two real CoP
-encounters. These are **64 authored state-transition rows for eight Jupiter
-Tushkano** (eat, warning-zone approach, home and return) and **four authored
-rows for the Pripyat Burer** (wait/approach/return). They are not 68 monsters
-or completed quests. The native monster binder's actual stock update
-performs its original transition and original `mob_walker`/`mob_home`
-actions. No guest is registered under actor0 or inserted into the stock
-enemy registry, and no new damage, AI action, story flag or spawn occurs
-inside this adapter.
+The same exact stock `xr_logic` wrapper covers 133 source-derived
+positive presence/approach and negative return conditions across nineteen
+real CoP encounter files. The existing 68 Tushkano warning-zone and Burer
+encounter rows remain. The next 65 rows extend original Tushkano laboratory
+rooms, a Burer activation, Chimera patrol/approach, X8 Tushkano and Snork,
+Zulus-area Snork in Pripyat, underground elevator/track/tunnel Snork,
+the original Pseudogigant and Controller territories, Noah's dog wake-up
+and the authored Snork jumps in Zaton. These are **133 state-transition
+rows, not 133 creatures or completed quests**. Seven stock native monster
+classes and their exact CoP script-factory aliases are recognized.
 
-For these rows only, the original actor0 `actor_in_zone` and
-`on_actor_dist_le_nvis` results can be supplemented by another confirmed
-guest's actual host-owned solved body. This keeps the original zone-entry
-and zone-exit logic coherent: a negative authored presence condition cannot
-release a creature while another fully verified member remains in the same
-zone. The verified exact original CSE/factory/body birth, active scheme and
-native INI, complete parsed Lua row and active stock binder call, source-pinned
-original condition/distance routines, and current complete party are rechecked
-synchronously. All effects-bearing and arbitrary other condlists, visible
-range tests, personal checks, dialogue, sound callbacks, special attacks and
-unreviewed NPC classes stay on their original path. This extends real
-scripted movement/encounter state; it does not yet prove every creature attack
-or NPC target selection.
+The actual original native monster binder performs its original transition
+and original `mob_walker`, `mob_home` and authored `mob_jump` actions.
+No guest is registered under actor0 or inserted into the stock enemy
+registry, and no new damage, AI action, story flag or spawn occurs inside
+this adapter. Jump velocity and path remain original; the adapter simply
+allows a confirmed guest to satisfy the original physical trigger.
 
-Manual Windows acceptance: keep host outside the Jupiter warning areas,
-then move guests independently into and out of the stairs/gate zones;
-observe stock approach, retreat and re-entry for all eight native animals.
-In Pripyat, keep host elsewhere on the same level and enter/leave the
-original Burer encounter with two to three guests. Check the real state
-transitions, no duplicate spawn, no skipped original story outcome, and
-ordinary single-player behavior unchanged. Source-only private archive
-checks passed; the game and build were not run.
+For these rows only, the original actor0 `actor_in_zone`,
+`on_actor_in_zone`, `on_actor_dist_le_nvis` and the one exact original
+`dist_to_actor_le` can be supplemented by another confirmed guest's actual
+host-owned solved body. Linear and squared distance keep their respective
+stock arithmetic; native zone proof uses the real registered shape.
+A negative authored presence condition cannot release a creature while
+another fully verified member remains in the same zone.
+
+The verified exact original CSE/class factory/body birth, active scheme
+and current native INI filename (including otherwise identical section
+names in different files), merged LTX inheritance, complete parsed Lua row
+and active stock binder call, source-pinned original condition/distance
+routines, and current complete party are rechecked synchronously.
+Immutable mounted-source checks may be shared only inside one actual owner
+frame; live Lua and native proofs are never cached. Effects-bearing and
+arbitrary other condlists, visible range tests, personal checks, dialogue,
+sound callbacks, special attacks and unreviewed NPC classes stay on their
+original path. The four-way Tushkano ghost condition list remains excluded
+because its default/competing room priority needs separate full-party
+review. This extends real scripted movement/encounter state; it does not
+yet prove every creature attack or NPC target selection.
+
+Manual Windows acceptance: keep host outside the original warning areas,
+then move guests independently into and out of them; observe the actual
+stock approach, retreat and re-entry for each encounter. Verify authored
+Snork jumps in X8, the underground and Zaton without duplicated creatures
+or renewed old jumps. Test Noah's harmless dog reaction and story crossings
+with guests rather than the host entering first. Verify ordinary
+single-player behavior, original story outcomes and complete party travel
+remain unchanged. Source-only private archive checks passed; the game and
+build were not run.

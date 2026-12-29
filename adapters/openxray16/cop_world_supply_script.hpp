@@ -51,8 +51,8 @@ inline bool number(const Bytes& raw,std::size_t& pos,std::uint32_t& out,std::siz
 // the parent-local slot number of its one verified upvalue can differ in the
 // isolated compiler. Its live upvalue name and actual registry object are
 // independently checked below. No other upvalue count or child is admitted.
-inline std::optional<Bytes> code(lua_State* vm,int fn,unsigned captures,unsigned prototype_flags=0,unsigned max_ops=128){
-    if(!lua_isfunction(vm,fn)||lua_iscfunction(vm,fn)||captures>3||!max_ops||max_ops>512||(prototype_flags!=0&&prototype_flags!=2))return {};
+inline std::optional<Bytes> code(lua_State* vm,int fn,unsigned captures,unsigned prototype_flags=0,unsigned max_ops=128,unsigned max_constants=32){
+    if(!lua_isfunction(vm,fn)||lua_iscfunction(vm,fn)||captures>3||!max_ops||max_ops>512||!max_constants||max_constants>128||(prototype_flags!=0&&prototype_flags!=2))return {};
     lua_pushvalue(vm,fn);Bytes raw;const auto failed=lua_dump(vm,write_dump,&raw);lua_pop(vm,1);
     if(failed||raw.n<9||raw.data[0]!=0x1b||raw.data[1]!='L'||raw.data[2]!='J'||raw.data[3]!=2)return {};
     std::size_t p=4;std::uint32_t flags{},length{};
@@ -63,7 +63,7 @@ inline std::optional<Bytes> code(lua_State* vm,int fn,unsigned captures,unsigned
     const auto proto=raw.data[p++];p+=2;
     if(proto!=prototype_flags||raw.data[p++]!=captures)return {};
     std::uint32_t gc{},num{},bc{};
-    if(!number(raw,p,gc,end)||!number(raw,p,num,end)||!number(raw,p,bc,end)||!bc||gc>32||num>32||bc>max_ops)return {};
+    if(!number(raw,p,gc,end)||!number(raw,p,num,end)||!number(raw,p,bc,end)||!bc||gc>max_constants||num>max_constants||bc>max_ops)return {};
     const auto prefix=p;std::uint32_t debug{},first{},lines{};
     if(!(flags&2u)&&(!number(raw,p,debug,end)||(debug&&(!number(raw,p,first,end)||!number(raw,p,lines,end)))))return {};
     if(debug>end-p||std::size_t(bc)*4+captures*2>end-p-debug)return {};

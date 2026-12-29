@@ -3,7 +3,7 @@ using CompletionInfo=std::vector<std::pair<std::string,std::uint64_t>>;
 struct PendingCompletion{
     GuestClaim guest;Scope scope;Root active;comp::Recipe source;
     std::string trigger;std::uint64_t received{},serial{};
-    Clock::time_point at;bool positive=true;std::optional<CompletionInfo> removed_snapshot;
+    Clock::time_point at;std::size_t selected{};bool positive=true;std::optional<CompletionInfo> removed_snapshot;
 };
 std::vector<PendingCompletion>& completion_pending(){static thread_local std::vector<PendingCompletion> rows;return rows;}
 inline thread_local std::uint64_t next_completion_serial{};
@@ -20,17 +20,21 @@ std::optional<CompletionInfo> completion_info(){
     }
     return values;
 }
-bool completion_live(const PendingCompletion& p,const Scope& now,Clock::time_point t){
+bool completion_owner_live(const PendingCompletion& p,const Scope& now,Clock::time_point t){
     if(!p.guest.live()||!(p.scope==now)||!(p.guest.story==now.story)||t<p.at||t-p.at>=std::chrono::seconds(30)||
        !g_actor||g_actor!=now.story.actor||!g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife())return false;
     const auto& ir=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
     if(g_actor->m_known_info_registry->registry().objects_ptr()!=stock_quest::owner_rows(ir))return false;
+    return true;
+}
+bool completion_live(const PendingCompletion& p,const Scope& now,Clock::time_point t){
+    if(!completion_owner_live(p,now,t))return false;
     INFO_DATA d;const bool exists=g_actor->GetInfo(p.trigger.c_str(),d);
     return p.positive?(exists&&d.receive_time==p.received):(!exists&&bool(p.removed_snapshot));
 }
 bool conditions_live(const PendingCompletion& p){
-    for(const auto& f:p.source.requirements)if(bool(g_actor->HasInfo(f.name.c_str()))!=f.required)return false;
-    return true;
+    const auto selected=comp::unique_satisfied(p.source,[](const std::string& flag){return bool(g_actor->HasInfo(flag.c_str()));});
+    return selected&&*selected==p.selected&&comp::trigger(p.source.terminals[*selected],p.trigger,p.positive);
 }
 void prune_completion(const std::optional<Scope>& scope){
     auto& rows=completion_pending();if(!scope||!zone::owner_ready()){rows.clear();return;}
@@ -65,7 +69,9 @@ void arm_completion(const GuestClaim& guest,std::string_view flag,std::uint64_t 
             if(found){found.reset();break;}found=std::move(candidate);
         }
         if(!found||!stock_task_shared_effect::callbacks(found->completion_effects,found->world_effects))continue;
-        PendingCompletion p{guest,actual->scope,root,std::move(*found),std::string(flag),received,0,now,positive,positive?std::nullopt:completion_info()};
+        const auto selected=comp::unique_satisfied(*found,[](const std::string& id){return bool(g_actor->HasInfo(id.c_str()));});
+        if(!selected||!comp::trigger(found->terminals[*selected],flag,positive))continue;
+        PendingCompletion p{guest,actual->scope,root,std::move(*found),std::string(flag),received,0,now,*selected,positive,positive?std::nullopt:completion_info()};
         // Check the genuinely active native task and its already-instantiated
         // original manager row; missed/stale/foreign scopes confer nothing.
         if(!completion_live(p,actual->scope,now)||!conditions_live(p)||

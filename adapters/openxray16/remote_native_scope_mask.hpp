@@ -46,12 +46,19 @@ inline bool same_rect(const Frect& a,const Frect& b)noexcept{
 }
 inline bool fixed_scope(const native_guest_action::WeaponState& item)noexcept{
     const auto* stock=native_weapon::private_spec(item.section);
-    return stock&&(stock->family==native_weapon::Family::svd||stock->family==native_weapon::Family::svu);
+    return stock&&scope_style(item.section)!=ScopeStyle::none;
 }
 // Confirm the actual resident, original texture atlas mapping independently
 // from the original full UI XML. An override of an alias must not silently
 // draw another image. Validate the real installed stock texture and shader.
-inline bool installed_atlas(CUIXml& source,const char* id,Frect& rect){
+inline constexpr const char* default_atlas=R"(wpn\wpn_crosshair)";
+inline constexpr const char* scope_atlas(ScopeStyle style)noexcept{
+    switch(style){case ScopeStyle::classic:return default_atlas;
+    case ScopeStyle::l85:return R"(wpn\wpn_crosshair_l85)";
+    case ScopeStyle::g36:return R"(wpn\wpn_crosshair_g36)";default:return nullptr;}
+}
+inline bool installed_atlas(CUIXml& source,const char* id,const char* expected_file,Frect& rect){
+    if(!id||!expected_file)return false;
     TEX_INFO loaded;
     if(!CUITextureMaster::FindItem(shared_str(id),loaded)||!loaded.file.c_str()||!loaded.file.size())return false;
     unsigned matches=0;
@@ -62,7 +69,7 @@ inline bool installed_atlas(CUIXml& source,const char* id,Frect& rect){
         for(std::size_t t=0;t<source.GetNodesNum(row,"texture");++t){
             const auto* key=source.ReadAttrib(row,"texture",t,"id",nullptr);
             if(!key||std::string_view(key)!=id)continue;
-            if(++matches!=1||std::string_view(file)!="wpn\\wpn_crosshair"||std::string_view(loaded.file.c_str())!=file)return false;
+            if(++matches!=1||std::string_view(file)!=expected_file||std::string_view(loaded.file.c_str())!=file)return false;
             rect.x1=source.ReadAttribFlt(row,"texture",t,"x");rect.y1=source.ReadAttribFlt(row,"texture",t,"y");
             rect.x2=rect.x1+source.ReadAttribFlt(row,"texture",t,"width");rect.y2=rect.y1+source.ReadAttribFlt(row,"texture",t,"height");
             if(!same_rect(rect,loaded.rect))return false;
@@ -84,26 +91,35 @@ class ScopeMask final:public pureUIReset{
     Clock::time_point retry_after_{};
     unsigned width_{},height_{},count_{};bool registered_{};
     std::array<Frect,3> crops_{};
-    static constexpr std::array<const char*,3> ids_{{"wpn_crosshair","wpn_crosshair_add_l","wpn_crosshair_add_r"}};
+    ScopeStyle style_{ScopeStyle::none};
+    static constexpr std::array<const char*,3> texture_ids(ScopeStyle style)noexcept{
+        return {{scope_tag(style),"wpn_crosshair_add_l","wpn_crosshair_add_r"}};
+    }
+    static constexpr std::array<const char*,3> atlas_files(ScopeStyle style)noexcept{
+        return {{scope_atlas(style),default_atlas,default_atlas}};
+    }
     static bool default_ui()noexcept{
         return UI_PATH&&UI_PATH_WITH_DELIMITER&&std::string_view(UI_PATH)==UI_PATH_DEFAULT&&
             std::string_view(UI_PATH_WITH_DELIMITER)==UI_PATH_DEFAULT_WITH_DELIMITER;
     }
-    void forget()noexcept{frame_.reset();root_.reset();width_=height_=count_=0;retry_after_={};}
+    void forget()noexcept{frame_.reset();root_.reset();style_=ScopeStyle::none;width_=height_=count_=0;retry_after_={};}
     bool current(){
-        if(!root_||!count_||root_->GetChildNum()!=count_||!default_ui()||
+        if(!root_||!count_||root_->GetChildNum()!=count_||!default_ui()||style_==ScopeStyle::none||
            width_!=Device.dwWidth||height_!=Device.dwHeight||!GEnv.UIRender||!Device.b_is_Ready)return false;
+        const auto ids=texture_ids(style_),files=atlas_files(style_);
         unsigned i=0;
         for(auto* child:root_->GetChildWndList()){
             auto* item=smart_cast<CUIStatic*>(child);TEX_INFO live;
             if(!item||i>=count_||!item->GetShader()||!item->GetShader()->inited()||!item->GetStretchTexture()||
-               !CUITextureMaster::FindItem(shared_str(ids_[i]),live)||!live.file.c_str()||std::string_view(live.file.c_str())!="wpn\\wpn_crosshair"||
+               !CUITextureMaster::FindItem(shared_str(ids[i]),live)||!live.file.c_str()||std::string_view(live.file.c_str())!=files[i]||
                !same_rect(crops_[i],live.rect)||!same_rect(item->GetTextureRect(),crops_[i]))return false;
             ++i;
         }
         return i==count_;
     }
-    bool build(){
+    bool build(ScopeStyle wanted){
+        const auto tag=scope_tag(wanted);const auto ids=texture_ids(wanted),files=atlas_files(wanted);
+        if(!tag||!files[0])return false;
         if(!Device.b_is_Ready||!GEnv.UIRender||!default_ui()||!Device.dwWidth||!Device.dwHeight)return false;
         // Stock CUIWpnScopeXmlManager chooses the original aspect-specific
         // UI XML through CUIXml::correct_file_name. No invented black bars,
@@ -114,22 +130,22 @@ class ScopeMask final:public pureUIReset{
         if(!wide&&(!selected.c_str()||std::string_view(selected.c_str())!="scopes.xml"))return false;
         if(!parse_original(scope,wide?widescreen_scope:ordinary_scope)||!parse_original(atlas,texture_source))return false;
         const unsigned count=wide?3u:1u;
-        if(scope.GetNodesNum("wpn_crosshair",0,"auto_static")!=count)return false;
-        const auto* node=scope.NavigateToNode("wpn_crosshair",0);if(!node)return false;
+        if(scope.GetNodesNum(tag,0,"auto_static")!=count)return false;
+        const auto* node=scope.NavigateToNode(tag,0);if(!node)return false;
         std::array<Frect,3> rects{};
         for(unsigned i=0;i<count;++i){
             const auto* cell=scope.NavigateToNode(node,"auto_static",i);
             const auto* texture=cell?scope.Read(cell,"texture",0,nullptr):nullptr;
-            if(!texture||std::string_view(texture)!=ids_[i]||!installed_atlas(atlas,ids_[i],rects[i]))return false;
+            if(!texture||std::string_view(texture)!=ids[i]||!installed_atlas(atlas,ids[i],files[i],rects[i]))return false;
         }
         std::unique_ptr<CUIWindow,Delete> candidate(xr_new<CUIWindow>("OXRMP original scope UI"));
-        if(!candidate||!CUIXmlInit::InitWindow(scope,"wpn_crosshair",0,candidate.get(),false)||candidate->GetChildNum()!=count)return false;
+        if(!candidate||!CUIXmlInit::InitWindow(scope,tag,0,candidate.get(),false)||candidate->GetChildNum()!=count)return false;
         unsigned i=0;
         for(auto* child:candidate->GetChildWndList()){
             auto* item=smart_cast<CUIStatic*>(child);if(!item||i>=count||!item->GetStretchTexture()||!item->GetShader()||!item->GetShader()->inited()||
                !same_rect(item->GetTextureRect(),rects[i++]))return false;
         }
-        candidate->Show(true);root_=std::move(candidate);width_=Device.dwWidth;height_=Device.dwHeight;count_=count;crops_=rects;
+        candidate->Show(true);root_=std::move(candidate);width_=Device.dwWidth;height_=Device.dwHeight;count_=count;crops_=rects;style_=wanted;
         if(!registered_){Device.seqUIReset.Add(this);registered_=true;}
         return true;
     }
@@ -138,14 +154,16 @@ public:
     void OnUIReset()override{forget();}
     void clear()noexcept{forget();if(registered_){Device.seqUIReset.Remove(this);registered_=false;}}
     void disarm()noexcept{frame_.reset();}
-    bool prepare(){
+    bool prepare(const native_guest_action::WeaponState& item){
         disarm();
-        if(!default_ui()){forget();return false;}
-        if(root_&&!current())forget();
+        const auto wanted=scope_style(item.section);
+        if(!default_ui()||wanted==ScopeStyle::none){forget();return false;}
+        if(root_&&(style_!=wanted||!current()))forget();
+        if(style_!=wanted){forget();style_=wanted;}
         const auto now=Clock::now();
         if(!root_){
             if(now<retry_after_)return false;
-            if(!build()){retry_after_=now+std::chrono::seconds(1);return false;}
+            if(!build(wanted)){retry_after_=now+std::chrono::seconds(1);return false;}
         }
         frame_=Device.dwFrame;return true;
     }

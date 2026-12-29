@@ -15,7 +15,8 @@ expected={
     'actor_has_not_gas':(2,53820,53883,'actor_has_gas'),
     'jup_b10_actor_has_ufo_memory':(1,46907,46966,'jup_b10_ufo_memory'),
     'if_actor_has_jup_b9_blackbox':(1,34461,34517,'jup_b9_blackbox'),
-    'zat_b44_actor_has_not_pda_global':(2,49975,50086,'zat_b39_joker_pda')}
+    'zat_b44_actor_has_not_pda_global':(2,49975,50086,'zat_b39_joker_pda'),
+    'jup_b47_actor_has_hauss_rifle_docs':(1,45375,45440,'zat_a23_gauss_rifle_docs')}
 for name,(f,begin,end,term) in expected.items():assert re.search(r'\.'+name+r'".*?,'+str(f)+','+str(begin)+','+str(end)+',',rules)
 if args.private_input:
     with zipfile.ZipFile(args.private_input/'scripts.zip') as archive:
@@ -50,4 +51,15 @@ if args.private_input:
         assert [x.text for x in nodes['131'].findall('give_info')]==list(reversed(flags))
         assert flags[1].encode() in archive.read('configs/misc/tm_zaton.ltx')
         assert b'give_task(zat_b44_tech_buddies)' in archive.read('configs/scripts/zaton/zat_b44_logic.ltx')
-print('PASS: Beard and Kardan original actor-zero custody and real stock quest flag routes (source only).')
+        profile_jup=archive.read('configs/gameplay/character_desc_jupiter.xml').decode('cp1251')
+        scientist=ET.fromstring(re.search(r'<specific_character id="jup_b6_scientist_nuclear_physicist"[^>]*>.*?</specific_character>',profile_jup,re.S)[0])
+        assert scientist.findtext('community')=='ecolog'
+        gauss='jup_b6_scientist_nuclear_physicist_gauss_rifle_docs'
+        assert gauss in [x.text for x in scientist.findall('actor_dialog')]
+        tree_jup=ET.fromstring(archive.read('configs/gameplay/dialogs_jupiter.xml').decode('cp1251'))
+        t=tree_jup.find(f'dialog[@id="{gauss}"]')
+        assert t.findtext('precondition')=='dialogs_jupiter.jup_b47_actor_has_hauss_rifle_docs'
+        assert t.findtext('dont_has_info')=='jup_b47_gauss_rifle_docs_readed'
+        reply=t.find('phrase_list/phrase[@id="1"]')
+        assert reply.findtext('give_info')=='jup_b47_gauss_rifle_docs_readed' and reply.findtext('action')=='dialogs_jupiter.jup_b47_gauss_rifle_revard'
+print('PASS: Beard, Kardan and original physicist actor-zero custody and stock flag routes (source only).')

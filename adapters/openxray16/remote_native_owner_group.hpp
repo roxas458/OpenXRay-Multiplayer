@@ -1,6 +1,7 @@
 #pragma once
 #include "pending_inventory_activation.hpp"
 #include <algorithm>
+#include <chrono>
 #include <optional>
 
 // Pure interpretation of an independently read immutable common-save group.
@@ -11,6 +12,28 @@ enum class Origin {pristine_first,returning_checkpoint,supplemental_trial};
 struct Custody {
     Origin origin;
     std::optional<personal::CheckpointMember> restored;
+};
+// A transiently busy protected local read must not permanently strand one
+// member while another three-way admission succeeds. This clock is local to
+// the existing exact NativeRequest. It neither keeps that request alive nor
+// recycles a rejected/corrupt group's source. Bound expensive attempts and
+// leave the original native request/link deadline untouched.
+class CustodyReadRetry final {
+    using Clock=std::chrono::steady_clock;
+    static constexpr unsigned limit=5;
+    unsigned attempts_{};
+    std::optional<Clock::time_point> next_;
+public:
+    bool due(Clock::time_point now)const noexcept{
+        return !attempts_||(attempts_<limit&&next_&&now>=*next_);
+    }
+    void finish(Clock::time_point now,bool unavailable)noexcept{
+        if(!due(now))return;
+        ++attempts_;next_.reset();
+        if(unavailable&&attempts_<limit)
+            next_=now+std::chrono::milliseconds(1000u<<(attempts_-1u));
+    }
+    void stop()noexcept{attempts_=limit;next_.reset();}
 };
 // Gather simultaneous actual authenticated readers before the pristine
 // first immutable group is sealed. A brief initial window absorbs slots

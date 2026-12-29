@@ -126,7 +126,7 @@ def main():
     ordered(mint,'managed_source(ticket,proof,exact,expected,read)','BalanceFields::prepare','fields->commit','managed_source(ticket,proof,exact,after,read)')
     ordered(commit,'managed_transfer_available','EffectWindow','story->TransferInfo','gate().claim_reward','managed_transfer_reward','gate().finish','stock_quest::refresh_canonical_journal')
     transfer=currency[currency.index('static bool managed_transfer('):currency.index('static bool managed_mint(')]
-    ordered(transfer,'managed_source(ticket,proof,exact,expected,read)','managed_npc_source(exact,contact)','BalanceFields::prepare_pair','fields->commit','managed_source(ticket,proof,exact,member_after,read)')
+    ordered(transfer,'managed_source(ticket,proof,exact,expected,read)','managed_npc_source(exact,contact,*member->actor)','BalanceFields::prepare_pair','fields->commit','managed_source(ticket,proof,exact,member_after,read)')
     assert 'audited_npc->stamp==npc_after' in transfer and 'npc->stamp==counterparty' in transfer
     assert 'to_contact?Kind::npc_debit:Kind::npc_credit' in transfer and 'to_contact?Kind::npc_credit:Kind::npc_debit' in transfer
     assert 'shape->money_transfer&&!shape->to_contact,shape->to_contact' in native and 'd->kind!=Kind::finish&&!shape->to_contact' in native

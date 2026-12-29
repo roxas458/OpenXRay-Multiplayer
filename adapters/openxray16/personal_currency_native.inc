@@ -86,7 +86,7 @@ public:
         CSE_ALifeHumanStalker* stalker{};
         tq::NpcBalance stamp;
     };
-    static std::optional<ManagedNpc> managed_npc_source(const Scope& s,const tq::Scope& contact){
+    static std::optional<ManagedNpc> managed_npc_source(const Scope& s,const tq::Scope& contact,CActor& member){
         if(!guest_story::valid(s)||s.role!=guest_story::Role::managed_host_participant||!tq::valid(contact)||
            !s.managed||!contact.managed||contact.managed->birth!=s.managed->birth||contact.managed->grant!=s.managed->grant||
            contact.managed->role!=s.managed->role||contact.managed->row!=s.managed->row||
@@ -109,15 +109,23 @@ public:
            !npc_object->cast_entity_alive()->g_Alive()||!npc||!npc->m_inventory||npc->inventory().GetOwner()!=npc||
            !stalker||stalker->ID!=contact.npc||stalker->owner!=local||!stalker->m_bOnline||!stalker->m_bALifeControl||
            !stalker->g_Alive()||stalker->m_story_id!=contact.story||stalker->ID_Parent!=UINT16_MAX||stalker->ID_Phantom!=UINT16_MAX||
-           sim.objects().object(stalker->ID,true)!=stalker||sim.story_objects().object(stalker->m_story_id,true)!=stalker||
+           sim.objects().object(stalker->ID,true)!=stalker||
            !npc_object->cNameSect().c_str()||!stalker->s_name.c_str()||npc_object->cNameSect()!=stalker->s_name||
            !finite(npc)||npc->m_money!=stalker->m_dwMoney)return {};
+        // Numeric story registry or the sole independently re-proven named
+        // script-registered native contact. Never use INVALID_STORY_ID as
+        // a real story lookup, and never trust the wire/NPC caption alone.
+        if(contact.story==INVALID_STORY_ID){
+            if(!tq::native::registered_wallet_contact(s,contact,member))return {};
+        }else if(contact.script!=script_dialogue::Person::none||sim.story_objects().object(stalker->m_story_id,true)!=stalker)return {};
+        if(Level().Objects.net_Find(contact.npc)!=npc_object||server.ID_to_entity(contact.npc)!=stalker||
+           sim.objects().object(stalker->ID,true)!=stalker||!finite(npc)||npc->m_money!=stalker->m_dwMoney)return {};
         return ManagedNpc{npc,stalker,tq::NpcBalance{contact.npc,contact.story,contact.agent,npc_object,static_cast<const CSE_Abstract*>(stalker),npc->m_money}};
     }
     static std::optional<tq::NpcBalance> managed_npc_balance(const native::Ticket& ticket,const native::Proof& proof,const Scope& s,const tq::Scope& contact){
         const auto verified=guest_story::native::verified_managed_dialogue_contact(ticket,proof);
-        if(!verified||!guest_story::same_owner_scope(verified->scope,s))return {};
-        const auto npc=managed_npc_source(s,contact);return npc?std::optional<tq::NpcBalance>(npc->stamp):std::nullopt;
+        if(!verified||!verified->actor||!guest_story::same_owner_scope(verified->scope,s))return {};
+        const auto npc=managed_npc_source(s,contact,*verified->actor);return npc?std::optional<tq::NpcBalance>(npc->stamp):std::nullopt;
     }
     static bool managed_transfer(const native::Ticket& ticket,const native::Proof& proof,const Scope& exact,
         const tq::Scope& contact,const personal::State& expected,const tq::NpcBalance& counterparty,std::uint32_t amount,bool to_contact,bool apply,
@@ -131,7 +139,7 @@ public:
         auto member_after=expected;member_after.money=next->after;
         auto npc_after=counterparty;npc_after.money=counter->after;
         const auto member=managed_source(ticket,proof,exact,expected,read);
-        const auto npc=managed_npc_source(exact,contact);
+        const auto npc=member&&member->actor?managed_npc_source(exact,contact,*member->actor):std::nullopt;
         if(!member||!npc||!(npc->stamp==counterparty))return false;
         auto fields=BalanceFields::prepare_pair(member->inventory_owner->m_money,member->entity->m_dwMoney,*next,
             npc->owner->m_money,npc->stalker->m_dwMoney,change);
@@ -140,7 +148,7 @@ public:
         if(!apply)return true;
         if(!fields->commit())return false;
         const auto audited=managed_source(ticket,proof,exact,member_after,read);
-        const auto audited_npc=managed_npc_source(exact,contact);
+        const auto audited_npc=audited&&audited->actor?managed_npc_source(exact,contact,*audited->actor):std::nullopt;
         return audited&&audited_npc&&audited->entity==member->entity&&audited->inventory_owner==member->inventory_owner&&
             audited_npc->owner==npc->owner&&audited_npc->stalker==npc->stalker&&audited_npc->stamp==npc_after&&fields->after();
     }

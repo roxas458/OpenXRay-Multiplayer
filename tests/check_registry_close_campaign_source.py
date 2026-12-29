@@ -11,7 +11,7 @@ def text(name):return (src/name).read_text(encoding='utf-8')
 g=text('stock_dialogue_graph.hpp');native=text('typed_stock_native.inc');quest=text('typed_stock_quest.hpp')
 topic=g.split('inline bool registry_source_topic(',1)[1].split('using InfoFlags=',1)[0]
 assert 'const bool original_close=n.next.empty()&&n.action=="dialogs.break_dialog"' in topic
-assert '(!n.action.empty()&&!original_close)' in topic
+assert '(!n.action.empty()&&!original_close&&!original_credit)' in topic
 frame=g.split('inline bool registry_source_frame(',1)[1].split('// Only exact already-displayed',1)[0]
 for evidence in ('expected_closes==f.passive_closes.size()', 'passive->second!=parity->at(n.id)',
                  'bool(d.close_member_first)!=original_close', '*d.close_member_first!=parity->at(n.id)'):

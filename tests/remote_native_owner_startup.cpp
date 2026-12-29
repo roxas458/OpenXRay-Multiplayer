@@ -23,6 +23,22 @@ int main(){
     auto sa=personal::managed_armed_starter(),sb=personal::managed_starter();
     sa.money=111;sb.money=222;
     personal::CheckpointResult group{personal::Status::restored,{{*a,4,sa},{*b,7,sb}}};
+    // Each live returning member owns its distinct protected-read backoff.
+    // One slow local vault/group lock must never consume another's retry,
+    // reopen a hard-refused request, or restart the native link deadline.
+    using namespace std::chrono;
+    const auto t=steady_clock::time_point{};
+    rs::CustodyReadRetry busy,second_read,third_read;
+    CHECK(busy.due(t)&&second_read.due(t)&&third_read.due(t));
+    busy.finish(t,true);second_read.finish(t,false);third_read.finish(t,true);
+    CHECK(!busy.due(t+milliseconds(999))&&busy.due(t+seconds(1)));
+    CHECK(!second_read.due(t+hours(1))&&third_read.due(t+seconds(1)));
+    third_read.finish(t+seconds(1),false);busy.finish(t+seconds(1),true);
+    CHECK(!third_read.due(t+hours(1))&&!busy.due(t+milliseconds(2999))&&busy.due(t+seconds(3)));
+    busy.finish(t+seconds(3),true);CHECK(busy.due(t+seconds(7)));
+    busy.finish(t+seconds(7),true);CHECK(busy.due(t+seconds(15)));
+    busy.finish(t+seconds(15),true);CHECK(!busy.due(t+hours(1)));
+    rs::CustodyReadRetry replaced;replaced.finish(t,true);replaced.stop();CHECK(!replaced.due(t+hours(1)));
     // Actual authenticated transfer readers, not unused invitation slots,
     // keep the pristine first writer open briefly for simultaneous joins.
     CHECK(rs::first_cohort_wait(1,1,0)&&rs::first_cohort_wait(1,1,749)&&!rs::first_cohort_wait(1,1,750));

@@ -108,4 +108,4 @@ end
             finally:vm.lua_close(L)
             print('Private Lua oracle: exact speaker-independent canonical NPC selection and 24 positive/negative faction predicate cases')
     print(f'Private source coverage: 30 original ordinary spawn profiles / {count} original specific-character choices and exactly 2 once-only topics')
-print('STOCK_SIMULATION_DIALOGUE_SOURCE_OK: bounded graph + canonical shared info once; dynamic universal and travel fenced; original farewell separate lane')
+print('STOCK_SIMULATION_DIALOGUE_SOURCE_OK: bounded graph + canonical shared info once; dynamic universal/stock farewell separate, travel fenced')

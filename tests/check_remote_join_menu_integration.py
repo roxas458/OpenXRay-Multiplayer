@@ -74,12 +74,15 @@ def ordered(text,*needles):
 begin=host.split('bool begin_package(',1)[1].split('void resume_tick()',1)[0]
 assert 'disk_available()' not in begin and 'host_job().start(' not in begin and 'std::async' not in begin
 ordered(begin,'source_=actual','scene_=g_pGameLevel','connection_=native::connection_epoch()',
-        'state_=HostState::checking','checking_deadline_=','resume_->deadline','new_admission_current()')
+        'state_=HostState::checking','checking_deadline_=','resume_->deadline','!source_current()','next_admission_check_={}'); assert 'new_admission_current()' not in begin
 ordered(host,'bool disk_available()','remote_worker::drained(disk_)','void tick()noexcept',
         'if(!source_current())','if(state_==HostState::checking)','Clock::now()>=checking_deadline_',
         'if(!content_id_)','!disk_available()||!mounted_content::host_job().available()',
-        'new_admission_current()','host_job().start(level,scene_)','std::async',
-        'host_job().poll(content_id_)','disk_.get()','mounted_->current(scene_)','new_admission_current()',
+        'if(!new_admission_current())return;','host_job().start(level,scene_)','std::async',
+        'host_job().poll(content_id_)','if(!verified_image_)','disk_.get()',
+        'verified_image_=std::move(image)','if(now<next_admission_check_)return;',
+        'next_admission_check_=now+std::chrono::milliseconds(500)', 'if(!new_admission_current())return;',
+        'if(!checkpoint_host_ipv4(ip_.c_str()))', 'mounted_->current(scene_)','if(!source_current()){suspend();return;}','if(!new_admission_current())return;',
         'remote_member_auth::enroll_host','native::attach_remote_checkpoint_listener')
 assert 'checking_deadline_={}' in host and 'host_job().cancel(content_id_)' in host
 # The remote in-game panel still uses an explicit validated non-loopback
@@ -88,3 +91,36 @@ assert 'checking_deadline_={}' in host and 'host_job().cancel(content_id_)' in h
 assert 'std::string_view(cfg.address).substr(0,4)!="127."' in menu
 assert 'checkpoint_host_ipv4(std::string(ip).c_str())||ip.substr(0,4)=="127."' in host
 print('REMOTE_JOIN_MENU_SOURCE_OK explicit menu invite, exact live host checkpoint, separate private staging; no native join or runtime claim')
+
+# Destination busy waits keep exactly one read-only immutable result; they
+# must not reopen an old writer, reset the original retry deadline, consume
+# a later guest's credential or publish anything before the real idle gate.
+checking=host.split('if(state_==HostState::checking){',1)[1].split('if(state_==HostState::offering){',1)[0]
+assert 'checking_deadline_=' not in checking.split('state_=HostState::offering',1)[0]
+ordered(checking,'Clock::now()>=checking_deadline_', 'if(!verified_image_)', 'image->receipt!=source_->base.receipt',
+        'image->bytes.size()!=source_->base.byte_count','close(HostState::refused);return;','verified_image_=std::move(image)',
+        'if(!new_admission_current())return;', 'if(!checkpoint_host_ipv4(ip_.c_str())){if(!resuming_)close(HostState::refused);return;}',
+        'mounted_->witness().world!=source_->world','if(!source_current()){suspend();return;}', 'if(!new_admission_current())return;',
+        'if(resuming_)','admitted=resume_->approved;', 'native::attach_remote_checkpoint_listener(',
+        'native::publish_remote_checkpoint_listener(', 'verified_image_.reset();')
+close=host.split('void close(HostState result)',1)[1].split('bool disk_available()',1)[0]
+assert 'verified_image_.reset()' in close and 'next_admission_check_={}' in close
+
+# Regression schedule: three exact previously approved guests await a real
+# new destination writer. Host dialogue/route outages overlap completed
+# immutable reads. There is only one verification; no invitation/role/bind
+# before idle + route, and deadline/failure still retire the planned source.
+def destination(frames,ready,deadline):
+    reads=binds=0; published=[]; pinned=False
+    for t,idle,route,exact in frames:
+        if t>=deadline or not exact:return reads,binds,published
+        if not pinned and t>=ready:pinned=True; reads+=1
+        if pinned and idle and route:
+            binds+=1;published=[1,2,3];return reads,binds,published
+    return reads,binds,published
+frames=[(0,True,True,True),(1000,False,True,True),(2000,False,False,True),
+        (4500,True,False,True),(7000,True,True,True)]
+assert destination(frames,2000,9000)==(1,1,[1,2,3])
+assert destination(frames,2000,7000)==(1,0,[])
+assert destination(frames[:-1]+[(7000,True,True,False)],2000,9000)==(1,0,[])
+print('REMOTE_HOST_DESTINATION_ADMISSION_SOURCE_OK busy dialogue/route preserves exact verified writer without renewal; all three saved credentials await fresh idle publication')

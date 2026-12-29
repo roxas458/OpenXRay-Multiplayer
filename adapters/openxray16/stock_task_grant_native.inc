@@ -293,7 +293,7 @@ void completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool compl
         if(one==pending.end())return;
         auto p=std::move(*one);pending.erase(one); // a root edition cannot publish twice
         if(!completed)return;
-        const auto actual=snapshot(manager);if(!actual||!completion_live(p,actual->scope,Clock::now()))return;
+        const auto actual=snapshot(manager);if(!actual||!completion_owner_live(p,actual->scope,Clock::now()))return;
         Root finished=p.active;finished.phase=QuestPhase::completed;
         if(std::count(actual->roots.begin(),actual->roots.end(),finished)!=1)return;
         stock_quest::events::owner().mark(manager); // canonical journal, not a synthetic local task
