@@ -67,3 +67,7 @@ try{
     throw
 } finally {Pop-Location}
 Write-Host "OXRMP_PROTECTED_PLAYTEST_PACKAGE_OK source=$commit"
+
+# The last 7z command was deliberately expected to fail. The GitHub pwsh
+# wrapper would otherwise return its nonzero exit code and skip upload.
+exit 0

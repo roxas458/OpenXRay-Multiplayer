@@ -16,3 +16,9 @@ assert 'Remove-Item -LiteralPath $archive -Force' in p
 assert 'Compress-Archive' not in p and 'upload-artifact' not in p
 assert 'Write-Host $secret' not in p and 'Write-Output $secret' not in p
 print('WINDOWS_PROTECTED_GAMEPLAY_WORKFLOW_OK manual exact matched kit, encrypted artifact only, owner password required, no game launch or retail assets')
+# GitHub's pwsh wrapper propagates $LASTEXITCODE. The deliberate rejected
+# password probe is the last native command and must not poison success.
+assert p.rstrip().endswith('exit 0'), 'Successful encrypted package must explicitly return zero after the rejected-password probe'
+assert p.index("if($LASTEXITCODE -eq 0){throw") < p.index('OXRMP_PROTECTED_PLAYTEST_PACKAGE_OK') < p.rindex('exit 0')
+assert p.count('exit 0') == 1
+print('WINDOWS_PROTECTED_GAMEPLAY_EXIT_OK explicit success only after successful integrity verification and rejection of wrong password')
