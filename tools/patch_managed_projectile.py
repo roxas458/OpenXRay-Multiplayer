@@ -49,7 +49,9 @@ def edits(engine, prior):
 class CRocketLauncher
 {
     // Read-only actual public source proof: no secondary rocket in custody.
-    friend class oxrmp::managed_supply::LocalPM;''')]),
+    friend class oxrmp::managed_supply::LocalPM;
+public:
+    bool OXRMP_NoRocketCustody() const noexcept { return m_rockets.empty() && m_launched_rockets.empty(); }''')]),
         magazined_header:patch(magazined_header,[(b'    typedef CWeapon inherited;',b'''    typedef CWeapon inherited;
     // Exact read-only public source mode-table witness for protected stock custody.
     friend class oxrmp::managed_supply::LocalPM;''')]),

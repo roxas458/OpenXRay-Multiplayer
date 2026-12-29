@@ -20,7 +20,7 @@ assert 'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)' i
 assert 'story->OnReceiveInfo(d.give_info.c_str());' in a
 assert 'metadata::exact_info_append(*before_passive_info,*now_info,d.give_info,primary_time,primary_end)' in a
 assert 'registry_paid_completion_flags()' in a and 'paid_flags->count(d->give_info)' in a
-assert 'stock_dynamic_reward::mounted_current(dep.alias,dep.path,dep.pin)' in a
+assert 'stock_dynamic_reward::detail::mounted_current(dep.alias,dep.path,dep.pin)' in a
 assert 'paid_completion_flags(std::string_view source)' in p
 assert 'gate().finish(receipt,fresh,*after' in a and 'stock_quest::refresh_canonical_journal()' in a
 assert 'generic_npc_opening' in g and 'bool generic_npc_opening=false' in m

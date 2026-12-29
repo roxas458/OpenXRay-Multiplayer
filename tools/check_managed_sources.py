@@ -54,6 +54,7 @@ CHECKS = (
     ("check_cop_transit_map.py", ""),
     ("check_group_travel_reader.py", ""),
     ("check_stock_party_travel_sender.py", "positional"),
+    ("check_stock_client_owner_type.py", "positional"),
     ("check_remote_death_rollback.py", ""),
     ("check_death_input_consumed.py", ""),
     ("check_menu_first_host_writer.py", ""),

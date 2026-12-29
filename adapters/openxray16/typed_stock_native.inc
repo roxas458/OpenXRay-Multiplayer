@@ -1301,7 +1301,7 @@ std::optional<std::set<std::string>> registry_paid_completion_flags(){
         for(const auto& dep:stock_task_party::dependencies){
             const std::string_view path=dep.path;
             if(path!="misc\\tm_zaton.ltx"&&path!="misc\\tm_jupiter.ltx"&&path!="misc\\tm_pripyat.ltx")continue;
-            const auto text=stock_dynamic_reward::mounted_current(dep.alias,dep.path,dep.pin);if(!text)return {};
+            const auto text=stock_dynamic_reward::detail::mounted_current(dep.alias,dep.path,dep.pin);if(!text)return {};
             const auto flags=stock_registry_xml::paid_completion_flags(*text);
             out.insert(flags.begin(),flags.end());++observed;
         }

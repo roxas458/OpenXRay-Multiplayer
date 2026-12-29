@@ -35,7 +35,7 @@ inline void run() noexcept {
         }
         // Resolve only fixed candidates via the same bounded archive reader
         // as the surge diagnostic. Missing files are expected in some versions.
-        std::vector<std::pair<const Resource*,Bytes>> contents;
+        std::vector<std::pair<const Resource*,surge_source_export::Bytes>> contents;
         std::size_t total=0;
         for(const auto& candidate:candidates){
             auto value=read_resource(candidate);

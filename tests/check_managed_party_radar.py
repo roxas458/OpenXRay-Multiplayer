@@ -82,7 +82,7 @@ runtime=read("adapters/openxray16/runtime_impl.hpp")
 markers=read("adapters/openxray16/host_checkpoint_map.hpp")
 ordered(capture,"const bool broadcast=endpoint.capture_checkpoint_native_party()","if(!broadcast&&!map_host)return;",
         "visit_visuals(","actor.ID()!=pose.id","checkpoint_native_member_slot(lease,member)","pose.body.position",
-        "lease.control_lifetime()","lease.body_lifetime()","role,rp::Clock::now()","if(!broadcast)return",
+        "lease.control_lifetime()","lease.body_lifetime()","role,remote_live_scene::Clock::now()","if(!broadcast)return",
         "rp::valid(source)","if(!current)rows.clear()","if(current&&map_ok)","host_checkpoint_map::publish(",
         "if(broadcast)endpoint.publish_checkpoint_native_party")
 ordered(runtime,"void frame(CActor* actor,const char* level)","host_checkpoint_map::clear()","if(!playtest_enabled())")

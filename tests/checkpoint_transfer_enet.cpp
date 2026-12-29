@@ -507,8 +507,17 @@ int main(int argc,char** argv){
             return nd::Outcome{nd::Status::offered,guide,765,{"Fixture choice"}};
         return nd::Outcome{nd::Status::denied};
     });const auto view=reader.checkpoint_native_dialogue_view(*approval,source_local);return view&&view->status==nd::Status::offered;}));
-    CHECK(calls==1&&!reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0)&&
-          reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,765,0));
+    CHECK(calls==1);
+    // A reply may arrive before the next 100ms action window or during
+    // grant handover. Pump the actual owner until a legitimate click succeeds;
+    // a wrong token must remain ineligible on that very same tick.
+    bool wrong_choice_accepted=false;
+    CHECK(attached_wait([&]{dialogue_tick();
+        if(reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,766,0)){
+            wrong_choice_accepted=true;return true;
+        }
+        return reader.submit_checkpoint_native_dialogue(*approval,source_local,nd::Verb::choose,765,0);
+    })&&!wrong_choice_accepted);
     CHECK(attached_wait([&]{dialogue_tick();(void)primary.handle_checkpoint_native_dialogue(attached_receipt,*lease,[&](const nd::Accepted& intent){
         ++calls;if(intent.lease().same_lifetime(*lease)&&intent.request().verb==nd::Verb::choose&&intent.request().token==765&&intent.request().row==0)
             return nd::Outcome{nd::Status::committed,guide,0,{},"Fixture choice","Fixture response"};

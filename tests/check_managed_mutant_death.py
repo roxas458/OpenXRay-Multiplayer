@@ -69,8 +69,8 @@ def ordered(s,*tokens):
     i=0
     for token in tokens:i=s.index(token,i)+len(token)
 shared=receiver.split('static bool complete_native_death(',1)[1].split('static std::optional<managed_projectile::MutantCondition> prepare(',1)[0]
-ordered(shared,'current(i,Phase::local_dead)','death_world(*local,death,false)','ai().alife().on_death(local->entity,nullptr)','current(i,Phase::corpse)','death_observed(')
-assert receiver.count('ai().alife().on_death(local->entity,nullptr)')==1
+ordered(shared,'current(i,Phase::local_dead)','death_world(*local,death,false)','game->alife().on_death(local->entity,nullptr)','current(i,Phase::corpse)','death_observed(')
+assert receiver.count('game->alife().on_death(local->entity,nullptr)')==1
 ordered(receiver,'static managed_projectile::MutantCommit apply(','expected.terminal()','death_preflight(','enter_native_mutation(','OXRMP_CommitGuestCondition(','complete_native_death(i,*death)')
 
 composite=(root/'adapters/openxray16/managed_guest_discharge_native.inc').read_text()

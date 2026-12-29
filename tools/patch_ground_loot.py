@@ -49,4 +49,12 @@ def box_ui(ENGINE, prior):
     accessor=b'    IC CUIActorMenu& GetActorMenu() const { return *ActorMenu; }'
     if h.count(accessor)!=1: raise SystemExit('Unexpected stock actor menu accessor')
     h=h.replace(accessor,accessor+hnl+b'    IC CUIActorMenu* OXRMP_StockActorMenuIfLoaded() const { return ActorMenu; }',1)
-    return {file:data,header:h}
+    # The stock setter and all simulator state remain protected. Supply
+    # transactions only need to observe the existing registration gate.
+    simulator=ENGINE/'src/xrGame/alife_simulator_base.h'
+    s=prior.get(simulator,simulator.read_bytes())
+    snl=b"\r\n" if b"\r\n" in s else b"\n"
+    gate=b'    bool initialized() const { return m_initialized; }'
+    if s.count(gate)!=1: raise SystemExit('Unexpected stock registration gate context')
+    s=s.replace(gate,gate+snl+b'    bool OXRMP_StockRegistrationOpen() const { return can_register_objects(); }',1)
+    return {file:data,header:h,simulator:s}

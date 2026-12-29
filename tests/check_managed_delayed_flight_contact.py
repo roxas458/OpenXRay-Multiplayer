@@ -40,7 +40,7 @@ assert 'observed->body->GetfHealth(),observed->body->g_Alive()' in resolver and 
 for forbidden in ('prepare_stock_pm','settle_stock_pm','finish_stock_pm','GuestDischargeReceipt','managed_discharge_custody_current','u_EventSend(','GE_DIE('):
     assert forbidden not in target+resolver,forbidden
 shared=native.split('static bool complete_native_death(',1)[1].split('static std::optional<managed_projectile::MutantCondition> prepare(',1)[0]
-ordered(shared,'current(i,Phase::local_dead)','death_world(*local,death,false)','ai().alife().on_death(local->entity,nullptr)',
+ordered(shared,'current(i,Phase::local_dead)','death_world(*local,death,false)','game->alife().on_death(local->entity,nullptr)',
     'current(i,Phase::corpse)','death_observed(*corpse,death)')
 witness=native.split('static std::optional<managed_guest_attribution::NativeDeathWitness> death_receipt(',1)[1].split('static std::optional<AttributionStamp> attribution_stamp(',1)[0]
 ordered(witness,'current(i,Phase::corpse)','death_observed(*corpse,death)','target_stamp(i,*corpse)','*actual==stamp.target',

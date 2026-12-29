@@ -24,9 +24,18 @@ CSE_ALifeCreatureActor* host_ruck_anchor(){
     auto& host=*Level().Server;auto* local=host.GetServerClient();auto* actor=dynamic_cast<CSE_ALifeCreatureActor*>(host.ID_to_entity(0));
     const auto& sim=ai().alife();
     if(!local||!local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||local->ID.value()!=1||
-       !actor||actor!=sim.graph().actor()||actor!=sim.objects().object(0,true)||actor->owner!=local||local->owner!=actor||
+       !actor||actor!=sim.graph().actor()||actor!=sim.objects().object(0,true)||actor->owner!=local||actor->owner->owner!=actor||
        !actor->m_bALifeControl||!actor->m_bOnline||!actor->g_Alive())return nullptr;
     return actor;
+}
+// Mutate only through the stock actor's registered simulator. CAI_Space
+// intentionally returns a const observation view; the CSE holds the actual
+// mutable pointer assigned by the simulator. Match both before dereference.
+CALifeSimulator* stock_spawn_owner(const CSE_ALifeCreatureActor& actor){
+    auto* owner=actor.m_alife_simulator;
+    if(!owner||!g_ai_space||owner!=g_ai_space->get_alife()||!owner->initialized()||
+       !owner->OXRMP_StockRegistrationOpen()||owner->graph().actor()!=&actor)return nullptr;
+    return owner;
 }
 // Prove the physical containers are an exact partition of m_all, not merely
 // that every m_all entry occurs in its expected list. A stale child in the
@@ -394,10 +403,11 @@ HostCreditBegin begin_host_supply_credit(CActor& sender,const HostCreditPlan& pl
         // an online parent. It owns original factory constructor,
         // registration/on_spawn and Process_spawn with actual parent 0.
         // No arbitrary peer stock packet or new spawn handler.
+        auto* spawn_owner=stock_spawn_owner(*actor);if(!spawn_owner)return {};
         auto& witness=host_take_witness();if(witness)return {};
         witness.emplace(HostTakeWitness{plan});
         invoked=true;
-        auto* created=CALifeSimulator__spawn_item2(&ai().alife(),recipe->section,actor->o_Position,actor->m_tNodeID,actor->m_tGraphID,0);
+        auto* created=CALifeSimulator__spawn_item2(spawn_owner,recipe->section,actor->o_Position,actor->m_tNodeID,actor->m_tGraphID,0);
         auto* item=dynamic_cast<CSE_ALifeItem*>(created);
         if(!item||!item->ID||item->ID==UINT16_MAX||item->ID_Parent!=0||item->owner!=actor->owner||
            Level().Server->ID_to_entity(item->ID)!=item||ai().alife().objects().object(item->ID,true)!=item||

@@ -278,7 +278,7 @@ inline std::optional<PdaStory> scanner_story(const PdaRows& rows)noexcept{
         if(!CallOfPripyatMode||ShadowOfChernobylMode||ClearSkyMode||!g_actor||g_actor!=Actor()||g_actor->ID()!=0||!g_actor->getReady()||g_actor->getDestroy()||!g_actor->g_Alive()||
            !g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife()||!ai().alife().initialized()||!Level().Server)return {};
         const auto& sim=ai().alife();const auto* entity=sim.graph().actor();const auto* host=Level().Server->GetServerClient();
-        if(!entity||entity->ID!=0||!host||entity->owner!=host||host->owner!=entity||host->ID.value()!=1||!host->flags.bLocal||!host->flags.bConnected||Level().Server->ID_to_client(host->ID)!=host||
+        if(!entity||entity->ID!=0||!host||entity->owner!=host||entity->owner->owner!=entity||host->ID.value()!=1||!host->flags.bLocal||!host->flags.bConnected||Level().Server->ID_to_client(host->ID)!=host||
            Level().Server->ID_to_entity(0)!=entity||sim.objects().object(0,true)!=entity||Level().Objects.net_Find(0)!=g_actor)return {};
         const auto& registry=sim.registry(static_cast<CInfoPortionRegistry*>(nullptr));
         const auto* canonical=stock_quest::owner_rows(registry);const auto* installed=g_actor->m_known_info_registry->registry().objects_ptr();

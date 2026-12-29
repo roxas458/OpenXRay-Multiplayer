@@ -171,6 +171,9 @@ public:
     std::optional<native_guest_actor::GameView> checkpoint_native_game_view()const;
     std::optional<native_guest_actor::View> checkpoint_native_actor_view(const native_guest_role::Scope&)const;
     std::optional<native_guest_actor::GameView> checkpoint_native_game_view(const native_guest_role::Scope&)const;
+    // Classification only: never treats a legacy observer as a checkpoint role,
+    // and never grants interaction rights. Query the fresh role separately.
+    bool owns_checkpoint_native_lease(const observer_control::Lease& lease)const noexcept {return is_checkpoint_native_lease(lease);}
     bool request_checkpoint_native_role(const native_guest_role::LocalSource&);
     std::optional<native_guest_role::Frame> checkpoint_native_role_view(const native_guest_role::LocalSource&)const;
     std::optional<native_solved_body::Frame> checkpoint_native_solved_body_view(const native_guest_role::LocalSource&)const;

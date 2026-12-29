@@ -13,6 +13,6 @@ ordered((eng/"level_changer.cpp").read_text(encoding="utf-8-sig"),"void CLevelCh
 patch=read("tools/patch_checkpoints.py")
 ordered(patch, "return !oxrmp::checkpoints::requires_shared_world();", "stock_party_route_sender(sender.value())", "checkpoints::gate_exit(net_packet)", "alife().change_level(net_packet);")
 runtime=read("adapters/openxray16/party_rollback_runtime.inc")
-ordered(runtime, "bool stock_local_actor_sender(", "owner_epoch!=native::connection_epoch()", "g_actor->ID()!=0", "!matching_host_actor()", "local->ID.value()==sender", "local->flags.bLocal&&local->flags.bConnected", "host.ID_to_client(local->ID)==local", "story->owner==local&&local->owner==story", "host.ID_to_entity(0)==story", "sim.objects().object(0,true)==story")
+ordered(runtime, "bool stock_local_actor_sender(", "owner_epoch!=native::connection_epoch()", "g_actor->ID()!=0", "!matching_host_actor()", "local->ID.value()==sender", "local->flags.bLocal&&local->flags.bConnected", "host.ID_to_client(local->ID)==local", "story->owner==local&&story->owner->owner==story", "host.ID_to_entity(0)==story", "sim.objects().object(0,true)==story")
 ordered(runtime, "bool stock_party_route_sender(", "if(!menu_host_marked()||dropin_local::opt_in())return true", "return native::is_host()&&native::shared_campaign()&&impl::stock_local_actor_sender(sender)")
 print("STOCK_PARTY_TRAVEL_SENDER_OK check actual native actor-local connection before freezing party or accepting stock route")

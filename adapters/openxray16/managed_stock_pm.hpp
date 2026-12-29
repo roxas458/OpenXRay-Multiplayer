@@ -739,7 +739,7 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
             this->m_ItemCurrPlace.slot_id=held?config_.native_slot:NO_ACTIVE_SLOT;
             inv.SetActiveSlot(held?config_.native_slot:NO_ACTIVE_SLOT);
             inv.SetPrevActiveSlot(NO_ACTIVE_SLOT);
-            const auto state=held?CHUDState::eIdle:eHidden;
+            const auto state=held?CHUDState::eIdle:CHUDState::eHidden;
             this->SetState(state);this->SetNextState(state);entity->wpn_state=state;
             equipped_=held;
             inv.CalcTotalWeight();inv.InvalidateState();
@@ -782,7 +782,7 @@ public:
     bool equipped_native()const noexcept override{return equipped_;}
     u16 native_weapon_slot()const noexcept override{return u16(config_.native_slot);}
     std::optional<personal::Item> exact(const CSE_ALifeItem& base,u16 logical)override{
-        const auto native_state=equipped_?CHUDState::eIdle:eHidden;
+        const auto native_state=equipped_?CHUDState::eIdle:CHUDState::eHidden;
         const auto materialized=personal::condition_float(row_);const auto actual_wear=personal::condition_word(this->GetCondition());
         if(!materialized||!actual_wear||actual_wear!=personal::condition_word(*materialized))return {};
         const auto display=personal::condition_permille(*actual_wear);if(!display||*display!=row_.condition)return {};

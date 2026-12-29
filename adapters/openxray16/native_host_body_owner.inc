@@ -299,7 +299,7 @@ void HostParticipant::note_paid_pm(u64 step,bool reload,bool empty_reload)noexce
         if(!held||!held->private_pm||!held->held||!held->held->model)return;
         auto& r=*resources_;using namespace native_pm_presentation;
         const auto section=section_from_held(held->held->held);if(!section)return;
-        Cue cue{r.paid_pm_sequence+1,held->held->model,reload?Kind::reload:Kind::fire,0,reload&&empty_reload,*section};
+        Cue cue{r.paid_pm_sequence+1,held->held->model,reload?native_pm_presentation::Kind::reload:native_pm_presentation::Kind::fire,0,reload&&empty_reload,*section};
         if(!matches_visual_addons(cue,held->held->addons))return;
         ++r.paid_pm_sequence;
         r.paid_pm=Resources::PaidPM{cue,std::chrono::steady_clock::now(),held->held->native_item,actor_->Visual()};
@@ -318,8 +318,8 @@ std::optional<native_pm_presentation::Sample> HostParticipant::paid_pm_presentat
            held->held->native_item!=paid.item||held->held->model!=paid.cue.held_model||!matches_visual_addons(paid.cue,held->held->addons))return {};
         auto cue=paid.cue;cue.age_ms=std::uint16_t(std::chrono::duration_cast<std::chrono::milliseconds>(now-paid.at).count());
         auto state=held->held->state;
-        state.phase=cue.kind==Kind::fire?stock_weapon_animation::Phase::fire:stock_weapon_animation::Phase::reload;
-        const auto kind=cue.kind==Kind::fire?visual_overlay::Kind::fire:visual_overlay::Kind::reload;
+        state.phase=cue.kind==native_pm_presentation::Kind::fire?stock_weapon_animation::Phase::fire:stock_weapon_animation::Phase::reload;
+        const auto kind=cue.kind==native_pm_presentation::Kind::fire?visual_overlay::Kind::fire:visual_overlay::Kind::reload;
         const auto names=stock_weapon_animation::action_names(state,kind);
         // Only the actual current native blend, not merely the authored
         // cycle name selected above, can enter the read-only scene image.

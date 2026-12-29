@@ -16,6 +16,7 @@
 #include "host_agent_source.hpp"
 #include "managed_npc_fire_stock.hpp"
 #include "managed_guest_contact_threat.hpp"
+#include "game_sv_single.h"
 #include "alife_group_registry.h"
 #include "alife_graph_registry.h"
 #include "alife_level_registry.h"
@@ -116,7 +117,7 @@ void observe_stock_shot(const SBullet& bullet){
     std::uint64_t id=0,model=0;
     if(shooter==g_actor){
         const auto* story=dynamic_cast<const CSE_ALifeCreatureActor*>(sender);
-        if(!story||source->host.GetServerClient()->owner!=story||source->sim.objects().object(shooter->ID(),true)!=story)return;
+        if(!story||story->owner!=&source->local||story->owner->owner!=story||source->sim.objects().object(shooter->ID(),true)!=story)return;
         const auto visual=g_actor->inventory().ItemFromSlot(OUTFIT_SLOT)?g_actor->cNameVisual():g_actor->GetDefaultVisualOutfit();
         model=model_id(npc_scene::host_model(visual.c_str()?visual.c_str():""));
     }else{
@@ -360,6 +361,8 @@ class TargetReceiver final {
     };
     static bool death_world(const Current& now,const DeathPlan& p,bool complete){
         const auto owner=campaign_native::HostAgentSource::bind(*g_actor);if(!owner)return false;
+        auto* game=dynamic_cast<game_sv_Single*>(owner->host.GetGameState());
+        if(!game||!game->custom_sls_default()||&game->alife()!=&owner->sim)return false;
         if(!now.body||!now.entity||!mutant_species::terminal(*now.body)||typeid(*now.entity)!=typeid(CSE_ALifeMonsterBase)||
            now.entity->m_tClassID!=now.body->GetClassId()||
            !now.entity->m_bDirectControl||now.entity->m_tGraphID!=p.vertex||!now.entity->children.empty()||
@@ -435,7 +438,9 @@ class TargetReceiver final {
         // killer argument, stamps native game time and health=-1; stock
         // simulator on_death then unregisters the exact group member.
         // No game_sv generic killer path or Lua quest callback here.
-        ai().alife().on_death(local->entity,nullptr);
+        auto* game=dynamic_cast<game_sv_Single*>(Level().Server->GetGameState());
+        if(!game||!game->custom_sls_default()||&game->alife()!=ai().get_alife())return false;
+        game->alife().on_death(local->entity,nullptr);
         const auto corpse=current(i,Phase::corpse);
         return corpse&&death_observed(*corpse,death);
     }

@@ -105,7 +105,7 @@ inline std::optional<WeaponClass> weapon_class(CWeaponMagazined& weapon){
 inline bool ordinary_mode(CWeaponMagazined& weapon,WeaponClass cls){
     if(weapon.IsGrenadeLauncherAttached())return false;
     auto* rifle=dynamic_cast<CWeaponMagazinedWGrenade*>(&weapon);
-    return cls.rifle?rifle&&!rifle->m_bGrenadeMode&&!rifle->getRocketCount()&&
+    return cls.rifle?rifle&&!rifle->m_bGrenadeMode&&rifle->OXRMP_NoRocketCustody()&&
         rifle->m_magazine2.empty()&&!rifle->iAmmoElapsed2:!rifle;
 }
 inline bool weapon_source(CAI_Stalker& npc,CWeapon& item,const campaign_native::HostAgentSource& source){

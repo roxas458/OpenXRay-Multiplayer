@@ -82,7 +82,7 @@ class HostParticipant final {
     // Bootstrap physical owner: independently minted only after the actual
     // exact ordinary stock solver body/index has been registered. No role
     // grant or stock gameplay Ready from this mark or the static-only sample.
-    const managed_supply::StockRuck* ruck_{}; // owned by the exact Registry::Row
+    managed_supply::StockRuck* ruck_{}; // non-owning: exact mutable Registry::Row bag; cleared before teardown
     u32& managed_balance();
     std::optional<lifetime::Owner> active_body_life_;
     lifetime::Mark active_role_;

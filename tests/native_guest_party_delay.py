@@ -30,6 +30,10 @@ def main():
     queue, serial = [], 0
     moves, dropped, duplicated = [0, 0], [False, False], [False, False]
     connects = [0, 0]
+    # Fox disconnects/rejoins once. Raven also disconnects/rejoins; the
+    # right relay then carries two distinct sleep admission probes: denied
+    # during execution and permitted after the terminal receipt.
+    expected_connects = [2, 4]
     action_lost = action_duplicated = False
     first_pair_claim = None
     pair_release_at = 0.0
@@ -114,7 +118,7 @@ def main():
               f"OV11 request lost={action_lost}, duplicate={action_duplicated}, "
               f"OA original delayed={first_pair_claim is not None}, fresh permits={len(fresh_pair_retries)}")
         if (p.returncode != 0 or "NATIVE_MANAGED_PARTY_OK" not in out or
-                not all(dropped) or not all(duplicated) or not action_lost or not action_duplicated or connects != [2, 1] or
+                not all(dropped) or not all(duplicated) or not action_lost or not action_duplicated or connects != expected_connects or
                 first_pair_claim is None or not fresh_pair_retries):
             raise SystemExit(1)
     finally:

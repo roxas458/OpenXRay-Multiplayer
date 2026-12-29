@@ -67,7 +67,7 @@ private:
                !g_actor->g_Alive()||Level().CurrentControlEntity()!=g_actor||!Level().bReady||!Level().pLevel)return false;
             auto& sim=g_ai_space->alife();auto* story=sim.graph().actor();auto* local=Level().Server->GetServerClient();
             return story&&story==scope_.story&&story->ID==0&&story->ID==g_actor->ID()&&story->g_Alive()&&
-                story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&local&&story->owner==local&&local->owner==story&&
+                story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&local&&story->owner==local&&story->owner->owner==story&&
                 local->flags.bLocal&&local->flags.bConnected&&Level().Server->ID_to_client(local->ID)==local&&
                 Level().Objects.net_Find(story->ID)==g_actor&&Level().Server->ID_to_entity(story->ID)==story&&
                 sim.objects().object(story->ID,true)==story;

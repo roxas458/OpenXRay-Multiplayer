@@ -14,6 +14,7 @@
 #include "registry_origin_hooks.hpp"
 #include "registry_origin_lifecycle.hpp"
 #include "dialogue_transport.hpp"
+#include "ground_loot_transport.hpp"
 #include "bridge.hpp"
 #include "GameTask.h"
 #include "GametaskManager.h"

@@ -627,9 +627,10 @@ CopDropBegin begin_cop_drop(CActor& actor,lifetime::Mark bag,lifetime::Mark sour
            !g_ai_space||!g_ai_space->get_alife()||!g_ai_space->get_level_graph()||!g_ai_space->get_game_graph()||!g_ai_space->get_cross_table()||
            pSettings->line_exist(recipe->section,"story_id")||pSettings->line_exist(recipe->section,"spawn_ini")||
            !host_ruck_anchor()||!g_actor->OXRMP_OriginalMedkitTakeCallback(recipe->cls))return {};
-        auto& sim=ai().alife();const auto& map=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
+        const auto& sim=ai().alife();const auto& map=ai().level_graph();const auto& cross=ai().cross_table();const auto& game=ai().game_graph();
         const auto point=actor.Position();const auto* canonical=sim.graph().actor();
-        if(!canonical||!sim.initialized()||!sim.can_register_objects()||!std::isfinite(sim.online_distance())||
+        auto* spawn_owner=canonical?stock_spawn_owner(*canonical):nullptr;
+        if(!spawn_owner||!std::isfinite(sim.online_distance())||
            canonical->o_Position.distance_to_sqr(g_actor->Position())>1.f||point.distance_to(canonical->o_Position)+1.f>=sim.online_distance()||
            !Level().ObjectSpace.GetBoundingVolume().contains(point)||!map.valid_vertex_position(point)||
            !map.valid_vertex_id(node)||node>=cross.header().level_vertex_count()||map.vertex_id(point)!=node||!map.inside(node,point)||
@@ -639,7 +640,7 @@ CopDropBegin begin_cop_drop(CActor& actor,lifetime::Mark bag,lifetime::Mark sour
         // and original on_register/on_spawn; native switch manager owns
         // subsequent actual local object creation and public physics.
         invoked=true;
-        auto* raw=CALifeSimulator__spawn_item2(&sim,recipe->section,point,node,GameGraph::_GRAPH_ID(graph),UINT16_MAX);
+        auto* raw=CALifeSimulator__spawn_item2(spawn_owner,recipe->section,point,node,GameGraph::_GRAPH_ID(graph),UINT16_MAX);
         auto* item=dynamic_cast<CSE_ALifeItem*>(raw);auto& registry=sim.objects();
         if(!item||!item->ID||item->ID==UINT16_MAX||typeid(*item)==typeid(CSE_ALifeItem)||item->ID_Parent!=UINT16_MAX||
            item->attached()||!item->children.empty()||item->m_tClassID!=recipe->cls||!item->m_bALifeControl||!item->m_bDirectControl||

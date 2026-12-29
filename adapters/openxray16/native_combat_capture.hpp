@@ -80,7 +80,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                 if(map_ok){
                     const auto slot=endpoint.checkpoint_native_member_slot(lease,member);
                     if(!slot||!host_checkpoint_map::add(marks,*slot,pose.body.position,
-                        lease.control_lifetime(),lease.body_lifetime(),role,rp::Clock::now()))map_ok=false;
+                        lease.control_lifetime(),lease.body_lifetime(),role,remote_live_scene::Clock::now()))map_ok=false;
                 }
                 if(!broadcast)return;
                 const auto model=actual_model(actor.cNameVisual());if(!model)return;
@@ -119,7 +119,7 @@ inline void publish_remote_party(Endpoint& endpoint,const CActor& host,const std
                                 torso=stock_party_gait::observe_torso(*anim,*bones,initial.sample,
                                     held?std::optional<stock_weapon_animation::State>(actual->held->state):std::nullopt);
                     }
-                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),rp::Clock::now(),cue,gait,torso};
+                rp::Source source{lease,member,role,acknowledged,pose,initial,model,direction,std::move(gear),remote_live_scene::Clock::now(),cue,gait,torso};
                 if(source.gear&&!source.gear->held&&party_gadget::detector(detector))source.detector=detector;
                 if(rp::valid(source))rows.push_back(std::move(source));
             });

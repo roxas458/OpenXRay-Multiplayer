@@ -578,7 +578,7 @@ bool prepare_menu_host_epoch(const party_profile::World& world,const char* level
             auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
             if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||story->ID!=0||
                !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||!local||!local->flags.bLocal||!local->flags.bConnected||
-               host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+               host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
                Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story||Level().CurrentControlEntity()!=g_actor)return false;
             const auto* graph=ai().get_game_graph();if(!graph||!graph->valid_vertex_id(story->m_tGraphID))return false;
             const auto& levels=graph->header().levels();const auto found=levels.find(graph->vertex(story->m_tGraphID)->level_id());
@@ -623,7 +623,7 @@ std::optional<menu_host_loaded_group::Scope> menu_loaded_group_scope(bool travel
         if(!owner.valid()||!loaded||!g_pGameLevel||owner.actor!=0||owner.members.size()!=1||!dropin_local::io::separate(transfer,directory()))return {};
         auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
         if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||!local->flags.bLocal||
-           !local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story)return {};
         const Profile target{Game::call_of_pripyat,std::string("openxray16:")+g_pGameLevel->name().c_str(),native::campaign_manifest(),wire_version};
@@ -690,7 +690,7 @@ bool stock_local_actor_sender(std::uint32_t sender)noexcept{
         auto& host=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=host.GetServerClient();
         return story&&typeid(*story)==typeid(CSE_ALifeCreatureActor)&&story->m_tClassID==CLSID_OBJECT_ACTOR&&local&&
             local->ID.value()==sender&&local->flags.bLocal&&local->flags.bConnected&&host.ID_to_client(local->ID)==local&&
-            story->owner==local&&local->owner==story&&story->ID==0&&story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
+            story->owner==local&&story->owner->owner==story&&story->ID==0&&story->m_bALifeControl&&story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)&&
             Level().Objects.net_Find(0)==g_actor&&host.ID_to_entity(0)==story&&sim.objects().object(0,true)==story;
     }catch(...){return false;}
 }
@@ -1201,7 +1201,7 @@ std::unique_ptr<remote_live_group_save::Travel> capture_remote_travel(const std:
         if(!bootstrap::compatible_world(destination,package.target)||campaign_level_id(destination.adapter)==owner.level)return {};
         const auto* story=ai().alife().graph().actor();auto& host=*Level().Server;const auto* local=host.GetServerClient();
         if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
-           !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !local->flags.bLocal||!local->flags.bConnected||host.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||host.ID_to_entity(0)!=story||ai().alife().objects().object(0,true)!=story)return {};
         // An absent newly enrolled player may keep the already issued
@@ -1824,12 +1824,12 @@ bool managed_attribution_ready(const personal::Binding& member,const observer_co
     try{
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)
         const auto authority=native::companion_authority();
-        if(authority.open()&&authority.endpoint->is_checkpoint_native_lease(lease)){
+        if(authority.open()&&authority.endpoint->owns_checkpoint_native_lease(lease)){
             // Authenticated remote role owns an independently witnessed
             // common-world native inventory. It is not a legacy observer,
             // opt-in fixture, or membership in the ordinary Ready roster.
             const auto writer=host_writer_scope();const auto proof=host_package_proof();
-            const auto ack=authority.endpoint->checkpoint_native_role_current(lease);
+            const auto ack=authority.endpoint->native_guest_role_current(lease);
             if(!lease.alive()||!writer.valid()||writer.epoch!=lease.session()||authority.session!=lease.session()||
                authority.world!=lease.world()||!proof||!ack||!observer_action::matches(member,lease.offer())||
                ack->scope.identity.member!=member.player()||!(ack->scope.token==lease.offer().token)||
@@ -2093,7 +2093,7 @@ void menu_first_export(std::uint64_t t){
         if(!owner.valid()||owner.members!=std::vector<std::uint64_t>{1}||owner.actor!=0){pending.stable.reset();return;}
         auto& server=*Level().Server;auto& sim=ai().alife();const auto* story=sim.graph().actor();const auto* local=server.GetServerClient();
         if(!story||typeid(*story)!=typeid(CSE_ALifeCreatureActor)||story->m_tClassID!=CLSID_OBJECT_ACTOR||!local||
-           !local->flags.bLocal||!local->flags.bConnected||server.ID_to_client(local->ID)!=local||story->owner!=local||local->owner!=story||
+           !local->flags.bLocal||!local->flags.bConnected||server.ID_to_client(local->ID)!=local||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||story->ID!=0||
            Level().Objects.net_Find(0)!=g_actor||server.ID_to_entity(0)!=story||sim.objects().object(0,true)!=story){pending.stable.reset();return;}
         if(!pending.stable||!(*pending.stable==owner)||pending.actor!=g_actor||pending.story!=story||pending.server!=&server){

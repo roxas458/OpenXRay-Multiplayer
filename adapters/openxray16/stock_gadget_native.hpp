@@ -42,7 +42,7 @@ inline party_gadget::Host observe(CActor& actor,const npc_scene::HostActor& shot
     if(model_id(npc_scene::host_model(name.c_str()?name.c_str():""))!=shot.model)return out;
     const auto source=campaign_native::HostAgentSource::bind(actor);if(!source)return out;
     const auto* parent=dynamic_cast<const CSE_ALifeCreatureActor*>(source->host.ID_to_entity(actor.ID()));
-    if(!parent||parent->owner!=&source->local||parent!=source->sim.objects().object(actor.ID(),true)||source->local.owner!=parent)return out;
+    if(!parent||parent->owner!=&source->local||parent!=source->sim.objects().object(actor.ID(),true)||parent->owner->owner!=parent)return out;
     const auto& inv=actor.inventory();if(inv.GetOwner()!=static_cast<const CInventoryOwner*>(&actor))return out;
     const auto child=[&](u16 slot)->CSE_ALifeItem*{
         if(slot>inv.LastSlot())return nullptr;

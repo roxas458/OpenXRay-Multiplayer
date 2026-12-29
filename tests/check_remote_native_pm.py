@@ -19,7 +19,7 @@ ordered(reg,'remote_inventory_outcome','remote_inventory_mutation_ready','remote
 shared=read('adapters/openxray16/managed_medkit_registry.inc')
 ordered(shared,'managed_combat_ready(','if(remote)','remote_inventory_world','remote_inventory_receipt','managed_attribution_ready(binding,lease)','protected_flight_ready(source)','consume_managed_discharge(','accepted.allows_flight','remote_inventory_world','remote_inventory_receipt','current_row=','if(remote&&(!remote_inventory_world','solved_body_observation','prepare_stock_pm_mirror','settle_stock_pm_mirror','execute_guest_discharge','finish_stock_pm_mirror')
 rollback=read('adapters/openxray16/party_rollback_runtime.inc')
-ordered(rollback,'managed_attribution_ready(','is_checkpoint_native_lease(lease)','host_writer_scope()','host_package_proof()','checkpoint_native_role_current(lease)','checkpoint_native_host_receipts()','receipt.link_lifetime().same(lease.control_lifetime())','ledger().ready','const auto owner=observer_owner()')
+ordered(rollback,'managed_attribution_ready(','owns_checkpoint_native_lease(lease)','host_writer_scope()','host_package_proof()','native_guest_role_current(lease)','checkpoint_native_host_receipts()','receipt.link_lifetime().same(lease.control_lifetime())','ledger().ready','const auto owner=observer_owner()')
 reg2=read('adapters/openxray16/native_guest_registry.hpp')
 ordered(reg2,'managed_flight_owner_current(','if(remote_pending_mode_)motion=true','verified_managed_controller_scope','remote_inventory_world(*r,false)','remote_inventory_receipt(*r)','flight_pm_current')
 owner=read('adapters/openxray16/remote_native_registry_owner.hpp')
@@ -29,3 +29,8 @@ ordered(runtime,'inline bool managed_flight_owner_current','remote_pending::nati
 ui=read('adapters/openxray16/remote_checkpoint_scene_owner.inc')
 ordered(ui,'SDL_SCANCODE_R?na::Verb::reload_pm','void IR_OnMousePress','MOUSE_1','inventory_actions_.trigger(true)','IR_OnMouseRelease','inventory_actions_.trigger(false)')
 print('REMOTE_NATIVE_PM_SOURCE_OK signed one-shot stock source, one real round, exact private refill, monotone receipt and actual later native target owner; no fabricated hit')
+
+# Adapter must route through public read-only methods (MSVC C2248).
+api=read('net/include/oxrmp/endpoint.hpp')
+assert 'bool owns_checkpoint_native_lease(' in api and 'return is_checkpoint_native_lease(lease);' in api
+assert 'authority.endpoint->is_checkpoint_native_lease(' not in rollback and 'authority.endpoint->checkpoint_native_role_current(' not in rollback

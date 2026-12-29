@@ -19,10 +19,13 @@ for token in ('OXRMP_SCRIPT_PAIR_WITNESS_PRESENT','OXRMP_MatchesScriptPair','AI_
     assert token in header,token
 for alias,typ in (('WP_PM','CWeaponPM'),('WP_LR300','CWeaponLR300'),('WP_AK74','CWeaponAK74'),('WP_GROZA','CWeaponGroza'),('WP_SVD','CWeaponSVD'),('WP_SVU','CWeaponSVU')):
     assert alias in header and typ in header
-assert 'se_item.se_weapon_magazined_w_gl' in header and 'm_bGrenadeMode' in header and 'getRocketCount()' in header and 'IsGrenadeLauncherAttached()' in header
+assert 'se_item.se_weapon_magazined_w_gl' in header and 'm_bGrenadeMode' in header and 'OXRMP_NoRocketCustody()' in header and 'IsGrenadeLauncherAttached()' in header
 for text in (ai,bullet,receiver):assert 'managed_npc_fire_stock::' in text
 for f in ('WeaponAK74.h','WeaponGroza.h'):
     assert 'public CWeaponMagazinedWGrenade' in (stock/'xrGame'/f).read_text()
     assert 'state_Fire(' not in (stock/'xrGame'/f).read_text()
 assert 'else\n        inherited::state_Fire(dt);' in (stock/'xrGame/WeaponMagazinedWGrenade.cpp').read_text()
 print('COP_NATIVE_FIREARM_ALIAS_SOURCE_OK')
+
+rocket_patch=read('tools/patch_managed_projectile.py')
+assert 'bool OXRMP_NoRocketCustody() const noexcept { return m_rockets.empty() && m_launched_rockets.empty(); }' in rocket_patch

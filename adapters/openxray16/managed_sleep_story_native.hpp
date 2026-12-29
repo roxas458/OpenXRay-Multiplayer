@@ -32,7 +32,7 @@ inline std::optional<Flags> flags()noexcept{
         const auto epoch=native::connection_epoch();const auto* sim=ai().get_alife();const auto* entity=sim->graph().actor();
         const auto* local=host->GetServerClient();
         if(!epoch||!entity||entity->ID!=0||!local||!local->flags.bLocal||!local->flags.bConnected||
-           host->ID_to_client(local->ID)!=local||entity->owner!=local||local->owner!=entity||
+           host->ID_to_client(local->ID)!=local||entity->owner!=local||entity->owner->owner!=entity||
            host->ID_to_entity(entity->ID)!=entity||sim->objects().object(entity->ID,true)!=entity||
            Level().Objects.net_Find(story->ID())!=story)return {};
         const auto& registry=sim->registry(static_cast<CInfoPortionRegistry*>(nullptr));

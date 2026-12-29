@@ -30,7 +30,7 @@ ordered(stock,"struct HostTakeWitness","stock_host_credit_take_before","host_tak
         "w.after=true","prepare_host_supply_credit","host_ruck_anchor()","private_recipe(kind)","world_drop::supported(kind)","OXRMP_StockMayAttach",
         "story_id","OXRMP_OriginalMedkitTakeCallback","host_ruck_roster(*anchor,0,nullptr,true)",
         "begin_host_supply_credit","prepare_host_supply_credit(sender,plan.bag,plan.kind)","host_ruck_same",
-        "witness.emplace","invoked=true","CALifeSimulator__spawn_item2(&ai().alife(),recipe->section",
+        "witness.emplace","invoked=true","CALifeSimulator__spawn_item2(spawn_owner,recipe->section",
         "item->ID_Parent!=0","item->owner!=actor->owner","objects().object(item->ID,true)",
         "cop_supply::ordinary(*item)","cop_box::no_treasure","HostCreditStatus::waiting",
         "poll_host_supply_credit","witness->id!=k.id","witness->entity!=k.entity",

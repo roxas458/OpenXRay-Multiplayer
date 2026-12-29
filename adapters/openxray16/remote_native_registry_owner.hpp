@@ -33,11 +33,11 @@ class Owner final {
            !g_ai_space||!g_ai_space->get_alife()||!g_ai_space->get_alife()->initialized())return {};
         auto& sim=g_ai_space->alife();auto* server=Level().Server;auto* story=sim.graph().actor();auto* local=server->GetServerClient();
         if(!story||story!=scope_.story||story->ID!=0||!local||(host_&&local!=host_)||
-           !local->flags.bLocal||!local->flags.bConnected||story->owner!=local||local->owner!=story||
+           !local->flags.bLocal||!local->flags.bConnected||story->owner!=local||story->owner->owner!=story||
            !story->m_bALifeControl||!story->s_flags.is(M_SPAWN_OBJECT_ASPLAYER)||
            server->ID_to_entity(story->ID)!=story||server->ID_to_client(local->ID)!=local||
            sim.objects().object(story->ID,true)!=story||!story->s_name.c_str()||std::strcmp(story->s_name.c_str(),"actor"))return {};
-        return Anchor{server,story,local};
+        return Anchor{server,story,story->owner};
     }
     std::optional<Body> current_body(const Lease& lease)const{
         const auto* borrow=owner_.borrow();if(!borrow||!borrow->endpoint||frame_!=Device.dwFrame||!listener_.alive()||!writer_.alive()||

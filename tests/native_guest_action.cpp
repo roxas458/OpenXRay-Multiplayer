@@ -761,10 +761,12 @@ int main(){
     const auto ov22_read=na::wire::receipt(ov22.data(),ov22.size());CHECK(ov22_read&&remote_native_inventory::follows({ack,na::Verb::pickup_ammo,111},*ov22_read,ammo_before));
     CHECK(na::wire::encode(ammo_reply)==ov21); // old three-type receipt untouched
     auto bogus_extension=ov22;bogus_extension.back()=1;CHECK(!na::wire::receipt(bogus_extension.data(),bogus_extension.size()));
-    auto mode22=remote_native_inventory::receipt(ack,112,ammo_before);mode22.value.weapon.section=nw::Section::mp5;mode22.value.weapon.capacity=30;
+    auto mode22=remote_native_inventory::receipt(ack,0,ammo_before);mode22.value.weapon.section=nw::Section::mp5;mode22.value.weapon.capacity=30;
     mode22.value.weapon.fire_mode=2;mode22.value.weapon.reserve=0;mode22.value.weapon.rounds=15;mode22.value.status=na::Status::idle;
     const auto mode22_bytes=na::wire::encode(mode22);CHECK(!mode22_bytes.empty()&&mode22_bytes[3]==22);
-    CHECK(na::wire::receipt(mode22_bytes.data(),mode22_bytes.size())->value.weapon.fire_mode==2);
+    const auto mode22_read=na::wire::receipt(mode22_bytes.data(),mode22_bytes.size());
+    CHECK(mode22_read&&mode22_read->value.weapon.fire_mode==2);
+    auto idle_action=mode22;idle_action.ordinal=112;CHECK(na::wire::encode(idle_action).empty());
     auto wrong_mode22=mode22;wrong_mode22.value.weapon.fire_mode=3;CHECK(na::wire::encode(wrong_mode22).empty());
     auto mode_before=mode22.value;mode_before.weapon_mode_available=true;
     CHECK(remote_native_inventory::available(na::Verb::cycle_weapon_mode,mode_before));

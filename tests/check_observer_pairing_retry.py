@@ -8,6 +8,9 @@ end=(r/'net/src/observer_action_endpoint.inc').read_text()
 ticket=(r/'adapters/openxray16/static_surface_ticket.hpp').read_text()
 relay=(r/'tests/native_guest_party_delay.py').read_text();fixture=(r/'tests/native_guest_party_enet.cpp').read_text()
 assert 'pair_release_at = time.monotonic() + .80' in relay and 'fresh_pair_retries' in relay and 'retry_observer_pairing(*g.offer,g.binding)' in fixture
+assert 'expected_connects = [2, 4]' in relay and 'connects != expected_connects' in relay
+assert fixture.count('connect(*a,fp)') == 2 and fixture.count('connect(*b,rp)') == 2
+assert fixture.count('duplicate.connect_dropin(rp,profile,') == 2
 assert 'pairing_member' in state and 'pairing_approved' in state
 assert 'observer_pair_sent_permits' in guest and 'observer_pair_attempts=0' in guest and 'observer_pair_started' in guest
 claim=impl[impl.index('if(f->op==Op::claim)'):impl.index('if(f->op!=Op::request')]

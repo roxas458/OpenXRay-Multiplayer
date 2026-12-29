@@ -1128,7 +1128,9 @@ public:
     // The recipient only echoes the token and a row, not a local content ID.
     std::optional<Offer> begin_topics(std::vector<Frame> frames,Time now)noexcept{
         if(!owner()||active()||frames.empty()||frames.size()>topic_source_limit)return {};
-        if(frames.size()==1)return begin(frames.front(),now);
+        // Even a sole actor topic is selected by its original topic ID. An
+        // actual NPC starter instead speaks first and offers member replies.
+        if(frames.size()==1&&stock_pripyat_start::topic(frames.front().graph.id))return begin(frames.front(),now);
         if(std::any_of(frames.begin(),frames.end(),[](const Frame& f){return stock_pripyat_start::topic(f.graph.id);}))return {}; // native starter precedes actor topics
         try{
             std::sort(frames.begin(),frames.end(),[](const Frame& a,const Frame& b){
