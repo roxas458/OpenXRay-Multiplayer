@@ -51,7 +51,10 @@ inline std::optional<fs::path> root(const fs::path& stock_saves,bool create)noex
         if(!io::safe_dir(parent)||!io::safe_dir(stock_saves))return {};
         const auto out=parent/L"OXRMP-Host-Private-v1";
         if(!fs::exists(fs::symlink_status(out))){
-            if(!create||!io::separate_candidate(out,stock_saves)||!remote_checkpoint::cache_detail::make_private_directory(out))return {};
+            if(!create||!io::separate_candidate(out,stock_saves))return {};
+            // A concurrent host may create the same root first. Always
+            // require the final protected ACL and separation proof below.
+            (void)remote_checkpoint::cache_detail::make_private_directory(out);
         }
         if(!remote_checkpoint::cache_detail::private_directory(out,true)||!io::separate(out,stock_saves))return {};
         return out;
