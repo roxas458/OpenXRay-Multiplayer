@@ -54,6 +54,7 @@ ordered(scene,'void close(bool authority_lost=false)','scope_mask_.clear()','ren
 ordered(scene,'void OnFrame()override','scope_mask_.disarm()','if(closing_)return;','void OnRender()override',
         'render_frame_==Device.dwFrame','renderer_.finish_render()','scope_mask_.draw(input_.precision_held())','journal_.visible()')
 ordered(scene,'void clear()noexcept','scope_mask_.clear()','persistent_.retire()','renderer_.finish_render()','camera_scene_.clear()','renderer_.clear()')
+assert mask.count('!g_statHint')>=2 and mask.count('!GEnv.UI||')>=2, 'stock CUIStatic hint owner must exist during draw/build'
 assert 'style_!=wanted' in mask and 'scope_style(item.section)' in mask
 assert 'std::string_view(file)!=expected_file' in mask and 'std::string_view(live.file.c_str())!=files[i]' in mask
 assert '#include "remote_native_scope_mask.hpp"' in read('adapters/openxray16/static_surface_native.inc')

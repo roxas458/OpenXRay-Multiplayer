@@ -351,17 +351,31 @@ private:
 #if defined(_WIN32) && defined(OXRMP_PERSISTENT_GUEST_FRONTEND) && defined(OXRMP_CHECKPOINT_NATIVE_PENDING_FEEDBACK_PRESENT)
     struct AuthenticatedPending {checkpoint_transfer::NativeRequest request;Lease lease;};
     std::array<std::optional<AuthenticatedPending>,bootstrap::max_managed_guests> remote_pending_{};
-    // One expensive protected-source re-read per exact live Body lease,
-    // including an owner inverse/restart. Refusal cannot spin on disk.
-    static inline std::array<std::optional<Lease>,bootstrap::max_managed_guests> remote_source_attempts_{};
-    bool remote_source_once(const Lease& lease){
-        std::optional<Lease>* slot=nullptr;
+    // Value-only immutable read lane per exact live Body lease. Expensive
+    // SHA can outlive a short network stationary ACK. Do not spend the one
+    // irreversible constructor attempt until read AND freshly signed native
+    // Body proof are current. Rejected/attempted constructors remain spent
+    // even across Registry inverse/restart; no repeated physical creation.
+    struct RemoteSourceAttempt {
+        Lease lease;checkpoint_transfer::NativeRequest request;
+        std::optional<remote_native_owner_startup::Source> verified;
+        remote_native_owner_startup::CustodyReadRetry retry;
+        std::chrono::steady_clock::time_point next_check{};
+        bool spent{};
+    };
+    static inline std::array<std::optional<RemoteSourceAttempt>,bootstrap::max_managed_guests> remote_source_attempts_{};
+    RemoteSourceAttempt* remote_source_attempt(const Lease& lease,const checkpoint_transfer::NativeRequest& request){
+        std::optional<RemoteSourceAttempt>* slot=nullptr;
         for(auto& old:remote_source_attempts_){
-            if(old&&!old->alive())old.reset();
-            if(old&&old->same_lifetime(lease))return false;
+            if(old&&!old->lease.alive())old.reset();
+            if(old&&old->lease.same_lifetime(lease)){
+                if(!remote_native_owner_startup::same_request(old->request,request)){old->spent=true;old->verified.reset();return nullptr;}
+                return old->spent?nullptr:&*old;
+            }
             if(!old&&!slot)slot=&old;
         }
-        if(!slot)return false;slot->emplace(lease);return true;
+        if(!slot||!request.live()||!lease.alive())return nullptr;
+        slot->emplace(RemoteSourceAttempt{lease,request});return &**slot;
     }
     lifetime::Mark remote_listener_,remote_writer_;
     bool remote_pending_mode_{};
@@ -1015,12 +1029,31 @@ public:
                     // bytes at the irreversible stock row boundary. Pristine
                     // is merely permission to later construct verified kit,
                     // never a fabricated personal State in this step.
-                    if(!remote_source_once(lease))continue;
-                    const auto custody=remote_native_owner_startup::inspect(endpoint_,remote_listener_,request,installed_content,true);
+                    const auto before=pose_(lease);
+                    if(!valid_seed(before)||!endpoint_.checkpoint_native_pending_feedback_current(request,lease,remote_writer_,before->body,before->pitch)||
+                       !party_rollback::host_source_admission_idle()||!party_rollback::native_custody_clear())continue;
+                    auto* attempt=remote_source_attempt(lease,request);const auto now=std::chrono::steady_clock::now();
+                    if(!attempt||now<attempt->next_check||!attempt->retry.due(now))continue;
+                    bool unavailable=false;
+                    auto read=remote_native_owner_startup::inspect(endpoint_,remote_listener_,request,installed_content,true,&unavailable,
+                        attempt->verified?&*attempt->verified:nullptr);
+                    if(!read){
+                        attempt->retry.finish(std::chrono::steady_clock::now(),unavailable);
+                        if(!unavailable){attempt->spent=true;attempt->verified.reset();}
+                        continue;
+                    }
+                    attempt->verified=std::move(read);attempt->retry=remote_native_owner_startup::CustodyReadRetry{};
                     const auto seed=pose_(lease);
-                    if(!custody||!custody->current(request)||!valid_seed(seed)||
+                    if(!attempt->verified->current(request)||!attempt->verified->image_read_fresh(std::chrono::steady_clock::now())||!valid_seed(seed)||
                        !endpoint_.checkpoint_native_pending_feedback_current(request,lease,remote_writer_,seed->body,seed->pitch)||
-                       !paired(lease,member))continue;
+                       !paired(lease,member)){
+                        // The actual signed ACK expired during a local read.
+                        // Await a new real same-lease observation. No native
+                        // row or private bag attempted; never refresh the
+                        // request or use the old pose as a movement permit.
+                        attempt->next_check=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);continue;
+                    }
+                    attempt->spent=true;auto custody=std::move(attempt->verified);attempt->verified.reset();
                     h=stage_prepared(lease,member); // actual xrClientData/CSE stock constructors and exact ID/Gate registration
                     if(!h){if(fault_||!gate_ready())return false;continue;}
 #if defined(OXRMP_REMOTE_PREPARED_NATIVE_RESOURCES_PRESENT)

@@ -35,6 +35,13 @@ public:
     }
     void stop()noexcept{attempts_=limit;next_.reset();}
 };
+// A full read-only immutable proof may bridge an expired short network
+// ACK in the excluded body staging lane. Only its original timestamp can
+// close this bounded window; a cheap current group read cannot renew it.
+inline bool excluded_image_read_fresh(std::chrono::steady_clock::time_point verified,
+    std::chrono::steady_clock::time_point now)noexcept{
+    return now>=verified&&now-verified<std::chrono::seconds(5);
+}
 // Gather simultaneous actual authenticated readers before the pristine
 // first immutable group is sealed. A brief initial window absorbs slots
 // crossing 150–200ms RTT. Only genuinely authenticated readers which are

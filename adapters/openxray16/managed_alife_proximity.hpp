@@ -24,6 +24,9 @@ struct Scope {
 };
 struct Frame {
     Scope scope;std::uint64_t era{};Clock::time_point at{};std::array<Fvector,capacity> positions{};std::size_t count{};
+    // Exact original script-factory type proofs from the owner thread.
+    // The ALife worker must not actualize the Lua-backed object factory.
+    std::uint64_t world_classes{};
     bool fresh(const Scope& s,Clock::time_point now)const noexcept{
         return scope.valid()&&scope==s&&count&&count<=positions.size()&&now>=at&&now-at<std::chrono::milliseconds(250);
     }

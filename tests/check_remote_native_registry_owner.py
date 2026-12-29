@@ -17,9 +17,29 @@ assert o.index('checkpoint_native_pending_feedback_current')<o.index('acquire_re
 n=s.split('bool frame_authenticated_pending(',1)[1].split('return (kept||count)',1)[0]
 for expected in ['request.link_lifetime().same(lease.control_lifetime())','checkpoint_native_member_binding',
   'checkpoint_native_pending_feedback_current','remote_native_owner_startup::inspect',
-  'custody->current(request)','stage_prepared(lease,member)','verify(*h,lease,member)']:
+  'attempt->verified->current(request)','attempt->verified->image_read_fresh(',
+  'stage_prepared(lease,member)','verify(*h,lease,member)']:
     assert expected in n,expected
-assert n.index('remote_native_owner_startup::inspect')<n.index('h=stage_prepared')
+# The independently inspected immutable custody value is stored only while
+# waiting for a real fresh signed exact Body observation. The constructor
+# consumes precisely that verified value once; no old proof or caller's ID.
+def ordered(text,*parts):
+    at=0
+    for part in parts:at=text.index(part,at)+len(part)
+ordered(n,'remote_native_owner_startup::inspect','attempt->verified=std::move(read)',
+        'attempt->verified->current(request)','attempt->verified->image_read_fresh(',
+        'checkpoint_native_pending_feedback_current(request,lease,remote_writer_,seed->body,seed->pitch)',
+        '!paired(lease,member)','attempt->next_check=', 'continue;',
+        'attempt->spent=true;auto custody=std::move(attempt->verified);attempt->verified.reset()',
+        'h=stage_prepared(lease,member)','prepare_remote_member(*h,lease,member,request,*custody)')
+# At the actual excluded stock CActor/ruck boundary the moved Source must
+# again prove this same native request and exact member + live actual pose.
+ruck=(A/'remote_prepared_ruck_registry.inc').read_text()
+ordered(ruck,'bool prepare_remote_member(', 'custody.current(request)',
+        'request.link_lifetime().same(lease.control_lifetime())','observer_action::same(custody.member(),member)',
+        'checkpoint_native_pending_control_current(request,lease,remote_writer_)','const auto seed=pose_(lease)',
+        'checkpoint_native_pending_feedback_current(request,lease,remote_writer_,seed->body,seed->pitch)',
+        'sync_participant(h)')
 for forbidden in ['enable_native_guest_role_host','begin_managed(', 'sync_participant(']:
     assert forbidden not in n,forbidden
 assert 'OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT' in n and 'remote_stock_ready' in n

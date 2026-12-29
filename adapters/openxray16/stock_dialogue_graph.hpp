@@ -661,6 +661,16 @@ inline std::optional<std::map<std::string,bool>> roles(const Graph& g){
 // callback or a peer-supplied story decision.
 inline bool registry_condition_name(const Graph& g,std::string_view phrase,std::string_view callback){
     if(shared_world_condition_name(callback)||actor_wallet_condition_name(callback))return true;
+    // The existing native providers prove original canonical contact-side
+    // values. Restrict the count to the exact authored group-report
+    // closing graph; its autosave/cutscene travel action is not this lane.
+    if(const auto* rule=stock_zulus_counter::find(callback)){
+        const auto* entry=g.get("0");
+        return entry&&g.id==stock_zulus_counter::topic&&count_closing_replies(g,*entry)&&
+            stock_zulus_counter::allowed(*rule,g.id,phrase);
+    }
+    if(const auto* rule=stock_faction_dialogue::find(callback))
+        return stock_faction_dialogue::allows(*rule,g.id,phrase,true);
     if(const auto* rule=stock_campaign_custody::find(callback))
         return rule->topic==g.id&&rule->node==phrase&&campaign_custody_shape(g);
     if(stock_party_recruitment::allowed(callback,g.id,phrase))return recruitment_topic_shape(g);
@@ -693,7 +703,8 @@ inline const Node* registry_reactive_member(const Graph& g,const Node& n){
 }
 inline bool registry_stageable_node(const Graph& g,const Node& n,bool member){
     return (member?pure_staged_replies(g,n):pure_staged_npc(g,n))||
-        (!member&&money_staged_npc_close(g,n))||(member&&registry_reactive_member(g,n));
+        (!member&&money_staged_npc_close(g,n))||
+        (member&&(registry_reactive_member(g,n)||verified_closing_replies(g,n)));
 }
 // A real literal wallet action must come attached to a complete XML
 // give-list, at the selected original speech or NPC reply. Debit is only
@@ -785,6 +796,8 @@ struct Frame{
 // "missing quest item" or "not enough money".
 struct RegistryContactReads {
     std::map<std::string,std::optional<std::uint16_t>> custody;
+    std::optional<unsigned> zulus_count;
+    std::map<bool,stock_faction_dialogue::Relation> faction;
     bool matches(const Frame& f,const std::string& phrase,const std::string& callback,const PredicateRead& read){
         if(!registry_condition_name(f.graph,phrase,callback)||read.shape.empty()||read.shape.size()>128)return false;
         if(const auto* rule=stock_actor_wallet_condition::find(callback)){
@@ -796,6 +809,25 @@ struct RegistryContactReads {
             return checked&&*checked==read.passed;
         }
         const auto expected_npc=std::to_string(f.scope.npc);
+        if(const auto* rule=stock_zulus_counter::find(callback)){
+            const auto prefix="stock_zulus_count:"+expected_npc+":";
+            if(read.shape.compare(0,prefix.size(),prefix)!=0||read.shape.size()!=prefix.size()+1||
+               read.shape.back()<'0'||read.shape.back()>'3')return false;
+            const unsigned count=unsigned(read.shape.back()-'0');
+            if(zulus_count&&*zulus_count!=count)return false;
+            zulus_count=count;
+            const auto result=stock_zulus_counter::evaluate(*rule,count);
+            return result&&*result==read.passed;
+        }
+        if(const auto* rule=stock_faction_dialogue::find(callback)){
+            const auto prefix="stock_relation:"+callback+":npc="+expected_npc+":canonical=";
+            if(read.shape.compare(0,prefix.size(),prefix)!=0||read.shape.size()!=prefix.size()+1||
+               read.shape.back()<'0'||read.shape.back()>'2')return false;
+            const auto value=static_cast<stock_faction_dialogue::Relation>(read.shape.back()-'0');
+            const auto held=faction.emplace(rule->duty,value);
+            if(!held.second&&held.first->second!=value)return false;
+            return stock_faction_dialogue::evaluate(*rule,value)==read.passed;
+        }
         if(const auto* rule=stock_campaign_custody::find(callback)){
             const auto prefix="stock_campaign_custody:"+expected_npc+":";
             if(read.shape.compare(0,prefix.size(),prefix)!=0)return false;
@@ -839,6 +871,10 @@ inline bool registry_source_frame(const Frame& f){
     // The exact simulation inquiry belongs only to the base original
     // dialogue XML, not an identically shaped topic in a regional file.
     if(simulation_skadovsk_topic(f.graph)&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[0])return false;
+    if((f.graph.id==stock_zulus_counter::topic||f.graph.id==stock_faction_dialogue::topic(true)||
+        f.graph.id==stock_faction_dialogue::topic(false))&&stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[2])return false;
+    if(const auto* rule=flag_closing_rule(f.graph.id))
+        if(stock_registry_xml::source(f.registry_source)!=&stock_registry_xml::sources[rule->level=="zaton"?1:2])return false;
     const auto reads=[&](const Strings& required,bool expected)->std::optional<bool>{
         bool all=true;
         for(const auto& id:required){const auto it=f.info_reads.find(id);if(it==f.info_reads.end())return {};all=all&&(it->second==expected);}
@@ -1099,14 +1135,15 @@ inline bool stock_universal_frame(const Frame& f){
        !f.effects.empty()||!f.passive_closes.empty()||!f.resumed_gives.empty()||!f.reviewed.empty()||!f.info_reads.empty())return false;
     const auto& g=f.graph;const auto& u=*f.universal;
     const auto* entry=g.get("0");const auto* npc=g.get(u.npc_id);
-    if(g.id!="dm_universal_dialog"||g.nodes.size()!=5||g.priority||!g.caption.empty()||g.generic_npc_opening||
+    Strings choices;for(const auto& q:u.questions)choices.push_back(q.id);choices.push_back(u.exit_id);
+    if(g.id!="dm_universal_dialog"||g.nodes.size()!=u.questions.size()+3||g.priority||!g.caption.empty()||g.generic_npc_opening||
        !g.have.empty()||!g.lacks.empty()||!g.topic_action.empty()||g.conditions!=Strings{"dialog_manager.uni_dialog_precond"}||
        !entry||!npc||entry->text!="dm_universal_actor_start"||entry->next!=Strings{u.npc_id}||
        npc->text!="dm_universal_npc_start_"+std::to_string(unsigned(u.npc_id.front()-'1'))||npc->label!=u.npc_label||
-       npc->next!=Strings{u.questions[0].id,u.questions[1].id,u.exit_id})return false;
+       npc->next!=choices)return false;
     for(const auto& n:g.nodes)if(!valid_dialogue_label(n.label)||n.finalizer||info_effect(n)||!n.have.empty()||!n.lacks.empty()||
        !n.conditions.empty()||!f.eligible.count(n.id))return false;
-    if(f.eligible.size()!=5||!entry->action.empty()||!npc->action.empty())return false;
+    if(f.eligible.size()!=g.nodes.size()||!entry->action.empty()||!npc->action.empty())return false;
     for(const auto& q:u.questions){
         const auto* n=g.get(q.id);if(!n||n->label!=q.label||!n->next.empty()||
            n->text!="dm_"+std::string(stock_universal::name(q.category))+"_general"||n->action!="dialog_manager.fill_priority_"+std::string(stock_universal::name(q.category))+"_table")return false;
@@ -1482,15 +1519,18 @@ public:
             const auto effect=before.effects.find(next.effect);
             if(!member||!live||next.effect!=next.selected||!verified_closing_replies(before.graph,*member)||!valid(before)||!valid(fresh)||
                !tq::same_scope(before.scope,fresh.scope)||!(before.graph==fresh.graph)||before.npc_label!=fresh.npc_label||
+               before.registry_source!=fresh.registry_source||
                !eligible(before,*member)||effect==before.effects.end()||effect->second.kind!=tq::Kind::story||!stageable(effect->second)||
                next.gives!=std::set<std::string>{member->info}||fresh.resumed_gives!=next.gives||fresh.effects.count(member->id)||
                before.reviewed!=fresh.reviewed)return {};
-            if(flag_closing_rule(before.graph.id)){
+            if(!before.registry_source.empty()&&!registry_staged_effect(before,effect->second))return {};
+            if(flag_closing_rule(before.graph.id)||!before.registry_source.empty()){
                 auto expected_info=before.info_reads;expected_info[member->info]=true;
                 if(fresh.info_reads!=expected_info||!tq::same_visit_bags(before.bags,fresh.bags,before.scope))return {};
             }
             const auto* expected=npc_after(before,*member);const auto* reply=npc_after(fresh,*live);
-            if(!expected||!reply||expected->id!=next.reply||reply->id!=next.reply)return {};
+            if(!expected||!reply||expected->id!=next.reply||reply->id!=next.reply||next_==UINT64_MAX)return {};
+            ++next_; // this accepted terminal presentation cannot reuse its old continuation
             return reply->label; // exact current original terminal response, never a speculative one
         }catch(...){return {};}
     }
@@ -1536,7 +1576,8 @@ public:
                     if(next_==UINT64_MAX){clear();return {};}
                     result.npc_reply=u.npc_label;Offer next{++next_,{}};
                     for(const auto& q:u.questions)next.options.push_back({q.id,q.label});
-                    next.options.push_back({u.exit_id,u.exit_label});candidates_={u.questions[0].id,u.questions[1].id,u.exit_id};
+                    next.options.push_back({u.exit_id,u.exit_label});candidates_.clear();
+                    for(const auto& q:u.questions)candidates_.push_back(q.id);candidates_.push_back(u.exit_id);
                     offer_=next;frame_=f;until_=now+std::chrono::seconds(20);result.next=std::move(next);return result;
                 }
                 if(chosen==u.exit_id){clear();return result;}

@@ -15,7 +15,7 @@ ordered(response,"if(!status)return;","if(*status==S::pending)","waiting_=true",
 ordered(ui,"auto receipt_line=","Waiting for host transfer receipt","Transfer unresolved. Restore shared checkpoint","if(!view_)","receipt_line();","const auto& image=")
 wire=read("core/include/oxrmp/remote_native_gift.hpp")
 assert "f.status<=Status::recovery" in wire and "pending}; // pending is owner-local only" in wire
-ordered(ui,"const bool stacked=group!=view_->image.rows.end()&&group->count>1","Transfer one to host","Transfer one to player P")
+ordered(ui,"const bool box=group!=view_->image.rows.end()&&personal::ammo_kind(group->kind)","const bool stacked=group!=view_->image.rows.end()&&!box&&group->count>1","Transfer one to host","Transfer entire box to P","Transfer one to player P")
 # A simple local presentation state trace: the endpoint owns the transaction,
 # not a re-opened window. Pending and recovery must be rendered and locked.
 class Page:

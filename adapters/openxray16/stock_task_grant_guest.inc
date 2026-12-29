@@ -4,16 +4,24 @@
 namespace zone=stock_story_zone::detail;
 struct Waiting {
     GuestClaim guest;std::string flag;std::uint64_t received{};
-    Cursor cursor;Clock::time_point at;std::optional<Root> observed;
+    Cursor cursor;Clock::time_point at;std::vector<Root> observed;
 };
 std::vector<Waiting>& waiting(){static thread_local std::vector<Waiting> entries;return entries;}
-bool current(const Waiting& entry,const Scope& now,Clock::time_point tick){
+bool owner_current(const Waiting& entry,const Scope& now,Clock::time_point tick){
     if(!entry.guest.live()||!(entry.cursor.scope==now)||!(entry.guest.story==now.story)||!g_actor||g_actor!=now.story.actor||
        tick<entry.at||tick-entry.at>=std::chrono::seconds(30))return false;
     if(!g_actor->m_known_info_registry||!g_ai_space||!ai().get_alife())return false;
     const auto& ir=ai().alife().registry(static_cast<CInfoPortionRegistry*>(nullptr));
     if(g_actor->m_known_info_registry->registry().objects_ptr()!=stock_quest::owner_rows(ir))return false;
+    return true;
+}
+bool current(const Waiting& entry,const Scope& now,Clock::time_point tick){
+    if(!owner_current(entry,now,tick))return false;
     INFO_DATA d;return g_actor->GetInfo(entry.flag.c_str(),d)&&d.receive_time==entry.received;
+}
+bool same_claimant(const GuestClaim& a,const GuestClaim& b){
+    return a.story==b.story&&a.member==b.member&&a.peer==b.peer&&a.lease.same(b.lease)&&a.actor.same(b.actor)&&
+        a.scene.same(b.scene)&&a.owner.same(b.owner);
 }
 // The three inner task frames are already checked at this exact call. Bind
 // their enclosing effect and switch frames to the live restrictor as well.
@@ -40,8 +48,9 @@ bool actual_row(lua_State* vm,const index::Rule& r,const Waiting& claim,std::str
     const auto st=zone::local_at(vm,change,"st"),c=zone::local_at(vm,change,"c"),logic=zone::local_at(vm,change,"l"),
                n=zone::local_at(vm,change,"n"),owner=zone::local_at(vm,change,"npc"),actor=zone::local_at(vm,change,"actor"),
                id=zone::local_at(vm,change,"npc_id"),row=zone::local_at(vm,pick,"cond"),set=zone::local_at(vm,pick,"infop"),
-               condlist=zone::local_at(vm,pick,"condlist"),met=zone::local_at(vm,pick,"infop_conditions_met"),params=zone::local_at(vm,effect,"p");
-    if(!st||!c||!logic||!n||!owner||!actor||!id||!row||!set||!condlist||!met||!params||
+               condlist=zone::local_at(vm,pick,"condlist"),met=zone::local_at(vm,pick,"infop_conditions_met"),params=zone::local_at(vm,effect,"p"),
+               ordinal=zone::local_at(vm,pick,"inum");
+    if(!st||!c||!logic||!n||!owner||!actor||!id||!row||!set||!condlist||!met||!params||!ordinal||lua_type(vm,ordinal)!=LUA_TNUMBER||
        !zone::field(vm,st,"scheme","sr_idle")||!zone::field(vm,st,"section",r.section)||!zone::field(vm,c,"name",r.key)||
        !zone::plain(vm,c,2)||!zone::same_field(vm,st,"logic",logic)||!zone::same_field(vm,st,"npc",owner)||
        !zone::same_field(vm,c,"condlist",condlist)||!zone::plain(vm,condlist,1)||!zone::plain(vm,row,3)||
@@ -71,17 +80,15 @@ bool actual_row(lua_State* vm,const index::Rule& r,const Waiting& claim,std::str
     string_path path{};if(!ini||!ini->fname()||!FS.update_path(path,"$game_config$",file.path,false)||zone::path_key(path)!=zone::path_key(ini->fname())||
        !ini->section_exist(r.section)||!ini->line_exist(r.section,r.key)||!original_surge_task::cop_resource("$game_config$",file.path,file.pin))return false;
     const char* text=ini->r_string(r.section,r.key);const auto cfg=text?authored_row(text,claim.flag,task,r.section):std::nullopt;
-    if(!cfg||(!cfg->destination.empty()&&!ini->section_exist(cfg->destination.c_str()))||!zone::field(vm,row,"section",cfg->destination)||!zone::flags(vm,row,"infop_check",cfg->required)||
+    if(!cfg||(!cfg->destination.empty()&&cfg->destination!="never"&&!ini->section_exist(cfg->destination.c_str()))||
+       !zone::field(vm,row,"section",cfg->destination)||!zone::flags(vm,row,"infop_check",cfg->required)||
+       !stock_task_shared_effect::exact_shape(vm,row,cfg->effects)||lua_tonumber(vm,ordinal)!=cfg->selected+1||
        !zone::raw(vm,row,"infop_set"))return false;
-    const int effects=lua_gettop(vm);if(!zone::plain(vm,effects,cfg->latch.empty()?1:2))return false;
-    lua_rawgeti(vm,effects,1);if(!lua_rawequal(vm,-1,set)||!zone::plain(vm,set,3)||!zone::field(vm,set,"func","give_task")||
+    const int effects=lua_gettop(vm);if(!zone::plain(vm,effects,unsigned(cfg->effects.size())))return false;
+    lua_rawgeti(vm,effects,int(cfg->selected+1));
+    if(!lua_rawequal(vm,-1,set)||!zone::plain(vm,set,3)||!zone::field(vm,set,"func","give_task")||
        !zone::same_field(vm,set,"params",params)||!zone::raw(vm,set,"expected")||!lua_isboolean(vm,-1)||!lua_toboolean(vm,-1)||!zone::plain(vm,params,1))return false;
     lua_rawgeti(vm,params,1);if(!zone::text(vm,-1,task))return false;
-    if(!cfg->latch.empty()){
-        lua_rawgeti(vm,effects,2);const int latch=lua_gettop(vm);
-        if(!zone::plain(vm,latch,2)||!zone::field(vm,latch,"name",cfg->latch)||!zone::raw(vm,latch,"required")||
-           !lua_isboolean(vm,-1)||!lua_toboolean(vm,-1))return false;
-    }
     return true;
 }
 void observe(const Proof& proof){
@@ -90,12 +97,19 @@ void observe(const Proof& proof){
     auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return;
     Waiting* witness=nullptr;
     for(auto& q:waiting()){
-        if(q.observed||!current(q,proof.scope,Clock::now()))continue;
+        if(!current(q,proof.scope,Clock::now())||q.observed.size()>=8)continue;
         const auto key=original_surge_task::fingerprint(q.flag);
         for(const auto& r:index::rules)if(key==r.trigger&&actual_row(vm,r,q,proof.root.id)){
-            if(witness)return;witness=&q;
+            // Multiple flags from the same confirmed guest can satisfy
+            // this exact original conjunction. Never choose between
+            // different members' independently live claims.
+            if(witness&&!same_claimant(witness->guest,q.guest))return;
+            if(!witness)witness=&q;
+            break;
         }
     }
-    if(witness)witness->observed=proof.root;
+    if(witness&&std::none_of(witness->observed.begin(),witness->observed.end(),[&](const auto& root){return root==proof.root;}))
+        witness->observed.push_back(proof.root);
+
 }
 #endif

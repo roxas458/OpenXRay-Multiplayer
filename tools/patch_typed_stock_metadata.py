@@ -92,6 +92,30 @@ protected:''')
     }
 
     class CALifeSimulatorExporter2''')
+    # Root CSE exports used by original xr_gulag.get_npc_smart. Both
+    # files are compiled into xrGame; no changes to native CSE ABI/layout.
+    change('../xrServerEntities/xrServer_Objects_script.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "../xrGame/stock_smart_dialogue_binding.hpp"\n#endif')
+    change('../xrServerEntities/xrServer_Objects_script.cpp','''    ];
+}
+
+void CSE_Shape::script_register''','''    ];
+#ifdef XRGAME_EXPORTS
+    oxrmp::stock_smart_dialogue::binding::capture_stock(luaState,0);
+#endif
+}
+
+void CSE_Shape::script_register''')
+    change('../xrServerEntities/xrServer_Objects_ALife_Monsters_script4.cpp','#include "pch_script.h"','#include "pch_script.h"\n#ifdef XRGAME_EXPORTS\n#include "../xrGame/stock_smart_dialogue_binding.hpp"\n#endif')
+    change('../xrServerEntities/xrServer_Objects_ALife_Monsters_script4.cpp','''    ];
+}
+
+void CSE_ALifeHumanAbstract::script_register''','''    ];
+#ifdef XRGAME_EXPORTS
+    oxrmp::stock_smart_dialogue::binding::capture_stock(luaState,1);
+#endif
+}
+
+void CSE_ALifeHumanAbstract::script_register''')
     change('map_manager.h','    void ResetStorage() { m_locations = nullptr; }','''    const vLocations* OXRMP_MapLocationRows() const noexcept { return m_locations; }
     const auto& OXRMP_MapDeferredDestroy() const noexcept { return m_deffered_destroy_queue; }
     void ResetStorage() { m_locations = nullptr; }''')

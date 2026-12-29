@@ -39,6 +39,15 @@ int main(){
     busy.finish(t+seconds(7),true);CHECK(busy.due(t+seconds(15)));
     busy.finish(t+seconds(15),true);CHECK(!busy.due(t+hours(1)));
     rs::CustodyReadRetry replaced;replaced.finish(t,true);replaced.stop();CHECK(!replaced.due(t+hours(1)));
+    // A verified immutable disk read can finish after the original short
+    // signed stationary pose expires. A later fresh ACK may recheck the
+    // same read, with only its real original timestamp. No renewal from
+    // cheap protected reads, other peers, clock rollback or a stale frame.
+    const auto full_read=t+milliseconds(900);
+    CHECK(rs::excluded_image_read_fresh(full_read,t+seconds(1))&&
+          rs::excluded_image_read_fresh(full_read,full_read+milliseconds(4999))&&
+          !rs::excluded_image_read_fresh(full_read,full_read+seconds(5))&&
+          !rs::excluded_image_read_fresh(full_read,t));
     // Actual authenticated transfer readers, not unused invitation slots,
     // keep the pristine first writer open briefly for simultaneous joins.
     CHECK(rs::first_cohort_wait(1,1,0)&&rs::first_cohort_wait(1,1,749)&&!rs::first_cohort_wait(1,1,750));

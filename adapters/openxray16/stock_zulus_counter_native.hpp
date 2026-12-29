@@ -79,9 +79,9 @@ inline int inspect(lua_State* vm){
 inline bool actual(CActor& actor,CAI_Stalker& npc){
     const auto& owner=static_cast<const CInventoryOwner&>(npc);
     const auto specific=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto group=owner.CharacterInfo().Community().id();
-    return actor.ID()==0&&actor.getReady()&&!actor.getDestroy()&&actor.g_Alive()&&npc.ID()!=0&&npc.ID()!=UINT16_MAX&&npc.getReady()&&!npc.getDestroy()&&npc.g_Alive()&&
+    return g_actor==&actor&&actor.ID()==0&&actor.getReady()&&!actor.getDestroy()&&actor.g_Alive()&&npc.ID()!=0&&npc.ID()!=UINT16_MAX&&npc.getReady()&&!npc.getDestroy()&&npc.g_Alive()&&
         specific.c_str()&&std::string_view(specific.c_str())=="jup_b15_zulus"&&group.c_str()&&std::string_view(group.c_str())=="stalker"&&g_pGameLevel&&
-        Level().Objects.net_Find(actor.ID())==&actor&&Level().Objects.net_Find(npc.ID())==&npc;
+        Level().name().c_str()&&std::string_view(Level().name().c_str())=="jupiter"&&Level().Objects.net_Find(actor.ID())==&actor&&Level().Objects.net_Find(npc.ID())==&npc;
 }
 }
 struct Read{bool passed{};std::string identity;};

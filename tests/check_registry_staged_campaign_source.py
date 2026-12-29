@@ -19,7 +19,7 @@ for evidence in ('prior==f.info_reads.end()||!prior->second','f.resumed_gives.co
 assert 'before.registry_source!=fresh.registry_source' in g
 assert '!registry_staged_effect(before,effect->second)' in g
 assert 'if(!valid(f)||!f.resumed_gives.empty()||f.universal||(f.farewell&&!f.farewell->seed))return {}' in g
-assert 'step->resume&&(!source_continue||(step->resume->reactive&&!source_reactive))' in native and 'sd::registry_staged_effect(inspected->frame,*step->quest)' in native
+assert 'step->resume&&(!source_continue||(step->resume->terminal&&!source_terminal)||(step->resume->reactive&&!source_reactive))' in native and 'sd::registry_staged_effect(inspected->frame,*step->quest)' in native
 assert 'inspect_graph(ticket,witness,read_actor,&d.dialogue,nullptr,resume,committed)' in native
 assert 'sd::same(*v->registry_frame,fresh->frame)' in native
 assert 'if(sd::registry_stageable_node(frame.graph,n,roles->at(n.id)))continue;' in native

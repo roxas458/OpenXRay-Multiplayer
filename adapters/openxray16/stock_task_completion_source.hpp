@@ -3,15 +3,17 @@
 #include "stock_story_zone_script.hpp"
 
 namespace oxrmp::stock_task_completion {
-using Flags=stock_story_zone::Flags;
 namespace src=stock_dynamic_reward::source;
+enum class Condition { info, actor_on_level, squad_exist };
+struct Check{std::string name;bool required{};Condition kind=Condition::info;std::string argument;};
+using Checks=std::vector<Check>;
 struct CompletionRow {
     unsigned slot{},index{},list_size{};
     std::string source;
-    Flags requirements;
+    Checks requirements;
     std::vector<src::Effect> effects;
 };
-struct WorldRow {Flags requirements;std::vector<src::Effect> effects;};
+struct WorldRow {Checks requirements;std::vector<src::Effect> effects;};
 struct Recipe {
     std::string task;
     unsigned dependency{};
@@ -33,11 +35,30 @@ inline std::optional<std::vector<std::string_view>> branches(std::string_view so
     }
     return result;
 }
-inline bool checks(std::string_view& text,Flags& result,bool required){
+inline bool checks(std::string_view& text,Checks& result,bool required){
     if(text.empty()||text.front()!='{')return !required;
-    const auto close=text.find('}');if(close==text.npos||
-        !stock_story_zone::parse_flags(text.substr(1,close-1),result,false)||result.empty())return false;
-    text.remove_prefix(close+1);return true;
+    const auto close=text.find('}');if(close==text.npos)return false;
+    auto body=text.substr(1,close-1);
+    while(!body.empty()){
+        if(result.size()>=8)return false;Check check;const char sign=body.front();body.remove_prefix(1);
+        check.required=sign=='+'||sign=='=';
+        if(sign=='+'||sign=='-'){
+            const auto stop=body.find_first_of("+-=!");
+            const auto name=body.substr(0,stop);if(!src::identifier(name))return false;
+            check.name=std::string(name);body.remove_prefix(name.size());
+        }else if(sign=='='||sign=='!'){
+            const auto open=body.find('('),end=body.find(')');if(open==body.npos||end==body.npos||end<=open+1)return false;
+            const auto fn=body.substr(0,open),arg=body.substr(open+1,end-open-1);
+            if(!src::identifier(arg))return false;
+            if(fn=="actor_on_level")check.kind=Condition::actor_on_level;
+            else if(fn=="squad_exist")check.kind=Condition::squad_exist;
+            else return false; // no personal items, counter mutation, random or arbitrary Lua
+            check.name=std::string(fn);check.argument=std::string(arg);body.remove_prefix(end+1);
+        }else return false;
+        for(const auto& old:result)if(old.kind==check.kind&&old.name==check.name&&old.argument==check.argument)return false;
+        result.push_back(std::move(check));
+    }
+    if(result.empty())return false;text.remove_prefix(close+1);return true;
 }
 inline std::optional<Recipe> recipe(std::string_view file,std::string_view task,unsigned dependency){
     // No personal payout and bounded, explicit original conditional
@@ -85,12 +106,12 @@ inline std::optional<Recipe> recipe(std::string_view file,std::string_view task,
     // condition during that original double evaluation. Ordinary stock
     // effects still occur exactly as authored; the receipt never reruns them.
     for(const auto& effect:result.completion_effects)if(effect.flag){
-        for(const auto& row:result.terminals)for(const auto& f:row.requirements)if(effect.name==f.name)return {};
+        for(const auto& row:result.terminals)for(const auto& f:row.requirements)if(f.kind==Condition::info&&effect.name==f.name)return {};
     }
     return result.terminals.empty()?std::nullopt:std::optional<Recipe>(std::move(result));
 }
 inline bool trigger(const CompletionRow& r,std::string_view flag,bool positive=true){
-    return std::any_of(r.requirements.begin(),r.requirements.end(),[&](const auto& f){return f.required==positive&&f.name==flag;});
+    return std::any_of(r.requirements.begin(),r.requirements.end(),[&](const auto& f){return f.kind==Condition::info&&f.required==positive&&f.name==flag;});
 }
 inline bool trigger(const Recipe& r,std::string_view flag,bool positive=true){
     return std::any_of(r.terminals.begin(),r.terminals.end(),[&](const auto& b){return trigger(b,flag,positive);});
@@ -103,7 +124,11 @@ std::optional<std::size_t> unique_satisfied(const Recipe& r,Read&& read){
     std::optional<std::size_t> result;
     for(std::size_t i=0;i<r.terminals.size();++i){
         bool pass=true;
-        for(const auto& f:r.terminals[i].requirements)if(read(f.name)!=f.required){pass=false;break;}
+        for(const auto& f:r.terminals[i].requirements){
+            const auto actual=read(f);
+            if(!actual)return {}; // unknown world identity cannot be treated as false
+            if(*actual!=f.required){pass=false;break;}
+        }
         if(pass){if(result)return {};result=i;}
     }
     return result;

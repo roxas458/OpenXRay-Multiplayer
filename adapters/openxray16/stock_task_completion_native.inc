@@ -33,7 +33,12 @@ bool completion_live(const PendingCompletion& p,const Scope& now,Clock::time_poi
     return p.positive?(exists&&d.receive_time==p.received):(!exists&&bool(p.removed_snapshot));
 }
 bool conditions_live(const PendingCompletion& p){
-    const auto selected=comp::unique_satisfied(p.source,[](const std::string& flag){return bool(g_actor->HasInfo(flag.c_str()));});
+    // Qualify any actual world-branch function before stock runs it.
+    // Its result may change with the original completion effects, so
+    // this is a source/identity check, not a selection of on_complete.
+    for(const auto& row:p.source.world_rows)for(const auto& check:row.requirements)
+        if(check.kind!=comp::Condition::info&&!stock_task_completion_predicates::read(check))return false;
+    const auto selected=comp::unique_satisfied(p.source,stock_task_completion_predicates::read);
     return selected&&*selected==p.selected&&comp::trigger(p.source.terminals[*selected],p.trigger,p.positive);
 }
 void prune_completion(const std::optional<Scope>& scope){
@@ -69,7 +74,7 @@ void arm_completion(const GuestClaim& guest,std::string_view flag,std::uint64_t 
             if(found){found.reset();break;}found=std::move(candidate);
         }
         if(!found||!stock_task_shared_effect::callbacks(found->completion_effects,found->world_effects))continue;
-        const auto selected=comp::unique_satisfied(*found,[](const std::string& id){return bool(g_actor->HasInfo(id.c_str()));});
+        const auto selected=comp::unique_satisfied(*found,stock_task_completion_predicates::read);
         if(!selected||!comp::trigger(found->terminals[*selected],flag,positive))continue;
         PendingCompletion p{guest,actual->scope,root,std::move(*found),std::string(flag),received,0,now,*selected,positive,positive?std::nullopt:completion_info()};
         // Check the genuinely active native task and its already-instantiated

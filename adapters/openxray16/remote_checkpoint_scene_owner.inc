@@ -178,6 +178,7 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
     ManagedActionPanel inventory_actions_;
     remote_held_hud::IdleHeld held_hud_; // detached original first-eye idle visual only
     remote_native_optic::ScopeMask scope_mask_; // local original stock scope UI only, never inventory authority
+    remote_native_vital_hud::VitalHud vital_hud_; // original HUD children, read-only verified own condition
     bool box_press(int key){
 #if defined(OXRMP_CHECKPOINT_NATIVE_LOAD_VOTE_PRESENT)
         if(inventory_actions_.box_visible()&&((load_vote_&&remote_native_load_vote::active(load_vote_->phase))||
@@ -731,6 +732,11 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
             const auto held=source_.socket->checkpoint_native_inventory_idle_hud_view(*own);
             if(held)(void)held_hud_.prepare(level_,*held,*actual,*motion_body);
         }
+        if(!installed_optic&&movement_allowed()){
+            const auto hp=persistent_.verified_health(now);
+            const auto status=source_.socket->checkpoint_native_inventory_hud_view(*own);
+            if(hp&&status)(void)vital_hud_.prepare(*hp,*status);
+        }
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_SCENE_PRESENT)
         // The very same actual private body/CFORM/renderer owns these
@@ -973,7 +979,8 @@ class RemoteScene final:public pureFrame,public pureRender,public IInputReceiver
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
-        scope_mask_.clear(); // release original UI children while renderer/texture registry still exist
+        scope_mask_.clear();
+        vital_hud_.clear(); // release original UI children while renderer/texture registry still exist
         held_hud_.disarm(); // actual meshes remain owned until all renderer tasks drain in clear()
 #endif
         input_.focus(false);(void)renderer_.camera_ready(false);(void)renderer_.finish_render();persistent_.retire();
@@ -1028,6 +1035,7 @@ public:
         party_radar_.clear(); // never display a cached roster after a failed native frame
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+        vital_hud_.disarm();
         scope_mask_.disarm(); // no cached mask may survive a lost native frame
         held_hud_.disarm(); // no cached first-eye mesh may survive a lost native frame
 #endif
@@ -1172,6 +1180,10 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)
             if(journal_.visible()){journal_.draw();UI().RenderFont();return;}
 #endif
+            [[maybe_unused]] bool vitals_drawn=false;
+#if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
+            vitals_drawn=vital_hud_.draw(movement_allowed());
+#endif
             if(auto* font=UI().Font().pFontLetterica18Russian){
                 const auto old=font->GetColor();font->SetColor(0xffe6d9ba);
                 const auto ru=observer_action_display::russian();
@@ -1249,7 +1261,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
                    &&!inventory_actions_.box_visible()
 #endif
-                   )managed_party_radar::draw(font,party_radar_);
+                   )managed_party_radar::draw(font,party_radar_,vitals_drawn?std::max(78.f,float(Device.dwHeight)*.20f):78.f);
 #endif
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_BAG_PRESENT)
@@ -1390,6 +1402,7 @@ public:
 #if defined(OXRMP_CHECKPOINT_NATIVE_ROLE_TRANSPORT_PRESENT)&&defined(OXRMP_CHECKPOINT_NATIVE_MOTION_PRESENT)
 #if defined(OXRMP_CHECKPOINT_NATIVE_INVENTORY_PRESENT)
         scope_mask_.clear();
+        vital_hud_.clear();
 #endif
         input_.focus(false);persistent_.retire();
 #if defined(OXRMP_CHECKPOINT_NATIVE_JOURNAL_PRESENT)

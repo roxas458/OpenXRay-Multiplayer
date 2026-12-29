@@ -23,7 +23,7 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
                     return candidate.slot==unsigned(key)&&candidate.index==j;
                 });
                 if(expected==r.terminals.end()||n!=expected->list_size||
-                   !zs::flags(vm,row,"infop_check",expected->requirements)||!stock_task_shared_effect::exact_shape(vm,row,expected->effects))return false;
+                   !stock_task_completion_predicates::exact_checks(vm,row,expected->requirements)||!stock_task_shared_effect::exact_shape(vm,row,expected->effects))return false;
                 ++terminal;
             }else{
                 if(terminal_list)return false;
@@ -41,7 +41,7 @@ bool exact_completion_shape(lua_State* vm,int active,int task,const comp::Recipe
     if(!zs::plain(vm,world,unsigned(r.world_rows.size())))return false;
     for(std::size_t i=0;i<r.world_rows.size();++i){
         lua_rawgeti(vm,world,int(i+1));const int row=lua_gettop(vm);
-        if(!zs::plain(vm,row,3)||!zs::field(vm,row,"section","")||!zs::flags(vm,row,"infop_check",r.world_rows[i].requirements)||
+        if(!zs::plain(vm,row,3)||!zs::field(vm,row,"section","")||!stock_task_completion_predicates::exact_checks(vm,row,r.world_rows[i].requirements)||
            !stock_task_shared_effect::exact_shape(vm,row,r.world_rows[i].effects))return false;
         lua_settop(vm,world);
     }

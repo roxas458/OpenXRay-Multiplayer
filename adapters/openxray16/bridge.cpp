@@ -50,7 +50,11 @@ native_guest_transport::Fence prepared_transport;
 struct PreparedTransportExitGuard {~PreparedTransportExitGuard(){if(!prepared_transport.idle())std::abort();}} prepared_transport_exit;
 std::vector<PreparedParticipant> prepared_nominations;
 std::optional<managed_guest_party::Roster> prepared_party;
-struct RemotePreparedScope {lifetime::Mark listener,writer;party_profile::Guid campaign{};};
+struct RemotePreparedScope {
+    lifetime::Mark listener,writer;party_profile::Guid campaign{};
+    lifetime::Mark registry_owner;
+    std::optional<native_guest_transport::Fence::Ticket> ticket;
+};
 std::optional<RemotePreparedScope> remote_prepared_scope;
 #endif
 Replicas replicas;
@@ -512,9 +516,36 @@ bool append_remote_checkpoint_member(std::uint64_t expected,const lifetime::Mark
         const remote_member_auth::CredentialPtr& approved,bool consent)noexcept{
 #if defined(OXRMP_CHECKPOINT_ATTACHED_LISTENER_PRESENT)
     try{
-        return consent&&remote_checkpoint_listener_current(expected,listener)&&remote_checkpoint_source&&
-            writer_source.alive()&&writer_source.same(*remote_checkpoint_source)&&
-            endpoint->append_attached_checkpoint_member(listener,writer_source,approved,true);
+        if(!consent||!remote_checkpoint_listener_current(expected,listener)||!remote_checkpoint_source||
+           !writer_source.alive()||!writer_source.same(*remote_checkpoint_source)||!approved)return false;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        // The native Registry already owns a locally verified fixed roster.
+        // An exact user-authorized append must update BOTH this existing
+        // borrow and the same attached Endpoint. Otherwise the next real
+        // third guest is rejected by remote_paired_preparations() and closes
+        // all the established siblings. Never reload an arbitrary vault
+        // roster or replace existing identities while live.
+        std::optional<managed_guest_party::Roster> expanded;
+        if(remote_prepared_scope){
+            const auto& held=*remote_prepared_scope;
+            if(!prepared_party||!held.ticket||!held.registry_owner.alive()||!held.listener.same(listener)||
+               !held.writer.same(writer_source)||held.campaign!=approved->binding().campaign()||
+               !prepared_transport.current(*held.ticket,held.registry_owner,endpoint.get(),epoch))return false;
+            expanded=managed_guest_party::append_preserving(*prepared_party,approved->binding());
+            if(!expanded)return false;
+        }else if(!prepared_transport.idle())return false; // a legacy or faulted borrow cannot acquire an appended remote identity
+#endif
+        // This is the actual protected vault readback, route/source, absence
+        // of a pending load/sleep/vote/trial and complete active role cohort
+        // validation. No source owner is changed on rejection.
+        if(!endpoint->append_attached_checkpoint_member(listener,writer_source,approved,true))return false;
+#if defined(OXRMP_NATIVE_GUEST_LIFECYCLE_FIXTURE)
+        // Only a successful exact Endpoint append commits our preallocated
+        // value roster. No throw/second allocation, nominations/leases,
+        // primary identity, listener/source or the Registry itself change.
+        if(expanded)prepared_party->members.swap(expanded->members);
+#endif
+        return true;
     }catch(...){return false;}
 #else
     (void)expected;(void)listener;(void)writer_source;(void)approved;(void)consent;return false;
@@ -811,7 +842,7 @@ std::optional<PreparedTransportBorrow> acquire_remote_prepared_guest_transport(c
         if(remote_prepared_scope||!prepared_transport.idle()||!owner.alive()||!context||!retire||
            !request.live()||!lease.alive()||!remote_checkpoint_attachment||!remote_checkpoint_source||
            !remote_checkpoint_source->same(writer_source))return {};
-        RemotePreparedScope scope{*remote_checkpoint_attachment,writer_source,request.member().campaign()};
+        RemotePreparedScope scope{*remote_checkpoint_attachment,writer_source,request.member().campaign(),owner,{}};
         if(!prepared_remote_current(scope)||
            !endpoint->checkpoint_native_pending_control_current(request,lease,writer_source))return {};
         const auto member=endpoint->checkpoint_native_member_binding(lease,writer_source);
@@ -822,9 +853,12 @@ std::optional<PreparedTransportBorrow> acquire_remote_prepared_guest_transport(c
         // Copy the actual Book lease and approved stable roster before the
         // exclusive Fence permits the real native Registry to retain Endpoint.
         auto result_lease=lease;auto result_member=*member;
-        prepared_party=std::move(*roster);prepared_nominations={{lease,*member}};remote_prepared_scope=scope;
+        prepared_party=std::move(*roster);prepared_nominations={{lease,*member}};
         auto ticket=prepared_transport.attach(endpoint.get(),epoch,owner,context,retire);
         if(!ticket){prepared_nominations.clear();prepared_party.reset();remote_prepared_scope.reset();return {};}
+        // Keep only nonowning exact Fence evidence for the later explicit
+        // invitation append; no individual guest lease owns this borrow.
+        scope.ticket=*ticket;remote_prepared_scope=scope;
         return PreparedTransportBorrow{endpoint.get(),epoch,std::move(result_lease),std::move(result_member),*ticket};
     }catch(...){
         if(prepared_transport.idle()){prepared_nominations.clear();prepared_party.reset();remote_prepared_scope.reset();}

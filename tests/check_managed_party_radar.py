@@ -61,7 +61,8 @@ ordered(remote,"persistent_.remote_acknowledged(exact->grant,exact->body)",
         "void OnFrame()override","party_radar_.clear()")
 ordered(remote,"if(scope_mask_.draw(input_.precision_held()))return;","if(journal_.visible())",
         "!dialogue_.active()","!watch_.joined()","!inventory_actions_.box_visible()",
-        "managed_party_radar::draw(font,party_radar_)")
+        "managed_party_radar::draw(font,party_radar_,vitals_drawn?")
+assert "float(Device.dwHeight)-r-bottom_margin-" in native
 assert "legend_step=height+3.f" in native and "float(legend_limit)+.5f" in native
 assert "managed_party_radar_display.hpp" in read("tools/patch_openxray.py")
 fixture=read("tests/journal_view_test.cpp")

@@ -83,6 +83,40 @@ int main(){
         auto wrong=un;wrong.universal->questions[0].cache.values.begin()->second=255;CHECK(!sd::valid(wrong));
         wrong=un;wrong.universal->questions[0].replies[0].id="unknown";CHECK(!sd::valid(wrong));
         wrong=un;wrong.universal.reset();CHECK(!sd::valid(wrong));
+        // Anomaly preconditions lower the current row on the exact native
+        // edge order, *after* original fallback evaluation.
+        uni::Anomaly proof;
+        for(unsigned k=0;k<24;++k){const auto key=std::to_string(600+k);proof.order.push_back(key);proof.filled[key]=-1;}
+        proof.filled["600"]=2;proof.filled["601"]=3;proof.filled["602"]=2;proof.masked.insert("601");
+        auto result=uni::decide_anomalies(proof,-1);
+        CHECK(result&&result->values.at("601")==-1&&result->authored==std::set<std::string>{"602"}&&!result->more&&!result->unknown);
+        auto swapped=proof;std::swap(swapped.order[0],swapped.order[1]);
+        auto changed=uni::decide_anomalies(swapped,-1);
+        CHECK(changed&&changed->authored==std::set<std::string>({"600","602"}));
+        auto empty=proof;for(auto& x:empty.filled)x.second=-1;
+        CHECK(uni::decide_anomalies(empty,1)->more&&uni::decide_anomalies(empty,1)->unknown);
+        auto duplicate=proof;duplicate.order[1]=duplicate.order[0];CHECK(!uni::decide_anomalies(duplicate,-1));
+        auto extra=un;extra.universal->smart=uni::Smart{&npc,&story,52,"native_smart"};
+        uni::Question question;question.category=uni::Category::anomalies;question.id="903";question.label="Anomalies?";
+        question.cache.catalogue=&npc;question.cache.table=&bag;question.cache.values=result->values;question.anomaly=proof;
+        question.replies.push_back({"602","dm_anomalies_test","Stock anomaly reply",true});
+        extra.universal->questions.insert(extra.universal->questions.begin()+1,question);
+        extra.graph.nodes[1].next={"900","903","901","902"};
+        extra.graph.nodes.push_back({"903","dm_anomalies_general","Anomalies?",{},{},{},"",{},false,"dialog_manager.fill_priority_anomalies_table"});
+        extra.eligible.insert("903");CHECK(sd::valid(extra));
+        sd::Session with_anomaly;auto offered=with_anomaly.begin_topics({extra},now);
+        CHECK(offered);
+        auto start=with_anomaly.choose(extra,offered->token,"dm_universal_dialog",now);
+        CHECK(start&&start->next&&start->next->options.size()==4);
+        auto stale=extra;stale.universal->smart->id=53;
+        CHECK(!with_anomaly.choose(stale,start->next->token,"903",now));
+        sd::Session fresh;offered=fresh.begin_topics({extra},now);CHECK(offered);
+        start=fresh.choose(extra,offered->token,"dm_universal_dialog",now);
+        CHECK(start&&start->next);
+        auto selected=fresh.choose(extra,start->next->token,"903",now);
+        CHECK(selected&&selected->universal_choice==uni::Category::anomalies&&!selected->next);
+        auto wrong_terrain=extra;wrong_terrain.universal->smart=uni::Smart{&npc,nullptr,UINT16_MAX,{}};
+        CHECK(!sd::valid(wrong_terrain)); // masked replies require concrete terrain evidence
     }
     {
         auto bye=f;bye.scope.managed=tq::ManagedVisit{1,2,3,&body};
@@ -1007,6 +1041,42 @@ int main(){
         auto denied=recruit;CHECK(set_relation(denied,fr::Relation::neutral,true));
         root=s.begin(denied,now);CHECK(root);step=s.choose(denied,root->token,"0",now);CHECK(step&&step->next);
         recruited=s.choose(denied,step->next->token,"1111",now);CHECK(recruited&&!recruited->quest&&recruited->npc_reply=="Neutral");
+        // Original script-registered Freedom leader: same real staged
+        // reply, now bound to the exact canonical role/read and all flags.
+        const auto registered_view=[&](sd::Frame view,fr::Relation relation){
+            view.scope.script=script_dialogue::Person::registered;view.scope.registry_identity=47;view.scope.story=UINT32_MAX;
+            view.registry_source="gameplay\\dialogs_jupiter.xml";view.graph.caption.clear();
+            view.graph.have={"jup_b4_monolith_squad_help"};
+            view.graph.lacks={"jup_b4_duty_go_to_monolit_squad","jup_b4_monolith_squad_in_duty","jup_b4_monolith_squad_in_freedom",
+                "jup_b4_monolith_squad_out",ready};
+            for(const auto& key:view.graph.have)view.info_reads[key]=true;
+            for(const auto& key:view.graph.lacks)view.info_reads[key]=false;
+            for(auto& [id,rows]:view.reviewed){
+                const auto* node=view.graph.get(id);
+                rows.front().shape="stock_relation:"+node->conditions.front()+":npc="+std::to_string(view.scope.npc)+
+                    ":canonical="+std::to_string(unsigned(relation));
+            }
+            for(auto& [id,effect]:view.effects){
+                const auto* node=view.graph.get(id);effect.have=node->have;effect.lacks=node->lacks;
+                effect.passive_roots=std::vector<tq::PassiveRoot>{};
+            }
+            return view;
+        };
+        auto named=registered_view(recruit,fr::Relation::friend_);
+        auto warm=registered_view(post,fr::Relation::friend_);
+        CHECK(sd::registry_source_topic(named.graph)&&sd::registry_source_frame(named)&&sd::valid(named)&&sd::valid(warm));
+        sd::Session joined;auto topic=joined.begin_topics({named},now);CHECK(topic);
+        auto explained=joined.choose(named,topic->token,named.graph.id,now);CHECK(explained&&explained->resume&&explained->quest);
+        auto relation_changed=registered_view(changed,fr::Relation::neutral);
+        CHECK(sd::valid(relation_changed)&&!joined.resume(named,relation_changed,*explained->resume,now));
+        auto mixed_relation=named;mixed_relation.reviewed["3"][0].shape="stock_relation:"+enemy+":npc="+std::to_string(named.scope.npc)+":canonical=2";
+        CHECK(!sd::valid(mixed_relation)); // complementary masked reads must use the same actual relation
+        auto other_contact=named;other_contact.reviewed["1"][0].shape="stock_relation:"+not_enemy+":npc=999:canonical=0";
+        CHECK(!sd::valid(other_contact));
+        auto received=joined.resume(named,warm,*explained->resume,now);CHECK(received);
+        auto continue_named=joined.choose(warm,received->token,"11",now);CHECK(continue_named&&continue_named->next);
+        auto actual_named=joined.choose(warm,continue_named->next->token,"1111",now);
+        CHECK(actual_named&&actual_named->quest&&actual_named->quest->give_info==ready&&!joined.active());
         auto foreign=recruit;foreign.graph.id="mod_recruit";CHECK(!sd::roles(foreign.graph));
         foreign=recruit;foreign.graph.nodes[1].info="other_hiring";CHECK(!sd::roles(foreign.graph));
     }
@@ -1190,6 +1260,28 @@ int main(){
         auto forged=report;forged.graph.nodes[2].info="jup_b218_gather_squad_complete";CHECK(!sd::valid(forged));
         report.eligible={"0","1"};report.reviewed=changed.reviewed;offered=s.begin(report,now);CHECK(offered);
         reply=s.choose(report,offered->token,"0",now);CHECK(reply&&reply->resume&&s.finish_terminal(report,changed,*reply->resume)=="Partial");
+        // The script-registered original Zulus owner reads actor-zero
+        // saved count and consumes the exact authored post-commit reply.
+        for(unsigned count=0;count<=3;++count){
+            auto named=report;named.scope.script=script_dialogue::Person::registered;named.scope.registry_identity=48;named.scope.story=UINT32_MAX;
+            named.registry_source="gameplay\\dialogs_jupiter.xml";named.graph.caption.clear();
+            named.info_reads={{"jup_b218_pripyat_group_gathering",true},{std::string(z::told),false},{"jup_b218_gather_squad_complete",false}};
+            const auto stamp="stock_zulus_count:"+std::to_string(named.scope.npc)+":"+std::to_string(count);
+            named.reviewed={{"1",{{stamp,count!=3}}},{"2",{{stamp,count==3}}}};
+            named.eligible={"0",count==3?"2":"1"};
+            named.effects.at("0").passive_roots=std::vector<tq::PassiveRoot>{};
+            CHECK(sd::registry_source_frame(named)&&sd::valid(named));
+            sd::Session joined;auto offered=joined.begin_topics({named},now);CHECK(offered);
+            auto speech=joined.choose(named,offered->token,named.graph.id,now);
+            CHECK(speech&&speech->quest&&speech->resume&&speech->resume->terminal&&speech->npc_reply.empty());
+            auto same=named;same.effects.clear();same.resumed_gives={std::string(z::told)};same.info_reads[std::string(z::told)]=true;
+            auto mixed=same;mixed.reviewed["1"][0].shape="stock_zulus_count:"+std::to_string(named.scope.npc)+":"+std::to_string((count+1)%4);
+            CHECK(!sd::valid(mixed)&&!joined.finish_terminal(named,mixed,*speech->resume));
+            auto wrong=named;wrong.reviewed["2"][0].shape="stock_zulus_count:999:"+std::to_string(count);CHECK(!sd::valid(wrong));
+            auto out_of_range=named;out_of_range.reviewed["2"][0].shape="stock_zulus_count:"+std::to_string(named.scope.npc)+":4";CHECK(!sd::valid(out_of_range));
+            CHECK(joined.finish_terminal(named,same,*speech->resume)==(count==3?"Complete":"Partial"));
+            CHECK(!joined.finish_terminal(named,same,*speech->resume)); // no repeated terminal presentation
+        }
     }
     // Actual original Jupiter and Zaton conditional terminal responses. Test both
     // canonical Boolean values for each topic; no response is announced
@@ -1232,6 +1324,24 @@ int main(){
         changed.eligible={"0",response=="1"?"2":"1"};
         CHECK(sd::valid(changed)&&!s.finish_terminal(report,changed,*reply->resume));
         CHECK(s.finish_terminal(report,after,*reply->resume)==response);
+        // Every one of these original registered contact reports can
+        // choose only its real authored terminal after the shared flag.
+        auto registry=report;registry.scope.story=UINT32_MAX;registry.scope.script=script_dialogue::Person::registered;
+        registry.scope.registry_identity=49;registry.registry_source="gameplay\\dialogs_"+std::string(r.level)+".xml";
+        registry.effects.at("0").passive_roots=std::vector<tq::PassiveRoot>{};
+        CHECK(sd::registry_source_frame(registry)&&sd::valid(registry));
+        sd::Session named;auto named_offer=named.begin_topics({registry},now);CHECK(named_offer);
+        auto named_choice=named.choose(registry,named_offer->token,registry.graph.id,now);
+        CHECK(named_choice&&named_choice->resume&&named_choice->resume->terminal&&named_choice->npc_reply.empty());
+        auto registry_after=registry;registry_after.effects.clear();registry_after.resumed_gives={std::string(r.give)};
+        registry_after.info_reads[std::string(r.give)]=true;
+        auto bad_source=registry_after;bad_source.registry_source=r.level=="zaton"?"gameplay\\dialogs_jupiter.xml":"gameplay\\dialogs_zaton.xml";
+        CHECK(!sd::valid(bad_source)&&!named.finish_terminal(registry,bad_source,*named_choice->resume));
+        auto altered=registry_after;altered.info_reads[std::string(r.branch)]=!present;
+        altered.eligible={"0",response=="1"?"2":"1"};
+        CHECK(sd::valid(altered)&&!named.finish_terminal(registry,altered,*named_choice->resume));
+        CHECK(named.finish_terminal(registry,registry_after,*named_choice->resume)==response);
+        CHECK(!named.finish_terminal(registry,registry_after,*named_choice->resume));
         auto forged=report;forged.graph.nodes[1].info="other_reward";CHECK(!sd::valid(forged));
         forged=report;forged.graph.nodes[2].action="mod.fake";CHECK(!sd::valid(forged));
         forged=report;forged.eligible.insert(response=="1"?"2":"1");CHECK(!sd::valid(forged));

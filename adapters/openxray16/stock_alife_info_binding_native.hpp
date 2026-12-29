@@ -58,7 +58,16 @@ inline int inspect_registration(lua_State* vm){
         lua_rawseti(vm,root,int(6+n));
     }
     lua_pushinteger(vm,int(n-1));lua_rawseti(vm,root,15);
-    if(lookup&&global_alife){lua_pushvalue(vm,lookup);lua_rawseti(vm,root,16);lua_pushvalue(vm,global_alife);lua_rawseti(vm,root,17);}
+    if(lookup&&global_alife){
+        lua_pushvalue(vm,lookup);lua_rawseti(vm,root,16);lua_pushvalue(vm,global_alife);lua_rawseti(vm,root,17);
+        // Root both exact closures and their native luabind captures. A
+        // script-rebound lookup must not authorize terrain or story reads.
+        for(int pass=0;pass<2;++pass){
+            const int fn=pass?global_alife:lookup,offset=pass?27:18;unsigned n=1;
+            for(;n<=9;++n){if(!lua_getupvalue(vm,fn,int(n)))break;if(n>8)return 0;lua_rawseti(vm,root,offset+int(n));}
+            lua_pushinteger(vm,n-1);lua_rawseti(vm,root,offset);
+        }
+    }
     lua_rawset(vm,LUA_REGISTRYINDEX);*out=true;return 0;
 }
 inline void capture_registered_alife_info(lua_State* vm)noexcept{
@@ -108,13 +117,20 @@ inline bool exact_binding(lua_State* vm,int userdata,const CALifeSimulator* curr
     }
     return true;
 }
+inline bool lookup_captures(lua_State* vm,int fn,int offset){
+    unsigned n=1;
+    for(;n<=9;++n){if(!lua_getupvalue(vm,fn,int(n)))break;if(n>8||!rooted(vm,lua_gettop(vm),offset+int(n)))return false;lua_pop(vm,1);}
+    lua_pushlightuserdata(vm,&registration_key);lua_rawget(vm,LUA_REGISTRYINDEX);
+    if(!lua_istable(vm,-1))return false;
+    lua_rawgeti(vm,-1,offset);const bool same=lua_type(vm,-1)==LUA_TNUMBER&&lua_tonumber(vm,-1)==n-1;lua_pop(vm,2);return same;
+}
 inline bool lookup_bound(lua_State* vm,int userdata,const CALifeSimulator* current){
     if(!exact_binding(vm,userdata,current))return false;
     lua_pushvalue(vm,LUA_GLOBALSINDEX);const int globals=lua_gettop(vm);
-    if(!raw(vm,globals,"alife")||!rooted(vm,lua_gettop(vm),17)||!raw(vm,globals,"alife_simulator")||!rooted(vm,lua_gettop(vm),1))return false;
+    if(!raw(vm,globals,"alife")||!rooted(vm,lua_gettop(vm),17)||!lookup_captures(vm,lua_gettop(vm),27)||!raw(vm,globals,"alife_simulator")||!rooted(vm,lua_gettop(vm),1))return false;
     const auto* cls=static_cast<class_rep*>(lua_touserdata(vm,-1));if(!cls)return false;
     cls->get_table(vm);const int methods=lua_gettop(vm);
-    if(!rooted(vm,methods,2)||!raw(vm,methods,"object")||!rooted(vm,lua_gettop(vm),16))return false;
+    if(!rooted(vm,methods,2)||!raw(vm,methods,"object")||!rooted(vm,lua_gettop(vm),16)||!lookup_captures(vm,lua_gettop(vm),18))return false;
     const int original=lua_gettop(vm);lua_getfenv(vm,userdata);const int fields=lua_gettop(vm);
     if(!lua_rawequal(vm,fields,methods)){
         if(!lua_getmetatable(vm,fields)||!lua_rawequal(vm,-1,methods)||!raw(vm,fields,"object"))return false;

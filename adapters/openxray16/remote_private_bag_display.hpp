@@ -302,11 +302,13 @@ public:
         if(logical_&&view_&&view_->edition==context_edition_){
             font->SetColor(0xffb0e6cb);
             const auto group=std::find_if(view_->image.rows.begin(),view_->image.rows.end(),[&](const auto& row){return row.id==logical_;});
-            const bool stacked=group!=view_->image.rows.end()&&group->count>1;
+            const bool box=group!=view_->image.rows.end()&&personal::ammo_kind(group->kind);
+            const bool stacked=group!=view_->image.rows.end()&&!box&&group->count>1;
             for(std::size_t n=0;n<offered_.size();++n){
                 if(std::find(targets_.begin(),targets_.end(),offered_[n])==targets_.end())continue;
                 const auto host_label=stacked?journal_view::tr(ru,"Transfer one to host",u8"Передать 1 шт. хосту"):journal_view::tr(ru,"Transfer to host",u8"Передать хосту");
-                const auto peer_label=stacked?journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P"):journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P");
+                const auto peer_label=box?journal_view::tr(ru,"Transfer entire box to P",u8"Передать коробку игроку P"):
+                    stacked?journal_view::tr(ru,"Transfer one to player P",u8"Передать 1 шт. игроку P"):journal_view::tr(ru,"Transfer to player P",u8"Передать игроку P");
                 const auto label=offered_[n].slot==1?std::string(host_label):
                     std::string(peer_label)+std::to_string(offered_[n].slot);
                 line(675.f*sx,(175.f+38.f*n)*sy,label);

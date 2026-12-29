@@ -2,16 +2,20 @@
 #include "stock_universal_dialogue.hpp"
 #include "stock_dynamic_hello_native.hpp"
 #include "stock_level_condition_native.hpp"
+#include "stock_smart_dialogue_binding.hpp"
+#include "xrServerEntities/xrServer_Objects_ALife_Monsters.h"
+#include "alife_object_registry.h"
 // The stock universal topic is shared with solo CActor dialogs. Admit its
-// actual existing native dynamic graph and only the two categories with
-// entirely canonical faction/level/info predicates. Anomalies requires
-// additional actual smart-terrain proof and stays outside this provider.
+// actual existing native dynamic graph and exact original category predicates.
+// Anomalies additionally requires a proven native smart-terrain identity;
+// unknown/modded terrain state does not disable ordinary job/news topics.
 namespace oxrmp::stock_universal::native {
 namespace orig=ground_native::cop_supply;
 namespace rd=stock_dynamic_reward::detail;
 namespace md=typed_stock_quest::metadata;
 namespace hello=stock_dynamic_hello;
 inline constexpr const char* names[]{"job","anomalies","information"};
+inline constexpr hello::Source gulag_input{"$game_scripts$","xr_gulag.script",{5728,{{0x2e,0xee,0xe3,0x56,0x7a,0x4d,0xde,0xbf,0x10,0x1b,0x19,0xc5,0xd6,0x50,0xa8,0xc5,0x4d,0xff,0x68,0xe7}},UINT64_C(0xe5a7700fb49e9feb)}};
 struct Source{std::array<std::vector<Row>,3> rows;std::vector<orig::Bytes> shapes,init_shapes;std::string initializer;unsigned max_id{};};
 inline constexpr hello::Fn init_shapes[]{
     {0,"dialog_manager","get_id",1020,1078,"local id_counter;return function()",1},
@@ -37,6 +41,93 @@ inline constexpr hello::Fn shapes[]={
     {1,"dialogs","npc_dolg",11681,11787,"return function(first_speaker,second_speaker)",0},
     {3,nullptr,"has_alife_info",4703,4783,"local aa;return function(info_id)",1},
 };
+inline constexpr hello::Fn anomaly_shapes[]{
+    {0,"dialog_manager","fill_priority_anomalies_table",24321,24403,"return function(actor,npc,dialog_name,phrase_id)",0},
+    {0,"dialog_manager","precondition_anomalies_dialogs",26420,26705,"return function(npc,actor,dialog_name,parent_id,id)",0},
+    {0,"dialog_manager","precondition_anomalies_dialogs_no_more",26046,26131,"return function(npc,actor,dialog_name,parent_id,id)",0},
+    {0,"dialog_manager","precondition_anomalies_dialogs_do_not_know",26226,26279,"return function(npc,actor,dialog_name,parent_id,id)",0},
+    {0,"dialog_manager","action_anomalies_dialogs",26818,26929,"return function(npc,actor,dialog_name,id)",0},
+    {5,"xr_gulag","get_npc_smart",1740,2031,"return function(obj)",0}
+};
+struct SmartSource{std::vector<orig::Bytes> shapes;lua_CFunction tostring_fn{};};
+inline const SmartSource* smart_source(){
+    if(!original_surge_task::cop_resource(gulag_input.alias,gulag_input.path,gulag_input.pin))return nullptr;
+    static std::optional<SmartSource> cached;
+    if(!cached){
+        const auto& dm=hello::inputs[0];
+        auto dialogue=rd::mounted_current(dm.alias,dm.path,dm.pin),gulag=rd::mounted_current(gulag_input.alias,gulag_input.path,gulag_input.pin);
+        if(!dialogue||!gulag)return nullptr;
+        struct Scratch{lua_State* vm=luaL_newstate();~Scratch(){if(vm)lua_close(vm);}} scratch;
+        if(!scratch.vm)return nullptr;auto* vm=scratch.vm;luaL_openlibs(vm);lua_getglobal(vm,"tostring");
+        SmartSource out;out.tostring_fn=lua_tocfunction(vm,-1);if(!out.tostring_fn||lua_getupvalue(vm,-1,1))return nullptr;
+        for(const auto& f:anomaly_shapes){
+            const auto body=std::string(f.prefix)+(f.file==5?*gulag:*dialogue).substr(f.begin,f.end-f.begin);
+            lua_settop(vm,0);
+            if(luaL_loadbuffer(vm,body.data(),body.size(),"=oxrmp_anomaly_shape")||lua_pcall(vm,0,1,0))return nullptr;
+            const auto code=orig::code(vm,1,0,0,512);if(!code)return nullptr;out.shapes.push_back(*code);
+        }
+        cached=std::move(out);
+    }
+    return cached?&*cached:nullptr;
+}
+inline std::optional<Smart> native_smart(const CALifeSimulator& sim,const CAI_Stalker& npc){
+    if(!g_pGameLevel||!Level().Server||!g_ai_space||ai().get_alife()!=&sim||!sim.initialized()||
+       npc.getDestroy()||!npc.g_Alive()||Level().Objects.net_Find(npc.ID())!=&npc)return {};
+    const auto* entity=dynamic_cast<const CSE_ALifeHumanStalker*>(sim.objects().object(npc.ID(),true));
+    if(!entity||entity->ID!=npc.ID()||!entity->m_bALifeControl||!entity->m_bOnline||
+       !entity->g_Alive()||Level().Server->ID_to_entity(npc.ID())!=entity)return {};
+    Smart out;out.npc=entity;out.id=entity->m_smart_terrain_id;
+    // Original xr_gulag returns nil only for the unassigned sentinel or a
+    // missing lookup. A dangling assigned ID is conservatively unavailable.
+    if(out.id==UINT16_MAX)return out;
+    const auto* terrain=dynamic_cast<const CSE_ALifeSmartZone*>(sim.objects().object(out.id,true));
+    if(!terrain||terrain->ID!=out.id||terrain->ID_Parent!=UINT16_MAX||!terrain->m_bALifeControl||
+       !terrain->name_replace()||!stock_registered_contact::key(terrain->name_replace())||
+       !ai().get_game_graph()||!ai().game_graph().valid_vertex_id(terrain->m_tGraphID)||
+       ai().game_graph().vertex(terrain->m_tGraphID)->level_id()!=sim.graph().level().level_id())return {};
+    const auto* online=Level().Server->ID_to_entity(out.id);
+    if(terrain->m_bOnline?online!=terrain:online!=nullptr)return {};
+    out.entity=terrain;out.name=terrain->name_replace();return stock_universal::valid(out)?std::optional<Smart>(out):std::nullopt;
+}
+struct SmartQuery{const SmartSource* source;const CALifeSimulator* sim;const CAI_Stalker* npc;Smart witness;bool ok{};};
+inline int inspect_smart(lua_State* vm){
+    namespace bind=stock_smart_dialogue::binding;
+    auto* out=static_cast<SmartQuery*>(lua_touserdata(vm,1));if(!out||!out->source||!out->sim||!out->npc||!lua_checkstack(vm,180))return 0;
+    for(unsigned n=0;n<out->source->shapes.size();++n){
+        lua_settop(vm,1);const auto& f=anomaly_shapes[n];
+        if(!orig::module(vm,f.module)||!orig::raw_member(vm,lua_gettop(vm),f.name))return 0;const int fn=lua_gettop(vm);
+        const auto actual=orig::code(vm,fn,0,0,512);
+        if(!actual||!(*actual==out->source->shapes[n])||!orig::environment(vm,fn,f.module))return 0;
+        if(n==1){
+            if(!orig::resolve(vm,fn,"xr_gulag"))return 0;const int resolved=lua_gettop(vm);
+            if(!orig::module(vm,"xr_gulag")||!lua_rawequal(vm,resolved,-1)||!orig::resolve(vm,fn,"tostring")||
+               lua_tocfunction(vm,-1)!=out->source->tostring_fn||lua_getupvalue(vm,-1,1))return 0;
+        }
+        if(n+1==out->source->shapes.size()&&(!orig::resolve(vm,fn,"alife")||
+           !stock_alife_condition::binding::rooted(vm,lua_gettop(vm),17)))return 0;
+    }
+    lua_settop(vm,1);lua_pushvalue(vm,LUA_GLOBALSINDEX);
+    if(!orig::raw_member(vm,lua_gettop(vm),"has_alife_info"))return 0;
+    const auto* aa=lua_getupvalue(vm,lua_gettop(vm),1);
+    if(!aa||std::strcmp(aa,"aa")||!stock_alife_condition::binding::lookup_bound(vm,lua_gettop(vm),out->sim))return 0;
+    // Stock npc:id() already agrees with the rooted native game object in
+    // healthy hello review. Inspect the same actual server objects here.
+    lua_settop(vm,1);const auto* npc=static_cast<const CSE_ALifeHumanStalker*>(out->witness.npc);
+    const auto* monster=static_cast<const CSE_ALifeMonsterAbstract*>(npc);
+    if(!luabind::get_back_reference(vm,npc)||!bind::exact(vm,lua_gettop(vm),1,monster))return 0;
+    if(out->witness.entity){
+        lua_settop(vm,1);const auto* zone=static_cast<const CSE_ALifeSmartZone*>(out->witness.entity);
+        if(!luabind::get_back_reference(vm,zone)||!bind::exact(vm,lua_gettop(vm),0,static_cast<const CSE_Abstract*>(zone)))return 0;
+    }
+    const auto current=native_smart(*out->sim,*out->npc);
+    out->ok=current&&*current==out->witness;return 0;
+}
+inline std::optional<Smart> review_smart(lua_State* vm,const CALifeSimulator& sim,const CAI_Stalker& npc){
+    const auto* src=smart_source();const auto witness=native_smart(sim,npc);if(!src||!witness||!vm||lua_gethook(vm))return {};
+    SmartQuery query{src,&sim,&npc,*witness};const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+    lua_gc(vm,LUA_GCSTOP,0);const int rc=lua_cpcall(vm,inspect_smart,&query);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+    return !rc&&query.ok?witness:std::nullopt;
+}
 inline std::optional<Source> read_source(){
     std::array<std::string,5> text;
     for(unsigned n=0;n<5;++n){const auto& pin=hello::inputs[n];auto data=rd::mounted_current(pin.alias,pin.path,pin.pin);if(!data)return {};text[n]=std::move(*data);}
@@ -133,15 +224,16 @@ inline bool graph_current(const Source& src,Read& out,const SPhraseDialogData* p
             const auto* q=phrase(qid,qkey,c==1?std::vector<std::string>{"dialogs.npc_stalker"}:std::vector<std::string>{},
                 "dialog_manager.fill_priority_"+kind+"_table");
             if(!q||q->edges().size()!=6+src.rows[c].size())return false;
-            Question question;question.category=c==0?Category::job:Category::information;question.id=qid;
-            if(current&&c!=1){auto text=label(qkey);if(!text)return false;question.label=*text;}
+            Question question;question.category=c==0?Category::job:c==1?Category::anomalies:Category::information;question.id=qid;
+            const bool show=current&&(c!=1||out.smart.has_value());
+            if(show){auto text=label(qkey);if(!text)return false;question.label=*text;}
             for(unsigned k=0;k<6;++k){
                 const auto rid=std::to_string(next_id++);const auto* edge=q->edges()[k].vertex_id().c_str();if(!edge||rid!=edge)return false;
                 const auto suffix=k%2?"do_not_know":"no_more";
                 const auto text="dm_"+kind+"_"+suffix+"_"+std::to_string(k/2+1);
                 const auto* v=phrase(rid,text,{"dialog_manager.precondition_"+kind+"_dialogs_"+suffix});
                 if(!v||!v->edges().empty())return false;
-                if(current&&c!=1){auto translated=label(text);if(!translated)return false;question.replies.push_back({rid,text,*translated,false});}
+                if(show){auto translated=label(text);if(!translated)return false;question.replies.push_back({rid,text,*translated,false});}
             }
             std::set<std::string> actual;
             for(unsigned k=6;k<q->edges().size();++k){
@@ -150,15 +242,15 @@ inline bool graph_current(const Source& src,Read& out,const SPhraseDialogData* p
                 if(row==src.rows[c].end())return false;
                 const auto* v=phrase(row->id,row->key,{"dialog_manager.precondition_"+kind+"_dialogs"},"dialog_manager.action_"+kind+"_dialogs");
                 if(!v||!v->edges().empty())return false;
-                if(current&&c!=1){auto translated=label(row->key);if(!translated)return false;question.replies.push_back({row->id,row->key,*translated,true});}
+                if(show){auto translated=label(row->key);if(!translated)return false;question.replies.push_back({row->id,row->key,*translated,true});}
             }
-            if(current&&c!=1)out.questions.push_back(std::move(question));
+            if(show)out.questions.push_back(std::move(question));
         }
         const auto exit=std::to_string(next_id++);if(npc->edges().back().vertex_id()!=exit.c_str())return false;
         const auto* leave=phrase(exit,"dm_universal_actor_exit");if(!leave||!leave->edges().empty())return false;
         if(current){auto text=label("dm_universal_actor_exit");if(!text)return false;out.exit_id=exit;out.exit_label=*text;}
     }
-    return seen.size()==195&&out.questions.size()==2;
+    return seen.size()==195&&out.questions.size()==(out.smart?3u:2u);
 }
 inline bool exact_list(lua_State* vm,int table,const char* key,const std::vector<std::string>& list){
     if(!orig::raw_member(vm,table,key)||!rd::plain(vm,lua_gettop(vm),static_cast<unsigned>(list.size())))return false;
@@ -352,7 +444,7 @@ inline Initialization initialize(CActor& actor,CAI_Stalker& npc,CUIXml& xml,CONS
 }
 struct Query{
     const Source* src{};const CALifeSimulator* sim{};const std::map<std::string,bool>* info{};
-    u16 npc{};Read* out{};const Read* expected{};std::optional<Category> category;
+    u16 npc{};const CAI_Stalker* npc_object{};Read* out{};const Read* expected{};std::optional<Category> category;
     const std::function<bool()>* accepted{};std::optional<Reply> answer;bool ok{},mutated{};
 };
 inline int inspect(lua_State* vm){
@@ -380,11 +472,11 @@ inline int inspect(lua_State* vm){
     if(!orig::raw_member(vm,dm,"phrase_table")||!orig::plain(vm,lua_gettop(vm)))return 0;const int phrases=lua_gettop(vm);
     if(!orig::raw_member(vm,dm,"priority_table")||!orig::plain(vm,lua_gettop(vm)))return 0;const int priorities=lua_gettop(vm);
     for(auto& q:a->out->questions){
-        lua_settop(vm,priorities);const auto* cat=name(q.category);const auto& rows=a->src->rows[q.category==Category::job?0:2];
+        lua_settop(vm,priorities);const auto* cat=name(q.category);const auto& rows=a->src->rows[q.category==Category::job?0:q.category==Category::anomalies?1:2];
         if(!orig::raw_member(vm,phrases,cat)||!rd::plain(vm,lua_gettop(vm),static_cast<unsigned>(rows.size())))return 0;
         const int source=lua_gettop(vm);q.cache.catalogue=lua_topointer(vm,source);
         for(const auto& row:rows){
-            lua_settop(vm,source);if(!row_current(vm,source,row,false))return 0;
+            lua_settop(vm,source);if(!row_current(vm,source,row,q.category==Category::anomalies))return 0;
             auto value=priority(row,a->out->community,a->out->level,*a->info);if(!value)return 0;
             q.cache.values.emplace(row.id,*value);
         }
@@ -406,10 +498,22 @@ inline int inspect(lua_State* vm){
             }
         }
         int maximum=-1;for(const auto& [id,p]:q.cache.values)maximum=std::max(maximum,p);
+        std::optional<Decision> anomaly_decision;
+        if(q.category==Category::anomalies){
+            if(!a->out->smart)return 0;
+            Anomaly proof;proof.filled=q.cache.values;
+            for(const auto& reply:q.replies)if(reply.authored)proof.order.push_back(reply.id);
+            for(const auto& row:rows)if(a->out->smart->entity&&row.smart==a->out->smart->name)proof.masked.insert(row.id);
+            anomaly_decision=decide_anomalies(proof,q.cache.told);if(!anomaly_decision)return 0;
+            q.cache.values=anomaly_decision->values;q.anomaly=std::move(proof);
+        }
         q.replies.erase(std::remove_if(q.replies.begin(),q.replies.end(),[&](const Reply& r){
-            if(r.authored){const auto at=q.cache.values.find(r.id);return q.cache.told==1||at==q.cache.values.end()||at->second<0||at->second!=maximum;}
+            if(r.authored){
+                if(anomaly_decision)return !anomaly_decision->authored.count(r.id);
+                const auto at=q.cache.values.find(r.id);return q.cache.told==1||at==q.cache.values.end()||at->second<0||at->second!=maximum;
+            }
             const bool more=r.key.find("_no_more_")!=std::string::npos;
-            return more?q.cache.told!=1:maximum>=0;
+            return anomaly_decision?(more?!anomaly_decision->more:!anomaly_decision->unknown):(more?q.cache.told!=1:maximum>=0);
         }),q.replies.end());
         // The real CPhraseDialog::SayPhrase sorts its eligible NPC pointer
         // list by stock GoodwillLevel before the AI consumes Random.randI.
@@ -435,18 +539,24 @@ inline int inspect(lua_State* vm){
     // Exact original category fill then NPC priority selection. Prepare a
     // brand new owner table privately; preserve an existing table's identity.
     if(!(*a->accepted)())return 0;
-    a->answer=choice->replies[Random.randI(0,static_cast<int>(choice->replies.size()))];
+    if(*a->category==Category::anomalies){
+        const auto current=a->npc_object?native_smart(*a->sim,*a->npc_object):std::nullopt;
+        if(!current||!(current==a->out->smart))return 0;
+    }
     int row=old;if(!choice->cache.owner){lua_createtable(vm,0,static_cast<int>(choice->cache.values.size()+2));row=lua_gettop(vm);}
     if(choice->cache.owner)a->mutated=true;
     for(const auto& [id,p]:choice->cache.values){lua_pushlstring(vm,id.data(),id.size());lua_pushinteger(vm,p);lua_rawset(vm,row);}
-    if(a->answer->authored){
-        lua_pushliteral(vm,"ignore_once");lua_pushboolean(vm,1);lua_rawset(vm,row);
-        lua_pushliteral(vm,"told");lua_pushboolean(vm,1);lua_rawset(vm,row);
-    }
     if(!choice->cache.owner){lua_pushvalue(vm,row);a->mutated=true;lua_rawseti(vm,table,a->npc);}
     lua_rawgeti(vm,table,a->npc);if(!lua_rawequal(vm,row,-1))return 0;lua_pop(vm,1);
     for(const auto& [id,p]:choice->cache.values){
         if(!orig::raw_member(vm,row,id.c_str())||lua_type(vm,-1)!=LUA_TNUMBER||lua_tonumber(vm,-1)!=p)return 0;lua_pop(vm,1);
+    }
+    // In the native host dialogue, fill and edge predicates precede NPC
+    // RNG, then the selected authored reply sets told/ignore_once.
+    a->answer=choice->replies[Random.randI(0,static_cast<int>(choice->replies.size()))];
+    if(a->answer->authored){
+        lua_pushliteral(vm,"ignore_once");lua_pushboolean(vm,1);lua_rawset(vm,row);
+        lua_pushliteral(vm,"told");lua_pushboolean(vm,1);lua_rawset(vm,row);
     }
     for(const char* k:{"ignore_once","told"}){
         if(!orig::raw_member(vm,row,k))return 0;
@@ -472,12 +582,20 @@ inline Result review(CActor& actor,CAI_Stalker& npc,const std::map<std::string,b
     if(!src||!group.c_str())return {};
     Read out;out.community=group.c_str();out.level=Level().name().c_str();
     if(out.community!="stalker"&&out.community!="bandit"&&out.community!="freedom"&&out.community!="dolg")return {};
-    if(!graph_current(*src,out))return {};
     auto* vm=GEnv.ScriptEngine->lua();if(!vm||lua_gethook(vm))return {};
-    const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
-    Query q{src,ai().get_alife(),&info,npc.ID(),&out,expected,category,accepted};
-    lua_gc(vm,LUA_GCSTOP,0);const int rc=lua_cpcall(vm,inspect,&q);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
-    if(rc||!q.ok)return {{},{},q.mutated};
-    return {std::move(out),std::move(q.answer),false};
+    if(out.community=="stalker"&&(!expected||expected->smart))out.smart=review_smart(vm,*ai().get_alife(),npc);
+    const auto attempt=[&](Read candidate)->Result{
+        if(!graph_current(*src,candidate))return {};
+        const int top=lua_gettop(vm);const bool running=lua_gc(vm,LUA_GCISRUNNING,0)!=0;
+        Query q{src,ai().get_alife(),&info,npc.ID(),&npc,&candidate,expected,category,accepted};
+        lua_gc(vm,LUA_GCSTOP,0);const int rc=lua_cpcall(vm,inspect,&q);lua_settop(vm,top);if(running)lua_gc(vm,LUA_GCRESTART,0);
+        if(rc||!q.ok)return {{},{},q.mutated};
+        return {std::move(candidate),std::move(q.answer),false};
+    };
+    auto result=attempt(out);
+    // Unknown anomaly cache/text does not hide otherwise exact job/news.
+    // A held frame or accepted choice never falls back to another catalogue.
+    if(!result.read&&!result.fault&&out.smart&&!expected&&!category){out.smart.reset();result=attempt(std::move(out));}
+    return result;
 }
 }

@@ -5,6 +5,7 @@
 #include "xrUICore/XML/UITextureMaster.h"
 #include "xrUICore/Windows/UIWindow.h"
 #include "xrUICore/Static/UIStatic.h"
+#include "xrUICore/Buttons/UIBtnHint.h"
 #include "xrUICore/ui_base.h"
 #include "ui/UIXmlInit.h"
 #include "xrEngine/pure.h"
@@ -105,7 +106,7 @@ class ScopeMask final:public pureUIReset{
     void forget()noexcept{frame_.reset();root_.reset();style_=ScopeStyle::none;width_=height_=count_=0;retry_after_={};}
     bool current(){
         if(!root_||!count_||root_->GetChildNum()!=count_||!default_ui()||style_==ScopeStyle::none||
-           width_!=Device.dwWidth||height_!=Device.dwHeight||!GEnv.UIRender||!Device.b_is_Ready)return false;
+           width_!=Device.dwWidth||height_!=Device.dwHeight||!GEnv.UI||!g_statHint||!GEnv.UIRender||!Device.b_is_Ready)return false;
         const auto ids=texture_ids(style_),files=atlas_files(style_);
         unsigned i=0;
         for(auto* child:root_->GetChildWndList()){
@@ -120,7 +121,7 @@ class ScopeMask final:public pureUIReset{
     bool build(ScopeStyle wanted){
         const auto tag=scope_tag(wanted);const auto ids=texture_ids(wanted),files=atlas_files(wanted);
         if(!tag||!files[0])return false;
-        if(!Device.b_is_Ready||!GEnv.UIRender||!default_ui()||!Device.dwWidth||!Device.dwHeight)return false;
+        if(!Device.b_is_Ready||!GEnv.UI||!g_statHint||!GEnv.UIRender||!default_ui()||!Device.dwWidth||!Device.dwHeight)return false;
         // Stock CUIWpnScopeXmlManager chooses the original aspect-specific
         // UI XML through CUIXml::correct_file_name. No invented black bars,
         // reticle, or copied original artwork for either layout.

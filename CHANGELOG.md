@@ -2,6 +2,12 @@
 
 ## 0.15.0-dev — native managed campaign (development checkpoint)
 
+- Native shared campaign alpha tranche: original smart-terrain anomaly dialogue, registered group/recruitment reports, multi-effect original task-grant groups and exact native task attribution; no synthetic task grants or rewards. Existing policy retains stock host authority and original script decisions.
+- Native guest-to-guest transfer preserves the exact supported physical stock item/CSE, condition and box remainder, independent participant bags, and paired durable custody commit. Host-side private A-Life distance now considers canonical parentless stock world carriers around all acknowledged guests without bypassing stock online/offline rules or granting item access.
+- Explicit live late invitation extends the same native owner roster transactionally; a slow immutable checkpoint read can wait for fresh signed body confirmation without consuming the only native body construction opportunity. Native application epoch OCPM requires matching kits.
+- The admitted remote guest can render original installed CoP health/stamina and magazine UI children from actual current own receipts, with fail-closed missing/stale state and reset/teardown guards. Not a complete native Game UI replacement.
+- Windows validation run 9 on the earlier `5c3259c` revision completed all 363 core CTests. The matched native compilation failed at the `xr_FS` ownership API; corrected in `c4ae238`. Neither this later tranche nor full actual four-player playthrough is validated by that earlier run. Manual compilation and gameplay acceptance still required.
+
 - Cooperative dialogue HUD: compact independent fading conversation cards use the original installed CoP message-box metal atlas with a charcoal bevel fallback, original warm dialogue ink and adaptive widescreen dimensions. The native reply menu, accepted speaker/NPC response and exact painted input gate remain unchanged. Source-checked; visual Windows acceptance pending.
 
 - Independent native private medicine and consumption lane for two or three managed guests: exact per-role network capability, complete acknowledged body/stock bag cohort, separate owner action receipt and next-step revalidation before native debit/condition effect. The shared world, gear, projectile and other unsupported multi-guest mutations remain fenced. Fresh read-only inventory refresh and old historical receipts remain independent of current mutation readiness. No native runtime test.

@@ -421,8 +421,10 @@ void refresh_owner_frame() noexcept{
             collected.push_back(frame);
         });
         if(complete&&!malformed&&proximity.count==collected.size()&&proximity.count&&
-           allowed_world()&&proximity.scope==managed_alife_proximity::scope(ai().alife()))
+           allowed_world()&&proximity.scope==managed_alife_proximity::scope(ai().alife())){
+            proximity.world_classes=managed_alife_proximity::capture_world_types();
             managed_alife_proximity::publish(proximity); // actual same-native cohort; no stock state mutation
+        }
         if(complete&&!malformed&&!collected.empty())sensory_hints=std::move(collected);
     }catch(...){clear();}
 #endif

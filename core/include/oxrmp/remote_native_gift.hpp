@@ -18,14 +18,32 @@ inline constexpr bool ordinary_supply(personal::Kind kind)noexcept{
 inline constexpr bool private_passive_gear(personal::Kind kind)noexcept{
     return kind==personal::Kind::echo||kind==personal::Kind::medusa||kind==personal::Kind::jacket;
 }
+// Native carrier and reserve box are each ONE physical private unit.
+// A box's count is its contained stock cartridges, not independent items.
+// Legacy original starter rows may be transferred with their real readback;
+// unknown catalogue families, modded addons and unsupported boxes may not.
+inline bool private_stock_item(personal::Kind kind)noexcept{
+    return personal::weapon_kind(kind)||personal::ammo_kind(kind);
+}
+inline bool private_stock_row(const personal::Item& row)noexcept{
+    if(!row.id||row.native_outfit)return false;
+    if(personal::weapon_kind(row.kind)){
+        return row.count==1&&!row.native_ammo&&personal::condition_float(row)&&
+            row.rounds<=personal::magazine_capacity(row)&&
+            (row.kind==personal::Kind::weapon?(row.native_weapon&&row.condition_bits&&native_weapon::private_supported(*row.native_weapon)):!row.native_weapon);
+    }
+    return personal::ammo_kind(row.kind)&&row.count&&row.count<=64&&row.condition==1000&&!row.condition_bits&&!row.rounds&&
+        !row.native_weapon&&bool(row.native_ammo)==(row.kind==personal::Kind::ammo)&&native_weapon::private_cartridge_index(personal::ammo_type(row));
+}
 inline bool selectable(const rb::Image& image,std::uint16_t logical){
     const auto row=std::find_if(image.rows.begin(),image.rows.end(),[&](const auto& r){return r.id==logical;});
     if(!rb::valid(image)||row==image.rows.end())return false;
     const bool jacket=row->kind==personal::Kind::jacket;
-    return (ordinary_supply(row->kind)||private_passive_gear(row->kind))&&row->count&&!row->native_weapon&&
+    const bool typed=private_stock_item(row->kind);
+    return (typed?private_stock_row(*row):(ordinary_supply(row->kind)||private_passive_gear(row->kind))&&row->count&&!row->native_weapon&&
         (!private_passive_gear(row->kind)||row->count==1)&&
-        (jacket?personal::condition_value(*row).has_value():(row->condition==1000&&!row->condition_bits))&&
-        !row->rounds&&row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
+        (jacket?personal::condition_value(*row).has_value():(row->condition==1000&&!row->condition_bits))&&!row->rounds)&&
+        row->id!=image.hand&&row->id!=image.outfit&&row->id!=image.detector&&row->id!=image.belt;
 }
 // Exact same prior OH image. Host public conversion supports supplies
 // only; neither a detector nor a script-backed artefact may fall through

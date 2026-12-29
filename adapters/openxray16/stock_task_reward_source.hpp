@@ -40,11 +40,12 @@ inline bool shared_call(const Effect& e){
     if(e.name=="set_squad_goodwill")return p.size()==2&&identifier(p[0])&&p[1]=="friend";
     return false;
 }
-inline std::optional<std::vector<Effect>> effects(std::string_view s){
+template<class Accept>
+std::optional<std::vector<Effect>> effect_list(std::string_view s,Accept&& accept,unsigned limit){
     std::vector<Effect> result;if(s.empty())return result;
     if(s.size()>2048||s.front()!='%'||s.back()!='%')return {};s.remove_prefix(1);s.remove_suffix(1);
     while(!s.empty()){
-        if(result.size()>=4)return {};Effect effect;
+        if(result.size()>=limit)return {};Effect effect;
         if(s.front()=='+'||s.front()=='-'){
             effect.required=s.front()=='+';s.remove_prefix(1);const auto n=s.find_first_of("+-=");const auto flag=s.substr(0,n);
             if(!identifier(flag))return {};effect.name=std::string(flag);effect.flag=true;s.remove_prefix(flag.size());
@@ -61,12 +62,13 @@ inline std::optional<std::vector<Effect>> effects(std::string_view s){
                 }
                 s.remove_prefix(close+1);
             }else effect.has_params=false;
-            if(!shared_call(effect))return {};
+            if(!accept(effect))return {};
         }else return {};
         result.push_back(std::move(effect));
     }
     return result;
 }
+inline std::optional<std::vector<Effect>> effects(std::string_view s){return effect_list(s,shared_call,4);}
 inline std::optional<Recipe> recipe(std::string_view file,const stock_task_party::RewardRule& rule){
     // Use literal authored section, no includes/inheritance/multiple keys,
     // and independently verify the live merged ini at the native call site.

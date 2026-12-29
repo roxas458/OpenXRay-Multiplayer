@@ -177,6 +177,32 @@ class Handoff {
         const std::optional<personal::Item> value=*received;
         next=value;old.reset();return true;
     }
+    // Distinct whole native stock-child transfer. Closed magazine/count
+    // continuity must not mistake a genuine prior owner's loss and the
+    // exact recipient's credit for an unreceipted replacement. Advance
+    // BOTH snapshots only after proving the actual pair and exact projection.
+    static bool note_private_stock_gift_pair(Handoff& source,Handoff& target,lifetime::Mark from,lifetime::Mark to,
+            personal::Kind kind,std::uint16_t logical,const personal::State& before_source,const personal::State& before_target,
+            const personal::State& after_source,const personal::State& after_target){
+        if(&source==&target||from.same(to)||!source.base_||!target.base_||!remote_native_gift::private_stock_item(kind)||
+           resident_inventory::same(source.base_->member.key,target.base_->member.key)||
+           !resident_inventory::same_checkpoint(source.base_->checkpoint,target.base_->checkpoint)||
+           !pending_inventory::same_members(source.base_->group,target.base_->group)||
+           !pending_inventory::managed_state(before_source)||!pending_inventory::managed_state(before_target)||
+           !source.snapshot_live(*source.base_,from,before_source)||!target.snapshot_live(*target.base_,to,before_target))return false;
+        const auto selected=std::find_if(before_source.items.begin(),before_source.items.end(),[&](const auto& row){return row.id==logical;});
+        if(selected==before_source.items.end()||selected->kind!=kind||!remote_native_gift::private_stock_row(*selected))return false;
+        const auto expected_source=world_pickup::debit_private_stock_gift(before_source,logical);
+        const auto expected_target=world_pickup::project_private_stock_gift(before_target,*selected);
+        if(!expected_source||!expected_target||!(after_source==*expected_source)||!(after_target==*expected_target)||
+           !source.gift_condition_continuity(after_source)||!target.gift_condition_continuity(after_target))return false;
+        // Allocate both complete new values BEFORE mutating either Handoff.
+        // Move assignment to each is nonthrowing; no partial expectation
+        // change can escape and no future ordinary capture can mint items.
+        static_assert(std::is_nothrow_move_assignable_v<std::optional<personal::State>>);
+        std::optional<personal::State> next_source{after_source},next_target{after_target};
+        source.captured_=std::move(next_source);target.captured_=std::move(next_target);return true;
+    }
     std::optional<pending_inventory::Members> carried(const Source& durable,const personal::State& audited)const{
         auto rows=durable.group.empty()?pending_inventory::Members{durable.member}:durable.group;
         for(auto& row:rows)if(resident_inventory::same(row.key,durable.member.key)){

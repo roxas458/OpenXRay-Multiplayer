@@ -713,6 +713,31 @@ int main(){
         CHECK(personal::exact_jacket_condition(gift_view->rows.back(),.713f));
         CHECK(rg::selectable_for(*gift_view,novice.id,guest_target)&&!rg::selectable_for(*gift_view,novice.id,host_target));
         gift_view->rows.back().condition_bits.reset();CHECK(!rg::selectable(*gift_view,novice.id));
+        // Exact OP/OH selection of inactive native equipment and whole
+        // boxes is guest-peer only. Host public conversion stays supply-only.
+        for(const auto& spec:nw::private_specs){
+            auto state=personal::managed_starter();
+            personal::Item row{63,personal::Kind::weapon,1,1000,1};
+            row.native_weapon=nw::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+            CHECK(personal::exact_pm_condition(row,.8f));state.items.push_back(row);
+            auto view=rb::project(state,2.f);CHECK(view&&rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
+            view->hand=row.id;CHECK(!rg::selectable_for(*view,row.id,guest_target));
+            view->hand=0;view->rows.back().native_weapon->addons=1;CHECK(!rg::selectable_for(*view,row.id,guest_target));
+            view->rows.back().native_weapon->addons=0;view->rows.back().condition_bits.reset();CHECK(!rg::selectable_for(*view,row.id,guest_target));
+        }
+        for(const auto ammo:nw::private_cartridges){
+            auto state=personal::managed_starter();
+            personal::Item row{63,personal::Kind::ammo,7,1000,0};row.native_ammo=ammo;state.items.push_back(row);
+            auto view=rb::project(state,2.f);CHECK(view&&rg::selectable_for(*view,row.id,guest_target)&&!rg::selectable_for(*view,row.id,host_target));
+            view->rows.back().count=0;CHECK(!rg::selectable_for(*view,row.id,guest_target));
+        }
+        {
+            auto state=personal::managed_armed_starter();
+            CHECK(personal::exact_pm_condition(state.items.front(),1.f));
+            const auto view=rb::project(state,2.f);CHECK(view);
+            CHECK(rg::selectable_for(*view,1,guest_target)&&rg::selectable_for(*view,2,guest_target));
+            CHECK(!rg::selectable_for(*view,1,host_target)&&!rg::selectable_for(*view,2,host_target));
+        }
 
     }
     auto sunrise_bag=snapshot;

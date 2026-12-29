@@ -74,12 +74,15 @@ class Source final {
     lifetime::Mark listener_;
     detail::Scope scope_;
     Custody custody_;
+    personal::CheckpointResult exact_group_;
     std::vector<personal::Guid> approved_;
+    std::chrono::steady_clock::time_point image_verified_at_;
     std::thread::id thread_;
     Source(const ct::NativeRequest& request,lifetime::Mark listener,detail::Scope scope,Custody custody,
-        std::vector<personal::Guid> approved):request_(request),listener_(std::move(listener)),scope_(std::move(scope)),
-        custody_(std::move(custody)),approved_(std::move(approved)),thread_(std::this_thread::get_id()){}
-    friend std::optional<Source> inspect(const Endpoint&,const lifetime::Mark&,const ct::NativeRequest&,const ct::Digest&,bool,bool*)noexcept;
+        personal::CheckpointResult exact_group,std::vector<personal::Guid> approved,std::chrono::steady_clock::time_point verified_at)
+        :request_(request),listener_(std::move(listener)),scope_(std::move(scope)),custody_(std::move(custody)),
+         exact_group_(std::move(exact_group)),approved_(std::move(approved)),image_verified_at_(verified_at),thread_(std::this_thread::get_id()){}
+    friend std::optional<Source> inspect(const Endpoint&,const lifetime::Mark&,const ct::NativeRequest&,const ct::Digest&,bool,bool*,const Source*)noexcept;
 public:
     const ct::NativeRequest& request()const noexcept{return request_;}
     const personal::Binding& member()const noexcept{return request_.member();}
@@ -91,8 +94,13 @@ public:
     const std::vector<personal::Guid>& approved()const noexcept{return approved_;}
     // Lightweight exact native-request lifetime comparison for retention
     // ONLY. Does not authorize creation, and cannot keep a socket alive.
-    // The future irreversible native owner must redo inspect with current
-    // mounted content and current durable member group immediately before use.
+    // Before even excluded-body staging a full independent read is required;
+    // if its network pose expired, only that read's short immutable proof
+    // may survive a frame, with newly verified exact group and credential.
+    // Every actual native role/first enrollment still does a full inspect.
+    bool image_read_fresh(std::chrono::steady_clock::time_point now)const noexcept{
+        return excluded_image_read_fresh(image_verified_at_,now);
+    }
     bool current(const ct::NativeRequest& request)const noexcept{
         return thread_==std::this_thread::get_id()&&listener_.alive()&&same_request(request_,request);
     }
@@ -101,7 +109,8 @@ public:
 // from arbitrary peer packet dispatch. All I/O is stock package/custody read.
 // The caller supplies its independently verified current mounted digest.
 inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Mark& listener,
-    const ct::NativeRequest& request,const ct::Digest& installed_content,bool consent,bool* retry_unavailable=nullptr)noexcept{
+    const ct::NativeRequest& request,const ct::Digest& installed_content,bool consent,bool* retry_unavailable=nullptr,
+    const Source* earlier_excluded_read=nullptr)noexcept{
     if(retry_unavailable)*retry_unavailable=false;
     // These local APIs report unavailable, not a new identity. A transient
     // lock/read failure may be rechecked within the SAME request, but every
@@ -110,6 +119,8 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
     try{
         if(!consent)return {};
         const auto scope=detail::capture_scope(endpoint,listener,request,installed_content);if(!scope)return {};
+        if(earlier_excluded_read&&(!earlier_excluded_read->current(request)||!earlier_excluded_read->listener_.same(listener)||
+           !earlier_excluded_read->same_native_writer(*scope)))return {};
         const auto& package=scope->package;
         const auto credential=remote_member_auth::load(remote_member_auth::Role::host,package.target,package.campaign,
             request.member().player(),consent);
@@ -138,12 +149,35 @@ inline std::optional<Source> inspect(const Endpoint& endpoint,const lifetime::Ma
         // Read/hash the actual immutable image only once the cheap local
         // group and roster proof succeeded. A locked store does not force
         // repeated multi-megabyte SHA reads on the engine owner thread.
-        const auto bytes=dropin_local::detail::load_image(scope->directory,package);
-        if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
+        auto verified_at=std::chrono::steady_clock::now();
+        if(earlier_excluded_read){
+            // No expensive image scan on the fresh network-ACK frame. This
+            // is not a durable activation permission: actual original SHA
+            // was independently verified for THIS same request and writer.
+            // Re-read the current protected complete group and local
+            // credential, exact committed manifest and ordinary save file.
+            const auto& old=*earlier_excluded_read;
+            if(old.approved_!=*approved||old.exact_group_.status!=group.status||
+               (!(old.exact_group_.members.empty()&&group.members.empty())&&
+                !pending_inventory::same_members(old.exact_group_.members,group.members))||
+               old.custody_.origin!=selected->origin)return {};
+            if(old.image_read_fresh(verified_at)){
+                const auto declared=dropin_local::read(scope->directory,package.target,package.base);
+                const auto file=scope->directory/(dropin_local::name(package.base)+".scop");
+                if(!declared||!dropin_local::same(*declared,package)||!dropin_local::detail::single_cache_file(file)||
+                   fs::file_size(file)!=package.base.byte_count)return {};
+                verified_at=old.image_verified_at_; // cheap reads must NEVER renew full-image freshness
+            }else earlier_excluded_read=nullptr;
+        }
+        if(!earlier_excluded_read){
+            const auto bytes=dropin_local::detail::load_image(scope->directory,package);
+            if(!bytes||!checkpoint_transfer::verify_image(request.offer(),bytes->bytes,request.digest()))return {};
+            verified_at=std::chrono::steady_clock::now();
+        }
         const auto fresh=detail::capture_scope(endpoint,listener,request,installed_content);
         if(!fresh||!detail::same_scope(*scope,*fresh)||!request.live()||
            (selected->origin==Origin::pristine_first&&!detail::pristine_namespace(scope->directory)))return {};
-        return Source(request,listener,*scope,*selected,*approved);
+        return Source(request,listener,*scope,*selected,group,*approved,verified_at);
     }catch(...){return {};}
 }
 // Bounded per-member preflight bank. A structurally refused source stays

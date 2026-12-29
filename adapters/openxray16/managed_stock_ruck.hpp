@@ -274,7 +274,7 @@ private:
         // fence before moving the exact same object and child ticket.
         if(this==&target||&actor_==&target.actor_||&se_==&target.se_||&client_==&target.client_||
            &actor_==g_actor||&target.actor_==g_actor||!current||!exact||n>=units_.size()||!scope.owner.alive())return {};
-        if(!units_[n].ticket||(!debit::supply(units_[n].kind)&&!remote_native_gift::private_passive_gear(units_[n].kind)))return {};
+        if(!units_[n].ticket||(!debit::supply(units_[n].kind)&&!remote_native_gift::private_passive_gear(units_[n].kind)&&!remote_native_gift::private_stock_item(units_[n].kind)))return {};
         const auto src=identity_.mark(),dst=target.identity_.mark(),chosen=units_[n].born.mark();
         const auto before_ticket=*units_[n].ticket;
         // A trusted owner proof can withdraw a participant while checking.
@@ -295,6 +295,30 @@ private:
         for(const auto& u:target.units_)weight+=u.local->item().Weight();
         if(!std::isfinite(weight)||!std::isfinite(target.inv_.GetMaxWeight())||weight>target.inv_.GetMaxWeight())return {};
         u16 logical=keep_logical;
+        const bool typed=remote_native_gift::private_stock_item(kind);
+        if(typed){
+            // Exact source is ONE actual carrier/box. Resolve the legal
+            // recipient's free row from the same complete native bags.
+            const auto prior=capture(exact),destination=target.capture(exact);
+            if(!prior||!destination||!world_pickup::debit_private_stock_gift(*prior,old))return {};
+            const auto selected=std::find_if(prior->items.begin(),prior->items.end(),[&](const auto& row){return row.id==old;});
+            if(selected==prior->items.end()||selected->kind!=kind||!remote_native_gift::private_stock_row(*selected))return {};
+            auto projected=world_pickup::project_private_stock_gift(*destination,*selected);
+            if(!projected)return {};
+            const auto* received=world_pickup::received_private_stock_gift(*destination,*projected,*selected);
+            if(!received)return {};
+            if(!logical)logical=received->id;
+            else{
+                // Exact reverse move restores its actual original logical
+                // identity, even when a smaller free row now exists.
+                if(std::any_of(destination->items.begin(),destination->items.end(),[&](const auto& row){return row.id==logical;}))return {};
+                auto restore=std::find_if(projected->items.begin(),projected->items.end(),[&](const auto& row){return row.id==received->id;});
+                if(restore==projected->items.end())return {};
+                restore->id=logical;
+                std::sort(projected->items.begin(),projected->items.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+                if(!pending_inventory::managed_state(*projected))return {};
+            }
+        }
         if(!logical){
             for(const auto& u:target.units_)if(u.kind==kind){logical=u.logical;break;}
             // At most 64 items are carried; there is always a free small
@@ -303,7 +327,7 @@ private:
                 if(std::none_of(target.units_.begin(),target.units_.end(),[i](const Unit& u){return u.logical==i;})){logical=i;break;}
             }
         }
-        if(!logical||std::any_of(target.units_.begin(),target.units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind!=kind;}))return {};
+        if(!logical||std::any_of(target.units_.begin(),target.units_.end(),[&](const Unit& u){return u.logical==logical&&(typed||u.kind!=kind);}))return {};
         auto at=static_cast<std::size_t>(std::upper_bound(target.units_.begin(),target.units_.end(),logical,
             [](u16 id,const Unit& u){return id<u.logical;})-target.units_.begin());
         if(put_back){
@@ -327,6 +351,11 @@ private:
         auto* jacket=kind==personal::Kind::jacket?dynamic_cast<LocalJacket*>(candidate.local.get()):nullptr;
         try{if(kind==personal::Kind::jacket&&(!jacket||jacket->row_.id!=old||!jacket->wear_capture_ready()||
            !jacket->exact(*candidate.entity,old)))return {};}catch(...){return {};}
+        auto* pm=personal::weapon_kind(kind)?dynamic_cast<LocalPM*>(candidate.local.get()):nullptr;
+        try{
+            if(personal::weapon_kind(kind)&&(!pm||pm->equipped_native()||!pm_exact(*pm,*candidate.entity,old)))return {};
+            if(personal::ammo_kind(kind)&&!ammo_exact(*candidate.local,*candidate.entity,old))return {};
+        }catch(...){return {};}
         const auto source_ruck=source_layout->ruck_before(n),target_ruck=target_layout->ruck_before(at);
         const auto native=candidate.entity->ID;const auto unit=candidate.born.mark();
         auto ticket=scope.gate.move_child(scope.owner,
@@ -339,6 +368,7 @@ private:
         inv_.m_all.erase(inv_.m_all.begin()+n);inv_.m_ruck.erase(inv_.m_ruck.begin()+source_ruck);se_.children.erase(se_.children.begin()+n);
         auto& item=moved.local->item();auto& entity=*moved.entity;
         if(jacket)jacket->row_.id=logical;
+        if(pm)pm->rekey_after_private_gift(logical);
         moved.logical=logical;moved.ticket=*ticket;moved.local->parent(&target.actor_);
         item.m_pInventory=&target.inv_;entity.owner=&target.client_;entity.ID_Parent=target.se_.ID;
         target.inv_.m_all.insert(target.inv_.m_all.begin()+at,&item);target.inv_.m_ruck.insert(target.inv_.m_ruck.begin()+target_ruck,&item);
@@ -353,7 +383,7 @@ public:
     // unchanged. The stock CSE and game-object pointer/ID never leave custody.
     std::optional<TransferReceipt> transfer_one(StockRuck& to,u16 logical,personal::Kind kind,
         const TransferScope& scope,const Exact& exact,const std::function<bool()>& current){
-        if(!debit::supply(kind)&&!remote_native_gift::private_passive_gear(kind))return {};
+        if(!debit::supply(kind)&&!remote_native_gift::private_passive_gear(kind)&&!remote_native_gift::private_stock_item(kind))return {};
         auto it=std::find_if(units_.begin(),units_.end(),[&](const Unit& u){return u.logical==logical&&u.kind==kind;});
         return it==units_.end()?std::nullopt:move_unit(to,it-units_.begin(),0,scope,exact,current);
     }

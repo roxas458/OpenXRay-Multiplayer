@@ -1,4 +1,4 @@
-// One closed ordinary consumable or passive gear gift between two actually admitted private
+// One closed ordinary consumable, passive gear or native stock-child gift between two actually admitted private
 // stock rucks. No public spawn, stock actor0 copy, player-supplied native ID,
 // Lua callback or mediated ledger-only mutation. The actual CSE, local
 // CFoodItem/CMedkit and birth move together with a fresh Gate child ticket.
@@ -219,17 +219,29 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
     }
     auto after_a=a.state;const auto logical=accepted.request.choice.logical;
     auto item=std::find_if(after_a.items.begin(),after_a.items.end(),[&](const auto& row){return row.id==logical;});
-    if(item==after_a.items.end()||(!rg::ordinary_supply(item->kind)&&!rg::private_passive_gear(item->kind))||!item->count||
-       (item->kind==personal::Kind::jacket?!managed_supply::jacket_recipe::owned_item(*item):item->condition!=1000))return S::denied;
+    if(item==after_a.items.end()||!item->count)return S::denied;
+    const bool typed=rg::private_stock_item(item->kind);
+    if(typed?!rg::private_stock_row(*item):
+       ((!rg::ordinary_supply(item->kind)&&!rg::private_passive_gear(item->kind))||
+        (item->kind==personal::Kind::jacket?!managed_supply::jacket_recipe::owned_item(*item):item->condition!=1000)))return S::denied;
     const auto selected_item=*item;const auto kind=item->kind;
-    if(!--item->count)after_a.items.erase(item);
+    if(typed){
+        // A reserve box is one child, not one cartridge. Remove its
+        // entire actual row, preserving exact count and descriptor.
+        const auto debit=wp::debit_private_stock_gift(a.state,logical);if(!debit)return S::denied;
+        after_a=*debit;
+    }else if(!--item->count)after_a.items.erase(item);
     const auto after_b=wp::project_gift(b.state,selected_item);
     if(!after_b||!pending_inventory::managed_state(after_a)||!pending_inventory::managed_state(*after_b))return S::denied;
-    if(rg::private_passive_gear(kind)&&(a.state.detector||b.state.detector||!sender.managed->remote_active->custody.gift_condition_continuity(after_a)||
+    if((rg::private_passive_gear(kind)||typed)&&(a.state.detector||b.state.detector||!sender.managed->remote_active->custody.gift_condition_continuity(after_a)||
        !receiver.managed->remote_active->custody.gift_condition_continuity(*after_b)))return S::denied;
-    const auto received_row=std::find_if(after_b->items.begin(),after_b->items.end(),[kind](const auto& row){return row.kind==kind;});
+    // Unlike ordinary stackable supplies, several independently-owned
+    // carriers may have the same kind/section. Find only the added row.
+    const auto first_kind=std::find_if(after_b->items.begin(),after_b->items.end(),[kind](const auto& row){return row.kind==kind;});
+    const auto* received_row=typed?wp::received_private_stock_gift(b.state,*after_b,selected_item):
+        (first_kind==after_b->items.end()?nullptr:&*first_kind);
     const auto unit=std::find_if(a.source.units.begin(),a.source.units.end(),[&](const auto& row){return row.logical==logical;});
-    if(received_row==after_b->items.end()||unit==a.source.units.end()||!unit->born.alive())return S::denied;
+    if(!received_row||unit==a.source.units.end()||!unit->born.alive())return S::denied;
     const auto born=unit->born;auto& from=*sender.managed->ruck;auto& to=*receiver.managed->ruck;
     const auto role=a.role;const auto fault=[&](){(void)remote_inventory_fault(sender);(void)remote_inventory_fault(receiver);return S::recovery;};
     if(!sender.row_ticket||!receiver.row_ticket||!gate_||!gear::journal().begin(role))return S::denied;
@@ -248,7 +260,7 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
         // protected Gate's move_child; no grant_removed_supply or spawn.
         const auto moved=from.transfer_one(to,logical,kind,forward,exact,current);
         bool gear_committed=false;
-        if(moved&&rg::private_passive_gear(kind)){
+        if(moved&&(rg::private_passive_gear(kind)||typed)){
             if(!current())return fault(); // lost owner receipt: no speculative inverse on an unknown pair
             // Old Handoffs correctly deny a passive gear disappearance or
             // appearance until both actual owner images/child tickets agree.
@@ -263,8 +275,9 @@ remote_native_gift::Status remote_gift_transfer(Row& sender,const remote_native_
                sender.participant->actor_->Visual()==a.visual&&sender.participant->actor_->GetCForm()==a.form&&
                receiver.participant->actor_->Visual()==b.visual&&receiver.participant->actor_->GetCForm()==b.form){
                 auto& source=sender.managed->remote_active->custody;auto& target=receiver.managed->remote_active->custody;
-                gear_committed=managed_supply::Handoff::note_private_gear_gift_pair(source,target,a.role,b.role,kind,logical,
-                    a.state,b.state,after_a,*after_b);
+                gear_committed=typed?
+                    managed_supply::Handoff::note_private_stock_gift_pair(source,target,a.role,b.role,kind,logical,a.state,b.state,after_a,*after_b):
+                    managed_supply::Handoff::note_private_gear_gift_pair(source,target,a.role,b.role,kind,logical,a.state,b.state,after_a,*after_b);
             }
             // No Handoff was altered on denial: exact physical inverse.
             if(!gear_committed){

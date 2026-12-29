@@ -32,12 +32,12 @@ assert 'registry_expected_info=*now_info' in a and 'canonical_info_rows(*story)!
 assert 'contact(*guest,after->context,*scope,registry_effect)' in a and 'contact_match->script!=v->proof.scope.script' in a
 assert 'visit_identity(*scope),contact_match->script' in a
 assert 'gate().finish(receipt,fresh,*after' in a and 'stock_quest::refresh_canonical_journal()' in a
-assert 'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal&&!source_reactive)' in a
+assert 'step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal&&!source_reactive&&!source_terminal)' in a
 assert '!script_dialogue::permits_commit(o.contact.script)' in w
 assert 'if(script_only(o.contact)&&(o.wallet||' in w
 assert 'script_dialogue::permits_commit(e.contact.script)' in w
 assert 'result.status!=nd::Status::committed&&!p_->dialogue_contact(result.contact,at)' in read('net/src/checkpoint_native_dialogue_endpoint.inc')
-assert 'capability=0x4f43504cu' in read('core/include/oxrmp/checkpoint_transfer.hpp')
+assert 'capability=0x4f43504du' in read('core/include/oxrmp/checkpoint_transfer.hpp')
 if '--private-input' in sys.argv:
     data=Path(sys.argv[sys.argv.index('--private-input')+1])
     with zipfile.ZipFile(data/'configs.zip') as z:

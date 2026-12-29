@@ -13,9 +13,14 @@ int main(){
     CHECK(g::authored_row("{-seen +flag} %=give_task(demo) +seen%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} %=give_task(demo)%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+other} idle %=give_task(demo)%","flag","demo","sr_idle"));
-    CHECK(!g::authored_row("{+flag +other} idle %=give_task(demo)%","flag","demo","sr_idle"));
+    const auto ordered_grant=g::authored_row("{+flag +other -done} sr_idle@next %+done =give_task(first) =set_counter(counter:0) =give_task(second) -flag%","flag","second","sr_idle");
+    CHECK(ordered_grant&&ordered_grant->effects.size()==5&&ordered_grant->selected==3&&ordered_grant->required.size()==3);
+    CHECK(g::authored_row("{+flag +other} idle %=give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(g::authored_row("{+flag +other} idle %=give_task(demo)%","other","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} idle %-flag =give_task(demo)%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} idle %=give_task(demo) =give_task(demo)%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} sr_idle %=give_task(demo)%","flag","demo","sr_idle"));
-    CHECK(!g::authored_row("{+flag} idle %=give_task(demo) +unfenced%","flag","demo","sr_idle"));
+    CHECK(!g::authored_row("{+flag} %=give_task(demo) +unfenced%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} idle %=give_task(demo) =anything%","flag","demo","sr_idle"));
     CHECK(!g::authored_row("{+flag} idle %=give_task(other)%","flag","demo","sr_idle"));
     namespace reward_src=stock_dynamic_reward::source;
@@ -38,10 +43,10 @@ int main(){
     CHECK(!task_finish::recipe(completion+"reward_item=food", "demo",6));
     const auto alternatives=task_finish::recipe(completion+"condlist_1={+other} complete", "demo",6);
     CHECK(alternatives&&alternatives->terminals.size()==2);
-    const auto one=task_finish::unique_satisfied(*alternatives,[](const std::string& flag){return flag=="ready";});
+    const auto one=task_finish::unique_satisfied(*alternatives,[](const task_finish::Check& c)->std::optional<bool>{return c.name=="ready";});
     CHECK(one&&task_finish::trigger(alternatives->terminals[*one],"ready"));
-    CHECK(!task_finish::unique_satisfied(*alternatives,[](const std::string& flag){return flag=="ready"||flag=="other";}));
-    CHECK(!task_finish::unique_satisfied(*alternatives,[](const std::string&){return false;}));
+    CHECK(!task_finish::unique_satisfied(*alternatives,[](const task_finish::Check& c)->std::optional<bool>{return c.name=="ready"||c.name=="other";}));
+    CHECK(!task_finish::unique_satisfied(*alternatives,[](const task_finish::Check&)->std::optional<bool>{return false;}));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete,+unknown", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %+other%\ncondlist_1={+other}complete", "demo",6));
     const auto ordered=task_finish::recipe("[demo]\ncondlist_0={+ready}complete,{+other}complete\non_complete={-first} %=set_active_task(task_2)=jup_b32_pda_check%,%-old%", "demo",6);
@@ -56,6 +61,15 @@ int main(){
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=give_money(100)%", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete\non_complete=%=set_squad_goodwill(squad:enemy)%", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={=opaque()}complete", "demo",6));
+    const auto world=task_finish::recipe("[demo]\ncondlist_0={+ready !squad_exist(idol)}complete,{+doc !actor_on_level(underground)}complete", "demo",8);
+    CHECK(world&&world->terminals.size()==2);
+    CHECK(task_finish::unique_satisfied(*world,[](const task_finish::Check& c)->std::optional<bool>{
+        if(c.kind==task_finish::Condition::squad_exist)return false;return c.name=="ready";
+    }));
+    CHECK(!task_finish::unique_satisfied(*world,[](const task_finish::Check& c)->std::optional<bool>{
+        if(c.kind==task_finish::Condition::squad_exist)return {};return c.name=="ready";
+    }));
+    CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready =actor_has_item(item)}complete", "demo",6));
     CHECK(!task_finish::recipe("[demo]\ncondlist_0={+ready}complete %=opaque()%", "demo",6));
     CHECK(!task_finish::recipe(completion+"[demo]\ncondlist_0={+ready}complete", "demo",6));
     int actor{},manager{},registry{},old{},body{},other{};
@@ -79,6 +93,19 @@ int main(){
     {g::Pass p(before,&body,root.id);auto wrong=after;++wrong.scope.load;CHECK(!p.finish(wrong));}
     {g::Pass p(before,&body,root.id);auto wrong=after;wrong.roots.pop_back();CHECK(!p.finish(wrong));}
     const auto now=g::Clock::time_point{}+std::chrono::seconds(1);
+    // One original script action may really create several roots. Exact
+    // editions and independently bound Lua owners settle singly, including
+    // an equal historical name. No ID-only lookup may steal another root.
+    {
+        g::Ledger group;const auto start=group.cursor(scope,now);
+        const g::Root additional{"second",&other,21,QuestPhase::active};
+        auto together=after;together.roots.push_back(additional);
+        CHECK(group.publish(*proof,now)&&group.publish({scope,additional},now));
+        CHECK(!group.consume_exact(start,together,additional,now,[](const auto&){return false;}));
+        CHECK(group.consume_exact(start,together,additional,now,[](const auto&){return true;}));
+        CHECK(group.consume_exact(start,together,root,now,[](const auto&){return true;}));
+        CHECK(!group.consume_exact(start,together,root,now,[](const auto&){return true;}));
+    }
     const auto verify=[](const auto&){return true;};
     g::Ledger ledger;const auto cursor=ledger.cursor(scope,now);
     CHECK(ledger.publish(*proof,now)&&!ledger.publish(*proof,now));

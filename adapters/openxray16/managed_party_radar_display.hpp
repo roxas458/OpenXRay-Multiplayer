@@ -94,7 +94,7 @@ inline float radius(){return std::clamp(float(Device.dwHeight)*.1f,38.f,64.f);}
 inline float reserve_right(const Rows& rows) {
     return !rows.empty()&&Device.dwWidth>=900&&Device.dwHeight>=600?2*radius()+80.f:0.f;
 }
-inline void draw(CGameFont* font,const Rows& rows){
+inline void draw(CGameFont* font,const Rows& rows,float bottom_margin=78.f){
     if(!font||reserve_right(rows)==0.f)return;
     const bool ru=observer_action_display::russian(),multi=font->IsMultibyte();
     const float r=radius();
@@ -103,7 +103,7 @@ inline void draw(CGameFont* font,const Rows& rows){
     const auto height=std::max(12.f,std::max(font->GetHeight(),font->CurrentHeight_()));
     const auto legend_limit=std::min<std::size_t>(3,rows.size());
     const float legend_step=height+3.f;
-    const float cy=float(Device.dwHeight)-r-78.f-(float(legend_limit)+.5f)*legend_step;
+    const float cy=float(Device.dwHeight)-r-bottom_margin-(float(legend_limit)+.5f)*legend_step;
     if(cy-r-height*1.5f<0.f)return;
     font->SetAligment(CGameFont::alLeft);
     auto label=[&](float x,float y,std::string_view text,u32 color){

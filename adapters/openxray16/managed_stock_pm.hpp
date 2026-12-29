@@ -349,6 +349,7 @@ public:
     virtual bool held_exact(const CSE_ALifeItem&)const=0;
     virtual bool native_muzzle_ready(const CActor&,const CSE_ALifeItem&)const=0;
 protected:
+    virtual void rekey_after_private_gift(u16 logical)noexcept=0;
     virtual std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem&)=0;
     virtual bool mode_ready(const CSE_ALifeItem&,const personal::Item&)const=0;
     virtual bool set_mode(CSE_ALifeItem&,const personal::Item&,bool)=0;
@@ -575,6 +576,12 @@ template<class Native> class LocalStock final:public Native,public LocalPM {
     // Actual stock pop reconciliation is not a discharge. A trusted owner
     // must independently admit and receipt a real stock projectile. Only
     // StockRuck may hold this before-image across that exclusive owner frame.
+    void rekey_after_private_gift(u16 logical)noexcept override{
+        // StockRuck already proved the exact passive row and destination.
+        // Never reconstruct native state, condition or carried contents.
+        if(!logical||equipped_)std::terminate();
+        row_.id=logical;
+    }
     std::optional<StockPop> prepare_stock_pop(const CSE_ALifeItem& base)override{
         if(!equipped_||!row_.rounds||!this->H_Parent()||!this->m_pInventory||!base.owner||
            base.ID_Parent!=this->H_Parent()->ID()||!fire_resources_intact()||!exact(base,row_.id)||

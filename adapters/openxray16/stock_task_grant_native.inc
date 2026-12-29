@@ -5,6 +5,7 @@
 #include "stock_task_grant_index.hpp"
 #include "stock_task_grant_row.hpp"
 #include "stock_task_completion_source.hpp"
+#include "stock_task_completion_predicates_native.hpp"
 #include "stock_task_shared_effect_native.hpp"
 #include "stock_task_party_script_native.hpp"
 #include "cop_world_supply_script.hpp"
@@ -220,9 +221,9 @@ void arm_guest_flag(GuestClaim guest,std::string_view flag,std::uint64_t receive
         if(!supported)return;
         const auto cursor=current_cursor();if(!cursor||!(cursor->scope.story==guest.story))return;
         const auto now=Clock::now();auto& rows=waiting();
-        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto& q){return !current(q,cursor->scope,now);}),rows.end());
-        for(const auto& q:rows)if(q.flag==flag)return; // actual native flag can only have one accepted writer
-        if(rows.size()>=16)return;
+        rows.erase(std::remove_if(rows.begin(),rows.end(),[&](const auto& q){return q.observed.empty()?!current(q,cursor->scope,now):!owner_current(q,cursor->scope,now);}),rows.end());
+        for(const auto& q:rows)if(q.flag==flag&&q.received==received)return; // exact native flag edition has only one accepted writer
+        if(rows.size()>=32)return;
         Waiting entry{std::move(guest),std::string(flag),received,*cursor,now,{}};
         if(current(entry,cursor->scope,now))rows.push_back(std::move(entry));
     }catch(...){}
@@ -249,18 +250,23 @@ void guest_receipts_tick()noexcept{
         if(!scope||!zone::owner_ready()){rows.clear();return;}
         const auto now=Clock::now();
         for(auto it=rows.begin();it!=rows.end();){
-            if(!current(*it,*scope,now)){it=rows.erase(it);continue;}
-            if(!it->observed){++it;continue;}
-            // CGeneralTask can bind self.t only after the native hook has
-            // returned. Consume against the *current* stock manager root.
-            const auto proof=consume(it->cursor,it->observed->id);
-            if(!proof){++it;continue;}
-            if(proof->root==*it->observed){
+            if(!owner_current(*it,*scope,now)){it=rows.erase(it);continue;}
+            // CGeneralTask binds each self.t only after the actual native
+            // GiveGameTaskToActor returns. One original effect list may
+            // produce several exact roots. Consume each independently.
+            for(auto root=it->observed.begin();root!=it->observed.end();){
+                const auto actual=snapshot(&Level().GameTaskManager());
+                const auto proof=actual?ledger().consume_exact(it->cursor,*actual,*root,now,manager_bound):std::nullopt;
+                if(!proof){++root;continue;}
                 stock_quest::events::owner().mark(scope->manager);
                 Msg("OXRMP: stock task %s accepted for the party by peer %llu",proof->root.id.c_str(),
                     static_cast<unsigned long long>(it->guest.peer));
+                root=it->observed.erase(root);
             }
-            it=rows.erase(it); // no extra task, payment or journal row
+            // A later original sibling effect may legitimately clear this
+            // trigger. Keep already observed root receipts until settled;
+            // otherwise retire stale flag editions without a fabricated task.
+            if(it->observed.empty()&&!current(*it,*scope,now))it=rows.erase(it);else ++it;
         }
     }catch(...){}
 #endif

@@ -64,7 +64,7 @@ print('PASS: exact native stock dynamic reward origin, root completion, once-onl
 # from the installed LTX and live Lua shape, but still dispatched only by
 # CRandomTask.task_complete / CGeneralTask.give_reward.
 source_header=r('adapters/openxray16/stock_task_reward_source.hpp')
-for token in ['recipe(std::string_view file','rows.count("reward_item")','rows["storyline"]!="false"','shared_call(effect)',
+for token in ['recipe(std::string_view file','rows.count("reward_item")','rows["storyline"]!="false"','effect_list(s,shared_call,4)',
               '"inc_faction_goodwill_to_actor"','"give_treasure"','"inc_counter"','row.second.find("}complete")']:
  assert token in source_header,token
 for token in ['current_recipe(const Rule& rule)','mounted_current(dep.alias,dep.path,dep.pin)','source_callbacks(*parsed)',

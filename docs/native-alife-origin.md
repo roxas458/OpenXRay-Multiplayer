@@ -19,3 +19,31 @@ Pinned OpenXRay source (e973013): `xrServer_Connect.cpp::AttachNewClient` sets `
 The same opt-in native target executes the real connect-spawn routine and real Spawn_Write/Spawn_Read. A sink captures addressed packets in memory (no sockets). For an already host-owned player-flagged **spectator fixture** it confirms only remote wire flags, preserved canonical owner and a suppressed duplicate. For an otherwise unowned **real server mutant**, sending the stock join baseline instead transfers ownership to the virtual guest, emits LOCAL=true, and clears previously populated client data. This test demonstrates the regression an implementation needs to prevent; it deliberately does not enable that stock path.
 
 A prospective native guest needs a single host-owned simulation, separate recipient routing, immutable host-owned spawn descriptions, and a distinct guest-controllable avatar. Present the canonical campaign actor as remote. Never persist ASPLAYER on a second direct-controlled A-Life object: `CALifeGraphRegistry::update` uses that flag to set its single `m_actor`. Only the intended guest's own native player spawn may have LOCAL+ASPLAYER on that recipient's wire copy (`Level_network_spawn.cpp` uses both to choose control). Before enabling gameplay, a real host/guest test must prove canonical actor, NPC ownership, player storage, reconnect, removal and script routing stay separate. Do not pass client-authored stock CSE packets, reassign local A-Life NPCs or remove assertions to manufacture that proof.
+
+## Same-location stock A-Life availability around the full party
+
+In the managed native host campaign, the original A-Life online/offline
+distance test also considers the current solved native position of each of the
+three possible admitted guests. Besides ordinary creatures and original
+squads, the stock switch path now supports 17 witnessed retail factory pairs
+and 33 direct native classes of parentless supplies, artefacts, detectors,
+outfits, helmets, handheld lights, PDAs, physical props and inventory boxes.
+The party's positions and retail factory proof bits are immutable, short-lived
+owner-thread data; the A-Life worker never accesses the Lua factory. A box must
+have a consistent bounded original child roster before the additional distance
+criterion can apply. The actual host's canonical A-Life registry, level, graph
+and story registry must agree; expired or unrelated observations grant nothing.
+
+Only the original distance criterion is extended. Original stock virtual
+`can_switch_online`/`can_switch_offline` decisions (including the original
+secret-item gates), spawn/unspawn, physical objects, item attachment, and box
+child lifecycle remain authoritative; already-always-online restrictors are
+not changed. No new item is spawned by the adapter or duplicated in a guest
+world. This lets relevant native host objects remain available to existing
+validated observation/interaction providers when guests roam beyond the host's
+vicinity; it does not itself implement arbitrary quest pickup, door control,
+container transfer or detector reveal. Ordinary solo switching is unchanged.
+The source audit checks the exact pinned stock calls, native CSE/factory
+registrations and, optionally, the owner-supplied original Lua factory and
+secret-item gate source. Windows gameplay/remote rendering for these cases is
+not yet validated.

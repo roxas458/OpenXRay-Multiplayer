@@ -114,6 +114,20 @@ public:
         if(std::count(current.roots.begin(),current.roots.end(),root)!=1||!verify(root))return {};
         auto result=std::move(one->proof);pending_.erase(one);return result;
     }
+    // Exact native root version for one original action-list receipt. Equal
+    // old task IDs in the cursor interval are not interchangeable editions.
+    template<class Verify>
+    std::optional<Proof> consume_exact(const Cursor& cursor,const Snapshot& current,const Root& expected,Clock::time_point now,Verify&& verify){
+        if(!cursor.scope.valid()||!current.valid()||!(current.scope==cursor.scope)||!key_ok(expected.id)||!expected.native)return {};
+        refresh(current.scope,now);
+        auto one=pending_.end();
+        for(auto it=pending_.begin();it!=pending_.end();++it)if(it->serial>cursor.serial&&it->proof.root==expected){
+            if(one!=pending_.end())return {};one=it;
+        }
+        if(one==pending_.end()||std::count(current.roots.begin(),current.roots.end(),expected)!=1||!verify(expected))return {};
+        auto result=std::move(one->proof);pending_.erase(one);return result;
+    }
+
 };
 // Called only by the actual stock CGameTaskManager::GiveGameTaskToActor
 // body. Native game owner, installed source and call stack are checked by

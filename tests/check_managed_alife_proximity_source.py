@@ -1,6 +1,8 @@
 """Exact stock A-Life switch traversal, same-world verified native cohort, source-only."""
 from pathlib import Path
 import math
+import re
+import zipfile
 import sys
 r=Path(__file__).resolve().parents[1]
 pin=Path(sys.argv[1]) if len(sys.argv)>1 else r/'engines/openxray16'
@@ -55,9 +57,10 @@ ordered(worker,'Scope scope(const CALifeSimulator&','sim.initialized()','sim.gra
         'bool canonical','row.ID!=UINT16_MAX','row.ID_Parent==UINT16_MAX','row.m_bALifeControl','M_SPAWN_OBJECT_ASPLAYER|M_SPAWN_OBJECT_PHANTOM',
         'sim.objects().object(row.ID,true)==&row','game->valid_vertex_id(row.m_tGraphID)','level_id()==s.level',
         'sim.story_objects().object(row.m_story_id,true)==&row','bool creature','CSE_ALifeHumanStalker','CSE_ALifeMonsterBase',
-        '!dynamic_cast<const CSE_ALifePsyDogPhantom*>','SM_DOG_F','bool nearby','if(!active)return false','!npc&&!squad','!current(s)||!canonical(row,sim,s)',
-        'if(npc)return distance(s,row.o_Position,limit)','squad->squad_members().size()>256','member->ID!=id','member->m_group_id!=squad->ID',
-        'member->g_Alive()','!canonical(*member,sim,s)','distance(s,member->o_Position,limit)','return member_in_range;')
+        '!dynamic_cast<const CSE_ALifePsyDogPhantom*>','SM_DOG_F','bool nearby','if(!active)return false','!npc&&!squad','world_kind(row,active->world_classes)',
+        '!current(s)||!canonical(row,sim,s)','if(npc)return distance(s,row.o_Position,limit)',
+        'if(world!=WorldKind::none)','world_ready(row,sim,world)&&current(s)','squad->squad_members().size()>256','member->ID!=id','member->m_group_id!=squad->ID',
+        'member->g_Alive()','!canonical(*member,sim,s)','distance(s,member->o_Position,limit)','return member_in_range&&current(s);')
 for forbidden in ('native::is_host','visit_managed_sensory_party','g_actor','Endpoint','CActor*','switch_online(', 'switch_offline(', 'Perform_spawn','Send('):
     assert forbidden not in worker,forbidden
 book=read('adapters/openxray16/managed_alife_proximity.hpp')
@@ -71,7 +74,66 @@ ordered(frame,'if(!allowed_world())return;','HostAgentSource::bind(*g_actor)','s
         'story->owner==&source->local','source->sim.objects().object(story->ID,true)==story','proximity.scope=',
         'visit_managed_sensory_party_ai','exact_frame_body(guest,entity,pose,solved,frame)','guest.Position()',
         'Level().ObjectSpace.GetBoundingVolume().contains(foot)','pose.body.position==std::array','proximity.positions[proximity.count++]=foot',
-        'complete&&!malformed&&proximity.count==collected.size()','proximity.scope==managed_alife_proximity::scope(ai().alife())','managed_alife_proximity::publish(proximity)')
+        'complete&&!malformed&&proximity.count==collected.size()','proximity.scope==managed_alife_proximity::scope(ai().alife())','proximity.world_classes=managed_alife_proximity::capture_world_types()',
+        'managed_alife_proximity::publish(proximity)')
+# Authorized party distances also reach actual unparented world carriers,
+# not a second local loot simulation. Factory Lua-name lookup is performed
+# only on the owner thread; the ALife worker sees immutable class bits.
+assert 'std::uint64_t world_classes{}' in book
+ordered(worker,'enum class WorldKind','struct WorldAlias','world_aliases[]','capture_world_types()',
+    'g_object_factory->OXRMP_MatchesScriptPair','mask|=','world_kind(const CSE_ALifeDynamicObject&',
+    'mask&','world_shape(row,alias.kind,false)','bool world_ready','row.ID_Phantom!=UINT16_MAX',
+    'row.children.empty()','row.children.size()>256','sim.objects().object(id,true)',
+    'child->ID_Parent!=row.ID','child->m_bOnline!=row.m_bOnline','dynamic_cast<const CSE_ALifeInventoryItem*>',
+    'item->base()!=child','std::sort','std::adjacent_find')
+worker_only=worker[worker.index('inline WorldKind world_kind('):]
+for forbidden in ('g_object_factory','pSettings','OXRMP_MatchesScriptPair','script_engine','Process_spawn','Perform_destroy','can_switch_online()','can_switch_offline()'):
+    assert forbidden not in worker_only,forbidden
+# Direct aliases must all be actual stock factory entries, not only
+# constants; weapons, temporary projectiles, and actor0 are outside this
+# item/prop availability family.
+direct=worker[worker.index('switch(row.m_tClassID)'):worker.index('inline bool world_ready(')]
+direct_rows=re.findall(r'case (CLSID_[A-Z0-9_]+):',direct)
+assert len(direct_rows)==33 and len(set(direct_rows))==33
+assert not any('WEAPON' in x or '_W_' in x or 'GRENADE' in x or 'ACTOR' in x for x in direct_rows)
+# Verify actual registered stock CSE classes and that the original
+# inventory-box child lifecycle remains the sole owner.
+server=pin/'src/xrServerEntities'
+items=(server/'xrServer_Objects_ALife_Items.h').read_text(encoding='utf-8-sig')
+entities=(server/'xrServer_Objects_ALife.h').read_text(encoding='utf-8-sig')
+register=(server/'object_factory_register.cpp').read_text(encoding='utf-8-sig')
+stock_classes=(server/'clsid_game.h').read_text(encoding='utf-8-sig')
+for cls in direct_rows:
+    assert re.search(r'constexpr CLASS_ID '+cls+r'\s*=',stock_classes),cls
+    assert re.search(r'ADD\([^\n]*,\s*'+cls+r'\s*,',register),cls
+for parent in ('ItemTorch','ItemDetector','ItemArtefact','ItemPDA','ItemCustomOutfit','ItemHelmet'):
+    assert 'class CSE_ALife'+parent+' : public CSE_ALifeItem' in items,parent
+assert 'virtual const CSE_Abstract* base() const' in items
+assert 'class CSE_ALifeInventoryBox : public CSE_ALifeDynamicObjectVisual' in entities
+assert 'class CSE_ALifeObjectPhysic : public CSE_ALifeDynamicObjectVisual' in entities
+assert 'ADD(CHelmet, CSE_ALifeItem, CLSID_EQUIPMENT_HELMET' in register
+stock_dynamic=(stock/'alife_dynamic_object.cpp').read_text(encoding='utf-8-sig')
+ordered(stock_dynamic,'void CSE_ALifeInventoryBox::add_online','objects().object(*I)',
+    'smart_cast<CSE_ALifeInventoryItem*>','Process_spawn','m_bOnline = true',
+    'void CSE_ALifeInventoryBox::add_offline','objects().object(saved_children[i], true)',
+    'm_bOnline = false','PerformIDgen','children.push_back','child->ID_Parent = ID')
+# Confirm every retail binding against original private archive when
+# available. Raw originals are never copied into the checkout.
+aliases=re.findall(r'\{xray::make_clsid\("([^"]+)"\),WorldKind::(\w+),"([^"]+)","([^"]+)","([^"]+)"\}',worker)
+assert len(aliases)==17 and len({a[0] for a in aliases})==17
+if len(sys.argv)>2:
+    with zipfile.ZipFile(Path(sys.argv[2])/'scripts.zip') as archive:
+        source=archive.read('scripts/class_registrator.script').decode('cp1251')
+        pairs={(cls,client,server_name,script_id) for client,server_name,cls,script_id in re.findall(
+            r'^\s*cs_register\s*\(object_factory,\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)"\)',source,re.M)}
+        for cls,kind,client,server_name,script_id in aliases:
+            assert (cls.rstrip(),client,server_name,script_id) in pairs,cls
+        supply=archive.read('scripts/se_item.script').decode('cp1251')
+        for cls in ('se_eatable','se_invbox'):
+            fn=supply.split('function '+cls+':can_switch_online()',1)[1].split('end',1)[0]
+            assert 'self.secret_item' in fn and 'return false' in fn
+        art=archive.read('scripts/se_artefact.script').decode('cp1251')
+        assert 'function se_artefact:can_switch_online ()' in art and 'function se_artefact:can_switch_offline ()' in art
 runtime=read('adapters/openxray16/runtime_impl.hpp')
 assert 'void clear_components() {\n    managed_alife_proximity::clear();' in runtime
 assert 'void frame(CActor* actor,const char* level) {\n    managed_alife_proximity::OwnerFrame proximity_frame;' in runtime
@@ -84,4 +146,13 @@ assert online(400,[400,110,30],100,True) and not offline(400,[400,110,30],150,Tr
 assert not online(400,[400,110,30],100,False) and offline(400,[400,110,30],150,False)
 assert online(100,[],100,False) and not offline(150,[],150,False)
 assert not online(151,[151,200,300],100,True) and offline(151,[151,200,300],150,True)
-print('MANAGED_NATIVE_ALIFE_PROXIMITY_SOURCE_OK five exact stock distance gates, complete current acknowledged cohort, original scheduler and canonical same-level source')
+# The independent portable predicate is a policy specification, not native
+# gameplay. It records that malformed box state cannot arm a guest-only
+# switch; normal host distance and pre-existing stock switching remain.
+def world_extra(distances,limit,current=True,shape=True,canonical=True,ready=True):
+    return current and shape and canonical and ready and any(d<=limit for d in distances)
+assert world_extra([300,250,42],100)
+assert not world_extra([300,250,142],100)
+for failure in ('current','shape','canonical','ready'):
+    assert not world_extra([5,6,7],100,**{failure:False}),failure
+print('MANAGED_NATIVE_ALIFE_PROXIMITY_SOURCE_OK five exact stock distance gates, complete current acknowledged cohort, original scheduler, world carrier lifecycle and canonical same-level source')

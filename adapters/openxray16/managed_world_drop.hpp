@@ -3,6 +3,7 @@
 #include "oxrmp/personal_profile.hpp"
 #include "pending_inventory_activation.hpp"
 #include "managed_pm_recipe.hpp"
+#include "oxrmp/remote_native_gift.hpp"
 #include <chrono>
 #include <array>
 #include <mutex>
@@ -446,9 +447,44 @@ inline std::optional<personal::State> project(const personal::State& before,pers
     }return {};
 }
 inline std::optional<personal::State> project(const personal::State& before,const Key& key){return project(before,key.kind,key.weapon,key.outfit,key.ammo);}
+// Private stock gifts transfer ONE complete physical child, including
+// the exact entire remaining contents of a reserve box. A destination
+// uses a fresh logical row (never a stack/replacement or native NETID).
+inline std::optional<personal::State> project_private_stock_gift(const personal::State& before,const personal::Item& exact){
+    if(!remote_native_gift::private_stock_row(exact)||!pending_inventory::managed_state(before)||
+       before.detector||before.belt||pending_inventory::managed_carry_units(before)>=personal::capacity)return {};
+    auto next=before;
+    for(std::uint16_t id=1;id<=personal::capacity;++id){
+        const auto at=std::lower_bound(next.items.begin(),next.items.end(),id,[](const auto& row,auto value){return row.id<value;});
+        if(at!=next.items.end()&&at->id==id)continue;
+        auto arrival=exact;arrival.id=id;next.items.insert(at,arrival);
+        // Includes max carrier count, one legacy PM and no duplicate
+        // physical ammo boxes of the same original cartridge section.
+        return pending_inventory::managed_state(next)?std::optional<personal::State>{std::move(next)}:std::nullopt;
+    }
+    return {};
+}
+inline std::optional<personal::State> debit_private_stock_gift(const personal::State& before,std::uint16_t logical){
+    if(!logical||!pending_inventory::managed_state(before)||before.detector||before.belt||
+       logical==before.hand||logical==before.outfit||logical==before.detector||logical==before.belt)return {};
+    auto out=before;const auto at=std::find_if(out.items.begin(),out.items.end(),[&](const auto& row){return row.id==logical;});
+    if(at==out.items.end()||!remote_native_gift::private_stock_row(*at))return {};
+    out.items.erase(at);
+    return pending_inventory::managed_state(out)?std::optional<personal::State>{std::move(out)}:std::nullopt;
+}
+inline const personal::Item* received_private_stock_gift(const personal::State& before,const personal::State& after,const personal::Item& exact)noexcept{
+    const personal::Item* result=nullptr;
+    for(const auto& item:after.items)if(std::none_of(before.items.begin(),before.items.end(),[&](const auto& prior){return prior.id==item.id;})){
+        auto restored=item;restored.id=exact.id;
+        if(result||!(restored==exact))return nullptr;
+        result=&item;
+    }
+    return result;
+}
 // Private gear travels as the same native object; unlike a stock-world
 // intake, its old original section and condition must be preserved exactly.
 inline std::optional<personal::State> project_gift(const personal::State& before,const personal::Item& exact){
+    if(remote_native_gift::private_stock_item(exact.kind))return project_private_stock_gift(before,exact);
     if(exact.kind!=personal::Kind::jacket)return project(before,exact.kind);
     if(!jacket_recipe::owned_item(exact))return {};
     auto projected=project(before,exact.kind,{},exact.native_outfit);if(!projected)return {};

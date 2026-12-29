@@ -77,11 +77,12 @@ inline std::optional<Relation> observed(CActor& actor,CAI_Stalker& npc,bool duty
     // actor substitution, guessed reputation or mutation of relation tables.
     const CInventoryOwner& owner=static_cast<const CInventoryOwner&>(npc);
     const auto id=owner.CharacterInfo().OXRMP_SpecificCharacterId();const auto group=owner.CharacterInfo().Community().id();
-    if(actor.ID()!=0||!actor.getReady()||!actor.g_Alive()||actor.getDestroy()||
+    if(g_actor!=&actor||actor.ID()!=0||!actor.getReady()||!actor.g_Alive()||actor.getDestroy()||
        !npc.getReady()||!npc.g_Alive()||npc.getDestroy()||
        !id.c_str()||std::string_view(id.c_str())!=leader(duty)||!group.c_str()||std::string_view(group.c_str())!=community(duty)||
        actor.Community()==NO_COMMUNITY_INDEX||actor.Rank()==NO_RANK||actor.Reputation()==NO_REPUTATION||
-       !g_pGameLevel||Level().Objects.net_Find(actor.ID())!=&actor||Level().Objects.net_Find(npc.ID())!=&npc)return {};
+       !g_pGameLevel||!Level().name().c_str()||std::string_view(Level().name().c_str())!="jupiter"||
+       Level().Objects.net_Find(actor.ID())!=&actor||Level().Objects.net_Find(npc.ID())!=&npc)return {};
     // In the actual original recruitment graph these are NPC utterances;
     // stock PhraseDialog passes that NPC FIRST. The canonical actor0 is the
     // shared campaign's story-relation target. The requesting player's

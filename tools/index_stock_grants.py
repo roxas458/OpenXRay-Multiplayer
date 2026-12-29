@@ -12,7 +12,37 @@ from collections import defaultdict
 CALL = re.compile(r'\bgive_task\(([A-Za-z0-9_]+)\)')
 NAME = r'[A-Za-z0-9_]+'
 ROW = re.compile(r'(on_info\d*)\s*=\s*\{\s*((?:[+-]' + NAME + r'\s*)+)\}\s*('
-                 + NAME + '(?:@' + NAME + r')?)?\s*%\s*=give_task\((' + NAME + r')\)(?:\s*\+(' + NAME + r'))?\s*%')
+                 + NAME + '(?:@' + NAME + r')?)?\s*(%[^%]+%)')
+def identifier(word):
+    return re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,127}',word) is not None
+def number(word):
+    return re.fullmatch(r'[0-9]{1,6}',word) is not None
+def action_list(text):
+    text=re.sub(r'\s+','',text)
+    if not text.startswith('%') or not text.endswith('%'):return None
+    rest=text[1:-1];out=[]
+    while rest:
+        if len(out)>=8:return None
+        m=re.match(r'([+-])([A-Za-z_][A-Za-z0-9_]*)|=([A-Za-z_][A-Za-z0-9_]*)(?:\(([A-Za-z0-9_:]+)\))?',rest)
+        if not m:return None
+        sign,flag,fn,args=m.groups()
+        if flag:out.append((sign,flag,[]))
+        else:
+            p=args.split(':') if args else []
+            if fn in ('give_task','set_active_task','play_sound','run_postprocess','inc_counter'):
+                ok=len(p)==1 and identifier(p[0])
+            elif fn=='set_counter':ok=len(p)==2 and identifier(p[0]) and number(p[1])
+            elif fn in ('spawn_object','spawn_object_in','create_squad'):ok=len(p)==2 and all(map(identifier,p))
+            elif fn=='stop_postprocess':ok=len(p)==1 and number(p[0])
+            elif fn in ('enable_ui','jup_b32_pda_check'):ok=not p
+            elif fn in ('inc_faction_goodwill_to_actor','dec_faction_goodwill_to_actor'):ok=len(p)==2 and identifier(p[0]) and number(p[1]) and 0<int(p[1])<=1000
+            elif fn=='give_treasure':ok=1<=len(p)<=3 and all(map(identifier,p))
+            elif fn=='set_squad_goodwill':ok=len(p)==2 and identifier(p[0]) and p[1]=='friend'
+            else:ok=False
+            if not ok:return None
+            out.append(('=',fn,p))
+        rest=rest[len(m[0]):]
+    return out
 def stamp(data):
     h = 0xcbf29ce484222325
     for byte in data: h = ((h ^ byte) * 1099511628211) & 0xffffffffffffffff
@@ -36,26 +66,33 @@ def generate(archive):
             sources[path] = data
             m = ROW.fullmatch(line)
             if m and (section == 'sr_idle' or re.fullmatch(r'sr_idle@' + NAME, section)):
-                key, checks, dest, task, latch = m.groups()
+                key, checks, dest, effects = m.groups()
                 terms = re.findall(r'([+-])(' + NAME + ')', checks)
                 pos = [v for k,v in terms if k == '+']
-                neg = [v for k,v in terms if k == '-']
-                if (len(terms) <= 8 and len(set(v for _,v in terms)) == len(terms) and len(pos) == 1
-                    and (not latch or latch in neg) and (latch or (dest and dest != section and dest != 'never'))):
-                    pending[pos[0]].append((task,path,section,key))
-                    continue
+                actions=action_list(effects)
+                if actions is not None:
+                    grants=[(i,p[0]) for i,(kind,fn,p) in enumerate(actions) if kind=='=' and fn=='give_task']
+                    latch=any((sign=='+' and ('-',flag) in terms) or (sign=='-' and ('+',flag) in terms) for sign,flag,_ in actions)
+                    if (len(terms)<=8 and len(set(v for _,v in terms))==len(terms) and pos and 1<=len(grants)<=4
+                        and len(set(t for _,t in grants))==len(grants)
+                        and (latch or (dest and dest!=section and dest!='never'))):
+                        for flag in pos:
+                            if any(not any(k=='-' and f==flag for k,f,_ in actions[:i]) for i,_ in grants):
+                                pending[flag].append((path,section,key))
+                        continue
             for clause in re.findall(r'\{([^}]*)\}', line):
                 blocked.update(re.findall(r'\+(' + NAME + ')', clause))
-    # A flag shared by different authored task effects cannot identify a grant.
-    index = {flag: entries for flag, entries in pending.items()
-             if flag not in blocked and len(set(e[0] for e in entries)) == 1}
+    # Exact executing row identity and actual native grant target are
+    # independently checked. Multiple supported rows for the same positive
+    # flag are safe lookup candidates; unsupported sibling routes stay closed.
+    index = {flag: sorted(set(entries)) for flag, entries in pending.items() if flag not in blocked}
     rows = []
     keys = set()
     for flag, entries in sorted(index.items()):
         h = stamp(flag.encode('ascii'))
         if h in keys: raise ValueError('ambiguous index key')
         keys.add(h)
-        for task,path,section,key in sorted(entries):
+        for path,section,key in sorted(entries):
             rows.append('    {UINT64_C(0x%016x),%d,"%s","%s"},' % (h, sorted(sources).index(path), section, key))
     out = ['#pragma once','#include "original_cop_surge.hpp"',
            '// Generated value-only source identity metadata; see tools/index_stock_grants.py.',

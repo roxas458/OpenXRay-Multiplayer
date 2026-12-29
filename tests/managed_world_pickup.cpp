@@ -419,6 +419,55 @@ int main(){
         CHECK(!p::project_gift(*gifted_sunrise,borrowed_novice));
         used_sunrise.condition_bits.reset();CHECK(!p::project_gift(starter,used_sunrise));
     }
+    // All supported stock carriers transfer as one passive exact row,
+    // never merge with an existing identical section or replace another.
+    for(const auto& spec:native_weapon::private_specs){
+        personal::Item weapon{63,personal::Kind::weapon,1,1000,1};
+        weapon.native_weapon=native_weapon::Record{spec.section,spec.family,spec.slot,spec.ammo,spec.capacity,0,0,false};
+        CHECK(personal::exact_pm_condition(weapon,.7125f));
+        auto sender=starter;sender.money=7;sender.items.push_back(weapon);
+        auto receiver=starter;receiver.money=19;
+        const auto initial=p::project_gift(receiver,weapon);CHECK(initial);
+        receiver=*initial; // recipient already owns another of the same kind
+        const auto source_after=p::debit_private_stock_gift(sender,weapon.id);
+        CHECK(source_after&&source_after->items==starter.items&&source_after->money==sender.money);
+        const auto target_after=p::project_gift(receiver,weapon);CHECK(target_after&&target_after->money==receiver.money);
+        const auto* arrived=p::received_private_stock_gift(receiver,*target_after,weapon);CHECK(arrived&&arrived->id!=initial->items.front().id&&arrived->id!=weapon.id);
+        auto exact=weapon;exact.id=arrived->id;CHECK(*arrived==exact);
+        auto active=sender;active.hand=weapon.id;CHECK(!p::debit_private_stock_gift(active,weapon.id));
+        auto forged=weapon;forged.native_weapon->addons=1;CHECK(!p::project_gift(receiver,forged));
+        auto altered=*target_after;auto changed=std::find_if(altered.items.begin(),altered.items.end(),[&](const auto& row){return row.id==arrived->id;});
+        CHECK(changed!=altered.items.end());++changed->rounds;
+        CHECK(!p::received_private_stock_gift(receiver,altered,weapon));
+    }
+    // Reserve gift moves one real box and EVERY contained cartridge.
+    // The existing one-box-per-section rule rejects an independent
+    // target box instead of silently merging or doubling either native unit.
+    for(const auto type:native_weapon::private_cartridges){
+        personal::Item box{63,personal::Kind::ammo,7,1000,0};box.native_ammo=type;
+        auto sender=starter;sender.items.push_back(box);sender.money=9;
+        auto receiver=starter;receiver.money=23;
+        const auto source_after=p::debit_private_stock_gift(sender,box.id);
+        CHECK(source_after&&source_after->items==starter.items&&source_after->money==sender.money);
+        const auto target_after=p::project_gift(receiver,box);CHECK(target_after&&target_after->money==receiver.money);
+        const auto* arrived=p::received_private_stock_gift(receiver,*target_after,box);
+        CHECK(arrived&&arrived->count==7&&arrived->native_ammo==box.native_ammo);
+        CHECK(!p::project_gift(*target_after,box)); // no duplicate same type
+        auto altered=*target_after;--altered.items.front().count;
+        CHECK(!p::received_private_stock_gift(receiver,altered,box));
+    }
+    {
+        const personal::Item legacy_pm{63,personal::Kind::pm,1,627,5},legacy_box{62,personal::Kind::ammo9x18,19,1000,0};
+        auto sender=starter;sender.items.push_back(legacy_box);sender.items.push_back(legacy_pm);
+        const auto source_after=p::debit_private_stock_gift(sender,legacy_box.id);
+        CHECK(source_after&&source_after->items.back()==legacy_pm);
+        const auto received_box=p::project_gift(starter,legacy_box);CHECK(received_box&&!p::project_gift(*received_box,legacy_box));
+        const auto received_pm=p::project_gift(*received_box,legacy_pm);CHECK(received_pm&&!p::project_gift(*received_pm,legacy_pm));
+        const auto* arrived=p::received_private_stock_gift(*received_box,*received_pm,legacy_pm);
+        CHECK(arrived&&!arrived->condition_bits&&arrived->condition==627&&arrived->rounds==5);
+        auto foreign_box=legacy_box;foreign_box.kind=personal::Kind::ammo;foreign_box.native_ammo=native_weapon::Ammo::fmj9x18;
+        CHECK(!p::project_gift(*received_pm,foreign_box));
+    }
     CHECK(!p::project(starter,personal::Kind::pm));
     // A real passive PM is a separate exact durable unit. Ordinary supply
     // pickup/extraction cannot add a second gun or erase its rounds/wear.

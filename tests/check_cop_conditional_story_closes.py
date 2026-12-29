@@ -27,7 +27,7 @@ assert "!flag_closing_frame(f)" in graph
 for guard in ("!f.scope.managed", "f.resumed_gives", "f.info_reads.size()", "f.eligible!=",
               "effect->second.kind==tq::Kind::story", "stageable(effect->second)"):
     assert guard in graph.split("inline bool flag_closing_frame(", 1)[1].split("\n}", 1)[0], guard
-assert "if(flag_closing_rule(before.graph.id))" in graph
+assert "if(flag_closing_rule(before.graph.id)||!before.registry_source.empty())" in graph
 assert "expected_info[member->info]=true" in graph and "fresh.info_reads!=expected_info" in graph
 assert native.index("sd::flag_closing_rule(graph->id)") < native.index("CPhraseDialog actual;actual.Load(name)")
 assert "sd::flag_closing_contact(*rule,Level().name().c_str(),profile.c_str(),faction.c_str())" in native, "conditional topic must be bound to the exact original level/profile/community"

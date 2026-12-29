@@ -1496,13 +1496,14 @@ std::optional<GraphInspection> inspect_graph(const guest_story::Book::Ticket& ti
             const auto info=stock_universal::native::observed_flags(*known);if(!npc||!info)continue;
             const auto actual=stock_universal::native::review(*g_actor,*npc,*info);if(!actual.read)continue;
             const auto& u=*actual.read;const auto open=stock_universal::native::label("dm_universal_actor_start");if(!open)continue;
-            // Host-local display projection of the two actual source
+            // Host-local display projection of actual source
             // categories only. Every question and reply ID comes from the
             // verified full 195-vertex native stock graph. No replacement
             // native graph, arbitrary Lua, invented flags or quest grants.
+            sd::Strings choices;for(const auto& q:u.questions)choices.push_back(q.id);choices.push_back(u.exit_id);
             sd::Graph graph{"dm_universal_dialog","",0,{},{},{"dialog_manager.uni_dialog_precond"},{
                 {"0","dm_universal_actor_start",*open,{},{},{},"",{u.npc_id},false},
-                {u.npc_id,"dm_universal_npc_start_"+std::to_string(unsigned(u.npc_id.front()-'1')),u.npc_label,{},{},{},"",{u.questions[0].id,u.questions[1].id,u.exit_id},false}
+                {u.npc_id,"dm_universal_npc_start_"+std::to_string(unsigned(u.npc_id.front()-'1')),u.npc_label,{},{},{},"",choices,false}
             }};
             for(const auto& q:u.questions){
                 const std::string kind=stock_universal::name(q.category);
@@ -3107,9 +3108,10 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             // not an invented closing NPC line. Legacy registered effects
             // still require their authored NPC response.
             const bool member_terminal=step->quest&&sd::registry_terminal_member_effect(inspected->frame,*step->quest,step->selected);
-            const bool source_continue=step->quest&&step->resume&&!step->resume->terminal&&
-                sd::registry_staged_effect(inspected->frame,*step->quest);
+            const bool source_continue=step->quest&&step->resume&&sd::registry_staged_effect(inspected->frame,*step->quest);
             const auto* source_giver=source_continue?inspected->frame.graph.get(step->resume->effect):nullptr;
+            const bool source_terminal=source_giver&&step->resume->terminal&&!step->resume->reactive&&
+                sd::verified_closing_replies(inspected->frame.graph,*source_giver);
             const auto* source_warm=source_giver?sd::registry_reactive_member(inspected->frame.graph,*source_giver):nullptr;
             const bool source_reactive=source_warm&&step->resume->reactive&&source_warm==inspected->frame.graph.get(step->resume->reply);
             const bool original_farewell=step->passive_close&&sd::stock_farewell_frame(inspected->frame)&&
@@ -3118,8 +3120,8 @@ static ConversationResult choose_checked(const guest_story::Book::Ticket& ticket
             const bool source_close=step->passive_close&&sd::registry_source_frame(inspected->frame)&&
                 managed_visit&&original_request&&original_request->request().verb==native_guest_dialogue::Verb::choose&&original_request->live(native_guest_motion::millis())&&
                 original_request->lease().body_lifetime().same(bound.lease)&&script_read_window(*owner)&&registry_task_sources_installed();
-            if((step->passive_close&&!source_close&&!original_farewell)||(step->resume&&(!source_continue||(step->resume->reactive&&!source_reactive)))||
-               (step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal&&!source_reactive)||
+            if((step->passive_close&&!source_close&&!original_farewell)||(step->resume&&(!source_continue||(step->resume->terminal&&!source_terminal)||(step->resume->reactive&&!source_reactive)))||
+               (step->quest&&(!tq::registry_effect_allowed(bound.script,*step->quest)||step->next||(step->npc_reply.empty()&&!member_terminal&&!source_reactive&&!source_terminal)||
                 !managed_visit||!original_request||!original_request->live(native_guest_motion::millis())||
                 !original_request->lease().body_lifetime().same(bound.lease)||!registry_task_sources_installed()))){
                 visit.clear();return {Status::stale,{},{},{},{}};

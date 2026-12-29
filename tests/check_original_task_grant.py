@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Source guard for actual original CoP task_manager grant receipt."""
+import re
 from pathlib import Path
 import sys
 r=Path(__file__).resolve().parents[1]
@@ -76,12 +77,15 @@ def index_rows(text):
 demo='[sr_idle]\non_info = {+ready -once} sr_idle@next %=give_task(task_a) +once%\n'
 value,counts=index_rows(demo)
 assert counts==(1,1,1,1,1) and 'task_a' not in value and 'ready' not in value
-assert index_rows(demo+'on_info2 = {+ready} sr_idle@other %=give_task(task_b)%\n')[1][3]==0
+assert index_rows(demo+'on_info2 = {+ready} sr_idle@other %=give_task(task_b)%\n')[1][3:]==(1,2)
+assert index_rows('[sr_idle]\non_info={+ready +other -once} sr_idle@next %+once =give_task(task_a) =set_counter(c:0) =give_task(task_b)%\n')[1][3:]==(2,2)
+assert index_rows('[sr_idle]\non_info={+ready} sr_idle@next %-ready =give_task(task_a)%\n')[1][3]==0
+assert index_rows('[sr_idle]\non_info={+ready} sr_idle@next %=give_task(task_a) =give_task(task_a)%\n')[1][3]==0
 assert index_rows(demo+'on_info2 = {+ready =a_pred} %=give_task(task_a)%\n')[1][3]==0
 assert index_rows('[sr_idle]\non_info = {+ready} %=give_task(task_a)%')[1][3]==0
 guest=(a/'stock_task_grant_guest.inc').read_text()
-order(guest,'lua_getstack','f.currentline!=653','f.currentline!=767','f.currentline==26','zone::local_at(vm,change,"st")','zone::same_field(vm,c,"condlist",condlist)','CSpaceRestrictor','zone_current','"active_section"','"ini_filename"','registered_class<CScriptIniFile>','cop_resource("$game_config$"','authored_row(','"infop_check"','"infop_set"','lua_rawequal(vm,-1,set)','"params"','observe(const Proof&','actual_row(vm','witness->observed=proof.root')
-order(n,'auto actual=pass->finish','ledger().publish(*actual','observe(*actual)','void arm_guest_flag','current_cursor()','q.flag==flag','rows.size()>=16','void guest_receipts_tick','consume(it->cursor','proof->root==*it->observed','stock_quest::events::owner().mark(scope->manager)')
+order(guest,'lua_getstack','f.currentline!=653','f.currentline!=767','f.currentline==26','zone::local_at(vm,change,"st")','zone::same_field(vm,c,"condlist",condlist)','CSpaceRestrictor','zone_current','"active_section"','"ini_filename"','registered_class<CScriptIniFile>','cop_resource("$game_config$"','authored_row(','"infop_check"','"infop_set"','lua_rawequal(vm,-1,set)','"params"','observe(const Proof&','actual_row(vm','same_claimant(witness->guest,q.guest)','witness->observed.push_back(proof.root)')
+order(n,'auto actual=pass->finish','ledger().publish(*actual','observe(*actual)','void arm_guest_flag','current_cursor()','q.flag==flag','rows.size()>=32','void guest_receipts_tick','ledger().consume_exact(it->cursor','stock_quest::events::owner().mark(scope->manager)')
 order((a/'typed_stock_native.inc').read_text(),'!gate().finish(receipt,fresh','matched&&expected==*actual','stock_task_grant::arm_guest_flag')
 for new in ['stock_task_grant_row.hpp','stock_task_grant_index.hpp','stock_task_grant_guest.inc']:
     assert new in (t/'patch_openxray.py').read_text()
@@ -89,6 +93,19 @@ if len(sys.argv)>1:
     with zipfile.ZipFile(private/'configs.zip') as archive: rendered, stats = index.generate(archive)
     assert rendered==(a/'stock_task_grant_index.hpp').read_text()
     assert stats[:3]==(118,94,60)
+    assert stats[3]>=60 and stats[4]>=70
+    with zipfile.ZipFile(private/'configs.zip') as archive:
+        def line_for(path,needle):
+            return next(line.decode('cp1251').split(';',1)[0].strip() for line in archive.read(path).splitlines() if needle.encode() in line)
+        # Real original grouped scanner grant and finale's native counters
+        # are both parsed as ordered action lists without reproducing the
+        # proprietary effect rows in our repository.
+        grouped=line_for('configs/scripts/jupiter/jup_b32_sr_control.ltx','give_task(jup_b32_task_1)')
+        finale=line_for('configs/scripts/evac/pri_a28_sr_control.ltx','give_task(pri_a28_evacuation)')
+        group_shape=index.action_list(index.ROW.fullmatch(grouped)[4])
+        finale_shape=index.action_list(index.ROW.fullmatch(finale)[4])
+        assert len([a for a in group_shape if a[1]=='give_task'])==3
+        assert len([a for a in finale_shape if a[1]=='set_counter'])>=2
     with zipfile.ZipFile(private/'scripts.zip') as archive:
         logic=archive.read('scripts/xr_logic.script').decode('cp1251').splitlines()
         assert 'xr_effects[infop.func](actor, npc, infop.params)' in logic[652]
@@ -105,9 +122,9 @@ order(patch,'completion_begin(this,t,i)','stock_task_party::Scope oxrmp_stock_ta
 completion_src=(a/'stock_task_completion_source.hpp').read_text()
 shape=(a/'stock_task_completion_shape.inc').read_text()
 complete=(a/'stock_task_completion_native.inc').read_text()
-for evidence in ['values.count("reward_item")','values.count("reward_money")','src::effects(tail)','stock_story_zone::parse_flags','unique_satisfied','if(effect.name==f.name)return {}']:
+for evidence in ['values.count("reward_item")','values.count("reward_money")','src::effects(tail)','Condition::squad_exist','unique_satisfied','effect.name==f.name)return {}']:
     assert evidence in completion_src
-for evidence in ['"reward_money"','"reward_item"','"condlist"','terminal!=r.terminals.size()','"infop_check"','stock_task_shared_effect::exact_shape','"on_complete"',
+for evidence in ['"reward_money"','"reward_item"','"condlist"','terminal!=r.terminals.size()','stock_task_completion_predicates::exact_checks','stock_task_shared_effect::exact_shape','"on_complete"',
                  'registered_class<CScriptIniFile>','task_manager.ltx']:
     assert evidence in shape,evidence
 order(complete,'completion_owner_live(const PendingCompletion&','completion_live(const PendingCompletion&','d.receive_time==p.received','conditions_live','mounted_task_table',
@@ -118,7 +135,7 @@ order(n,'void arm_guest_flag','arm_completion(guest,flag,received)','std::uint64
 assert 'SetTaskState(' not in shape+complete+n and 'give_info_portion' not in complete
 if len(sys.argv)>1:
     import collections
-    candidate_count=collections.Counter();scripted=0;negative=0;alternate=0;conditional_world=0
+    candidate_count=collections.Counter();scripted=0;negative=0;alternate=0;conditional_world=0;world_predicates=0;endstage=set()
     def allowed_effect(value):
         if not value:return True
         if not value.startswith('%') or not value.endswith('%'):return False
@@ -137,8 +154,12 @@ if len(sys.argv)>1:
             rest=rest[len(token):];count+=1
         return True
     def valid_flags(text):
-        names=re.findall(r'[+-](\w+)',text)
-        return bool(names) and len(names)<=8 and len(set(names))==len(names)
+        tokens=re.findall(r'[+-]\w+|[=!]\w+\(\w+\)',text)
+        if not tokens or ''.join(tokens)!=text or len(tokens)>8:return False
+        for token in tokens:
+            if token[0] in '=!' and not re.fullmatch(r'[=!](?:actor_on_level|squad_exist)\([A-Za-z_]\w*\)',token):return False
+        names=[token[1:] for token in tokens]
+        return len(set(names))==len(names)
     with zipfile.ZipFile(private/'configs.zip') as archive:
         for location in ('zaton','jupiter','pripyat'):
             rows=collections.defaultdict(dict); section=''
@@ -156,7 +177,7 @@ if len(sys.argv)>1:
                     branches=condition_list.split(',')
                     if len(branches)>8:eligible=False;break
                     for branch in branches:
-                        m=re.fullmatch(r'\{((?:[+-]\w+)+)\}complete(%[^%]*%)?',branch)
+                        m=re.fullmatch(r'\{([^{}]+)\}complete(%[^%]*%)?',branch)
                         if not m or not valid_flags(m[1]) or not allowed_effect(m[2] or ''):eligible=False;break
                         checks.append(m[1]);completion_effects.append(m[2] or '')
                     if not eligible:break
@@ -170,7 +191,7 @@ if len(sys.argv)>1:
                     parts=world.split(',')
                     if len(parts)>8:continue
                     for i,branch in enumerate(parts):
-                        m=re.fullmatch(r'(?:\{((?:[+-]\w+)+)\})?(%[^%]+%)',branch)
+                        m=re.fullmatch(r'(?:\{([^{}]+)\})?(%[^%]+%)',branch)
                         if not m or ((not m[1]) and i+1!=len(parts)) or (m[1] and not valid_flags(m[1])) or not allowed_effect(m[2]):
                             eligible=False;break
                         world_effects.append(m[2])
@@ -179,7 +200,10 @@ if len(sys.argv)>1:
                 scripted+=int('=' in ''.join(completion_effects+world_effects))
                 negative+=int('-' in ''.join(checks))
                 alternate+=int(len(checks)>1);conditional_world+=int(len(world_effects)>1 or world.startswith('{'))
-    assert sum(candidate_count.values())>=70 and scripted>=20 and negative>=1 and alternate>=7 and conditional_world>=5
+                if any('squad_exist(' in entry or 'actor_on_level(' in entry for entry in checks):
+                    world_predicates+=1;endstage.add(quest)
+    assert sum(candidate_count.values())>=78 and scripted>=20 and negative>=1 and alternate>=7 and conditional_world>=5
+    assert {'pri_a18_inspect_monolith','pri_a19_lab_x8_investigation','pas_b400_pripyat'}<=endstage
     with zipfile.ZipFile(private/'scripts.zip') as archive:
         pda=archive.read('scripts/pda.script')
         assert hashlib.sha1(pda).hexdigest()=='e8dbe684e2d50fd83e2c5a64f26c70ca3d3d0415'
@@ -189,7 +213,7 @@ if len(sys.argv)>1:
         assert b'set_active_task' in effects[1614] and b'db.actor:get_task' in effects[1616] and b'db.actor:set_active_task' in effects[1618]
     print('PRIVATE_COP_COMPLETION_SOURCE_OK',sum(candidate_count.values()),'no-personal-payout source candidates',dict(candidate_count),
           scripted,'reviewed stock world-action roots;',negative,'roots with a negative flag requirement;',
-          alternate,'alternative completion roots;',conditional_world,'conditional world rows')
+          alternate,'alternative completion roots;',conditional_world,'conditional world rows;',world_predicates,'shared native predicate roots')
 assert 'completion_finish(std::uint64_t serial,CGameTaskManager* manager,bool completed)' in n
 assert 'completion_finish(oxrmp_completion,this,t,' not in patch
 shared=(a/'stock_task_shared_effect_native.hpp').read_text()
@@ -198,6 +222,21 @@ assert 'stock_task_shared_effect::callbacks(matched->source.completion_effects,m
 assert 'completion_info()!=matched->removed_snapshot' in n
 assert 'completion_owner_live(p,actual->scope,Clock::now())' in n
 assert 'comp::unique_satisfied(p.source' in complete and '*selected==p.selected' in complete
+predicates=(a/'stock_task_completion_predicates_native.hpp').read_text()
+assert 'level_binding::rooted(vm,level,1)' in predicates and 'level_binding::rooted(vm,name,2)' in predicates
+assert 'story_id_by_id' in predicates and 'id_by_story_id' in predicates and 'lookup_bound' in predicates
+assert 'dynamic_cast<const CSE_ALifeOnlineOfflineGroup*>' in predicates and 'out.sim->objects().object(*id,true)' in predicates
+assert 'if(!id||!*id)return {}' in predicates and 'lua_cpcall(vm,inspect,&out)' in predicates
+# Included translation-unit fragments must not close their enclosing anonymous namespace.
+for name in ('stock_task_grant_guest.inc','stock_task_completion_native.inc','stock_task_completion_shape.inc'):
+    raw=(a/name).read_text()
+    shaved=re.sub(r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",'',raw)
+    depth=0
+    for char in shaved:
+        depth+=int(char=='{')-int(char=='}')
+        assert depth>=0,name
+    assert depth==0,name
+
 assert 'stock_task_shared_effect::exact_shape(vm,row,r.world_rows[i].effects)' in shape
 assert 'jup_b32_pda_check' in shared and 'set_active_task' in shared and 'change_anomalies_names' in shared
 assert 'scanner::pda_projection' in shared and 'scanner::scanner_anomaly_predicate' in shared

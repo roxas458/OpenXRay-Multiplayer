@@ -100,6 +100,26 @@ int main(){
     const managed_guest_party::Roster reordered{*member1,{*member3,*member1,*member2}};
     const managed_guest_party::Roster wrong_primary{*member2,roster.members},changed_member{*member1,{*member1,*member2,*foreign_member}},
         duplicate{*member1,{*member1,*member1,*member2}};
+    // A resumed host with one existing participant can append two exact
+    // later approved guests. A lower-sorting GUID must not change the live
+    // primary, either prior slot or the original input roster. A denied
+    // Endpoint append can discard the candidate without altering the old.
+    const managed_guest_party::Roster resumed{*member2,{*member2}};
+    const auto candidate=managed_guest_party::append_preserving(resumed,*member1);
+    CHECK(candidate&&resumed.members.size()==1&&candidate->members.size()==2&&
+          observer_action::same(candidate->primary,*member2)&&observer_action::same(candidate->members[0],*member2)&&
+          observer_action::same(candidate->members[1],*member1));
+    auto live_roster=resumed;CHECK(!managed_guest_party::contains(live_roster,*member1)); // refusal keeps exact old source
+    live_roster.members=candidate->members;
+    const auto third_approved=managed_guest_party::append_preserving(live_roster,*member3);
+    CHECK(third_approved&&observer_action::same(third_approved->primary,*member2)&&
+          observer_action::same(third_approved->members[0],*member2)&&observer_action::same(third_approved->members[1],*member1)&&
+          observer_action::same(third_approved->members[2],*member3));
+    const auto other_campaign_member=personal::bind_guest(profile,{9,7},{5,6});CHECK(other_campaign_member);
+    CHECK(!managed_guest_party::append_preserving(live_roster,*member1)&&
+          !managed_guest_party::append_preserving(live_roster,*other_campaign_member)&&
+          !managed_guest_party::append_preserving(*third_approved,*foreign_member)&&
+          !managed_guest_party::append_preserving(duplicate,*member3));
     gs::Handoff party;const gs::Sample initial_party{at,400};
     CHECK(!party.available(*second,&*member1)&&!party.configure_party(scope,duplicate));
     CHECK(party.configure_party(scope,roster)&&!party.available(*second)&&!party.available(*second,&*foreign_member));
